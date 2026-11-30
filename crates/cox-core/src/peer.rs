@@ -7,8 +7,8 @@
 //!
 //! Only data: nothing here reads or writes. None of it is what a window
 //! and coxd say to each other, and no type here goes by the name of one
-//! that is, so that a change here leaves a window of another build joined
-//! to its coxd.
+//! that is, which the build of coxd checks, so that a change here leaves
+//! a window of another build joined to its coxd.
 //!
 //! Another version of Cox reads all of it. So each enum of this module
 //! reads a variant it does not know as its `Unknown`, each struct reads

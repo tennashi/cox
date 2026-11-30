@@ -24,6 +24,13 @@ const PROTOCOL: &[&str] = &["src", "../cox-core/src", "../cox-acp/src"];
 /// no type does.
 const SAID: &[&str] = &["Hello", "ToDaemon", "FromDaemon", "REVISION"];
 
+/// The sources of what two coxds say to each other, which is versioned
+/// by hand (`cox_core::peer::SPEAKS`) and no part of what a window and
+/// coxd say: a type there that went by the name of one a window is told
+/// would be hashed with it, and a change between coxds would turn away
+/// the windows of other builds.
+const APART: &[&str] = &["../cox-core/src/peer.rs"];
+
 /// The sources of what coxd does: its code and what it serves, the crates
 /// of Cox's own it runs, and the versions of all the others.
 const DAEMON: &[&str] = &[
@@ -51,14 +58,13 @@ fn main() {
 
 /// The hash of the types that go between a window and coxd: those
 /// [`SAID`] names, and each type their fields are of, by its name, in
-/// turn. Two types of one name are both taken.
+/// turn. Two types of one name are both taken, so none of [`APART`] may
+/// go by a name taken.
 fn protocol() -> Hash {
     let mut defined: BTreeMap<String, Vec<Definition>> = BTreeMap::new();
     for file in files(PROTOCOL) {
         if file.extension().is_some_and(|extension| extension == "rs") {
-            let text = fs::read_to_string(&file).expect("a source of coxd is readable");
-            let parsed = syn::parse_file(&text).expect("a source of coxd parses");
-            types(&parsed.items, &mut defined);
+            types(&parsed(&file).items, &mut defined);
         }
     }
     let mut taken = BTreeSet::new();
@@ -78,6 +84,16 @@ fn protocol() -> Hash {
         }
         taken.insert(name);
     }
+    let mut apart = BTreeMap::new();
+    for file in APART {
+        types(&parsed(Path::new(file)).items, &mut apart);
+    }
+    let shared: Vec<&String> = apart.keys().filter(|name| taken.contains(*name)).collect();
+    assert!(
+        shared.is_empty(),
+        "{APART:?} and what a window and coxd say both have types named {shared:?}: \
+         name those of the first otherwise, or a change to them changes `COX_PROTOCOL`"
+    );
     let mut hash = Hash::new();
     for name in taken {
         for definition in &defined[&name] {
@@ -85,6 +101,11 @@ fn protocol() -> Hash {
         }
     }
     hash
+}
+
+fn parsed(file: &Path) -> syn::File {
+    let text = fs::read_to_string(file).expect("a source of coxd is readable");
+    syn::parse_file(&text).expect("a source of coxd parses")
 }
 
 /// What a type or constant is: its tokens without doc comments, and the
