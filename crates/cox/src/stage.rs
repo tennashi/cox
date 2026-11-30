@@ -132,6 +132,7 @@ use crate::stage::tree::{Chosen, Rerooted, Tree};
 use crate::stage::windows::{ShowWindow, Windows};
 use crate::ui::Panel;
 use crate::ui::snippet::Snippet;
+use crate::widths::{self, Boundary};
 use coxd::terminal::{Program, Running};
 use coxd::theme::BORDER;
 
@@ -1067,6 +1068,12 @@ impl Stage {
     }
 }
 
+/// Whether the stages' column of tabs is folded.
+#[must_use]
+pub fn tabs_folded(cx: &App) -> bool {
+    column::is_folded(cx)
+}
+
 impl Render for Stage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let beside = self.shows_files(cx);
@@ -1079,6 +1086,7 @@ impl Render for Stage {
             .child(self.render_bar(cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1101,7 +1109,15 @@ impl Render for Stage {
                             .min_w_0()
                             .h_full()
                             .children(self.tabs.shown().map(|tab| tab.content.view())),
-                    ),
+                    )
+                    // Over the column's right edge, and over what is
+                    // beside it, a page's picture too.
+                    .when(!column::is_folded(cx), |stage| {
+                        stage.child(widths::over(
+                            widths::handle(Boundary::Column, cx),
+                            column::width(cx),
+                        ))
+                    }),
             )
     }
 }

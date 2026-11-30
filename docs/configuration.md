@@ -6,6 +6,7 @@ again when they change, so you can edit them while Cox runs.
 
 - [Command line](#command-line)
 - [The data folder](#the-data-folder)
+- [The widths of the window's parts](#the-widths-of-the-windows-parts)
 - [`settings.json`](#settingsjson)
 - [`agents.json`](#agentsjson)
 - [The workflow folder](#the-workflow-folder)
@@ -40,6 +41,29 @@ Cox keeps what lasts across runs in a data folder:
 
 You write `settings.json`, `agents.json` and `servers.json` at its top,
 or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
+
+## The widths of the window's parts
+
+You set how wide the chat's panel and the stage's column of tabs are;
+the tab the stage shows takes what they leave.
+
+- Drag the boundary between the stage and the chat's panel, or the
+  right edge of the column of tabs: the pointer shows where it can be
+  taken hold of.
+- Double-click a boundary to put it back where it starts: the chat's
+  panel 420 points wide, the column of tabs 200.
+- With [Vim's keys](#vims-keys) on, Ctrl-W `>`, `<`, `+`, `-` and `=`
+  do the same from the keyboard.
+
+No part gets narrower than it can be used at: the chat's panel 280
+points, the column of tabs 120, the tab shown 320. In a window too
+narrow for what you set, the chat's panel gives way first, then the
+column of tabs, and both are as you set them again once the window has
+room. A part folded keeps its folded width, and unfolds to the width
+you set.
+
+The widths are the same for every chat and stage. Cox keeps them in
+`state/window.json` in the [data folder](#the-data-folder).
 
 ## `settings.json`
 
@@ -250,6 +274,9 @@ over the chat:
 | Ctrl-W `w` | Moves the keyboard to the next part, round from the chat to the rail. |
 | `gt`, `gT` | Shows the stage's next tab, or the one before, among those listed beside the stage: the views on its bar, as the map or Knowledge, are left out. `3gt` shows its third tab, `3gT` the tab three before. |
 | Ctrl-W `c` | Closes the tab the stage shows. |
+| Ctrl-W `>`, Ctrl-W `<` | Makes the part with the keyboard 40 points wider or narrower: the chat's panel, or the stage, which is wider as the chat's panel is narrower. `3` Ctrl-W `>` makes it three times that. On the rail, and while the chat's panel is folded, nothing. |
+| Ctrl-W `+`, Ctrl-W `-` | Makes the stage's column of tabs, which the keyboard is never in, 40 points wider or narrower, or a count's times that, unless it is folded. |
+| Ctrl-W `=` | Puts the chat's panel and the column of tabs back to the widths they start with (see [the widths of the window's parts](#the-widths-of-the-windows-parts)). |
 | `:` | Opens the line at the window's foot for a command. |
 | `f` | Draws hints over what can be clicked or typed in, in the part with the keyboard: the rail, the list of chats, the chat, the settings, a project's card, or the stage, its tabs' bar and the tab shown. A page draws its own. With nothing there to click, as when the chat is folded away with the keyboard in it, over the whole window, as `F`. |
 | `F` | Draws hints over the whole window, the page shown's among them, in one run of labels. |

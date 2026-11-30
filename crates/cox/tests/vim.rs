@@ -377,6 +377,118 @@ fn control_w_goes_round_the_rail_and_the_chat(cx: &mut TestAppContext) {
     assert_eq!(keys::shown_input(cx, &workspace), "");
 }
 
+/// How wide the chat's panel is drawn.
+fn panel_width(cx: &mut VisualTestContext) -> f32 {
+    let panel = cx.debug_bounds("chat-panel").expect("the panel is drawn");
+    f32::from(panel.size.width)
+}
+
+#[gpui::test]
+fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAppContext) {
+    use cox::widths::{self, CHAT, LEAST_CHAT, STEP, Widths};
+
+    cx.update(|cx| widths::keep(Widths::default(), None, cx));
+    let (workspace, cx) = open_window(cx, "widths");
+    keys::press(cx, &workspace, "secondary-n escape");
+    assert_eq!(panel_width(cx), CHAT);
+
+    keys::press(cx, &workspace, "ctrl-w >");
+    assert_eq!(panel_width(cx), CHAT + STEP);
+    keys::press(cx, &workspace, "3 ctrl-w <");
+    assert_eq!(panel_width(cx), CHAT - 2. * STEP);
+    keys::press(cx, &workspace, "9 9 ctrl-w <");
+    assert_eq!(panel_width(cx), LEAST_CHAT, "no narrower than its least");
+    assert_eq!(cx.update(|_, cx| widths::set(cx).chat), LEAST_CHAT);
+
+    keys::press(cx, &workspace, "ctrl-w +");
+    assert_eq!(
+        cx.update(|_, cx| widths::set(cx)),
+        Widths {
+            chat: LEAST_CHAT,
+            column: widths::COLUMN + STEP
+        },
+        "the column of tabs has keys of its own"
+    );
+    keys::press(cx, &workspace, "2 ctrl-w -");
+    assert_eq!(
+        cx.update(|_, cx| widths::set(cx).column),
+        widths::COLUMN - STEP
+    );
+
+    keys::press(cx, &workspace, "ctrl-w =");
+    assert_eq!(cx.update(|_, cx| widths::set(cx)), Widths::default());
+    assert_eq!(panel_width(cx), CHAT);
+
+    keys::press(cx, &workspace, "ctrl-w h");
+    assert!(in_part(cx, "Rail"));
+    keys::press(cx, &workspace, "ctrl-w > ctrl-w <");
+    assert_eq!(panel_width(cx), CHAT, "nothing of the rail moves");
+    keys::press(cx, &workspace, "ctrl-w l i ctrl-w >");
+    assert_eq!(panel_width(cx), CHAT, "not in insert mode");
+}
+
+#[gpui::test]
+fn a_drag_of_the_handle_between_the_stage_and_the_chat_moves_their_boundary(
+    cx: &mut TestAppContext,
+) {
+    use cox::widths::{self, CHAT, LEAST_CHAT, Widths};
+    use gpui::{Modifiers, MouseButton, point};
+
+    cx.update(|cx| widths::keep(Widths::default(), None, cx));
+    // With Vim's keys off, as with them on.
+    let (workspace, cx) = keys::open_window(cx, scratch::folder("widths-drag"));
+    keys::press(cx, &workspace, "secondary-n");
+    let handle = cx.debug_bounds("resize-chat").expect("the handle is drawn");
+    let panel = cx.debug_bounds("chat-panel").expect("the panel is drawn");
+    assert_eq!(handle.right(), panel.left(), "in the gap beside the panel");
+    assert_eq!(panel_width(cx), CHAT);
+
+    let from = handle.center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        from - point(px(60.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(panel_width(cx), CHAT + 60., "it follows the pointer");
+    cx.simulate_mouse_move(
+        from + point(px(30.), px(40.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(panel_width(cx), CHAT - 30.);
+    cx.simulate_mouse_move(
+        from + point(px(900.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert_eq!(panel_width(cx), LEAST_CHAT);
+    cx.simulate_mouse_up(
+        from + point(px(900.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    assert_eq!(panel_width(cx), LEAST_CHAT, "let go, it stays");
+
+    let handle = cx.debug_bounds("resize-chat").expect("the handle is drawn");
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: handle.center(),
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(handle.center(), MouseButton::Left, Modifiers::none());
+    assert_eq!(panel_width(cx), CHAT, "a double click puts it back");
+
+    cx.dispatch_action(cox::workspace::ToggleChat);
+    assert!(workspace.read_with(cx, |workspace, _| workspace.is_folded()));
+    cx.run_until_parked();
+    let folded = cx.debug_bounds("folded-chat").expect("the panel is folded");
+    assert_eq!(f32::from(folded.size.width), widths::CHAT_FOLDED);
+}
+
 #[gpui::test]
 fn the_list_of_chats_shows_one_with_the_keys(cx: &mut TestAppContext) {
     let (workspace, cx) = open_window(cx, "list");

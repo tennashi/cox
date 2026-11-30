@@ -118,11 +118,6 @@ const RAIL_WIDTH: f32 = 76.;
 const PROJECT_SIZE: f32 = 42.;
 const PROJECT_RADIUS: f32 = 13.;
 
-/// How wide the panel of the chat shown is, at the window's right, and
-/// how wide it is folded to its chats' dots.
-const PANEL_WIDTH: f32 = 420.;
-const FOLDED_WIDTH: f32 = 48.;
-
 /// How tall and how round each row of the panel's head and of the list
 /// of chats is.
 const ROW_HEIGHT: f32 = 34.;

@@ -125,11 +125,14 @@ pub enum Kept {
     /// What the indexers build to read the code, kept from one commit to
     /// the next (see [`crate::map`]).
     IndexBuilds,
+    /// How wide the human made the parts of the window (see
+    /// `cox::widths`).
+    Window,
 }
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Settings,
         Self::Agents,
         Self::Servers,
@@ -159,6 +162,7 @@ impl Kept {
         Self::Indexes,
         Self::IndexerDownloads,
         Self::IndexBuilds,
+        Self::Window,
     ];
 
     /// Where it is kept, from the folder Cox keeps what lasts in.
@@ -194,6 +198,7 @@ impl Kept {
             Self::Indexes => "cache/indexes",
             Self::IndexerDownloads => "cache/indexers",
             Self::IndexBuilds => "cache/index-builds",
+            Self::Window => "state/window.json",
         }
     }
 }

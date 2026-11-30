@@ -70,6 +70,12 @@ pub fn describe(
         "Cox's own chats work in {}",
         workspace.home().display()
     );
+    let (set, drawn) = (crate::widths::set(cx), crate::widths::drawn(cx));
+    let _ = writeln!(
+        told,
+        "The chat's panel is {} points wide and the stage's column of tabs {}, unfolded; the human set {} and {}",
+        drawn.chat, drawn.column, set.chat, set.column
+    );
     if workspace.is_folded() {
         told.push_str("The chat's panel is folded to the window's right edge\n");
     } else if workspace.is_switching() {

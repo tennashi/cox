@@ -9,9 +9,10 @@ use gpui::{Context, Entity, FocusHandle, Focusable as _, Window};
 use super::Workspace;
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
-use crate::vim::keymap::{Act, Pick, Toward};
+use crate::vim::keymap::{Act, Pick, Toward, Width};
 use crate::vim::line::{Line, OpenLine, Run};
 use crate::vim::{DoInWindow, Region};
+use crate::widths::{self, Boundary};
 use coxd::daemon::wire::ToDaemon;
 
 /// A part of the window with no cursor of its own, where Vim's keys move
@@ -102,6 +103,37 @@ impl Part {
     }
 }
 
+/// What a key that changes widths does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Widens {
+    /// Moves a boundary so that its part gets this many steps wider, or
+    /// narrower when negative.
+    Step(Boundary, f32),
+    /// Puts every boundary back where it starts.
+    Reset,
+}
+
+impl Part {
+    /// What `width` does with the keyboard in this part, if anything.
+    /// The stage gets wider as the chat's panel gets narrower; nothing
+    /// of the rail moves; and the column of tabs has keys of its own,
+    /// from every part.
+    fn widens(self, width: Width) -> Option<Widens> {
+        let own = match self {
+            Self::Rail => None,
+            Self::Tree | Self::Stage => Some(-1.),
+            Self::Chat | Self::Reading | Self::List => Some(1.),
+        };
+        match width {
+            Width::Wider => own.map(|wider| Widens::Step(Boundary::Chat, wider)),
+            Width::Narrower => own.map(|wider| Widens::Step(Boundary::Chat, -wider)),
+            Width::TabsWider => Some(Widens::Step(Boundary::Column, 1.)),
+            Width::TabsNarrower => Some(Widens::Step(Boundary::Column, -1.)),
+            Width::Even => Some(Widens::Reset),
+        }
+    }
+}
+
 impl Workspace {
     pub(super) fn act(
         &mut self,
@@ -156,6 +188,20 @@ impl Workspace {
             ),
             Act::CloseTab => self.tabs(Tabs::Close, window, cx),
             Act::Menu => self.tabs(Tabs::Menu, window, cx),
+            Act::Width(width) => {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a count of steps, far below what f32 keeps exactly"
+                )]
+                let steps = times.min(1000) as f32;
+                match Part::of(region).widens(width) {
+                    Some(Widens::Step(boundary, wider)) => {
+                        widths::step(boundary, steps * wider, cx);
+                    }
+                    Some(Widens::Reset) => widths::reset(None, cx),
+                    None => {}
+                }
+            }
         }
     }
 
@@ -404,7 +450,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, moved};
+    use super::{Part, Widens, moved};
     use crate::vim::Region;
     use crate::vim::keymap::{Pick, Toward};
 
@@ -479,6 +525,54 @@ mod tests {
             from(Region::Rail).toward(Toward::Right, no_stage),
             Some(Part::Chat)
         );
+    }
+
+    #[test]
+    fn control_w_widens_the_part_with_the_keyboard() {
+        use crate::vim::keymap::Width;
+        use crate::widths::Boundary;
+
+        let of = |region, width| Part::of(region).widens(width);
+        for region in [
+            Region::Chat,
+            Region::Workspace,
+            Region::Reading,
+            Region::List,
+        ] {
+            assert_eq!(
+                of(region, Width::Wider),
+                Some(Widens::Step(Boundary::Chat, 1.)),
+                "{region:?}"
+            );
+            assert_eq!(
+                of(region, Width::Narrower),
+                Some(Widens::Step(Boundary::Chat, -1.))
+            );
+        }
+        for region in [Region::Page, Region::Code, Region::Tree] {
+            assert_eq!(
+                of(region, Width::Wider),
+                Some(Widens::Step(Boundary::Chat, -1.)),
+                "the stage is wider as the chat is narrower: {region:?}"
+            );
+            assert_eq!(
+                of(region, Width::Narrower),
+                Some(Widens::Step(Boundary::Chat, 1.))
+            );
+        }
+        assert_eq!(of(Region::Rail, Width::Wider), None);
+        assert_eq!(of(Region::Rail, Width::Narrower), None);
+        for region in [Region::Rail, Region::Chat, Region::Page] {
+            assert_eq!(
+                of(region, Width::TabsWider),
+                Some(Widens::Step(Boundary::Column, 1.))
+            );
+            assert_eq!(
+                of(region, Width::TabsNarrower),
+                Some(Widens::Step(Boundary::Column, -1.))
+            );
+            assert_eq!(of(region, Width::Even), Some(Widens::Reset));
+        }
     }
 
     #[test]

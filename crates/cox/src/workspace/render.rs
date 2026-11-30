@@ -5,12 +5,15 @@ use gpui::{
     App, Context, Div, FocusHandle, MouseButton, Window, deferred, div, prelude::*, px, rgb,
 };
 
-use super::{BACKDROP, NewChat, NewProject, NextChat, PreviousChat, ToggleChat, Workspace};
+use super::{
+    BACKDROP, NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace,
+};
 use crate::chat::region::{self, AddRegionToChat};
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::ui::card;
 use crate::vim::hints::{self, Part};
+use crate::widths::{self, Boundary, Room};
 use coxd::theme::{CARD_INNER_RADIUS, CARD_RADIUS, FOCUSED_EDGE, FOREGROUND, GAP, GROUND, UI_FONT};
 
 impl Workspace {
@@ -110,18 +113,59 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Tells the parts the room the window has for them now (see
+    /// [`crate::widths`]).
+    fn measure(&self, window: &Window, cx: &mut App) {
+        let beside = self.centered().is_some_and(|stage| (stage.shows_files)(cx));
+        let room = Room {
+            row: f32::from(window.viewport_size().width) - RAIL_WIDTH - GAP,
+            chat_folded: self.folded,
+            column_folded: crate::stage::tabs_folded(cx),
+            beside: if beside {
+                crate::stage::tree::WIDTH
+            } else {
+                0.
+            },
+        };
+        widths::measure(room, cx);
+    }
+}
+
+impl Workspace {
+    /// What is between the stage's card and the chat's, where the gap
+    /// is: the handle that moves their boundary, or the gap alone beside
+    /// the panel folded.
+    fn render_between(&self, cx: &App) -> gpui::AnyElement {
+        if self.folded {
+            div().flex_shrink_0().w(px(GAP)).into_any_element()
+        } else {
+            widths::handle(Boundary::Chat, cx).into_any_element()
+        }
+    }
+}
+
+impl Workspace {
+    /// The panel of the chat shown, or what it is folded to.
+    fn render_chat(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.folded {
+            self.render_folded(cx).into_any_element()
+        } else {
+            self.render_panel(window, cx).into_any_element()
+        }
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The parts mark again where they are drawn, for a region dragged.
         region::forget_marks();
         hints::forget_marks(window);
         self.keep_rail_moving(cx);
+        self.measure(window, cx);
         let stage = self.render_stage(window, cx);
-        let chat = if self.folded {
-            self.render_folded(cx).into_any_element()
-        } else {
-            self.render_panel(window, cx).into_any_element()
-        };
+        let between = self.render_between(cx);
+        let chat = self.render_chat(window, cx);
         div()
             .track_focus(&self.focus_handle)
             .key_context("Workspace")
@@ -201,10 +245,10 @@ impl Render for Workspace {
                             .min_w_0()
                             .h_full()
                             .flex()
-                            .gap(px(GAP))
                             .py(px(GAP))
                             .pr(px(GAP))
                             .child(stage)
+                            .child(between)
                             .child(chat),
                     ),
             )

@@ -5,7 +5,8 @@
 //! not shown dimmer. A tab an agent is at work on is
 //! marked with a ring of a color of its chat's own, and its icon in it.
 //! Folded, the column is the tabs' icons alone, named where the mouse
-//! rests, which every stage folds or unfolds together.
+//! rests, which every stage folds or unfolds together. Unfolded, it is as
+//! wide as the human made it (see [`crate::widths`]).
 
 use std::cell::Cell;
 
@@ -20,11 +21,8 @@ use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
+use crate::widths;
 use coxd::theme::{BORDER, BUTTON_HOVER, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color};
-
-/// How wide the column is, unfolded and folded.
-const WIDTH: f32 = 200.;
-const FOLDED_WIDTH: f32 = 44.;
 
 /// How tall a tab's row is, and how round.
 const ROW_HEIGHT: f32 = 28.;
@@ -60,8 +58,18 @@ struct Folded(bool);
 
 impl Global for Folded {}
 
-fn is_folded(cx: &App) -> bool {
+pub(super) fn is_folded(cx: &App) -> bool {
     cx.try_global::<Folded>().is_some_and(|folded| folded.0)
+}
+
+/// How wide the column is drawn: folded, or as the human made it (see
+/// [`crate::widths`]).
+pub(super) fn width(cx: &App) -> f32 {
+    if is_folded(cx) {
+        widths::COLUMN_FOLDED
+    } else {
+        widths::drawn(cx).column
+    }
 }
 
 impl Stage {
@@ -79,7 +87,7 @@ impl Stage {
             .id("stage-column")
             .debug_selector(|| "stage-column".to_owned())
             .flex_shrink_0()
-            .w(px(if folded { FOLDED_WIDTH } else { WIDTH }))
+            .w(px(width(cx)))
             .h_full()
             .flex()
             .flex_col()

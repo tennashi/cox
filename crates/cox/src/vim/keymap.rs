@@ -289,6 +289,27 @@ pub enum Act {
     /// Opens the menu of the stage's +, to type what another tab opens
     /// (`t`).
     Menu,
+    /// Changes how wide a part of the window is (`ctrl-w >`).
+    Width(Width),
+}
+
+/// How `ctrl-w` changes the widths of the window's parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    /// The part with the keyboard a step wider, or the count's steps:
+    /// the chat's panel, or the stage (`ctrl-w >`).
+    Wider,
+    /// The part with the keyboard a step narrower, or the count's
+    /// (`ctrl-w <`).
+    Narrower,
+    /// The stage's column of tabs, which the keyboard is never in, a
+    /// step wider, or the count's (`ctrl-w +`).
+    TabsWider,
+    /// The stage's column of tabs a step narrower, or the count's
+    /// (`ctrl-w -`).
+    TabsNarrower,
+    /// Every part as wide as it starts (`ctrl-w =`).
+    Even,
 }
 
 /// Where `ctrl-w` moves the keyboard: left or right along the rail, the
@@ -519,6 +540,11 @@ impl Keymap {
         act(PARTS, &["ctrl-w", "l"], Act::Go(Toward::Right)),
         act(PARTS, &["ctrl-w", "w"], Act::Go(Toward::Round)),
         act(PARTS, &["ctrl-w", "c"], Act::CloseTab),
+        act(PARTS, &["ctrl-w", ">"], Act::Width(Width::Wider)),
+        act(PARTS, &["ctrl-w", "<"], Act::Width(Width::Narrower)),
+        act(PARTS, &["ctrl-w", "+"], Act::Width(Width::TabsWider)),
+        act(PARTS, &["ctrl-w", "-"], Act::Width(Width::TabsNarrower)),
+        act(PARTS, &["ctrl-w", "="], Act::Width(Width::Even)),
         act(PARTS, &["g", "t"], Act::NextTab),
         act(PARTS, &["g", "shift-t"], Act::PreviousTab),
         act(CHAT, &["ctrl-w", "k"], Act::Go(Toward::Up)),
@@ -766,7 +792,7 @@ impl Keymap {
 mod tests {
     use super::{
         Across, Act, Answer, Command, Direction, Follow, Keymap, Kind, Mode, Motion, Pick, Place,
-        Prompt, Reach, Region, Sent, Toward, bind,
+        Prompt, Reach, Region, Sent, Toward, Width, bind,
     };
 
     #[test]
@@ -919,7 +945,24 @@ mod tests {
                 answer(region, &["g", "shift-t"]),
                 Answer::Act(Command::Window(Act::PreviousTab))
             );
+            for (key, width) in [
+                (">", Width::Wider),
+                ("<", Width::Narrower),
+                ("+", Width::TabsWider),
+                ("-", Width::TabsNarrower),
+                ("=", Width::Even),
+            ] {
+                assert_eq!(
+                    answer(region, &["ctrl-w", key]),
+                    Answer::Act(Command::Window(Act::Width(width))),
+                    "{region:?} {key}"
+                );
+            }
         }
+        assert_eq!(
+            Keymap::VIM.answer(Mode::Insert, Region::Chat, &["ctrl-w", ">"]),
+            Answer::None
+        );
         assert_eq!(
             answer(Region::Chat, &["ctrl-w", "k"]),
             Answer::Act(Command::Window(Act::Go(Toward::Up)))
