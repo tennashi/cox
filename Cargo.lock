@@ -1665,6 +1665,8 @@ version = "0.1.2"
 dependencies = [
  "anyhow",
  "cox-acp",
+ "cox-core",
+ "coxd",
  "serde",
  "serde_json",
  "tempfile",

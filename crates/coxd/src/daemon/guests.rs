@@ -1,0 +1,899 @@
+//! The chats this coxd runs for the coxd of another machine, their home,
+//! as guests, and the socket homes reach it on, [`SOCKET`], beside the
+//! window's.
+//!
+//! A home reaches the socket through `cox --mcp <socket>` run over ssh,
+//! which only carries bytes. Each side writes a [`Greeting`] first, a
+//! line of JSON: this coxd `Greeting::Up` with itself, and the home the
+//! same with itself. They talk only when [`peer::agree`] finds a version
+//! both speak. From then on each line is a [`Frame`]: the home asks, this
+//! coxd answers by the same number, and sends, unasked, a [`Batch`] of
+//! each guest the home follows each time the guest changes. Nothing here
+//! is the window's protocol: a home is never asked the window's `Hello`,
+//! so it cannot stop coxd as a window of another build does.
+//!
+//! A guest is an ordinary chat of this coxd's, opened by its home's first
+//! order, [`Order::Open`], in a worktree made for it, its agent set up as
+//! the order says but for what a guest does not get (see
+//! [`crate::agent::mcp::for_guest`]), with no stage. From then on it runs
+//! here as any chat does, its goal and its permissions too, whether its
+//! home is there or not. Of its home's orders, coxd keeps the last it
+//! took, before it does it, so that an order is done once at most,
+//! however often it comes. Of its homes it keeps nothing: what a home was
+//! sent goes with its connection, and a home that comes again says where
+//! it is up to, as a [`Rev`].
+
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+
+use cox_core::entry::Attachment;
+use cox_core::peer::{
+    self, Answered, Ask, Batch, Frame, Greeting, Handle, InstallId, Order, Peer, Phase, Seq,
+    Speaker, Spec, Stands,
+};
+use cox_core::store::{ChatId, Named, ResolvedBy, Rev};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use super::{Daemon, NAME_LENGTH, OpenedBy, State};
+use crate::agent::setup::{Policy, Setup, StageUse};
+use crate::storage;
+use crate::worktrees;
+
+/// The socket homes reach coxd on, in the folder of the window's.
+pub const SOCKET: &str = "peer.sock";
+
+/// What a home elsewhere does, as the daemon hears it. Apart from
+/// [`super::Internal`], which is among the types the window's protocol
+/// is hashed from, so that a change here leaves a window of another
+/// build joined to coxd.
+pub(super) enum HomeSaid {
+    /// A home came, as the connection `id`, to be told on `tell` what
+    /// coxd answers it, and how the guests it follows go.
+    Came {
+        id: u64,
+        tell: UnboundedSender<Frame>,
+    },
+    /// The home of the connection `id` asked `ask`, to be answered by the
+    /// number `asked`.
+    Asked { id: u64, asked: u64, ask: Ask },
+    /// The home of the connection `id` went.
+    Went { id: u64 },
+}
+
+/// The chats coxd runs for homes elsewhere, and the homes there now.
+#[derive(Default)]
+pub(super) struct Guests {
+    /// Each guest, by the handle its home names it by.
+    runs: HashMap<Handle, Guest>,
+    /// The homes there now, by their connections.
+    homes: HashMap<u64, Follower>,
+}
+
+/// A chat coxd runs for its home.
+struct Guest {
+    key: u64,
+    kept: ChatId,
+    /// The last of its home's orders coxd took, as the store keeps it.
+    taken: Seq,
+    /// The lines its home sent, for its agent once it waits for one, as
+    /// the store keeps them with the orders taken.
+    lines: VecDeque<Held>,
+    /// The head of its branch, as last read.
+    head: Option<BranchHead>,
+}
+
+impl Guest {
+    fn new(key: u64, kept: ChatId, taken: Seq, lines: VecDeque<Held>) -> Self {
+        Self {
+            key,
+            kept,
+            taken,
+            lines,
+            head: None,
+        }
+    }
+}
+
+/// The head of a guest's branch, read once `turns_ended` of its turns had
+/// ended, for Git to be asked once a turn, not each time the guest
+/// changes.
+struct BranchHead {
+    turns_ended: u64,
+    commit: Option<String>,
+}
+
+/// A line a guest's home sent its agent.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Held {
+    text: String,
+    attached: Vec<Attachment>,
+    from: Speaker,
+}
+
+/// A home there now.
+struct Follower {
+    /// What it is told: coxd's answers, and the batches of the guests it
+    /// follows.
+    tell: UnboundedSender<Frame>,
+    /// The guests it follows, each with what it was sent last of it.
+    follows: HashMap<Handle, Sent>,
+}
+
+/// What a home was sent last of a guest it follows.
+struct Sent {
+    /// How far the guest's record was written.
+    rev: Rev,
+    /// How it stood, or nothing before the first batch.
+    stands: Option<Stands>,
+}
+
+/// Takes each home that comes to `listener`, telling the daemon, on
+/// `daemon`, that it came, what it asks, and that it went.
+pub(super) async fn serve(listener: UnixListener, daemon: UnboundedSender<HomeSaid>) {
+    let mut last = 0;
+    loop {
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(error) => {
+                tracing::error!("a home could not come: {error}");
+                continue;
+            }
+        };
+        last += 1;
+        tokio::task::spawn_local(connect(last, stream, daemon.clone()));
+    }
+}
+
+/// Serves the home of the connection `id` on `stream`: greets it, and,
+/// once they speak a version in common, passes on what it asks, until it
+/// goes.
+async fn connect(id: u64, stream: UnixStream, daemon: UnboundedSender<HomeSaid>) {
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    if write_line(&mut write, &Greeting::Up(this_coxd()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let home = match lines.next_line().await {
+        Ok(Some(line)) => match serde_json::from_str::<Greeting>(&line) {
+            Ok(Greeting::Up(home)) => home,
+            Ok(greeting) => {
+                tracing::warn!("a home greeted as no coxd does: {greeting:?}");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!("a home said no greeting: {error}");
+                return;
+            }
+        },
+        _ => return,
+    };
+    let version = match peer::agree(peer::SPEAKS, home.speaks) {
+        Ok(version) => version,
+        Err(apart) => {
+            tracing::warn!(
+                home = home.install.as_str(),
+                "a home is not served: {apart}"
+            );
+            return;
+        }
+    };
+    tracing::info!(home = home.install.as_str(), version, "a home came");
+    let (tell, told) = unbounded_channel();
+    if daemon.send(HomeSaid::Came { id, tell }).is_err() {
+        return;
+    }
+    let writes = tokio::task::spawn_local(tell_home(write, told));
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
+                Ok(Frame::Ask { id: asked, ask }) => {
+                    if daemon.send(HomeSaid::Asked { id, asked, ask }).is_err() {
+                        break;
+                    }
+                }
+                Ok(frame) => tracing::warn!("a home said what only a runner says: {frame:?}"),
+                Err(error) => tracing::warn!("a home said what coxd cannot read: {error}"),
+            },
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!("a home could not be heard: {error}");
+                break;
+            }
+        }
+    }
+    let _ = daemon.send(HomeSaid::Went { id });
+    writes.abort();
+}
+
+/// Writes to a home each frame the daemon tells it, `told`, until the
+/// daemon lets it go, or it cannot be written to.
+async fn tell_home(
+    mut write: tokio::net::unix::OwnedWriteHalf,
+    mut told: UnboundedReceiver<Frame>,
+) {
+    while let Some(frame) = told.recv().await {
+        if let Err(error) = write_line(&mut write, &frame).await {
+            tracing::warn!("a home could not be told: {error}");
+            break;
+        }
+    }
+}
+
+/// Writes `said` as a line of JSON.
+async fn write_line(
+    write: &mut tokio::net::unix::OwnedWriteHalf,
+    said: &impl serde::Serialize,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(said)?;
+    line.push(b'\n');
+    write.write_all(&line).await
+}
+
+/// This coxd, as it greets a home.
+fn this_coxd() -> Peer {
+    Peer {
+        install: install(),
+        speaks: peer::SPEAKS,
+        build: serde_json::to_string(&super::wire::VERSION).unwrap_or_default(),
+    }
+}
+
+/// Where the name this data folder was given is kept. Not among
+/// [`storage::Kept`], which is among the types the window's protocol is
+/// hashed from.
+const INSTALL: &str = "state/install";
+
+/// The name this data folder was given, given now if it has none yet: a
+/// name for this run only when it cannot be kept.
+fn install() -> InstallId {
+    let file = storage::root().map(|root| root.join(INSTALL));
+    if let Some(folder) = file.as_deref().and_then(Path::parent) {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let kept = file
+        .as_deref()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|name| InstallId::try_from(name.trim().to_owned()).ok());
+    if let Some(name) = kept {
+        return name;
+    }
+    let mut random = [0_u8; 16];
+    if let Err(error) =
+        std::fs::File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut random))
+    {
+        tracing::error!("this Cox's name is made of the time, not chance: {error}");
+        random[..8].copy_from_slice(&cox_core::store::now().to_le_bytes());
+    }
+    let name = random.iter().fold(String::new(), |mut name, byte| {
+        let _ = write!(name, "{byte:02x}");
+        name
+    });
+    let kept = file
+        .ok_or_else(|| "it has nowhere to keep it".to_owned())
+        .and_then(|file| std::fs::write(file, &name).map_err(|error| error.to_string()));
+    if let Err(why) = kept {
+        tracing::error!("this Cox's name lasts for this run only: {why}");
+    }
+    InstallId::try_from(name).expect("letters and digits name an install")
+}
+
+/// What a guest's conversation stands as, said as a home reads it.
+const fn phase(state: State) -> Phase {
+    match state {
+        State::Idle => Phase::Idle,
+        State::Busy => Phase::Busy,
+        State::Asking => Phase::Asking,
+        State::Stopping => Phase::Stopping,
+        State::Checking => Phase::Checking,
+        State::Closed => Phase::Closed,
+    }
+}
+
+/// How the agent of a guest that works in `folder`, the worktree made for
+/// it, is set up, as its home's `spec` asks: with those of Cox's tools it
+/// asked for that a guest gets, told first which it does not get as its
+/// home keeps what they work on, no stage, and its permission requests
+/// answered as asked, but those that change files only within `folder`.
+fn guest_setup(spec: &Spec, folder: &Path) -> Setup {
+    let asked = spec.tools.as_deref();
+    let at_home = crate::agent::mcp::at_home(asked);
+    let away = (!at_home.is_empty()).then(|| {
+        format!(
+            "This chat runs on another machine for the Cox of its home, which keeps the \
+             project's wiki and research, so Cox's {} are not given here.",
+            at_home.join(", ")
+        )
+    });
+    let context = match (away, spec.context.as_deref()) {
+        (Some(away), Some(given)) => Some(format!("{away}\n\n{given}")),
+        (away, given) => away.or_else(|| given.map(str::to_owned)),
+    };
+    Setup {
+        context,
+        tools: Some(crate::agent::mcp::for_guest(asked)),
+        stage: StageUse::Look,
+        policy: Policy {
+            allow: spec.allow.clone(),
+            reject: spec.reject.clone(),
+            within: Some(folder.to_owned()),
+        },
+        folder: Some(folder.to_owned()),
+        sketch: None,
+    }
+}
+
+/// The lines a guest holds once it took `order`, of those it held,
+/// `lines`: one more for a line, and none once it stops or closes, as a
+/// line sent while it was at work would set it to work again.
+fn held_after(lines: &VecDeque<Held>, order: &Order) -> VecDeque<Held> {
+    match order {
+        Order::Line {
+            text,
+            attached,
+            from,
+        } => {
+            let mut held = lines.clone();
+            held.push_back(Held {
+                text: text.clone(),
+                attached: attached.clone(),
+                from: *from,
+            });
+            held
+        }
+        Order::Stop | Order::Close { .. } => VecDeque::new(),
+        _ => lines.clone(),
+    }
+}
+
+impl Daemon {
+    /// Reads the guests kept, by the chats listed of them.
+    pub(super) fn read_guests(&mut self) {
+        let kept = match self.store.guests() {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::error!("the chats run for homes elsewhere cannot be read: {error:#}");
+                return;
+            }
+        };
+        for guest in kept {
+            let key = self
+                .chats
+                .iter()
+                .chain(&self.archived)
+                .find(|slot| slot.kept == Some(guest.chat))
+                .map(|slot| slot.key);
+            let lines = serde_json::from_str(&guest.held).unwrap_or_else(|error| {
+                tracing::error!("the lines a home sent are lost: {error}");
+                VecDeque::new()
+            });
+            if let Some(key) = key {
+                self.guests.runs.insert(
+                    guest.handle,
+                    Guest::new(key, guest.chat, guest.taken, lines),
+                );
+            }
+        }
+    }
+
+    /// Does what a home did, `said`: a home that came is told, from then
+    /// on, the answers to what it asks, and one that went is forgotten,
+    /// with what it was sent.
+    pub(super) fn hear_home(&mut self, said: HomeSaid) {
+        match said {
+            HomeSaid::Came { id, tell } => {
+                self.guests.homes.insert(
+                    id,
+                    Follower {
+                        tell,
+                        follows: HashMap::new(),
+                    },
+                );
+            }
+            HomeSaid::Asked { id, asked, ask } => {
+                let answer = self.answer_home(id, ask);
+                if let Err(why) = &answer {
+                    tracing::warn!(home = id, "what a home asked is not done: {why}");
+                }
+                if let Some(home) = self.guests.homes.get(&id) {
+                    let _ = home.tell.send(Frame::Answer { id: asked, answer });
+                }
+            }
+            HomeSaid::Went { id } => {
+                if self.guests.homes.remove(&id).is_some() {
+                    tracing::info!(home = id, "a home went");
+                }
+            }
+        }
+    }
+
+    fn answer_home(&mut self, id: u64, ask: Ask) -> Result<Answered, String> {
+        match ask {
+            Ask::Place {
+                project,
+                directory,
+                origin,
+            } => self
+                .place(&project, &directory, origin.as_deref())
+                .map(|repository| Answered::Placed { repository }),
+            Ask::Tell { handle, orders } => self
+                .tell_guest(&handle, orders)
+                .map(|taken| Answered::Told { taken }),
+            Ask::Follow { handle, since } => {
+                self.follow(id, handle, since).map(|()| Answered::Following)
+            }
+            Ask::Ping => Ok(Answered::Pong),
+            Ask::Reply { .. } => Err("no tool call of a chat here waits for its home".to_owned()),
+            Ask::Check => Err("this Cox does not check its agent for another machine".to_owned()),
+            Ask::Unknown => {
+                Err("this Cox, of an older build, does not know what was asked".to_owned())
+            }
+        }
+    }
+
+    /// The folder of the project named `project` among this Cox's own
+    /// projects, made or not.
+    fn project_folder(&self, project: &str) -> Result<PathBuf, String> {
+        let name = project.trim();
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(format!("`{project}` is not the name of a project's folder"));
+        }
+        Ok(self.projects[0]
+            .folder
+            .join(crate::settings::PROJECTS)
+            .join(name))
+    }
+
+    /// The repository of the directory `directory` of the project named
+    /// `project` among this Cox's projects, made with the project's folder
+    /// when either is missing, with `origin` as its remote when it has
+    /// none (see [`worktrees::placed`]). The project is kept and listed.
+    fn place(
+        &mut self,
+        project: &str,
+        directory: &str,
+        origin: Option<&str>,
+    ) -> Result<PathBuf, String> {
+        let folder = self.project_folder(project)?;
+        let repository = worktrees::placed(&folder, directory, origin)?;
+        self.project(folder);
+        Ok(repository)
+    }
+
+    /// Takes the orders its home sent the guest `handle`, in order, but
+    /// those taken already, each kept as taken before it is done, and
+    /// answers the last taken. The first, [`Seq`] 1, opens it.
+    ///
+    /// # Errors
+    ///
+    /// When an order comes before the one ahead of it was taken, or the
+    /// first does not open the guest, or the guest cannot open, with why:
+    /// that order is not taken, nor any after it.
+    fn tell_guest(&mut self, handle: &Handle, orders: Vec<(Seq, Order)>) -> Result<Seq, String> {
+        for (seq, order) in orders {
+            let taken = self
+                .guests
+                .runs
+                .get(handle)
+                .map_or(Seq(0), |guest| guest.taken);
+            if seq <= taken {
+                continue;
+            }
+            if seq.0 != taken.0 + 1 {
+                return Err(format!(
+                    "the order {} of {handle} comes before the order {} was taken",
+                    seq.0,
+                    taken.0 + 1
+                ));
+            }
+            match order {
+                Order::Open(spec) if seq == Seq::OPEN => self.open_guest(handle, *spec)?,
+                _ if seq == Seq::OPEN => {
+                    return Err(format!("the first order of {handle} does not open it"));
+                }
+                order => {
+                    let Some(guest) = self.guests.runs.get_mut(handle) else {
+                        return Err(format!("no chat runs here for {handle}"));
+                    };
+                    let lines = held_after(&guest.lines, &order);
+                    let held = serde_json::to_string(&lines).map_err(|error| error.to_string())?;
+                    match self.store.take(handle, seq, &held) {
+                        Ok(true) => (guest.taken, guest.lines) = (seq, lines),
+                        Ok(false) => {
+                            return Err(format!("the order {} of {handle} is not next", seq.0));
+                        }
+                        Err(error) => {
+                            return Err(format!(
+                                "the order {} of {handle} is not taken: {error:#}",
+                                seq.0
+                            ));
+                        }
+                    }
+                    let key = guest.key;
+                    self.order_guest(key, order);
+                }
+            }
+        }
+        Ok(self
+            .guests
+            .runs
+            .get(handle)
+            .map_or(Seq(0), |guest| guest.taken))
+    }
+
+    /// Opens the guest `handle`, as its home's first order, `spec`, says:
+    /// in the project named so, made with [`Self::place`] before, in a
+    /// worktree made for it of the commit the order names, kept with that
+    /// order taken, and told its first line toward its goal. A worktree
+    /// left there as Cox stopped while it opened the guest before, that
+    /// holds nothing past that commit, it takes over (see
+    /// [`worktrees::make_or_take_over`]), so that the order sent again
+    /// opens the guest.
+    ///
+    /// # Errors
+    ///
+    /// When the project is not here, or the worktree or the chat cannot be
+    /// made, as when a worktree there is another chat's or holds work past
+    /// the commit, with why: nothing is taken, and a worktree made for it
+    /// goes again, for its home to send it again.
+    fn open_guest(&mut self, handle: &Handle, spec: Spec) -> Result<(), String> {
+        let folder = self.project_folder(&spec.project)?;
+        let index = self
+            .project_at(&folder)
+            .filter(|_| folder.is_dir())
+            .ok_or_else(|| format!("this Cox has no project {}: place it first", spec.project))?;
+        let asked = worktrees::Asked {
+            directory: spec.work.directory.clone(),
+            branch: Some(spec.work.branch.clone()),
+            from: Some(spec.work.from.clone()),
+        };
+        let made = worktrees::make_or_take_over(&folder, &asked, |chat| {
+            self.chats
+                .iter()
+                .chain(&self.archived)
+                .any(|slot| slot.kept.is_some_and(|kept| kept.number() == chat))
+        })?;
+        let setup = guest_setup(&spec, &made);
+        let agents = self.spawns.agents();
+        let agent = spec
+            .agent
+            .as_deref()
+            .filter(|id| agents.all().iter().any(|known| known.id == *id));
+        let title: String = spec.title.chars().take(NAME_LENGTH).collect();
+        let kept = match self.store.add_guest(
+            handle,
+            self.projects[index].id,
+            &title,
+            Some(&setup.to_json()),
+            agent,
+        ) {
+            Ok(kept) => kept,
+            Err(error) => {
+                let repository = worktrees::directory_of(&folder, &spec.work.directory);
+                let path = made.to_string_lossy();
+                if let Err(why) =
+                    cox_git::git::run(&repository, &["worktree", "remove", "--force", &path])
+                {
+                    tracing::error!("the worktree of a chat not kept stays: {why}");
+                }
+                return Err(format!("the chat is not kept: {error:#}"));
+            }
+        };
+        if let Err(why) = worktrees::claim(&made, kept.number()) {
+            tracing::error!("the worktree is not marked as the chat's: {why}");
+        }
+        let key = self.open_in(index, OpenedBy::Home { kept }, Some(setup));
+        self.guests.runs.insert(
+            handle.clone(),
+            Guest::new(key, kept, Seq::OPEN, VecDeque::new()),
+        );
+        let store = Rc::clone(&self.store);
+        if let Some(slot) = self.slot_mut(key) {
+            slot.name_as(&title, Named::FirstLine, &store);
+        }
+        if let Some(chat) = self.chat(key) {
+            if let Some(model) = &spec.model {
+                chat.run_with(model);
+            }
+            let opened_by = format!(
+                "{}, on the machine of {}",
+                spec.opened_by,
+                handle.home.as_str()
+            );
+            chat.tell(&opened_by, &spec.first_line, spec.goal);
+        }
+        Ok(())
+    }
+
+    /// Does the order `order`, taken, of the guest `key`, as the window's
+    /// message for a chat of this Cox's does.
+    fn order_guest(&mut self, key: u64, order: Order) {
+        match order {
+            // Held, with the order taken, until it waits for a line.
+            Order::Line { .. } => {}
+            Order::Choose { at, index } => {
+                if let Some(chat) = self.chat(key)
+                    && chat.conversation().asked_at() == Some(at)
+                {
+                    chat.choose(index);
+                }
+            }
+            Order::AnswerQuestion { at, answer } => {
+                if let Some(chat) = self.chat(key)
+                    && chat.conversation().asked_at() == Some(at)
+                {
+                    chat.answer_question(answer);
+                }
+            }
+            Order::Stop => {
+                if let Some(chat) = self.chat(key) {
+                    chat.stop();
+                }
+            }
+            Order::SetGoal { goal } => {
+                if let Some(chat) = self.chat(key) {
+                    chat.set_goal(goal);
+                }
+            }
+            Order::Set { id, value } => {
+                if let Some(chat) = self.chat(key) {
+                    chat.set(&id, &value);
+                }
+            }
+            Order::Close { have } => self.close_guest(key, have.as_deref()),
+            Order::Open(_) | Order::Unknown => {
+                if let Some(chat) = self.chat(key) {
+                    chat.note(
+                        "Its home sent this chat an order Cox does not do here, so it was skipped."
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Closes the guest `key`, its home being done with it:
+    /// marks it done, which closes its agent, and takes away the worktree
+    /// made for it once nothing there is past `have`, the commit of its
+    /// branch its home holds. Closed again, it stays as it is.
+    fn close_guest(&mut self, key: u64, have: Option<&str>) {
+        self.resolve(key, ResolvedBy::Agent);
+        let Some(have) = have else {
+            return;
+        };
+        let Some(slot) = self.slot(key) else {
+            return;
+        };
+        let Some(folder) = slot.setup.as_ref().and_then(|setup| setup.folder.clone()) else {
+            return;
+        };
+        let said = if slot.at_work(Instant::now()) {
+            format!(
+                "The worktree at {} stays: the chat was at work as its home closed it.",
+                folder.display()
+            )
+        } else {
+            match worktrees::take_away_held(&folder, have) {
+                Ok(Some(said)) => said,
+                Ok(None) => return,
+                Err(why) => format!("The worktree at {} stays: {why}.", folder.display()),
+            }
+        };
+        if let Some(chat) = self.chat(key) {
+            chat.note(said);
+        }
+    }
+
+    /// Has the home of the connection `id` follow the guest `handle` from
+    /// `since`: it is sent what the guest's record holds past it, and
+    /// then each change, as the daemon settles (see [`Self::tell_homes`]).
+    fn follow(&mut self, id: u64, handle: Handle, since: Rev) -> Result<(), String> {
+        if !self.guests.runs.contains_key(&handle) {
+            return Err(format!("no chat runs here for {handle}"));
+        }
+        let home = self.guests.homes.get_mut(&id).ok_or("the home went")?;
+        home.follows.insert(
+            handle,
+            Sent {
+                rev: since,
+                stands: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Sends each guest that waits for a line the next its home sent it,
+    /// starting its agent again first if it closed, going on with its
+    /// session.
+    pub(super) fn send_guests_lines(&mut self) {
+        let due: Vec<(Handle, u64)> = self
+            .guests
+            .runs
+            .iter()
+            .filter(|(_, guest)| !guest.lines.is_empty())
+            .map(|(handle, guest)| (handle.clone(), guest.key))
+            .collect();
+        for (handle, key) in due {
+            let state = self
+                .slot(key)
+                .and_then(|slot| slot.chat.as_ref())
+                .map_or(State::Closed, |chat| chat.conversation().state());
+            if !matches!(state, State::Idle | State::Closed) {
+                continue;
+            }
+            let Some(guest) = self.guests.runs.get_mut(&handle) else {
+                continue;
+            };
+            let Some(line) = guest.lines.pop_front() else {
+                continue;
+            };
+            // Kept as gone before it goes, so that it goes once at most.
+            let held = serde_json::to_string(&guest.lines).unwrap_or_default();
+            if let Err(error) = self.store.keep_held(&handle, &held) {
+                tracing::error!("a line a home sent may go twice: {error:#}");
+            }
+            self.reopen(key);
+            let _ = self.start_again(key);
+            let Some(chat) = self.chat(key) else {
+                continue;
+            };
+            let went = match line.from {
+                Speaker::Human => chat.submit(&line.text, line.attached, None),
+                Speaker::Parent | Speaker::Unknown => chat.told(&line.text),
+            };
+            if !went {
+                chat.note(format!(
+                    "A line its home sent did not go to the agent, which does not start: {}",
+                    line.text
+                ));
+            }
+        }
+    }
+
+    /// Sends each home what the record of each guest it follows holds
+    /// past what it was sent of it, with how the guest stands now, when
+    /// either changed: the one way a home both catches up and follows.
+    pub(super) fn tell_homes(&mut self) {
+        let followed: Vec<(u64, Handle)> = self
+            .guests
+            .homes
+            .iter()
+            .flat_map(|(&id, home)| home.follows.keys().map(move |handle| (id, handle.clone())))
+            .collect();
+        for (id, handle) in followed {
+            let Some(stands) = self.stands_of(&handle) else {
+                continue;
+            };
+            let Some(kept) = self.guests.runs.get(&handle).map(|guest| guest.kept) else {
+                continue;
+            };
+            let Some(home) = self.guests.homes.get_mut(&id) else {
+                continue;
+            };
+            let Some(sent) = home.follows.get_mut(&handle) else {
+                continue;
+            };
+            let read = match self.store.since(kept, sent.rev) {
+                Ok(read) => read,
+                Err(error) => {
+                    tracing::error!("what a home follows cannot be read: {error:#}");
+                    continue;
+                }
+            };
+            if read.to == sent.rev && sent.stands.as_ref() == Some(&stands) {
+                continue;
+            }
+            sent.rev = read.to;
+            sent.stands = Some(stands.clone());
+            let _ = home
+                .tell
+                .send(Frame::Batch(Batch::of(handle, read, stands)));
+        }
+    }
+
+    /// How the guest `handle` stands now, as its home is told.
+    fn stands_of(&mut self, handle: &Handle) -> Option<Stands> {
+        let (key, kept, taken) = self
+            .guests
+            .runs
+            .get(handle)
+            .map(|guest| (guest.key, guest.kept, guest.taken))?;
+        let turns_ended = self
+            .store
+            .turns_ended(kept)
+            .inspect_err(|error| tracing::error!("a guest's turns cannot be counted: {error:#}"))
+            .unwrap_or_default();
+        let folder = self
+            .slot(key)?
+            .setup
+            .as_ref()
+            .and_then(|setup| setup.folder.clone());
+        let guest = self.guests.runs.get_mut(handle)?;
+        let commit = match &guest.head {
+            Some(head) if head.turns_ended == turns_ended => head.commit.clone(),
+            _ => {
+                let commit = folder.as_deref().and_then(worktrees::head);
+                guest.head = Some(BranchHead {
+                    turns_ended,
+                    commit: commit.clone(),
+                });
+                commit
+            }
+        };
+        let conversation = self.chat(key)?.conversation();
+        Some(Stands {
+            state: phase(conversation.state()),
+            said: conversation.last_told().map(str::to_owned),
+            asking: conversation.asking_for().map(str::to_owned),
+            turns_ended,
+            taken,
+            commit,
+            wanted: Vec::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cox_core::peer::Work;
+
+    use super::*;
+
+    fn spec(tools: Option<&[&str]>, context: Option<&str>) -> Spec {
+        Spec {
+            project: "shop".to_owned(),
+            title: "Fix".to_owned(),
+            first_line: "Fix it.".to_owned(),
+            opened_by: "Chat 3".to_owned(),
+            context: context.map(str::to_owned),
+            tools: tools.map(|tools| tools.iter().map(|&tool| tool.to_owned()).collect()),
+            allow: vec!["edit:*".to_owned()],
+            reject: vec!["execute:git push*".to_owned()],
+            goal: None,
+            model: None,
+            agent: None,
+            work: Work {
+                directory: "app".to_owned(),
+                branch: "fix".to_owned(),
+                from: "61790c6".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_guest_works_in_its_worktree_with_no_stage_and_is_told_what_its_home_keeps() {
+        let folder = Path::new("/src/shop/worktrees/app/fix");
+        let setup = guest_setup(&spec(None, Some("Keep to the cart.")), folder);
+
+        assert_eq!(setup.tools, Some(vec!["run_command".to_owned()]));
+        assert_eq!(setup.stage, StageUse::Look);
+        assert_eq!(setup.folder.as_deref(), Some(folder));
+        assert_eq!(
+            setup.policy,
+            Policy {
+                allow: vec!["edit:*".to_owned()],
+                reject: vec!["execute:git push*".to_owned()],
+                within: Some(folder.to_owned()),
+            }
+        );
+        let context = setup.context.unwrap();
+        assert!(context.starts_with("This chat runs on another machine"));
+        assert!(context.contains("wiki_read"));
+        assert!(context.ends_with("\n\nKeep to the cart."));
+    }
+
+    #[test]
+    fn a_guest_that_asked_for_none_of_what_its_home_keeps_is_told_nothing_of_it() {
+        let setup = guest_setup(&spec(Some(&["run_command"]), None), Path::new("/w"));
+        assert_eq!(setup.context, None);
+        assert_eq!(setup.tools, Some(vec!["run_command".to_owned()]));
+    }
+}

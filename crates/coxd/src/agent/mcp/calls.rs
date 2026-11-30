@@ -21,6 +21,7 @@ use crate::chat::sketch::Sketch;
 use crate::{raw, wiki, worktrees};
 
 mod android;
+pub(super) mod guest;
 mod mac;
 mod map;
 mod subagent;

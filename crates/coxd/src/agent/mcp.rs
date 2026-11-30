@@ -55,6 +55,7 @@ mod bridge;
 mod calls;
 
 pub use bridge::{OPTION, bridge, bridge_to};
+pub use calls::guest::{at_home, for_guest};
 
 /// The tool that runs a subagent in a chat of its own, in the place of the
 /// agent's own tool for subagents.

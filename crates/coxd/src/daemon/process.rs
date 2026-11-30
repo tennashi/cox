@@ -23,6 +23,10 @@
 //!
 //! Unless the settings turn it off, coxd serves the human's phone a page
 //! of the chats too (see [`super::phone`]).
+//!
+//! The coxd of another machine reaches it on another socket beside the
+//! window's, `run/peer.sock`, to have it run chats for it (see
+//! [`super::guests`]).
 
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -72,6 +76,20 @@ pub fn run(
         let (internal, heard) = unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         tokio::task::spawn_local(accept(listener, to, internal.clone()));
+        let homes = socket.with_file_name(super::guests::SOCKET);
+        let (from_home, from_homes) = unbounded_channel();
+        let homes_bound = match listen(&homes) {
+            Ok(listener) => {
+                tokio::task::spawn_local(super::guests::serve(listener, from_home));
+                std::fs::metadata(&homes)
+                    .ok()
+                    .map(|metadata| metadata.ino())
+            }
+            Err(error) => {
+                tracing::error!("no home elsewhere reaches coxd: {error:#}");
+                None
+            }
+        };
         tokio::task::spawn_local(stop_when_asked(socket.to_owned(), bound, stop));
         tokio::task::spawn_local(schedules(internal.clone()));
         tokio::task::spawn_local(super::pulls::look(internal.clone()));
@@ -118,16 +136,13 @@ pub fn run(
         let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
         daemon.phones = phones;
         daemon.telemetry = telemetry.clone();
-        daemon.serve(None, from_window, heard, stopped).await;
-        // Unless another coxd listens there now, as when the data folder
-        // was made again.
-        if std::fs::metadata(socket)
-            .map(|metadata| metadata.ino())
-            .ok()
-            == Some(bound)
-        {
-            let _ = std::fs::remove_file(socket);
-        }
+        daemon
+            .serve(None, from_window, heard, from_homes, stopped)
+            .await;
+        // The homes' first: a coxd that starts once the window's socket is
+        // gone finds theirs free too, rather than this one's still there.
+        let_go(&homes, homes_bound);
+        let_go(socket, Some(bound));
         tracing::info!("coxd stops");
         Ok(())
     })
@@ -174,6 +189,19 @@ async fn relay(
         None => None,
     };
     Some(Relayed { mocks, ports })
+}
+
+/// Takes away `socket`, which was the file `bound`, unless another coxd
+/// listens there now, as when the data folder was made again.
+fn let_go(socket: &Path, bound: Option<u64>) {
+    if bound.is_some()
+        && std::fs::metadata(socket)
+            .map(|metadata| metadata.ino())
+            .ok()
+            == bound
+    {
+        let _ = std::fs::remove_file(socket);
+    }
 }
 
 /// Listens on `socket`, unless a coxd answers there already: a socket no
