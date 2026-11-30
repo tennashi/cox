@@ -1292,6 +1292,9 @@ function conversation(entries, current) {
     // Before the entries told in a row, those coxd told of them, for what
     // the page reads, are not drawn alone.
     if (at < chat.from) continue;
+    // A line of pictures alone has no words: what the human handed, the
+    // entry after it, is what they said.
+    if (kind === "human" && !value.trim()) continue;
     // Two entries of work or more in a row fold into one place, and so
     // does a tool call alone, to show as a step.
     let end = at;
@@ -1378,7 +1381,7 @@ function entryNode(at, kind, value, asks) {
     case "cox":
       return el("div", { class: "cox-line" }, value);
     case "attached":
-      return el("div", { class: "chips" }, value.map((one) => el("span", { class: "chip" }, el("span", {}, one.label))));
+      return handed(value);
     case "on_step":
       return el("p", { class: "note" }, `on the plan's step: ${value.text}`);
     case "reply":
@@ -1735,6 +1738,31 @@ function question(at, asked, asks) {
   }
   card.append(buttons(answers));
   return card;
+}
+
+// How tall a picture the human handed is drawn, at most, in pixels.
+const TALLEST = 240;
+
+// A picture the human handed, `one`, as Cox keeps it, in the room its
+// size says, no taller than `tallest`: the page does not jump as it
+// loads.
+function picture(one, tallest) {
+  const [width, height] = one.image.size;
+  const scale = Math.min(1, tallest / height);
+  return el("img", {
+    src: `/media/${encodeURIComponent(one.image.file)}`, alt: one.label, loading: "lazy",
+    width: Math.round(width * scale), height: Math.round(height * scale),
+  });
+}
+
+// What the human handed with a line, `attached`: the pictures, then the
+// rest by their names, as the lines of a file handed in the window.
+function handed(attached) {
+  const pictures = attached.filter((one) => one.image);
+  const named = attached.filter((one) => !one.image);
+  return el("div", { class: "handed" },
+    pictures.length ? el("div", { class: "pictures" }, pictures.map((one) => picture(one, TALLEST))) : null,
+    named.length ? el("div", { class: "chips" }, named.map((one) => el("span", { class: "chip" }, el("span", {}, one.label)))) : null);
 }
 
 // A picture or a video shown in the conversation, with its caption, or

@@ -439,6 +439,10 @@ pre code { padding: 0; background: none; font-size: inherit; color: var(--foregr
   text-align: left;
 }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* What the human handed with a line: the pictures over the rest. */
+.handed { display: flex; flex-direction: column; gap: 6px; }
+.pictures { display: flex; flex-wrap: wrap; gap: 6px; }
+.pictures img { max-width: 100%; height: auto; border-radius: 8px; background: var(--raised); }
 .chip {
   display: inline-flex;
   align-items: center;
