@@ -10,13 +10,15 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use cox_core::peer::{
     self, Answered, Ask, Frame, Greeting, Handle, Hosted, Order, Peer, Seq, Spec, Work,
 };
 use cox_core::store::{Resolved, ResolvedBy, Store};
-use coxd::machines::{Dial, Down, Machines, Reached, Up};
+use coxd::machines::{Dial, Down, Machines, NotDone, Reached, Up};
 use coxd::settings::{MACHINE_COX, MACHINE_DATA, Machine};
 use coxd::testing::{run_git, scratch, waits};
 use runner::Runner;
@@ -311,7 +313,10 @@ fn a_coxd_of_an_older_build_that_lists_no_chats_is_reached_all_the_same() {
         let machines = machines(store, relay_to(older));
         machines.reach("sub").await.unwrap();
         assert!(
-            machines.ask("sub", Ask::Guests).await.is_err(),
+            matches!(
+                machines.ask("sub", Ask::Guests).await,
+                Err(NotDone::Refused(_))
+            ),
             "it does not know the question"
         );
         assert_eq!(machines.ask("sub", Ask::Ping).await, Ok(Answered::Pong));
@@ -326,6 +331,11 @@ enum Speaks {
     Older,
     /// Versions no build speaks yet.
     Apart,
+    /// As the older one, but it hangs up once asked where a repository
+    /// is, without answering.
+    HangsUpOnPlace,
+    /// As the older one, but it hangs up once it greeted.
+    Goes,
 }
 
 /// A coxd the test plays on a socket of its own, for each home that
@@ -352,17 +362,21 @@ fn play(speaks: Speaks, stream: std::os::unix::net::UnixStream) {
     let runner = Peer {
         install: "runner-1".to_owned().try_into().unwrap(),
         speaks: match speaks {
-            Speaks::Older => peer::SPEAKS,
             Speaks::Apart => (9, 9),
+            Speaks::Older | Speaks::HangsUpOnPlace | Speaks::Goes => peer::SPEAKS,
         },
         build: "0.1.2".to_owned(),
     };
     say(&Greeting::Up(runner));
+    if matches!(speaks, Speaks::Goes) {
+        return;
+    }
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
         if let Ok(Frame::Ask { id, ask }) = serde_json::from_str::<Frame>(&line) {
             let answer = match ask {
                 Ask::Ping => Ok(Answered::Pong),
+                Ask::Place { .. } if matches!(speaks, Speaks::HangsUpOnPlace) => return,
                 _ => Err("this Cox, of an older build, does not know what was asked".to_owned()),
             };
             say(&Frame::Answer { id, answer });
@@ -435,4 +449,148 @@ fn open(from: &str, branch: &str) -> Order {
         },
         permissions: None,
     }))
+}
+
+#[test]
+fn what_home_asks_is_refused_not_sent_or_unanswered_as_it_went() {
+    let hangs_up = playing(Speaks::HangsUpOnPlace);
+    on_coxd_s_thread(async || {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let down = machines(Rc::clone(&store), shell("exit 255"));
+        let machines = machines(store, relay_to(hangs_up));
+        let place = Ask::Place {
+            project: "shop".to_owned(),
+            directory: "app".to_owned(),
+            origin: None,
+        };
+        assert!(matches!(
+            machines.ask("sub", Ask::Guests).await,
+            Err(NotDone::Refused(_))
+        ));
+        assert!(
+            matches!(
+                machines.ask("sub", place).await,
+                Err(NotDone::Unanswered(_))
+            ),
+            "the coxd there may have done it before the connection ended"
+        );
+
+        assert!(matches!(
+            down.ask("sub", Ask::Ping).await,
+            Err(NotDone::NotSent(_))
+        ));
+    });
+}
+
+#[test]
+fn a_machine_whose_shell_says_something_before_cox_runs_is_reached_all_the_same() {
+    let runner = Runner::start(&scenario());
+    let socket = runner.homes();
+    on_coxd_s_thread(async || {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let dial = Dial {
+            relay: Arc::new(move |_| {
+                let mut command = Command::new("sh");
+                command.args([
+                    "-c",
+                    "echo 'Last login: Sun Nov 30 09:12:01 on ttys001'; echo; \
+                     echo 'Welcome to sub.'; exec \"$0\" --mcp \"$1\"",
+                    env!("CARGO_BIN_EXE_cox-fake-agent"),
+                ]);
+                command.arg(&socket);
+                command
+            }),
+            git: Arc::new(|_, repository| repository.display().to_string()),
+        };
+        let machines = machines(store, dial);
+        machines.reach("sub").await.unwrap();
+        assert_eq!(machines.ask("sub", Ask::Ping).await, Ok(Answered::Pong));
+    });
+}
+
+#[test]
+fn a_machine_whose_coxd_greets_and_goes_is_dialed_again_each_time_later() {
+    let goes = playing(Speaks::Goes);
+    on_coxd_s_thread(async || {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Parent").unwrap();
+        store
+            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .unwrap();
+        let dialed: Arc<Mutex<Vec<Instant>>> = Arc::default();
+        let relay = relay_to(goes);
+        let dial = Dial {
+            relay: {
+                let (dialed, relay) = (Arc::clone(&dialed), relay.relay);
+                Arc::new(move |machine| {
+                    dialed.lock().unwrap().push(Instant::now());
+                    relay(machine)
+                })
+            },
+            git: relay.git,
+        };
+        let machines = machines(store, dial);
+        machines.start();
+        tokio::time::timeout(waits::GIVEN_UP, async {
+            while dialed.lock().unwrap().len() < 4 {
+                // allow-sleep: polls the dials, under the deadline above
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("it is dialed four times");
+        let dialed = dialed.lock().unwrap();
+        let last = dialed[3] - dialed[2];
+        assert!(
+            last >= Duration::from_millis(3500),
+            "the third wait is the longest, though each connection came up: {last:?}"
+        );
+    });
+}
+
+#[test]
+fn a_machine_left_out_of_the_settings_and_listed_again_is_reached() {
+    let runner = Runner::start(&scenario());
+    let socket = runner.homes();
+    on_coxd_s_thread(async || {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Parent").unwrap();
+        store
+            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .unwrap();
+        let reachable = Arc::new(AtomicBool::new(false));
+        let relay = relay_to(socket);
+        let dial = Dial {
+            relay: {
+                let (reachable, relay, down) = (
+                    Arc::clone(&reachable),
+                    relay.relay,
+                    shell("echo 'ssh: connect to host sub port 22: Host is down' >&2; exit 255")
+                        .relay,
+                );
+                Arc::new(move |machine| {
+                    if reachable.load(Ordering::Relaxed) {
+                        relay(machine)
+                    } else {
+                        down(machine)
+                    }
+                })
+            },
+            git: relay.git,
+        };
+        let machines = machines(store, dial);
+        assert!(matches!(
+            machines.reach("sub").await,
+            Err(Down::Unreachable(_))
+        ));
+        machines.relist(Vec::new());
+        // allow-sleep: past its first wait, of 1 s, the connection looks
+        // again and finds the machine left out, which nothing tells of
+        tokio::time::sleep(Duration::from_secs(3)).await;
+
+        reachable.store(true, Ordering::Relaxed);
+        machines.relist(vec![sub()]);
+        machines.reach("sub").await.unwrap();
+        assert_eq!(machines.ask("sub", Ask::Ping).await, Ok(Answered::Pong));
+    });
 }

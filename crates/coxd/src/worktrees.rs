@@ -307,8 +307,100 @@ pub struct Asked {
 /// # Errors
 ///
 /// When the project has no such directory, or it is no repository, or
-/// a worktree of another, or has no such commit, with why.
+/// a worktree of another, or has no such commit, or the branch is no name
+/// Git takes, with why.
 pub fn start_of(project: &Path, asked: &Asked) -> Result<(PathBuf, String), String> {
+    plan(project, asked).map(|planned| (planned.repository, planned.commit))
+}
+
+/// Makes a worktree as `asked` says, of a directory of the project in
+/// `project`, for the chat kept as `chat`, in [`WORKTREES`] in the
+/// project's folder, in a folder of the directory's name, named after
+/// its branch, and answers where it is.
+///
+/// # Errors
+///
+/// When the project has no such directory, or it is no repository, or
+/// Git cannot make the worktree, with why.
+pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf, String> {
+    let planned = plan(project, asked)?;
+    if planned.folder.exists() {
+        return Err(format!(
+            "there is a worktree at {} already: work there, or name another branch",
+            planned.folder.display()
+        ));
+    }
+    add(project, &planned, chat)
+}
+
+/// Makes a worktree as `asked` says, as [`make`] does, or takes over the
+/// one there already when it is what Cox leaves as it stops between
+/// making a worktree and keeping the chat it is for: one that no chat
+/// `kept` says is kept claims, on the branch asked for, with no change
+/// left uncommitted and its head at the commit asked for or behind it.
+///
+/// # Errors
+///
+/// As [`make`]'s, and when the worktree there is another chat's, is on
+/// another branch, or holds work past the commit asked for, saying which.
+pub fn make_or_take_over(
+    project: &Path,
+    asked: &Asked,
+    kept: impl Fn(i64) -> bool,
+) -> Result<PathBuf, String> {
+    let planned = plan(project, asked)?;
+    if !planned.folder.exists() {
+        return add(project, &planned, None);
+    }
+    let there = planned.folder.display();
+    let worktree = of(&planned.repository, project)
+        .into_iter()
+        .find(|worktree| !worktree.gone && canonical(&worktree.path) == canonical(&planned.folder))
+        .ok_or_else(|| {
+            format!("there is a folder at {there} that is no worktree of its repository")
+        })?;
+    if let Some(chat) = worktree.made_for.filter(|&chat| kept(chat)) {
+        return Err(format!("the worktree at {there} is chat {chat}'s"));
+    }
+    if worktree.branch.as_deref() != planned.branch {
+        return Err(format!(
+            "the worktree at {there} is on {}, not on {}",
+            worktree.branch.as_deref().unwrap_or("no branch"),
+            planned.branch.unwrap_or("no branch")
+        ));
+    }
+    let standing = standing(&planned.repository, &worktree.path)?;
+    if standing.changed > 0 {
+        return Err(format!(
+            "the worktree at {there} has {} not committed",
+            files_changed(standing.changed)
+        ));
+    }
+    git(
+        &worktree.path,
+        &["merge-base", "--is-ancestor", "HEAD", &planned.commit],
+    )
+    .map_err(|_| {
+        format!(
+            "the worktree at {there} has commits past {}",
+            planned.commit
+        )
+    })?;
+    Ok(planned.folder)
+}
+
+/// Where a worktree asked as [`make`] takes it goes: of which repository,
+/// at which commit, on which branch, and in which folder.
+struct Planned<'a> {
+    repository: PathBuf,
+    commit: String,
+    branch: Option<&'a str>,
+    folder: PathBuf,
+}
+
+/// Where the worktree `asked`, of a directory of the project in `project`,
+/// goes (see [`make`]).
+fn plan<'a>(project: &Path, asked: &'a Asked) -> Result<Planned<'a>, String> {
     let name = directory_named(&asked.directory)?;
     let repository = directory_of(project, name);
     if !repository.join(".git").exists() {
@@ -344,21 +436,6 @@ pub fn start_of(project: &Path, asked: &Asked) -> Result<(PathBuf, String), Stri
         ],
     )
     .map_err(|_| format!("the repository has no commit {from}"))?;
-    Ok((repository, commit))
-}
-
-/// Makes a worktree as `asked` says, of a directory of the project in
-/// `project`, for the chat kept as `chat`, in [`WORKTREES`] in the
-/// project's folder, in a folder of the directory's name, named after
-/// its branch, and answers where it is.
-///
-/// # Errors
-///
-/// When the project has no such directory, or it is no repository, or
-/// Git cannot make the worktree, with why.
-pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf, String> {
-    let (repository, commit) = start_of(project, asked)?;
-    let name = directory_named(&asked.directory)?;
     let branch = asked
         .branch
         .as_deref()
@@ -373,18 +450,29 @@ pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf,
         None => format!("detached-{}", commit.chars().take(7).collect::<String>()),
     };
     let folder = project.join(WORKTREES).join(name).join(&folder_name);
-    if folder.exists() {
-        return Err(format!(
-            "there is a worktree at {} already: work there, or name another branch",
-            folder.display()
-        ));
-    }
+    Ok(Planned {
+        repository,
+        commit,
+        branch,
+        folder,
+    })
+}
+
+/// Makes the worktree `planned`, of the project in `project`, marked as
+/// the chat's kept as `chat`, when given.
+fn add(project: &Path, planned: &Planned<'_>, chat: Option<i64>) -> Result<PathBuf, String> {
+    let Planned {
+        repository,
+        commit,
+        branch,
+        folder,
+    } = planned;
     std::fs::create_dir_all(folder.parent().unwrap_or(project))
         .map_err(|error| format!("the folder of the worktrees is not made: {error}"))?;
     let path = folder.to_string_lossy().into_owned();
     let exists = branch.is_some_and(|branch| {
         git(
-            &repository,
+            repository,
             &[
                 "rev-parse",
                 "--verify",
@@ -394,16 +482,24 @@ pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf,
         )
         .is_ok()
     });
-    let args: Vec<&str> = match branch {
+    let args: Vec<&str> = match *branch {
         Some(branch) if exists => vec!["worktree", "add", "--quiet", &path, branch],
-        Some(branch) => vec!["worktree", "add", "--quiet", "-b", branch, &path, &commit],
-        None => vec!["worktree", "add", "--quiet", "--detach", &path, &commit],
+        Some(branch) => vec!["worktree", "add", "--quiet", "-b", branch, &path, commit],
+        None => vec!["worktree", "add", "--quiet", "--detach", &path, commit],
     };
-    git(&repository, &args)?;
+    git(repository, &args)?;
     if let Some(chat) = chat {
-        mark(&repository, &folder, chat)?;
+        mark(repository, folder, chat)?;
     }
-    Ok(folder)
+    Ok(folder.clone())
+}
+
+/// How many files changed, in a few words.
+fn files_changed(changed: usize) -> String {
+    match changed {
+        1 => "1 file changed".to_owned(),
+        changed => format!("{changed} files changed"),
+    }
 }
 
 /// `directory`, trimmed, when it names a directory of a project: a folder
@@ -666,13 +762,7 @@ pub fn take_away_held(folder: &Path, have: &str) -> Result<Option<String>, Strin
     let chat = worktree.made_for.ok_or("Cox did not make it")?;
     let standing = standing(&repository, &worktree.path)?;
     if standing.changed > 0 {
-        return Err(format!(
-            "{} not committed",
-            match standing.changed {
-                1 => "1 file changed".to_owned(),
-                changed => format!("{changed} files changed"),
-            }
-        ));
+        return Err(format!("{} not committed", files_changed(standing.changed)));
     }
     git(
         &worktree.path,

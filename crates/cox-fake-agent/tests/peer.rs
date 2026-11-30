@@ -90,8 +90,12 @@ impl Home {
     }
 
     fn tell(&mut self, orders: Vec<(Seq, Order)>) -> Result<Answered, String> {
+        self.tell_as(&handle(), orders)
+    }
+
+    fn tell_as(&mut self, handle: &Handle, orders: Vec<(Seq, Order)>) -> Result<Answered, String> {
         self.ask(Ask::Tell {
-            handle: handle(),
+            handle: handle.clone(),
             orders,
         })
     }
@@ -227,12 +231,18 @@ fn placed(home: &mut Home) -> (String, PathBuf) {
 }
 
 fn open(from: &str) -> Order {
-    open_in(from, None)
+    open_on(from, "fix-cart", None)
 }
 
 /// The order that opens the chat on `from`, its agent in the permission
 /// mode `permissions` if given.
 fn open_in(from: &str, permissions: Option<&str>) -> Order {
+    open_on(from, "fix-cart", permissions)
+}
+
+/// The order that opens the chat on `branch`, made from `from`, its agent
+/// in the permission mode `permissions` if given.
+fn open_on(from: &str, branch: &str, permissions: Option<&str>) -> Order {
     Order::Open(Box::new(Spec {
         project: "shop".to_owned(),
         title: "Fix the cart".to_owned(),
@@ -247,7 +257,7 @@ fn open_in(from: &str, permissions: Option<&str>) -> Order {
         agent: None,
         work: Work {
             directory: "app".to_owned(),
-            branch: "fix-cart".to_owned(),
+            branch: branch.to_owned(),
             from: from.to_owned(),
         },
         permissions: permissions.map(str::to_owned),
@@ -457,6 +467,91 @@ fn a_line_sent_while_the_chat_works_goes_once_after_the_runner_starts_again() {
     );
 }
 
+/// Leaves the worktree that opening the chat on `fix-cart` makes, of the
+/// runner's `repository`, as a runner that stopped before it kept the
+/// chat leaves it.
+fn leave_worktree(runner: &Runner, repository: &Path, from: &str) -> PathBuf {
+    let left = runner.worktree("fix-cart");
+    let path = left.display().to_string();
+    run_git(
+        repository,
+        &["worktree", "add", "--quiet", "-b", "fix-cart", &path, from],
+    )
+    .unwrap();
+    left
+}
+
+#[test]
+fn an_open_sent_again_takes_over_the_worktree_a_crash_left_and_opens_once() {
+    let runner = Runner::start(&scenario());
+    let mirror = Mirror::new();
+    let mut home = Home::reach(&runner.homes());
+    let (from, repository) = placed(&mut home);
+    leave_worktree(&runner, &repository, &from);
+
+    for _ in 0..2 {
+        assert_eq!(
+            home.tell(vec![(Seq::OPEN, open(&from))]),
+            Ok(Answered::Told { taken: Seq::OPEN })
+        );
+    }
+    home.ask(Ask::Follow {
+        handle: handle(),
+        since: Rev::default(),
+    })
+    .unwrap();
+    let batches = mirror.follow_until(&mut home, ended(1));
+    assert_eq!(
+        batches.last().unwrap().head.commit.as_deref(),
+        Some(from.as_str()),
+        "in the worktree left"
+    );
+    assert_eq!(sent(&mirror.entries()), ["Fix the cart."], "opened once");
+}
+
+#[test]
+fn an_open_does_not_take_over_a_worktree_with_work_past_its_commit_or_another_chat_s() {
+    let runner = Runner::start(&scenario());
+    let mut home = Home::reach(&runner.homes());
+    let (from, repository) = placed(&mut home);
+    let left = leave_worktree(&runner, &repository, &from);
+    std::fs::write(left.join("cart.rs"), "fn total() {}\n").unwrap();
+
+    let refused = home.tell(vec![(Seq::OPEN, open(&from))]).unwrap_err();
+    assert!(
+        refused.ends_with("has 1 file changed not committed"),
+        "{refused}"
+    );
+    run_git(&left, &["add", "cart.rs"]).unwrap();
+    run_git(&left, &["commit", "--quiet", "-m", "only here"]).unwrap();
+    let refused = home.tell(vec![(Seq::OPEN, open(&from))]).unwrap_err();
+    assert!(
+        refused.ends_with(&format!("has commits past {from}")),
+        "{refused}"
+    );
+    assert!(
+        home.ask(Ask::Follow {
+            handle: handle(),
+            since: Rev::default(),
+        })
+        .is_err(),
+        "nothing opened"
+    );
+
+    let other: Handle = "home-1/43".parse().unwrap();
+    assert_eq!(
+        home.tell_as(&other, vec![(Seq::OPEN, open_on(&from, "fix-total", None))]),
+        Ok(Answered::Told { taken: Seq::OPEN })
+    );
+    let refused = home
+        .tell(vec![(Seq::OPEN, open_on(&from, "fix-total", None))])
+        .unwrap_err();
+    assert!(
+        refused.starts_with("the worktree at ") && refused.contains(" is chat "),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_chat_runs_in_the_permission_mode_its_home_asks_for() {
     let mode = json!({
@@ -532,12 +627,7 @@ fn a_chat_closed_twice_takes_its_worktree_away_once_home_holds_its_commits() {
     })
     .unwrap();
     mirror.follow_until(&mut home, ended(1));
-    let worktree = runner
-        .projects
-        .join("shop")
-        .join("worktrees")
-        .join("app")
-        .join("fix-cart");
+    let worktree = runner.worktree("fix-cart");
     assert!(worktree.is_dir(), "the chat works in a worktree of its own");
 
     let close = || Order::Close {
@@ -576,12 +666,7 @@ fn a_chat_closed_with_commits_home_does_not_hold_keeps_its_worktree() {
     })
     .unwrap();
     mirror.follow_until(&mut home, ended(1));
-    let worktree = runner
-        .projects
-        .join("shop")
-        .join("worktrees")
-        .join("app")
-        .join("fix-cart");
+    let worktree = runner.worktree("fix-cart");
     run_git(
         &worktree,
         &["commit", "--quiet", "--allow-empty", "-m", "only here"],

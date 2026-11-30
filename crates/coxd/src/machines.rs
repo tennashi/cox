@@ -52,6 +52,16 @@ const GREETING_WAIT: Duration = Duration::from_secs(30);
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LAST_WAIT: Duration = Duration::from_mins(5);
 
+/// How long a connection lasts for the wait after it ends to start again
+/// from [`FIRST_WAIT`]: one that ends sooner, as when the coxd there
+/// greets and goes, waits longer each time.
+const STEADY: Duration = Duration::from_mins(1);
+
+/// How many lines the machine may say before the greeting, which home
+/// lets go of, as a shell's startup files there print before Cox's relay
+/// runs.
+const LINES_BEFORE_GREETING: usize = 20;
+
 /// How home reaches a machine: what runs Cox's relay there, `ssh` (see
 /// [`ssh`]), and where Git reaches a repository there, over `ssh` too; or,
 /// in a test, a command and a path that reach a coxd on this machine.
@@ -164,6 +174,29 @@ impl fmt::Display for Down {
     }
 }
 
+/// Why what home asked of the coxd of a machine was not done, as far as
+/// home can tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotDone {
+    /// The coxd there answered that it could not do it: why.
+    Refused(String),
+    /// It did not reach the coxd there, which so did not do it: why.
+    NotSent(String),
+    /// It went, but the connection ended before the answer came, so the
+    /// coxd there may have done it: why.
+    Unanswered(String),
+}
+
+impl fmt::Display for NotDone {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::NotSent(why) | Self::Unanswered(why) => {
+                formatter.write_str(why)
+            }
+        }
+    }
+}
+
 /// The machines of the settings, and home's connection to each that was
 /// needed or asked for in this run.
 pub struct Machines {
@@ -236,7 +269,7 @@ struct Dialed {
 /// What is asked of the coxd of a machine, and where its answer goes.
 struct Asking {
     ask: Ask,
-    answer: oneshot::Sender<Result<Answered, String>>,
+    answer: oneshot::Sender<Result<Answered, NotDone>>,
 }
 
 impl Machines {
@@ -357,16 +390,18 @@ impl Machines {
     ///
     /// # Errors
     ///
-    /// Why the machine is not reached, or the connection ended before it
-    /// answered, or why it could not do what was asked.
-    pub async fn ask(&self, name: &str, ask: Ask) -> Result<Answered, String> {
-        self.reach(name).await.map_err(|down| down.to_string())?;
+    /// Why it was not done: the machine is not reached, the coxd there
+    /// could not do it, or the connection ended before it answered.
+    pub async fn ask(&self, name: &str, ask: Ask) -> Result<Answered, NotDone> {
+        self.reach(name)
+            .await
+            .map_err(|down| NotDone::NotSent(down.to_string()))?;
         let asks = self
             .links
             .borrow()
             .get(name)
             .map(|link| link.asks.clone())
-            .ok_or_else(|| Down::NotListed(name.to_owned()).to_string())?;
+            .ok_or_else(|| NotDone::NotSent(Down::NotListed(name.to_owned()).to_string()))?;
         asked(&asks, ask).await
     }
 
@@ -406,7 +441,10 @@ impl Machines {
             handle: self.shared.handle(away),
             since,
         };
-        self.ask(name, follow).await.map(|_| ())
+        self.ask(name, follow)
+            .await
+            .map(|_| ())
+            .map_err(|why| why.to_string())
     }
 
     /// Makes the machine `name` ready for a chat that works on `work`, of
@@ -435,7 +473,7 @@ impl Machines {
             directory: work.directory.clone(),
             origin,
         };
-        let repository = match self.ask(name, place).await? {
+        let repository = match self.ask(name, place).await.map_err(|why| why.to_string())? {
             Answered::Placed { repository } => repository,
             answer => return Err(format!("it answered {answer:?} to where its repository is")),
         };
@@ -486,6 +524,9 @@ impl Machines {
     fn link(&self, name: &str) -> Option<(watch::Receiver<Dialed>, Rc<Notify>)> {
         self.shared.machine(name)?;
         let mut links = self.links.borrow_mut();
+        // One that ended, as the machine left the settings, is started anew
+        // for the machine listed again.
+        links.retain(|_, link| !link.asks.is_closed());
         let link = links.entry(name.to_owned()).or_insert_with(|| {
             let (tell, dialed) = watch::channel(Dialed {
                 reached: Reached::Untried,
@@ -508,13 +549,16 @@ impl Machines {
 }
 
 /// Sends `ask` on `asks`, and answers what the coxd there answered.
-async fn asked(asks: &UnboundedSender<Asking>, ask: Ask) -> Result<Answered, String> {
+async fn asked(asks: &UnboundedSender<Asking>, ask: Ask) -> Result<Answered, NotDone> {
     let (answer, answered) = oneshot::channel();
     asks.send(Asking { ask, answer })
-        .map_err(|_| "the connection is gone".to_owned())?;
-    answered
-        .await
-        .unwrap_or_else(|_| Err("the connection ended before the answer came".to_owned()))
+        .map_err(|_| NotDone::NotSent("the connection is gone".to_owned()))?;
+    // Dropped unanswered, it may have gone: Cox let the connection go.
+    answered.await.unwrap_or_else(|_| {
+        Err(NotDone::Unanswered(
+            "the connection ended before the answer came".to_owned(),
+        ))
+    })
 }
 
 /// Runs `ssh` to the machine, which runs Cox's relay there, `<cox> --mcp
@@ -610,7 +654,7 @@ async fn connect(
             runner = connection.up.runner.as_str(),
             "reached"
         );
-        wait = FIRST_WAIT;
+        let up_at = tokio::time::Instant::now();
         tell.send_modify(|dialed| {
             dialed.reached = Reached::Up(connection.up.clone());
             dialed.dials += 1;
@@ -619,6 +663,9 @@ async fn connect(
         let why = connection.serve(&mut asked, &shared, &asks).await;
         synced.abort();
         tracing::info!(machine = name.as_str(), "the connection ended: {why}");
+        if up_at.elapsed() >= STEADY {
+            wait = FIRST_WAIT;
+        }
         down(&tell, why.clone());
         refuse(&mut asked, &why);
     }
@@ -649,7 +696,7 @@ fn down(tell: &watch::Sender<Dialed>, why: Down) {
 /// Answers what waits to be asked of a machine that is down, `why`.
 fn refuse(asked: &mut UnboundedReceiver<Asking>, why: &Down) {
     while let Ok(asking) = asked.try_recv() {
-        let _ = asking.answer.send(Err(why.to_string()));
+        let _ = asking.answer.send(Err(NotDone::NotSent(why.to_string())));
     }
 }
 
@@ -681,7 +728,8 @@ async fn dial(machine: &Machine, shared: &Shared) -> Result<Joined, Down> {
     };
     let errors = tokio::task::spawn_local(last_said(errors));
     let mut read = BufReader::new(read).lines();
-    let greeting = match tokio::time::timeout(GREETING_WAIT, read.next_line()).await {
+    let first = first_json(&mut read, &machine.name);
+    let greeting = match tokio::time::timeout(GREETING_WAIT, first).await {
         Err(_) => {
             return Err(Down::Unreachable(format!(
                 "nothing answered in {} seconds",
@@ -722,6 +770,26 @@ async fn dial(machine: &Machine, shared: &Shared) -> Result<Joined, Down> {
         read,
         errors,
     })
+}
+
+/// The first line `read` says that is JSON, as a greeting is, letting go
+/// of up to [`LINES_BEFORE_GREETING`] lines before it that are not, and
+/// telling the log of each; past those, the next line, whatever it is.
+async fn first_json(
+    read: &mut tokio::io::Lines<BufReader<ChildStdout>>,
+    machine: &str,
+) -> std::io::Result<Option<String>> {
+    for _ in 0..LINES_BEFORE_GREETING {
+        let Some(line) = read.next_line().await? else {
+            return Ok(None);
+        };
+        if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
+            return Ok(Some(line));
+        }
+        let said: String = line.chars().take(200).collect();
+        tracing::info!(machine, "let go of a line said before the greeting: {said}");
+    }
+    read.next_line().await
 }
 
 /// Why the relay ended, `child`, as how it ended and what it said on
@@ -773,7 +841,7 @@ impl Joined {
         shared: &Rc<Shared>,
         asks: &UnboundedSender<Asking>,
     ) -> Down {
-        let mut waiting: HashMap<u64, oneshot::Sender<Result<Answered, String>>> = HashMap::new();
+        let mut waiting: HashMap<u64, oneshot::Sender<Result<Answered, NotDone>>> = HashMap::new();
         let mut numbered = 0;
         let lost = loop {
             tokio::select! {
@@ -781,7 +849,7 @@ impl Joined {
                     Ok(Some(line)) => match serde_json::from_str::<Frame>(&line) {
                         Ok(Frame::Answer { id, answer }) => {
                             if let Some(waits) = waiting.remove(&id) {
-                                let _ = waits.send(answer);
+                                let _ = waits.send(answer.map_err(NotDone::Refused));
                             }
                         }
                         Ok(Frame::Batch(batch)) => mirrored(shared, asks, batch),
@@ -799,21 +867,25 @@ impl Joined {
                     let mut line = match serde_json::to_vec(&Frame::Ask { id: numbered, ask }) {
                         Ok(line) => line,
                         Err(error) => {
-                            let _ = answer.send(Err(error.to_string()));
+                            let _ = answer.send(Err(NotDone::NotSent(error.to_string())));
                             continue;
                         }
                     };
                     line.push(b'\n');
+                    // A line not written whole is not read there.
                     if let Err(error) = self.write.write_all(&line).await {
-                        let _ = answer.send(Err(error.to_string()));
-                        break Some(format!("it could not be told: {error}"));
+                        let why = format!("it could not be told: {error}");
+                        let _ = answer.send(Err(NotDone::NotSent(why.clone())));
+                        break Some(why);
                     }
                     waiting.insert(numbered, answer);
                 }
             }
         };
         for (_, waits) in waiting {
-            let _ = waits.send(Err("the connection ended before the answer came".to_owned()));
+            let _ = waits.send(Err(NotDone::Unanswered(
+                "the connection ended before the answer came".to_owned(),
+            )));
         }
         let status = tokio::time::timeout(Duration::from_secs(2), self.child.wait())
             .await

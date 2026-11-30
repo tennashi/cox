@@ -575,13 +575,18 @@ impl Daemon {
     /// Opens the guest `handle`, as its home's first order, `spec`, says:
     /// in the project named so, made with [`Self::place`] before, in a
     /// worktree made for it of the commit the order names, kept with that
-    /// order taken, and told its first line toward its goal.
+    /// order taken, and told its first line toward its goal. A worktree
+    /// left there as Cox stopped while it opened the guest before, that
+    /// holds nothing past that commit, it takes over (see
+    /// [`worktrees::make_or_take_over`]), so that the order sent again
+    /// opens the guest.
     ///
     /// # Errors
     ///
     /// When the project is not here, or the worktree or the chat cannot be
-    /// made, with why: nothing is taken, and a worktree made for it goes
-    /// again, for its home to send it again.
+    /// made, as when a worktree there is another chat's or holds work past
+    /// the commit, with why: nothing is taken, and a worktree made for it
+    /// goes again, for its home to send it again.
     fn open_guest(&mut self, handle: &Handle, spec: Spec) -> Result<(), String> {
         let folder = self.project_folder(&spec.project)?;
         let index = self
@@ -593,7 +598,12 @@ impl Daemon {
             branch: Some(spec.work.branch.clone()),
             from: Some(spec.work.from.clone()),
         };
-        let made = worktrees::make(&folder, &asked, None)?;
+        let made = worktrees::make_or_take_over(&folder, &asked, |chat| {
+            self.chats
+                .iter()
+                .chain(&self.archived)
+                .any(|slot| slot.kept.is_some_and(|kept| kept.number() == chat))
+        })?;
         let setup = guest_setup(&spec, &made);
         let agents = self.spawns.agents();
         let agent = spec

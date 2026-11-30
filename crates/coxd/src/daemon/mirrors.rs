@@ -470,9 +470,9 @@ impl Daemon {
                 Err(why)
                     if matches!(machines.reached(&machine), crate::machines::Reached::Up(_)) =>
                 {
-                    Err(why)
+                    Err(why.to_string())
                 }
-                Err(why) => Ok(Some(why)),
+                Err(why) => Ok(Some(why.to_string())),
             };
             let _ = said.send(AwaySaid::Told {
                 key,

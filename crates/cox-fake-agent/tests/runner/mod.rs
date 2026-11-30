@@ -90,6 +90,16 @@ impl Runner {
         }
     }
 
+    /// Where it makes the worktree of the project `shop`'s directory
+    /// `app` for a chat on `branch`.
+    pub fn worktree(&self, branch: &str) -> PathBuf {
+        self.projects
+            .join("shop")
+            .join("worktrees")
+            .join("app")
+            .join(branch)
+    }
+
     /// The socket homes reach it on.
     pub fn homes(&self) -> PathBuf {
         self.socket.with_file_name("peer.sock")
