@@ -36,6 +36,12 @@ const WIRE: &[&str] = &["coxd", "daemon", "wire"];
 /// no type does.
 const SAID: &[&str] = &["Hello", "ToDaemon", "FromDaemon", "REVISION"];
 
+/// The sources of what two coxds say to each other, which is versioned
+/// by hand (`cox_core::peer::SPEAKS`) and no part of what a window and
+/// coxd say: were a type a window is told of a type defined there, a
+/// change between coxds would turn away the windows of other builds.
+const APART: &[&str] = &["../cox-core/src/peer.rs"];
+
 /// The sources of what coxd does: its code and what it serves, the crates
 /// of Cox's own it runs, and the versions of all the others.
 const DAEMON: &[&str] = &[
@@ -62,7 +68,8 @@ fn main() {
 }
 
 /// The hash of the types that go between a window and coxd: those
-/// [`SAID`] names, and each type their fields are of, in turn.
+/// [`SAID`] names, and each type their fields are of, in turn. None of
+/// them may be of [`APART`].
 fn protocol() -> Hash {
     let mut sources = Sources::default();
     for &(name, folder) in PROTOCOL {
@@ -75,6 +82,7 @@ fn protocol() -> Hash {
         }
     }
     let said = sources.said().unwrap_or_else(|unclear| panic!("{unclear}"));
+    apart(&said, APART).unwrap_or_else(|shared| panic!("{shared}"));
     let mut hash = Hash::new();
     let mut listed = String::new();
     for (name, definition) in said {
@@ -84,6 +92,24 @@ fn protocol() -> Hash {
     let out = std::env::var_os("OUT_DIR").expect("Cargo names where a build script writes");
     fs::write(Path::new(&out).join("protocol.txt"), listed).expect("`OUT_DIR` is writable");
     hash
+}
+
+/// Refuses what `said` has from the `files` of what is kept apart from
+/// it. It goes by where a type is defined and not by its name, as a
+/// type there may share a name with one that is said.
+fn apart(said: &[(String, &Definition)], files: &[&str]) -> Result<(), String> {
+    let shared: Vec<&str> = said
+        .iter()
+        .filter(|(_, definition)| files.iter().any(|file| definition.file == Path::new(file)))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    if shared.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{files:?} define {shared:?}, which a window and coxd say: a change between \
+         coxds would change `COX_PROTOCOL`, so say a type of the wire's own instead"
+    ))
 }
 
 /// The module the file at `within` a crate's sources is, by its path from
@@ -671,6 +697,27 @@ mod tests {
             said(&sources),
             ["cox_core::entry::Check", "coxd::github::Check"]
         );
+    }
+
+    #[test]
+    fn a_type_said_from_a_file_kept_apart_is_refused_and_its_namesake_is_not() {
+        let peer = (
+            &["cox_core", "peer"][..],
+            "pub struct Written; pub struct Batch;",
+        );
+        let entry = (&["cox_core", "entry"][..], "pub struct Written;");
+        let apart = |hello| {
+            let sources = sources(hello, &[peer, entry]);
+            let said = sources.said().expect("the sources are clear");
+            super::apart(&said, &["cox_core/peer.rs"])
+        };
+        assert_eq!(
+            apart("pub struct Hello { written: cox_core::entry::Written }"),
+            Ok(())
+        );
+        let shared = apart("pub struct Hello { batch: cox_core::peer::Batch }")
+            .expect_err("`Batch` is of the file kept apart");
+        assert!(shared.contains("cox_core::peer::Batch"), "{shared}");
     }
 
     #[test]

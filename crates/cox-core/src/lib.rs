@@ -11,6 +11,8 @@
 //! - [`list`] is a list of which one item is shown, as a stage's tabs
 //!   are, and a window's chats.
 //! - [`store`] keeps all of it in `SQLite`.
+//! - [`peer`] is what two coxds say to each other about a chat that one
+//!   runs for the other.
 //! - [`moved`] makes what is kept of a folder name where it moved, and
 //!   [`folder`] says when a folder is taken.
 //! - [`address`] decodes an address's escapes, and [`quit`] is how a
@@ -23,6 +25,7 @@ pub mod folder;
 pub mod goal;
 pub mod list;
 pub mod moved;
+pub mod peer;
 pub mod quit;
 pub mod settings;
 pub mod store;
