@@ -58,6 +58,8 @@
   <div class="card">
     <p id="failed" hidden></p>
     <p id="held" hidden></p>
+    <p id="refused" hidden></p>
+    <div id="handing" hidden></div>
     <form id="goal-form" hidden>
       <label for="goal-line">GOAL · WORDS, OR $ AND A COMMAND · EMPTY CLEARS IT</label>
       <input id="goal-line" autocomplete="off" enterkeyhint="done" placeholder="$ cargo xtask ci">
@@ -72,6 +74,10 @@
     </form>
     <div id="commands" role="listbox" aria-label="The agent's commands" hidden></div>
     <form id="compose" hidden>
+      <button id="pick" type="button" aria-label="Hand pictures">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+      </button>
+      <input id="pictures" type="file" accept="image/*" multiple hidden>
       <textarea id="line" rows="1" aria-label="A line to the agent"></textarea>
       <div class="compose-row">
         <button id="stop" type="button" aria-label="Stop the turn" hidden>

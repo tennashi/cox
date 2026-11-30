@@ -33,11 +33,24 @@ const compose = {
   changesCount: document.getElementById("changes-count"),
   failed: document.getElementById("failed"),
   held: document.getElementById("held"),
+  pick: document.getElementById("pick"),
+  pictures: document.getElementById("pictures"),
+  handing: document.getElementById("handing"),
+  refused: document.getElementById("refused"),
   commands: document.getElementById("commands"),
 };
 // The line the human sent while the agent was at work, which goes once
-// the turn ends, as the window's does.
+// the turn ends, as the window's does: { text, attached }, its words and
+// what it hands, as `handing.attached` was when it was sent.
 let held = null;
+// What the human hands with the line they write: `attached`, the
+// pictures Cox keeps, each as coxd answered it on /picture, which go back
+// to it with the line as they are; `taking`, the files on their way to
+// coxd, one after another, as `going` ends; and `refused`, why coxd kept
+// those it did not, each by its name. A chat's own: another chat starts
+// with nothing handed.
+const nothingHanded = () => ({ attached: [], taking: [], refused: [], going: Promise.resolve() });
+let handing = nothingHanded();
 const head = {
   back: document.getElementById("back"),
   switcher: document.getElementById("switcher"),
@@ -1292,6 +1305,9 @@ function conversation(entries, current) {
     // Before the entries told in a row, those coxd told of them, for what
     // the page reads, are not drawn alone.
     if (at < chat.from) continue;
+    // A line of pictures alone has no words: what the human handed, the
+    // entry after it, is what they said.
+    if (kind === "human" && !value.trim()) continue;
     // Two entries of work or more in a row fold into one place, and so
     // does a tool call alone, to show as a step.
     let end = at;
@@ -1378,7 +1394,7 @@ function entryNode(at, kind, value, asks) {
     case "cox":
       return el("div", { class: "cox-line" }, value);
     case "attached":
-      return el("div", { class: "chips" }, value.map((one) => el("span", { class: "chip" }, el("span", {}, one.label))));
+      return handed(value);
     case "on_step":
       return el("p", { class: "note" }, `on the plan's step: ${value.text}`);
     case "reply":
@@ -1735,6 +1751,31 @@ function question(at, asked, asks) {
   }
   card.append(buttons(answers));
   return card;
+}
+
+// How tall a picture the human handed is drawn, at most, in pixels.
+const TALLEST = 240;
+
+// A picture the human handed, `one`, as Cox keeps it, in the room its
+// size says, no taller than `tallest`: the page does not jump as it
+// loads.
+function picture(one, tallest) {
+  const [width, height] = one.image.size;
+  const scale = Math.min(1, tallest / height);
+  return el("img", {
+    src: `/media/${encodeURIComponent(one.image.file)}`, alt: one.label, loading: "lazy",
+    width: Math.round(width * scale), height: Math.round(height * scale),
+  });
+}
+
+// What the human handed with a line, `attached`: the pictures, then the
+// rest by their names, as the lines of a file handed in the window.
+function handed(attached) {
+  const pictures = attached.filter((one) => one.image);
+  const named = attached.filter((one) => !one.image);
+  return el("div", { class: "handed" },
+    pictures.length ? el("div", { class: "pictures" }, pictures.map((one) => picture(one, TALLEST))) : null,
+    named.length ? el("div", { class: "chips" }, named.map((one) => el("span", { class: "chip" }, el("span", {}, one.label)))) : null);
 }
 
 // A picture or a video shown in the conversation, with its caption, or
@@ -2255,25 +2296,113 @@ function takesLines(chat) {
   return Boolean(chat.steers) && (chat.state === "Busy" || chat.state === "Asking");
 }
 
-function hold(text) {
-  held = text;
+function hold(line) {
+  held = line;
   compose.held.hidden = held === null;
-  compose.held.textContent = held === null ? "" : `Goes once this turn ends: ${shorten(held, 80)}`;
+  if (held === null) return;
+  const pictures = held.attached.length === 1 ? "1 picture" : `${held.attached.length} pictures`;
+  const said = [held.text && shorten(held.text, 80), held.attached.length && pictures].filter(Boolean);
+  compose.held.textContent = `Goes once this turn ends: ${said.join(" + ")}`;
 }
 
+// Sends the line held, or, when coxd would not take it, puts it back in
+// the input, with what it hands.
 async function sendHeld() {
-  const text = held;
+  const line = held;
   hold(null);
-  if (!(await act({ Submit: { key: chat.key, text } }))) compose.line.value = text;
+  if (await act({ Submit: { key: chat.key, text: line.text, attached: line.attached } })) return;
+  compose.line.value = line.text;
+  handing.attached.unshift(...line.attached);
+  drawHanding();
 }
+
+// The tiles of what the human hands, by what each is of, a picture kept
+// or a file on its way: a tile made again would load its picture again.
+const tiles = new WeakMap();
+
+function tile(of, make) {
+  if (!tiles.has(of)) tiles.set(of, make());
+  return tiles.get(of);
+}
+
+// What the human hands with the line, over the input: the pictures kept,
+// each with what takes it away, then those on their way to Cox; why
+// those Cox did not keep were refused; and Send, which waits for the
+// last to be kept.
+function drawHanding() {
+  const drawn = handing;
+  settle(compose.handing, [
+    ...drawn.attached.map((one) => tile(one, () => el("div", { class: "tile" },
+      el("img", { src: `/media/${encodeURIComponent(one.image.file)}`, alt: one.label }),
+      el("button", {
+        type: "button",
+        "aria-label": `Take ${one.label} away`,
+        onclick: () => {
+          drawn.attached.splice(drawn.attached.indexOf(one), 1);
+          drawHanding();
+        },
+      }, "×")))),
+    ...drawn.taking.map((file) => tile(file, () => el("div", { class: "tile taking", role: "status" }, `Sending ${file.name}`))),
+  ]);
+  compose.handing.hidden = !compose.handing.firstChild;
+  compose.refused.textContent = `Not taken: ${drawn.refused.join("; ")}`;
+  compose.refused.hidden = !drawn.refused.length;
+  compose.send.disabled = drawn.taking.length > 0;
+}
+
+// Sends `file` to coxd to keep as a picture for the line, and holds what
+// it answers, which hands it: or says why coxd would not keep it.
+async function send(file, into) {
+  try {
+    const answer = await fetch(`/picture?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "X-Cox": "phone" },
+      body: file,
+    });
+    if (answer.ok) into.attached.push(await answer.json());
+    else into.refused.push(`${file.name}: ${await answer.text()}`);
+  } catch (_) {
+    into.refused.push(`${file.name}: it did not reach Cox`);
+  }
+  into.taking.splice(into.taking.indexOf(file), 1);
+  if (into === handing) drawHanding();
+}
+
+// Takes `files` as pictures to hand with the line, one after another, in
+// the order the human picked them.
+function take(files) {
+  const into = handing;
+  into.refused = [];
+  for (const file of files) {
+    into.taking.push(file);
+    into.going = into.going.then(() => send(file, into));
+  }
+  drawHanding();
+}
+
+compose.pick.addEventListener("click", () => compose.pictures.click());
+compose.pictures.addEventListener("change", () => {
+  take([...compose.pictures.files]);
+  // So that picking the same file again is a change.
+  compose.pictures.value = "";
+});
+compose.line.addEventListener("paste", (event) => {
+  const files = [...event.clipboardData.files];
+  if (!files.length) return;
+  event.preventDefault();
+  take(files);
+});
 
 compose.form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = compose.line.value.trim();
-  if (!text || !chat) return;
+  const { attached, taking } = handing;
+  if (!chat || taking.length || (!text && !attached.length)) return;
   compose.line.value = "";
   grow();
-  hold(text);
+  handing = nothingHanded();
+  drawHanding();
+  hold({ text, attached });
   if (takesLines(chat)) await sendHeld();
 });
 compose.stop.addEventListener("click", () => {
@@ -3201,6 +3330,8 @@ window.addEventListener("hashchange", () => {
   opened.clear();
   compose.line.value = "";
   hold(null);
+  handing = nothingHanded();
+  drawHanding();
   compose.goal.hidden = true;
   compose.sketch.hidden = true;
   compose.failed.hidden = true;
