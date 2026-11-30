@@ -474,7 +474,10 @@ pub(crate) fn spawn_known(
 /// What the human handed, as blocks of the prompt: what it says, with
 /// where it is from, then its picture, if it has one.
 fn handed_blocks(attachment: Attachment) -> impl Iterator<Item = Block> {
-    let picture = attachment.picture.map(Block::Picture);
+    let picture = attachment.picture.map(|path| Block::Picture {
+        path,
+        mime: "image/png",
+    });
     [Block::Quote {
         uri: attachment.uri,
         text: attachment.text,

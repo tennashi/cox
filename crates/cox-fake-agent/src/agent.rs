@@ -676,7 +676,9 @@ fn tool(kind: &str, fields: &Map<String, Value>, cwd: &str, result: &str) -> Val
 
 /// What the agent reads of a block of a prompt, as `claude-agent-acp`
 /// reads it: its text, or a file it points to as a Markdown link, after
-/// which the file's text, when the block has it, as `<context>`.
+/// which the file's text, when the block has it, as `<context>`. A
+/// picture, which a model sees and a scenario cannot, it reads as its
+/// media type and how many bytes it holds, `[image image/png 68 bytes]`.
 fn read(block: &Value) -> Option<String> {
     let link = |uri: &str| {
         let name = uri.rsplit('/').next().unwrap_or(uri);
@@ -693,6 +695,11 @@ fn read(block: &Value) -> Option<String> {
                 "{}\n<context ref=\"{uri}\">\n{text}\n</context>",
                 link(uri)
             ))
+        }
+        "image" => {
+            let mime = block["mimeType"].as_str()?;
+            let data = block["data"].as_str()?.trim_end_matches('=');
+            Some(format!("[image {mime} {} bytes]", data.len() * 3 / 4))
         }
         _ => None,
     }

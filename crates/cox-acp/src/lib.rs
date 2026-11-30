@@ -1021,7 +1021,7 @@ fn content(blocks: impl IntoIterator<Item = Block>, takes: Takes) -> Vec<Content
             Block::Text(text) => ContentBlock::Text(TextContent::new(text)),
             Block::File(path) => file_block(&path, takes.files),
             Block::Quote { uri, text } => quote_block(uri, text, takes.files),
-            Block::Picture(path) => picture_block(&path, takes.pictures),
+            Block::Picture { path, mime } => picture_block(&path, mime, takes.pictures),
         })
         .collect()
 }
@@ -1053,9 +1053,13 @@ pub enum Block {
         uri: String,
         text: String,
     },
-    /// A picture the human hands the agent, as a PNG file, by its
-    /// absolute path.
-    Picture(PathBuf),
+    /// A picture the human hands the agent: a file, by its absolute path,
+    /// and its media type. It goes as it is: whoever makes the block has
+    /// made it one the agent takes.
+    Picture {
+        path: PathBuf,
+        mime: &'static str,
+    },
 }
 
 impl From<String> for Block {
@@ -1106,17 +1110,18 @@ fn quote_block(uri: String, text: String, embeds: bool) -> ContentBlock {
     )))
 }
 
-/// The PNG at `path` as a block of a prompt: the picture, when the agent
-/// takes `images`, or else a link to the file, for the agent to read.
-fn picture_block(path: &Path, images: bool) -> ContentBlock {
+/// The picture at `path`, of the media type `mime`, as a block of a
+/// prompt: the picture, when the agent takes `images`, or else a link to
+/// the file, for the agent to read.
+fn picture_block(path: &Path, mime: &str, images: bool) -> ContentBlock {
     let uri = file_uri(path);
-    if images && let Ok(png) = std::fs::read(path) {
-        return ContentBlock::Image(ImageContent::new(STANDARD.encode(png), "image/png").uri(uri));
+    if images && let Ok(picture) = std::fs::read(path) {
+        return ContentBlock::Image(ImageContent::new(STANDARD.encode(picture), mime).uri(uri));
     }
     let name = path
         .file_name()
         .map_or_else(|| uri.clone(), |name| name.to_string_lossy().into_owned());
-    ContentBlock::ResourceLink(ResourceLink::new(name, uri).mime_type("image/png"))
+    ContentBlock::ResourceLink(ResourceLink::new(name, uri).mime_type(mime))
 }
 
 /// How many of `letter` the longest run of it in `text` has.
@@ -1935,25 +1940,25 @@ mod tests {
     #[test]
     fn a_picture_goes_whole_to_an_agent_that_takes_images() {
         let folder = tempfile::TempDir::new().unwrap();
-        let path = folder.path().join("picture.png");
-        std::fs::write(&path, b"png").unwrap();
-        let block = picture_block(&path, true);
+        let path = folder.path().join("picture.jpg");
+        std::fs::write(&path, b"jpeg").unwrap();
+        let block = picture_block(&path, "image/jpeg", true);
         let ContentBlock::Image(image) = block else {
             panic!("an image: {block:?}");
         };
-        assert_eq!(image.data, STANDARD.encode(b"png"));
-        assert_eq!(image.mime_type, "image/png");
+        assert_eq!(image.data, STANDARD.encode(b"jpeg"));
+        assert_eq!(image.mime_type, "image/jpeg");
         assert_eq!(image.uri, Some(file_uri(&path)));
     }
 
     #[test]
     fn a_picture_goes_as_a_link_to_an_agent_that_does_not_take_images() {
-        let block = picture_block(Path::new("/kept/1.png"), false);
+        let block = picture_block(Path::new("/kept/1.webp"), "image/webp", false);
         let ContentBlock::ResourceLink(link) = block else {
             panic!("a link: {block:?}");
         };
-        assert_eq!(link.name, "1.png");
-        assert_eq!(link.uri, "file:///kept/1.png");
-        assert_eq!(link.mime_type.as_deref(), Some("image/png"));
+        assert_eq!(link.name, "1.webp");
+        assert_eq!(link.uri, "file:///kept/1.webp");
+        assert_eq!(link.mime_type.as_deref(), Some("image/webp"));
     }
 }

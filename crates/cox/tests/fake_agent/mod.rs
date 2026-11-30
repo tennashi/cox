@@ -62,6 +62,8 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::{
     Agent, Channel, Client, ConnectionTo, Error, Responder, Result, UntypedMessage,
 };
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use coxd::agent::instructions;
 use tokio::sync::{Semaphore, oneshot};
 
@@ -141,6 +143,8 @@ impl LogsIn {
 pub struct FakeAgent {
     resumes: Resumes,
     logs_in: LogsIn,
+    /// Whether it takes the pictures of a prompt whole.
+    images: bool,
     /// The ways Cox logged in with, in order.
     logged_in: Arc<Mutex<Vec<String>>>,
     /// The sessions Cox asked to go on with, in order.
@@ -397,6 +401,14 @@ impl FakeAgent {
         }
     }
 
+    /// An agent that takes the pictures of a prompt whole.
+    pub fn taking_images() -> Self {
+        Self {
+            images: true,
+            ..Self::default()
+        }
+    }
+
     /// The ways Cox logged in with, in order.
     pub fn logged_in(&self) -> Vec<String> {
         self.logged_in.lock().unwrap().clone()
@@ -413,6 +425,7 @@ impl FakeAgent {
             agent_end,
             login,
             self.resumes,
+            self.images,
             Arc::clone(&self.asked_to_resume),
             Arc::clone(&self.metas),
             Arc::clone(&self.sessions_opened),
@@ -562,6 +575,7 @@ async fn serve(
     transport: Channel,
     login: Login,
     resumes: Resumes,
+    images: bool,
     asked_to_resume: Arc<Mutex<Vec<String>>>,
     metas: Arc<Mutex<Vec<serde_json::Value>>>,
     sessions_opened: Arc<AtomicUsize>,
@@ -603,7 +617,7 @@ async fn serve(
                 );
                 responder.respond(
                     InitializeResponse::new(request.protocol_version)
-                        .agent_capabilities(capabilities(resumes))
+                        .agent_capabilities(capabilities(resumes, images))
                         .auth_methods(on_initialize.logs_in.methods())
                         .meta(meta),
                 )
@@ -822,10 +836,13 @@ async fn take_turn(
     Ok(Ended::Turn(StopReason::EndTurn))
 }
 
-/// What the agent says it can do: go on with a session as `resumes` says.
-fn capabilities(resumes: Resumes) -> AgentCapabilities {
+/// What the agent says it can do: go on with a session as `resumes`
+/// says, and take pictures whole as `images` says.
+fn capabilities(resumes: Resumes, images: bool) -> AgentCapabilities {
     // It takes the files a prompt points to whole.
-    let prompts = PromptCapabilities::new().embedded_context(true);
+    let prompts = PromptCapabilities::new()
+        .embedded_context(true)
+        .image(images);
     // It works in other folders beside its own.
     let sessions = SessionCapabilities::new()
         .additional_directories(SessionAdditionalDirectoriesCapabilities::new());
@@ -841,7 +858,8 @@ fn capabilities(resumes: Resumes) -> AgentCapabilities {
 }
 
 /// The blocks of a prompt, as text: a file given whole as `file <uri>:`
-/// and its text, and a link to one as `link <uri>`.
+/// and its text, a link to one as `link <uri>`, and a picture given whole
+/// as `image <media type> <bytes>`, with how many bytes it holds.
 fn texts_of(prompt: &[ContentBlock]) -> Vec<String> {
     prompt
         .iter()
@@ -854,6 +872,10 @@ fn texts_of(prompt: &[ContentBlock]) -> Vec<String> {
                 _ => None,
             },
             ContentBlock::ResourceLink(link) => Some(format!("link {}", link.uri)),
+            ContentBlock::Image(image) => {
+                let bytes = STANDARD.decode(&image.data).map_or(0, |bytes| bytes.len());
+                Some(format!("image {} {bytes}", image.mime_type))
+            }
             _ => None,
         })
         .collect()
