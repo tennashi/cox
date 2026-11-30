@@ -402,6 +402,20 @@ impl Attachment {
             picture: Some(picture),
         }
     }
+
+    /// Whether it hands the agent anything: words, or a picture.
+    #[must_use]
+    pub fn says_something(&self) -> bool {
+        !self.text.trim().is_empty() || self.picture.is_some()
+    }
+}
+
+/// Whether `text`, a line of the human's, with what they handed with it,
+/// `attached`, says anything to send an agent: the one rule of it, for the
+/// window, coxd and the conversation.
+#[must_use]
+pub fn says_something(text: &str, attached: &[Attachment]) -> bool {
+    !text.trim().is_empty() || attached.iter().any(Attachment::says_something)
 }
 
 /// A picture Cox keeps for an agent to see, by the name it keeps it
@@ -1395,6 +1409,26 @@ mod tests {
         assert_eq!(read.name(), "abababababababababababababababab.jpg");
         assert_eq!(read.size(), (1600, 900));
         assert_eq!(read.format().mime(), "image/jpeg");
+    }
+
+    #[test]
+    fn a_line_says_something_with_words_or_with_something_handed() {
+        let words = |text: &str| Attachment {
+            label: "main.rs:1".to_owned(),
+            uri: "file:///w/main.rs#L1".to_owned(),
+            text: text.to_owned(),
+            picture: None,
+        };
+        let picture = Attachment::picture(
+            "shot.png".to_owned(),
+            Picture::named([1; 16], PictureFormat::Png, (4, 4)),
+        );
+
+        assert!(says_something("fix it", &[]));
+        assert!(says_something("", &[picture]));
+        assert!(says_something(" \n", &[words(" "), words("fn main() {}")]));
+        assert!(!says_something("", &[]));
+        assert!(!says_something(" \n\t", &[words("  ")]));
     }
 
     #[test]

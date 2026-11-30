@@ -46,7 +46,7 @@ use std::time::Duration;
 /// How long an entry the human asked to see stays marked.
 const MARKED_FOR: Duration = Duration::from_millis(1600);
 
-use cox_core::entry::{Attachment, StepsDone};
+use cox_core::entry::{self, Attachment, StepsDone};
 use cox_core::goal;
 use cox_core::tabs::KeptTabs;
 use gpui::{
@@ -1063,10 +1063,11 @@ impl ChatView {
         }
     }
 
-    /// The human pressed Enter: send the text, when the chat takes it.
+    /// The human pressed Enter: send the text, and what they handed with
+    /// it, when the chat takes it.
     fn submit(&mut self, input: &Entity<LineInput>, cx: &mut Context<Self>) {
         let text = input.read(cx).text().to_owned();
-        if text.trim().is_empty() || !self.takes_a_line() {
+        if !entry::says_something(&text, &self.attached) || !self.takes_a_line() {
             // The text stays: a turn is running.
             return;
         }
