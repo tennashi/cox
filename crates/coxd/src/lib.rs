@@ -8,6 +8,8 @@
 //! - [`daemon`] is coxd itself: it runs the chats, answers the windows
 //!   and the phones, and starts each chat's agent; its `main` is what
 //!   `cox --daemon` runs, and its `client` the window's side of the wire.
+//! - [`machines`] is the other machines whose coxd runs chats for this
+//!   one, and the connection to each.
 //! - [`activity`] is what goes on in the chats, as the Activity page of
 //!   the window's stage and of the phone tells it, and [`commands`] what
 //!   their agents run, as it reads there.
@@ -63,6 +65,7 @@ pub mod github;
 pub mod home;
 pub mod login;
 pub mod logs;
+pub mod machines;
 pub mod map;
 pub mod media;
 pub mod paths;

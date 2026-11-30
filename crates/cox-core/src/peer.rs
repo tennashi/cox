@@ -1269,7 +1269,9 @@ mod tests {
             .keep_turn_end(chat, &TurnEnd::now(Ended::Limited, Some("why".to_owned())))
             .unwrap();
         let parent = home.add_chat(None, "Parent").unwrap();
-        let away = home.add_chat_away(parent, None, "Copy", None).unwrap();
+        let away = home
+            .add_chat_away(parent, None, "Copy", None, "sub")
+            .unwrap();
 
         let read = runner.since(chat, Rev::default()).unwrap();
         let sent = Frame::Batch(Batch::of(handle(), read.clone(), Stands::default()));

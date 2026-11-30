@@ -247,7 +247,7 @@ async fn write_line(
 }
 
 /// This coxd, as it greets a home.
-fn this_coxd() -> Peer {
+pub(crate) fn this_coxd() -> Peer {
     Peer {
         install: install(),
         speaks: peer::SPEAKS,
