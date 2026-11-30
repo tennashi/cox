@@ -166,6 +166,13 @@ pub enum Tabs {
     /// The keyboard goes to the tree of the project's files, if it is
     /// beside the tab shown.
     FocusFiles,
+    /// The keyboard goes to the column of tabs, its selection on the tab
+    /// shown.
+    FocusColumn,
+    /// Moves the selection of the column of tabs, this many times.
+    Pick(crate::vim::keymap::Pick, usize),
+    /// Shows the tab selected in the column, with the keyboard in it.
+    ShowPicked,
     /// Shows the tab this many along from the one shown, going round.
     Along(isize),
     /// Shows the tab of this number, from 1, if there is one.
@@ -190,6 +197,10 @@ pub enum Tabs {
     /// Goes forward in the page shown.
     Forward,
 }
+
+/// The key context of the stage's column of tabs, while it has the
+/// keyboard (see [`crate::vim::Region::Tabs`]).
+pub const TABS_CONTEXT: &str = "StageTabs";
 
 /// What keeps a stage's tabs as they change, each of a chat by its key.
 pub type Keep = std::rc::Rc<dyn Fn(&KeptTabs<u64>)>;
@@ -251,6 +262,8 @@ pub struct Stage {
     _counting: Task<()>,
     /// Where the tabs scroll down the column beside the stage.
     strip: column::Strip,
+    /// The keyboard's place in the column of tabs, with Vim's keys.
+    column: crate::vim::picker::Picker,
     /// The tree of the project's files, beside the tab of a file.
     files: Entity<Tree>,
     /// Shows the files chosen on the tree.
@@ -310,6 +323,7 @@ impl Stage {
             waiting: 0,
             _counting: bar::count_changes(cx),
             strip: column::Strip::default(),
+            column: crate::vim::picker::Picker::new(cx),
             cwd,
             tabs: List::new(),
             relays: HashMap::new(),
@@ -993,6 +1007,16 @@ impl Stage {
         }
     }
 
+    /// Puts the selection of the column of tabs on the tab shown.
+    fn pick_shown(&mut self, cx: &App) {
+        let shown = self.tabs.shown_index();
+        self.column.at = self
+            .rest(cx)
+            .iter()
+            .position(|&index| Some(index) == shown)
+            .unwrap_or(0);
+    }
+
     /// Whether the keyboard is in the tab shown.
     fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.tabs
@@ -1008,6 +1032,29 @@ impl Stage {
             Tabs::FocusFiles => {
                 if self.in_sight() && self.shows_files(cx) {
                     window.focus(&self.files.focus_handle(cx));
+                }
+                return;
+            }
+            Tabs::FocusColumn => {
+                if self.in_sight() {
+                    self.pick_shown(cx);
+                    window.focus(&self.column.focus);
+                    cx.notify();
+                }
+                return;
+            }
+            Tabs::Pick(pick, count) => {
+                let rows = self.rest(cx).len();
+                self.column.pick(pick, count, rows);
+                cx.notify();
+                return;
+            }
+            Tabs::ShowPicked => {
+                let rest = self.rest(cx);
+                if let Some(&index) = rest.get(self.column.at.min(rest.len().saturating_sub(1))) {
+                    self.show(index, window, cx);
+                    // The tab shown already: the keyboard goes to it all the same.
+                    self.focus_shown(window, cx);
                 }
                 return;
             }
@@ -1038,6 +1085,8 @@ impl Stage {
             if had_focus {
                 self.focus_shown(window, cx);
             }
+            // In the column, the selection follows the tab shown.
+            self.pick_shown(cx);
             self.changed(cx);
         }
     }
@@ -1075,7 +1124,7 @@ pub fn tabs_folded(cx: &App) -> bool {
 }
 
 impl Render for Stage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let beside = self.shows_files(cx);
         div()
             .relative()
@@ -1090,7 +1139,7 @@ impl Render for Stage {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_column(cx))
+                    .child(self.render_column(window, cx))
                     .when(beside, |stage| {
                         stage.child(
                             div()

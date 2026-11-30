@@ -297,17 +297,11 @@ pub enum Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Width {
     /// The part with the keyboard a step wider, or the count's steps:
-    /// the chat's panel, or the stage (`ctrl-w >`).
+    /// the chat's panel, the column of tabs, or the stage (`ctrl-w >`).
     Wider,
     /// The part with the keyboard a step narrower, or the count's
     /// (`ctrl-w <`).
     Narrower,
-    /// The stage's column of tabs, which the keyboard is never in, a
-    /// step wider, or the count's (`ctrl-w +`).
-    TabsWider,
-    /// The stage's column of tabs a step narrower, or the count's
-    /// (`ctrl-w -`).
-    TabsNarrower,
     /// Every part as wide as it starts (`ctrl-w =`).
     Even,
 }
@@ -542,8 +536,6 @@ impl Keymap {
         act(PARTS, &["ctrl-w", "c"], Act::CloseTab),
         act(PARTS, &["ctrl-w", ">"], Act::Width(Width::Wider)),
         act(PARTS, &["ctrl-w", "<"], Act::Width(Width::Narrower)),
-        act(PARTS, &["ctrl-w", "+"], Act::Width(Width::TabsWider)),
-        act(PARTS, &["ctrl-w", "-"], Act::Width(Width::TabsNarrower)),
         act(PARTS, &["ctrl-w", "="], Act::Width(Width::Even)),
         act(PARTS, &["g", "t"], Act::NextTab),
         act(PARTS, &["g", "shift-t"], Act::PreviousTab),
@@ -564,7 +556,11 @@ impl Keymap {
         act(PICKERS, &["shift-g"], Act::Pick(Pick::Last)),
         act(PICKERS, &["enter"], Act::Open),
         act(PICKERS, &["l"], Act::Open),
-        act(PICKERS, &["o"], Act::New),
+        act(
+            |region| matches!(region, Region::Rail | Region::List),
+            &["o"],
+            Act::New,
+        ),
         go(MOVERS, &["j"], Motion::Down),
         go(MOVERS, &["k"], Motion::Up),
         go(MOVERS, &["ctrl-d"], Motion::HalfDown),
@@ -917,6 +913,7 @@ mod tests {
             Region::Chat,
             Region::Rail,
             Region::List,
+            Region::Tabs,
             Region::Page,
             Region::Code,
         ] {
@@ -948,8 +945,6 @@ mod tests {
             for (key, width) in [
                 (">", Width::Wider),
                 ("<", Width::Narrower),
-                ("+", Width::TabsWider),
-                ("-", Width::TabsNarrower),
                 ("=", Width::Even),
             ] {
                 assert_eq!(
@@ -963,6 +958,13 @@ mod tests {
             Keymap::VIM.answer(Mode::Insert, Region::Chat, &["ctrl-w", ">"]),
             Answer::None
         );
+        for key in ["+", "-"] {
+            assert_eq!(
+                answer(Region::Page, &["ctrl-w", key]),
+                Answer::None,
+                "the column of tabs is widened from itself, by ctrl-w >"
+            );
+        }
         assert_eq!(
             answer(Region::Chat, &["ctrl-w", "k"]),
             Answer::Act(Command::Window(Act::Go(Toward::Up)))
@@ -1037,8 +1039,8 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_and_the_list_move_a_selection_and_open_it() {
-        for region in [Region::Rail, Region::List] {
+    fn the_rail_the_list_and_the_column_of_tabs_move_a_selection_and_open_it() {
+        for region in [Region::Rail, Region::List, Region::Tabs] {
             let answer = |keys: &[&str]| Keymap::VIM.answer(Mode::Normal, region, keys);
             let pick = |pick| Answer::Act(Command::Window(Act::Pick(pick)));
             assert_eq!(answer(&["j"]), pick(Pick::Down));
@@ -1047,8 +1049,15 @@ mod tests {
             assert_eq!(answer(&["shift-g"]), pick(Pick::Last));
             assert_eq!(answer(&["enter"]), Answer::Act(Command::Window(Act::Open)));
             assert_eq!(answer(&["l"]), Answer::Act(Command::Window(Act::Open)));
-            assert_eq!(answer(&["o"]), Answer::Act(Command::Window(Act::New)));
+            if region != Region::Tabs {
+                assert_eq!(answer(&["o"]), Answer::Act(Command::Window(Act::New)));
+            }
         }
+        assert_eq!(
+            Keymap::VIM.answer(Mode::Normal, Region::Tabs, &["o"]),
+            Answer::None,
+            "no new chat from the column of tabs"
+        );
         assert_eq!(
             Keymap::VIM.answer(Mode::Normal, Region::Chat, &["j"]),
             Answer::Act(Command::Move(Motion::Down))

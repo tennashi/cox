@@ -41,11 +41,13 @@ pub mod translation;
 use coxd::theme::{CARD, OVERLAY};
 use depth::Stand as _;
 use gpui::{
-    AnyView, App, AppContext, Context, Div, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, actions, div, px, rgb,
+    AnyView, App, AppContext, Context, Div, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, actions, div, px, rgb,
 };
 
-use coxd::theme::{ACCENT, CARD_RADIUS, FOREGROUND, RAISED, SURFACE, UI_FONT};
+use coxd::theme::{
+    ACCENT, CARD_INNER_RADIUS, CARD_RADIUS, FOCUSED_EDGE, FOREGROUND, RAISED, SURFACE, UI_FONT,
+};
 
 actions!(
     cox,
@@ -91,9 +93,28 @@ pub fn card() -> Div {
     div().bg(rgb(SURFACE)).stand(CARD).rounded(px(CARD_RADIUS))
 }
 
+/// A lighter edge over the part `focus` tracks, the rail, the stage's
+/// card, its column of tabs or the chat's card, while it holds the
+/// keyboard and Vim's keys, which move the keyboard between them, are
+/// on. It lies over what the part shows, a page's picture among it,
+/// inside a card's own edge; its parent is `relative`.
+#[must_use]
+pub fn keys_edge(focus: &FocusHandle, window: &Window, cx: &App) -> Option<Div> {
+    (crate::vim::mode(cx).is_some() && focus.contains_focused(window, cx)).then(|| {
+        div()
+            .debug_selector(|| "keys-edge".to_owned())
+            .absolute()
+            .inset_0()
+            .rounded(px(CARD_INNER_RADIUS))
+            .border_1()
+            .border_color(rgb(FOCUSED_EDGE))
+    })
+}
+
 /// The ring over a part of the window, `radius` round, that says Vim's
-/// keys have it: the row selected on the rail or in the list of chats,
-/// or the stage's tab with the keyboard. Its parent is `relative`.
+/// keys have it: the row selected on the rail, in the list of chats or
+/// in the stage's column of tabs, or the stage's tab with the keyboard.
+/// Its parent is `relative`.
 #[must_use]
 pub fn picked(radius: f32) -> Div {
     div()

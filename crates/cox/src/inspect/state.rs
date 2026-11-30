@@ -166,6 +166,9 @@ fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
     if workspace.keys_in_waits(window, cx) {
         return "the list of what waits".to_owned();
     }
+    if crate::vim::Region::of(&window.context_stack()) == crate::vim::Region::Tabs {
+        return "the stage's column of tabs".to_owned();
+    }
     if workspace.is_folded() && focused == workspace.focus_handle(cx) {
         return "the window, the chat folded away".to_owned();
     }

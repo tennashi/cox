@@ -400,19 +400,11 @@ fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAp
     assert_eq!(panel_width(cx), LEAST_CHAT, "no narrower than its least");
     assert_eq!(cx.update(|_, cx| widths::set(cx).chat), LEAST_CHAT);
 
-    keys::press(cx, &workspace, "ctrl-w +");
-    assert_eq!(
-        cx.update(|_, cx| widths::set(cx)),
-        Widths {
-            chat: LEAST_CHAT,
-            column: widths::COLUMN + STEP
-        },
-        "the column of tabs has keys of its own"
-    );
-    keys::press(cx, &workspace, "2 ctrl-w -");
+    keys::press(cx, &workspace, "ctrl-w + ctrl-w -");
     assert_eq!(
         cx.update(|_, cx| widths::set(cx).column),
-        widths::COLUMN - STEP
+        widths::COLUMN,
+        "the column of tabs has no keys of its own"
     );
 
     keys::press(cx, &workspace, "ctrl-w =");
@@ -551,7 +543,11 @@ fn the_keys_of_the_stage_s_tabs_go_to_the_stage(cx: &mut TestAppContext) {
     keys::press(cx, &workspace, "ctrl-w w");
     assert!(in_part(cx, "Rail"));
     keys::press(cx, &workspace, "ctrl-w l");
-    assert_eq!(*keyed.borrow(), [Tabs::Focus]);
+    assert_eq!(
+        *keyed.borrow(),
+        [Tabs::FocusColumn],
+        "right of the rail, the stage's column of tabs"
+    );
 }
 
 #[gpui::test]
@@ -2961,6 +2957,7 @@ fn the_part_with_the_keyboard_has_a_lighter_edge(cx: &mut TestAppContext) {
 /// A stand-in for the stage on the tab of a file, with the tree of files
 /// beside it.
 struct FilesBeside {
+    column: Entity<FakePage>,
     tree: Entity<Tree>,
     page: Entity<FakePage>,
 }
@@ -2976,6 +2973,12 @@ impl gpui::Render for FilesBeside {
         gpui::div()
             .size_full()
             .flex()
+            .child(
+                gpui::div()
+                    .w(gpui::px(120.))
+                    .h_full()
+                    .child(self.column.clone()),
+            )
             .child(
                 gpui::div()
                     .w(gpui::px(200.))
@@ -2998,13 +3001,15 @@ fn control_w_stops_at_the_tree_of_files_as_at_a_window(cx: &mut TestAppContext) 
             asked: Vec::new(),
             context: "Page",
         });
-        let (to_tree, to_page) = (tree.clone(), page.clone());
+        let column = fake_column(cx);
+        let (to_column, to_tree, to_page) = (column.clone(), tree.clone(), page.clone());
         cox::chat::view::StageView {
-            view: cx.new(|_| FilesBeside { tree, page }).into(),
+            view: cx.new(|_| FilesBeside { column, tree, page }).into(),
             panel: cx.new(|_| cox::ui::Panel::default()),
             by_keys: Rc::new(move |tabs, window, cx| match tabs {
                 Tabs::Focus => window.focus(&to_page.read(cx).focus),
                 Tabs::FocusFiles => window.focus(&to_tree.focus_handle(cx)),
+                Tabs::FocusColumn => window.focus(&to_column.read(cx).focus),
                 _ => {}
             }),
             shows_files: Rc::new(|_| true),
@@ -3028,15 +3033,136 @@ fn control_w_stops_at_the_tree_of_files_as_at_a_window(cx: &mut TestAppContext) 
     keys::press(cx, &workspace, "ctrl-w h");
     assert!(in_part(cx, tree), "then the tree, left of it");
     keys::press(cx, &workspace, "ctrl-w h");
+    assert!(in_part(cx, COLUMN), "then the column of tabs");
+    keys::press(cx, &workspace, "ctrl-w h");
     assert!(in_part(cx, "Rail"), "then the rail");
     keys::press(cx, &workspace, "ctrl-w l");
-    assert!(in_part(cx, tree), "back to the tree");
+    assert!(in_part(cx, COLUMN), "back to the column");
+    keys::press(cx, &workspace, "ctrl-w l");
+    assert!(in_part(cx, tree), "the tree");
     keys::press(cx, &workspace, "ctrl-w l");
     assert!(in_part(cx, "Page"), "and the file");
     keys::press(cx, &workspace, "ctrl-w w ctrl-w w");
     assert!(in_part(cx, "Rail"), "round, past the chat to the rail");
     keys::press(cx, &workspace, "ctrl-w w");
-    assert!(in_part(cx, tree), "round, on to the tree");
+    assert!(in_part(cx, COLUMN), "round, on to the column");
+    keys::press(cx, &workspace, "ctrl-w w");
+    assert!(in_part(cx, tree), "and the tree");
+}
+
+/// The key context of the stage's column of tabs.
+const COLUMN: &str = cox::stage::TABS_CONTEXT;
+
+/// A stand-in for the stage's column of tabs, which takes the keyboard
+/// as the real one does with Vim's keys on.
+fn fake_column(cx: &mut gpui::App) -> Entity<FakePage> {
+    use gpui::AppContext as _;
+
+    cx.new(|cx| FakePage {
+        focus: cx.focus_handle(),
+        asked: Vec::new(),
+        context: COLUMN,
+    })
+}
+
+/// A stand-in for the stage with its column of tabs beside the tab
+/// shown.
+struct ColumnBeside {
+    column: Entity<FakePage>,
+    page: Entity<FakePage>,
+}
+
+impl gpui::Render for ColumnBeside {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+
+        gpui::div()
+            .size_full()
+            .flex()
+            .child(
+                gpui::div()
+                    .w(gpui::px(120.))
+                    .h_full()
+                    .child(self.column.clone()),
+            )
+            .child(gpui::div().flex_1().h_full().child(self.page.clone()))
+    }
+}
+
+#[gpui::test]
+fn control_w_in_the_column_of_tabs_makes_the_column_wider(cx: &mut TestAppContext) {
+    use cox::widths::{self, CHAT, COLUMN as COLUMN_WIDTH, STEP, Widths};
+    use gpui::AppContext as _;
+
+    cx.update(|cx| widths::keep(Widths::default(), None, cx));
+    let built: fake_daemon::Built = Rc::new(move |_, _, cx| {
+        let column = fake_column(cx);
+        let page = cx.new(|cx| FakePage {
+            focus: cx.focus_handle(),
+            asked: Vec::new(),
+            context: "Page",
+        });
+        let (to_column, to_page) = (column.clone(), page.clone());
+        cox::chat::view::StageView {
+            view: cx.new(|_| ColumnBeside { column, page }).into(),
+            panel: cx.new(|_| cox::ui::Panel::default()),
+            by_keys: Rc::new(move |tabs, window, cx| match tabs {
+                Tabs::Focus => window.focus(&to_page.read(cx).focus),
+                Tabs::FocusColumn => window.focus(&to_column.read(cx).focus),
+                _ => {}
+            }),
+            shows_files: Rc::new(|_| false),
+            diagrams: Rc::new(|_, _, _| {}),
+            runs: Rc::new(|_, _, _| None),
+        }
+    });
+    cx.update(|cx| cox::vim::turn(true, cx));
+    let (workspace, cx) = keys::open_window_on(
+        cx,
+        scratch::folder("column-width"),
+        FakeStages {
+            built: Some(built),
+            ..FakeStages::default()
+        },
+    );
+    let set = |cx: &mut VisualTestContext| cx.update(|_, cx| widths::set(cx));
+
+    keys::press(cx, &workspace, "secondary-n escape ctrl-w h ctrl-w h");
+    assert!(in_part(cx, COLUMN), "left of the tab shown");
+    assert_eq!(shown_mode(cx), Some("Normal"));
+    keys::press(cx, &workspace, "2 ctrl-w >");
+    assert_eq!(
+        set(cx),
+        Widths {
+            chat: CHAT,
+            column: COLUMN_WIDTH + 2. * STEP
+        },
+        "the column itself"
+    );
+    keys::press(cx, &workspace, "ctrl-w <");
+    assert_eq!(set(cx).column, COLUMN_WIDTH + STEP);
+
+    keys::press(cx, &workspace, "ctrl-w h");
+    assert!(in_part(cx, "Rail"));
+    keys::press(cx, &workspace, "ctrl-w l");
+    assert!(in_part(cx, COLUMN), "right of the rail");
+    keys::press(cx, &workspace, "ctrl-w l");
+    assert!(in_part(cx, "Page"));
+    keys::press(cx, &workspace, "ctrl-w >");
+    assert_eq!(
+        set(cx),
+        Widths {
+            chat: CHAT - STEP,
+            column: COLUMN_WIDTH + STEP
+        },
+        "in the tab shown, the stage against the chat's panel"
+    );
+    keys::press(cx, &workspace, "ctrl-w =");
+    assert_eq!(set(cx), Widths::default());
 }
 
 /// The project card comes in normal mode, but an input opened on it, for

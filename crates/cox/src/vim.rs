@@ -15,6 +15,7 @@ pub mod ex;
 pub mod hints;
 pub mod keymap;
 pub mod line;
+pub mod picker;
 mod region;
 pub mod search;
 

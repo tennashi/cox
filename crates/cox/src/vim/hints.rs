@@ -66,6 +66,8 @@ pub enum Part {
     Chat,
     /// The stage: its tabs' bar and the tab shown.
     Stage,
+    /// The stage's column of tabs.
+    Tabs,
     Settings,
     ProjectCard,
 }

@@ -1,9 +1,7 @@
 //! How the window draws itself: the rail, the stage and the panel side by
 //! side, and the settings or a project's card over them.
 
-use gpui::{
-    App, Context, Div, FocusHandle, MouseButton, Window, deferred, div, prelude::*, px, rgb,
-};
+use gpui::{App, Context, Div, MouseButton, Window, deferred, div, prelude::*, px, rgb};
 
 use super::{
     BACKDROP, NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace,
@@ -11,10 +9,11 @@ use super::{
 use crate::chat::region::{self, AddRegionToChat};
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
-use crate::ui::card;
+use crate::ui::{card, keys_edge};
+use crate::vim::Region;
 use crate::vim::hints::{self, Part};
 use crate::widths::{self, Boundary, Room};
-use coxd::theme::{CARD_INNER_RADIUS, CARD_RADIUS, FOCUSED_EDGE, FOREGROUND, GAP, GROUND, UI_FONT};
+use coxd::theme::{CARD_RADIUS, FOREGROUND, GAP, GROUND, UI_FONT};
 
 impl Workspace {
     /// The settings screen, over the window and dimming it, while it is
@@ -78,22 +77,6 @@ impl Workspace {
     }
 }
 
-/// A lighter edge over the part `card` tracks, the rail, the stage's card
-/// or the chat's, while it holds the keyboard and Vim's keys, which move
-/// the keyboard between them, are on. It lies over what the part shows, a
-/// page's picture among it, inside a card's own edge.
-pub(super) fn keys_edge(card: &FocusHandle, window: &Window, cx: &App) -> Option<Div> {
-    (crate::vim::mode(cx).is_some() && card.contains_focused(window, cx)).then(|| {
-        div()
-            .debug_selector(|| "keys-edge".to_owned())
-            .absolute()
-            .inset_0()
-            .rounded(px(CARD_INNER_RADIUS))
-            .border_1()
-            .border_color(rgb(FOCUSED_EDGE))
-    })
-}
-
 impl Workspace {
     /// The stage of the chat shown, or an empty card until it has one.
     fn render_stage(&self, window: &Window, cx: &App) -> Div {
@@ -109,7 +92,11 @@ impl Workspace {
                     .child(stage.view.clone()),
                 None => card,
             })
-            .children(keys_edge(&self.stage_card, window, cx))
+            // Round the column of tabs instead, while it has the keyboard.
+            .children(
+                keys_edge(&self.stage_card, window, cx)
+                    .filter(|_| Region::of(&window.context_stack()) != Region::Tabs),
+            )
     }
 }
 

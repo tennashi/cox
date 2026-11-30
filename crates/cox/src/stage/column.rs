@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 use gpui::{
     AnyElement, App, Context, Div, Global, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    Stateful, StyledImage, div, img, prelude::*, px, rgb,
+    Stateful, StyledImage, Window, div, img, prelude::*, px, rgb,
 };
 
 use super::tab::{Tab, TabContent};
@@ -20,7 +20,7 @@ use super::{Stage, TITLE_LENGTH};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
-use crate::vim::hints::Hinted as _;
+use crate::vim::hints::{self, Hinted as _};
 use crate::widths;
 use coxd::theme::{BORDER, BUTTON_HOVER, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color};
 
@@ -39,8 +39,8 @@ pub(super) struct Strip {
 }
 
 impl Strip {
-    /// Scrolls to the tab shown, `shown`, at `place` among the rows the
-    /// strip has, unless it scrolled to it already.
+    /// Scrolls to the tab `shown`, the one shown or picked, at `place`
+    /// among the rows the strip has, unless it scrolled to it already.
     fn follow(&self, shown: Option<usize>, place: Option<usize>) {
         if self.shown.replace(shown) == shown {
             return;
@@ -73,19 +73,44 @@ pub(super) fn width(cx: &App) -> f32 {
 }
 
 impl Stage {
-    pub(super) fn render_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The column, which, with Vim's keys on, can have the keyboard, as
+    /// the rail can: its rows are picked from with `j` and `k`, the one
+    /// picked in a ring.
+    pub(super) fn render_column(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let folded = is_folded(cx);
         let rest = self.rest(cx);
         let shown = self.tabs.shown_index();
+        let picked = self.column.picked(rest.len(), window);
+        // The row picked stays in sight as the keys move it, or else the
+        // tab shown.
+        let place = picked.or_else(|| rest.iter().position(|&index| Some(index) == shown));
         self.strip
-            .follow(shown, rest.iter().position(|&index| Some(index) == shown));
+            .follow(place.and_then(|place| rest.get(place).copied()), place);
         let rows: Vec<_> = rest
             .into_iter()
-            .map(|index| self.render_row(index, &self.tabs[index], folded, cx))
+            .enumerate()
+            .map(|(place, index)| {
+                self.render_row(index, &self.tabs[index], folded, cx)
+                    .when(picked == Some(place), |row| {
+                        row.relative().child(crate::ui::picked(ROW_RADIUS))
+                    })
+            })
             .collect();
+        let keys = crate::vim::mode(cx).is_some();
         div()
             .id("stage-column")
             .debug_selector(|| "stage-column".to_owned())
+            .when(keys, |column| {
+                column
+                    .track_focus(&self.column.focus)
+                    .key_context(super::TABS_CONTEXT)
+            })
+            .relative()
+            .child(hints::part(hints::Part::Tabs))
             .flex_shrink_0()
             .w(px(width(cx)))
             .h_full()
@@ -134,6 +159,10 @@ impl Stage {
                         cx.set_global(Folded(folded));
                         cx.refresh_windows();
                     })),
+            )
+            .children(
+                crate::ui::keys_edge(&self.column.focus, window, cx)
+                    .map(|edge| edge.rounded(px(ROW_RADIUS))),
             )
     }
 

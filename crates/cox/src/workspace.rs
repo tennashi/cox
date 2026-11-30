@@ -568,8 +568,8 @@ pub struct Workspace {
     last_map: u64,
     focus_handle: FocusHandle,
     /// The rail, and the list of chats, as Vim's keys select along them.
-    rail: vim::Picker,
-    list: vim::Picker,
+    rail: crate::vim::picker::Picker,
+    list: crate::vim::picker::Picker,
     /// The line at the window's foot that Vim's `:` and `/` open.
     line: Entity<crate::vim::line::Line>,
     /// What the stage's card and the chat's hold, for the edge of the one
@@ -697,8 +697,8 @@ impl Workspace {
             maps_asked: HashMap::new(),
             last_map: 0,
             focus_handle: cx.focus_handle(),
-            rail: vim::Picker::new(cx),
-            list: vim::Picker::new(cx),
+            rail: crate::vim::picker::Picker::new(cx),
+            list: crate::vim::picker::Picker::new(cx),
             line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
             stage_card: cx.focus_handle(),
             chat_card: cx.focus_handle(),

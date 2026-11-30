@@ -9,11 +9,10 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
-use super::render::keys_edge;
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{card, tip};
+use crate::ui::{card, keys_edge, tip};
 use crate::vim::Region;
 use crate::vim::hints::{self, Hinted as _, Part};
 use coxd::chat::conversation::State;
