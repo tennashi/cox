@@ -88,13 +88,16 @@ impl Runner {
         Self::start_in(self.folder.clone())
     }
 
+    /// Stops it, unless it was stopped already. Once it stopped, its
+    /// socket may be that of a coxd started again on the same data.
     fn stop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
         let _ = std::fs::remove_file(&self.socket);
-        if let Some(thread) = self.thread.take() {
-            let ran = thread.join();
-            if !std::thread::panicking() {
-                ran.unwrap().unwrap();
-            }
+        let ran = thread.join();
+        if !std::thread::panicking() {
+            ran.unwrap().unwrap();
         }
     }
 
