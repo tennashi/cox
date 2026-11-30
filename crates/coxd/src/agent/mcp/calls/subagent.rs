@@ -113,7 +113,13 @@ pub(super) fn agent_tool() -> Value {
             `worktrees` in the project's folder, for the subagent to work in from the start, \
             as for work that goes on to a pull request; Cox takes it away once the subagent \
             is done and it holds nothing that is not elsewhere, and makes it again if the \
-            subagent goes on with agent_continue."
+            subagent goes on with agent_continue. `machine` runs the subagent on another \
+            machine the human listed in Cox's settings, in place of this one, with \
+            `worktree`, which it needs: its agent and its commands run there, and go on \
+            while this machine sleeps; it has no stage and gets only Cox's `run_command`; \
+            its branch comes back to this machine's repository as `cox-<machine>/<branch>` \
+            each time it ends a turn. When that machine cannot be reached, agent fails at \
+            once and opens nothing."
             .replace("{NOT_CLAUDES_OWN}", NOT_CLAUDES_OWN),
         "inputSchema": {
             "type": "object",
@@ -205,6 +211,12 @@ pub(super) fn agent_tool() -> Value {
                     "type": "string",
                     "description": "The project's directory a `sketch` from \"project\" is a \
                         worktree of, when the project has several repositories.",
+                },
+                "machine": {
+                    "type": "string",
+                    "description": "The machine the subagent runs on, by its name in the \
+                        human's settings, in place of this one. It needs `worktree`, with a \
+                        `branch`, and has no stage.",
                 },
                 "sketch": {
                     "type": "string",
@@ -538,6 +550,8 @@ pub(super) async fn agent(
     if sketch.is_some() && worktree.is_some() {
         return Err("give `sketch` or `worktree`, not both".to_owned());
     }
+    let within = within(string(arguments, "machine")?, directory, worktree, sketch)?;
+    let away = elsewhere(&within);
     let (answer, opened) = oneshot::channel();
     chats
         .send(ChatRequest::OpenChat {
@@ -547,10 +561,7 @@ pub(super) async fn agent(
             model: model.clone(),
             goal,
             sketch,
-            within: Box::new(Within {
-                directory,
-                worktree,
-            }),
+            within: Box::new(within),
             answer,
         })
         .map_err(|_| "the chat has closed".to_owned())?;
@@ -558,7 +569,8 @@ pub(super) async fn agent(
         .await
         .map_err(|_| "the chat closed while the subagent's opened".to_owned())??;
     let (number, name) = (opened.number, &opened.name);
-    let notes = notes(&opened, sketch);
+    let mut notes = notes(&opened, sketch);
+    notes.extend(away);
     if background {
         let mut told = format!(
             "The subagent works in the chat \"{name}\", under this one: tell the human of it \
@@ -589,6 +601,48 @@ pub(super) async fn agent(
     }
     let waited = wait(number, chats).await?;
     Ok(reported(name, &waited, notes))
+}
+
+/// What the agent is told of a subagent that works on another machine, as
+/// `within` says, beside its report.
+fn elsewhere(within: &Within) -> Option<String> {
+    let Within::On { machine, worktree } = within else {
+        return None;
+    };
+    let (directory, branch) = (
+        &worktree.directory,
+        worktree.branch.as_deref().unwrap_or_default(),
+    );
+    Some(format!(
+        "It runs on `{machine}`, so it has no stage and gets only Cox's tool `run_command`. It \
+         goes on there while this machine sleeps. Its commits come here as \
+         `cox-{machine}/{branch}` in the directory `{directory}` each time it ends a turn."
+    ))
+}
+
+/// Where a subagent works: on `machine`, in the worktree `worktree` makes
+/// there, or here, as `directory`, `worktree` and `sketch` say.
+fn within(
+    machine: Option<String>,
+    directory: Option<String>,
+    worktree: Option<crate::worktrees::Asked>,
+    sketch: Option<Sketch>,
+) -> Result<Within, String> {
+    match (machine, worktree) {
+        (Some(_), None) => Err(
+            "a subagent on another machine works in a worktree there: give `worktree`, with \
+             the `branch` its commits come back on"
+                .to_owned(),
+        ),
+        (Some(_), Some(_)) if sketch.is_some() => {
+            Err("a subagent on another machine works in a worktree, not a sketch".to_owned())
+        }
+        (Some(machine), Some(worktree)) => Ok(Within::On { machine, worktree }),
+        (None, worktree) => Ok(Within::Here {
+            directory,
+            worktree,
+        }),
+    }
 }
 
 /// What the agent that waited for the subagent `name` is told once it
@@ -642,9 +696,15 @@ pub(super) async fn agent_continue(
             answer,
         })
         .map_err(|_| "the chat has closed".to_owned())?;
-    let (number, name) = went_on
+    let (number, name, queued) = went_on
         .await
         .map_err(|_| "the chat closed while the subagent went on".to_owned())??;
+    if let Some(queued) = queued {
+        return Ok(format!(
+            "The line for the subagent \"{name}\" is queued: {queued} Cox tells you its \
+             report once it ends its turn and your turn is not running."
+        ));
+    }
     if background {
         let mut told = format!(
             "The subagent \"{name}\" goes on, in its own chat, with what it did so far. Cox \
@@ -697,6 +757,13 @@ pub(super) async fn agent_stop(
             "Cox ended what the subagent \"{name}\" ran in the background, and its agent with \
              it."
         ),
+        Stopped::Queued => {
+            return Ok(format!(
+                "The subagent \"{name}\" runs on a machine Cox cannot reach now, so it is not \
+                 stopped yet: Cox stops it once it reaches that machine, and it goes on there \
+                 until then."
+            ));
+        }
     };
     let waited = match tokio::time::timeout(STOP_REPORT_WAIT, wait(number, chats)).await {
         Ok(waited) => Some(waited?),
@@ -927,7 +994,7 @@ mod tests {
                         text,
                         answer,
                     } => {
-                        let _ = answer.send(Ok((opened.number, opened.name.clone())));
+                        let _ = answer.send(Ok((opened.number, opened.name.clone(), None)));
                         let (answer, _) = oneshot::channel();
                         ChatRequest::ContinueChat {
                             subagent,
@@ -1110,10 +1177,17 @@ mod tests {
             panic!("the window was asked {} times", heard.len());
         };
         assert_eq!(sketch, &None);
-        assert_eq!(within.directory.as_deref(), Some("app"));
+        let Within::Here {
+            directory,
+            worktree,
+        } = &**within
+        else {
+            panic!("it works on this machine");
+        };
+        assert_eq!(directory.as_deref(), Some("app"));
         assert_eq!(
-            within.worktree,
-            Some(crate::worktrees::Asked {
+            worktree,
+            &Some(crate::worktrees::Asked {
                 directory: "app".to_owned(),
                 branch: Some("fix/login".to_owned()),
                 from: None,

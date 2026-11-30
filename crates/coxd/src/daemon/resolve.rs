@@ -75,6 +75,7 @@ impl Daemon {
                 chat.rest();
             }
         }
+        self.close_away(key);
         let now = Instant::now();
         let children: Vec<u64> = self
             .chats

@@ -3,6 +3,7 @@
 //! what it is sent, and what its own store keeps of it. The chat's agent
 //! is `cox-fake-agent`, started as coxd starts any agent.
 
+#[expect(dead_code, reason = "these tests use only part of the runner")]
 mod runner;
 
 use std::collections::VecDeque;

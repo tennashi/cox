@@ -10,12 +10,13 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use cox_core::peer::{
     self, Answered, Ask, Frame, Greeting, Handle, Hosted, Order, Peer, Seq, Spec, Work,
 };
 use cox_core::store::{Resolved, ResolvedBy, Store};
-use coxd::machines::{Down, Machines, Reached, Up};
+use coxd::machines::{Dial, Down, Machines, Reached, Up};
 use coxd::settings::{MACHINE_COX, MACHINE_DATA, Machine};
 use coxd::testing::{run_git, scratch, waits};
 use runner::Runner;
@@ -44,21 +45,34 @@ fn sub() -> Machine {
 
 /// Reaches the socket `socket` through the relay, as `ssh` would run
 /// Cox's there.
-fn relay_to(socket: PathBuf) -> coxd::machines::Dial {
-    Rc::new(move |_| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cox-fake-agent"));
-        command.arg("--mcp").arg(&socket);
-        command
-    })
+fn relay_to(socket: PathBuf) -> Dial {
+    Dial {
+        relay: Arc::new(move |_| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_cox-fake-agent"));
+            command.arg("--mcp").arg(&socket);
+            command
+        }),
+        git: Arc::new(|_, repository| repository.display().to_string()),
+    }
 }
 
 /// Runs `script` with `sh` in place of `ssh`.
-fn shell(script: &'static str) -> coxd::machines::Dial {
-    Rc::new(move |_| {
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        command
-    })
+fn shell(script: &'static str) -> Dial {
+    Dial {
+        relay: Arc::new(move |_| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        }),
+        git: Arc::new(|_, repository| repository.display().to_string()),
+    }
+}
+
+/// The machines `listed` with `sub`, reached as `dial` says, their chats
+/// kept in `store`, what they tell the daemon dropped.
+fn machines(store: Rc<Store>, dial: Dial) -> Machines {
+    let (said, _) = tokio::sync::mpsc::unbounded_channel();
+    Machines::new(store, home(), vec![sub()], dial, said)
 }
 
 /// Runs `test` on a thread's own runtime, as coxd runs its connections.
@@ -106,7 +120,7 @@ fn a_machine_whose_coxd_runs_is_reached_and_answers() {
     let runner = Runner::start(&scenario());
     on_coxd_s_thread(async || {
         let store = Rc::new(Store::in_memory().unwrap());
-        let machines = Machines::new(store, home(), vec![sub()], relay_to(runner.homes()));
+        let machines = machines(store, relay_to(runner.homes()));
         assert_eq!(machines.reached("sub"), Reached::Untried);
 
         let up = machines.reach("sub").await.unwrap();
@@ -127,7 +141,7 @@ fn a_machine_that_is_down_says_why() {
     on_coxd_s_thread(async || {
         let reach = async |dial| {
             let store = Rc::new(Store::in_memory().unwrap());
-            let machines = Machines::new(store, home(), vec![sub()], dial);
+            let machines = machines(store, dial);
             let down = machines.reach("sub").await.unwrap_err();
             assert!(
                 matches!(machines.reached("sub"), Reached::Down { why, .. } if why == down),
@@ -164,7 +178,7 @@ fn a_machine_that_is_down_says_why() {
         assert_eq!(apart.theirs, (9, 9));
 
         let store = Rc::new(Store::in_memory().unwrap());
-        let machines = Machines::new(store, home(), vec![sub()], shell("exit 0"));
+        let machines = machines(store, shell("exit 0"));
         assert_eq!(
             machines.reach("other").await,
             Err(Down::NotListed("other".to_owned()))
@@ -181,7 +195,7 @@ fn a_machine_a_chat_runs_on_is_dialed_again_once_its_coxd_starts_again() {
         store
             .add_chat_away(parent, None, "Fix", None, "sub", &[])
             .unwrap();
-        let machines = Machines::new(store, home(), vec![sub()], relay_to(runner.homes()));
+        let machines = machines(store, relay_to(runner.homes()));
         machines.start();
         let first = until(&machines, "the machine is dialed unasked", |reached| {
             up(reached).is_some()
@@ -205,15 +219,19 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
     on_coxd_s_thread(async || {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
-        let kept = store
-            .add_chat_away(parent, None, "Kept", None, "sub", &[])
-            .unwrap();
-        let done = store
-            .add_chat_away(parent, None, "Done", None, "sub", &[])
-            .unwrap();
-        let elsewhere = store
-            .add_chat_away(parent, None, "Elsewhere", None, "other", &[])
-            .unwrap();
+        let machines = machines(Rc::clone(&store), relay_to(runner.homes()));
+        let from = placed(&machines).await;
+        // Kept here with their openings owed, which go as any order does.
+        let away = |name: &str, machine: &str| {
+            store
+                .add_chat_away(parent, None, name, None, machine, &[open(&from, name)])
+                .unwrap()
+        };
+        let (kept, done, elsewhere) = (
+            away("kept", "sub"),
+            away("done", "sub"),
+            away("elsewhere", "other"),
+        );
         let handle = |chat: i64| -> Handle { format!("{HOME}/{chat}").parse().unwrap() };
         let numbers = [
             kept.chat().number(),
@@ -221,16 +239,11 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
             elsewhere.chat().number(),
             99,
         ];
-        let machines = Machines::new(
-            Rc::clone(&store),
-            home(),
-            vec![sub()],
-            relay_to(runner.homes()),
-        );
-        let from = placed(&machines).await;
-        for (number, branch) in numbers.iter().zip(["kept", "done", "elsewhere", "gone"]) {
+        assert!(machines.deliver("sub"), "the machine is up");
+        // One moved to another machine since, and one home does not keep.
+        for (number, branch) in [(numbers[2], "moved"), (99, "gone")] {
             let open = Ask::Tell {
-                handle: handle(*number),
+                handle: handle(number),
                 orders: vec![(Seq::OPEN, open(&from, branch))],
             };
             assert_eq!(
@@ -238,6 +251,17 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
                 Ok(Answered::Told { taken: Seq::OPEN })
             );
         }
+        let opened = tokio::time::timeout(waits::GIVEN_UP, async {
+            while store
+                .away()
+                .unwrap()
+                .iter()
+                .any(|copy| copy.machine == "sub" && copy.owes)
+            {
+                tokio::task::yield_now().await;
+            }
+        });
+        opened.await.expect("the openings owed are taken");
         store
             .resolve_chat(done.chat(), Some(Resolved::now(ResolvedBy::Agent)))
             .unwrap();
@@ -284,7 +308,7 @@ fn a_coxd_of_an_older_build_that_lists_no_chats_is_reached_all_the_same() {
         store
             .add_chat_away(parent, None, "Fix", None, "sub", &[])
             .unwrap();
-        let machines = Machines::new(store, home(), vec![sub()], relay_to(older));
+        let machines = machines(store, relay_to(older));
         machines.reach("sub").await.unwrap();
         assert!(
             machines.ask("sub", Ask::Guests).await.is_err(),

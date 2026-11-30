@@ -300,16 +300,15 @@ pub struct Asked {
     pub from: Option<String>,
 }
 
-/// Makes a worktree as `asked` says, of a directory of the project in
-/// `project`, for the chat kept as `chat`, in [`WORKTREES`] in the
-/// project's folder, in a folder of the directory's name, named after
-/// its branch, and answers where it is.
+/// Where a worktree as `asked` says, of a directory of the project in
+/// `project`, starts, as [`make`] would take it: the repository of the
+/// directory, and the full id of the commit.
 ///
 /// # Errors
 ///
 /// When the project has no such directory, or it is no repository, or
-/// Git cannot make the worktree, with why.
-pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf, String> {
+/// a worktree of another, or has no such commit, with why.
+pub fn start_of(project: &Path, asked: &Asked) -> Result<(PathBuf, String), String> {
     let name = directory_named(&asked.directory)?;
     let repository = directory_of(project, name);
     if !repository.join(".git").exists() {
@@ -345,6 +344,21 @@ pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf,
         ],
     )
     .map_err(|_| format!("the repository has no commit {from}"))?;
+    Ok((repository, commit))
+}
+
+/// Makes a worktree as `asked` says, of a directory of the project in
+/// `project`, for the chat kept as `chat`, in [`WORKTREES`] in the
+/// project's folder, in a folder of the directory's name, named after
+/// its branch, and answers where it is.
+///
+/// # Errors
+///
+/// When the project has no such directory, or it is no repository, or
+/// Git cannot make the worktree, with why.
+pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf, String> {
+    let (repository, commit) = start_of(project, asked)?;
+    let name = directory_named(&asked.directory)?;
     let branch = asked
         .branch
         .as_deref()

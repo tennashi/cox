@@ -1981,6 +1981,7 @@ impl Chat {
             background: self.background(),
             ci: Vec::new(),
             sketch: None,
+            back: None,
         }
     }
 

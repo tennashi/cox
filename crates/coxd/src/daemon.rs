@@ -32,6 +32,7 @@ pub mod client;
 pub mod guests;
 mod launcher;
 pub mod main;
+mod mirrors;
 pub mod phone;
 pub mod process;
 mod project;
@@ -132,6 +133,11 @@ pub trait Spawns {
     /// What starts an agent with no chat, as the judge of a goal, of the
     /// agent kept as `agent`.
     fn starts(&self, agent: &str) -> Starts;
+
+    /// How the other machines of the settings are reached: over `ssh`.
+    fn dial(&self) -> crate::machines::Dial {
+        crate::machines::Dial::ssh()
+    }
 }
 
 /// A chat's agent, started, with what its tools ask of the chat's stage,
@@ -928,6 +934,13 @@ pub struct Daemon {
     /// The other machines that run chats for this coxd, once it serves
     /// (see [`crate::machines`]).
     machines: Option<Rc<crate::machines::Machines>>,
+    /// How each chat that runs on another machine stands there, by the
+    /// key of its copy here (see [`mirrors`]).
+    mirrors: HashMap<u64, mirrors::Mirror>,
+    /// What is told of the chats this coxd opens on other machines as
+    /// that goes on, and where it is heard, until it serves.
+    away_said: UnboundedSender<mirrors::AwaySaid>,
+    away_heard: Option<UnboundedReceiver<mirrors::AwaySaid>>,
 }
 
 /// How the daemon is reached: what to tell it.
@@ -1035,6 +1048,7 @@ impl Daemon {
         spawns: Rc<dyn Spawns>,
         internal: UnboundedSender<Internal>,
     ) -> Self {
+        let (away_said, away_heard) = unbounded_channel();
         let mut daemon = Self {
             projects: vec![Project {
                 id: None,
@@ -1083,9 +1097,13 @@ impl Daemon {
                 .ok(),
             guests: guests::Guests::default(),
             machines: None,
+            mirrors: HashMap::new(),
+            away_said,
+            away_heard: Some(away_heard),
         };
         daemon.read_kept();
         daemon.read_guests();
+        daemon.read_mirrors();
         daemon
     }
 
@@ -1259,10 +1277,18 @@ impl Daemon {
         mut stop: oneshot::Receiver<()>,
     ) {
         self.window = window;
-        let machines =
-            crate::machines::Machines::of_settings(Rc::clone(&self.store), guests::this_coxd());
+        let (machine_said, mut from_machines) = unbounded_channel();
+        let machines = crate::machines::Machines::new(
+            Rc::clone(&self.store),
+            guests::this_coxd(),
+            crate::settings::Saved::read().machines,
+            self.spawns.dial(),
+            machine_said,
+        );
         machines.start();
         self.machines = Some(Rc::new(machines));
+        let (_, no_away) = unbounded_channel();
+        let mut away_heard = self.away_heard.take().unwrap_or(no_away);
         // The reports left pending as the last coxd went are told first.
         self.settle();
         loop {
@@ -1286,6 +1312,12 @@ impl Daemon {
                     self.hear_home(said);
                     self.telemetry.seconds(Instrument::HearDuration, since, &["home"]);
                 }
+                Some(said) = from_machines.recv() => {
+                    let since = Instant::now();
+                    self.hear_machine(said);
+                    self.telemetry.seconds(Instrument::HearDuration, since, &["machine"]);
+                }
+                Some(said) = away_heard.recv() => self.hear_away(said),
                 _ = &mut stop => break,
             }
             if self.done {
@@ -1382,7 +1414,9 @@ impl Daemon {
     /// (see [`Slot::stands`]).
     fn stands(&mut self, key: u64) -> Option<Waited> {
         self.chat(key)?;
-        self.slot(key)?.stands()
+        let mut stands = self.slot(key)?.stands()?;
+        self.mirror_stands(key, &mut stands);
+        Some(stands)
     }
 
     /// Where the chat of `slot` works: the folder of its sketch, or its
@@ -1439,7 +1473,9 @@ impl Daemon {
             && !cwd.exists()
             && !worktrees::in_worktrees(&cwd);
         let keeps = keeps_in_wiki(setup.as_ref());
-        let again = (!gone).then_some(Again {
+        // A chat that runs on another machine starts no agent here.
+        let away = self.mirrors.contains_key(&key);
+        let again = (!gone && !away).then_some(Again {
             cwd,
             session,
             setup,
@@ -1945,6 +1981,9 @@ impl Daemon {
         reason = "one arm for each thing the human does"
     )]
     fn act(&mut self, message: ToDaemon) {
+        let Some(message) = self.act_away(message) else {
+            return;
+        };
         match message {
             ToDaemon::Open { folder } => {
                 self.open(folder);
@@ -2968,9 +3007,32 @@ impl Daemon {
                 answer,
             } => {
                 let setup = Setup { sketch, ..setup };
-                let opened =
-                    self.open_chat(key, &text, title, setup, model.as_deref(), goal, *within);
-                answer.send(opened).ok();
+                match *within {
+                    Within::On { machine, worktree } => {
+                        let asked = mirrors::Asked {
+                            text,
+                            title,
+                            setup,
+                            model,
+                            goal,
+                            machine,
+                            worktree,
+                        };
+                        self.open_away(key, asked, answer);
+                    }
+                    within @ Within::Here { .. } => {
+                        let opened = self.open_chat(
+                            key,
+                            &text,
+                            title,
+                            setup,
+                            model.as_deref(),
+                            goal,
+                            within,
+                        );
+                        answer.send(opened).ok();
+                    }
+                }
             }
             ChatRequest::WaitChat { chat, answer } => self.wait_chat(key, chat, answer),
             ChatRequest::FindSubagent { subagent, answer } => {
@@ -2986,7 +3048,7 @@ impl Daemon {
             } => {
                 let went_on = self
                     .continue_chat(key, &subagent, &text)
-                    .and_then(|(child, name)| Ok((self.number_of(child)?, name)));
+                    .and_then(|(child, name, queued)| Ok((self.number_of(child)?, name, queued)));
                 answer.send(went_on).ok();
             }
             ChatRequest::StopChat {
@@ -3134,7 +3196,9 @@ impl Daemon {
             answer.send(Ok(Waited::default())).ok();
             return;
         };
-        if at_work(chat.conversation().state()) {
+        let state = chat.conversation().state();
+        let state = self.mirrors.get(&key).map_or(state, mirrors::Mirror::state);
+        if at_work(state) {
             self.waiting.retain(|(_, answer)| !answer.is_closed());
             self.waiting.push((key, answer));
         } else {
@@ -3158,7 +3222,7 @@ impl Daemon {
         asking: u64,
         subagent: &Subagent,
         text: &str,
-    ) -> Result<(u64, String), String> {
+    ) -> Result<(u64, String, Option<String>), String> {
         if text.trim().is_empty() {
             return Err("no prompt: say what the subagent is to do next as `prompt`".to_owned());
         }
@@ -3192,6 +3256,21 @@ impl Daemon {
             self.reveals.retain(|key| *key != child);
         }
         self.reopen(child);
+        let line = cox_core::peer::Order::Line {
+            text: text.to_owned(),
+            attached: Vec::new(),
+            from: cox_core::peer::Speaker::Parent,
+        };
+        if let Some(owed) = self.order_away(child, &line) {
+            if let Some(slot) = self.slot_mut(child) {
+                slot.whose = Whose::ran(asking, slot.setup.as_ref());
+            }
+            let queued = match owed {
+                mirrors::Owed::Sent => None,
+                mirrors::Owed::Waits(why) => Some(why),
+            };
+            return Ok((child, name, queued));
+        }
         self.start_again(child).map_err(|why| {
             format!(
                 "The subagent \"{name}\" cannot start again: the worktree it works in is gone, \
@@ -3211,7 +3290,7 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(asking, slot.setup.as_ref());
         }
-        Ok((child, name))
+        Ok((child, name, None))
     }
 
     /// Stops, in the place of the chat `asking`, the subagent it names as
@@ -3249,6 +3328,16 @@ impl Daemon {
             ));
         }
         let background = slot.at_work(Instant::now());
+        if self.mirrors.contains_key(&child) {
+            if !background {
+                return Ok((child, name, Stopped::Nothing));
+            }
+            let stopped = match self.order_away(child, &cox_core::peer::Order::Stop) {
+                Some(mirrors::Owed::Waits(_)) => Stopped::Queued,
+                _ => Stopped::Turn,
+            };
+            return Ok((child, name, stopped));
+        }
         let opener = self.slot(asking).map_or_default(|slot| slot.name.clone());
         let Some(chat) = self.chat(child) else {
             return Ok((child, name, Stopped::Nothing));
@@ -3268,7 +3357,7 @@ impl Daemon {
         );
         match stopped {
             Stopped::Turn => chat.stop(),
-            Stopped::Background | Stopped::Nothing => chat.end_background(),
+            Stopped::Background | Stopped::Nothing | Stopped::Queued => chat.end_background(),
         }
         Ok((child, name, stopped))
     }
@@ -3355,6 +3444,7 @@ impl Daemon {
     /// What it heard of what the chat runs in the background, it hears
     /// again once that ended (see [`Behind`]).
     fn heard(&mut self, key: u64) {
+        self.heard_away(key);
         let behind = if self
             .chat(key)
             .is_some_and(|chat| !chat.background().is_empty())
@@ -3557,13 +3647,20 @@ impl Daemon {
         let project = slot.project;
         let project_folder = self.projects[project].folder.clone();
         let mut worktree = None;
-        setup.folder = match (setup.sketch, within.worktree) {
+        let Within::Here {
+            directory,
+            worktree: asked_worktree,
+        } = within
+        else {
+            return Err("a chat on another machine opens there".to_owned());
+        };
+        setup.folder = match (setup.sketch, asked_worktree) {
             (Some(_), Some(_)) => {
                 return Err("a subagent works in a sketch or in a worktree, not both".to_owned());
             }
             (Some(sketch), None) => {
                 let from = folder.unwrap_or_else(|| project_folder.clone());
-                let made = make_sketch(sketch, &from, within.directory.as_deref())?;
+                let made = make_sketch(sketch, &from, directory.as_deref())?;
                 setup.policy = sketch::allow(setup.policy, &made, &workflow::sketch().allow);
                 Some(made)
             }
@@ -3857,14 +3954,17 @@ impl Daemon {
                 continue;
             };
             let conversation = chat.conversation();
-            let state = conversation.state();
+            // A chat that runs on another machine stands as its coxd says.
+            let away = self.mirrors.get(&slot.key);
+            let state = away.map_or_else(|| conversation.state(), mirrors::Mirror::state);
+            let was = away.map_or(slot.state, |away| away.was(state));
             let turned = resolve::Turned::of(slot, conversation);
             let quiet = slot.resolved.is_some() || turned == Some(resolve::Turned::Merged);
             turns.extend(turned.map(|turned| (slot.key, turned)));
-            let ended = working(slot.state) && !working(state) && slot.whose.waits();
+            let ended = working(was) && !working(state) && slot.whose.waits();
             if let Some((_, report)) = slot.whose.reports() {
-                let settled = chat.background_settled();
-                (*report, slot.behind) = report.as_it_goes(slot.state, state, slot.behind, settled);
+                let settled = away.is_some() || chat.background_settled();
+                (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
             }
             if ended && !quiet && shown != Some(slot.key) {
                 slot.unread = true;
@@ -3924,7 +4024,8 @@ impl Daemon {
             self.tell_news(message);
         }
         self.turned(turns);
-        for (key, stands) in stands {
+        for (key, mut stands) in stands {
+            self.mirror_stands(key, &mut stands);
             let mut heard = false;
             for (_, answer) in self.waiting.extract_if(.., |(waited, _)| *waited == key) {
                 heard |= answer.send(Ok(stands.clone())).is_ok();
@@ -5122,7 +5223,7 @@ mod tests {
                     model: None,
                     goal: None,
                     sketch: None,
-                    within: Box::new(Within {
+                    within: Box::new(Within::Here {
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5165,7 +5266,7 @@ mod tests {
                     model: None,
                     goal: None,
                     sketch: None,
-                    within: Box::new(Within {
+                    within: Box::new(Within::Here {
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5272,7 +5373,7 @@ mod tests {
                 model: None,
                 goal: None,
                 sketch: None,
-                within: Box::new(Within {
+                within: Box::new(Within::Here {
                     directory: None,
                     worktree: Some(worktrees::Asked {
                         directory: "app".to_owned(),
@@ -5339,7 +5440,10 @@ mod tests {
                 answer,
             },
         );
-        went_on.try_recv().unwrap()
+        went_on
+            .try_recv()
+            .unwrap()
+            .map(|(number, name, _)| (number, name))
     }
 
     #[test]
@@ -5773,7 +5877,10 @@ mod tests {
                     answer,
                 },
             );
-            went_on.try_recv().unwrap()
+            went_on
+                .try_recv()
+                .unwrap()
+                .map(|(number, name, _)| (number, name))
         }
 
         /// Has the chat's agent stop its subagent `subagent`, for
@@ -6425,7 +6532,7 @@ mod tests {
                 model: None,
                 goal: None,
                 sketch: None,
-                within: Box::new(Within {
+                within: Box::new(Within::Here {
                     directory: None,
                     worktree: worktree.then(|| worktrees::Asked {
                         directory: "app".to_owned(),
