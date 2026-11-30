@@ -443,6 +443,9 @@ pub struct Waited {
     /// What came back here of its work on another machine, as its branch
     /// fetched, if it runs on one.
     pub back: Option<String>,
+    /// Why Cox cannot tell how it stands now: it runs on another machine,
+    /// which Cox cannot reach, and was at work as last heard of.
+    pub unreachable: Option<String>,
 }
 
 impl Waited {

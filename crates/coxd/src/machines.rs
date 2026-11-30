@@ -472,7 +472,10 @@ impl Machines {
             .machine(name)
             .ok_or_else(|| Down::NotListed(name.to_owned()).to_string())?;
         self.reach(name).await.map_err(|down| down.to_string())?;
-        let origin = git(home, &["remote", "get-url", "origin"]).await.ok();
+        let origin = git(home, &["remote", "get-url", "origin"])
+            .await
+            .ok()
+            .map(|origin| without_secrets(&origin));
         let place = Ask::Place {
             project: project.to_owned(),
             directory: work.directory.clone(),
@@ -483,7 +486,7 @@ impl Machines {
             answer => return Err(format!("it answered {answer:?} to where its repository is")),
         };
         let to = (self.shared.dial.git)(&machine, &repository);
-        let refspec = format!("+{}:refs/cox/from/{}", work.from, work.branch);
+        let refspec = format!("+{}:{}", work.from, peer::start_ref(&work.branch));
         git(home, &["push", "--quiet", &to, &refspec])
             .await
             .map_err(|why| format!("the commit {} could not be pushed there: {why}", work.from))?;
@@ -1078,6 +1081,28 @@ fn mirrored(shared: &Shared, asks: &UnboundedSender<Asking>, batch: Batch) {
     }
 }
 
+/// The URL of a remote, `url`, as another machine may be told it: with no
+/// password or token, nor, over HTTP, the user that may stand for one;
+/// over `ssh`, which a key opens, the user stays.
+fn without_secrets(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let Some((user, host)) = host.rsplit_once('@') else {
+        return url.to_owned();
+    };
+    let user = match user.split_once(':') {
+        _ if scheme.starts_with("http") => None,
+        Some((user, _)) => Some(user),
+        None => Some(user),
+    };
+    match user {
+        Some(user) => format!("{scheme}://{user}@{host}{path}"),
+        None => format!("{scheme}://{host}{path}"),
+    }
+}
+
 /// What home keeps the branch `branch` of a chat on the machine `machine`
 /// as, once fetched, among its remote branches: `cox-sub/fix`.
 #[must_use]
@@ -1179,5 +1204,29 @@ mod tests {
             Duration::from_secs(1),
         ));
         assert_eq!(ran, Err("Git did not end in 1 seconds".to_owned()));
+    }
+
+    #[test]
+    fn a_remote_s_url_is_told_another_machine_with_no_secret_in_it() {
+        assert_eq!(
+            without_secrets("https://x-access-token:ghs_abc123@github.com/tennashi/cox.git"),
+            "https://github.com/tennashi/cox.git"
+        );
+        assert_eq!(
+            without_secrets("https://ghp_abc123@github.com/tennashi/cox"),
+            "https://github.com/tennashi/cox"
+        );
+        assert_eq!(
+            without_secrets("ssh://git:secret@example.com:2222/cox.git"),
+            "ssh://git@example.com:2222/cox.git"
+        );
+        for kept in [
+            "ssh://git@example.com/cox.git",
+            "git@github.com:tennashi/cox.git",
+            "https://github.com/tennashi/cox.git",
+            "/srv/git/cox.git",
+        ] {
+            assert_eq!(without_secrets(kept), kept);
+        }
     }
 }

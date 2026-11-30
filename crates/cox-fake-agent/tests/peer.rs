@@ -226,7 +226,8 @@ fn placed(home: &mut Home) -> (String, PathBuf) {
         .trim()
         .to_owned();
     let to = repository.display().to_string();
-    run_git(&ours, &["push", "--quiet", &to, "HEAD:refs/cox/from/42"]).unwrap();
+    let start = format!("HEAD:{}", peer::start_ref("fix-cart"));
+    run_git(&ours, &["push", "--quiet", &to, &start]).unwrap();
     (from, repository)
 }
 
@@ -619,7 +620,7 @@ fn a_chat_closed_twice_takes_its_worktree_away_once_home_holds_its_commits() {
     let runner = Runner::start(&scenario());
     let mirror = Mirror::new();
     let mut home = Home::reach(&runner.homes());
-    let (from, _) = placed(&mut home);
+    let (from, repository) = placed(&mut home);
     home.tell(vec![(Seq::OPEN, open(&from))]).unwrap();
     home.ask(Ask::Follow {
         handle: handle(),
@@ -629,6 +630,12 @@ fn a_chat_closed_twice_takes_its_worktree_away_once_home_holds_its_commits() {
     mirror.follow_until(&mut home, ended(1));
     let worktree = runner.worktree("fix-cart");
     assert!(worktree.is_dir(), "the chat works in a worktree of its own");
+    let start = peer::start_ref("fix-cart");
+    let pushed = |start: &str| run_git(&repository, &["rev-parse", "--verify", "--quiet", start]);
+    assert!(
+        pushed(&start).is_ok(),
+        "home pushed the commit it starts from"
+    );
 
     let close = || Order::Close {
         have: Some(from.clone()),
@@ -645,6 +652,10 @@ fn a_chat_closed_twice_takes_its_worktree_away_once_home_holds_its_commits() {
         stands.state == Phase::Closed && stands.taken == Seq(3)
     });
     assert!(!worktree.exists());
+    assert!(
+        pushed(&start).is_err(),
+        "nor is the commit it started from held for it"
+    );
     let taken_away = mirror
         .entries()
         .iter()

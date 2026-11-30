@@ -649,6 +649,13 @@ fn within(
 /// stands as `waited`: its report, and `notes` of how it was set up, then
 /// that Cox leaves it open, if it is a sketch.
 fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
+    if let Some(unreachable) = &waited.unreachable {
+        return [unreachable_told(name, unreachable)]
+            .into_iter()
+            .chain(notes)
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
     let mut told = match (&waited.asking, waited.ended_but(), &waited.said) {
         (Some(asking), _, _) => format!(
             "The subagent \"{name}\" waits for the human to answer: {asking}. Get its report \
@@ -669,6 +676,15 @@ fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
         told.push_str(&notes.join(" "));
     }
     crate::workflow::left_open(name, waited, waited.with_ci(told))
+}
+
+/// What the agent that waits for the subagent `name` is told when it runs
+/// on another machine that Cox cannot reach, as `unreachable` says.
+fn unreachable_told(name: &str, unreachable: &str) -> String {
+    format!(
+        "The subagent \"{name}\" {unreachable}. Cox tells you its report once it hears from \
+         it and your turn is not running: go on, or end your turn, rather than wait for it."
+    )
 }
 
 /// Sends the subagent `arguments` name, one this chat ran with `agent`,
@@ -902,6 +918,9 @@ pub(super) async fn agent_report(
             }
         },
     };
+    if let Some(unreachable) = &waited.unreachable {
+        return Ok(unreachable_told(&name, unreachable));
+    }
     let mut told = match (&waited.asking, waited.ended_but()) {
         (Some(asking), _) => {
             format!("The subagent \"{name}\" waits for the human to answer: {asking}.")
@@ -1800,5 +1819,38 @@ mod tests {
             [7, 7, 7, 9],
             "the title is waited for by its number"
         );
+    }
+
+    #[tokio::test]
+    async fn a_report_of_a_subagent_on_a_machine_cox_cannot_reach_says_so() {
+        let (chats, asked) = unbounded_channel();
+        let opened = OpenedChat {
+            number: 7,
+            name: "Fix the cart".to_owned(),
+            folder: None,
+            withheld: crate::agent::setup::Withheld::default(),
+        };
+        let stands = Waited {
+            unreachable: Some(
+                "runs on `sub`, which Cox cannot reach since 12:03 (it cannot be reached: \
+                 ssh: connect to host sub port 22: Operation timed out); it was at work as \
+                 last heard of"
+                    .to_owned(),
+            ),
+            ..Waited::default()
+        };
+        let window = window(asked, opened, vec![stands]);
+        let told = agent_report(&json!({ "title": "Fix the cart" }), None, &chats)
+            .await
+            .unwrap();
+        assert_eq!(
+            told,
+            "The subagent \"Fix the cart\" runs on `sub`, which Cox cannot reach since 12:03 \
+             (it cannot be reached: ssh: connect to host sub port 22: Operation timed out); it \
+             was at work as last heard of. Cox tells you its report once it hears from it and \
+             your turn is not running: go on, or end your turn, rather than wait for it."
+        );
+        drop(chats);
+        window.await.unwrap();
     }
 }

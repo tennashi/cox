@@ -3012,7 +3012,7 @@ impl Daemon {
                 let setup = Setup { sketch, ..setup };
                 match *within {
                     Within::On { machine, worktree } => {
-                        let asked = mirrors::Asked {
+                        let asked = mirrors::OpenAway {
                             text,
                             title,
                             setup,
@@ -3208,6 +3208,7 @@ impl Daemon {
         if at_work(state) {
             self.waiting.retain(|(_, answer)| !answer.is_closed());
             self.waiting.push((key, answer));
+            self.wait_away(key);
         } else {
             answer.send(Ok(self.stands(key).unwrap_or_default())).ok();
             self.heard(key);
@@ -8355,27 +8356,29 @@ mod tests {
         // It was at work there as the last coxd went.
         store.keep_report(away.chat(), Some("working")).unwrap();
         let home = TempDir::new();
-        let (mut daemon, _told) = daemon_of(&store, &home);
-        let child = keyed(&daemon, away.chat().number());
-        let parent = keyed(&daemon, parent.number());
-        // The human reads it.
-        daemon.chat(child);
-        daemon.settle();
-        let (answer, mut waited) = oneshot::channel();
-        daemon.wait_chat(parent, away.chat().number(), answer);
-        assert!(
-            waited.try_recv().is_err(),
-            "agent_report waits for it, as for one at work"
-        );
-        daemon.resolve(parent, ResolvedBy::Human);
-        assert_eq!(
-            (
-                daemon.slot(child).unwrap().resolved.is_some(),
-                store.owed(away).unwrap().len()
-            ),
-            (false, 0),
-            "how it stands there is not known yet: it may be at work, as it was"
-        );
+        on_daemon(async {
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let child = keyed(&daemon, away.chat().number());
+            let parent = keyed(&daemon, parent.number());
+            // The human reads it.
+            daemon.chat(child);
+            daemon.settle();
+            let (answer, mut waited) = oneshot::channel();
+            daemon.wait_chat(parent, away.chat().number(), answer);
+            assert!(
+                waited.try_recv().is_err(),
+                "agent_report waits for it, as for one at work"
+            );
+            daemon.resolve(parent, ResolvedBy::Human);
+            assert_eq!(
+                (
+                    daemon.slot(child).unwrap().resolved.is_some(),
+                    store.owed(away).unwrap().len()
+                ),
+                (false, 0),
+                "how it stands there is not known yet: it may be at work, as it was"
+            );
+        });
     }
 
     #[test]
@@ -8631,5 +8634,65 @@ mod tests {
         assert!(daemon.slot(copy).is_none());
         assert_eq!(store.away().unwrap(), []);
         assert_eq!(store.chats().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_agent_that_waits_for_a_copy_whose_machine_cannot_be_reached_hears_so_after_a_while() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (away, parent) = opened_away(&store);
+            store.keep_report(away.chat(), Some("working")).unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            let opener = keyed(&daemon, parent.number());
+            // `sub` is left out of the settings.
+            let (said, _) = unbounded_channel();
+            let me = cox_core::peer::Peer {
+                install: "home-1".to_owned().try_into().unwrap(),
+                speaks: cox_core::peer::SPEAKS,
+                build: "a test".to_owned(),
+            };
+            daemon.machines = Some(Rc::new(crate::machines::Machines::new(
+                Rc::clone(&store),
+                me,
+                Vec::new(),
+                crate::machines::Dial::ssh(),
+                said,
+            )));
+            let mut heard = daemon.away_heard.take().unwrap();
+            let (answer, mut answered) = oneshot::channel();
+            daemon.wait_chat(opener, away.chat().number(), answer);
+            assert!(answered.try_recv().is_err(), "it waits a while first");
+
+            // allow-sleep: the clock is the test's, paused, and only moves on
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            while let Ok(said) = heard.try_recv() {
+                daemon.hear_away(said);
+            }
+            let waited = answered.try_recv().unwrap().unwrap();
+            let unreachable = waited.unreachable.unwrap();
+            assert!(
+                unreachable.starts_with("runs on `sub`, which Cox cannot reach since ")
+                    && unreachable.ends_with(
+                        "(the settings list no machine named `sub`); it was at work as last \
+                         heard of"
+                    ),
+                "{unreachable}"
+            );
+            assert_eq!(
+                daemon.slot(copy).unwrap().whose.report(),
+                Some(Report::Working),
+                "its report is owed still, once it is heard of"
+            );
+        });
     }
 }

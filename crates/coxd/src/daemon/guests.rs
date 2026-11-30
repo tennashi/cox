@@ -304,6 +304,18 @@ fn uncommitted(folder: &Path) -> u64 {
     })
 }
 
+/// Lets go of the commit the guest that works in the worktree `folder`
+/// started from, as its home pushed it (see [`peer::start_ref`]), once
+/// the guest is closed: its branch holds what it needs of it.
+fn let_go_of_start(folder: &Path) {
+    let start = cox_git::git::run(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|branch| peer::start_ref(branch.trim()))
+        .and_then(|start| cox_git::git::run(folder, &["update-ref", "-d", &start]));
+    if let Err(why) = start {
+        tracing::debug!("the commit a guest started from is held still: {why}");
+    }
+}
+
 /// Whether `orders` open a guest: the first of them is its opening.
 fn opens(orders: &[(Seq, Order)]) -> bool {
     orders.first().is_some_and(|(seq, _)| *seq == Seq::OPEN)
@@ -729,13 +741,14 @@ impl Daemon {
     /// branch its home holds. Closed again, it stays as it is.
     fn close_guest(&mut self, key: u64, have: Option<&str>) {
         self.resolve(key, ResolvedBy::Agent);
-        let Some(have) = have else {
-            return;
-        };
         let Some(slot) = self.slot(key) else {
             return;
         };
         let Some(folder) = slot.setup.as_ref().and_then(|setup| setup.folder.clone()) else {
+            return;
+        };
+        let_go_of_start(&folder);
+        let Some(have) = have else {
             return;
         };
         let said = if slot.at_work(Instant::now()) {

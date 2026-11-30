@@ -35,6 +35,11 @@ use crate::worktrees;
 const FIRST_REFETCH: Duration = Duration::from_mins(1);
 const LAST_REFETCH: Duration = Duration::from_mins(30);
 
+/// How long an agent waits for a chat on another machine, at work as last
+/// heard of, while Cox cannot reach that machine, before it is told so,
+/// rather than held until the machine is back.
+const GRACE: Duration = Duration::from_secs(10);
+
 /// How a chat that runs on another machine stands, as its home keeps it.
 /// How it stood as the daemon last looked is its slot's state, with
 /// [`Self::turns`], both kept with the report its opener is owed.
@@ -275,6 +280,8 @@ pub(super) enum AwaySaid {
     /// The branch of the copy `key`, whose fetch failed, is to be fetched
     /// again.
     Refetch { key: u64 },
+    /// The agents that wait for the copy `key` have waited a while.
+    Waited { key: u64 },
 }
 
 /// How the opening of a chat on another machine went, as far as home can
@@ -301,7 +308,7 @@ pub(super) enum Owed {
 }
 
 /// What a chat an agent asked to run on another machine is to be.
-pub(super) struct Asked {
+pub(super) struct OpenAway {
     pub text: String,
     pub title: Option<String>,
     pub setup: Setup,
@@ -412,7 +419,7 @@ impl Daemon {
     pub(super) fn open_away(
         &mut self,
         key: u64,
-        asked: Asked,
+        asked: OpenAway,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     ) {
         match self.ready_away(key, asked) {
@@ -442,7 +449,7 @@ impl Daemon {
 
     /// What the chat `asked` opens under the chat `key` is to be, and the
     /// machines, or why it cannot open.
-    fn ready_away(&self, key: u64, asked: Asked) -> Result<(Opening, Rc<Machines>), String> {
+    fn ready_away(&self, key: u64, asked: OpenAway) -> Result<(Opening, Rc<Machines>), String> {
         let machines = self.reaching()?;
         let Some(listed) = machines.machine(&asked.machine) else {
             return Err(format!(
@@ -762,6 +769,58 @@ impl Daemon {
                 answer,
             } => self.told_away(key, told, opened, answer),
             AwaySaid::Refetch { key } => self.fetch_away(key, true),
+            AwaySaid::Waited { key } => self.waited_away(key),
+        }
+    }
+
+    /// Has the agents that wait for the copy `key`, if it is one, told how
+    /// it stands once they have waited [`GRACE`], should its machine not
+    /// be reached then (see [`Self::waited_away`]).
+    pub(super) fn wait_away(&self, key: u64) {
+        if !self.mirrors.contains_key(&key) {
+            return;
+        }
+        let said = self.away_said.clone();
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(GRACE).await;
+            let _ = said.send(AwaySaid::Waited { key });
+        });
+    }
+
+    /// Tells the agents that wait for the copy `key` that its machine
+    /// cannot be reached, with since when and why, and that it was at work
+    /// as last heard of; or, while it is reached, has them wait again.
+    fn waited_away(&mut self, key: u64) {
+        self.waiting.retain(|(_, answer)| !answer.is_closed());
+        if !self.waiting.iter().any(|(waited, _)| *waited == key) {
+            return;
+        }
+        let Some(machine) = self.mirrors.get(&key).map(|mirror| mirror.machine.clone()) else {
+            return;
+        };
+        let reached = self
+            .machines
+            .as_ref()
+            .map(|machines| machines.reached(&machine));
+        let Some(crate::machines::Reached::Down { why, since }) = reached else {
+            self.wait_away(key);
+            return;
+        };
+        let at = jiff::Timestamp::from_millisecond(since).map_or_else(
+            |_| "a while".to_owned(),
+            |at| {
+                at.to_zoned(jiff::tz::TimeZone::system())
+                    .strftime("%H:%M")
+                    .to_string()
+            },
+        );
+        let mut stands = self.stands(key).unwrap_or_default();
+        stands.unreachable = Some(format!(
+            "runs on `{machine}`, which Cox cannot reach since {at} ({why}); it was at work \
+             as last heard of"
+        ));
+        for (_, answer) in self.waiting.extract_if(.., |(waited, _)| *waited == key) {
+            answer.send(Ok(stands.clone())).ok();
         }
     }
 

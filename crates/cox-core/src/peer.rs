@@ -313,6 +313,14 @@ pub enum Answered {
     Unknown,
 }
 
+/// The ref home pushes the commit a chat on `branch` starts from to, in
+/// the repository on the runner, before it opens the chat there. The
+/// runner lets go of it once it closes the chat.
+#[must_use]
+pub fn start_ref(branch: &str) -> String {
+    format!("refs/cox/from/{branch}")
+}
+
 /// A chat a runner runs for the home that asked, as [`Ask::Guests`]
 /// lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

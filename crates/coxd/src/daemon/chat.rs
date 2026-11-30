@@ -1982,6 +1982,7 @@ impl Chat {
             ci: Vec::new(),
             sketch: None,
             back: None,
+            unreachable: None,
         }
     }
 
