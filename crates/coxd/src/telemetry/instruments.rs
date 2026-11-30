@@ -105,6 +105,7 @@ pub const ROUTE: Label = Label {
         "/sketch",
         "/diagram",
         "/act",
+        "/picture",
         "/push",
         "/push/end",
         "/telemetry",

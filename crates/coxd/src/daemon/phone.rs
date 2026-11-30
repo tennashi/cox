@@ -34,7 +34,11 @@
 //! What the human does on it, as sending a line or answering what the
 //! agent asks, it posts to `/act?kept=<number>`, a [`ToDaemon`] as JSON,
 //! as the window says it, which coxd does as the window's (see
-//! [`done_on_the_page`] for which).
+//! [`done_on_the_page`] for which). A picture the human picks for a line
+//! it posts to `/picture?name=<its file's name>`, as the bytes it holds,
+//! which coxd keeps as one an agent takes and answers as what hands it,
+//! an [`Attachment`] as JSON, for the page to send with the line as it
+//! is: the page names no file itself (see [`handed_on_the_page`]).
 //!
 //! The top of the page is what goes on in every project, as the window's
 //! Activity page of the home tells it, beside the list of chats: the page
@@ -103,6 +107,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use bytes::Bytes;
+use cox_core::entry::Attachment;
 use cox_core::store::{ChatId, ProjectId};
 use http_body::Frame;
 use hyper::body::Incoming;
@@ -121,6 +126,7 @@ use super::wire::{FromDaemon, ToDaemon};
 use super::{Internal, MapOf, Sketching};
 use crate::activity;
 use crate::chat::conversation::{Content, Entry};
+use crate::media::Unfit;
 use crate::storage::{self, Kept};
 use crate::telemetry::{Instrument, Telemetry, instruments};
 use crate::theme;
@@ -1205,7 +1211,8 @@ impl Page {
     /// names, if it is done in one; at `/activity/resume` and
     /// `/activity/fix`, what its Activity has a chat do (see
     /// [`Self::say`]); at `/push`, where to
-    /// push to the phone; at `/push/end`, where to push no more; and at
+    /// push to the phone; at `/push/end`, where to push no more; at
+    /// `/picture`, a picture to keep for a line (see [`picture`]); and at
     /// `/telemetry`, what the page measured of itself, which coxd takes
     /// only while it sends its own (see [`Telemetry::report`]).
     async fn posted(&self, request: Request<Incoming>) -> Response<Body> {
@@ -1222,14 +1229,20 @@ impl Page {
             return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
         }
         let client = client_of(request.headers());
-        let most = if reports { MOST_REPORT } else { MOST };
+        let named = text_asked(&request, "name");
+        let (most, too_long) = match path.as_str() {
+            "/telemetry" => (MOST_REPORT, "Too long".to_owned()),
+            "/picture" => (MOST_PICTURE, Unfit::TooBig.to_string()),
+            _ => (MOST, "Too long".to_owned()),
+        };
         let body = http_body_util::Limited::new(request.into_body(), most);
         let Ok(body) = http_body_util::BodyExt::collect(body).await else {
-            return answer(StatusCode::PAYLOAD_TOO_LARGE, TEXT, "Too long");
+            return answer(StatusCode::PAYLOAD_TOO_LARGE, TEXT, too_long);
         };
         let body = body.to_bytes();
         match path.as_str() {
             "/act" => self.act(kept, &body).await,
+            "/picture" => picture(named, body).await,
             "/activity/resume" => self.say(kept, None).await,
             "/activity/fix" => self.say(kept, Some(&body)).await,
             "/push" => self.subscribe(&body),
@@ -1500,6 +1513,13 @@ fn told_changes(diff: &cox_git::changes::Diff) -> serde_json::Value {
 /// How long what the page does may be, as a line sent, at most.
 const MOST: usize = 256 * 1024;
 
+/// How long a picture the page uploads may be, at most: a photo as a
+/// phone's camera writes it, which is some 3 MB at 12 megapixels and
+/// some 20 MB at 48 or 50, with room to spare.
+/// [`crate::media::keep_picture`] then makes it as small as an agent
+/// takes.
+const MOST_PICTURE: usize = 32 * 1024 * 1024;
+
 /// How long a report of what the page measured may be, at most: a page
 /// reports a few hundred measurements at most, of some thirty bytes each.
 const MOST_REPORT: usize = 32 * 1024;
@@ -1578,6 +1598,49 @@ fn from_the_page(request: &Request<Incoming>) -> bool {
     said && same_origin
 }
 
+/// Keeps the picture `body` holds for the human's next line, and answers
+/// what hands it to an agent, an [`Attachment`] as JSON, labelled `name`,
+/// as the file the human picked is named, or by its size; or why it is
+/// not kept, in words for the human.
+async fn picture(name: Option<String>, body: Bytes) -> Response<Body> {
+    let kept = match blocking(move || crate::media::keep_picture(&body)).await {
+        Ok(kept) => kept,
+        Err(error) => Err(Unfit::NotKept(error.to_string())),
+    };
+    let picture = match kept {
+        Ok(picture) => picture,
+        Err(unfit) => {
+            let status = match unfit {
+                Unfit::NoPicture => StatusCode::BAD_REQUEST,
+                Unfit::TooBig => StatusCode::PAYLOAD_TOO_LARGE,
+                Unfit::NotRead(_) | Unfit::NotKept(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            return answer(status, TEXT, unfit.to_string());
+        }
+    };
+    let label = name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| {
+            let (width, height) = picture.size();
+            format!("Picture {width}×{height}")
+        });
+    match serde_json::to_string(&Attachment::picture(label, picture)) {
+        Ok(handed) => answer(StatusCode::OK, "application/json", handed),
+        Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+    }
+}
+
+/// Whether the page may hand `attachment` with a line: only a picture
+/// alone that Cox keeps a copy of, as coxd answers the page one it
+/// uploaded (see [`picture`]). What the window hands besides, as the
+/// lines of a file, coxd would take from the page unchecked.
+fn handed_on_the_page(attachment: &Attachment) -> bool {
+    attachment.picture.as_ref().is_some_and(|picture| {
+        *attachment == Attachment::picture(attachment.label.clone(), picture.clone())
+            && crate::media::block_of(picture).is_some_and(|(copy, _)| copy.is_file())
+    })
+}
+
 /// What the phone does, as its page does it.
 enum Done<'a> {
     /// In the chat whose key it holds.
@@ -1587,10 +1650,15 @@ enum Done<'a> {
 }
 
 /// What the phone does in `message`, if it may: what its page does, and
-/// nothing of the window's own, as what the stage carried out.
+/// nothing of the window's own, as what the stage carried out, or a line
+/// with anything handed but what the page hands (see
+/// [`handed_on_the_page`]).
 fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
     match message {
-        ToDaemon::Submit { key, attached, .. } => attached.is_empty().then_some(Done::In(key)),
+        ToDaemon::Submit { key, attached, .. } => attached
+            .iter()
+            .all(handed_on_the_page)
+            .then_some(Done::In(key)),
         ToDaemon::Choose { key, .. }
         | ToDaemon::AnswerQuestion { key, .. }
         | ToDaemon::Stop { key }
@@ -2328,12 +2396,12 @@ mod tests {
     /// What the page answers `request`, written whole on a connection
     /// of its own to `port`, up to `until` in what it answers, or all of
     /// it when `until` is empty.
-    async fn ask(port: u16, request: &str, until: &str) -> String {
+    async fn ask(port: u16, request: impl AsRef<[u8]>, until: &str) -> String {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();
-        stream.write_all(request.as_bytes()).await.unwrap();
+        stream.write_all(request.as_ref()).await.unwrap();
         let mut answer = Vec::new();
         let mut chunk = [0_u8; 4096];
         while until.is_empty() || !String::from_utf8_lossy(&answer).contains(until) {
@@ -4037,7 +4105,7 @@ mod tests {
             Some(Done::Apart) => May::Apart,
             None => May::Not,
         };
-        let line = |attached: Vec<cox_core::entry::Attachment>| ToDaemon::Submit {
+        let line = |attached: Vec<Attachment>| ToDaemon::Submit {
             key: 1,
             text: "go on".to_owned(),
             attached,
@@ -4074,10 +4142,170 @@ mod tests {
             }),
             May::Not
         );
-        let picture =
-            cox_core::entry::Picture::named([0; 16], cox_core::entry::PictureFormat::Png, (1, 1));
-        let picture = cox_core::entry::Attachment::picture("shot.png".to_owned(), picture);
-        assert_eq!(done(line(vec![picture])), May::Not);
+    }
+
+    /// A picture `width` by `height`, of noise, which PNG cannot make
+    /// small, as a PNG file holds it.
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut seed = 1_u32;
+        let noisy = image::RgbImage::from_fn(width, height, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [red, green, blue, _] = seed.to_be_bytes();
+            image::Rgb([red, green, blue])
+        });
+        let mut bytes = Vec::new();
+        noisy
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn sends_a_line_from_the_page_with_pictures_cox_keeps_and_nothing_else() {
+        use cox_core::entry::{Picture, PictureFormat};
+        let folder = TempDir::new();
+        storage::keep_on_this_thread(Some(folder.to_path_buf()));
+        let may = |attached: Vec<Attachment>| {
+            let mut line = ToDaemon::Submit {
+                key: 1,
+                text: String::new(),
+                attached,
+                step: None,
+            };
+            done_on_the_page(&mut line).is_some()
+        };
+        let kept = crate::media::keep_picture(&png(4, 4)).unwrap();
+        let handed = Attachment::picture("shot.png".to_owned(), kept.clone());
+        let lines = Attachment {
+            label: "main.rs:1".to_owned(),
+            uri: "file:///w/main.rs#L1".to_owned(),
+            text: "fn main() {}".to_owned(),
+            picture: None,
+        };
+        let never_kept = Picture::named([0; 16], PictureFormat::Png, (4, 4));
+
+        let sent = [
+            may(vec![handed.clone()]),
+            may(vec![handed.clone(), handed.clone()]),
+        ];
+        let refused = [
+            may(vec![lines.clone()]),
+            may(vec![handed.clone(), lines]),
+            may(vec![Attachment::picture("shot.png".to_owned(), never_kept)]),
+            may(vec![Attachment {
+                text: "read /etc/passwd".to_owned(),
+                ..handed.clone()
+            }]),
+            may(vec![Attachment {
+                uri: "file:///etc/passwd".to_owned(),
+                ..handed
+            }]),
+        ];
+        storage::keep_on_this_thread(None);
+
+        assert_eq!(sent, [true; 2], "a line with pictures Cox keeps");
+        assert_eq!(refused, [false; 5], "a line with anything else handed");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn keeps_a_picture_the_page_uploads_and_answers_what_hands_it_with_a_line() {
+        let folder = TempDir::new();
+        storage::keep_on_this_thread(Some(folder.to_path_buf()));
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let posted = |path: &str, headers: &str, body: &[u8]| {
+                let mut request = format!(
+                    "POST {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\n\
+                     Connection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                request.extend_from_slice(body);
+                request
+            };
+            // Longer than a line may be.
+            let photo = png(400, 400);
+            assert!(photo.len() > MOST, "{}", photo.len());
+            let upload = "/picture?name=IMG%200001.png";
+
+            let small = png(6, 2);
+            let unpaired = ask(port, posted(upload, "X-Cox: phone\r\n", &small), "").await;
+            assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
+            let elsewhere = "Cookie: cox_phone=secret\r\n";
+            let elsewhere = ask(port, posted(upload, elsewhere, &small), "").await;
+            assert!(elsewhere.starts_with("HTTP/1.1 403"), "{elsewhere}");
+            assert!(
+                !storage::path(Kept::Media).unwrap().exists(),
+                "nothing is kept for who is not the page"
+            );
+
+            let words = ask(port, posted(upload, FROM_THE_PAGE, b"only words"), "").await;
+            assert!(words.starts_with("HTTP/1.1 400"), "{words}");
+            assert!(words.ends_with("it is no picture Cox can read"), "{words}");
+
+            let taken = ask(port, posted(upload, FROM_THE_PAGE, &photo), "").await;
+            assert!(taken.starts_with("HTTP/1.1 200"), "{taken}");
+            let handed = json_of(&taken);
+            assert_eq!(handed["label"], "IMG 0001.png", "{handed}");
+            assert_eq!(handed["text"], "", "{handed}");
+            assert_eq!(handed["image"]["size"], serde_json::json!([400, 400]));
+            let file = handed["image"]["file"].as_str().expect("the copy's name");
+            let (told, shown) = ask_bytes(
+                port,
+                &format!(
+                    "GET /media/{file} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     Connection: close\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(told.starts_with("HTTP/1.1 200"), "{told}");
+            assert!(told.contains("content-type: image/png"), "{told}");
+            assert_eq!(shown, photo, "the page shows what it uploaded");
+
+            let unnamed = ask(port, posted("/picture", FROM_THE_PAGE, &small), "").await;
+            assert_eq!(json_of(&unnamed)["label"], "Picture 6×2", "{unnamed}");
+
+            // What coxd answered goes back as it is, with no words.
+            let line =
+                serde_json::json!({ "Submit": { "key": 0, "text": "", "attached": [handed] } })
+                    .to_string();
+            let headers = format!("{FROM_THE_PAGE}Content-Type: application/json\r\n");
+            let line = posted("/act?kept=12", &headers, line.as_bytes());
+            let sent = tokio::task::spawn_local(async move { ask(port, line, "").await });
+            let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+                panic!("coxd is not asked the key of the chat");
+            };
+            answer.send(Some(7)).unwrap();
+            let sent = sent.await.unwrap();
+            assert!(sent.starts_with("HTTP/1.1 204"), "{sent}");
+            let Some(Internal::Act {
+                message:
+                    ToDaemon::Submit {
+                        key: 7,
+                        text,
+                        attached,
+                        ..
+                    },
+            }) = heard.recv().await
+            else {
+                panic!("the line is not sent");
+            };
+            assert_eq!(text, "");
+            let [attached] = &attached[..] else {
+                panic!("{attached:?}");
+            };
+            assert_eq!(attached.label, "IMG 0001.png");
+            let picture = attached.picture.as_ref().expect("the picture handed");
+            assert_eq!((picture.name(), picture.size()), (file, (400, 400)));
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+        storage::keep_on_this_thread(None);
     }
 
     #[test]
