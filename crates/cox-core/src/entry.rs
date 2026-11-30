@@ -376,12 +376,177 @@ pub struct Attachment {
     /// the lines as `#L12-30`, a page's address, or `cox:` and what in
     /// Cox shows it, as `cox://terminal`.
     pub uri: String,
-    /// What it says.
+    /// What it says: only space, when it is a picture alone.
     pub text: String,
-    /// A picture of it, as a PNG file, by its absolute path: a region of
-    /// the window the human chose, which `text` then says what is in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picture: Option<std::path::PathBuf>,
+    /// A picture of it, or the picture it is: a region of the window the
+    /// human chose, which `text` then says what is in, or a picture they
+    /// pasted or dropped.
+    ///
+    /// Written as `image`: the chats kept before hold `picture`, an
+    /// absolute path, which is not read any more, as nothing drew it or
+    /// sent it again.
+    #[serde(default, rename = "image", skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+}
+
+impl Attachment {
+    /// A picture the human handed as it is, named `label`, as by its
+    /// file's name: it says nothing of its own, and its `uri` is where
+    /// the stage shows it.
+    #[must_use]
+    pub fn picture(label: String, picture: Picture) -> Self {
+        Self {
+            label,
+            uri: picture.link(),
+            text: String::new(),
+            picture: Some(picture),
+        }
+    }
+}
+
+/// A picture Cox keeps for an agent to see, by the name it keeps it
+/// under: 32 hex digits of what it holds, a dot, and its format's
+/// extension. Only `coxd::media::keep_picture` makes a new one, of a copy
+/// an agent takes; read from what was written it is checked, so that it
+/// never names a file outside where Cox keeps them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "WrittenPicture", into = "WrittenPicture")]
+pub struct Picture {
+    name: String,
+    format: PictureFormat,
+    size: (u32, u32),
+}
+
+/// A [`Picture`] as it is written.
+#[derive(Serialize, Deserialize)]
+struct WrittenPicture {
+    file: String,
+    size: (u32, u32),
+}
+
+/// The formats an agent takes a picture in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PictureFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl PictureFormat {
+    pub const ALL: [Self; 4] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp];
+
+    /// What the name of a picture kept in it ends with.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+        }
+    }
+
+    /// Its media type, as an agent is told it.
+    #[must_use]
+    pub const fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+        }
+    }
+}
+
+/// A name that is not one Cox keeps a picture under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoPicture(String);
+
+impl std::fmt::Display for NoPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} is no name Cox keeps a picture under", self.0)
+    }
+}
+
+impl std::error::Error for NoPicture {}
+
+impl Picture {
+    /// The picture `width` by `height` pixels whose bytes hash to
+    /// `digest`, in `format`. For the store alone: its caller has written
+    /// exactly those bytes under this name.
+    #[must_use]
+    pub fn named(digest: [u8; 16], format: PictureFormat, size: (u32, u32)) -> Self {
+        use std::fmt::Write as _;
+        let mut name = String::with_capacity(37);
+        for byte in digest {
+            let _ = write!(name, "{byte:02x}");
+        }
+        name.push('.');
+        name.push_str(format.extension());
+        Self { name, format, size }
+    }
+
+    /// Its file's name where Cox keeps it, as `/media/<name>` and
+    /// `cox://api/media/<name>` take it.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its width and height in pixels.
+    #[must_use]
+    pub const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The format it is kept in, as its name says.
+    #[must_use]
+    pub const fn format(&self) -> PictureFormat {
+        self.format
+    }
+
+    /// The address the stage shows it at.
+    #[must_use]
+    pub fn link(&self) -> String {
+        format!("cox://api/media/{}", self.name)
+    }
+}
+
+/// The format `name` says, when it is a name Cox keeps a picture under.
+fn format_of(name: &str) -> Option<PictureFormat> {
+    let (digest, extension) = name.split_once('.')?;
+    let hashed = digest.len() == 32
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    PictureFormat::ALL
+        .into_iter()
+        .find(|format| hashed && format.extension() == extension)
+}
+
+impl TryFrom<WrittenPicture> for Picture {
+    type Error = NoPicture;
+
+    fn try_from(written: WrittenPicture) -> Result<Self, NoPicture> {
+        let Some(format) = format_of(&written.file) else {
+            return Err(NoPicture(written.file));
+        };
+        Ok(Self {
+            name: written.file,
+            format,
+            size: written.size,
+        })
+    }
+}
+
+impl From<Picture> for WrittenPicture {
+    fn from(picture: Picture) -> Self {
+        Self {
+            file: picture.name,
+            size: picture.size,
+        }
+    }
 }
 
 /// A commit the agent made in a turn.
@@ -1211,6 +1376,60 @@ mod tests {
             },
         ];
         assert_eq!(written(&entries), ["/work/a.rs", "/work/b.rs"]);
+    }
+
+    #[test]
+    fn a_picture_reads_back_as_it_was_written() {
+        let picture = Picture::named([0xab; 16], PictureFormat::Jpeg, (1600, 900));
+        let attachment = Attachment::picture("shot.jpg".to_owned(), picture.clone());
+
+        let written = serde_json::to_string(&attachment).unwrap();
+
+        assert_eq!(
+            written,
+            r#"{"label":"shot.jpg","uri":"cox://api/media/abababababababababababababababab.jpg","text":"","image":{"file":"abababababababababababababababab.jpg","size":[1600,900]}}"#
+        );
+        let read: Attachment = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, attachment);
+        let read = read.picture.unwrap();
+        assert_eq!(read.name(), "abababababababababababababababab.jpg");
+        assert_eq!(read.size(), (1600, 900));
+        assert_eq!(read.format().mime(), "image/jpeg");
+    }
+
+    #[test]
+    fn only_a_name_cox_gives_reads_as_a_picture() {
+        for name in [
+            "/etc/passwd",
+            "../abababababababababababababababab.png",
+            "a.png",
+            "abababababababababababababababab.sqlite",
+            "ABABABABABABABABABABABABABABABAB.png",
+            "abababababababababababababababab.png/x",
+        ] {
+            let written = format!(r#"{{"file":{name:?},"size":[1,1]}}"#);
+            assert!(
+                serde_json::from_str::<Picture>(&written).is_err(),
+                "{name} read as a picture"
+            );
+        }
+        for format in PictureFormat::ALL {
+            let picture = Picture::named([7; 16], format, (2, 3));
+            let written = serde_json::to_string(&picture).unwrap();
+            assert_eq!(serde_json::from_str::<Picture>(&written).unwrap(), picture);
+            assert_eq!(picture.format(), format);
+        }
+    }
+
+    #[test]
+    fn a_region_kept_before_reads_without_its_picture() {
+        let read: Attachment = serde_json::from_str(
+            r#"{"label":"▭ Region","uri":"cox://region","text":"A region.","picture":"/kept/1.png"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(read.text, "A region.");
+        assert_eq!(read.picture, None);
     }
 
     #[test]

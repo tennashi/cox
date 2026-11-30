@@ -44,7 +44,7 @@ use crate::agent::setup::{Asked, Decision, Policy, Setup};
 use crate::agents::{Known, download};
 use crate::chat::mention;
 use crate::process::close_on_exec;
-use crate::storage::Kept;
+use crate::storage::{self, Kept};
 
 /// What the agent side tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -390,10 +390,16 @@ pub fn spawn<T: Transport + Send + 'static>(
         meta,
     };
     let span = tracing::Span::current();
+    // The agent's threads resolve the pictures the human handed where
+    // this thread keeps what lasts, as a test's does in a folder of its
+    // own.
+    let data = storage::kept_on_this_thread();
     let thread = thread::spawn(move || {
         close_on_exec();
+        storage::keep_on_this_thread(data.clone());
         let outcome = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
+            .on_thread_start(move || storage::keep_on_this_thread(data.clone()))
             .build()
             .map_err(anyhow::Error::from)
             .and_then(|runtime| {
@@ -474,10 +480,11 @@ pub(crate) fn spawn_known(
 /// What the human handed, as blocks of the prompt: what it says, with
 /// where it is from, then its picture, if it has one.
 fn handed_blocks(attachment: Attachment) -> impl Iterator<Item = Block> {
-    let picture = attachment.picture.map(|path| Block::Picture {
-        path,
-        mime: "image/png",
-    });
+    let picture = attachment
+        .picture
+        .as_ref()
+        .and_then(crate::media::block_of)
+        .map(|(path, mime)| Block::Picture { path, mime });
     [Block::Quote {
         uri: attachment.uri,
         text: attachment.text,
@@ -1648,6 +1655,47 @@ mod tests {
         assert!(!runs_command("/usr/bin is gone", &commands));
         assert!(!runs_command(" /compact", &commands));
         assert!(!runs_command("compact", &commands));
+    }
+
+    #[test]
+    fn a_picture_handed_goes_after_what_it_says_as_the_copy_cox_keeps() {
+        let scratch = TempDir::new();
+        storage::keep_on_this_thread(Some(scratch.to_path_buf()));
+        let mut jpeg = Vec::new();
+        image::RgbImage::new(8, 8)
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let picture = crate::media::keep_picture(&jpeg).unwrap();
+        let copy = storage::path(Kept::Media).unwrap().join(picture.name());
+        let prompt = Prompt {
+            text: "look".to_owned(),
+            attached: vec![Attachment {
+                label: "▭ Region".to_owned(),
+                uri: "cox://region".to_owned(),
+                text: "A region.".to_owned(),
+                picture: Some(picture),
+            }],
+        };
+
+        let blocks: Vec<Block> = line(prompt, &scratch).collect();
+
+        assert_eq!(
+            blocks,
+            [
+                Block::Text("look".to_owned()),
+                Block::Quote {
+                    uri: "cox://region".to_owned(),
+                    text: "A region.".to_owned(),
+                },
+                Block::Picture {
+                    path: copy,
+                    mime: "image/jpeg",
+                },
+            ]
+        );
     }
 
     #[test]

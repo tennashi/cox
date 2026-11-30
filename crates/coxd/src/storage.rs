@@ -81,11 +81,8 @@ pub enum Kept {
     /// When each of the human's schedules last ran (see
     /// [`crate::schedule`]).
     Schedules,
-    /// The pictures of the regions of the window the human handed the
-    /// chats (see `cox::chat::region`).
-    Pictures,
-    /// The pictures, videos and files shown in the conversations (see
-    /// [`crate::media`]).
+    /// The pictures, videos and files shown in the conversations, and the
+    /// pictures the human handed the chats (see [`crate::media`]).
     Media,
     /// The icons the human gave the projects, as the rail draws them (see
     /// [`crate::project_icon`]).
@@ -132,7 +129,7 @@ pub enum Kept {
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 29] = [
         Self::Settings,
         Self::Agents,
         Self::Servers,
@@ -147,7 +144,6 @@ impl Kept {
         Self::Inspect,
         Self::Daemon,
         Self::Schedules,
-        Self::Pictures,
         Self::Media,
         Self::Icons,
         Self::Triggers,
@@ -183,7 +179,6 @@ impl Kept {
             Self::Inspect => "run/inspect.sock",
             Self::Daemon => "run/coxd.sock",
             Self::Schedules => "state/schedules.json",
-            Self::Pictures => "state/pictures",
             Self::Media => "state/media",
             Self::Icons => "state/icons",
             Self::Triggers => "state/triggers.json",
