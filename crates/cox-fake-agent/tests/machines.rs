@@ -179,7 +179,7 @@ fn a_machine_a_chat_runs_on_is_dialed_again_once_its_coxd_starts_again() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub")
+            .add_chat_away(parent, None, "Fix", None, "sub", &[])
             .unwrap();
         let machines = Machines::new(store, home(), vec![sub()], relay_to(runner.homes()));
         machines.start();
@@ -206,13 +206,13 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         let kept = store
-            .add_chat_away(parent, None, "Kept", None, "sub")
+            .add_chat_away(parent, None, "Kept", None, "sub", &[])
             .unwrap();
         let done = store
-            .add_chat_away(parent, None, "Done", None, "sub")
+            .add_chat_away(parent, None, "Done", None, "sub", &[])
             .unwrap();
         let elsewhere = store
-            .add_chat_away(parent, None, "Elsewhere", None, "other")
+            .add_chat_away(parent, None, "Elsewhere", None, "other", &[])
             .unwrap();
         let handle = |chat: i64| -> Handle { format!("{HOME}/{chat}").parse().unwrap() };
         let numbers = [
@@ -282,7 +282,7 @@ fn a_coxd_of_an_older_build_that_lists_no_chats_is_reached_all_the_same() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub")
+            .add_chat_away(parent, None, "Fix", None, "sub", &[])
             .unwrap();
         let machines = Machines::new(store, home(), vec![sub()], relay_to(older));
         machines.reach("sub").await.unwrap();

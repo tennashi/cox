@@ -107,6 +107,8 @@ impl Guest {
 struct BranchHead {
     turns_ended: u64,
     commit: Option<String>,
+    /// How many files the worktree changed that no commit holds.
+    uncommitted: u64,
 }
 
 /// A line a guest's home sent its agent.
@@ -292,6 +294,14 @@ fn install() -> InstallId {
         tracing::error!("this Cox's name lasts for this run only: {why}");
     }
     InstallId::try_from(name).expect("letters and digits name an install")
+}
+
+/// How many files the worktree `folder` changed that no commit holds, as
+/// `git status` counts them: none when Git cannot say.
+fn uncommitted(folder: &Path) -> u64 {
+    cox_git::git::run(folder, &["status", "--porcelain"]).map_or(0, |said| {
+        u64::try_from(said.lines().count()).unwrap_or(u64::MAX)
+    })
 }
 
 /// What a guest's conversation stands as, said as a home reads it.
@@ -843,15 +853,19 @@ impl Daemon {
             .as_ref()
             .and_then(|setup| setup.folder.clone());
         let guest = self.guests.runs.get_mut(handle)?;
-        let commit = match &guest.head {
-            Some(head) if head.turns_ended == turns_ended => head.commit.clone(),
+        let (commit, uncommitted) = match &guest.head {
+            Some(head) if head.turns_ended == turns_ended => {
+                (head.commit.clone(), head.uncommitted)
+            }
             _ => {
                 let commit = folder.as_deref().and_then(worktrees::head);
+                let uncommitted = folder.as_deref().map_or(0, uncommitted);
                 guest.head = Some(BranchHead {
                     turns_ended,
                     commit: commit.clone(),
+                    uncommitted,
                 });
-                commit
+                (commit, uncommitted)
             }
         };
         let conversation = self.chat(key)?.conversation();
@@ -862,6 +876,7 @@ impl Daemon {
             turns_ended,
             taken,
             commit,
+            uncommitted,
             wanted: Vec::new(),
         })
     }
