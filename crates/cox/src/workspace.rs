@@ -118,11 +118,6 @@ const RAIL_WIDTH: f32 = 76.;
 const PROJECT_SIZE: f32 = 42.;
 const PROJECT_RADIUS: f32 = 13.;
 
-/// How wide the panel of the chat shown is, at the window's right, and
-/// how wide it is folded to its chats' dots.
-const PANEL_WIDTH: f32 = 420.;
-const FOLDED_WIDTH: f32 = 48.;
-
 /// How tall and how round each row of the panel's head and of the list
 /// of chats is.
 const ROW_HEIGHT: f32 = 34.;
@@ -573,8 +568,8 @@ pub struct Workspace {
     last_map: u64,
     focus_handle: FocusHandle,
     /// The rail, and the list of chats, as Vim's keys select along them.
-    rail: vim::Picker,
-    list: vim::Picker,
+    rail: crate::vim::picker::Picker,
+    list: crate::vim::picker::Picker,
     /// The line at the window's foot that Vim's `:` and `/` open.
     line: Entity<crate::vim::line::Line>,
     /// What the stage's card and the chat's hold, for the edge of the one
@@ -702,8 +697,8 @@ impl Workspace {
             maps_asked: HashMap::new(),
             last_map: 0,
             focus_handle: cx.focus_handle(),
-            rail: vim::Picker::new(cx),
-            list: vim::Picker::new(cx),
+            rail: crate::vim::picker::Picker::new(cx),
+            list: crate::vim::picker::Picker::new(cx),
             line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
             stage_card: cx.focus_handle(),
             chat_card: cx.focus_handle(),

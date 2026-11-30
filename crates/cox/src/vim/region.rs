@@ -50,6 +50,8 @@ pub enum Region {
     Playground,
     /// A diagram of a reply, to zoom and pan.
     Diagram,
+    /// The stage's column of tabs, whose rows the keys pick from.
+    Tabs,
     /// The line at the window's foot, which `:` and `/` open.
     Command,
 }
@@ -76,7 +78,8 @@ pub enum Kind {
     Hinted,
     /// Vim's `/` searches its text.
     Searcher,
-    /// It has a selection to move: the rail and the list of chats.
+    /// It has a selection to move: the rail, the list of chats and the
+    /// stage's column of tabs.
     Picker,
     /// Vim's keys scroll it, or move a cursor or selection in it: the
     /// conversation, from the chat's input too, a page, the stage's tabs
@@ -137,7 +140,7 @@ impl Props {
 
 impl Region {
     /// Every region, in the order they are declared.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Workspace,
         Self::Rail,
         Self::List,
@@ -165,6 +168,7 @@ impl Region {
         Self::MacWindow,
         Self::Playground,
         Self::Diagram,
+        Self::Tabs,
         Self::Command,
     ];
 
@@ -353,6 +357,13 @@ impl Region {
                 is: &[Part, Tab, Hinter, Hinted],
                 enters_in: NORMAL,
                 hints: STAGE,
+                ..Props::NONE
+            },
+            Self::Tabs => Props {
+                context: crate::stage::TABS_CONTEXT,
+                is: &[Part, Hinter, Hinted, Picker],
+                enters_in: NORMAL,
+                hints: Some(hints::Part::Tabs),
                 ..Props::NONE
             },
             Self::Command => Props {

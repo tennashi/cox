@@ -289,6 +289,21 @@ pub enum Act {
     /// Opens the menu of the stage's +, to type what another tab opens
     /// (`t`).
     Menu,
+    /// Changes how wide a part of the window is (`ctrl-w >`).
+    Width(Width),
+}
+
+/// How `ctrl-w` changes the widths of the window's parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    /// The part with the keyboard a step wider, or the count's steps:
+    /// the chat's panel, the column of tabs, or the stage (`ctrl-w >`).
+    Wider,
+    /// The part with the keyboard a step narrower, or the count's
+    /// (`ctrl-w <`).
+    Narrower,
+    /// Every part as wide as it starts (`ctrl-w =`).
+    Even,
 }
 
 /// Where `ctrl-w` moves the keyboard: left or right along the rail, the
@@ -519,6 +534,9 @@ impl Keymap {
         act(PARTS, &["ctrl-w", "l"], Act::Go(Toward::Right)),
         act(PARTS, &["ctrl-w", "w"], Act::Go(Toward::Round)),
         act(PARTS, &["ctrl-w", "c"], Act::CloseTab),
+        act(PARTS, &["ctrl-w", ">"], Act::Width(Width::Wider)),
+        act(PARTS, &["ctrl-w", "<"], Act::Width(Width::Narrower)),
+        act(PARTS, &["ctrl-w", "="], Act::Width(Width::Even)),
         act(PARTS, &["g", "t"], Act::NextTab),
         act(PARTS, &["g", "shift-t"], Act::PreviousTab),
         act(CHAT, &["ctrl-w", "k"], Act::Go(Toward::Up)),
@@ -538,7 +556,11 @@ impl Keymap {
         act(PICKERS, &["shift-g"], Act::Pick(Pick::Last)),
         act(PICKERS, &["enter"], Act::Open),
         act(PICKERS, &["l"], Act::Open),
-        act(PICKERS, &["o"], Act::New),
+        act(
+            |region| matches!(region, Region::Rail | Region::List),
+            &["o"],
+            Act::New,
+        ),
         go(MOVERS, &["j"], Motion::Down),
         go(MOVERS, &["k"], Motion::Up),
         go(MOVERS, &["ctrl-d"], Motion::HalfDown),
@@ -766,7 +788,7 @@ impl Keymap {
 mod tests {
     use super::{
         Across, Act, Answer, Command, Direction, Follow, Keymap, Kind, Mode, Motion, Pick, Place,
-        Prompt, Reach, Region, Sent, Toward, bind,
+        Prompt, Reach, Region, Sent, Toward, Width, bind,
     };
 
     #[test]
@@ -891,6 +913,7 @@ mod tests {
             Region::Chat,
             Region::Rail,
             Region::List,
+            Region::Tabs,
             Region::Page,
             Region::Code,
         ] {
@@ -918,6 +941,28 @@ mod tests {
             assert_eq!(
                 answer(region, &["g", "shift-t"]),
                 Answer::Act(Command::Window(Act::PreviousTab))
+            );
+            for (key, width) in [
+                (">", Width::Wider),
+                ("<", Width::Narrower),
+                ("=", Width::Even),
+            ] {
+                assert_eq!(
+                    answer(region, &["ctrl-w", key]),
+                    Answer::Act(Command::Window(Act::Width(width))),
+                    "{region:?} {key}"
+                );
+            }
+        }
+        assert_eq!(
+            Keymap::VIM.answer(Mode::Insert, Region::Chat, &["ctrl-w", ">"]),
+            Answer::None
+        );
+        for key in ["+", "-"] {
+            assert_eq!(
+                answer(Region::Page, &["ctrl-w", key]),
+                Answer::None,
+                "the column of tabs is widened from itself, by ctrl-w >"
             );
         }
         assert_eq!(
@@ -994,8 +1039,8 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_and_the_list_move_a_selection_and_open_it() {
-        for region in [Region::Rail, Region::List] {
+    fn the_rail_the_list_and_the_column_of_tabs_move_a_selection_and_open_it() {
+        for region in [Region::Rail, Region::List, Region::Tabs] {
             let answer = |keys: &[&str]| Keymap::VIM.answer(Mode::Normal, region, keys);
             let pick = |pick| Answer::Act(Command::Window(Act::Pick(pick)));
             assert_eq!(answer(&["j"]), pick(Pick::Down));
@@ -1004,8 +1049,15 @@ mod tests {
             assert_eq!(answer(&["shift-g"]), pick(Pick::Last));
             assert_eq!(answer(&["enter"]), Answer::Act(Command::Window(Act::Open)));
             assert_eq!(answer(&["l"]), Answer::Act(Command::Window(Act::Open)));
-            assert_eq!(answer(&["o"]), Answer::Act(Command::Window(Act::New)));
+            if region != Region::Tabs {
+                assert_eq!(answer(&["o"]), Answer::Act(Command::Window(Act::New)));
+            }
         }
+        assert_eq!(
+            Keymap::VIM.answer(Mode::Normal, Region::Tabs, &["o"]),
+            Answer::None,
+            "no new chat from the column of tabs"
+        );
         assert_eq!(
             Keymap::VIM.answer(Mode::Normal, Region::Chat, &["j"]),
             Answer::Act(Command::Move(Motion::Down))

@@ -70,6 +70,12 @@ pub fn describe(
         "Cox's own chats work in {}",
         workspace.home().display()
     );
+    let (set, drawn) = (crate::widths::set(cx), crate::widths::drawn(cx));
+    let _ = writeln!(
+        told,
+        "The chat's panel is {} points wide and the stage's column of tabs {}, unfolded; the human set {} and {}",
+        drawn.chat, drawn.column, set.chat, set.column
+    );
     if workspace.is_folded() {
         told.push_str("The chat's panel is folded to the window's right edge\n");
     } else if workspace.is_switching() {
@@ -159,6 +165,9 @@ fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
     }
     if workspace.keys_in_waits(window, cx) {
         return "the list of what waits".to_owned();
+    }
+    if crate::vim::Region::of(&window.context_stack()) == crate::vim::Region::Tabs {
+        return "the stage's column of tabs".to_owned();
     }
     if workspace.is_folded() && focused == workspace.focus_handle(cx) {
         return "the window, the chat folded away".to_owned();

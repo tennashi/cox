@@ -9,14 +9,10 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
-use super::render::keys_edge;
-use super::{
-    CancelRename, Chat, FOLDED_WIDTH, LIST, PANEL_WIDTH, RENAMING, ROW_HEIGHT, ROW_RADIUS,
-    Workspace,
-};
+use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
-use crate::ui::{card, tip};
+use crate::ui::{card, keys_edge, tip};
 use crate::vim::Region;
 use crate::vim::hints::{self, Hinted as _, Part};
 use coxd::chat::conversation::State;
@@ -65,7 +61,7 @@ impl Workspace {
             .track_focus(&self.chat_card)
             .relative()
             .child(hints::part(Part::Chat))
-            .w(px(PANEL_WIDTH))
+            .w(px(crate::widths::drawn(cx).chat))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -517,7 +513,7 @@ impl Workspace {
             .debug_selector(|| "folded-chat".to_owned())
             .relative()
             .child(hints::part(Part::Chat))
-            .w(px(FOLDED_WIDTH))
+            .w(px(crate::widths::CHAT_FOLDED))
             .h_full()
             .flex_shrink_0()
             .flex()

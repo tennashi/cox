@@ -4,57 +4,25 @@
 
 use cox_core::goal::Goal;
 use cox_editor::fuzzy;
-use gpui::{Context, Entity, FocusHandle, Focusable as _, Window};
+use gpui::{Context, Entity, Focusable as _, Window};
 
 use super::Workspace;
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
-use crate::vim::keymap::{Act, Pick, Toward};
+use crate::vim::keymap::{Act, Toward, Width};
 use crate::vim::line::{Line, OpenLine, Run};
+use crate::vim::picker::Picker;
 use crate::vim::{DoInWindow, Region};
+use crate::widths::{self, Boundary};
 use coxd::daemon::wire::ToDaemon;
-
-/// A part of the window with no cursor of its own, where Vim's keys move
-/// a selection: the rail of projects, or the list of chats.
-pub(super) struct Picker {
-    pub(super) focus: FocusHandle,
-    /// The place of the row selected among the part's rows.
-    at: usize,
-}
-
-impl Picker {
-    pub(super) fn new<T>(cx: &mut Context<T>) -> Self {
-        Self {
-            focus: cx.focus_handle(),
-            at: 0,
-        }
-    }
-
-    /// The place of the row selected among `rows` rows, while the part
-    /// has the keyboard.
-    pub(super) fn picked(&self, rows: usize, window: &Window) -> Option<usize> {
-        (rows > 0 && self.focus.is_focused(window)).then(|| self.at.min(rows - 1))
-    }
-}
-
-/// Where `pick`, `count` times, moves the selection at `at` among `rows`
-/// rows.
-fn moved(at: usize, pick: Pick, count: usize, rows: usize) -> usize {
-    let last = rows.saturating_sub(1);
-    let at = at.min(last);
-    match pick {
-        Pick::Down => at.saturating_add(count).min(last),
-        Pick::Up => at.saturating_sub(count),
-        Pick::First => 0,
-        Pick::Last => last,
-    }
-}
 
 /// The parts of the window `ctrl-w` moves the keyboard among, from left
 /// to right as the window draws them, as Vim's windows, all at one level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Rail,
+    /// The stage's column of tabs.
+    Tabs,
     /// The tree of the project's files, beside the tab of a file.
     Tree,
     Stage,
@@ -70,6 +38,7 @@ impl Part {
     fn of(region: Region) -> Self {
         match region {
             Region::Rail => Self::Rail,
+            Region::Tabs => Self::Tabs,
             Region::List => Self::List,
             Region::Tree => Self::Tree,
             Region::Reading => Self::Reading,
@@ -102,6 +71,36 @@ impl Part {
     }
 }
 
+/// What a key that changes widths does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Widens {
+    /// Moves a boundary so that its part gets this many steps wider, or
+    /// narrower when negative.
+    Step(Boundary, f32),
+    /// Puts every boundary back where it starts.
+    Reset,
+}
+
+impl Part {
+    /// What `width` does with the keyboard in this part, if anything:
+    /// the column of tabs and the chat's panel get wider themselves, the
+    /// stage as the chat's panel gets narrower, and nothing of the rail
+    /// moves.
+    fn widens(self, width: Width) -> Option<Widens> {
+        let own = match self {
+            Self::Rail => None,
+            Self::Tabs => Some((Boundary::Column, 1.)),
+            Self::Tree | Self::Stage => Some((Boundary::Chat, -1.)),
+            Self::Chat | Self::Reading | Self::List => Some((Boundary::Chat, 1.)),
+        };
+        match width {
+            Width::Wider => own.map(|(boundary, wider)| Widens::Step(boundary, wider)),
+            Width::Narrower => own.map(|(boundary, wider)| Widens::Step(boundary, -wider)),
+            Width::Even => Some(Widens::Reset),
+        }
+    }
+}
+
 impl Workspace {
     pub(super) fn act(
         &mut self,
@@ -114,22 +113,26 @@ impl Workspace {
             Act::Go(toward) => {
                 let parts: &[Part] = match self.centered() {
                     Some(stage) if (stage.shows_files)(cx) => {
-                        &[Part::Rail, Part::Tree, Part::Stage, Part::Chat]
+                        &[Part::Rail, Part::Tabs, Part::Tree, Part::Stage, Part::Chat]
                     }
-                    Some(_) => &[Part::Rail, Part::Stage, Part::Chat],
+                    Some(_) => &[Part::Rail, Part::Tabs, Part::Stage, Part::Chat],
                     None => &[Part::Rail, Part::Chat],
                 };
                 if let Some(part) = Part::of(region).toward(toward, parts) {
                     self.go(part, window, cx);
                 }
             }
+            Act::Pick(pick) if region == Region::Tabs => {
+                self.tabs(Tabs::Pick(pick, times), window, cx);
+            }
             Act::Pick(pick) => {
                 let rows = self.rows(region).len();
                 if let Some(picker) = self.picker(region) {
-                    picker.at = moved(picker.at, pick, times, rows);
+                    picker.pick(pick, times, rows);
                     cx.notify();
                 }
             }
+            Act::Open if region == Region::Tabs => self.tabs(Tabs::ShowPicked, window, cx),
             Act::Open => self.open_picked(region, window, cx),
             Act::New => {
                 let project = match region {
@@ -156,6 +159,20 @@ impl Workspace {
             ),
             Act::CloseTab => self.tabs(Tabs::Close, window, cx),
             Act::Menu => self.tabs(Tabs::Menu, window, cx),
+            Act::Width(width) => {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "a count of steps, far below what f32 keeps exactly"
+                )]
+                let steps = times.min(1000) as f32;
+                match Part::of(region).widens(width) {
+                    Some(Widens::Step(boundary, wider)) => {
+                        widths::step(boundary, steps * wider, cx);
+                    }
+                    Some(Widens::Reset) => widths::reset(None, cx),
+                    None => {}
+                }
+            }
         }
     }
 
@@ -358,6 +375,10 @@ impl Workspace {
                 self.switching = false;
                 window.focus(&self.rail.focus);
             }
+            Part::Tabs => {
+                self.switching = false;
+                self.tabs(Tabs::FocusColumn, window, cx);
+            }
             Part::Tree => {
                 self.switching = false;
                 self.tabs(Tabs::FocusFiles, window, cx);
@@ -404,9 +425,9 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, moved};
+    use super::{Part, Widens};
     use crate::vim::Region;
-    use crate::vim::keymap::{Pick, Toward};
+    use crate::vim::keymap::Toward;
 
     const ALL: &[Part] = &[Part::Rail, Part::Stage, Part::Chat];
 
@@ -482,12 +503,87 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_stays_among_the_rows() {
-        assert_eq!(moved(0, Pick::Down, 3, 5), 3);
-        assert_eq!(moved(3, Pick::Down, 9, 5), 4);
-        assert_eq!(moved(4, Pick::Up, 1, 2), 0);
-        assert_eq!(moved(0, Pick::Last, 1, 5), 4);
-        assert_eq!(moved(4, Pick::First, 1, 5), 0);
-        assert_eq!(moved(0, Pick::Down, 1, 0), 0);
+    fn control_w_goes_through_the_column_of_tabs_between_the_rail_and_the_stage() {
+        let from = |region| Part::of(region);
+        let parts = &[Part::Rail, Part::Tabs, Part::Stage, Part::Chat];
+        assert_eq!(
+            from(Region::Page).toward(Toward::Left, parts),
+            Some(Part::Tabs)
+        );
+        assert_eq!(
+            from(Region::Tabs).toward(Toward::Left, parts),
+            Some(Part::Rail)
+        );
+        assert_eq!(
+            from(Region::Rail).toward(Toward::Right, parts),
+            Some(Part::Tabs)
+        );
+        assert_eq!(
+            from(Region::Tabs).toward(Toward::Right, parts),
+            Some(Part::Stage)
+        );
+        assert_eq!(
+            from(Region::Rail).toward(Toward::Round, parts),
+            Some(Part::Tabs)
+        );
+        assert_eq!(from(Region::Tabs).toward(Toward::Up, parts), None);
+        let files = &[Part::Rail, Part::Tabs, Part::Tree, Part::Stage, Part::Chat];
+        assert_eq!(
+            from(Region::Tree).toward(Toward::Left, files),
+            Some(Part::Tabs)
+        );
+        assert_eq!(
+            from(Region::Tabs).toward(Toward::Right, files),
+            Some(Part::Tree)
+        );
+    }
+
+    #[test]
+    fn control_w_widens_the_part_with_the_keyboard() {
+        use crate::vim::keymap::Width;
+        use crate::widths::Boundary;
+
+        let of = |region, width| Part::of(region).widens(width);
+        for region in [
+            Region::Chat,
+            Region::Workspace,
+            Region::Reading,
+            Region::List,
+        ] {
+            assert_eq!(
+                of(region, Width::Wider),
+                Some(Widens::Step(Boundary::Chat, 1.)),
+                "{region:?}"
+            );
+            assert_eq!(
+                of(region, Width::Narrower),
+                Some(Widens::Step(Boundary::Chat, -1.))
+            );
+        }
+        for region in [Region::Page, Region::Code, Region::Tree] {
+            assert_eq!(
+                of(region, Width::Wider),
+                Some(Widens::Step(Boundary::Chat, -1.)),
+                "the stage is wider as the chat is narrower: {region:?}"
+            );
+            assert_eq!(
+                of(region, Width::Narrower),
+                Some(Widens::Step(Boundary::Chat, 1.))
+            );
+        }
+        assert_eq!(of(Region::Rail, Width::Wider), None);
+        assert_eq!(of(Region::Rail, Width::Narrower), None);
+        assert_eq!(
+            of(Region::Tabs, Width::Wider),
+            Some(Widens::Step(Boundary::Column, 1.)),
+            "in the column of tabs, the column"
+        );
+        assert_eq!(
+            of(Region::Tabs, Width::Narrower),
+            Some(Widens::Step(Boundary::Column, -1.))
+        );
+        for region in [Region::Rail, Region::Tabs, Region::Chat, Region::Page] {
+            assert_eq!(of(region, Width::Even), Some(Widens::Reset));
+        }
     }
 }

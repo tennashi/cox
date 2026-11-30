@@ -50,4 +50,5 @@ pub mod stage;
 pub mod ui;
 pub mod vim;
 pub mod waiting;
+pub mod widths;
 pub mod workspace;

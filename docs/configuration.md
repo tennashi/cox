@@ -6,6 +6,7 @@ again when they change, so you can edit them while Cox runs.
 
 - [Command line](#command-line)
 - [The data folder](#the-data-folder)
+- [The widths of the window's parts](#the-widths-of-the-windows-parts)
 - [`settings.json`](#settingsjson)
 - [`agents.json`](#agentsjson)
 - [The workflow folder](#the-workflow-folder)
@@ -40,6 +41,30 @@ Cox keeps what lasts across runs in a data folder:
 
 You write `settings.json`, `agents.json` and `servers.json` at its top,
 or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
+
+## The widths of the window's parts
+
+You set how wide the chat's panel and the stage's column of tabs are;
+the tab the stage shows takes what they leave.
+
+- Drag the boundary between the stage and the chat's panel, or the
+  right edge of the column of tabs: the pointer shows where it can be
+  taken hold of.
+- Double-click a boundary to put it back where it starts: the chat's
+  panel 420 points wide, the column of tabs 200.
+- With [Vim's keys](#vims-keys) on, Ctrl-W `>` and `<` make the part
+  with the keyboard wider or narrower, the column of tabs too, and
+  Ctrl-W `=` puts both back.
+
+No part gets narrower than it can be used at: the chat's panel 280
+points, the column of tabs 120, the tab shown 320. In a window too
+narrow for what you set, the chat's panel gives way first, then the
+column of tabs, and both are as you set them again once the window has
+room. A part folded keeps its folded width, and unfolds to the width
+you set.
+
+The widths are the same for every chat and stage. Cox keeps them in
+`state/window.json` in the [data folder](#the-data-folder).
 
 ## `settings.json`
 
@@ -228,7 +253,8 @@ command mode types in the line at the window's foot. Keys with Cmd work as witho
 method composes, every key is its own.
 
 **Regions.** Where the keyboard is decides what the keys do: the rail
-of projects, the list of chats, the chat, and each tab of the stage.
+of projects, the list of chats, the chat, the stage's column of tabs,
+and each tab of the stage.
 The keyboard comes into a region in its own mode:
 
 | Region | Comes in |
@@ -236,7 +262,7 @@ The keyboard comes into a region in its own mode:
 | The chat's input | As it was: a new chat in insert mode. |
 | The inputs of a goal, a sketch, a rename | Insert mode. |
 | A page's address line | Typed in always, as a field of the page is: it has no normal mode, and Esc puts the page's address back and gives the keyboard back to the page. |
-| The rail, the list of chats, the chat's conversation, the settings, a project's card, code, a document, the tree, changes | Normal mode. |
+| The rail, the list of chats, the stage's column of tabs, the chat's conversation, the settings, a project's card, code, a document, the tree, changes | Normal mode. |
 | An input of the settings or of a project's card, gone to by a click, a hint, or a button that opens it, such as a directory's Link… | Insert mode, as a web page's field. |
 | A web page | Insert mode while a field of it has the keyboard, else normal mode. |
 | A terminal, an Android device | Normal mode, as Neovim's terminal: `i` or a click goes to insert mode, where every key goes to the program. A terminal just opened from the stage's + is in insert mode. Back from the line at the window's foot, the mode the line left. |
@@ -246,12 +272,14 @@ over the chat:
 
 | Key | Does |
 | --- | --- |
-| Ctrl-W `h`, Ctrl-W `l` | Moves the keyboard to the part at the left or the right: the rail, the tree of files when it is beside a file, the stage, the chat. The chat's conversation is part of the chat. |
+| Ctrl-W `h`, Ctrl-W `l` | Moves the keyboard to the part at the left or the right: the rail, the stage's column of tabs, folded or not, the tree of files when it is beside a file, the stage, the chat. The chat's conversation is part of the chat. |
 | Ctrl-W `w` | Moves the keyboard to the next part, round from the chat to the rail. |
 | `gt`, `gT` | Shows the stage's next tab, or the one before, among those listed beside the stage: the views on its bar, as the map or Knowledge, are left out. `3gt` shows its third tab, `3gT` the tab three before. |
 | Ctrl-W `c` | Closes the tab the stage shows. |
+| Ctrl-W `>`, Ctrl-W `<` | Makes the part with the keyboard 40 points wider or narrower: the chat's panel, the stage's column of tabs, or the stage, which is wider as the chat's panel is narrower. `3` Ctrl-W `>` makes it three times that. On the rail, and in a part folded, nothing. |
+| Ctrl-W `=` | Puts the chat's panel and the column of tabs back to the widths they start with (see [the widths of the window's parts](#the-widths-of-the-windows-parts)). |
 | `:` | Opens the line at the window's foot for a command. |
-| `f` | Draws hints over what can be clicked or typed in, in the part with the keyboard: the rail, the list of chats, the chat, the settings, a project's card, or the stage, its tabs' bar and the tab shown. A page draws its own. With nothing there to click, as when the chat is folded away with the keyboard in it, over the whole window, as `F`. |
+| `f` | Draws hints over what can be clicked or typed in, in the part with the keyboard: the rail, the list of chats, the chat, the stage's column of tabs, the settings, a project's card, or the stage, its tabs' bar and the tab shown. A page draws its own. With nothing there to click, as when the chat is folded away with the keyboard in it, over the whole window, as `F`. |
 | `F` | Draws hints over the whole window, the page shown's among them, in one run of labels. |
 
 Typing a label narrows the hints to those it starts; the one left is
@@ -259,9 +287,9 @@ clicked, or, if it is an input, gets the keyboard in insert mode. Esc
 takes the hints away. What is scrolled out of sight, or under the
 settings, a project's card or a menu, has no hint.
 
-A lighter edge shows which part has the keyboard: the rail, the stage
-or the chat. On the rail and in the list of chats, a ring marks the row
-selected.
+A lighter edge shows which part has the keyboard: the rail, the stage's
+column of tabs, the stage or the chat. On the rail, in the list of chats
+and in the column of tabs, a ring marks the row selected.
 
 **The chat.** Its input's keys work the same in the goal's, a sketch's and a rename's input, and in those of the settings and a project's card.
 
@@ -308,6 +336,13 @@ it wraps.
 `3j` three rows, `gg` to the first and `G` to the last. Enter or `l`
 opens what is selected: a project's chat, or the chat, with the
 keyboard in its input. `o` opens a new chat in the project selected.
+
+**The stage's column of tabs.** It comes with its selection on the tab
+shown. `j` and `k` move the selection, with a count, `gg` and `G` too,
+as on the rail; Enter or `l` shows the tab selected, with the keyboard
+in it. `gt` and `gT` show another tab and the selection follows it.
+Without Vim's keys the column takes no keyboard: a click on a row shows
+its tab.
 
 **The stage's tabs, in normal mode.**
 
