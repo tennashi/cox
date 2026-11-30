@@ -151,7 +151,7 @@ impl Sources {
             let fields = |fields: &syn::Fields| -> Vec<syn::Type> {
                 fields.iter().map(|field| field.ty.clone()).collect()
             };
-            let (name, generics, of) = match item {
+            let (name, attributes, generics, of) = match item {
                 Item::Mod(inner) => {
                     if let Some((_, items)) = &inner.content {
                         let mut module = module.to_vec();
@@ -165,9 +165,15 @@ impl Sources {
                     used(&item.tree, &mut Vec::new(), module);
                     continue;
                 }
-                Item::Struct(item) => (&item.ident, Some(&item.generics), fields(&item.fields)),
+                Item::Struct(item) => (
+                    &item.ident,
+                    &item.attrs,
+                    Some(&item.generics),
+                    fields(&item.fields),
+                ),
                 Item::Enum(item) => (
                     &item.ident,
+                    &item.attrs,
                     Some(&item.generics),
                     item.variants
                         .iter()
@@ -176,11 +182,17 @@ impl Sources {
                 ),
                 Item::Union(item) => (
                     &item.ident,
+                    &item.attrs,
                     Some(&item.generics),
                     fields(&syn::Fields::Named(item.fields.clone())),
                 ),
-                Item::Type(item) => (&item.ident, Some(&item.generics), vec![(*item.ty).clone()]),
-                Item::Const(item) => (&item.ident, None, vec![(*item.ty).clone()]),
+                Item::Type(item) => (
+                    &item.ident,
+                    &item.attrs,
+                    Some(&item.generics),
+                    vec![(*item.ty).clone()],
+                ),
+                Item::Const(item) => (&item.ident, &item.attrs, None, vec![(*item.ty).clone()]),
                 _ => continue,
             };
             let mut said = String::new();
@@ -189,6 +201,7 @@ impl Sources {
             for ty in of {
                 paths(ty.to_token_stream(), &mut names);
             }
+            stand_ins(attributes, &mut names);
             // A parameter of the type is whatever its user says, which
             // that user's own fields name.
             let parameters: Vec<String> = generics
@@ -325,6 +338,36 @@ impl Sources {
             path.join("::"),
             files.into_iter().collect::<Vec<_>>().join(", "),
         ))
+    }
+}
+
+/// Adds to `paths` the types serde reads a type from or writes it as, as
+/// `#[serde(from = "Written")]` among `attributes` says: what goes is
+/// what they are.
+fn stand_ins(attributes: &[Attribute], paths: &mut Vec<Vec<String>>) {
+    for attribute in attributes {
+        let syn::Meta::List(list) = &attribute.meta else {
+            continue;
+        };
+        if !list.path.is_ident("serde") {
+            continue;
+        }
+        let tokens: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+        for said in tokens.windows(3) {
+            if let [
+                TokenTree::Ident(key),
+                TokenTree::Punct(is),
+                TokenTree::Literal(ty),
+            ] = said
+                && is.as_char() == '='
+                && (key == "from" || key == "try_from" || key == "into")
+            {
+                let ty: syn::LitStr =
+                    syn::parse2(ty.to_token_stream()).expect("serde is told a type in a string");
+                let ty: syn::Type = ty.parse().expect("serde is told a type");
+                self::paths(ty.to_token_stream(), paths);
+            }
+        }
     }
 }
 
@@ -596,6 +639,22 @@ mod tests {
                 "coxd::chat::Sketch",
                 "coxd::daemon::Of"
             ]
+        );
+    }
+
+    #[test]
+    fn a_type_serde_writes_another_as_is_said() {
+        let sources = sources(
+            "#[derive(Deserialize)] #[serde(rename_all = \"snake_case\", \
+             try_from = \"crate::entry::Written\")] pub struct Hello { name: String }",
+            &[(
+                &["coxd", "entry"],
+                "pub struct Written { kind: Kind } pub enum Kind { New }",
+            )],
+        );
+        assert_eq!(
+            said(&sources),
+            ["coxd::entry::Kind", "coxd::entry::Written"]
         );
     }
 
