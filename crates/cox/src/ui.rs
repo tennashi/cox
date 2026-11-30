@@ -18,6 +18,8 @@
 //! - [`selected`] is what every part does alike with what the human
 //!   selects in it: copies, translates, or hands it to the chat shown.
 //! - [`screen`] captures what the screen shows of the window.
+//! - [`pasteboard`] is what the clipboard holds that a chat takes as
+//!   pictures.
 //! - [`drag`] scrolls a part as a drag that selects in it goes past its
 //!   edge.
 
@@ -31,6 +33,7 @@ pub mod icons;
 pub mod input;
 pub mod markdown;
 pub mod menu;
+pub mod pasteboard;
 pub mod screen;
 pub mod selected;
 pub mod selection;

@@ -17,6 +17,7 @@ use cox::chat::view::ChatView;
 use cox::stage::page::address::{AddressLine, Asked, Row};
 use cox::stage::page::history::{self, History};
 use cox::ui::input::{Blurred, LineInput};
+use cox::ui::pasteboard::Source;
 use cox::workspace::Workspace;
 use cox_acp::McpServer;
 use cox_core::diff::Line;
@@ -321,6 +322,236 @@ fn keeps_pasted_line_breaks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-v");
 
     assert_eq!(input_text(cx, &view), "one\ntwo\nthree");
+}
+
+/// A picture `width` by `height`, of one colour, as `format` writes it.
+fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+        .unwrap();
+    bytes
+}
+
+/// How Cox stands, as `cox --inspect state` tells it.
+fn described(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().unwrap();
+        cox::inspect::describe(workspace.read(cx), None, None, window, cx)
+    })
+}
+
+/// Copies `bytes`, a PNG, as a screenshot is copied.
+fn copy_picture(cx: &mut VisualTestContext, bytes: Vec<u8>) {
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+}
+
+/// Waits until the chat holds `count` things to go with the next line,
+/// and no picture is on its way.
+async fn wait_for_attached(cx: &mut VisualTestContext, view: &Entity<ChatView>, count: usize) {
+    settle_until(cx, |cx| {
+        view.read_with(cx, |view, _| {
+            view.arriving() == 0 && view.attached().len() == count
+        })
+    })
+    .await;
+}
+
+#[gpui::test]
+async fn a_picture_pasted_shows_over_the_input_and_goes_alone_to_the_agent(
+    cx: &mut TestAppContext,
+) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_images());
+    let png = picture(40, 30, image::ImageFormat::Png);
+
+    copy_picture(cx, png.clone());
+    cx.simulate_keystrokes("secondary-v");
+    wait_for_attached(cx, &view, 1).await;
+
+    assert_eq!(input_text(cx, &view), "");
+    let attached = view.read_with(cx, |view, _| view.attached().to_vec());
+    assert_eq!(attached[0].label, "Picture 40×30");
+    assert!(cx.debug_bounds("unattach-0").is_some());
+    let handed = format!(
+        "Picture 40×30 ({}), a picture 40×30 image/png {} bytes",
+        attached[0].uri,
+        png.len()
+    );
+    assert!(
+        described(cx).contains(&format!("  Attached to the next line: {handed}\n")),
+        "{}",
+        described(cx)
+    );
+
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    assert_eq!(
+        agent.prompt_blocks(),
+        [[format!("image image/png {}", png.len())]]
+    );
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.conversation().entries()[..2],
+            [Entry::Human(String::new()), Entry::Attached(attached)]
+        );
+        assert_eq!(view.attached(), []);
+    });
+    assert!(
+        cx.debug_bounds("attached-1-0").is_some(),
+        "the conversation shows the picture"
+    );
+    assert!(
+        described(cx).contains(&format!("1 human: (no text)\n    2 attached: {handed}\n")),
+        "{}",
+        described(cx)
+    );
+}
+
+#[gpui::test]
+async fn a_picture_goes_as_a_link_to_an_agent_that_takes_no_images(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open(cx);
+
+    copy_picture(cx, picture(40, 30, image::ImageFormat::Png));
+    cx.simulate_keystrokes("secondary-v");
+    wait_for_attached(cx, &view, 1).await;
+    cx.simulate_input("what is this?");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    let name = view.read_with(cx, |view, _| {
+        let Entry::Attached(attached) = &view.conversation().entries()[1] else {
+            panic!("what the human handed: {:?}", view.conversation().entries());
+        };
+        attached[0].picture.as_ref().unwrap().name().to_owned()
+    });
+    let copy = scratch::data().join("state/media").join(name);
+    assert_eq!(
+        agent.prompt_blocks(),
+        [[
+            "what is this?".to_owned(),
+            format!("link {}", cox_acp::file_uri(&copy))
+        ]]
+    );
+}
+
+#[gpui::test]
+async fn picture_files_are_taken_and_other_files_are_said_not_to_be(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_images());
+    let folder = scratch::made("dropped");
+    let (photo, notes) = (folder.join("photo.jpg"), folder.join("notes.txt"));
+    let jpeg = picture(40, 30, image::ImageFormat::Jpeg);
+    std::fs::write(&photo, &jpeg).unwrap();
+    std::fs::write(&notes, "words").unwrap();
+
+    let took = view.update_in(cx, |view, window, cx| {
+        view.take_pictures(Source::files(&[photo, notes]), window, cx)
+    });
+    assert!(took);
+    wait_for_attached(cx, &view, 1).await;
+
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.attached()[0].label, "photo.jpg");
+        assert_eq!(view.refused(), ["notes.txt: it is no picture Cox can read"]);
+    });
+    assert!(cx.debug_bounds("refused-0").is_some());
+
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    assert_eq!(
+        agent.prompt_blocks(),
+        [[format!("image image/jpeg {}", jpeg.len())]]
+    );
+    assert_eq!(view.read_with(cx, |view, _| view.refused().len()), 0);
+}
+
+#[gpui::test]
+async fn a_picture_handed_is_taken_out_with_its_cross(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+    copy_picture(cx, picture(40, 30, image::ImageFormat::Png));
+    cx.simulate_keystrokes("secondary-v");
+    wait_for_attached(cx, &view, 1).await;
+
+    click_on(cx, "unattach-0");
+
+    assert_eq!(view.read_with(cx, |view, _| view.attached().len()), 0);
+    // With nothing handed and nothing typed, Enter sends nothing.
+    cx.simulate_keystrokes("enter");
+    settle(cx).await;
+    assert_eq!(
+        view.read_with(cx, |view, _| view.conversation().entries().len()),
+        0
+    );
+}
+
+#[gpui::test]
+async fn enter_waits_for_a_picture_on_its_way(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_images());
+    let png = picture(40, 30, image::ImageFormat::Png);
+    cx.simulate_input("look");
+
+    // Enter in the same breath as the picture, before it is kept.
+    view.update_in(cx, |view, window, cx| {
+        view.take_pictures(vec![Source::Bytes(png.clone())], window, cx);
+        assert_eq!(view.arriving(), 1);
+        window.dispatch_action(Box::new(cox::ui::input::Submit), cx);
+    });
+    wait_for_attached(cx, &view, 1).await;
+
+    assert_eq!(input_text(cx, &view), "look");
+    assert_eq!(agent.prompt_blocks(), Vec::<Vec<String>>::new());
+
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+    assert_eq!(
+        agent.prompt_blocks(),
+        [["look".to_owned(), format!("image image/png {}", png.len())]]
+    );
+}
+
+#[gpui::test]
+async fn what_is_no_picture_pastes_as_before(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+
+    cx.write_to_clipboard(ClipboardItem::new_string("some words".to_owned()));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx).await;
+
+    assert_eq!(input_text(cx, &view), "some words");
+    view.read_with(cx, |view, _| {
+        assert_eq!((view.attached().len(), view.arriving()), (0, 0));
+    });
+
+    // Bytes that are no picture are said not to be one.
+    copy_picture(cx, b"not a picture".to_vec());
+    cx.simulate_keystrokes("secondary-v");
+    settle_until(cx, |cx| {
+        view.read_with(cx, |view, _| !view.refused().is_empty())
+    })
+    .await;
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.refused(),
+            ["What you pasted: it is no picture Cox can read"]
+        );
+        assert_eq!(view.attached().len(), 0);
+    });
+}
+
+#[gpui::test]
+async fn a_picture_pasted_in_another_input_of_the_chat_is_not_taken(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+    view.update_in(cx, ChatView::edit_goal);
+
+    copy_picture(cx, picture(40, 30, image::ImageFormat::Png));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx).await;
+
+    view.read_with(cx, |view, _| {
+        assert_eq!((view.attached().len(), view.arriving()), (0, 0));
+    });
 }
 
 /// The address line holds one line.

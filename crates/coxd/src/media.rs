@@ -210,6 +210,14 @@ pub fn keep_picture_file(path: &Path) -> Result<Picture, Unfit> {
     keep_picture(&bytes)
 }
 
+/// Whether the file at `path` is a picture by its name, one
+/// [`keep_picture_file`] may keep: what it holds is told only as it is
+/// kept.
+#[must_use]
+pub fn looks_like_picture(path: &Path) -> bool {
+    ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
+}
+
 /// Where `picture` is kept and its media type, to send an agent or to
 /// draw: `None` only when Cox cannot tell where it keeps what lasts.
 #[must_use]
@@ -580,6 +588,10 @@ mod tests {
         let kept = keep_picture_file(&named_wrong).unwrap();
 
         assert_eq!(kept.format(), PictureFormat::Jpeg);
+        assert!(looks_like_picture(&notes));
+        assert!(looks_like_picture(Path::new("/w/Photo.JPEG")));
+        assert!(!looks_like_picture(Path::new("/w/notes.txt")));
+        assert!(!looks_like_picture(Path::new("/w/png")));
         assert_eq!(keep_picture_file(&notes), Err(Unfit::NoPicture));
         assert!(matches!(
             keep_picture_file(&scratch.join("gone.png")),
