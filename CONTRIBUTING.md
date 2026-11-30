@@ -156,6 +156,10 @@ asks a running Cox about its window and drives it, whether the window has
 focus or not. It reaches the Cox whose data folder is this `cox`'s, or
 `<dir>`. With no tool, it lists the tools.
 
+`paste <file>...` and `paste image <file>` paste into the chat's input as
+if the files, or the file's picture, were copied, without reading or
+writing your clipboard.
+
 To give an agent these tools, set up `cox --mcp <data folder>/run/inspect.sock`
 as an MCP server, as in Claude Code's `.mcp.json`.
 

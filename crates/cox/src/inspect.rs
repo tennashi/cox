@@ -5,7 +5,8 @@
 //! conversation shown, the input, the stage's tabs; takes a screenshot of
 //! the window; and sends keys, text, clicks and drags as the human's, and GPUI's
 //! actions by name, which reach the window whether it has the focus of
-//! the screen or not.
+//! the screen or not; and pastes pictures as the human would, from a
+//! pasteboard of its own, so that the human's clipboard stays theirs.
 //!
 //! The agent asks on a Unix socket, `run/inspect.sock` where this Cox keeps
 //! what lasts (see [`coxd::storage`]), which Cox opens as its window
@@ -29,13 +30,14 @@ use base64::Engine as _;
 #[cfg(not(target_os = "macos"))]
 use gpui::Bounds;
 use gpui::{
-    AnyView, App, AppContext as _, AsyncApp, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    Window, WindowHandle, px,
+    AnyView, App, AppContext as _, AsyncApp, Focusable as _, Keystroke, Modifiers, MouseButton,
+    Pixels, Point, Window, WindowHandle, px,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+use crate::ui::pasteboard::{self, Held};
 use crate::workspace::Workspace;
 use coxd::agent::mcp::{self, Answered, INVALID_PARAMS, Serves, answered};
 
@@ -56,6 +58,10 @@ const CLICK: &str = "click";
 const DRAG: &str = "drag";
 const ACTION: &str = "action";
 const FRAMES: &str = "frames";
+const PASTE: &str = "paste";
+
+/// How long a paste waits for the pictures it handed a chat to be kept.
+const KEEPING: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long a screenshot waits for the window to draw itself anew.
 #[cfg(not(target_os = "macos"))]
@@ -101,6 +107,12 @@ enum Inquiry {
     /// A GPUI action, by its name, on what has the keyboard.
     Action {
         name: String,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
+    /// The keys that paste, with `held` as what the clipboard holds;
+    /// answers what the chat shown was handed, once it is kept.
+    Paste {
+        held: Held,
         answer: oneshot::Sender<Result<String, String>>,
     },
 }
@@ -295,7 +307,68 @@ fn answer(inquiry: Inquiry, known: &Known, root: &AnyView, window: &mut Window, 
         Inquiry::Action { name, answer } => {
             let _ = answer.send(act(&name, window, cx));
         }
+        Inquiry::Paste { held, answer } => paste(held, answer, root, window, cx),
     }
+}
+
+/// Pastes `held` with the keys the human pastes with, into the input of
+/// the chat shown, and answers what the chat was handed once its
+/// pictures are kept. It pastes only what the chat takes from `held`, and
+/// only while its input has the keyboard: a paste nothing takes from what
+/// was staged goes on to the clipboard's text, which is the human's.
+fn paste(
+    held: Held,
+    answer: oneshot::Sender<Result<String, String>>,
+    root: &AnyView,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = root
+        .clone()
+        .downcast::<Workspace>()
+        .ok()
+        .and_then(|workspace| workspace.read(cx).shown()?.view().cloned());
+    if held.clone().pictures().is_empty() {
+        let _ = answer.send(Err(
+            "Nothing was pasted: none of that is a picture by its name.".to_owned(),
+        ));
+        return;
+    }
+    let Some(view) = view.filter(|view| view.read(cx).input().focus_handle(cx).is_focused(window))
+    else {
+        let _ = answer.send(Err(
+            "Nothing was pasted: give the input of the chat shown the keyboard first, \
+            as with a click on it."
+                .to_owned(),
+        ));
+        return;
+    };
+    pasteboard::stage(held, cx);
+    let keys = Keystroke::parse("secondary-v").expect("the keys that paste are keys");
+    window.dispatch_keystroke(keys, cx);
+    if pasteboard::unstage(cx).is_some() {
+        let _ = answer.send(Err("Nothing took the paste.".to_owned()));
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let waited = std::time::Instant::now();
+        loop {
+            let Ok((arriving, handed)) =
+                view.read_with(cx, |view, _| (view.arriving(), state::handed(view)))
+            else {
+                let _ = answer.send(Err("the chat is gone".to_owned()));
+                return;
+            };
+            if arriving == 0 || waited.elapsed() > KEEPING {
+                let _ = answer.send(Ok(format!("Pasted.\n{handed}")));
+                return;
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(20))
+                .await;
+        }
+    })
+    .detach();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -387,6 +460,10 @@ impl Inspector {
                 let name = string(arguments, "name")?;
                 self.ask(|answer| Inquiry::Action { name, answer }).await
             }
+            PASTE => match held(arguments)? {
+                Ok(held) => self.ask(|answer| Inquiry::Paste { held, answer }).await,
+                Err(error) => Ok(Err(error)),
+            },
             FRAMES => {
                 let over = arguments
                     .get("seconds")
@@ -706,6 +783,37 @@ fn drag(
 const DRAG_STEPS: u16 = 10;
 const DRAG_STEP: std::time::Duration = std::time::Duration::from_millis(16);
 
+/// What `arguments` have a paste hold in place of the clipboard: the
+/// files `files` names, as copied in the Finder, or the bytes of the file
+/// `image` names, as a picture copied; or why the file cannot be read.
+fn held(arguments: &Value) -> Result<Result<Held, String>, (i64, String)> {
+    let files = arguments.get("files").and_then(Value::as_array);
+    let image = arguments.get("image").and_then(Value::as_str);
+    match (files, image) {
+        (Some(files), None) if !files.is_empty() => {
+            let files = files
+                .iter()
+                .map(|file| file.as_str().map(PathBuf::from))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| (INVALID_PARAMS, "files are paths".to_owned()))?;
+            Ok(Ok(Held {
+                files,
+                ..Held::default()
+            }))
+        }
+        (None, Some(image)) => Ok(fs::read(image)
+            .map(|bytes| Held {
+                image: Some(bytes),
+                ..Held::default()
+            })
+            .map_err(|error| format!("{image}: {error}"))),
+        _ => Err((
+            INVALID_PARAMS,
+            "give files, a list of paths, or image, a path".to_owned(),
+        )),
+    }
+}
+
 /// The string `arguments` gives as `name`.
 fn string(arguments: &Value, name: &str) -> Result<String, (i64, String)> {
     arguments
@@ -769,6 +877,7 @@ fn tools() -> Value {
         },
         click_tool(),
         drag_tool(),
+        paste_tool(),
         {
             "name": ACTION,
             "description": "Dispatches one of GPUI's actions by name, as a key bound to it would, \
@@ -805,6 +914,32 @@ fn tools() -> Value {
 }
 
 /// The tool that clicks, as a client learns of it.
+fn paste_tool() -> Value {
+    json!({
+        "name": PASTE,
+        "description": "Pastes pictures into the input of the chat shown, which has to have \
+            the keyboard, with the keys the human pastes with, as if the clipboard held what \
+            is given: files, as copied in the Finder, or a picture's bytes, as a screenshot \
+            copied. The human's clipboard is neither read nor written. The pictures go with \
+            the chat's next line. Answers what the chat was handed, once they are kept.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The absolute paths of the files copied.",
+                },
+                "image": {
+                    "type": "string",
+                    "description": "The absolute path of a file whose bytes are the picture \
+                        copied.",
+                },
+            },
+        },
+    })
+}
+
 fn click_tool() -> Value {
     json!({
         "name": CLICK,
@@ -869,7 +1004,9 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [STATE, SCREENSHOT, KEY, TYPE, CLICK, DRAG, ACTION, FRAMES]
+            [
+                STATE, SCREENSHOT, KEY, TYPE, CLICK, DRAG, PASTE, ACTION, FRAMES
+            ]
         );
         for name in names {
             let words: &[&str] = match name {
@@ -878,6 +1015,7 @@ mod tests {
                 TYPE => &[name, "hello"],
                 CLICK => &[name, "1", "2"],
                 DRAG => &[name, "1", "2", "3", "-4", "0.5", "-300"],
+                PASTE => &[name, "image", "shot.png"],
                 _ => &[name, "cox::NewChat"],
             };
             let words: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();

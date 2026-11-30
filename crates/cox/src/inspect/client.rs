@@ -22,6 +22,8 @@ Usage: cox [--data <dir>] --inspect [<tool> [<arguments>...]]
   drag <x> <y> <to x> <to y> [<seconds> [<wheel>]]
                                        drags the left button, turning the wheel by <wheel> points and
                                        holding it at the end for <seconds>
+  paste <file>...                      pastes as if the files were copied in the Finder
+  paste image <file>                   pastes as if the file's picture were copied
   action <name>                        dispatches a GPUI action, as cox::NewChat
   frames [<seconds>]                   where the window and its pages stuck lately, 10 s unless given
 With no tool, the tools are listed, as the Cox asked tells them.";
@@ -98,6 +100,11 @@ impl Call {
                 }
                 ("drag", arguments)
             }
+            ["paste", "image", file] => ("paste", json!({ "image": absolute(file) })),
+            ["paste", files @ ..] if !files.is_empty() => {
+                let files: Vec<String> = files.iter().map(|file| absolute(file)).collect();
+                ("paste", json!({ "files": files }))
+            }
             ["action", name] => ("action", json!({ "name": name })),
             ["frames"] => ("frames", json!({})),
             ["frames", seconds] => {
@@ -116,6 +123,12 @@ impl Call {
             image,
         })
     }
+}
+
+/// `file` as an absolute path, which the Cox asked reads whatever folder
+/// it runs in.
+fn absolute(file: &str) -> String {
+    std::path::absolute(file).map_or_else(|_| file.to_owned(), |path| path.display().to_string())
 }
 
 /// Runs the client: calls what `args`, those after `--inspect`, ask for,
@@ -291,6 +304,23 @@ mod tests {
             parse(&["action", "cox::NewChat"]),
             Ok(tool("action", json!({ "name": "cox::NewChat" })))
         );
+        assert_eq!(
+            parse(&["paste", "/w/a.png", "/w/b.jpg"]),
+            Ok(tool("paste", json!({ "files": ["/w/a.png", "/w/b.jpg"] })))
+        );
+        assert_eq!(
+            parse(&["paste", "image", "/w/a.png"]),
+            Ok(tool("paste", json!({ "image": "/w/a.png" })))
+        );
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(
+            parse(&["paste", "a.png"]),
+            Ok(tool(
+                "paste",
+                json!({ "files": [here.join("a.png").display().to_string()] })
+            ))
+        );
+        assert!(parse(&["paste"]).is_err());
         assert_eq!(parse(&["frames"]), Ok(tool("frames", json!({}))));
         assert_eq!(
             parse(&["frames", "30"]),

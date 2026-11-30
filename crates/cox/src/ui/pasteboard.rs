@@ -2,10 +2,20 @@
 //! pasting text: picture files copied, as in the Finder, or a picture's
 //! bytes, as a screenshot. [`held`] reads it once, and [`Held::pictures`]
 //! says what of it a chat takes.
+//!
+//! On a Mac, Cox reads the pasteboard itself (see `pasteboard/macos.rs`), once
+//! [`read_the_system`] said so, as the app does when it starts: a test
+//! reads gpui's clipboard, which it keeps in memory. [`stage`] puts
+//! something where the next [`held`] reads it in place of the human's
+//! clipboard, which is left alone: how `cox --inspect paste` hands a chat
+//! pictures beside the human.
 
 use std::path::PathBuf;
 
-use gpui::{App, ClipboardEntry};
+use gpui::{App, ClipboardEntry, Global};
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// What the clipboard holds, read once.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,9 +84,74 @@ fn is_address(text: &str) -> bool {
         && !text.contains(char::is_whitespace)
 }
 
-/// Reads the clipboard.
-#[must_use]
-pub fn held(cx: &App) -> Held {
+/// That Cox reads the system's clipboard itself, where it can.
+struct System;
+
+impl Global for System {}
+
+/// Has [`held`] read the system's clipboard itself from now on, where Cox
+/// can: on a Mac.
+pub fn read_the_system(cx: &mut App) {
+    cx.set_global(System);
+}
+
+/// What was [`stage`]d, until it is read: on a Mac, on a pasteboard of a
+/// name of its own, so that reading it is reading a pasteboard.
+#[cfg(target_os = "macos")]
+struct Staged(objc2::rc::Retained<objc2_app_kit::NSPasteboard>);
+
+#[cfg(not(target_os = "macos"))]
+struct Staged(Held);
+
+impl Global for Staged {}
+
+/// Puts `held` where the next [`held`] reads it, once, in place of the
+/// clipboard, which is left as it is.
+#[cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::needless_pass_by_value,
+        reason = "kept as it is where there is no pasteboard to write it on"
+    )
+)]
+pub fn stage(held: Held, cx: &mut App) {
+    unstage(cx);
+    #[cfg(target_os = "macos")]
+    let staged = {
+        let pasteboard = macos::of_its_own();
+        macos::write(&pasteboard, &held);
+        Staged(pasteboard)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let staged = Staged(held);
+    cx.set_global(staged);
+}
+
+/// Takes what was [`stage`]d and not read, if anything, so that no later
+/// paste of the human's reads it. Answers what it held.
+pub fn unstage(cx: &mut App) -> Option<Held> {
+    if !cx.has_global::<Staged>() {
+        return None;
+    }
+    let Staged(staged) = cx.remove_global::<Staged>();
+    #[cfg(target_os = "macos")]
+    let staged = {
+        let held = macos::read(&staged);
+        macos::release(&staged);
+        held
+    };
+    Some(staged)
+}
+
+/// Reads what was [`stage`]d, which is taken, or else the clipboard.
+pub fn held(cx: &mut App) -> Held {
+    if let Some(staged) = unstage(cx) {
+        return staged;
+    }
+    #[cfg(target_os = "macos")]
+    if cx.has_global::<System>() {
+        return macos::read(&macos::general());
+    }
     let mut held = Held::default();
     for entry in cx
         .read_from_clipboard()

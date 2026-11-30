@@ -366,23 +366,7 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
         let _ = writeln!(told, "  Waiting: {waiting}");
     }
     let _ = writeln!(told, "  Input: {:?}", view.input().read(cx).text());
-    if !view.attached().is_empty() {
-        let _ = writeln!(
-            told,
-            "  Attached to the next line: {}",
-            describe_attached(view.attached())
-        );
-    }
-    match view.arriving() {
-        0 => {}
-        1 => told.push_str("  1 picture arriving\n"),
-        many => {
-            let _ = writeln!(told, "  {many} pictures arriving");
-        }
-    }
-    for why in view.refused() {
-        let _ = writeln!(told, "  Not attached: {why}");
-    }
+    told.push_str(&handed(view));
     if let Some(input) = view.goal_input() {
         let _ = writeln!(told, "  Goal input, open: {:?}", input.read(cx).text());
     }
@@ -522,6 +506,31 @@ fn tabs(told: &mut String, view: &ChatView, cx: &App) {
         }
     }
     told.push('\n');
+}
+
+/// What the human handed the chat of `view` to go with their next line,
+/// a line each: what is attached, how many pictures are on their way,
+/// and why what was not taken was not.
+pub(super) fn handed(view: &ChatView) -> String {
+    let mut told = String::new();
+    if !view.attached().is_empty() {
+        let _ = writeln!(
+            told,
+            "  Attached to the next line: {}",
+            describe_attached(view.attached())
+        );
+    }
+    match view.arriving() {
+        0 => {}
+        1 => told.push_str("  1 picture arriving\n"),
+        many => {
+            let _ = writeln!(told, "  {many} pictures arriving");
+        }
+    }
+    for why in view.refused() {
+        let _ = writeln!(told, "  Not attached: {why}");
+    }
+    told
 }
 
 /// What the human handed a chat, each by its chip's name and where it

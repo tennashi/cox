@@ -17,7 +17,7 @@ use cox::chat::view::ChatView;
 use cox::stage::page::address::{AddressLine, Asked, Row};
 use cox::stage::page::history::{self, History};
 use cox::ui::input::{Blurred, LineInput};
-use cox::ui::pasteboard::Source;
+use cox::ui::pasteboard::{self, Held, Source};
 use cox::workspace::Workspace;
 use cox_acp::McpServer;
 use cox_core::diff::Line;
@@ -465,6 +465,40 @@ async fn picture_files_are_taken_and_other_files_are_said_not_to_be(cx: &mut Tes
         [[format!("image image/jpeg {}", jpeg.len())]]
     );
     assert_eq!(view.read_with(cx, |view, _| view.refused().len()), 0);
+}
+
+#[gpui::test]
+async fn files_copied_paste_as_pictures_from_what_was_staged_once(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+    let folder = scratch::made("copied");
+    let (photo, notes) = (folder.join("photo.jpg"), folder.join("notes.txt"));
+    std::fs::write(&photo, picture(40, 30, image::ImageFormat::Jpeg)).unwrap();
+    std::fs::write(&notes, "words").unwrap();
+    // The clipboard itself holds words, which the staged files go before.
+    cx.write_to_clipboard(ClipboardItem::new_string("some words".to_owned()));
+
+    cx.update(|_, cx| {
+        let held = Held {
+            files: vec![photo, notes],
+            ..Held::default()
+        };
+        pasteboard::stage(held, cx);
+    });
+    cx.simulate_keystrokes("secondary-v");
+    wait_for_attached(cx, &view, 1).await;
+
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.attached()[0].label, "photo.jpg");
+        assert_eq!(view.refused(), ["notes.txt: it is no picture Cox can read"]);
+    });
+    assert_eq!(input_text(cx, &view), "");
+    assert_eq!(cx.update(|_, cx| pasteboard::unstage(cx)), None);
+
+    // What was staged is read once: the next paste is the clipboard's.
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx).await;
+    assert_eq!(input_text(cx, &view), "some words");
+    assert_eq!(view.read_with(cx, |view, _| view.attached().len()), 1);
 }
 
 #[gpui::test]
