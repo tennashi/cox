@@ -3,11 +3,12 @@
 //! what it is sent, and what its own store keeps of it. The chat's agent
 //! is `cox-fake-agent`, started as coxd starts any agent.
 
+mod runner;
+
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use cox_core::entry::Entry;
 use cox_core::peer::{
@@ -16,112 +17,10 @@ use cox_core::peer::{
 };
 use cox_core::store::{self, Away, Rev, Store, Synced};
 use coxd::testing::{run_git, scratch, waits};
+use runner::Runner;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-
-/// A coxd on a thread of its own, its data in a folder of the test's own,
-/// its chats' agents `cox-fake-agent` playing a scenario.
-struct Runner {
-    folder: PathBuf,
-    /// Its window's socket, which it stops once it is taken away.
-    socket: PathBuf,
-    chats: PathBuf,
-    projects: PathBuf,
-    thread: Option<std::thread::JoinHandle<anyhow::Result<()>>>,
-}
-
-impl Runner {
-    fn start(scenario: &Value) -> Self {
-        let folder = scratch::made("peer");
-        std::fs::write(folder.join("scenario.json"), scenario.to_string()).unwrap();
-        Self::start_in(folder)
-    }
-
-    /// Starts it on what is kept in `folder`.
-    fn start_in(folder: PathBuf) -> Self {
-        let data = folder.join("data");
-        let home = folder.join("home");
-        let played = folder.join("scenario.json");
-        let socket = data.join("run").join("coxd.sock");
-        let chats = data.join("chats.sqlite");
-        let thread = {
-            let (socket, chats, home) = (socket.clone(), chats.clone(), home.clone());
-            std::thread::spawn(move || {
-                coxd::storage::keep_on_this_thread(Some(data));
-                let agents = coxd::agents::Agents::new(
-                    vec![
-                        env!("CARGO_BIN_EXE_cox-fake-agent").to_owned(),
-                        played.display().to_string(),
-                    ],
-                    Vec::new(),
-                    Vec::new(),
-                );
-                let launcher = coxd::daemon::Launcher {
-                    agents,
-                    path: std::env::var_os("PATH").unwrap_or_default(),
-                    exe: None,
-                };
-                coxd::daemon::process::run(
-                    &socket,
-                    home,
-                    move || Rc::new(Store::open(&chats).unwrap()),
-                    move || Rc::new(launcher),
-                    &coxd::telemetry::Telemetry::off(),
-                )
-            })
-        };
-        let runner = Self {
-            folder,
-            projects: home.join("projects"),
-            socket,
-            chats,
-            thread: Some(thread),
-        };
-        waits::until("coxd serves homes", || runner.homes().exists());
-        runner
-    }
-
-    /// Stops it, and starts it again on what it kept.
-    fn again(mut self) -> Self {
-        self.stop();
-        Self::start_in(self.folder.clone())
-    }
-
-    fn stop(&mut self) {
-        let _ = std::fs::remove_file(&self.socket);
-        if let Some(thread) = self.thread.take() {
-            let ran = thread.join();
-            if !std::thread::panicking() {
-                ran.unwrap().unwrap();
-            }
-        }
-    }
-
-    /// The socket homes reach it on.
-    fn homes(&self) -> PathBuf {
-        self.socket.with_file_name("peer.sock")
-    }
-
-    /// How many turns the chat it runs for `handle` ended, as it keeps
-    /// them.
-    fn turns_ended(&self, handle: &Handle) -> u64 {
-        let kept = Store::open(&self.chats).unwrap();
-        let guest = kept
-            .guests()
-            .unwrap()
-            .into_iter()
-            .find(|guest| guest.handle == *handle)
-            .unwrap();
-        kept.turns_ended(guest.chat).unwrap()
-    }
-}
-
-impl Drop for Runner {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
 
 /// A home, on its connection to a runner.
 struct Home {
@@ -325,6 +224,12 @@ fn placed(home: &mut Home) -> (String, PathBuf) {
 }
 
 fn open(from: &str) -> Order {
+    open_in(from, None)
+}
+
+/// The order that opens the chat on `from`, its agent in the permission
+/// mode `permissions` if given.
+fn open_in(from: &str, permissions: Option<&str>) -> Order {
     Order::Open(Box::new(Spec {
         project: "shop".to_owned(),
         title: "Fix the cart".to_owned(),
@@ -342,6 +247,7 @@ fn open(from: &str) -> Order {
             branch: "fix-cart".to_owned(),
             from: from.to_owned(),
         },
+        permissions: permissions.map(str::to_owned),
     }))
 }
 
@@ -463,7 +369,7 @@ fn a_runner_that_starts_again_does_no_order_again_and_is_followed_from_where_hom
     let before = mirror.entries().len();
     drop(home);
 
-    runner = runner.again();
+    runner.again();
     let mut home = Home::reach(&runner.homes());
     let cursor = mirror.cursor();
     home.ask(Ask::Follow {
@@ -520,7 +426,7 @@ fn a_line_sent_while_the_chat_works_goes_once_after_the_runner_starts_again() {
     );
     drop(home);
 
-    runner = runner.again();
+    runner.again();
     let mut home = Home::reach(&runner.homes());
     home.ask(Ask::Follow {
         handle: handle(),
@@ -532,7 +438,7 @@ fn a_line_sent_while_the_chat_works_goes_once_after_the_runner_starts_again() {
     }
     drop(home);
 
-    runner = runner.again();
+    runner.again();
     let mut home = Home::reach(&runner.homes());
     assert_eq!(home.tell(Vec::new()), Ok(Answered::Told { taken: Seq(2) }));
     home.ask(Ask::Follow {
@@ -546,6 +452,39 @@ fn a_line_sent_while_the_chat_works_goes_once_after_the_runner_starts_again() {
         ["Fix the cart.", "Go on."],
         "the line went once, and not again as the runner started again"
     );
+}
+
+#[test]
+fn a_chat_runs_in_the_permission_mode_its_home_asks_for() {
+    let mode = json!({
+        "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": "default",
+        "options": [
+            { "value": "default", "name": "Default" },
+            { "value": "acceptEdits", "name": "Accept edits" },
+        ],
+    });
+    let mut scenario = scenario();
+    scenario["configOptions"] = json!([mode]);
+    let runner = Runner::start(&scenario);
+    let mirror = Mirror::new();
+    let mut home = Home::reach(&runner.homes());
+    let (from, _) = placed(&mut home);
+    home.tell(vec![(Seq::OPEN, open_in(&from, Some("acceptEdits")))])
+        .unwrap();
+    home.ask(Ask::Follow {
+        handle: handle(),
+        since: Rev::default(),
+    })
+    .unwrap();
+    mirror.follow_until(&mut home, ended(1));
+
+    let settings = runner.settings(&handle());
+    let mode = settings
+        .iter()
+        .find(|setting| setting.id == "mode")
+        .unwrap();
+    assert_eq!(mode.value, "acceptEdits");
 }
 
 #[test]
