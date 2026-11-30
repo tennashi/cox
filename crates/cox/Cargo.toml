@@ -69,10 +69,11 @@ alacritty_terminal = "0.26.0"
 libc.workspace = true
 
 # The system's notifications, and the Dock's badge: see `src/notices/macos.rs`.
+# The pasteboard, for the pictures a chat takes: see `src/ui/pasteboard/macos.rs`.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSTextInputContext", "NSView", "NSWindow", "NSWorkspace", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSProcessInfo", "NSString", "NSUserNotification"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSTextInputContext", "NSView", "NSWindow", "NSWorkspace", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSUserNotification"] }
 # Where a display is, for a picture of the window: see `src/ui/screen.rs`.
 objc2-core-graphics = "0.3.2"
 # The window's NSWindow, behind gpui's: see `src/ui/screen.rs`.

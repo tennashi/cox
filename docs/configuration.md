@@ -297,6 +297,7 @@ and in the column of tabs, a ring marks the row selected.
 | --- | --- | --- |
 | Insert | Esc | Goes to normal mode, the cursor on the character before it, as Vim's, and closes the list of commands or files over the input. It does not stop the agent. |
 | Insert | Ctrl-W, Ctrl-U | Takes out the word before the cursor, or the line before it, as in Vim and a shell. In any input. |
+| Insert | Cmd-V (or Ctrl-V) | Pastes. In the chat's own input, a picture on the clipboard, or picture files copied in the Finder, goes with the line in place of text, as picture files dropped on the chat do: each shows over the input as a tile, which a click opens on the stage and whose × takes out. Enter sends them with the line, or alone when the line is empty. PNG, JPEG, GIF and WebP go to the agent as they are; a picture in another format, longer than 2000 pixels on an edge or over 3.5 MB goes as a smaller copy. Text copied with a picture of itself, as from a spreadsheet, pastes as text. |
 | Normal | `i`, `a`, `I`, `A` | Goes to insert mode at the cursor, after it, at the start of the line, or at its end. |
 | Normal | `h`, `l`, `w`, `b`, `e`, `0`, `^`, `$` | Moves the input's cursor, which is on a character, by characters and words, and to the line's start, first character and end. |
 | Normal | `x`, `X`, `d` and a motion, `dd`, `D` | Takes out the character, the one before, what the motion goes over, whole lines, or to the line's end. `diw` and `daw` take out the word, without or with its spaces. |

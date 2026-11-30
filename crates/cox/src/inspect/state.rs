@@ -366,13 +366,7 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
         let _ = writeln!(told, "  Waiting: {waiting}");
     }
     let _ = writeln!(told, "  Input: {:?}", view.input().read(cx).text());
-    if !view.attached().is_empty() {
-        let _ = writeln!(
-            told,
-            "  Attached to the next line: {}",
-            describe_attached(view.attached())
-        );
-    }
+    told.push_str(&handed(view));
     if let Some(input) = view.goal_input() {
         let _ = writeln!(told, "  Goal input, open: {:?}", input.read(cx).text());
     }
@@ -514,12 +508,55 @@ fn tabs(told: &mut String, view: &ChatView, cx: &App) {
     told.push('\n');
 }
 
+/// What the human handed the chat of `view` to go with their next line,
+/// a line each: what is attached, how many pictures are on their way,
+/// and why what was not taken was not.
+pub(super) fn handed(view: &ChatView) -> String {
+    let mut told = String::new();
+    if !view.attached().is_empty() {
+        let _ = writeln!(
+            told,
+            "  Attached to the next line: {}",
+            describe_attached(view.attached())
+        );
+    }
+    match view.arriving() {
+        0 => {}
+        1 => told.push_str("  1 picture arriving\n"),
+        many => {
+            let _ = writeln!(told, "  {many} pictures arriving");
+        }
+    }
+    for why in view.refused() {
+        let _ = writeln!(told, "  Not attached: {why}");
+    }
+    told
+}
+
 /// What the human handed a chat, each by its chip's name and where it
-/// is from.
+/// is from, and, for a picture, its size in pixels, its media type and
+/// how many bytes the copy Cox keeps holds.
 fn describe_attached(attached: &[Attachment]) -> String {
     attached
         .iter()
-        .map(|attachment| format!("{} ({})", attachment.label, attachment.uri))
+        .map(|attachment| {
+            let mut told = format!("{} ({})", attachment.label, attachment.uri);
+            if let Some(picture) = &attachment.picture {
+                let (width, height) = picture.size();
+                let _ = write!(
+                    told,
+                    ", a picture {width}×{height} {}",
+                    picture.format().mime()
+                );
+                let bytes = coxd::media::block_of(picture)
+                    .and_then(|(path, _)| std::fs::metadata(path).ok())
+                    .map(|copy| copy.len());
+                if let Some(bytes) = bytes {
+                    let _ = write!(told, " {bytes} bytes");
+                }
+            }
+            told
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -529,6 +566,7 @@ fn describe_attached(attached: &[Attachment]) -> String {
 #[expect(clippy::too_many_lines, reason = "one arm for each kind of entry")]
 fn describe_entry(entry: &Entry) -> String {
     match entry {
+        Entry::Human(text) if text.trim().is_empty() => "human: (no text)".to_owned(),
         Entry::Human(text) => format!("human: {}", text_of(text)),
         Entry::Attached(attached) => format!("attached: {}", describe_attached(attached)),
         Entry::OnStep(on) => format!("on step {}: {}", on.id, text_of(&on.text)),

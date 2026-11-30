@@ -48,10 +48,10 @@ pub struct Handed(Vec<Attachment>);
 
 impl Global for Handed {}
 
-/// Hands `attachment` to the chat shown, unless what it says is only
-/// space, saying whether it does.
+/// Hands `attachment` to the chat shown, unless it says nothing, saying
+/// whether it does.
 pub fn hand(attachment: Attachment, cx: &mut App) -> bool {
-    if attachment.text.trim().is_empty() || !cx.has_global::<Handed>() {
+    if !attachment.says_something() || !cx.has_global::<Handed>() {
         return false;
     }
     cx.global_mut::<Handed>().0.push(attachment);

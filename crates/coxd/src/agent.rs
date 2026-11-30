@@ -44,7 +44,7 @@ use crate::agent::setup::{Asked, Decision, Policy, Setup};
 use crate::agents::{Known, download};
 use crate::chat::mention;
 use crate::process::close_on_exec;
-use crate::storage::Kept;
+use crate::storage::{self, Kept};
 
 /// What the agent side tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -390,10 +390,16 @@ pub fn spawn<T: Transport + Send + 'static>(
         meta,
     };
     let span = tracing::Span::current();
+    // The agent's threads resolve the pictures the human handed where
+    // this thread keeps what lasts, as a test's does in a folder of its
+    // own.
+    let data = storage::kept_on_this_thread();
     let thread = thread::spawn(move || {
         close_on_exec();
+        storage::keep_on_this_thread(data.clone());
         let outcome = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
+            .on_thread_start(move || storage::keep_on_this_thread(data.clone()))
             .build()
             .map_err(anyhow::Error::from)
             .and_then(|runtime| {
@@ -472,15 +478,19 @@ pub(crate) fn spawn_known(
 }
 
 /// What the human handed, as blocks of the prompt: what it says, with
-/// where it is from, then its picture, if it has one.
+/// where it is from, when it says anything, then its picture, if it has
+/// one.
 fn handed_blocks(attachment: Attachment) -> impl Iterator<Item = Block> {
-    let picture = attachment.picture.map(Block::Picture);
-    [Block::Quote {
+    let picture = attachment
+        .picture
+        .as_ref()
+        .and_then(crate::media::block_of)
+        .map(|(path, mime)| Block::Picture { path, mime });
+    let quote = (!attachment.text.trim().is_empty()).then_some(Block::Quote {
         uri: attachment.uri,
         text: attachment.text,
-    }]
-    .into_iter()
-    .chain(picture)
+    });
+    quote.into_iter().chain(picture)
 }
 
 async fn run<T: Transport + Send + 'static>(
@@ -849,13 +859,36 @@ async fn set_model(
 
 /// The blocks of `prompt`, a line for the agent: its text, what the
 /// human handed the chat with it, and the files it points to, in
-/// `folder`.
+/// `folder`. A line of what they handed alone has no text: an agent's API
+/// refuses a block of none.
 fn line(prompt: Prompt, folder: &Path) -> impl Iterator<Item = Block> + use<> {
     let Prompt { text, attached } = prompt;
     let files = mention::files(&text, folder);
-    std::iter::once(Block::Text(text))
+    (!text.trim().is_empty())
+        .then_some(Block::Text(text))
+        .into_iter()
         .chain(attached.into_iter().flat_map(handed_blocks))
         .chain(files.into_iter().map(Block::File))
+}
+
+/// `prompt`, a line the agent did not get, as a note tells the human of
+/// it: its text, and how many pictures went with it.
+fn unsent(prompt: &Prompt) -> String {
+    let pictures = prompt
+        .attached
+        .iter()
+        .filter(|attachment| attachment.picture.is_some())
+        .count();
+    let with = match pictures {
+        0 => return prompt.text.clone(),
+        1 => "1 picture".to_owned(),
+        many => format!("{many} pictures"),
+    };
+    if prompt.text.trim().is_empty() {
+        with
+    } else {
+        format!("{}, with {with}", prompt.text)
+    }
 }
 
 /// Sends `prompt`, and passes on what the agent sends until the turn
@@ -893,7 +926,7 @@ async fn take_turn(
             for prompt in &later {
                 let _ = events.send(AgentEvent::Note(format!(
                     "The agent did not get this line, as the turn stopped: {}",
-                    prompt.text
+                    unsent(prompt)
                 )));
             }
         } else if !later.is_empty() {
@@ -1433,6 +1466,29 @@ fn unsaid(entry: &Entry) -> bool {
     )
 }
 
+/// What the human handed, `attachment`, as [`told_so_far`] tells it: what
+/// it says, with where it is from, when it says anything, and where Cox
+/// keeps its picture, if it has one, for an agent to read the file.
+fn handed(attachment: &Attachment) -> impl Iterator<Item = String> {
+    let words = (!attachment.text.trim().is_empty()).then(|| {
+        format!(
+            "[the human handed you, from {}]\n{}",
+            attachment.uri, attachment.text
+        )
+    });
+    let picture = attachment
+        .picture
+        .as_ref()
+        .and_then(crate::media::block_of)
+        .map(|(path, _)| {
+            format!(
+                "[the human handed you a picture, kept at {}]",
+                path.display()
+            )
+        });
+    words.into_iter().chain(picture)
+}
+
 /// What was said in `entries`, whole, as [`told_so_far`] tells it, and
 /// whether the human switched the chat from one agent to another.
 fn said(entries: &[Entry]) -> Option<(String, bool)> {
@@ -1446,16 +1502,13 @@ fn said(entries: &[Entry]) -> Option<(String, bool)> {
     let told: Vec<String> = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Human(text) => Some(format!("[human]\n{text}")),
+            // A line of what the human handed alone has no words: what
+            // they handed, after it, is the line.
+            Entry::Human(text) => (!text.trim().is_empty()).then(|| format!("[human]\n{text}")),
             Entry::Attached(attached) => Some(
                 attached
                     .iter()
-                    .map(|attachment| {
-                        format!(
-                            "[the human handed you, from {}]\n{}",
-                            attachment.uri, attachment.text
-                        )
-                    })
+                    .flat_map(handed)
                     .collect::<Vec<_>>()
                     .join("\n\n"),
             ),
@@ -1645,6 +1698,87 @@ mod tests {
         assert!(!runs_command("/usr/bin is gone", &commands));
         assert!(!runs_command(" /compact", &commands));
         assert!(!runs_command("compact", &commands));
+    }
+
+    #[test]
+    fn a_picture_handed_goes_after_what_it_says_as_the_copy_cox_keeps() {
+        let scratch = TempDir::new();
+        storage::keep_on_this_thread(Some(scratch.to_path_buf()));
+        let mut jpeg = Vec::new();
+        image::RgbImage::new(8, 8)
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let picture = crate::media::keep_picture(&jpeg).unwrap();
+        let copy = storage::path(Kept::Media).unwrap().join(picture.name());
+        let prompt = Prompt {
+            text: "look".to_owned(),
+            attached: vec![Attachment {
+                label: "▭ Region".to_owned(),
+                uri: "cox://region".to_owned(),
+                text: "A region.".to_owned(),
+                picture: Some(picture),
+            }],
+        };
+
+        let blocks: Vec<Block> = line(prompt, &scratch).collect();
+
+        assert_eq!(
+            blocks,
+            [
+                Block::Text("look".to_owned()),
+                Block::Quote {
+                    uri: "cox://region".to_owned(),
+                    text: "A region.".to_owned(),
+                },
+                Block::Picture {
+                    path: copy,
+                    mime: "image/jpeg",
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_of_a_picture_alone_goes_as_the_picture_and_nothing_else() {
+        let scratch = TempDir::new();
+        storage::keep_on_this_thread(Some(scratch.to_path_buf()));
+        let mut png = Vec::new();
+        image::RgbImage::new(8, 8)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let picture = crate::media::keep_picture(&png).unwrap();
+        let copy = storage::path(Kept::Media).unwrap().join(picture.name());
+        let attached = vec![Attachment::picture("shot.png".to_owned(), picture)];
+        let prompt = Prompt {
+            text: String::new(),
+            attached: attached.clone(),
+        };
+
+        assert_eq!(unsent(&prompt), "1 picture");
+        let blocks: Vec<Block> = line(prompt, &scratch).collect();
+
+        assert_eq!(
+            blocks,
+            [Block::Picture {
+                path: copy.clone(),
+                mime: "image/png",
+            }]
+        );
+        let entries = [
+            Entry::Human(String::new()),
+            Entry::Attached(attached),
+            Entry::Reply("A red square.".to_owned()),
+        ];
+        assert_eq!(
+            said(&entries).unwrap().0,
+            format!(
+                "[the human handed you a picture, kept at {}]\n\n[you]\nA red square.",
+                copy.display()
+            )
+        );
     }
 
     #[test]

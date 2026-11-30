@@ -817,7 +817,8 @@ impl ChatView {
     }
 
     /// What the human handed the chat with the line before, a chip each,
-    /// which a click opens, when it is a file or a page.
+    /// or, for a picture, the picture, which a click opens: the picture,
+    /// or where a chip is from, when it is a file or a page.
     fn render_attached_entry(
         index: usize,
         attached: &[Attachment],
@@ -827,17 +828,21 @@ impl ChatView {
             .debug_selector(|| format!("attached-{index}"))
             .flex()
             .flex_wrap()
+            .items_end()
             .gap(px(6.))
             .pb(px(12.))
             .children(attached.iter().enumerate().map(|(at, attachment)| {
-                let uri = attachment.uri.clone();
-                attachment_chip(
-                    SharedString::from(format!("attached-{index}-{at}")).into(),
+                let link = link_of(attachment);
+                let id = format!("attached-{index}-{at}");
+                handed_shown(
+                    SharedString::from(id.clone()).into(),
                     attachment,
+                    Where::Conversation,
                 )
+                .debug_selector(move || id.clone())
                 .on_hint_click(cx.listener(move |view, _, window, cx| {
-                    if opens(&uri) {
-                        view.show_link(&uri, window, cx);
+                    if let Some(link) = &link {
+                        view.show_link(link, window, cx);
                     }
                 }))
             }))
@@ -848,6 +853,9 @@ impl ChatView {
     fn render_entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let mut writer = self.reading.writer(index);
         match entry {
+            // A line of what the human handed alone: what they handed,
+            // after it, is the line.
+            Entry::Human(text) if text.trim().is_empty() => div().into_any_element(),
             Entry::Human(text) => div()
                 .text_size(px(15.))
                 .child(writer.plain(text, "\n\n"))
@@ -2053,18 +2061,25 @@ fn render_one_question(
 /// `MEDIA_WIDTH` by `MEDIA_HEIGHT`, keeping its shape, so that its height
 /// follows from its width with no empty band beside it; one of no known size
 /// takes the whole width.
+fn media_width(size: Option<(u32, u32)>) -> f32 {
+    size.map_or(MEDIA_WIDTH, |size| {
+        fitted(size, (MEDIA_WIDTH, MEDIA_HEIGHT))
+    })
+}
+
+/// How wide a picture of `size`, in pixels, is drawn to fit in `within`,
+/// across and down, keeping its shape, and no bigger than it is; one of
+/// no size takes the whole width.
 #[expect(
     clippy::cast_precision_loss,
     reason = "a picture is far smaller than f32 counts exactly"
 )]
-fn media_width(size: Option<(u32, u32)>) -> f32 {
-    match size {
-        Some((width, height)) if width > 0 && height > 0 => {
-            let (width, height) = (width as f32, height as f32);
-            width.min(MEDIA_HEIGHT * width / height).min(MEDIA_WIDTH)
-        }
-        _ => MEDIA_WIDTH,
+fn fitted((width, height): (u32, u32), (across, down): (f32, f32)) -> f32 {
+    if width == 0 || height == 0 {
+        return across;
     }
+    let (width, height) = (width as f32, height as f32);
+    width.min(down * width / height).min(across)
 }
 
 fn render_media(
@@ -2763,9 +2778,95 @@ fn render_line(line: &Line, writer: &mut Writer) -> gpui::Div {
         )
 }
 
+/// How big the tile of a picture the human hands the chat is over the
+/// input, each way.
+pub(super) const TILE: f32 = 56.;
+
+/// The most a picture the human handed takes of the conversation, across
+/// and down.
+const HANDED_WIDTH: f32 = 240.;
+const HANDED_HEIGHT: f32 = 160.;
+
+/// Where what the human handed is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Where {
+    /// Over the input: a picture as a square tile.
+    Composer,
+    /// In the conversation: a picture as big as it is, as far as fits.
+    Conversation,
+}
+
+/// What the human handed the chat, drawn, named `id`: its picture, when
+/// it has one, with its name where the mouse rests, or else its chip.
+pub(super) fn handed_shown(
+    id: gpui::ElementId,
+    attachment: &Attachment,
+    at: Where,
+) -> Stateful<gpui::Div> {
+    let kept = attachment
+        .picture
+        .as_ref()
+        .and_then(|picture| Some((picture, coxd::media::block_of(picture)?.0)));
+    let Some((picture, path)) = kept else {
+        return attachment_chip(id, attachment);
+    };
+    let shown = match at {
+        // A box of the tile's size around the picture, which cuts off
+        // what of it is past the square: the picture alone takes the
+        // width its shape gives it.
+        Where::Composer => div()
+            .size(px(TILE))
+            .flex_none()
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(
+                gpui::img(path)
+                    .size(px(TILE))
+                    .object_fit(gpui::ObjectFit::Cover),
+            ),
+        Where::Conversation => div().max_w_full().child(
+            gpui::img(path)
+                .w(px(fitted(picture.size(), (HANDED_WIDTH, HANDED_HEIGHT))))
+                .max_w_full()
+                .object_fit(gpui::ObjectFit::Contain)
+                .rounded(px(8.)),
+        ),
+    };
+    let said: String = attachment
+        .text
+        .lines()
+        .take(12)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tip = if said.is_empty() {
+        attachment.label.clone()
+    } else {
+        format!("{}\n\n{said}", attachment.label)
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(px(2.))
+        .max_w_full()
+        .cursor_pointer()
+        .tooltip(crate::ui::tip(tip))
+        .child(shown)
+}
+
+/// Where a click on what the human handed opens it: its picture, on the
+/// stage, when it has one, or else where it is from, when that opens.
+pub(super) fn link_of(attachment: &Attachment) -> Option<String> {
+    match &attachment.picture {
+        Some(picture) => Some(picture.link()),
+        None => opens(&attachment.uri).then(|| attachment.uri.clone()),
+    }
+}
+
 /// A chip of what the human handed the chat, named `id`: where it is
 /// from, and, where the mouse rests, the start of what it says.
-pub(super) fn attachment_chip(id: gpui::ElementId, attachment: &Attachment) -> Stateful<gpui::Div> {
+fn attachment_chip(id: gpui::ElementId, attachment: &Attachment) -> Stateful<gpui::Div> {
     let shown: String = attachment
         .text
         .lines()
@@ -2803,11 +2904,17 @@ pub(super) fn attachment_chip(id: gpui::ElementId, attachment: &Attachment) -> S
 
 /// Whether a click on a chip of what the human handed opens where it is
 /// from: a file or a page does, a plugin's too, and the conversation, a
-/// terminal or the settings, which no address shows, do not.
-pub(super) fn opens(uri: &str) -> bool {
-    !["cox://chat/", "cox://terminal", "cox://settings"]
-        .iter()
-        .any(|shown| uri.starts_with(shown))
+/// terminal, the settings or a region of the window, which no address
+/// shows, do not.
+fn opens(uri: &str) -> bool {
+    ![
+        "cox://chat/",
+        "cox://terminal",
+        "cox://settings",
+        "cox://region",
+    ]
+    .iter()
+    .any(|shown| uri.starts_with(shown))
 }
 
 #[cfg(test)]

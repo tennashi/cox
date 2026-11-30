@@ -4074,12 +4074,9 @@ mod tests {
             }),
             May::Not
         );
-        let picture = cox_core::entry::Attachment {
-            label: "region".to_owned(),
-            uri: "cox://region".to_owned(),
-            text: String::new(),
-            picture: Some("/etc/passwd".into()),
-        };
+        let picture =
+            cox_core::entry::Picture::named([0; 16], cox_core::entry::PictureFormat::Png, (1, 1));
+        let picture = cox_core::entry::Attachment::picture("shot.png".to_owned(), picture);
         assert_eq!(done(line(vec![picture])), May::Not);
     }
 

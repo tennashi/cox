@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 
 use cox_acp::{Compaction, CompactionTrigger, PermissionAnswer, SlashCommand, StopReason};
 use cox_core::diff::Line;
+use cox_core::entry::{self, OnStep, alike};
 pub use cox_core::entry::{
     Answer, Attachment, Check, CheckState, Committed, Content, Entry, LoginOption, Picked,
     Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Revision, Reworded, Step,
     StepState, StepsDone, TerminalLogin, ToolCallResult,
 };
-use cox_core::entry::{OnStep, alike};
 use cox_core::goal;
 use cox_core::settings::Setting;
 use cox_core::store::ChatId;
@@ -792,6 +792,9 @@ impl Conversation {
         attached: Vec<Attachment>,
         step: Option<OnStep>,
     ) -> Option<Command> {
+        if !entry::says_something(input, &attached) {
+            return None;
+        }
         let command = match self.steer(input) {
             Some(command) => command,
             None => self.start_turn(input, Entry::Human)?,
@@ -850,7 +853,7 @@ impl Conversation {
     /// takes, when it [`Conversation::steers`]: the line counts as the
     /// human's last, as one that starts a turn does.
     fn steer(&mut self, text: &str) -> Option<Command> {
-        if !self.steers() || text.trim().is_empty() {
+        if !self.steers() {
             return None;
         }
         self.push(Entry::Human(text.to_owned()));
@@ -863,6 +866,9 @@ impl Conversation {
     /// first line of a chat opened from a chat, and returns the prompt to
     /// send the agent, when it waits for one.
     pub fn told(&mut self, text: &str) -> Option<Command> {
+        if text.trim().is_empty() {
+            return None;
+        }
         self.start_turn(text, Entry::Cox)
     }
 
@@ -874,7 +880,7 @@ impl Conversation {
             return None;
         }
         self.push(Entry::Merge);
-        self.told(text)
+        self.start_turn(text, Entry::Cox)
     }
 
     /// Whether the last line the agent was sent asks it to merge what it
@@ -891,9 +897,10 @@ impl Conversation {
     }
 
     /// Starts a turn on `text`, shown as `entry` makes it, when the agent
-    /// waits for a line.
+    /// waits for a line: whether the line says anything is its caller's
+    /// to tell, as a line of the human's may be what they handed alone.
     fn start_turn(&mut self, text: &str, entry: fn(String) -> Entry) -> Option<Command> {
-        if self.state != State::Idle || text.trim().is_empty() {
+        if self.state != State::Idle {
             return None;
         }
         self.push(entry(text.to_owned()));
@@ -2397,6 +2404,70 @@ mod tests {
         // Not while a turn runs: the human sends it again after.
         assert_eq!(conversation.submit_with("and?", attached), None);
         assert_eq!(conversation.entries().len(), 2);
+    }
+
+    /// A picture the human handed alone.
+    fn a_picture() -> Vec<Attachment> {
+        let picture =
+            cox_core::entry::Picture::named([5; 16], cox_core::entry::PictureFormat::Png, (40, 30));
+        vec![Attachment::picture("shot.png".to_owned(), picture)]
+    }
+
+    #[test]
+    fn a_line_of_pictures_alone_starts_a_turn_and_one_of_nothing_does_not() {
+        let mut conversation = Conversation::new();
+
+        assert_eq!(conversation.submit_with(" ", Vec::new()), None);
+        assert_eq!(conversation.entries(), []);
+        assert_eq!(
+            conversation.submit_with("", a_picture()),
+            Some(Command::Prompt(Prompt {
+                text: String::new(),
+                attached: a_picture(),
+            }))
+        );
+
+        assert_eq!(conversation.state(), State::Busy);
+        assert_eq!(
+            conversation.entries(),
+            [Entry::Human(String::new()), Entry::Attached(a_picture())]
+        );
+        assert_eq!(conversation.turn_start(), Some((0, "")));
+    }
+
+    #[test]
+    fn a_line_of_pictures_alone_steers_into_a_turn() {
+        let mut conversation = steering();
+        conversation.submit("hello");
+
+        assert_eq!(conversation.submit_with("", Vec::new()), None);
+        assert_eq!(
+            conversation.submit_with("", a_picture()),
+            Some(Command::Steer(Prompt {
+                text: String::new(),
+                attached: a_picture(),
+            }))
+        );
+
+        assert_eq!(
+            conversation.entries(),
+            [
+                Entry::Human("hello".to_owned()),
+                Entry::Human(String::new()),
+                Entry::Attached(a_picture()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_of_coxs_with_no_words_starts_no_turn() {
+        let mut conversation = Conversation::new();
+
+        assert_eq!(conversation.told(" \n"), None);
+        assert_eq!(conversation.merge(""), None);
+
+        assert_eq!(conversation.state(), State::Idle);
+        assert_eq!(conversation.entries(), []);
     }
 
     #[test]

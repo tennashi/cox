@@ -789,6 +789,26 @@ async fn a_quote_goes_whole_with_where_it_is_from_to_an_agent_that_reads_files()
 }
 
 #[tokio::test]
+async fn a_picture_goes_whole_with_its_media_type_to_an_agent_that_takes_images() {
+    let played = Played::new(&json!({ "turns": [
+        { "when": "[image image/jpeg 9 bytes]", "steps": [{ "say": "Seen." }] },
+    ] }));
+    let path = played.folder.path().join("picture.jpg");
+    std::fs::write(&path, b"a picture").unwrap();
+    let updates = played
+        .talk(async |mut session| {
+            let picture = Block::Picture {
+                path: path.clone(),
+                mime: "image/jpeg",
+            };
+            Ok(all(&mut session.send([picture])).await)
+        })
+        .await
+        .unwrap();
+    assert_eq!(replied(&updates), "Seen.");
+}
+
+#[tokio::test]
 async fn the_servers_handed_over_are_the_agents_to_call() {
     // An MCP server that answers each call with the arguments it got.
     let server = r#"while read -r line; do

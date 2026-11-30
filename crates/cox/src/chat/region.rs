@@ -10,16 +10,12 @@
 //! agent's tools take.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use cox_core::entry::Attachment;
+use cox_core::entry::{Attachment, Picture};
 use gpui::{
     App, Bounds, IntoElement, KeyBinding, Pixels, Styled, Window, actions, canvas, point, px, size,
 };
-
-use coxd::storage::{self, Kept};
 
 actions!(
     cox,
@@ -152,28 +148,15 @@ pub fn take(region: Bounds<Pixels>, described: Vec<Described>, window: &Window, 
             .timer(std::time::Duration::from_millis(250))
             .await;
         let kept = background
-            .spawn(async move { keep(&crate::ui::screen::capture(on_screen, scale)?) })
+            .spawn(async move {
+                let png = crate::ui::screen::capture(on_screen, scale)?;
+                coxd::media::keep_picture(&png).map_err(|unfit| unfit.to_string())
+            })
             .await;
         let attachment = attachment(region, &described, kept);
         let _ = cx.update(|cx| crate::chat::hand::hand(attachment, cx));
     })
     .detach();
-}
-
-/// Keeps `png`, a picture of a region, where Cox keeps them, answering
-/// where.
-fn keep(png: &[u8]) -> Result<PathBuf, String> {
-    let folder =
-        storage::path(Kept::Pictures).ok_or("Cox cannot tell where it keeps what lasts")?;
-    std::fs::create_dir_all(&folder)
-        .map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let path = folder.join(format!("{}-{:09}.png", now.as_secs(), now.subsec_nanos()));
-    std::fs::write(&path, png)
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-    Ok(path)
 }
 
 /// What goes to the chat of `region`, in the window's points, under the
@@ -183,7 +166,7 @@ fn keep(png: &[u8]) -> Result<PathBuf, String> {
 fn attachment(
     region: Bounds<Pixels>,
     described: &[Described],
-    kept: Result<PathBuf, String>,
+    kept: Result<Picture, String>,
 ) -> Attachment {
     let names: Vec<&str> = described.iter().map(|part| part.name.as_str()).collect();
     let label = if names.is_empty() {
@@ -194,7 +177,7 @@ fn attachment(
     let (x, y) = (f32::from(region.origin.x), f32::from(region.origin.y));
     let (width, height) = (f32::from(region.size.width), f32::from(region.size.height));
     let (picture, shown) = match kept {
-        Ok(path) => (Some(path), "the picture after this shows it".to_owned()),
+        Ok(picture) => (Some(picture), "the picture after this shows it".to_owned()),
         Err(error) => (None, format!("its picture could not be taken: {error}")),
     };
     let mut text = format!(
@@ -255,6 +238,7 @@ pub fn along(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cox_core::entry::PictureFormat;
 
     #[test]
     fn a_region_is_between_two_corners_either_way() {
@@ -282,9 +266,10 @@ mod tests {
             name: "main.rs:5-7".to_owned(),
             text: "lines 5-7 of /work/main.rs".to_owned(),
         }];
-        let attachment = attachment(region, &described, Ok(PathBuf::from("/kept/1.png")));
+        let picture = Picture::named([1; 16], PictureFormat::Png, (640, 160));
+        let attachment = attachment(region, &described, Ok(picture.clone()));
         assert_eq!(attachment.label, "▭ main.rs:5-7");
-        assert_eq!(attachment.picture, Some(PathBuf::from("/kept/1.png")));
+        assert_eq!(attachment.picture, Some(picture));
         assert_eq!(
             attachment.text,
             "A region of Cox's window the human chose, 320×80 points, 100 across and 50 down \

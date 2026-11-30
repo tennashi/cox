@@ -46,13 +46,14 @@ use std::time::Duration;
 /// How long an entry the human asked to see stays marked.
 const MARKED_FOR: Duration = Duration::from_millis(1600);
 
-use cox_core::entry::{Attachment, StepsDone};
+use cox_core::entry::{self, Attachment, StepsDone};
 use cox_core::goal;
 use cox_core::tabs::KeptTabs;
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
-    KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, Subscription, Window, actions, div, list, prelude::*, px, relative, rgb,
+    AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight,
+    KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, Subscription, Window, actions, div, list, prelude::*, px,
+    relative, rgb,
 };
 
 use crate::chat::region::{self, AddRegionToChat, Described};
@@ -60,6 +61,7 @@ use crate::stage::Stage;
 use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{self, LineInput, Submitted};
+use crate::ui::pasteboard::{self, Source};
 use crate::ui::selected::{self, Selected};
 use crate::ui::selection::Spot;
 use crate::ui::text::Reading;
@@ -307,12 +309,47 @@ pub struct ChatView {
     setting_closed_at: Option<Point<Pixels>>,
     /// The agents the chat can talk to.
     agents: Option<Agents>,
-    /// What the human handed the chat from elsewhere on the screen, which
-    /// goes with the next line they send.
+    /// What the human handed the chat, from elsewhere on the screen or
+    /// as pictures, which goes with the next line they send.
     attached: Vec<Attachment>,
+    /// How many pictures the human handed are being kept yet: Enter waits
+    /// for them.
+    arriving: usize,
+    /// Why what the human handed last was not taken, a line for each,
+    /// until they hand something again or send the line.
+    refused: Vec<String>,
     /// The snippets of the replies the human clicked Run on.
     snippets: snippets::Snippets,
     _submitted: Subscription,
+}
+
+/// `source` kept as a picture, as what the human hands the chat with
+/// their next line, named by its file, or by its size when it came as
+/// bytes; or why it was not kept. It reads the whole picture: run it off
+/// the window's thread.
+fn kept(source: Source) -> Result<Attachment, String> {
+    match source {
+        Source::File(path) => {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            match coxd::media::keep_picture_file(&path) {
+                Ok(picture) => Ok(Attachment::picture(name, picture)),
+                Err(unfit) => Err(format!("{name}: {unfit}")),
+            }
+        }
+        Source::Bytes(bytes) => match coxd::media::keep_picture(&bytes) {
+            Ok(picture) => {
+                let (width, height) = picture.size();
+                Ok(Attachment::picture(
+                    format!("Picture {width}×{height}"),
+                    picture,
+                ))
+            }
+            Err(unfit) => Err(format!("What you pasted: {unfit}")),
+        },
+    }
 }
 
 impl ChatView {
@@ -369,6 +406,8 @@ impl ChatView {
             setting_closed_at: None,
             agents,
             attached: Vec::new(),
+            arriving: 0,
+            refused: Vec::new(),
             snippets: snippets::Snippets::default(),
             _submitted: submitted,
         }
@@ -389,6 +428,69 @@ impl ChatView {
     #[must_use]
     pub fn attached(&self) -> &[Attachment] {
         &self.attached
+    }
+
+    /// Takes `sources` as pictures to go with the next line: keeps each,
+    /// off the window's thread, in the order given, and attaches it, or
+    /// says why not. Answers whether there was anything to take. The one
+    /// way in for pictures, whether pasted, dropped or handed by `cox
+    /// --inspect`.
+    pub fn take_pictures(
+        &mut self,
+        sources: Vec<Source>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if sources.is_empty() {
+            return false;
+        }
+        self.refused.clear();
+        self.arriving += sources.len();
+        window.focus(&self.input.focus_handle(cx));
+        cx.notify();
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |view, cx| {
+            for source in sources {
+                let kept = background.spawn(async move { kept(source) }).await;
+                let took = view.update(cx, |view, cx| {
+                    view.arriving -= 1;
+                    match kept {
+                        Ok(attachment) if view.attached.contains(&attachment) => {}
+                        Ok(attachment) => view.attached.push(attachment),
+                        Err(why) => view.refused.push(why),
+                    }
+                    cx.notify();
+                });
+                if took.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// How many pictures the human handed are being kept yet.
+    #[must_use]
+    pub fn arriving(&self) -> usize {
+        self.arriving
+    }
+
+    /// Why what the human handed last was not taken, a line for each.
+    #[must_use]
+    pub fn refused(&self) -> &[String] {
+        &self.refused
+    }
+
+    /// The human pasted in the chat's input: takes what the clipboard
+    /// holds as pictures, when that is what it holds for a chat. Answers
+    /// whether it did: if not, the input pastes its text.
+    fn paste_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let sources = pasteboard::held(cx).pictures();
+        self.take_pictures(sources, window, cx)
     }
 
     /// What of the conversation shows under `over`, a stretch of a region
@@ -1063,14 +1165,20 @@ impl ChatView {
         }
     }
 
-    /// The human pressed Enter: send the text, when the chat takes it.
+    /// The human pressed Enter: send the text, and what they handed with
+    /// it, when the chat takes it.
     fn submit(&mut self, input: &Entity<LineInput>, cx: &mut Context<Self>) {
         let text = input.read(cx).text().to_owned();
-        if text.trim().is_empty() || !self.takes_a_line() {
-            // The text stays: a turn is running.
+        if self.arriving > 0
+            || !entry::says_something(&text, &self.attached)
+            || !self.takes_a_line()
+        {
+            // The text stays: a turn is running, or a picture is on its
+            // way.
             return;
         }
         let attached = std::mem::take(&mut self.attached);
+        self.refused.clear();
         self.tell(ToDaemon::Submit {
             key: self.key,
             text,
@@ -1521,6 +1629,15 @@ impl ChatView {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action(cx.listener(|view, _: &input::Paste, window, cx| {
+                if view.paste_pictures(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_drop(cx.listener(|view, dropped: &ExternalPaths, window, cx| {
+                view.take_pictures(Source::files(dropped.paths()), window, cx);
+            }))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgb(RAISED)))
             .on_action(cx.listener(|view, _: &CloseList, window, cx| {
                 view.complete_close(window, cx);
             }))
@@ -1661,9 +1778,10 @@ impl ChatView {
                     }
                 }),
             )
-            .when(!self.attached.is_empty(), |bar| {
-                bar.child(self.render_attached(cx))
-            })
+            .when(
+                !self.attached.is_empty() || self.arriving > 0 || !self.refused.is_empty(),
+                |bar| bar.child(self.render_attached(cx)),
+            )
             .child(
                 div()
                     .pt(px(4.))
@@ -1713,41 +1831,74 @@ impl ChatView {
         window.dispatch_action(Box::new(AddRegionToChat), cx);
     }
 
-    /// What the human handed the chat, over the input, a chip each: a
-    /// click on one opens where it is from, and its × takes it out.
+    /// What the human handed the chat, over the input, a chip each, or,
+    /// for a picture, a tile of it: a click on one opens where it is
+    /// from, and its × takes it out. After them, a dim tile for each
+    /// picture being kept yet, and why what was not taken was not.
     fn render_attached(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let handed = self.attached.iter().enumerate().map(|(index, attachment)| {
+            let link = entries::link_of(attachment);
+            let unattach = div()
+                .id(("unattach", index))
+                .debug_selector(move || format!("unattach-{index}"))
+                .px(px(2.))
+                .rounded(px(4.))
+                .text_color(rgb(DIM))
+                .cursor_pointer()
+                .hover(|style| style.text_color(rgb(FOREGROUND)))
+                .child("×")
+                .on_hint_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    if index < view.attached.len() {
+                        view.attached.remove(index);
+                        cx.notify();
+                    }
+                }));
+            entries::handed_shown(
+                ("attached", index).into(),
+                attachment,
+                entries::Where::Composer,
+            )
+            .on_hint_click(cx.listener(move |view, _, window, cx| {
+                if let Some(link) = &link {
+                    view.show_link(link, window, cx);
+                }
+            }))
+            .child(unattach)
+        });
+        let arriving = (0..self.arriving).map(|index| {
+            div()
+                .debug_selector(move || format!("arriving-{index}"))
+                .size(px(entries::TILE))
+                .rounded(px(8.))
+                .bg(rgb(RAISED))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(DIM))
+                .child("…")
+        });
         div()
             .debug_selector(|| "attached".to_owned())
             .flex()
-            .flex_wrap()
-            .gap(px(6.))
+            .flex_col()
+            .gap(px(4.))
             .pr(px(8.))
-            .children(self.attached.iter().enumerate().map(|(index, attachment)| {
-                let uri = attachment.uri.clone();
-                entries::attachment_chip(("attached", index).into(), attachment)
-                    .on_hint_click(cx.listener(move |view, _, window, cx| {
-                        if entries::opens(&uri) {
-                            view.show_link(&uri, window, cx);
-                        }
-                    }))
-                    .child(
-                        div()
-                            .id(("unattach", index))
-                            .debug_selector(move || format!("unattach-{index}"))
-                            .px(px(2.))
-                            .rounded(px(4.))
-                            .text_color(rgb(DIM))
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(rgb(FOREGROUND)))
-                            .child("×")
-                            .on_hint_click(cx.listener(move |view, _, _, cx| {
-                                cx.stop_propagation();
-                                if index < view.attached.len() {
-                                    view.attached.remove(index);
-                                    cx.notify();
-                                }
-                            })),
-                    )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap(px(6.))
+                    .children(handed)
+                    .children(arriving),
+            )
+            .children(self.refused.iter().enumerate().map(|(index, why)| {
+                div()
+                    .debug_selector(move || format!("refused-{index}"))
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .child(why.clone())
             }))
     }
 

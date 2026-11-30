@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-use cox_core::entry::{Attachment, OnStep};
+use cox_core::entry::{self, Attachment, OnStep};
 use cox_core::goal::Goal;
 use cox_core::store::{ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd};
 use cox_core::tabs::{KeptTab, KeptTabs};
@@ -2264,7 +2264,7 @@ impl Daemon {
     /// `step` names, if it does, which makes it theirs: a closed chat's
     /// agent starts again first, if it can.
     fn submit(&mut self, key: u64, text: &str, attached: Vec<Attachment>, step: Option<OnStep>) {
-        if text.trim().is_empty() {
+        if !entry::says_something(text, &attached) {
             return;
         }
         self.reopen(key);

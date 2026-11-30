@@ -299,6 +299,7 @@ pub fn run(settings: Settings) -> ExitCode {
         .with_assets(Icons)
         .run(move |cx: &mut App| {
             bind_keys(cx);
+            crate::ui::pasteboard::read_the_system(cx);
             crate::vim::turn(coxd::settings::vim(), cx);
             cx.set_global(Servers::default());
             cx.set_global(crate::settings::window::AppAgents(agents.clone()));
