@@ -6,18 +6,30 @@
 //! the window tells the human when coxd runs code other than its own.
 //! Neither comments nor how the code is laid out count, as they change
 //! nothing built.
+//!
+//! `protocol.txt` in the build's `OUT_DIR` lists the types the first hash
+//! is of, to tell what changed it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::ToTokens as _;
-use syn::{Attribute, Item};
+use syn::{Attribute, Item, UseTree};
 
-/// The sources that define what a window and coxd say: the types of
-/// coxd, and of the crates of Cox's own whose types it carries.
-const PROTOCOL: &[&str] = &["src", "../cox-core/src", "../cox-acp/src"];
+/// The crates that define what a window and coxd say, each by the name
+/// its paths start with and the folder of its sources: coxd, and the
+/// crates of Cox's own whose types it carries.
+const PROTOCOL: &[(&str, &str)] = &[
+    ("coxd", "src"),
+    ("cox_core", "../cox-core/src"),
+    ("cox_acp", "../cox-acp/src"),
+];
+
+/// The module of [`PROTOCOL`] that defines what [`SAID`] names.
+const WIRE: &[&str] = &["coxd", "daemon", "wire"];
 
 /// What a window and coxd say to each other, from which the types they
 /// carry are found, and the `REVISION` that changes what they say when
@@ -50,93 +62,335 @@ fn main() {
 }
 
 /// The hash of the types that go between a window and coxd: those
-/// [`SAID`] names, and each type their fields are of, by its name, in
-/// turn. Two types of one name are both taken.
+/// [`SAID`] names, and each type their fields are of, in turn.
 fn protocol() -> Hash {
-    let mut defined: BTreeMap<String, Vec<Definition>> = BTreeMap::new();
-    for file in files(PROTOCOL) {
-        if file.extension().is_some_and(|extension| extension == "rs") {
-            let text = fs::read_to_string(&file).expect("a source of coxd is readable");
-            let parsed = syn::parse_file(&text).expect("a source of coxd parses");
-            types(&parsed.items, &mut defined);
+    let mut sources = Sources::default();
+    for &(name, folder) in PROTOCOL {
+        for file in files(&[folder]) {
+            if file.extension().is_some_and(|extension| extension == "rs") {
+                let text = fs::read_to_string(&file).expect("a source of coxd is readable");
+                let within = file.strip_prefix(folder).expect("a file is in its folder");
+                sources.read(&module(name, within), &file, &text);
+            }
         }
     }
-    let mut taken = BTreeSet::new();
-    let mut named: Vec<String> = SAID.iter().map(|&name| name.to_owned()).collect();
-    while let Some(name) = named.pop() {
-        let Some(definitions) = defined.get(&name).filter(|_| !taken.contains(&name)) else {
-            continue;
-        };
-        for definition in definitions {
-            named.extend(
-                definition
-                    .names
-                    .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-                    .filter(|word| word.starts_with(char::is_uppercase) && !taken.contains(*word))
-                    .map(str::to_owned),
-            );
-        }
-        taken.insert(name);
-    }
+    let said = sources.said().unwrap_or_else(|unclear| panic!("{unclear}"));
     let mut hash = Hash::new();
-    for name in taken {
-        for definition in &defined[&name] {
-            hash.feed(definition.said.as_bytes());
-        }
+    let mut listed = String::new();
+    for (name, definition) in said {
+        hash.feed(definition.said.as_bytes());
+        writeln!(listed, "{name} {}", definition.file.display()).expect("a string takes it");
     }
+    let out = std::env::var_os("OUT_DIR").expect("Cargo names where a build script writes");
+    fs::write(Path::new(&out).join("protocol.txt"), listed).expect("`OUT_DIR` is writable");
     hash
 }
 
-/// What a type or constant is: its tokens without doc comments, and the
-/// types its fields are of.
-struct Definition {
-    said: String,
-    names: String,
+/// The module the file at `within` a crate's sources is, by its path from
+/// the crate's `name`.
+fn module(name: &str, within: &Path) -> Vec<String> {
+    let mut module = vec![name.to_owned()];
+    for part in within.with_extension("").components() {
+        let part = part.as_os_str().to_string_lossy();
+        if !matches!(&*part, "lib" | "main" | "mod") {
+            module.push(part.into_owned());
+        }
+    }
+    module
 }
 
-/// Adds to `defined` each type and constant of `items`, and of the
-/// modules among them, but for those only tests build, by its name.
-fn types(items: &[Item], defined: &mut BTreeMap<String, Vec<Definition>>) {
-    for item in items {
-        if tested(item) {
-            continue;
+/// A type or constant of the sources: the module that defines it, by its
+/// path from its crate's name, and what it is called there.
+type Key = (Vec<String>, String);
+
+/// The modules of the crates of [`PROTOCOL`], each by its path from its
+/// crate's name.
+#[derive(Default)]
+struct Sources {
+    modules: BTreeMap<Vec<String>, Module>,
+}
+
+/// What a module's paths can start with, beside its parents and the
+/// modules under it.
+#[derive(Default)]
+struct Module {
+    /// Its types and constants, by name. `cfg` can give a name several.
+    defined: BTreeMap<String, Vec<Definition>>,
+    /// The paths its `use`s give a name to.
+    used: BTreeMap<String, Vec<Vec<String>>>,
+    /// The paths its `use`s take all of, as `use super::*`.
+    globs: Vec<Vec<String>>,
+}
+
+/// What a type or constant is: its tokens without doc comments, and the
+/// paths that name what goes as it, as its fields' types do.
+struct Definition {
+    file: PathBuf,
+    said: String,
+    names: Vec<Vec<String>>,
+}
+
+impl Sources {
+    /// Takes in the file of `module`, whose `text` is Rust.
+    fn read(&mut self, module: &[String], file: &Path, text: &str) {
+        let parsed = syn::parse_file(text).expect("a source of coxd parses");
+        for above in 1..module.len() {
+            self.modules.entry(module[..above].to_vec()).or_default();
         }
-        let fields = |fields: &syn::Fields| -> Vec<syn::Type> {
-            fields.iter().map(|field| field.ty.clone()).collect()
-        };
-        let (name, of) = match item {
-            Item::Mod(module) => {
-                if let Some((_, inner)) = &module.content {
-                    types(inner, defined);
-                }
+        self.items(&parsed.items, module, file);
+    }
+
+    /// Adds what `items` define and use to `module`, and to the modules
+    /// among them, but for what only tests build.
+    fn items(&mut self, items: &[Item], module: &[String], file: &Path) {
+        self.modules.entry(module.to_vec()).or_default();
+        for item in items {
+            if tested(item) {
                 continue;
             }
-            Item::Struct(item) => (&item.ident, fields(&item.fields)),
-            Item::Enum(item) => (
-                &item.ident,
-                item.variants
-                    .iter()
-                    .flat_map(|variant| fields(&variant.fields))
-                    .collect(),
-            ),
-            Item::Union(item) => (
-                &item.ident,
-                fields(&syn::Fields::Named(item.fields.clone())),
-            ),
-            Item::Type(item) => (&item.ident, vec![(*item.ty).clone()]),
-            Item::Const(item) => (&item.ident, vec![(*item.ty).clone()]),
-            _ => continue,
-        };
-        let mut said = String::new();
-        undocumented(item.to_token_stream(), &mut said);
-        let mut names = String::new();
-        for ty in of {
-            undocumented(ty.to_token_stream(), &mut names);
+            let fields = |fields: &syn::Fields| -> Vec<syn::Type> {
+                fields.iter().map(|field| field.ty.clone()).collect()
+            };
+            let (name, generics, of) = match item {
+                Item::Mod(inner) => {
+                    if let Some((_, items)) = &inner.content {
+                        let mut module = module.to_vec();
+                        module.push(inner.ident.to_string());
+                        self.items(items, &module, file);
+                    }
+                    continue;
+                }
+                Item::Use(item) => {
+                    let module = self.modules.entry(module.to_vec()).or_default();
+                    used(&item.tree, &mut Vec::new(), module);
+                    continue;
+                }
+                Item::Struct(item) => (&item.ident, Some(&item.generics), fields(&item.fields)),
+                Item::Enum(item) => (
+                    &item.ident,
+                    Some(&item.generics),
+                    item.variants
+                        .iter()
+                        .flat_map(|variant| fields(&variant.fields))
+                        .collect(),
+                ),
+                Item::Union(item) => (
+                    &item.ident,
+                    Some(&item.generics),
+                    fields(&syn::Fields::Named(item.fields.clone())),
+                ),
+                Item::Type(item) => (&item.ident, Some(&item.generics), vec![(*item.ty).clone()]),
+                Item::Const(item) => (&item.ident, None, vec![(*item.ty).clone()]),
+                _ => continue,
+            };
+            let mut said = String::new();
+            undocumented(item.to_token_stream(), &mut said);
+            let mut names = Vec::new();
+            for ty in of {
+                paths(ty.to_token_stream(), &mut names);
+            }
+            // A parameter of the type is whatever its user says, which
+            // that user's own fields name.
+            let parameters: Vec<String> = generics
+                .into_iter()
+                .flat_map(syn::Generics::type_params)
+                .map(|parameter| parameter.ident.to_string())
+                .collect();
+            names.retain(|path| !(path.len() == 1 && parameters.contains(&path[0])));
+            self.modules
+                .entry(module.to_vec())
+                .or_default()
+                .defined
+                .entry(name.to_string())
+                .or_default()
+                .push(Definition {
+                    file: file.to_owned(),
+                    said,
+                    names,
+                });
         }
-        defined
-            .entry(name.to_string())
-            .or_default()
-            .push(Definition { said, names });
+    }
+
+    /// The types and constants a window and coxd say, each with its path,
+    /// in the order of their paths: those [`SAID`] names in [`WIRE`], and
+    /// each one their definitions name, in turn, as Rust reads the name
+    /// where it is written. Or, when a name is in no scope this can
+    /// follow while a type of the sources goes by it, what is unclear:
+    /// taking every type of that name would make a change to one that is
+    /// never said a change to what is said.
+    fn said(&self) -> Result<Vec<(String, &Definition)>, String> {
+        let wire: Vec<String> = WIRE.iter().map(|&part| part.to_owned()).collect();
+        let mut taken: BTreeSet<Key> = BTreeSet::new();
+        let mut named: Vec<Key> = SAID
+            .iter()
+            .map(|&name| (wire.clone(), name.to_owned()))
+            .collect();
+        while let Some((module, name)) = named.pop() {
+            if taken.contains(&(module.clone(), name.clone())) {
+                continue;
+            }
+            let definitions = self
+                .modules
+                .get(&module)
+                .and_then(|module| module.defined.get(&name))
+                .ok_or_else(|| format!("`{}` defines no `{name}`", module.join("::")))?;
+            for definition in definitions {
+                for path in &definition.names {
+                    match self.follow(&module, path, 32) {
+                        Some(found) => named.extend(found),
+                        None => self.unclear(path, &name, definition)?,
+                    }
+                }
+            }
+            taken.insert((module, name));
+        }
+        Ok(taken
+            .iter()
+            .flat_map(|(module, name)| {
+                let path = format!("{}::{name}", module.join("::"));
+                self.modules[module].defined[name]
+                    .iter()
+                    .map(move |definition| (path.clone(), definition))
+            })
+            .collect())
+    }
+
+    /// What `path` names, written in `module`: the types and constants of
+    /// the sources, none when it leads out of them, as into `std`, or
+    /// `None` when it is in no scope this can follow within `steps`, as a
+    /// name of the prelude is, or a trait.
+    fn follow(&self, module: &[String], path: &[String], steps: u8) -> Option<Vec<Key>> {
+        let steps = steps.checked_sub(1)?;
+        let (first, rest) = path.split_first()?;
+        let here = self.modules.get(module)?;
+        match first.as_str() {
+            "crate" => return self.follow(&module[..1], rest, steps),
+            "self" => return self.follow(module, rest, steps),
+            "super" => return self.follow(module.split_last()?.1, rest, steps),
+            _ => {}
+        }
+        if here.defined.contains_key(first) {
+            return Some(vec![(module.to_vec(), first.clone())]);
+        }
+        if let Some(ways) = here.used.get(first) {
+            let mut found = Vec::new();
+            for way in ways {
+                found.extend(self.follow(module, &[way, rest].concat(), steps)?);
+            }
+            return Some(found);
+        }
+        let under = [module, std::slice::from_ref(first)].concat();
+        if self.modules.contains_key(&under) {
+            return self.follow(&under, rest, steps);
+        }
+        for glob in &here.globs {
+            let found = self.follow(module, &[glob, path].concat(), steps);
+            if found.as_ref().is_some_and(|found| !found.is_empty()) {
+                return found;
+            }
+        }
+        if rest.is_empty() {
+            return None;
+        }
+        let root = std::slice::from_ref(first);
+        if self.modules.contains_key(root) {
+            self.follow(root, rest, steps)
+        } else {
+            Some(Vec::new())
+        }
+    }
+
+    /// Refuses `path`, which `definition` of `name` names and
+    /// [`Self::follow`] could not, when a type of the sources goes by its
+    /// last name.
+    fn unclear(&self, path: &[String], name: &str, definition: &Definition) -> Result<(), String> {
+        let Some(last) = path.last() else {
+            return Ok(());
+        };
+        let files: BTreeSet<String> = self
+            .modules
+            .values()
+            .filter_map(|module| module.defined.get(last))
+            .flatten()
+            .map(|definition| definition.file.display().to_string())
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "`{name}` in {} is of what a window and coxd say, and names `{}`, which \
+             build.rs cannot tell from the `{last}` of {}: name it there by a `use` \
+             or by its path, so that `COX_PROTOCOL` is of the right one",
+            definition.file.display(),
+            path.join("::"),
+            files.into_iter().collect::<Vec<_>>().join(", "),
+        ))
+    }
+}
+
+/// Adds what the `use` of `tree` brings in to `module`, after the path
+/// `before` it.
+fn used(tree: &UseTree, before: &mut Vec<String>, module: &mut Module) {
+    match tree {
+        UseTree::Path(path) => {
+            before.push(path.ident.to_string());
+            used(&path.tree, before, module);
+            before.pop();
+        }
+        UseTree::Name(name) => named(&name.ident, &name.ident, before, module),
+        UseTree::Rename(rename) => named(&rename.ident, &rename.rename, before, module),
+        UseTree::Glob(_) => module.globs.push(before.clone()),
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                used(tree, before, module);
+            }
+        }
+    }
+}
+
+/// Adds the `use` of `name`, after the path `before` it, to `module`,
+/// which calls it `called`. A `self` is the path before it.
+fn named(name: &syn::Ident, called: &syn::Ident, before: &[String], module: &mut Module) {
+    let mut path = before.to_vec();
+    if name != "self" {
+        path.push(name.to_string());
+    }
+    let called = if called == "self" {
+        path.last().cloned().unwrap_or_default()
+    } else {
+        called.to_string()
+    };
+    module.used.entry(called).or_default().push(path);
+}
+
+/// Adds to `paths` each path among `tokens`, as `a::B` of `Vec<a::B>`,
+/// by its names.
+fn paths(tokens: TokenStream, paths: &mut Vec<Vec<String>>) {
+    let mut path = Vec::new();
+    let mut colons = 0;
+    for token in tokens {
+        match token {
+            TokenTree::Ident(ident) => {
+                if colons != 2 && !path.is_empty() {
+                    paths.push(std::mem::take(&mut path));
+                }
+                path.push(ident.to_string());
+                colons = 0;
+            }
+            TokenTree::Punct(punct) if punct.as_char() == ':' => colons += 1,
+            other => {
+                if !path.is_empty() {
+                    paths.push(std::mem::take(&mut path));
+                }
+                colons = 0;
+                if let TokenTree::Group(group) = other {
+                    self::paths(group.stream(), paths);
+                }
+            }
+        }
+    }
+    if !path.is_empty() {
+        paths.push(path);
     }
 }
 
@@ -267,5 +521,109 @@ impl Hash {
             self.0 ^= u64::from(byte);
             self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rest of what [`SAID`] names, beside the `Hello` a test writes.
+    const REST: &str = "pub struct ToDaemon; pub struct FromDaemon; pub const REVISION: u32 = 1;";
+
+    /// The sources of `files`, each a module's path and its text, with
+    /// `hello` and [`REST`] as [`WIRE`].
+    fn sources(hello: &str, files: &[(&[&str], &str)]) -> Sources {
+        let mut sources = Sources::default();
+        let wire = format!("{hello} {REST}");
+        for (module, text) in files.iter().copied().chain([(WIRE, wire.as_str())]) {
+            let file = format!("{}.rs", module.join("/"));
+            let module: Vec<String> = module.iter().map(|&part| part.to_owned()).collect();
+            sources.read(&module, Path::new(&file), text);
+        }
+        sources
+    }
+
+    /// The paths of what `sources` say, but for [`SAID`]'s own.
+    fn said(sources: &Sources) -> Vec<String> {
+        let said = sources.said().expect("the sources are clear");
+        said.into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| !path.starts_with("coxd::daemon::wire::"))
+            .collect()
+    }
+
+    #[test]
+    fn a_type_that_only_shares_a_name_with_one_said_is_not_said() {
+        let sources = sources(
+            "use crate::workflow::Ending; pub struct Hello { ending: Ending }",
+            &[
+                (&["coxd", "workflow"], "pub struct Ending { name: String }"),
+                (
+                    &["coxd", "map"],
+                    "struct Ending { slot: Slot } struct Slot { chat: crate::daemon::Chat }",
+                ),
+                (&["coxd", "daemon"], "pub struct Chat;"),
+            ],
+        );
+        assert_eq!(said(&sources), ["coxd::workflow::Ending"]);
+    }
+
+    #[test]
+    fn a_name_is_followed_as_rust_reads_it() {
+        let sources = sources(
+            "use cox_core::store; use crate::chat::Sketch as From; use super::*;
+             pub struct Hello { id: Option<store::ChatId>, from: Vec<From>, row: self::rows::Row, \
+             kept: Kept<Of>, at: std::time::Instant }
+             pub struct Kept<Of> { of: Of }
+             mod rows { pub struct Row { state: super::State } }
+             pub enum State { Idle }",
+            &[
+                (&["coxd", "daemon"], "pub struct Of; pub struct State;"),
+                (&["coxd", "chat"], "pub struct Sketch; pub struct Row;"),
+                (&["cox_core"], "pub use ids::*; mod inner { struct Of; }"),
+                (&["cox_core", "store"], "pub use crate::ChatId;"),
+                (
+                    &["cox_core", "ids"],
+                    "pub struct ChatId(u64); pub struct Instant;",
+                ),
+            ],
+        );
+        assert_eq!(
+            said(&sources),
+            [
+                "cox_core::ids::ChatId",
+                "coxd::chat::Sketch",
+                "coxd::daemon::Of"
+            ]
+        );
+    }
+
+    #[test]
+    fn two_types_of_one_name_are_both_said_when_both_are_named() {
+        let sources = sources(
+            "pub struct Hello { told: cox_core::entry::Check, kept: crate::github::Check }",
+            &[
+                (&["cox_core", "entry"], "pub struct Check;"),
+                (&["coxd", "github"], "pub struct Check;"),
+            ],
+        );
+        assert_eq!(
+            said(&sources),
+            ["cox_core::entry::Check", "coxd::github::Check"]
+        );
+    }
+
+    #[test]
+    fn a_name_in_no_scope_that_a_type_goes_by_is_refused() {
+        let sources = sources(
+            "pub struct Hello { slot: Slot }",
+            &[(&["coxd", "map"], "struct Slot;")],
+        );
+        let unclear = sources.said().err().expect("`Slot` is in no scope");
+        assert!(
+            unclear.contains("`Hello` in coxd/daemon/wire.rs") && unclear.contains("coxd/map.rs"),
+            "{unclear}"
+        );
     }
 }
