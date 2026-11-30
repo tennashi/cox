@@ -7,6 +7,11 @@
 //! entry that is still changing, such as a reply still arriving or a tool
 //! call still running, is written again each time it changes; once the
 //! chat goes on past it, its row stays as it is.
+//!
+//! A chat's record can be followed from another store: each write of an
+//! entry or of a turn's end is counted ([`Rev`]), [`Store::since`] reads
+//! what was written past a count, and [`Store::keep_synced`] writes that
+//! to a copy of the chat ([`Away`]) once, however often it comes.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -22,7 +27,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 30;
+const VERSION: i64 = 32;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -90,7 +95,10 @@ CREATE TABLE chats (
     -- it came to last, `working`, `pending` or `heard`, while that agent
     -- hears of it: NULL once the chat is the human's alone, as one with
     -- no parent is.
-    report TEXT
+    report TEXT,
+    -- How many times its entries and the ends of its turns were written:
+    -- the `rev` of the row written last.
+    rev INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE entries (
     chat INTEGER NOT NULL REFERENCES chats (id),
@@ -100,8 +108,14 @@ CREATE TABLE entries (
     at INTEGER NOT NULL,
     -- The entry, as JSON.
     entry TEXT NOT NULL,
+    -- What its chat's `rev` came to as it was last written: 1 for one an
+    -- older Cox kept, which did not count.
+    rev INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (chat, number)
 ) WITHOUT ROWID;
+-- The entries written since a count, which what follows a chat's record
+-- from elsewhere reads without reading the whole conversation.
+CREATE INDEX entries_since ON entries (chat, rev);
 -- The lines the human wrote on a step of a plan, which the Activity page
 -- reads the threads of the steps by.
 CREATE INDEX on_steps ON entries (chat, number) WHERE entry LIKE '{\"on_step\":%';
@@ -142,7 +156,10 @@ CREATE TABLE turns (
     -- How it ended, as `Ended` names it, such as `done` or `stopped`.
     how TEXT NOT NULL,
     -- What the agent said of why, for a turn that failed or was cut off.
-    why TEXT
+    why TEXT,
+    -- What its chat's `rev` came to as it was written: 1 for one an older
+    -- Cox kept, which did not count.
+    rev INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX turns_of ON turns (chat, at);
 -- The plan each chat's agent sent last, as its entry keeps it, kept
@@ -227,6 +244,15 @@ CREATE TABLE pulls (
     ended INTEGER,
     PRIMARY KEY (repo, number)
 ) WITHOUT ROWID;
+-- The chats that run elsewhere, of which this Cox keeps a copy: the
+-- entries and the ends of the turns of each are written from what the
+-- store that runs it wrote, and by nothing else.
+CREATE TABLE away (
+    chat INTEGER PRIMARY KEY REFERENCES chats (id),
+    -- How far the copy is written: the `rev` the chat had, where it runs,
+    -- as the last of what the copy holds was read.
+    cursor INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 /// What makes the tables of each earlier version into those of the next:
@@ -362,11 +388,24 @@ const UPGRADES: &[&str] = &[
     "ALTER TABLE chats ADD COLUMN report TEXT;
      UPDATE chats SET report = 'working'
          WHERE parent IS NOT NULL AND setup ->> '$.sketch' IS NULL;",
+    // The rows kept before count as one write of each chat, so that what
+    // follows a chat from no count reads them all.
+    "ALTER TABLE chats ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE entries ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+     ALTER TABLE turns ADD COLUMN rev INTEGER NOT NULL DEFAULT 1;
+     UPDATE chats SET rev = 1;
+     CREATE INDEX entries_since ON entries (chat, rev);",
+    "CREATE TABLE away (
+         chat INTEGER PRIMARY KEY REFERENCES chats (id),
+         cursor INTEGER NOT NULL DEFAULT 0
+     );",
 ];
 
-/// What keeps an entry of a chat, in place of what was kept there.
-const KEEP_ENTRY: &str = "INSERT INTO entries (chat, number, at, entry) VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT (chat, number) DO UPDATE SET entry = excluded.entry";
+/// What keeps an entry of a chat, in place of what was kept there, as
+/// the write its chat's `rev` counts last.
+const KEEP_ENTRY: &str = "INSERT INTO entries (chat, number, at, entry, rev)
+     VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT (chat, number) DO UPDATE SET entry = excluded.entry, rev = excluded.rev";
 
 /// How long a write waits for another Cox writing the same database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -621,6 +660,107 @@ impl TurnEnd {
 /// Why a turn was cut off that no end was kept of: coxd went while it
 /// ran.
 pub const COXD_WENT: &str = "Cox stopped while the turn ran";
+
+/// How far a chat's record was written: one more with each write of an
+/// entry or of a turn's end. An entry written again keeps its number, so
+/// this, not the number, tells what follows the record from elsewhere
+/// that it changed.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct Rev(i64);
+
+/// What a chat's record holds past `from`, up to `to`: each entry and
+/// each turn's end written since, as it is now, as [`Store::since`] reads
+/// it, and as [`Store::keep_synced`] writes it to a copy of the chat. An
+/// entry written a hundred times since is here once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    pub from: Rev,
+    pub to: Rev,
+    /// In the order they were last written.
+    pub entries: Vec<Written>,
+    /// In the order they ended.
+    pub turns: Vec<TurnEnd>,
+}
+
+/// An entry as a store keeps it: its row, not read as an [`Entry`], so
+/// that a Cox passes on what a newer one wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// Its place in the conversation, from 0.
+    pub number: usize,
+    /// When it was first written, in milliseconds since the epoch.
+    pub at: i64,
+    /// The entry, as JSON.
+    pub entry: String,
+    /// When it ran, for a command the agent ran: the store that wrote the
+    /// entry saw it start and end, which the entry does not say.
+    pub ran: Option<Ran>,
+}
+
+/// A chat that runs elsewhere, of which this store keeps a copy. Only the
+/// store makes one, as [`Store::add_chat_away`] and [`Store::away`] do,
+/// and [`Store::keep_synced`] writes to nothing else, so that it cannot
+/// write over a chat this Cox runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Away(ChatId);
+
+impl Away {
+    /// The chat the copy is kept as, to read it by.
+    #[must_use]
+    pub const fn chat(self) -> ChatId {
+        self.0
+    }
+}
+
+/// A copy of a chat that runs elsewhere, as [`Store::away`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeptAway {
+    pub chat: Away,
+    /// How far the copy is written: where the next [`Batch`] starts.
+    pub cursor: Rev,
+}
+
+/// What [`Store::keep_synced`] did with a [`Batch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Synced {
+    /// The copy holds it, and is written up to its `to`.
+    Applied {
+        /// The numbers of the entries it wrote.
+        changed: Vec<usize>,
+    },
+    /// It does not start where the copy is written up to, `cursor`, and
+    /// nothing changed: the copy holds it already, or lacks what is
+    /// before it.
+    Stale { cursor: Rev },
+}
+
+/// When a command an agent ran started and ended, as the store that kept
+/// its entry saw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    /// The number of the entry its step of commands follows, if one is.
+    pub step: Option<usize>,
+    /// In milliseconds since the epoch.
+    pub started: i64,
+    /// `None` while it runs, and for one an older Cox kept.
+    pub ended: Option<i64>,
+    /// How it ended, as `ToolCallResult` names it, once it did.
+    pub result: Option<String>,
+}
 
 /// The plan a chat's agent sent last, as [`Store::plans`] reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1130,6 +1270,143 @@ impl Store {
         Ok(ChatId(self.connection.last_insert_rowid()))
     }
 
+    /// Keeps a new chat as [`Self::add_chat_under`] does, as a copy of one
+    /// that runs elsewhere, with nothing of it copied yet.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, leaving it as it was.
+    pub fn add_chat_away(
+        &self,
+        parent: ChatId,
+        project: Option<ProjectId>,
+        name: &str,
+        setup: Option<&str>,
+    ) -> anyhow::Result<Away> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let chat = self.add_chat_under(parent, project, name, setup)?;
+        transaction.execute("INSERT INTO away (chat) VALUES (?1)", [chat.0])?;
+        transaction.commit()?;
+        Ok(Away(chat))
+    }
+
+    /// The copies kept of chats that run elsewhere, in the order they were
+    /// opened, each with how far it is written.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn away(&self) -> anyhow::Result<Vec<KeptAway>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT chat, cursor FROM away ORDER BY chat")?;
+        let copies = statement.query_map([], |row| {
+            Ok(KeptAway {
+                chat: Away(ChatId(row.get(0)?)),
+                cursor: Rev(row.get(1)?),
+            })
+        })?;
+        Ok(copies.collect::<Result<_, _>>()?)
+    }
+
+    /// Writes `batch` to the copy `away` and moves its cursor from the
+    /// batch's `from` to its `to`, all or nothing. A batch that does not
+    /// start at the cursor is not written, and the answer says where the
+    /// cursor is, to read on from: so a batch that comes twice, or before
+    /// the one it follows, or again after a write that failed halfway,
+    /// leaves each row in the copy once.
+    ///
+    /// Each entry is kept as it was written where the chat runs, whether
+    /// this Cox can read it or not, with what is read of it in its place:
+    /// when a command ran, as the batch says, and the plan and its steps,
+    /// of a plan this Cox can read.
+    ///
+    /// # Errors
+    ///
+    /// When the batch ends before it starts, or holds rows between a
+    /// count and the same count, when the copy is not kept any more, or
+    /// when the database cannot be written: each leaves the copy and its
+    /// cursor as they were.
+    pub fn keep_synced(&self, away: Away, batch: &Batch) -> anyhow::Result<Synced> {
+        let chat = away.0;
+        let holds_rows = !(batch.entries.is_empty() && batch.turns.is_empty());
+        if batch.to < batch.from || (batch.to == batch.from && holds_rows) {
+            bail!(
+                "a batch from {} to {} cannot hold what this one does",
+                batch.from.0,
+                batch.to.0
+            );
+        }
+        let transaction = self.connection.unchecked_transaction()?;
+        // The cursor moves only from where the batch starts, with the
+        // rows, so the batch is written once however often it comes.
+        let next = transaction.execute(
+            "UPDATE away SET cursor = ?3 WHERE chat = ?1 AND cursor = ?2",
+            params![chat.0, batch.from.0, batch.to.0],
+        )? == 1;
+        if !next {
+            let cursor = transaction
+                .query_row("SELECT cursor FROM away WHERE chat = ?1", [chat.0], |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .with_context(|| format!("no copy is kept as chat {chat}"))?;
+            return Ok(Synced::Stale {
+                cursor: Rev(cursor),
+            });
+        }
+        // The copy counts as the chat does where it runs, so that it can
+        // be followed in turn: each row of a batch as its last write.
+        transaction.execute(
+            "UPDATE chats SET rev = ?2 WHERE id = ?1",
+            params![chat.0, batch.to.0],
+        )?;
+        let mut changed = Vec::with_capacity(batch.entries.len());
+        for written in &batch.entries {
+            let number = i64::try_from(written.number)?;
+            transaction.prepare_cached(KEEP_ENTRY)?.execute(params![
+                chat.0,
+                number,
+                written.at,
+                written.entry,
+                batch.to.0
+            ])?;
+            if let Some(ran) = &written.ran {
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO commands (chat, number, step, started, ended, result)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                         ON CONFLICT (chat, number) DO UPDATE SET step = excluded.step,
+                             started = excluded.started, ended = excluded.ended,
+                             result = excluded.result",
+                    )?
+                    .execute(params![
+                        chat.0,
+                        number,
+                        ran.step.map(i64::try_from).transpose()?,
+                        ran.started,
+                        ran.ended,
+                        ran.result
+                    ])?;
+            }
+            if written.entry.starts_with(r#"{"plan":"#)
+                && let Ok(Entry::Plan(steps)) = serde_json::from_str(&written.entry)
+            {
+                keep_plan(&transaction, chat, number, &steps)?;
+            }
+            changed.push(written.number);
+        }
+        let mut turn_kept = transaction.prepare_cached(
+            "INSERT INTO turns (chat, at, how, why, rev) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for end in &batch.turns {
+            turn_kept.execute(params![chat.0, end.at, end.how.word(), end.why, batch.to.0])?;
+        }
+        drop(turn_kept);
+        transaction.commit()?;
+        Ok(Synced::Applied { changed })
+    }
+
     /// Keeps `name` as that of `chat`, which `named` says where it came
     /// from.
     ///
@@ -1434,6 +1711,10 @@ impl Store {
             &format!("DELETE FROM commands WHERE chat IN ({chats})"),
             [project.0],
         )?;
+        transaction.execute(
+            &format!("DELETE FROM away WHERE chat IN ({chats})"),
+            [project.0],
+        )?;
         // A chat of another project, or of Cox's own, that one of these
         // opened forgets which did.
         transaction.execute(
@@ -1502,7 +1783,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
+    /// When the database cannot be written, or `chat` is a copy of one that
+    /// runs elsewhere, which only [`Self::keep_synced`] writes.
     pub fn keep_entry(&self, chat: ChatId, number: usize, entry: &Entry) -> anyhow::Result<()> {
         if let Entry::ToolCall {
             command: true,
@@ -1513,54 +1795,19 @@ impl Store {
         {
             return self.keep_command(chat, number, entry, title, *result);
         }
-        let Entry::Plan(steps) = entry else {
-            self.connection
-                .prepare_cached(KEEP_ENTRY)?
-                .execute(params![
-                    chat.0,
-                    i64::try_from(number)?,
-                    now(),
-                    serde_json::to_string(entry)?
-                ])?;
-            return Ok(());
-        };
-        // A plan is kept with what is read of it in its place: as the
-        // chat's last, and each of its steps.
+        // The write is counted with the row it stamps, or not at all.
         let transaction = self.connection.unchecked_transaction()?;
         let number = i64::try_from(number)?;
         transaction.prepare_cached(KEEP_ENTRY)?.execute(params![
             chat.0,
             number,
             now(),
-            serde_json::to_string(entry)?
+            serde_json::to_string(entry)?,
+            written(&transaction, chat)?
         ])?;
-        transaction
-            .prepare_cached(
-                "INSERT INTO last_plans (chat, number, steps) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (chat) DO UPDATE SET number = excluded.number, steps = excluded.steps
-                 WHERE excluded.number >= last_plans.number",
-            )?
-            .execute(params![chat.0, number, serde_json::to_string(steps)?])?;
-        let mut step_kept = transaction.prepare_cached(
-            "INSERT INTO steps (chat, id, text, started, done) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text,
-                 started = coalesce(excluded.started, steps.started), done = excluded.done",
-        )?;
-        for step in steps {
-            // A step an older Cox kept is known by no id.
-            let Some(id) = step.id else { continue };
-            let done = step
-                .since
-                .filter(|_| step.state == crate::entry::StepState::Completed);
-            step_kept.execute(params![
-                chat.0,
-                i64::try_from(id)?,
-                step.text,
-                step.started,
-                done
-            ])?;
+        if let Entry::Plan(steps) = entry {
+            keep_plan(&transaction, chat, number, steps)?;
         }
-        drop(step_kept);
         transaction.commit()?;
         Ok(())
     }
@@ -1611,7 +1858,8 @@ impl Store {
             chat.0,
             number,
             at,
-            serde_json::to_string(entry)?
+            serde_json::to_string(entry)?,
+            written(&transaction, chat)?
         ])?;
         transaction.commit()?;
         Ok(())
@@ -1935,13 +2183,87 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
+    /// When the database cannot be written, or `chat` is a copy of one that
+    /// runs elsewhere, which only [`Self::keep_synced`] writes.
     pub fn keep_turn_end(&self, chat: ChatId, end: &TurnEnd) -> anyhow::Result<()> {
-        self.connection.execute(
-            "INSERT INTO turns (chat, at, how, why) VALUES (?1, ?2, ?3, ?4)",
-            params![chat.0, end.at, end.how.word(), end.why],
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute(
+            "INSERT INTO turns (chat, at, how, why, rev) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                chat.0,
+                end.at,
+                end.how.word(),
+                end.why,
+                written(&transaction, chat)?
+            ],
         )?;
+        transaction.commit()?;
         Ok(())
+    }
+
+    /// What `chat`'s record holds past `rev`: each entry and each turn's
+    /// end written since, as it is now, and how far the record is written.
+    /// From [`Rev::default`], that is all of it.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn since(&self, chat: ChatId, rev: Rev) -> anyhow::Result<Batch> {
+        // Read as of one moment, beside another Cox that writes.
+        let transaction = self.connection.unchecked_transaction()?;
+        let to = transaction
+            .query_row("SELECT rev FROM chats WHERE id = ?1", [chat.0], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .with_context(|| format!("chat {chat} is not kept"))?;
+        let entries = transaction
+            .prepare_cached(
+                "SELECT entries.number, entries.at, entries.entry, commands.step,
+                     commands.started, commands.ended, commands.result
+                 FROM entries LEFT JOIN commands
+                     ON commands.chat = entries.chat AND commands.number = entries.number
+                 WHERE entries.chat = ?1 AND entries.rev > ?2
+                 ORDER BY entries.rev, entries.number",
+            )?
+            .query_map(params![chat.0, rev.0], |row| {
+                let number: i64 = row.get(0)?;
+                let step: Option<i64> = row.get(3)?;
+                let ran = row.get::<_, Option<i64>>(4)?.map(|started| {
+                    Ok::<_, rusqlite::Error>(Ran {
+                        step: step.and_then(|step| usize::try_from(step).ok()),
+                        started,
+                        ended: row.get(5)?,
+                        result: row.get(6)?,
+                    })
+                });
+                Ok(Written {
+                    number: usize::try_from(number).unwrap_or_default(),
+                    at: row.get(1)?,
+                    entry: row.get(2)?,
+                    ran: ran.transpose()?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let turns = transaction
+            .prepare_cached(
+                "SELECT at, how, why FROM turns WHERE chat = ?1 AND rev > ?2
+                 ORDER BY rev, at, rowid",
+            )?
+            .query_map(params![chat.0, rev.0], |row| {
+                Ok(TurnEnd {
+                    at: row.get(0)?,
+                    how: Ended::from_word(&row.get::<_, String>(1)?),
+                    why: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(Batch {
+            from: rev,
+            to: Rev(to),
+            entries,
+            turns,
+        })
     }
 
     /// The chats not marked done whose last turn was cut off (see
@@ -2529,6 +2851,62 @@ impl Record {
     }
 }
 
+/// Counts one more write of `chat`'s record, and answers the count, for
+/// the row written to be stamped with, in the transaction that writes it.
+/// Every write of an entry or a turn's end by this Cox passes here, which
+/// refuses a copy of a chat that runs elsewhere: a row written to it here
+/// would be none of what the chat holds where it runs.
+fn written(transaction: &Connection, chat: ChatId) -> anyhow::Result<i64> {
+    transaction
+        .prepare_cached(
+            "UPDATE chats SET rev = rev + 1
+             WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM away WHERE chat = ?1)
+             RETURNING rev",
+        )?
+        .query_row([chat.0], |row| row.get(0))
+        .optional()?
+        .with_context(|| {
+            format!("chat {chat} is not kept, or is a copy of one that runs elsewhere")
+        })
+}
+
+/// Keeps what is read of the plan that is the `number`th entry of `chat`
+/// in its place: as the chat's last plan, and each of its steps.
+fn keep_plan(
+    transaction: &Connection,
+    chat: ChatId,
+    number: i64,
+    steps: &[Step],
+) -> anyhow::Result<()> {
+    transaction
+        .prepare_cached(
+            "INSERT INTO last_plans (chat, number, steps) VALUES (?1, ?2, ?3)
+             ON CONFLICT (chat) DO UPDATE SET number = excluded.number, steps = excluded.steps
+             WHERE excluded.number >= last_plans.number",
+        )?
+        .execute(params![chat.0, number, serde_json::to_string(steps)?])?;
+    let mut step_kept = transaction.prepare_cached(
+        "INSERT INTO steps (chat, id, text, started, done) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text,
+             started = coalesce(excluded.started, steps.started), done = excluded.done",
+    )?;
+    for step in steps {
+        // A step an older Cox kept is known by no id.
+        let Some(id) = step.id else { continue };
+        let done = step
+            .since
+            .filter(|_| step.state == crate::entry::StepState::Completed);
+        step_kept.execute(params![
+            chat.0,
+            i64::try_from(id)?,
+            step.text,
+            step.started,
+            done
+        ])?;
+    }
+    Ok(())
+}
+
 /// The time now, in milliseconds since the epoch, as the store keeps
 /// times.
 #[must_use]
@@ -2707,7 +3085,15 @@ mod tests {
         // As the Cox of version 29 left it.
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE chats DROP COLUMN report; PRAGMA user_version = 29;")
+            .execute_batch(
+                "DROP TABLE away;
+                 DROP INDEX entries_since;
+                 ALTER TABLE chats DROP COLUMN rev;
+                 ALTER TABLE entries DROP COLUMN rev;
+                 ALTER TABLE turns DROP COLUMN rev;
+                 ALTER TABLE chats DROP COLUMN report;
+                 PRAGMA user_version = 29;",
+            )
             .unwrap();
 
         let reports: Vec<_> = Store::open(&path)
@@ -4124,6 +4510,525 @@ mod tests {
                 (plain, Some(parent), None),
             ]
         );
+    }
+
+    /// The numbers of the entries `batch` holds, each with the entry.
+    fn written_in(batch: &Batch) -> Vec<(usize, Entry)> {
+        batch
+            .entries
+            .iter()
+            .map(|written| {
+                (
+                    written.number,
+                    serde_json::from_str(&written.entry).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_follows_a_chat_reads_an_entry_written_again_once_as_it_last_was() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let other = store.add_chat(None, "Chat 2").unwrap();
+        let reply = |text: &str| Entry::Reply(text.to_owned());
+        let human = Entry::Human("go".to_owned());
+        let done = TurnEnd {
+            at: 7,
+            how: Ended::Done,
+            why: None,
+        };
+
+        store.keep_entry(chat, 0, &human).unwrap();
+        store.keep_entry(chat, 1, &reply("Wor")).unwrap();
+        let met = store.since(chat, Rev::default()).unwrap();
+        assert_eq!(
+            written_in(&met),
+            [(0, human.clone()), (1, reply("Wor"))],
+            "all of it, from no count"
+        );
+
+        for text in ["Work", "Working", "Working on it."] {
+            store.keep_entry(chat, 1, &reply(text)).unwrap();
+        }
+        store.keep_turn_end(chat, &done).unwrap();
+        store.keep_entry(other, 0, &reply("elsewhere")).unwrap();
+
+        let all = store.since(chat, Rev::default()).unwrap();
+        assert_eq!(written_in(&all), [(0, human), (1, reply("Working on it."))]);
+        assert_eq!(all.turns, std::slice::from_ref(&done));
+        let past = store.since(chat, met.to).unwrap();
+        assert_eq!((past.from, past.to), (met.to, all.to));
+        assert_eq!(
+            written_in(&past),
+            [(1, reply("Working on it."))],
+            "only what was written since"
+        );
+        assert_eq!(past.turns, [done]);
+        assert!(met.to < all.to);
+
+        let last = store.since(chat, all.to).unwrap();
+        assert_eq!(
+            last,
+            Batch {
+                from: all.to,
+                to: all.to,
+                entries: Vec::new(),
+                turns: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn what_follows_a_chat_reads_when_its_commands_ran() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        store
+            .keep_entry(chat, 0, &Entry::Reply("I run the tests.".to_owned()))
+            .unwrap();
+        store
+            .keep_entry(chat, 1, &command("1", "cargo test", None))
+            .unwrap();
+        store
+            .keep_entry(
+                chat,
+                1,
+                &command("1", "cargo test", Some(ToolCallResult::Failed)),
+            )
+            .unwrap();
+
+        let batch = store.since(chat, Rev::default()).unwrap();
+        let (started, ended, result) = ran_at(&store, chat, 1);
+        assert_eq!(
+            batch
+                .entries
+                .iter()
+                .map(|written| written.ran.clone())
+                .collect::<Vec<_>>(),
+            [
+                None,
+                Some(Ran {
+                    step: Some(0),
+                    started,
+                    ended,
+                    result,
+                }),
+            ]
+        );
+        assert!(ended.is_some());
+    }
+
+    #[test]
+    fn a_write_that_fails_is_not_counted() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        store
+            .keep_entry(chat, 0, &Entry::Human("go".to_owned()))
+            .unwrap();
+        let before = store.since(chat, Rev::default()).unwrap();
+
+        // No store keeps an entry at a place past what `SQLite` counts to.
+        store
+            .keep_entry(chat, usize::MAX, &Entry::Human("lost".to_owned()))
+            .unwrap_err();
+        assert_eq!(store.since(chat, Rev::default()).unwrap(), before);
+    }
+
+    #[test]
+    fn the_entries_and_turns_kept_before_are_followed_from_the_start_through_the_upgrade() {
+        let directory = scratch();
+        let path = directory.path().join("chats.sqlite");
+        database_of_version(&path, 30);
+        let human = Entry::Human("go".to_owned());
+        let reply = Entry::Reply("Done".to_owned());
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (number, entry) in [&human, &reply].into_iter().enumerate() {
+                connection
+                    .execute(
+                        "INSERT INTO entries (chat, number, at, entry) VALUES (1, ?1, 5, ?2)",
+                        params![
+                            i64::try_from(number).unwrap(),
+                            serde_json::to_string(entry).unwrap()
+                        ],
+                    )
+                    .unwrap();
+            }
+            connection
+                .execute(
+                    "INSERT INTO turns (chat, at, how) VALUES (1, 6, 'done')",
+                    [],
+                )
+                .unwrap();
+        }
+        let done = TurnEnd {
+            at: 6,
+            how: Ended::Done,
+            why: None,
+        };
+
+        let store = Store::open(&path).unwrap();
+        let chat = store.chats().unwrap()[0].id;
+        assert_eq!(store.entries(chat).unwrap(), [human.clone(), reply.clone()]);
+        assert_eq!(store.turns(chat).unwrap(), std::slice::from_ref(&done));
+        let kept = store.since(chat, Rev::default()).unwrap();
+        assert_eq!(written_in(&kept), [(0, human), (1, reply)]);
+        assert_eq!(kept.turns, [done]);
+        assert_eq!(store.since(chat, kept.to).unwrap().entries, []);
+
+        let more = Entry::Human("and then?".to_owned());
+        store.keep_entry(chat, 2, &more).unwrap();
+        assert_eq!(
+            written_in(&store.since(chat, kept.to).unwrap()),
+            [(2, more)]
+        );
+    }
+
+    /// A chat a store runs, with what an agent does in a turn written to
+    /// it: a line, a reply written as it grows, a plan, a command and the
+    /// turn's end.
+    fn chat_with_a_turn(runner: &Store) -> ChatId {
+        let chat = runner.add_chat(None, "Chat 1").unwrap();
+        let plan = |state| {
+            Entry::Plan(vec![Step {
+                id: Some(1),
+                text: "Run the tests".to_owned(),
+                state,
+                since: Some(40),
+                started: Some(30),
+            }])
+        };
+        runner
+            .keep_entry(chat, 0, &Entry::Human("go".to_owned()))
+            .unwrap();
+        for text in ["I", "I run", "I run the tests."] {
+            runner
+                .keep_entry(chat, 1, &Entry::Reply(text.to_owned()))
+                .unwrap();
+        }
+        runner
+            .keep_entry(chat, 2, &plan(StepState::InProgress))
+            .unwrap();
+        runner
+            .keep_entry(chat, 3, &command("1", "cargo test", None))
+            .unwrap();
+        runner
+            .keep_entry(
+                chat,
+                3,
+                &command("1", "cargo test", Some(ToolCallResult::Completed)),
+            )
+            .unwrap();
+        runner
+            .keep_entry(chat, 2, &plan(StepState::Completed))
+            .unwrap();
+        runner
+            .keep_turn_end(chat, &TurnEnd::now(Ended::Done, None))
+            .unwrap();
+        chat
+    }
+
+    /// One more turn of the chat [`chat_with_a_turn`] made, which writes
+    /// its reply again and adds an entry.
+    fn another_turn(runner: &Store, chat: ChatId) {
+        runner
+            .keep_entry(chat, 1, &Entry::Reply("I ran the tests.".to_owned()))
+            .unwrap();
+        runner
+            .keep_entry(chat, 4, &Entry::Human("and then?".to_owned()))
+            .unwrap();
+        runner
+            .keep_turn_end(chat, &TurnEnd::now(Ended::Stopped, Some("why".to_owned())))
+            .unwrap();
+    }
+
+    /// A copy, with nothing in it yet, of a chat that runs elsewhere.
+    fn copy_in(home: &Store) -> Away {
+        let parent = home.add_chat(None, "Chat 1").unwrap();
+        home.add_chat_away(parent, None, "Chat 2", None).unwrap()
+    }
+
+    /// How far the copy `away` is written.
+    fn cursor(home: &Store, away: Away) -> Rev {
+        let copies = home.away().unwrap();
+        copies.iter().find(|copy| copy.chat == away).unwrap().cursor
+    }
+
+    /// What a window reads of a chat: its entries, the ends of its turns,
+    /// the steps of its plans, and when each of its commands ran.
+    type Read = (
+        Vec<Entry>,
+        Vec<TurnEnd>,
+        Vec<KeptStep>,
+        Vec<(i64, Option<i64>, Option<String>)>,
+    );
+
+    fn read(store: &Store, chat: ChatId) -> Read {
+        let entries = store.entries(chat).unwrap();
+        let ran = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry, Entry::ToolCall { command: true, .. }))
+            .map(|(number, _)| ran_at(store, chat, i64::try_from(number).unwrap()))
+            .collect();
+        (
+            entries,
+            store.turns(chat).unwrap(),
+            store.steps(chat).unwrap(),
+            ran,
+        )
+    }
+
+    #[test]
+    fn a_copy_holds_what_the_chat_holds_where_it_runs() {
+        let (runner, home) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+        let chat = chat_with_a_turn(&runner);
+        let away = copy_in(&home);
+        assert_eq!(cursor(&home, away), Rev::default());
+
+        let first = runner.since(chat, Rev::default()).unwrap();
+        assert_eq!(
+            home.keep_synced(away, &first).unwrap(),
+            Synced::Applied {
+                changed: vec![0, 1, 3, 2]
+            },
+            "each entry once, in the order they were last written"
+        );
+        assert_eq!(read(&home, away.chat()), read(&runner, chat));
+        assert_eq!(cursor(&home, away), first.to);
+        assert_eq!(
+            home.plans().unwrap()[0].steps,
+            runner.plans().unwrap()[0].steps
+        );
+
+        another_turn(&runner, chat);
+        let second = runner.since(chat, cursor(&home, away)).unwrap();
+        assert_eq!(
+            home.keep_synced(away, &second).unwrap(),
+            Synced::Applied {
+                changed: vec![1, 4]
+            }
+        );
+        assert_eq!(read(&home, away.chat()), read(&runner, chat));
+
+        // The copy can be followed as the chat is.
+        let followed = home.since(away.chat(), first.to).unwrap();
+        assert_eq!(followed, runner.since(chat, first.to).unwrap());
+    }
+
+    #[test]
+    fn a_batch_that_comes_twice_is_written_once() {
+        let directory = scratch();
+        let path = directory.path().join("chats.sqlite");
+        let runner = Store::in_memory().unwrap();
+        let chat = chat_with_a_turn(&runner);
+        let batch = runner.since(chat, Rev::default()).unwrap();
+        let away = {
+            let home = Store::open(&path).unwrap();
+            let away = copy_in(&home);
+            assert!(matches!(
+                home.keep_synced(away, &batch).unwrap(),
+                Synced::Applied { .. }
+            ));
+            away
+        };
+
+        // Past closing too, as when Cox went before it said what it kept.
+        let home = Store::open(&path).unwrap();
+        assert_eq!(
+            home.away().unwrap(),
+            [KeptAway {
+                chat: away,
+                cursor: batch.to
+            }]
+        );
+        let once = read(&home, away.chat());
+        assert_eq!(
+            home.keep_synced(away, &batch).unwrap(),
+            Synced::Stale { cursor: batch.to }
+        );
+        assert_eq!(read(&home, away.chat()), once);
+        assert_eq!(once, read(&runner, chat));
+
+        // With nothing written since, there is nothing to write twice.
+        let nothing = runner.since(chat, batch.to).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                home.keep_synced(away, &nothing).unwrap(),
+                Synced::Applied {
+                    changed: Vec::new()
+                }
+            );
+        }
+        assert_eq!(read(&home, away.chat()), once);
+    }
+
+    #[test]
+    fn a_batch_that_does_not_start_where_the_copy_ends_is_refused() {
+        let (runner, home) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+        let chat = chat_with_a_turn(&runner);
+        let away = copy_in(&home);
+        let first = runner.since(chat, Rev::default()).unwrap();
+        another_turn(&runner, chat);
+        let second = runner.since(chat, first.to).unwrap();
+        let empty = read(&home, away.chat());
+
+        // The later one first: the copy lacks what is before it.
+        assert_eq!(
+            home.keep_synced(away, &second).unwrap(),
+            Synced::Stale {
+                cursor: Rev::default()
+            }
+        );
+        assert_eq!(read(&home, away.chat()), empty);
+        assert_eq!(cursor(&home, away), Rev::default());
+
+        for batch in [&first, &second] {
+            assert!(matches!(
+                home.keep_synced(away, batch).unwrap(),
+                Synced::Applied { .. }
+            ));
+        }
+        // The earlier one after the later: the copy holds it already.
+        assert_eq!(
+            home.keep_synced(away, &first).unwrap(),
+            Synced::Stale { cursor: second.to }
+        );
+        assert_eq!(read(&home, away.chat()), read(&runner, chat));
+        assert_eq!(cursor(&home, away), second.to);
+    }
+
+    #[test]
+    fn a_batch_that_fails_halfway_leaves_the_copy_and_its_cursor_as_they_were() {
+        let (runner, home) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+        let chat = chat_with_a_turn(&runner);
+        let away = copy_in(&home);
+        let first = runner.since(chat, Rev::default()).unwrap();
+        assert!(matches!(
+            home.keep_synced(away, &first).unwrap(),
+            Synced::Applied { .. }
+        ));
+        let before = read(&home, away.chat());
+        another_turn(&runner, chat);
+        let second = runner.since(chat, first.to).unwrap();
+
+        // Its entries are written, then one no store keeps, at a place
+        // past what `SQLite` counts to, stops the write before its end.
+        let mut broken = second.clone();
+        broken.entries.push(Written {
+            number: usize::MAX,
+            ..second.entries[0].clone()
+        });
+        home.keep_synced(away, &broken).unwrap_err();
+        assert_eq!(read(&home, away.chat()), before);
+        assert_eq!(cursor(&home, away), first.to);
+        assert_eq!(home.since(away.chat(), first.to).unwrap().entries, []);
+
+        assert_eq!(
+            home.keep_synced(away, &second).unwrap(),
+            Synced::Applied {
+                changed: vec![1, 4]
+            }
+        );
+        assert_eq!(read(&home, away.chat()), read(&runner, chat));
+    }
+
+    #[test]
+    fn a_batch_that_cannot_be_what_was_written_since_is_refused() {
+        let (runner, home) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+        let chat = chat_with_a_turn(&runner);
+        let away = copy_in(&home);
+        let first = runner.since(chat, Rev::default()).unwrap();
+
+        // Rows between a count and the same count would be written again
+        // each time the batch came.
+        let nowhere = Batch {
+            to: first.from,
+            ..first.clone()
+        };
+        home.keep_synced(away, &nowhere).unwrap_err();
+        assert!(matches!(
+            home.keep_synced(away, &first).unwrap(),
+            Synced::Applied { .. }
+        ));
+        let backwards = Batch {
+            from: first.to,
+            to: first.from,
+            entries: Vec::new(),
+            turns: Vec::new(),
+        };
+        home.keep_synced(away, &backwards).unwrap_err();
+        assert_eq!(cursor(&home, away), first.to);
+        assert_eq!(read(&home, away.chat()), read(&runner, chat));
+    }
+
+    #[test]
+    fn a_copy_keeps_an_entry_this_cox_cannot_read_as_it_was_written() {
+        let home = Store::in_memory().unwrap();
+        let away = copy_in(&home);
+        let newer = Written {
+            number: 0,
+            at: 5,
+            entry: r#"{"plan":"as a newer Cox writes one","hologram":{"depth":3}}"#.to_owned(),
+            ran: None,
+        };
+        let batch = Batch {
+            from: Rev::default(),
+            to: Rev(4),
+            entries: vec![newer.clone()],
+            turns: Vec::new(),
+        };
+
+        assert_eq!(
+            home.keep_synced(away, &batch).unwrap(),
+            Synced::Applied { changed: vec![0] }
+        );
+        let kept = home.since(away.chat(), Rev::default()).unwrap();
+        assert_eq!((kept.to, kept.entries), (Rev(4), vec![newer]));
+    }
+
+    #[test]
+    fn only_what_the_chat_holds_where_it_runs_is_written_to_a_copy() {
+        let home = Store::in_memory().unwrap();
+        let project = home.project(Path::new("/work/app"), "app").unwrap();
+        let parent = home.add_chat(Some(project), "Chat 1").unwrap();
+        let away = home
+            .add_chat_away(parent, Some(project), "Chat 2", None)
+            .unwrap();
+        let chats = home.chats().unwrap();
+        assert_eq!(
+            chats
+                .iter()
+                .map(|chat| (chat.id, chat.parent))
+                .collect::<Vec<_>>(),
+            [(parent, None), (away.chat(), Some(parent))]
+        );
+
+        home.keep_entry(away.chat(), 0, &Entry::Human("go".to_owned()))
+            .unwrap_err();
+        home.keep_entry(away.chat(), 0, &command("1", "cargo test", None))
+            .unwrap_err();
+        home.keep_entry(away.chat(), 0, &Entry::Plan(Vec::new()))
+            .unwrap_err();
+        home.keep_turn_end(away.chat(), &TurnEnd::now(Ended::Done, None))
+            .unwrap_err();
+        assert_eq!(
+            read(&home, away.chat()),
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        );
+        assert_eq!(home.plans().unwrap(), []);
+        assert_eq!(cursor(&home, away), Rev::default());
+
+        // The copy goes with its project, and is then no copy to write.
+        home.delete_project(project).unwrap();
+        assert_eq!(home.away().unwrap(), []);
+        let nothing = Batch {
+            from: Rev::default(),
+            to: Rev::default(),
+            entries: Vec::new(),
+            turns: Vec::new(),
+        };
+        home.keep_synced(away, &nothing).unwrap_err();
     }
 
     /// The tables as the first Cox to keep chats made them, at version 1.
