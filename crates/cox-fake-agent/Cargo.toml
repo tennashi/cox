@@ -16,6 +16,10 @@ serde_json = "1.0.154"
 
 [dev-dependencies]
 anyhow.workspace = true
+# A coxd running chats for a home elsewhere, their agents played by this
+# one: see `tests/peer.rs`.
+cox-core.workspace = true
+coxd = { workspace = true, features = ["test-support"] }
 cox-acp.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tempfile = "3.27.0"

@@ -29,6 +29,7 @@
 
 pub mod chat;
 pub mod client;
+pub mod guests;
 mod launcher;
 pub mod main;
 pub mod phone;
@@ -41,7 +42,7 @@ mod sketches;
 mod tidy;
 pub mod wire;
 
-pub use launcher::{hands_off, session_meta};
+pub use launcher::{Launcher, hands_off, session_meta};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -609,6 +610,9 @@ enum OpenedBy {
     /// The agent of the chat `key`, kept as `kept`, if it is: a chat
     /// under that one.
     Chat { key: u64, kept: Option<ChatId> },
+    /// A home elsewhere, which coxd runs the chat for: one kept as `kept`
+    /// before it opens (see [`guests`]).
+    Home { kept: ChatId },
 }
 
 impl OpenedBy {
@@ -616,7 +620,7 @@ impl OpenedBy {
     const fn parent(self) -> Option<u64> {
         match self {
             Self::Chat { key, .. } => Some(key),
-            Self::Human => None,
+            Self::Human | Self::Home { .. } => None,
         }
     }
 }
@@ -918,6 +922,9 @@ pub struct Daemon {
     /// The maps of the projects, drawn from the indexes of their code,
     /// unless Cox has nowhere to keep those.
     maps: Option<crate::map::Maps>,
+    /// The chats coxd runs for homes elsewhere, and the homes that follow
+    /// them now (see [`guests`]).
+    guests: guests::Guests,
 }
 
 /// How the daemon is reached: what to tell it.
@@ -1000,9 +1007,10 @@ pub fn start(
             let local = tokio::task::LocalSet::new();
             local.block_on(&runtime, async move {
                 let (internal, heard) = unbounded_channel();
+                let (_, no_homes) = unbounded_channel();
                 let daemon = Daemon::new(home, home_given, store(), spawns(), internal);
                 daemon
-                    .serve(Some(window), from_window, heard, stopped)
+                    .serve(Some(window), from_window, heard, no_homes, stopped)
                     .await;
             });
         })
@@ -1070,8 +1078,10 @@ impl Daemon {
             maps: crate::map::Maps::of_this_cox()
                 .inspect_err(|error| tracing::error!("no map can be drawn: {error:#}"))
                 .ok(),
+            guests: guests::Guests::default(),
         };
         daemon.read_kept();
+        daemon.read_guests();
         daemon
     }
 
@@ -1233,13 +1243,15 @@ impl Daemon {
     }
 
     /// Goes on until the window that started it is gone: hears what the
-    /// window says, `from_window`, and what the chats' tasks heard,
-    /// `heard`, and tells `window` what changed.
+    /// window says, `from_window`, what the chats' tasks heard, `heard`,
+    /// and what homes elsewhere say, `from_homes`, and tells `window` what
+    /// changed.
     async fn serve(
         mut self,
         window: Option<UnboundedSender<FromDaemon>>,
         mut from_window: UnboundedReceiver<ToDaemon>,
         mut heard: UnboundedReceiver<Internal>,
+        mut from_homes: UnboundedReceiver<guests::HomeSaid>,
         mut stop: oneshot::Receiver<()>,
     ) {
         self.window = window;
@@ -1260,6 +1272,11 @@ impl Daemon {
                     let since = Instant::now();
                     self.hear(event);
                     self.telemetry.seconds(Instrument::HearDuration, since, &[name]);
+                }
+                Some(said) = from_homes.recv() => {
+                    let since = Instant::now();
+                    self.hear_home(said);
+                    self.telemetry.seconds(Instrument::HearDuration, since, &["home"]);
                 }
                 _ = &mut stop => break,
             }
@@ -1733,6 +1750,7 @@ impl Daemon {
                 &name,
                 setup.as_ref().map(Setup::to_json).as_deref(),
             ),
+            OpenedBy::Home { kept } => Ok(kept),
             OpenedBy::Human | OpenedBy::Chat { kept: None, .. } => {
                 self.store.add_chat(project_id, &name)
             }
@@ -3713,6 +3731,7 @@ impl Daemon {
                 chat.send_on_steps();
             }
         }
+        self.send_guests_lines();
         // What one chat's change does can change another, as a sketch that
         // ends; each pass looks again, until nothing does.
         for _ in 0..4 {
@@ -3741,6 +3760,7 @@ impl Daemon {
         for key in std::mem::take(&mut self.reveals) {
             self.tell(FromDaemon::Reveal { key });
         }
+        self.tell_homes();
     }
 
     /// How the chat of `slot` stands, as the window lists it: one whose
