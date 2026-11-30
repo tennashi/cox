@@ -57,6 +57,10 @@ const LAST_WAIT: Duration = Duration::from_mins(5);
 /// greets and goes, waits longer each time.
 const STEADY: Duration = Duration::from_mins(1);
 
+/// How long a Git command that reaches another machine may take, past
+/// which it is stopped, as one whose connection hangs would never end.
+const GIT_WAIT: Duration = Duration::from_mins(10);
+
 /// How many lines the machine may say before the greeting, which home
 /// lets go of, as a shell's startup files there print before Cox's relay
 /// runs.
@@ -101,6 +105,9 @@ pub enum MachineSaid {
         away: Away,
         fetched: Result<Fetched, String>,
     },
+    /// The coxd there keeps no chat for the copy `away`, which it opened:
+    /// it was deleted there.
+    Gone { away: Away },
 }
 
 /// A branch of a chat away, fetched.
@@ -973,8 +980,12 @@ async fn sync(name: String, shared: Rc<Shared>, asks: UnboundedSender<Asking>) {
             handle: shared.handle(copy.chat),
             since: copy.cursor,
         };
-        if let Err(why) = asked(&asks, follow).await {
-            tracing::warn!(machine = name.as_str(), chat = %copy.chat.chat(), "not followed: {why}");
+        match asked(&asks, follow).await {
+            Ok(Answered::Gone) => gone(&shared, copy.chat),
+            Ok(_) => {}
+            Err(why) => {
+                tracing::warn!(machine = name.as_str(), chat = %copy.chat.chat(), "not followed: {why}");
+            }
         }
     }
 }
@@ -1000,11 +1011,24 @@ async fn deliver(name: &str, shared: &Shared, asks: &UnboundedSender<Asking>) {
                     tracing::error!("the orders taken are owed still: {error:#}");
                 }
             }
+            Ok(Answered::Gone) => gone(shared, copy.chat),
             Ok(answer) => tracing::warn!("a machine told orders answered {answer:?}"),
             Err(why) => {
                 tracing::warn!(machine = name, chat = %copy.chat.chat(), "orders not taken: {why}");
             }
         }
+    }
+}
+
+/// Tells the daemon that the coxd there keeps no chat for the copy `away`,
+/// unless its opening is owed still, which opens it there once taken.
+fn gone(shared: &Shared, away: Away) {
+    let opening = shared
+        .store
+        .owed(away)
+        .is_ok_and(|owed| owed.iter().any(|(seq, _)| *seq == Seq::OPEN));
+    if !opening {
+        let _ = shared.said.send(MachineSaid::Gone { away });
     }
 }
 
@@ -1062,19 +1086,29 @@ pub fn fetched_as(machine: &str, branch: &str) -> String {
 }
 
 /// Runs Git in `folder` with `args`, as it reaches another machine over
-/// `ssh` asking nothing, and answers what it printed.
+/// `ssh` asking nothing, and answers what it printed; stopped past
+/// [`GIT_WAIT`].
 async fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let ran = Command::new("git")
+    git_within(folder, args, GIT_WAIT).await
+}
+
+/// Runs Git as [`git`] does, stopped past `most`.
+async fn git_within(folder: &Path, args: &[&str], most: Duration) -> Result<String, String> {
+    let running = Command::new("git")
         .current_dir(folder)
         .args(args)
         .env(
             "GIT_SSH_COMMAND",
-            "ssh -o BatchMode=yes -o ConnectTimeout=15",
+            "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
+             -o ServerAliveCountMax=3",
         )
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
-        .output()
+        .kill_on_drop(true)
+        .output();
+    let ran = tokio::time::timeout(most, running)
         .await
+        .map_err(|_| format!("Git did not end in {} seconds", most.as_secs()))?
         .map_err(|error| format!("git does not run: {error}"))?;
     if ran.status.success() {
         Ok(String::from_utf8_lossy(&ran.stdout).trim().to_owned())
@@ -1128,5 +1162,22 @@ mod tests {
             words.last().unwrap(),
             r"'/opt/it'\''s/cox' --mcp '/srv/cox/run/peer.sock'"
         );
+    }
+
+    #[test]
+    fn git_that_does_not_end_is_stopped_past_its_deadline() {
+        let folder = crate::testing::TempDir::new();
+        crate::testing::run_git(&folder, &["init", "--quiet"]).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let ran = runtime.block_on(git_within(
+            &folder,
+            // A transport that answers nothing, as a connection that hangs.
+            &["-c", "protocol.ext.allow=always", "fetch", "ext::sleep 30"],
+            Duration::from_secs(1),
+        ));
+        assert_eq!(ran, Err("Git did not end in 1 seconds".to_owned()));
     }
 }

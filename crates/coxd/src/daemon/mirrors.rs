@@ -14,6 +14,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use cox_core::entry::Entry;
 use cox_core::goal::Goal;
@@ -25,8 +26,14 @@ use super::{Behind, Daemon, NAME_LENGTH, Slot, State, Whose};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, StageUse, Withheld};
 use crate::daemon::wire::ToDaemon;
-use crate::machines::{Fetched, MachineSaid, Machines};
+use crate::machines::{Fetched, MachineSaid, Machines, NotDone};
 use crate::worktrees;
+
+/// How long home waits to fetch a branch again whose fetch failed, at
+/// first; each wait after is twice the one before, up to
+/// [`LAST_REFETCH`].
+const FIRST_REFETCH: Duration = Duration::from_mins(1);
+const LAST_REFETCH: Duration = Duration::from_mins(30);
 
 /// How a chat that runs on another machine stands, as its home keeps it.
 /// How it stood as the daemon last looked is its slot's state, with
@@ -45,8 +52,10 @@ pub(super) struct Mirror {
     /// from, and how many commits that is past it.
     fetched: Option<String>,
     past: u64,
-    /// The commit whose fetch failed, with why, not to be tried again.
+    /// The commit whose fetch failed, with why: what its report says,
+    /// while it is fetched again, each wait longer, `refetch` the next.
     unfetched: Option<(String, String)>,
+    refetch: Duration,
     /// Whether a fetch of its branch runs.
     fetching: bool,
     /// What came back of its work, as its report says.
@@ -71,6 +80,7 @@ impl Mirror {
             fetched: kept.fetched.clone(),
             past: kept.past,
             unfetched: None,
+            refetch: FIRST_REFETCH,
             fetching: false,
             back: kept.seen.back.clone(),
             awaited: kept.awaited,
@@ -189,17 +199,21 @@ impl Mirror {
         (self.kept != (report, seen.clone())).then_some(seen)
     }
 
-    /// Whether its branch moved past what was fetched of it.
+    /// Whether its branch moved past what was fetched of it, but to a
+    /// commit whose fetch failed, which is fetched again apart from it.
     fn fetch_due(&self) -> bool {
+        self.to_fetch()
+            .is_some_and(|commit| Some(commit) != self.unfetched.as_ref().map(|(commit, _)| commit))
+    }
+
+    /// The commit its branch moved to past what was fetched of it.
+    fn to_fetch(&self) -> Option<&String> {
         let commit = self
             .stands
             .as_ref()
-            .and_then(|stands| stands.commit.as_ref());
-        self.work.is_some()
-            && self.repository.is_some()
-            && commit.is_some()
-            && commit != self.fetched.as_ref()
-            && commit != self.unfetched.as_ref().map(|(commit, _)| commit)
+            .and_then(|stands| stands.commit.as_ref())?;
+        (self.work.is_some() && self.repository.is_some() && Some(commit) != self.fetched.as_ref())
+            .then_some(commit)
     }
 }
 
@@ -251,14 +265,31 @@ pub(super) enum AwaySaid {
         ready: Result<PathBuf, String>,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     },
-    /// The machine took the opening of the copy `key`, or will once it is
-    /// reached again, with why it was not, or refused it, with why.
+    /// How the opening of the copy `key` went (see [`Opened`]).
     Told {
         key: u64,
-        told: Result<Option<String>, String>,
+        told: Opened,
         opened: OpenedChat,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     },
+    /// The branch of the copy `key`, whose fetch failed, is to be fetched
+    /// again.
+    Refetch { key: u64 },
+}
+
+/// How the opening of a chat on another machine went, as far as home can
+/// tell.
+pub(super) enum Opened {
+    /// The machine took it.
+    Taken,
+    /// It went, but the answer did not come back, or this Cox reaches no
+    /// machine: it stays owed, and goes once the machine is reached, as
+    /// the machine takes it once: why.
+    Owed(String),
+    /// The machine answered that it cannot open it: why.
+    Refused(String),
+    /// It did not reach the machine, which so did not open it: why.
+    NotSent(String),
 }
 
 /// Where an order owed a chat that runs on another machine is.
@@ -581,7 +612,12 @@ impl Daemon {
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     ) {
         let Ok(machines) = self.reaching() else {
-            answer.send(Ok(opened)).ok();
+            let _ = self.away_said.send(AwaySaid::Told {
+                key,
+                told: Opened::Owed("this Cox reaches no other machine".to_owned()),
+                opened,
+                answer,
+            });
             return;
         };
         let handle = Handle {
@@ -604,15 +640,12 @@ impl Daemon {
                     if let Err(why) = machines.follow(&machine, away).await {
                         tracing::warn!("a chat opened away is not followed yet: {why}");
                     }
-                    Ok(None)
+                    Opened::Taken
                 }
-                Ok(answer) => Err(format!("it answered {answer:?}")),
-                Err(why)
-                    if matches!(machines.reached(&machine), crate::machines::Reached::Up(_)) =>
-                {
-                    Err(why.to_string())
-                }
-                Err(why) => Ok(Some(why.to_string())),
+                Ok(answer) => Opened::Refused(format!("it answered {answer:?}")),
+                Err(NotDone::Refused(why)) => Opened::Refused(why),
+                Err(NotDone::Unanswered(why)) => Opened::Owed(why),
+                Err(NotDone::NotSent(why)) => Opened::NotSent(why),
             };
             let _ = said.send(AwaySaid::Told {
                 key,
@@ -623,25 +656,35 @@ impl Daemon {
         });
     }
 
-    /// Answers the agent that opened the copy `key` how its opening went:
-    /// `told`, taken, or queued as the connection went, with why, or
-    /// refused, with why, which marks it done and owes it nothing more.
+    /// Answers the agent that opened the copy `key` how its opening went,
+    /// `told`: taken, or owed still, as it may have been taken; refused,
+    /// which marks the copy done and owes it nothing more; or not sent, as
+    /// the machine could not be reached, which keeps nothing of it.
     pub(super) fn told_away(
         &mut self,
         key: u64,
-        told: Result<Option<String>, String>,
+        told: Opened,
         opened: OpenedChat,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     ) {
         match told {
-            Ok(None) => {
+            Opened::Taken => {
                 answer.send(Ok(opened)).ok();
             }
-            Ok(Some(why)) => {
+            Opened::Owed(why) => {
                 tracing::warn!(chat = key, "the opening of a chat away waits: {why}");
                 answer.send(Ok(opened)).ok();
             }
-            Err(why) => {
+            Opened::NotSent(why) => {
+                let machine = self.forget_away(key).unwrap_or_default();
+                answer
+                    .send(Err(format!(
+                        "`{machine}` cannot take the subagent: {why}. Nothing was opened: run \
+                         it here, leaving out `machine`, or tell the human."
+                    )))
+                    .ok();
+            }
+            Opened::Refused(why) => {
                 if let Some(mirror) = self.mirrors.get_mut(&key) {
                     if let Err(error) = self.store.owe_nothing(mirror.away) {
                         tracing::error!("a chat not opened is owed its opening still: {error:#}");
@@ -718,7 +761,48 @@ impl Daemon {
                 opened,
                 answer,
             } => self.told_away(key, told, opened, answer),
+            AwaySaid::Refetch { key } => self.fetch_away(key, true),
         }
+    }
+
+    /// Forgets the copy `key`, kept but never sent to its machine, as if
+    /// it was never opened, and answers the machine it was for.
+    fn forget_away(&mut self, key: u64) -> Option<String> {
+        let mirror = self.mirrors.remove(&key)?;
+        if let Err(error) = self.store.forget_away(mirror.away) {
+            tracing::error!("a chat away never opened is kept still: {error:#}");
+        }
+        self.chats.retain(|slot| slot.key != key);
+        Some(mirror.machine)
+    }
+
+    /// Takes the copy `key` as gone, as its coxd keeps no chat for it:
+    /// owes it nothing, and, unless it is done already, marks it done and
+    /// has its opener hear that once.
+    fn lost_away(&mut self, key: u64) {
+        let done = self.slot(key).is_some_and(|slot| slot.resolved.is_some());
+        let Some(mirror) = self.mirrors.get_mut(&key) else {
+            return;
+        };
+        if let Err(error) = self.store.owe_nothing(mirror.away) {
+            tracing::error!("a chat gone there is owed orders still: {error:#}");
+        }
+        if done {
+            return;
+        }
+        (mirror.stands, mirror.awaited) = (None, Seq::default());
+        mirror.back = Some(format!(
+            "Its chat is gone from `{}`: the Cox there keeps none for it, as when its \
+             project is deleted there. Cox marked it done here.",
+            mirror.machine
+        ));
+        if let Some(slot) = self.slot_mut(key) {
+            slot.state = State::Closed;
+            if let Some((_, report)) = slot.whose.reports() {
+                *report = super::Report::Pending;
+            }
+        }
+        self.resolve(key, cox_core::store::ResolvedBy::Agent);
     }
 
     /// Does what a machine's connection told.
@@ -731,7 +815,7 @@ impl Daemon {
                 if let Some(mirror) = self.mirrors.get_mut(&key) {
                     mirror.stands = Some(stands);
                 }
-                self.fetch_away(key);
+                self.fetch_away(key, false);
                 self.read_again(key);
                 self.chat(key);
             }
@@ -747,27 +831,39 @@ impl Daemon {
                 if let Some(mirror) = self.mirrors.get_mut(&key) {
                     mirror.fetching = false;
                     match fetched {
-                        Ok(Fetched { commit, past, .. }) => {
+                        Ok(Fetched { commit, past }) => {
                             (mirror.fetched, mirror.past) = (Some(commit), past);
-                            mirror.unfetched = None;
+                            (mirror.unfetched, mirror.refetch) = (None, FIRST_REFETCH);
                         }
                         Err(why) => {
+                            tracing::warn!(chat = key, "a branch away is not fetched: {why}");
                             let commit = mirror
                                 .stands
                                 .as_ref()
                                 .and_then(|stands| stands.commit.clone());
                             mirror.unfetched = commit.map(|commit| (commit, why));
+                            let (said, wait) = (self.away_said.clone(), mirror.refetch);
+                            mirror.refetch = (wait * 2).min(LAST_REFETCH);
+                            tokio::task::spawn_local(async move {
+                                tokio::time::sleep(wait).await;
+                                let _ = said.send(AwaySaid::Refetch { key });
+                            });
                         }
                     }
                 }
                 self.close_away(key);
             }
+            MachineSaid::Gone { away } => {
+                if let Some(key) = self.key_of(away) {
+                    self.lost_away(key);
+                }
+            }
         }
     }
 
     /// Fetches the branch of the copy `key` when it moved past what was
-    /// fetched of it, unless a fetch runs.
-    fn fetch_away(&mut self, key: u64) {
+    /// fetched of it, unless a fetch runs, or, but `again`, one failed.
+    fn fetch_away(&mut self, key: u64, again: bool) {
         let Some(project) = self.slot(key).map(|slot| slot.project) else {
             return;
         };
@@ -775,7 +871,12 @@ impl Daemon {
         let Some(mirror) = self.mirrors.get_mut(&key) else {
             return;
         };
-        if mirror.fetching || !mirror.fetch_due() {
+        let due = if again {
+            mirror.to_fetch().is_some()
+        } else {
+            mirror.fetch_due()
+        };
+        if mirror.fetching || !due {
             return;
         }
         let (Some(work), Some(repository)) = (mirror.work.clone(), mirror.repository.clone())

@@ -529,12 +529,12 @@ fn an_open_does_not_take_over_a_worktree_with_work_past_its_commit_or_another_ch
         refused.ends_with(&format!("has commits past {from}")),
         "{refused}"
     );
-    assert!(
+    assert_eq!(
         home.ask(Ask::Follow {
             handle: handle(),
             since: Rev::default(),
-        })
-        .is_err(),
+        }),
+        Ok(Answered::Gone),
         "nothing opened"
     );
 
@@ -595,12 +595,12 @@ fn an_order_that_comes_before_the_one_ahead_of_it_is_not_taken() {
         home.tell(vec![(Seq(1), line("Hi."))]).is_err(),
         "the first order opens the chat"
     );
-    assert!(
+    assert_eq!(
         home.ask(Ask::Follow {
             handle: handle(),
             since: Rev::default(),
-        })
-        .is_err(),
+        }),
+        Ok(Answered::Gone),
         "nothing opened"
     );
     assert_eq!(

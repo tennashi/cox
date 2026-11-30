@@ -8,12 +8,15 @@
 #[expect(dead_code, reason = "these tests use only part of the runner")]
 mod runner;
 
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cox_core::entry::Entry;
-use cox_core::peer::Handle;
+use cox_core::peer::{self, Answered, Ask, Frame, Greeting, Handle, Peer, Seq};
 use cox_core::store::{ChatId, KeptChat, Store};
 use coxd::daemon::wire::{FromDaemon, ToDaemon};
 use coxd::machines::Dial;
@@ -395,4 +398,103 @@ fn subagent_s_turns(home_gone: &Path) -> serde_json::Value {
             { "say": "Done with the cart." },
         ] },
     ] })
+}
+
+#[test]
+fn a_subagent_whose_opening_went_unanswered_opens_once_the_machine_is_back() {
+    let repository = scratch::made("away-played-app");
+    run_git(&repository, &["init", "--quiet", "--bare"]).unwrap();
+    let (socket, opened) = hangs_up_on_the_first_opening(repository);
+    let (folder, project, _, _) = made_home();
+    let mut home = Home::start(folder, socket);
+    let parent = home.open(&project);
+    home.send(ToDaemon::Submit {
+        key: parent,
+        text: "Run it on sub.".to_owned(),
+        attached: Vec::new(),
+        step: None,
+    });
+    waits::until("the parent's agent hears how the subagent opened", || {
+        home.chat("Run it on sub.").is_some_and(|parent| {
+            replies(&home.entries(parent.id)).iter().any(|reply| {
+                // Said whole, as the answer ends either way.
+                reply.starts_with("Handed off: ")
+                    && (reply.contains("each time it ends a turn")
+                        || reply.ends_with("Its chat is marked done.")
+                        || reply.ends_with("or tell the human."))
+            })
+        })
+    });
+    let parent = home.chat("Run it on sub.").unwrap();
+    let handed = replies(&home.entries(parent.id)).join("\n");
+    assert!(
+        handed.contains("It runs on `sub`, so it has no stage"),
+        "the machine may have opened it, so it is kept: {handed}"
+    );
+    waits::until("the opening goes again once the machine is back", || {
+        opened.load(Ordering::SeqCst) == 2 && !home.kept().away().unwrap()[0].owes
+    });
+    assert_eq!(
+        home.chat("Fix the cart").unwrap().resolved,
+        None,
+        "it is not marked done"
+    );
+}
+
+/// A coxd the test plays on a socket of its own, its repositories all at
+/// `repository`, which hangs up as it is told to open a chat the first
+/// time, before it answers, as a connection lost then, and takes it the
+/// next: answers the socket, and how many openings it was told.
+fn hangs_up_on_the_first_opening(repository: PathBuf) -> (PathBuf, Arc<AtomicUsize>) {
+    let socket = scratch::made("away-played").join("peer.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let opened = Arc::new(AtomicUsize::new(0));
+    let told = Arc::clone(&opened);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let (told, repository) = (Arc::clone(&told), repository.clone());
+            std::thread::spawn(move || play(stream, &told, &repository));
+        }
+    });
+    (socket, opened)
+}
+
+fn play(stream: UnixStream, opened: &AtomicUsize, repository: &Path) {
+    let mut write = stream.try_clone().unwrap();
+    let mut say = |said: serde_json::Value| {
+        let _ = writeln!(write, "{said}");
+    };
+    say(json!(Greeting::Up(Peer {
+        install: "runner-1".to_owned().try_into().unwrap(),
+        speaks: peer::SPEAKS,
+        build: "a test".to_owned(),
+    })));
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { return };
+        let Ok(Frame::Ask { id, ask }) = serde_json::from_str::<Frame>(&line) else {
+            continue;
+        };
+        let answer = match ask {
+            Ask::Place { .. } => Answered::Placed {
+                repository: repository.to_owned(),
+            },
+            Ask::Guests => Answered::Guests { guests: Vec::new() },
+            Ask::Tell { orders, .. } => {
+                let opens = orders.first().is_some_and(|(seq, _)| *seq == Seq::OPEN);
+                if opens && opened.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return;
+                }
+                Answered::Told {
+                    taken: orders.last().map_or(Seq::OPEN, |(seq, _)| *seq),
+                }
+            }
+            Ask::Follow { .. } => Answered::Following,
+            _ => Answered::Pong,
+        };
+        say(json!(Frame::Answer {
+            id,
+            answer: Ok(answer),
+        }));
+    }
 }

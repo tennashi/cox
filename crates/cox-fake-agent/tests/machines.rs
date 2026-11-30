@@ -73,8 +73,19 @@ fn shell(script: &'static str) -> Dial {
 /// The machines `listed` with `sub`, reached as `dial` says, their chats
 /// kept in `store`, what they tell the daemon dropped.
 fn machines(store: Rc<Store>, dial: Dial) -> Machines {
-    let (said, _) = tokio::sync::mpsc::unbounded_channel();
-    Machines::new(store, home(), vec![sub()], dial, said)
+    machines_telling(store, dial).0
+}
+
+/// The machines as [`machines`] makes them, and what they tell the daemon.
+fn machines_telling(
+    store: Rc<Store>,
+    dial: Dial,
+) -> (
+    Machines,
+    tokio::sync::mpsc::UnboundedReceiver<coxd::machines::MachineSaid>,
+) {
+    let (said, heard) = tokio::sync::mpsc::unbounded_channel();
+    (Machines::new(store, home(), vec![sub()], dial, said), heard)
 }
 
 /// Runs `test` on a thread's own runtime, as coxd runs its connections.
@@ -592,5 +603,39 @@ fn a_machine_left_out_of_the_settings_and_listed_again_is_reached() {
         machines.relist(vec![sub()]);
         machines.reach("sub").await.unwrap();
         assert_eq!(machines.ask("sub", Ask::Ping).await, Ok(Answered::Pong));
+    });
+}
+
+#[test]
+fn a_chat_its_coxd_keeps_no_more_is_told_to_the_daemon_as_gone() {
+    let runner = Runner::start(&scenario());
+    on_coxd_s_thread(async || {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Parent").unwrap();
+        // Opened there once, and deleted there since, with its project.
+        let away = store
+            .add_chat_away(parent, None, "Fix", None, "sub", &[open("1111111", "fix")])
+            .unwrap();
+        store.took(away, Seq::OPEN).unwrap();
+        store
+            .owe(
+                away,
+                &Order::Line {
+                    text: "Go on.".to_owned(),
+                    attached: Vec::new(),
+                    from: peer::Speaker::Parent,
+                },
+            )
+            .unwrap();
+        let (machines, mut heard) = machines_telling(store, relay_to(runner.homes()));
+        machines.start();
+        let said = tokio::time::timeout(waits::GIVEN_UP, heard.recv())
+            .await
+            .expect("the daemon is told")
+            .unwrap();
+        assert!(
+            matches!(said, coxd::machines::MachineSaid::Gone { away: of } if of == away),
+            "{said:?}"
+        );
     });
 }

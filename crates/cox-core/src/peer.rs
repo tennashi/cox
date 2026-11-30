@@ -305,6 +305,10 @@ pub enum Answered {
     Guests {
         guests: Vec<Hosted>,
     },
+    /// The runner keeps no chat of the handle told or followed: it was
+    /// deleted there, as with its project, or never opened. A runner of
+    /// an older build answers that the order comes before the first.
+    Gone,
     #[serde(other)]
     Unknown,
 }
@@ -985,6 +989,13 @@ mod tests {
             #[serde(other)]
             Unknown,
         }
+    }
+
+    #[test]
+    fn a_home_of_an_older_build_reads_a_chat_gone_as_what_it_does_not_know() {
+        crosses(&Answered::Gone, &json!({ "answer": "gone" }));
+        let gone = serde_json::to_value(Answered::Gone).unwrap();
+        assert_eq!(read::<older::Answered>(gone), older::Answered::Unknown);
     }
 
     #[test]

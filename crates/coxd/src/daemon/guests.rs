@@ -304,6 +304,11 @@ fn uncommitted(folder: &Path) -> u64 {
     })
 }
 
+/// Whether `orders` open a guest: the first of them is its opening.
+fn opens(orders: &[(Seq, Order)]) -> bool {
+    orders.first().is_some_and(|(seq, _)| *seq == Seq::OPEN)
+}
+
 /// What a guest's conversation stands as, said as a home reads it.
 const fn phase(state: State) -> Phase {
     match state {
@@ -443,9 +448,13 @@ impl Daemon {
             } => self
                 .place(&project, &directory, origin.as_deref())
                 .map(|repository| Answered::Placed { repository }),
+            Ask::Tell { handle, orders } if !self.hosts(&handle) && !opens(&orders) => {
+                Ok(Answered::Gone)
+            }
             Ask::Tell { handle, orders } => self
                 .tell_guest(&handle, orders)
                 .map(|taken| Answered::Told { taken }),
+            Ask::Follow { handle, .. } if !self.hosts(&handle) => Ok(Answered::Gone),
             Ask::Follow { handle, since } => {
                 self.follow(id, handle, since).map(|()| Answered::Following)
             }
@@ -457,6 +466,14 @@ impl Daemon {
                 Err("this Cox, of an older build, does not know what was asked".to_owned())
             }
         }
+    }
+
+    /// Whether coxd keeps a chat for the guest `handle`, done or not.
+    fn hosts(&self, handle: &Handle) -> bool {
+        self.guests
+            .runs
+            .get(handle)
+            .is_some_and(|guest| self.slot(guest.key).is_some())
     }
 
     /// The guests coxd runs for the home of the connection `id`, but

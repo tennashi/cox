@@ -1543,6 +1543,30 @@ impl Store {
         Ok(true)
     }
 
+    /// Forgets the copy `away`, its chat and the orders owed it, as when
+    /// its opening never reached the Cox it was for.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, leaving it as it was.
+    pub fn forget_away(&self, away: Away) -> anyhow::Result<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        for table in [
+            "outbox",
+            "away",
+            "entries",
+            "turns",
+            "steps",
+            "commands",
+            "last_plans",
+        ] {
+            transaction.execute(&format!("DELETE FROM {table} WHERE chat = ?1"), [away.0.0])?;
+        }
+        transaction.execute("DELETE FROM chats WHERE id = ?1", [away.0.0])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Owes the copy `away` nothing more, nor its closing, as when the Cox
     /// there refused to open it.
     ///
@@ -5639,6 +5663,10 @@ mod tests {
         home.owe_nothing(away).unwrap();
         assert_eq!(home.owed(away).unwrap(), []);
         assert!(!home.owe_close(away, None).unwrap(), "nothing to close");
+
+        home.forget_away(away).unwrap();
+        assert_eq!(home.away().unwrap(), []);
+        assert_eq!(home.chats().unwrap().len(), 1, "its parent is left");
     }
 
     #[test]

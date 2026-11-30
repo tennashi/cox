@@ -8458,21 +8458,23 @@ mod tests {
         store.took(away, Seq::OPEN).unwrap();
         store.keep_report(away.chat(), Some("heard")).unwrap();
         let home = TempDir::new();
-        for _ in 0..2 {
-            let (mut daemon, _told) = daemon_of(&store, &home);
-            let copy = keyed(&daemon, away.chat().number());
-            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-                away,
-                stands: there(cox_core::peer::Phase::Idle, 1),
-            });
-            daemon.settle();
-            daemon.resolve(copy, ResolvedBy::Human);
-            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
-                away,
-                fetched: Err("it timed out".to_owned()),
-            });
-            daemon.settle();
-        }
+        on_daemon(async {
+            for _ in 0..2 {
+                let (mut daemon, _told) = daemon_of(&store, &home);
+                let copy = keyed(&daemon, away.chat().number());
+                daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                    away,
+                    stands: there(cox_core::peer::Phase::Idle, 1),
+                });
+                daemon.settle();
+                daemon.resolve(copy, ResolvedBy::Human);
+                daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                    away,
+                    fetched: Err("it timed out".to_owned()),
+                });
+                daemon.settle();
+            }
+        });
         let closes = store
             .owed(away)
             .unwrap()
@@ -8480,5 +8482,154 @@ mod tests {
             .filter(|(_, order)| matches!(order, Order::Close { .. }))
             .count();
         assert_eq!(closes, 1);
+    }
+
+    /// A copy of a chat that runs on `sub`, on the branch `fix-cart` made
+    /// from `1111111`, opened there, which the chat `Chat 1` opened, whose
+    /// report it heard: answers the copy and the chat that opened it.
+    fn opened_away(store: &Store) -> (cox_core::store::Away, ChatId) {
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        store
+            .keep_repository(away, Path::new("/sub/shop/directories/app"))
+            .unwrap();
+        store.took(away, cox_core::peer::Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        (away, parent)
+    }
+
+    #[test]
+    fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later() {
+        use cox_core::peer::{Phase, Stands};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (away, parent) = opened_away(&store);
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            let opener = keyed(&daemon, parent.number());
+            if let Some(slot) = daemon.slot_mut(copy) {
+                slot.whose = Whose::ran(opener, None);
+            }
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: Stands {
+                    commit: Some("2222222".to_owned()),
+                    ..there(Phase::Idle, 1)
+                },
+            });
+            daemon.settle();
+            assert!(
+                daemon.slot(copy).unwrap().at_work(Instant::now()),
+                "it is fetched"
+            );
+
+            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                away,
+                fetched: Err("ssh: connect to host sub port 22: Operation timed out".to_owned()),
+            });
+            daemon.settle();
+            assert!(!daemon.slot(copy).unwrap().at_work(Instant::now()));
+            assert!(
+                cox_lines(&mut daemon, opener)
+                    .iter()
+                    .any(|told| told.contains(
+                        "Its branch could not be fetched from `sub`: ssh: connect to host sub port \
+                     22: Operation timed out"
+                    )),
+                "its report says why"
+            );
+            let mut heard = daemon.away_heard.take().unwrap();
+            assert!(heard.try_recv().is_err(), "not fetched again at once");
+            // allow-sleep: the clock is the test's, paused, and only moves on
+            tokio::time::sleep(Duration::from_mins(1)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                matches!(heard.try_recv(), Ok(mirrors::AwaySaid::Refetch { key }) if key == copy),
+                "fetched again once a while passed"
+            );
+        });
+    }
+
+    #[test]
+    fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let (away, parent) = opened_away(&store);
+        store
+            .owe(
+                away,
+                &cox_core::peer::Order::Line {
+                    text: "Go on.".to_owned(),
+                    attached: Vec::new(),
+                    from: cox_core::peer::Speaker::Parent,
+                },
+            )
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let copy = keyed(&daemon, away.chat().number());
+        let opener = keyed(&daemon, parent.number());
+        if let Some(slot) = daemon.slot_mut(copy) {
+            slot.whose = Whose::ran(opener, None);
+        }
+        for _ in 0..2 {
+            daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
+            daemon.settle();
+        }
+        let gone: Vec<String> = cox_lines(&mut daemon, opener)
+            .into_iter()
+            .filter(|told| told.contains("Its chat is gone from `sub`"))
+            .collect();
+        assert_eq!(gone.len(), 1, "{gone:?}");
+        assert_ne!(
+            daemon.slot(copy).unwrap().whose.report(),
+            Some(Report::Pending),
+            "nor owed it again"
+        );
+        assert!(daemon.slot(copy).unwrap().resolved.is_some());
+        assert_eq!(store.owed(away).unwrap(), [], "nothing is owed it");
+        assert!(store.away().unwrap()[0].closing, "nor its closing");
+    }
+
+    #[test]
+    fn a_copy_whose_opening_never_reached_its_machine_is_not_kept() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let copy = keyed(&daemon, away.chat().number());
+        let (answer, answered) = oneshot::channel();
+        let opened = crate::agent::mcp::OpenedChat {
+            number: away.chat().number(),
+            name: "Copy".to_owned(),
+            folder: None,
+            withheld: crate::agent::setup::Withheld::default(),
+        };
+        daemon.told_away(
+            copy,
+            mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
+            opened,
+            answer,
+        );
+        let why = answered.blocking_recv().unwrap().unwrap_err();
+        assert!(
+            why.starts_with("`sub` cannot take the subagent: it cannot be reached"),
+            "{why}"
+        );
+        assert!(daemon.slot(copy).is_none());
+        assert_eq!(store.away().unwrap(), []);
+        assert_eq!(store.chats().unwrap().len(), 1);
     }
 }
