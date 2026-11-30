@@ -32,8 +32,8 @@ use std::time::Instant;
 
 use cox_core::entry::Attachment;
 use cox_core::peer::{
-    self, Answered, Ask, Batch, Frame, Greeting, Handle, InstallId, Order, Peer, Phase, Seq,
-    Speaker, Spec, Stands,
+    self, Answered, Ask, Batch, Frame, Greeting, Handle, Hosted, InstallId, Order, Peer, Phase,
+    Seq, Speaker, Spec, Stands,
 };
 use cox_core::store::{ChatId, Named, ResolvedBy, Rev};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -53,10 +53,11 @@ pub const SOCKET: &str = "peer.sock";
 /// is hashed from, so that a change here leaves a window of another
 /// build joined to coxd.
 pub(super) enum HomeSaid {
-    /// A home came, as the connection `id`, to be told on `tell` what
-    /// coxd answers it, and how the guests it follows go.
+    /// The home `home` came, as the connection `id`, to be told on
+    /// `tell` what coxd answers it, and how the guests it follows go.
     Came {
         id: u64,
+        home: InstallId,
         tell: UnboundedSender<Frame>,
     },
     /// The home of the connection `id` asked `ask`, to be answered by the
@@ -118,6 +119,8 @@ struct Held {
 
 /// A home there now.
 struct Follower {
+    /// Which home it is.
+    home: InstallId,
     /// What it is told: coxd's answers, and the batches of the guests it
     /// follows.
     tell: UnboundedSender<Frame>,
@@ -188,7 +191,12 @@ async fn connect(id: u64, stream: UnixStream, daemon: UnboundedSender<HomeSaid>)
     };
     tracing::info!(home = home.install.as_str(), version, "a home came");
     let (tell, told) = unbounded_channel();
-    if daemon.send(HomeSaid::Came { id, tell }).is_err() {
+    let came = HomeSaid::Came {
+        id,
+        home: home.install,
+        tell,
+    };
+    if daemon.send(came).is_err() {
         return;
     }
     let writes = tokio::task::spawn_local(tell_home(write, told));
@@ -239,7 +247,7 @@ async fn write_line(
 }
 
 /// This coxd, as it greets a home.
-fn this_coxd() -> Peer {
+pub(crate) fn this_coxd() -> Peer {
     Peer {
         install: install(),
         speaks: peer::SPEAKS,
@@ -389,10 +397,11 @@ impl Daemon {
     /// with what it was sent.
     pub(super) fn hear_home(&mut self, said: HomeSaid) {
         match said {
-            HomeSaid::Came { id, tell } => {
+            HomeSaid::Came { id, home, tell } => {
                 self.guests.homes.insert(
                     id,
                     Follower {
+                        home,
                         tell,
                         follows: HashMap::new(),
                     },
@@ -431,12 +440,36 @@ impl Daemon {
                 self.follow(id, handle, since).map(|()| Answered::Following)
             }
             Ask::Ping => Ok(Answered::Pong),
+            Ask::Guests => self.hosted(id).map(|guests| Answered::Guests { guests }),
             Ask::Reply { .. } => Err("no tool call of a chat here waits for its home".to_owned()),
             Ask::Check => Err("this Cox does not check its agent for another machine".to_owned()),
             Ask::Unknown => {
                 Err("this Cox, of an older build, does not know what was asked".to_owned())
             }
         }
+    }
+
+    /// The guests coxd runs for the home of the connection `id`, but
+    /// those marked done.
+    fn hosted(&self, id: u64) -> Result<Vec<Hosted>, String> {
+        let home = &self.guests.homes.get(&id).ok_or("the home went")?.home;
+        let mut hosted: Vec<Hosted> = self
+            .guests
+            .runs
+            .iter()
+            .filter(|(handle, guest)| {
+                handle.home == *home
+                    && self
+                        .slot(guest.key)
+                        .is_some_and(|slot| slot.resolved.is_none())
+            })
+            .map(|(handle, guest)| Hosted {
+                handle: handle.clone(),
+                taken: guest.taken,
+            })
+            .collect();
+        hosted.sort_by_key(|hosted| hosted.handle.chat);
+        Ok(hosted)
     }
 
     /// The folder of the project named `project` among this Cox's own
@@ -602,6 +635,9 @@ impl Daemon {
         if let Some(chat) = self.chat(key) {
             if let Some(model) = &spec.model {
                 chat.run_with(model);
+            }
+            if let Some(mode) = &spec.permissions {
+                chat.run_in_mode(mode);
             }
             let opened_by = format!(
                 "{}, on the machine of {}",
@@ -865,6 +901,7 @@ mod tests {
                 branch: "fix".to_owned(),
                 from: "61790c6".to_owned(),
             },
+            permissions: None,
         }
     }
 

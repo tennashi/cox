@@ -85,7 +85,8 @@ Every key is optional. Paths may be absolute or start with `~`.
   "telemetry": {"endpoint": "http://127.0.0.1:4318"},
   "vim": true,
   "search": "https://duckduckgo.com/?q=%s",
-  "subagents": "chats"
+  "subagents": "chats",
+  "machines": [{"name": "sub", "ssh": "pon-work-sub", "permissions": "acceptEdits"}]
 }
 ```
 
@@ -106,10 +107,42 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `vim` | `true` makes the keys work as in Vim. See [Vim's keys](#vims-keys). | `false` |
 | `search` | The search engine: the address of its results, from `http://` or `https://`, with `%s` where the words go. Cox searches with it for the words typed in a page's address line, as a browser does (a `?` first searches for whatever follows), in the menu of the stage's +, and after Vim's `:open` or `:tabopen`. One without `%s` is not used. | `https://www.google.com/search?q=%s` |
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
+| `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
 `wiki`, `translation`, `vim` and `search` for you, and leaves the rest of the file
 as it is. `coxd` reads `phone` and `telemetry` only when it starts.
+
+### Other machines
+
+Each machine of `machines` is another machine, such as a second Mac on
+your tailnet, whose own Cox can run a chat for this one. Cox reaches it
+with `ssh`, in batch mode, so its key has to be in the agent or in
+`~/.ssh/config` already, and runs there only `<cox> --mcp
+<data>/run/peer.sock`, which carries what the two Coxes say and starts
+nothing. So the Cox there has to run already, started at login, with its
+agent logged in.
+
+```json
+{
+  "machines": [
+    {"name": "sub", "ssh": "pon-work-sub"},
+    {"name": "builder", "ssh": "builder.tail1.ts.net",
+     "cox": "~/.local/bin/cox", "data": "~/.local/share/cox"}
+  ]
+}
+```
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `name` | What you and the agents call it: letters, digits, `-` and `_`. The branches fetched from it are named after it, as `cox-sub/<branch>`. | required |
+| `ssh` | The host `ssh` reaches it as: a host of `~/.ssh/config`, or a name on the tailnet. | `name` |
+| `cox` | Cox's program there, as a path there, whole or from `~`. | `~/Applications/Cox.app/Contents/MacOS/Cox`, as on a Mac |
+| `data` | Cox's data folder there, as a path there, whole or from `~`. | `~/Library/Application Support/Cox`, as on a Mac |
+| `permissions` | The permission mode the agents of the chats it runs for this machine start in, as the agent names it, such as Claude Code's `acceptEdits`, so that fewer of their permission requests wait for this machine. | the agent's own |
+
+A machine that is wrong, or named twice, is left out, and the log says
+why.
 
 ### Telemetry
 

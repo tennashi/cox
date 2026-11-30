@@ -12,17 +12,25 @@
 //! `cox-fake-agent --from-log <run> [--chat <id>]` writes, as a scenario,
 //! what a chat's agent did in a run Cox kept, for the agent to do again
 //! (see [`log`]).
+//!
+//! `cox-fake-agent --mcp <socket>` does what `cox --mcp <socket>` does,
+//! for tests that have no Cox built: carries its standard input to the
+//! Unix socket `socket`, and what comes back to its standard output, as
+//! the bridge an agent reaches Cox's tools by, or the relay a coxd reaches
+//! the coxd of another machine by (see [`relay`]).
 
 mod agent;
 mod log;
 mod mcp;
+mod relay;
 mod scenario;
 
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage: cox-fake-agent <scenario> [--log-in]
-       cox-fake-agent --from-log <run> [--chat <id>]";
+       cox-fake-agent --from-log <run> [--chat <id>]
+       cox-fake-agent --mcp <socket>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +39,7 @@ fn main() -> ExitCode {
         [flag, run, chat_flag, chat] if flag == "--from-log" && chat_flag == "--chat" => {
             from_log(run, Some(chat))
         }
+        [flag, socket] if flag == "--mcp" => relay::run(socket.as_ref()),
         [path] if !path.starts_with("--") => play(path),
         [path, flag] if !path.starts_with("--") && flag == "--log-in" => log_in(path),
         _ => {

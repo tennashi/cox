@@ -925,6 +925,9 @@ pub struct Daemon {
     /// The chats coxd runs for homes elsewhere, and the homes that follow
     /// them now (see [`guests`]).
     guests: guests::Guests,
+    /// The other machines that run chats for this coxd, once it serves
+    /// (see [`crate::machines`]).
+    machines: Option<Rc<crate::machines::Machines>>,
 }
 
 /// How the daemon is reached: what to tell it.
@@ -1079,6 +1082,7 @@ impl Daemon {
                 .inspect_err(|error| tracing::error!("no map can be drawn: {error:#}"))
                 .ok(),
             guests: guests::Guests::default(),
+            machines: None,
         };
         daemon.read_kept();
         daemon.read_guests();
@@ -1255,6 +1259,10 @@ impl Daemon {
         mut stop: oneshot::Receiver<()>,
     ) {
         self.window = window;
+        let machines =
+            crate::machines::Machines::of_settings(Rc::clone(&self.store), guests::this_coxd());
+        machines.start();
+        self.machines = Some(Rc::new(machines));
         // The reports left pending as the last coxd went are told first.
         self.settle();
         loop {

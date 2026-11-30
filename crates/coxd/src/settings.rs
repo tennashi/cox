@@ -20,7 +20,9 @@
 //! words typed in the stage's + menu are searched with, as `{"search":
 //! "https://duckduckgo.com/?q=%s"}` (see [`SearchEngine`]), and where a
 //! chat's agent runs its subagents, as `{"subagents": "chats"}` (see
-//! [`Subagents`]).
+//! [`Subagents`]), and the other machines whose Cox may run chats for
+//! this one, as `{"machines": [{"name": "sub", "ssh": "pon-work-sub"}]}`
+//! (see [`Machine`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -66,6 +68,119 @@ pub struct Saved {
     /// chat whose session starts from now on: a chat keeps what its
     /// session started with.
     pub subagents: Subagents,
+    /// The other machines whose Cox may run chats for this one, in the
+    /// order the human listed them.
+    pub machines: Vec<Machine>,
+}
+
+/// Another machine whose Cox may run chats for this one, as
+/// `settings.json` lists it: `{"name": "sub", "ssh": "pon-work-sub"}`,
+/// with the rest as Cox is installed on a Mac. Cox reaches it with `ssh`
+/// and runs its own Cox there only as the relay to the coxd there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    /// What the human and the agents call it, and what the branches
+    /// fetched from it are named after, as `cox-sub/<branch>`: letters,
+    /// digits, `-` and `_`.
+    pub name: String,
+    /// What `ssh` reaches it as: a host of `~/.ssh/config`, or of the
+    /// tailnet. By default its name.
+    pub ssh: String,
+    /// Cox's program there, as a path there, whole or from `~`.
+    pub cox: String,
+    /// Cox's data folder there, as a path there, whole or from `~`.
+    pub data: String,
+    /// The permission mode the agents of its chats run in, as the agent
+    /// names the choice, as Claude Code's `acceptEdits`; or the agent's
+    /// own.
+    pub permissions: Option<String>,
+}
+
+/// Where Cox's program is on a machine that names none: where `cargo
+/// xtask install` puts it on a Mac.
+pub const MACHINE_COX: &str = "~/Applications/Cox.app/Contents/MacOS/Cox";
+
+/// Where Cox keeps what lasts on a machine that names no folder: where an
+/// installed Cox keeps it on a Mac.
+pub const MACHINE_DATA: &str = "~/Library/Application Support/Cox";
+
+impl Machine {
+    /// The machine `value`, as `settings.json` holds it.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with `value`, for the human to read.
+    fn of(value: &Value) -> Result<Self, &'static str> {
+        let word = |key: &str| match value.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(word)) if !word.trim().is_empty() => {
+                Ok(Some(word.trim().to_owned()))
+            }
+            Some(_) => Err(()),
+        };
+        let name = word("name")
+            .ok()
+            .flatten()
+            .filter(|name| {
+                name.starts_with(|letter: char| letter.is_ascii_alphanumeric())
+                    && name.chars().all(|letter| {
+                        letter.is_ascii_alphanumeric() || letter == '-' || letter == '_'
+                    })
+            })
+            .ok_or("its \"name\" is not letters, digits, - and _")?;
+        // A host from `-` would be read by ssh as an option.
+        let ssh = word("ssh")
+            .map_err(|()| "its \"ssh\" is not a host")?
+            .unwrap_or_else(|| name.clone());
+        if ssh.starts_with('-') || ssh.contains(char::is_whitespace) {
+            return Err("its \"ssh\" is not a host");
+        }
+        let path = |key: &str, default: &str| -> Result<String, ()> {
+            let path = word(key)?.unwrap_or_else(|| default.to_owned());
+            if path.starts_with('/') || path.starts_with("~/") {
+                Ok(path)
+            } else {
+                Err(())
+            }
+        };
+        let cox =
+            path("cox", MACHINE_COX).map_err(|()| "its \"cox\" is not a path from / or ~/")?;
+        let data =
+            path("data", MACHINE_DATA).map_err(|()| "its \"data\" is not a path from / or ~/")?;
+        let permissions = word("permissions").map_err(|()| "its \"permissions\" is not a mode")?;
+        Ok(Self {
+            name,
+            ssh,
+            cox,
+            data,
+            permissions,
+        })
+    }
+
+    /// The machines `value` lists, as `settings.json` holds them: each
+    /// that is wrong is said and left out, as is one named as one before.
+    fn listed(value: &Value) -> Vec<Self> {
+        let Some(listed) = value.as_array() else {
+            tracing::error!("\"machines\" is not a list");
+            return Vec::new();
+        };
+        let mut machines: Vec<Self> = Vec::new();
+        for (index, value) in listed.iter().enumerate() {
+            match Self::of(value) {
+                Ok(machine) if machines.iter().any(|before| before.name == machine.name) => {
+                    tracing::error!(
+                        "the machine \"{}\" is listed twice: the first counts",
+                        machine.name
+                    );
+                }
+                Ok(machine) => machines.push(machine),
+                Err(why) => {
+                    tracing::error!("machine {} of \"machines\" is left out: {why}", index + 1);
+                }
+            }
+        }
+        machines
+    }
 }
 
 /// Where a chat's agent runs the subagents it hands work to, as
@@ -317,6 +432,10 @@ impl Saved {
             tracing::error!("\"subagents\" is neither \"agent\" nor \"chats\"");
             Subagents::Agent
         });
+        let machines = match value.get("machines") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(listed) => Machine::listed(listed),
+        };
         Ok(Self {
             home,
             workflow,
@@ -327,6 +446,7 @@ impl Saved {
             vim,
             search,
             subagents,
+            machines,
         })
     }
 }
@@ -588,7 +708,10 @@ pub fn folder_of(text: &str, user: Option<&Path>) -> Result<PathBuf, &'static st
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Saved, SearchEngine, Subagents, Translation, folder_of, keep_home_in, keep_in};
+    use super::{
+        MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Subagents, Translation, folder_of,
+        keep_home_in, keep_in,
+    };
     use crate::testing::TempDir;
 
     #[test]
@@ -765,6 +888,65 @@ mod tests {
             assert_eq!(saved.translation, None);
             assert_eq!(saved.home, Some(PathBuf::from("/work")));
         }
+    }
+
+    #[test]
+    fn a_machine_is_reached_by_its_name_and_runs_cox_as_a_mac_installs_it_unless_told() {
+        let saved = Saved::parse(
+            br#"{"machines": [
+                {"name": "sub"},
+                {"name": "linux-1", "ssh": "builder.tail1.ts.net",
+                 "cox": "~/.local/bin/cox", "data": "/srv/cox", "permissions": "acceptEdits"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            saved.machines,
+            [
+                Machine {
+                    name: "sub".to_owned(),
+                    ssh: "sub".to_owned(),
+                    cox: MACHINE_COX.to_owned(),
+                    data: MACHINE_DATA.to_owned(),
+                    permissions: None,
+                },
+                Machine {
+                    name: "linux-1".to_owned(),
+                    ssh: "builder.tail1.ts.net".to_owned(),
+                    cox: "~/.local/bin/cox".to_owned(),
+                    data: "/srv/cox".to_owned(),
+                    permissions: Some("acceptEdits".to_owned()),
+                },
+            ]
+        );
+        assert_eq!(Saved::parse(b"{}").unwrap().machines, []);
+    }
+
+    #[test]
+    fn a_machine_that_is_wrong_is_left_out_and_the_rest_count() {
+        for wrong in [
+            "{}",
+            r#"{"name": ""}"#,
+            r#"{"name": "../sub"}"#,
+            r#"{"name": "-sub"}"#,
+            r#"{"name": "sub", "ssh": "-oProxyCommand=sh"}"#,
+            r#"{"name": "sub", "ssh": "a b"}"#,
+            r#"{"name": "sub", "ssh": 1}"#,
+            r#"{"name": "sub", "cox": "Cox.app"}"#,
+            r#"{"name": "sub", "data": "data"}"#,
+            r#"{"name": "sub", "permissions": true}"#,
+            r#"{"name": "first", "ssh": "other"}"#,
+        ] {
+            let file =
+                format!(r#"{{"home": "/work", "machines": [{{"name": "first"}}, {wrong}]}}"#);
+            let saved = Saved::parse(file.as_bytes()).unwrap();
+            assert_eq!(saved.machines.len(), 1, "{wrong}");
+            assert_eq!(saved.machines[0].ssh, "first", "{wrong}");
+            assert_eq!(saved.home, Some(PathBuf::from("/work")));
+        }
+        let saved = Saved::parse(br#"{"home": "/work", "machines": {"name": "sub"}}"#).unwrap();
+        assert_eq!(saved.machines, []);
+        assert_eq!(saved.home, Some(PathBuf::from("/work")));
     }
 
     #[test]

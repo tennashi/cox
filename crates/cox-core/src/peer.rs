@@ -279,6 +279,10 @@ pub enum Ask {
     /// only its reply tells that it is logged in.
     Check,
     Ping,
+    /// Which chats does the runner run for the home that asks, but those
+    /// it closed? Home closes those it is done with, or no longer keeps.
+    /// A runner of an older build answers that it does not know this.
+    Guests,
     #[serde(other)]
     Unknown,
 }
@@ -298,8 +302,20 @@ pub enum Answered {
     Replied,
     Checked,
     Pong,
+    Guests {
+        guests: Vec<Hosted>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// A chat a runner runs for the home that asked, as [`Ask::Guests`]
+/// lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hosted {
+    pub handle: Handle,
+    /// The highest order the runner took of it.
+    pub taken: Seq,
 }
 
 /// What home has a chat do on its runner. The first, [`Seq`] 1, is
@@ -393,6 +409,12 @@ pub struct Spec {
     #[serde(default)]
     pub agent: Option<String>,
     pub work: Work,
+    /// The permission mode its agent's session runs in, as the agent
+    /// names the choices of its setting `mode`, as Claude Code's
+    /// `acceptEdits`: what home's settings say for the runner's machine,
+    /// so that fewer of its requests wait for home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<String>,
 }
 
 /// The worktree the runner makes for a chat. `from` is a full commit id,
@@ -760,6 +782,7 @@ mod tests {
                     branch: "fix-flaky-store".to_owned(),
                     from: "d53fca7d53fca7d53fca7d53fca7d53fca7d53fc".to_owned(),
                 },
+                permissions: None,
             }))),
             &told_golden(&json!({
                 "order": "open",
@@ -873,6 +896,79 @@ mod tests {
         crosses(
             &answered(Err("no such chat".to_owned())),
             &golden(json!({"Err": "no such chat"})),
+        );
+    }
+
+    #[test]
+    fn what_was_added_to_version_1_is_written_so() {
+        crosses(
+            &asked(Ask::Guests),
+            &json!({"frame": "ask", "id": 7, "ask": {"ask": "guests"}}),
+        );
+        crosses(
+            &answered(Ok(Answered::Guests {
+                guests: vec![Hosted {
+                    handle: handle(),
+                    taken: Seq(3),
+                }],
+            })),
+            &json!({"frame": "answer", "id": 7, "answer": {"Ok": {
+                "answer": "guests",
+                "guests": [{"handle": "home-1/42", "taken": 3}],
+            }}}),
+        );
+        let spec: Spec = read(json!({
+            "project": "cox",
+            "title": "Chat",
+            "first_line": "Hi.",
+            "opened_by": "the human",
+            "work": {"directory": "cox", "branch": "b", "from": "61790c6"},
+            "permissions": "acceptEdits",
+        }));
+        assert_eq!(spec.permissions.as_deref(), Some("acceptEdits"));
+        let written = serde_json::to_value(Spec {
+            permissions: None,
+            ..spec
+        })
+        .unwrap();
+        assert_eq!(
+            written.get("permissions"),
+            None,
+            "an older Cox reads the same Spec as before"
+        );
+    }
+
+    /// `Ask` and `Answered` as version 1 had them before `Guests`: what a
+    /// runner of an older build reads and writes.
+    mod older {
+        use serde::{Deserialize, Serialize};
+
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "ask", rename_all = "snake_case")]
+        pub enum Ask {
+            Ping,
+            #[serde(other)]
+            Unknown,
+        }
+
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "answer", rename_all = "snake_case")]
+        pub enum Answered {
+            Pong,
+            #[serde(other)]
+            Unknown,
+        }
+    }
+
+    #[test]
+    fn a_runner_of_an_older_build_reads_the_list_of_guests_as_what_it_does_not_know() {
+        let asked = serde_json::to_value(Ask::Guests).unwrap();
+        assert_eq!(read::<older::Ask>(asked), older::Ask::Unknown);
+        let listed = serde_json::to_value(Answered::Guests { guests: Vec::new() }).unwrap();
+        assert_eq!(read::<older::Answered>(listed), older::Answered::Unknown);
+        assert_eq!(
+            read::<Answered>(serde_json::to_value(older::Answered::Pong).unwrap()),
+            Answered::Pong
         );
     }
 
@@ -1173,7 +1269,9 @@ mod tests {
             .keep_turn_end(chat, &TurnEnd::now(Ended::Limited, Some("why".to_owned())))
             .unwrap();
         let parent = home.add_chat(None, "Parent").unwrap();
-        let away = home.add_chat_away(parent, None, "Copy", None).unwrap();
+        let away = home
+            .add_chat_away(parent, None, "Copy", None, "sub")
+            .unwrap();
 
         let read = runner.since(chat, Rev::default()).unwrap();
         let sent = Frame::Batch(Batch::of(handle(), read.clone(), Stands::default()));

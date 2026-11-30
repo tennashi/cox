@@ -38,6 +38,10 @@ use cox_acp::{Login, StopReason};
 /// characters, in the note that says so.
 const OPENED_BY_LENGTH: usize = 40;
 
+/// The id of the setting of a session that holds its permission mode, as
+/// Claude Code's agent for ACP names it.
+const MODE: &str = "mode";
+
 /// How long the human waits on the triggers that gather what they need
 /// to answer a permission request, before they are asked without what
 /// has not come; and how long a trigger tried from its card runs.
@@ -765,6 +769,17 @@ impl Chat {
     /// [`crate::agent::model`]).
     pub fn run_with(&mut self, asked: &str) {
         self.send(Command::Model(asked.to_owned()));
+    }
+
+    /// Has the chat's agent run in the permission mode `mode` from its
+    /// first line on, as the choice of the setting its session calls
+    /// `mode`, as Claude Code's does; an agent with no such setting, or
+    /// no such choice, runs as it would.
+    pub fn run_in_mode(&mut self, mode: &str) {
+        self.send(Command::Set {
+            id: MODE.to_owned(),
+            value: mode.to_owned(),
+        });
     }
 
     /// Starts the chat, opened from the chat named `opened_by`, on `text`

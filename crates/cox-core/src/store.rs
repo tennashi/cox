@@ -28,7 +28,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 33;
+const VERSION: i64 = 34;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -252,7 +252,9 @@ CREATE TABLE away (
     chat INTEGER PRIMARY KEY REFERENCES chats (id),
     -- How far the copy is written: the `rev` the chat had, where it runs,
     -- as the last of what the copy holds was read.
-    cursor INTEGER NOT NULL DEFAULT 0
+    cursor INTEGER NOT NULL DEFAULT 0,
+    -- The machine it runs on, as the settings name it.
+    machine TEXT NOT NULL DEFAULT ''
 );
 -- The chats this Cox runs for another's, its home, each by the handle
 -- its home names it by, with the last of the orders its home sent it
@@ -418,6 +420,7 @@ const UPGRADES: &[&str] = &[
          taken INTEGER NOT NULL,
          held TEXT NOT NULL DEFAULT '[]'
      );",
+    "ALTER TABLE away ADD COLUMN machine TEXT NOT NULL DEFAULT '';",
 ];
 
 /// What keeps an entry of a chat, in place of what was kept there, as
@@ -745,11 +748,15 @@ impl Away {
 }
 
 /// A copy of a chat that runs elsewhere, as [`Store::away`] reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptAway {
     pub chat: Away,
     /// How far the copy is written: where the next [`Batch`] starts.
     pub cursor: Rev,
+    /// The machine it runs on, as the settings name it.
+    pub machine: String,
+    /// Whether it is marked done.
+    pub done: bool,
 }
 
 /// A chat this Cox runs for another's, its home, as [`Store::guests`]
@@ -1304,7 +1311,7 @@ impl Store {
     }
 
     /// Keeps a new chat as [`Self::add_chat_under`] does, as a copy of one
-    /// that runs elsewhere, with nothing of it copied yet.
+    /// that runs on `machine`, with nothing of it copied yet.
     ///
     /// # Errors
     ///
@@ -1315,28 +1322,36 @@ impl Store {
         project: Option<ProjectId>,
         name: &str,
         setup: Option<&str>,
+        machine: &str,
     ) -> anyhow::Result<Away> {
         let transaction = self.connection.unchecked_transaction()?;
         let chat = self.add_chat_under(parent, project, name, setup)?;
-        transaction.execute("INSERT INTO away (chat) VALUES (?1)", [chat.0])?;
+        transaction.execute(
+            "INSERT INTO away (chat, machine) VALUES (?1, ?2)",
+            params![chat.0, machine],
+        )?;
         transaction.commit()?;
         Ok(Away(chat))
     }
 
     /// The copies kept of chats that run elsewhere, in the order they were
-    /// opened, each with how far it is written.
+    /// opened, each with how far it is written, where it runs, and whether
+    /// it is done.
     ///
     /// # Errors
     ///
     /// When the database cannot be read.
     pub fn away(&self) -> anyhow::Result<Vec<KeptAway>> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT chat, cursor FROM away ORDER BY chat")?;
+        let mut statement = self.connection.prepare(
+            "SELECT away.chat, away.cursor, away.machine, chats.resolved_at IS NOT NULL
+             FROM away JOIN chats ON chats.id = away.chat ORDER BY away.chat",
+        )?;
         let copies = statement.query_map([], |row| {
             Ok(KeptAway {
                 chat: Away(ChatId(row.get(0)?)),
                 cursor: Rev(row.get(1)?),
+                machine: row.get(2)?,
+                done: row.get(3)?,
             })
         })?;
         Ok(copies.collect::<Result<_, _>>()?)
@@ -4980,7 +4995,8 @@ mod tests {
     /// A copy, with nothing in it yet, of a chat that runs elsewhere.
     fn copy_in(home: &Store) -> Away {
         let parent = home.add_chat(None, "Chat 1").unwrap();
-        home.add_chat_away(parent, None, "Chat 2", None).unwrap()
+        home.add_chat_away(parent, None, "Chat 2", None, "sub")
+            .unwrap()
     }
 
     /// How far the copy `away` is written.
@@ -5074,7 +5090,9 @@ mod tests {
             home.away().unwrap(),
             [KeptAway {
                 chat: away,
-                cursor: batch.to
+                cursor: batch.to,
+                machine: "sub".to_owned(),
+                done: false,
             }]
         );
         let once = read(&home, away.chat());
@@ -5228,7 +5246,7 @@ mod tests {
         let project = home.project(Path::new("/work/app"), "app").unwrap();
         let parent = home.add_chat(Some(project), "Chat 1").unwrap();
         let away = home
-            .add_chat_away(parent, Some(project), "Chat 2", None)
+            .add_chat_away(parent, Some(project), "Chat 2", None, "sub")
             .unwrap();
         let chats = home.chats().unwrap();
         assert_eq!(
