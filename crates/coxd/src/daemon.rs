@@ -601,6 +601,26 @@ enum Hears {
     Never,
 }
 
+/// Who opens a chat, which says how it is kept, and whose it is.
+#[derive(Clone, Copy, Debug)]
+enum OpenedBy {
+    /// The human, or Cox for them: a chat of its own.
+    Human,
+    /// The agent of the chat `key`, kept as `kept`, if it is: a chat
+    /// under that one.
+    Chat { key: u64, kept: Option<ChatId> },
+}
+
+impl OpenedBy {
+    /// The chat that opens it, by its key, if one does.
+    const fn parent(self) -> Option<u64> {
+        match self {
+            Self::Chat { key, .. } => Some(key),
+            Self::Human => None,
+        }
+    }
+}
+
 /// A chat in the list, and, once it is read or opened, the chat itself.
 struct Slot {
     key: u64,
@@ -1654,7 +1674,7 @@ impl Daemon {
     /// the window show it.
     fn open(&mut self, folder: Option<PathBuf>) -> u64 {
         let index = folder.map_or(0, |folder| self.project(folder));
-        let key = self.open_in(index, None, None);
+        let key = self.open_in(index, OpenedBy::Human, None);
         self.reveals.push(key);
         key
     }
@@ -1681,19 +1701,14 @@ impl Daemon {
         Some(folder)
     }
 
-    /// Opens a chat in the project at `index`, under the chat `from` names
-    /// by its key, and how it is kept, when an agent opens it, set up as
-    /// `setup` says; and answers its key.
-    fn open_in(
-        &mut self,
-        index: usize,
-        from: Option<(u64, Option<ChatId>)>,
-        setup: Option<Setup>,
-    ) -> u64 {
+    /// Opens a chat in the project at `index`, as `by` opens it, set up
+    /// as `setup` says; and answers its key.
+    fn open_in(&mut self, index: usize, by: OpenedBy, setup: Option<Setup>) -> u64 {
         // A chat opened from a chat that keeps to another folder of the
         // project works there too.
-        let folder = from
-            .and_then(|(parent, _)| self.slot(parent))
+        let folder = by
+            .parent()
+            .and_then(|parent| self.slot(parent))
             .and_then(|parent| parent.folder.clone())
             .filter(|_| setup.as_ref().is_none_or(|setup| setup.folder.is_none()));
         let project = &mut self.projects[index];
@@ -1709,14 +1724,18 @@ impl Daemon {
         let name = format!("Chat {}", project.opened);
         let project_id = project.id;
         let instructions = self.instructions(index, &cwd, None);
-        let kept = match from {
-            Some((_, Some(parent))) => self.store.add_chat_under(
+        let kept = match by {
+            OpenedBy::Chat {
+                kept: Some(parent), ..
+            } => self.store.add_chat_under(
                 parent,
                 project_id,
                 &name,
                 setup.as_ref().map(Setup::to_json).as_deref(),
             ),
-            _ => self.store.add_chat(project_id, &name),
+            OpenedBy::Human | OpenedBy::Chat { kept: None, .. } => {
+                self.store.add_chat(project_id, &name)
+            }
         }
         .inspect_err(|error| tracing::error!("the chat is not kept: {error:#}"))
         .ok();
@@ -1751,8 +1770,8 @@ impl Daemon {
             asks: false,
             behind: Behind::Untold,
             goal: None,
-            parent: from.map(|(parent, _)| parent),
-            whose: Whose::opened(from.map(|(parent, _)| parent), setup.as_ref()),
+            parent: by.parent(),
+            whose: Whose::opened(by.parent(), setup.as_ref()),
             kept_report: None,
             setup: setup.clone(),
             folder,
@@ -1912,7 +1931,7 @@ impl Daemon {
             ToDaemon::NewProjectAside => {
                 if let Some(folder) = self.new_project() {
                     let index = self.project(folder);
-                    self.open_in(index, None, None);
+                    self.open_in(index, OpenedBy::Human, None);
                 }
             }
             ToDaemon::NewChat { folder } => {
@@ -1922,7 +1941,7 @@ impl Daemon {
                     Some(folder) => self.project_at(&folder),
                 };
                 if let Some(index) = index.filter(|&index| self.projects[index].folder.is_dir()) {
-                    self.open_in(index, None, None);
+                    self.open_in(index, OpenedBy::Human, None);
                 }
             }
             ToDaemon::Shown { key, project } => {
@@ -2611,7 +2630,7 @@ impl Daemon {
                 },
                 ..Setup::default()
             });
-            let key = self.open_in(project, None, setup);
+            let key = self.open_in(project, OpenedBy::Human, setup);
             let store = Rc::clone(&self.store);
             if let Some(slot) = self.slot_mut(key) {
                 slot.name_as(
@@ -3572,7 +3591,7 @@ impl Daemon {
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (project, kept, opened_by) = (slot.project, slot.kept, slot.name.clone());
         let sketch = setup.sketch;
-        let opened = self.open_in(project, Some((key, kept)), Some(setup));
+        let opened = self.open_in(project, OpenedBy::Chat { key, kept }, Some(setup));
         let slot = self.slot(opened).ok_or("the chat did not open")?;
         let number = slot
             .kept
