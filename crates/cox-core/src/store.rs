@@ -23,11 +23,12 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use crate::entry::{Entry, Step, ToolCallResult};
 use crate::goal::Goal;
 use crate::moved::Moved;
+use crate::peer::{Handle, Seq};
 use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 32;
+const VERSION: i64 = 33;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -253,6 +254,18 @@ CREATE TABLE away (
     -- as the last of what the copy holds was read.
     cursor INTEGER NOT NULL DEFAULT 0
 );
+-- The chats this Cox runs for another's, its home, each by the handle
+-- its home names it by, with the last of the orders its home sent it
+-- that this Cox took: one taken is never done again.
+CREATE TABLE guests (
+    handle TEXT PRIMARY KEY,
+    chat INTEGER NOT NULL UNIQUE REFERENCES chats (id),
+    taken INTEGER NOT NULL,
+    -- The orders taken that wait to be done, as JSON, as the lines its
+    -- home sent while it was at work: kept with what was taken, so that
+    -- one taken is never lost to Cox stopping before it went.
+    held TEXT NOT NULL DEFAULT '[]'
+);
 ";
 
 /// What makes the tables of each earlier version into those of the next:
@@ -398,6 +411,12 @@ const UPGRADES: &[&str] = &[
     "CREATE TABLE away (
          chat INTEGER PRIMARY KEY REFERENCES chats (id),
          cursor INTEGER NOT NULL DEFAULT 0
+     );",
+    "CREATE TABLE guests (
+         handle TEXT PRIMARY KEY,
+         chat INTEGER NOT NULL UNIQUE REFERENCES chats (id),
+         taken INTEGER NOT NULL,
+         held TEXT NOT NULL DEFAULT '[]'
      );",
 ];
 
@@ -731,6 +750,20 @@ pub struct KeptAway {
     pub chat: Away,
     /// How far the copy is written: where the next [`Batch`] starts.
     pub cursor: Rev,
+}
+
+/// A chat this Cox runs for another's, its home, as [`Store::guests`]
+/// reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptGuest {
+    /// What its home names it by.
+    pub handle: Handle,
+    pub chat: ChatId,
+    /// The last of the orders its home sent it that this Cox took.
+    pub taken: Seq,
+    /// What waits to be done of the orders taken, as JSON, as it was kept
+    /// with [`Store::take`].
+    pub held: String,
 }
 
 /// What [`Store::keep_synced`] did with a [`Batch`].
@@ -1407,6 +1440,108 @@ impl Store {
         Ok(Synced::Applied { changed })
     }
 
+    /// Keeps a new chat named `name` in `project`, or of Cox's own, that
+    /// this Cox runs for its home elsewhere, which names it `handle`, its
+    /// agent set up as `setup` says and talking to `agent`, when given,
+    /// with the order that opens it, [`Seq::OPEN`], taken: all or nothing,
+    /// so that no chat is kept for `handle` that did not take that order,
+    /// and none of its orders is taken without its chat.
+    ///
+    /// # Errors
+    ///
+    /// When a chat is kept for `handle` already, or the database cannot be
+    /// written, each leaving it as it was.
+    pub fn add_guest(
+        &self,
+        handle: &Handle,
+        project: Option<ProjectId>,
+        name: &str,
+        setup: Option<&str>,
+        agent: Option<&str>,
+    ) -> anyhow::Result<ChatId> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute(
+            "INSERT INTO chats (project, name, created, setup, agent) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![project.map(|project| project.0), name, now(), setup, agent],
+        )?;
+        let chat = ChatId(transaction.last_insert_rowid());
+        transaction
+            .execute(
+                "INSERT INTO guests (handle, chat, taken) VALUES (?1, ?2, ?3)",
+                params![handle.to_string(), chat.0, i64::try_from(Seq::OPEN.0)?],
+            )
+            .with_context(|| format!("a chat is kept for {handle} already"))?;
+        transaction.commit()?;
+        Ok(chat)
+    }
+
+    /// The chats this Cox runs for homes elsewhere, in the order they were
+    /// opened, each with the last of its orders taken.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn guests(&self) -> anyhow::Result<Vec<KeptGuest>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT handle, chat, taken, held FROM guests ORDER BY chat")?;
+        let guests = statement.query_map([], |row| {
+            let handle: String = row.get(0)?;
+            let taken: i64 = row.get(2)?;
+            Ok(KeptGuest {
+                handle: handle.parse().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+                chat: ChatId(row.get(1)?),
+                taken: Seq(u64::try_from(taken).unwrap_or_default()),
+                held: row.get(3)?,
+            })
+        })?;
+        Ok(guests.collect::<Result<_, _>>()?)
+    }
+
+    /// Takes the order `seq` that the home of the chat this Cox runs as
+    /// `handle` sent it, if it is the one after the last taken, keeping
+    /// `held`, the JSON of what waits to be done of the orders taken, in
+    /// the same write; and answers whether it did.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn take(&self, handle: &Handle, seq: Seq, held: &str) -> anyhow::Result<bool> {
+        let Some(before) = seq.0.checked_sub(1) else {
+            return Ok(false);
+        };
+        let taken = self.connection.execute(
+            "UPDATE guests SET taken = ?2, held = ?4 WHERE handle = ?1 AND taken = ?3",
+            params![
+                handle.to_string(),
+                i64::try_from(seq.0)?,
+                i64::try_from(before)?,
+                held
+            ],
+        )?;
+        Ok(taken == 1)
+    }
+
+    /// Keeps `held`, the JSON of what waits to be done of the orders the
+    /// chat this Cox runs as `handle` took, as one of them was done.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn keep_held(&self, handle: &Handle, held: &str) -> anyhow::Result<()> {
+        self.connection.execute(
+            "UPDATE guests SET held = ?2 WHERE handle = ?1",
+            params![handle.to_string(), held],
+        )?;
+        Ok(())
+    }
+
     /// Keeps `name` as that of `chat`, which `named` says where it came
     /// from.
     ///
@@ -1713,6 +1848,10 @@ impl Store {
         )?;
         transaction.execute(
             &format!("DELETE FROM away WHERE chat IN ({chats})"),
+            [project.0],
+        )?;
+        transaction.execute(
+            &format!("DELETE FROM guests WHERE chat IN ({chats})"),
             [project.0],
         )?;
         // A chat of another project, or of Cox's own, that one of these
@@ -2350,6 +2489,20 @@ impl Store {
             })
         })?;
         Ok(ends.collect::<Result<_, _>>()?)
+    }
+
+    /// How many of `chat`'s turns ended.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn turns_ended(&self, chat: ChatId) -> anyhow::Result<u64> {
+        let count: i64 = self.connection.query_row(
+            "SELECT count(*) FROM turns WHERE chat = ?1",
+            [chat.0],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(count)?)
     }
 
     /// The plan each chat's agent sent last, for the chats whose agent
@@ -3086,7 +3239,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE away;
+                "DROP TABLE guests;
+                 DROP TABLE away;
                  DROP INDEX entries_since;
                  ALTER TABLE chats DROP COLUMN rev;
                  ALTER TABLE entries DROP COLUMN rev;
@@ -4510,6 +4664,87 @@ mod tests {
                 (plain, Some(parent), None),
             ]
         );
+    }
+
+    fn handle(written: &str) -> Handle {
+        written.parse().unwrap()
+    }
+
+    #[test]
+    fn a_chat_run_for_a_home_is_kept_once_with_its_first_order_taken() {
+        let store = Store::in_memory().unwrap();
+        let project = store.project(Path::new("/src/cox"), "cox").unwrap();
+        let guest = handle("home-1/42");
+
+        let chat = store
+            .add_guest(&guest, Some(project), "Fix", Some("{}"), Some("claude"))
+            .unwrap();
+        assert!(
+            store
+                .add_guest(&guest, Some(project), "Fix again", None, None)
+                .is_err(),
+            "one chat for a handle"
+        );
+
+        assert_eq!(
+            store.guests().unwrap(),
+            [KeptGuest {
+                handle: guest,
+                chat,
+                taken: Seq::OPEN,
+                held: "[]".to_owned(),
+            }]
+        );
+        let kept: Vec<_> = store.chats().unwrap();
+        assert_eq!(kept.len(), 1, "the chat that was not kept left no row");
+        assert_eq!(
+            (kept[0].name.as_str(), kept[0].setup.as_deref()),
+            ("Fix", Some("{}"))
+        );
+        assert_eq!(store.agent(chat).unwrap().as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn an_order_is_taken_once_and_only_after_the_one_before_it() {
+        let store = Store::in_memory().unwrap();
+        let guest = handle("home-1/42");
+        store.add_guest(&guest, None, "Fix", None, None).unwrap();
+
+        assert!(store.take(&guest, Seq(2), "[2]").unwrap());
+        assert!(!store.take(&guest, Seq(2), "[]").unwrap(), "taken already");
+        assert!(!store.take(&guest, Seq(1), "[]").unwrap(), "taken before");
+        assert!(
+            !store.take(&guest, Seq(4), "[]").unwrap(),
+            "3 is not taken yet"
+        );
+        assert!(!store.take(&guest, Seq(0), "[]").unwrap());
+        assert_eq!(
+            store.guests().unwrap()[0].held,
+            "[2]",
+            "what is held changes with an order taken, and only then"
+        );
+        assert!(store.take(&guest, Seq(3), "[2, 3]").unwrap());
+        assert!(
+            !store.take(&handle("home-1/43"), Seq(1), "[]").unwrap(),
+            "no chat runs for it"
+        );
+        store.keep_held(&guest, "[3]").unwrap();
+        let kept = &store.guests().unwrap()[0];
+        assert_eq!((kept.taken, kept.held.as_str()), (Seq(3), "[3]"));
+    }
+
+    #[test]
+    fn a_chat_counts_the_turns_that_ended() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        assert_eq!(store.turns_ended(chat).unwrap(), 0);
+        store
+            .keep_turn_end(chat, &TurnEnd::now(Ended::Done, None))
+            .unwrap();
+        store
+            .keep_turn_end(chat, &TurnEnd::now(Ended::Stopped, None))
+            .unwrap();
+        assert_eq!(store.turns_ended(chat).unwrap(), 2);
     }
 
     /// The numbers of the entries `batch` holds, each with the entry.

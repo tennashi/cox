@@ -191,6 +191,11 @@ impl std::error::Error for NoHandle {}
 #[serde(transparent)]
 pub struct Seq(pub u64);
 
+impl Seq {
+    /// The place of the order that opens a chat: the first.
+    pub const OPEN: Self = Self(1);
+}
+
 /// A coxd, as it tells another of itself in its first line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Peer {
