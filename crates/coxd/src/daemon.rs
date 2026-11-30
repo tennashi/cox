@@ -32,6 +32,7 @@ pub mod client;
 pub mod guests;
 mod launcher;
 pub mod main;
+mod mirrors;
 pub mod phone;
 pub mod process;
 mod project;
@@ -132,6 +133,11 @@ pub trait Spawns {
     /// What starts an agent with no chat, as the judge of a goal, of the
     /// agent kept as `agent`.
     fn starts(&self, agent: &str) -> Starts;
+
+    /// How the other machines of the settings are reached: over `ssh`.
+    fn dial(&self) -> crate::machines::Dial {
+        crate::machines::Dial::ssh()
+    }
 }
 
 /// A chat's agent, started, with what its tools ask of the chat's stage,
@@ -928,6 +934,13 @@ pub struct Daemon {
     /// The other machines that run chats for this coxd, once it serves
     /// (see [`crate::machines`]).
     machines: Option<Rc<crate::machines::Machines>>,
+    /// How each chat that runs on another machine stands there, by the
+    /// key of its copy here (see [`mirrors`]).
+    mirrors: HashMap<u64, mirrors::Mirror>,
+    /// What is told of the chats this coxd opens on other machines as
+    /// that goes on, and where it is heard, until it serves.
+    away_said: UnboundedSender<mirrors::AwaySaid>,
+    away_heard: Option<UnboundedReceiver<mirrors::AwaySaid>>,
 }
 
 /// How the daemon is reached: what to tell it.
@@ -1035,6 +1048,7 @@ impl Daemon {
         spawns: Rc<dyn Spawns>,
         internal: UnboundedSender<Internal>,
     ) -> Self {
+        let (away_said, away_heard) = unbounded_channel();
         let mut daemon = Self {
             projects: vec![Project {
                 id: None,
@@ -1083,9 +1097,13 @@ impl Daemon {
                 .ok(),
             guests: guests::Guests::default(),
             machines: None,
+            mirrors: HashMap::new(),
+            away_said,
+            away_heard: Some(away_heard),
         };
         daemon.read_kept();
         daemon.read_guests();
+        daemon.read_mirrors();
         daemon
     }
 
@@ -1259,10 +1277,18 @@ impl Daemon {
         mut stop: oneshot::Receiver<()>,
     ) {
         self.window = window;
-        let machines =
-            crate::machines::Machines::of_settings(Rc::clone(&self.store), guests::this_coxd());
+        let (machine_said, mut from_machines) = unbounded_channel();
+        let machines = crate::machines::Machines::new(
+            Rc::clone(&self.store),
+            guests::this_coxd(),
+            crate::settings::Saved::read().machines,
+            self.spawns.dial(),
+            machine_said,
+        );
         machines.start();
         self.machines = Some(Rc::new(machines));
+        let (_, no_away) = unbounded_channel();
+        let mut away_heard = self.away_heard.take().unwrap_or(no_away);
         // The reports left pending as the last coxd went are told first.
         self.settle();
         loop {
@@ -1286,6 +1312,12 @@ impl Daemon {
                     self.hear_home(said);
                     self.telemetry.seconds(Instrument::HearDuration, since, &["home"]);
                 }
+                Some(said) = from_machines.recv() => {
+                    let since = Instant::now();
+                    self.hear_machine(said);
+                    self.telemetry.seconds(Instrument::HearDuration, since, &["machine"]);
+                }
+                Some(said) = away_heard.recv() => self.hear_away(said),
                 _ = &mut stop => break,
             }
             if self.done {
@@ -1382,7 +1414,9 @@ impl Daemon {
     /// (see [`Slot::stands`]).
     fn stands(&mut self, key: u64) -> Option<Waited> {
         self.chat(key)?;
-        self.slot(key)?.stands()
+        let mut stands = self.slot(key)?.stands()?;
+        self.mirror_stands(key, &mut stands);
+        Some(stands)
     }
 
     /// Where the chat of `slot` works: the folder of its sketch, or its
@@ -1439,7 +1473,9 @@ impl Daemon {
             && !cwd.exists()
             && !worktrees::in_worktrees(&cwd);
         let keeps = keeps_in_wiki(setup.as_ref());
-        let again = (!gone).then_some(Again {
+        // A chat that runs on another machine starts no agent here.
+        let away = self.mirrors.contains_key(&key);
+        let again = (!gone && !away).then_some(Again {
             cwd,
             session,
             setup,
@@ -1458,7 +1494,10 @@ impl Daemon {
         let chat = self.make_chat(key, Some(kept), conversation, again);
         if let Some(slot) = self.slot_mut(key) {
             slot.chat = Some(chat);
-            slot.state = State::Closed;
+            // A copy stands as it last stood where it runs.
+            if !away {
+                slot.state = State::Closed;
+            }
         }
     }
 
@@ -1945,6 +1984,9 @@ impl Daemon {
         reason = "one arm for each thing the human does"
     )]
     fn act(&mut self, message: ToDaemon) {
+        let Some(message) = self.act_away(message) else {
+            return;
+        };
         match message {
             ToDaemon::Open { folder } => {
                 self.open(folder);
@@ -2968,9 +3010,32 @@ impl Daemon {
                 answer,
             } => {
                 let setup = Setup { sketch, ..setup };
-                let opened =
-                    self.open_chat(key, &text, title, setup, model.as_deref(), goal, *within);
-                answer.send(opened).ok();
+                match *within {
+                    Within::On { machine, worktree } => {
+                        let asked = mirrors::OpenAway {
+                            text,
+                            title,
+                            setup,
+                            model,
+                            goal,
+                            machine,
+                            worktree,
+                        };
+                        self.open_away(key, asked, answer);
+                    }
+                    within @ Within::Here { .. } => {
+                        let opened = self.open_chat(
+                            key,
+                            &text,
+                            title,
+                            setup,
+                            model.as_deref(),
+                            goal,
+                            within,
+                        );
+                        answer.send(opened).ok();
+                    }
+                }
             }
             ChatRequest::WaitChat { chat, answer } => self.wait_chat(key, chat, answer),
             ChatRequest::FindSubagent { subagent, answer } => {
@@ -2986,7 +3051,7 @@ impl Daemon {
             } => {
                 let went_on = self
                     .continue_chat(key, &subagent, &text)
-                    .and_then(|(child, name)| Ok((self.number_of(child)?, name)));
+                    .and_then(|(child, name, queued)| Ok((self.number_of(child)?, name, queued)));
                 answer.send(went_on).ok();
             }
             ChatRequest::StopChat {
@@ -3134,9 +3199,16 @@ impl Daemon {
             answer.send(Ok(Waited::default())).ok();
             return;
         };
-        if at_work(chat.conversation().state()) {
+        let state = chat.conversation().state();
+        let last = self.slot(key).map_or(state, |slot| slot.state);
+        let state = self
+            .mirrors
+            .get(&key)
+            .map_or(state, |mirror| mirror.state(last));
+        if at_work(state) {
             self.waiting.retain(|(_, answer)| !answer.is_closed());
             self.waiting.push((key, answer));
+            self.wait_away(key);
         } else {
             answer.send(Ok(self.stands(key).unwrap_or_default())).ok();
             self.heard(key);
@@ -3158,7 +3230,7 @@ impl Daemon {
         asking: u64,
         subagent: &Subagent,
         text: &str,
-    ) -> Result<(u64, String), String> {
+    ) -> Result<(u64, String, Option<String>), String> {
         if text.trim().is_empty() {
             return Err("no prompt: say what the subagent is to do next as `prompt`".to_owned());
         }
@@ -3192,6 +3264,21 @@ impl Daemon {
             self.reveals.retain(|key| *key != child);
         }
         self.reopen(child);
+        let line = cox_core::peer::Order::Line {
+            text: text.to_owned(),
+            attached: Vec::new(),
+            from: cox_core::peer::Speaker::Parent,
+        };
+        if let Some(owed) = self.order_away(child, &line) {
+            if let Some(slot) = self.slot_mut(child) {
+                slot.whose = Whose::ran(asking, slot.setup.as_ref());
+            }
+            let queued = match owed {
+                mirrors::Owed::Sent => None,
+                mirrors::Owed::Waits(why) => Some(why),
+            };
+            return Ok((child, name, queued));
+        }
         self.start_again(child).map_err(|why| {
             format!(
                 "The subagent \"{name}\" cannot start again: the worktree it works in is gone, \
@@ -3211,7 +3298,7 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(asking, slot.setup.as_ref());
         }
-        Ok((child, name))
+        Ok((child, name, None))
     }
 
     /// Stops, in the place of the chat `asking`, the subagent it names as
@@ -3249,6 +3336,16 @@ impl Daemon {
             ));
         }
         let background = slot.at_work(Instant::now());
+        if self.mirrors.contains_key(&child) {
+            if !background {
+                return Ok((child, name, Stopped::Nothing));
+            }
+            let stopped = match self.order_away(child, &cox_core::peer::Order::Stop) {
+                Some(mirrors::Owed::Waits(_)) => Stopped::Queued,
+                _ => Stopped::Turn,
+            };
+            return Ok((child, name, stopped));
+        }
         let opener = self.slot(asking).map_or_default(|slot| slot.name.clone());
         let Some(chat) = self.chat(child) else {
             return Ok((child, name, Stopped::Nothing));
@@ -3268,7 +3365,7 @@ impl Daemon {
         );
         match stopped {
             Stopped::Turn => chat.stop(),
-            Stopped::Background | Stopped::Nothing => chat.end_background(),
+            Stopped::Background | Stopped::Nothing | Stopped::Queued => chat.end_background(),
         }
         Ok((child, name, stopped))
     }
@@ -3557,13 +3654,20 @@ impl Daemon {
         let project = slot.project;
         let project_folder = self.projects[project].folder.clone();
         let mut worktree = None;
-        setup.folder = match (setup.sketch, within.worktree) {
+        let Within::Here {
+            directory,
+            worktree: asked_worktree,
+        } = within
+        else {
+            return Err("a chat on another machine opens there".to_owned());
+        };
+        setup.folder = match (setup.sketch, asked_worktree) {
             (Some(_), Some(_)) => {
                 return Err("a subagent works in a sketch or in a worktree, not both".to_owned());
             }
             (Some(sketch), None) => {
                 let from = folder.unwrap_or_else(|| project_folder.clone());
-                let made = make_sketch(sketch, &from, within.directory.as_deref())?;
+                let made = make_sketch(sketch, &from, directory.as_deref())?;
                 setup.policy = sketch::allow(setup.policy, &made, &workflow::sketch().allow);
                 Some(made)
             }
@@ -3719,6 +3823,10 @@ impl Daemon {
     fn keep_reports(&mut self) {
         let store = Rc::clone(&self.store);
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
+            // A copy's is kept with how it stood (see [`Self::keep_mirrors`]).
+            if self.mirrors.contains_key(&slot.key) {
+                continue;
+            }
             let report = slot.whose.report();
             let Some(kept) = slot.kept.filter(|_| report != slot.kept_report) else {
                 continue;
@@ -3748,6 +3856,7 @@ impl Daemon {
             }
         }
         self.keep_reports();
+        self.keep_mirrors();
         let keys: Vec<u64> = self
             .chats
             .iter()
@@ -3857,14 +3966,19 @@ impl Daemon {
                 continue;
             };
             let conversation = chat.conversation();
-            let state = conversation.state();
+            // A chat that runs on another machine stands as its coxd says.
+            let away = self.mirrors.contains_key(&slot.key);
+            let (was, state) = match self.mirrors.get_mut(&slot.key) {
+                Some(mirror) => mirror.reviewed(slot.state),
+                None => (slot.state, conversation.state()),
+            };
             let turned = resolve::Turned::of(slot, conversation);
             let quiet = slot.resolved.is_some() || turned == Some(resolve::Turned::Merged);
             turns.extend(turned.map(|turned| (slot.key, turned)));
-            let ended = working(slot.state) && !working(state) && slot.whose.waits();
+            let ended = working(was) && !working(state) && slot.whose.waits();
             if let Some((_, report)) = slot.whose.reports() {
-                let settled = chat.background_settled();
-                (*report, slot.behind) = report.as_it_goes(slot.state, state, slot.behind, settled);
+                let settled = away || chat.background_settled();
+                (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
             }
             if ended && !quiet && shown != Some(slot.key) {
                 slot.unread = true;
@@ -3924,7 +4038,8 @@ impl Daemon {
             self.tell_news(message);
         }
         self.turned(turns);
-        for (key, stands) in stands {
+        for (key, mut stands) in stands {
+            self.mirror_stands(key, &mut stands);
             let mut heard = false;
             for (_, answer) in self.waiting.extract_if(.., |(waited, _)| *waited == key) {
                 heard |= answer.send(Ok(stands.clone())).is_ok();
@@ -5122,7 +5237,7 @@ mod tests {
                     model: None,
                     goal: None,
                     sketch: None,
-                    within: Box::new(Within {
+                    within: Box::new(Within::Here {
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5165,7 +5280,7 @@ mod tests {
                     model: None,
                     goal: None,
                     sketch: None,
-                    within: Box::new(Within {
+                    within: Box::new(Within::Here {
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5272,7 +5387,7 @@ mod tests {
                 model: None,
                 goal: None,
                 sketch: None,
-                within: Box::new(Within {
+                within: Box::new(Within::Here {
                     directory: None,
                     worktree: Some(worktrees::Asked {
                         directory: "app".to_owned(),
@@ -5339,7 +5454,10 @@ mod tests {
                 answer,
             },
         );
-        went_on.try_recv().unwrap()
+        went_on
+            .try_recv()
+            .unwrap()
+            .map(|(number, name, _)| (number, name))
     }
 
     #[test]
@@ -5773,7 +5891,10 @@ mod tests {
                     answer,
                 },
             );
-            went_on.try_recv().unwrap()
+            went_on
+                .try_recv()
+                .unwrap()
+                .map(|(number, name, _)| (number, name))
         }
 
         /// Has the chat's agent stop its subagent `subagent`, for
@@ -6425,7 +6546,7 @@ mod tests {
                 model: None,
                 goal: None,
                 sketch: None,
-                within: Box::new(Within {
+                within: Box::new(Within::Here {
                     directory: None,
                     worktree: worktree.then(|| worktrees::Asked {
                         directory: "app".to_owned(),
@@ -8067,6 +8188,511 @@ mod tests {
 
             assert_eq!(resolved(&opener.daemon, opener.key), None);
             assert!(last_prompts(&opener.agents)[0].starts_with(FOUND_IT));
+        });
+    }
+
+    /// How a copy stands where it runs, `state`, its coxd says, having
+    /// ended `turns_ended` of its turns.
+    fn there(state: cox_core::peer::Phase, turns_ended: u64) -> cox_core::peer::Stands {
+        cox_core::peer::Stands {
+            state,
+            turns_ended,
+            ..cox_core::peer::Stands::default()
+        }
+    }
+
+    /// The lines Cox sent the agent of the chat `key`, in the human's place.
+    fn cox_lines(daemon: &mut Daemon, key: u64) -> Vec<String> {
+        daemon
+            .chat(key)
+            .unwrap()
+            .conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Cox(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The opening of a chat on another machine, on the branch `fix-cart`
+    /// made from `from`.
+    fn opening(from: &str) -> cox_core::peer::Order {
+        serde_json::from_value(serde_json::json!({
+            "order": "open",
+            "project": "shop",
+            "title": "Copy",
+            "first_line": "Fix the cart.",
+            "opened_by": "Chat 1",
+            "work": {"directory": "app", "branch": "fix-cart", "from": from},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_copy_the_human_took_is_news_once_for_each_turn_that_ended() {
+        use cox_core::peer::Phase;
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let key = keyed(&daemon, away.chat().number());
+        assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Busy, 0),
+        });
+        daemon.settle();
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Idle, 1),
+        });
+        for _ in 0..5 {
+            daemon.settle();
+        }
+        let mut news = 0;
+        while let Ok(message) = told.try_recv() {
+            if matches!(message, FromDaemon::News { key: of, .. } if of == key) {
+                news += 1;
+            }
+        }
+        assert_eq!(
+            news, 1,
+            "one turn ended there: told once, not on each settle"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_comes_to_ask_the_human_is_reported_to_its_opener() {
+        use cox_core::peer::Phase;
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Busy, 0),
+        });
+        daemon.review();
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: cox_core::peer::Stands {
+                asking: Some("permission to run ls".to_owned()),
+                ..there(Phase::Asking, 0)
+            },
+        });
+        daemon.review();
+        let opener = keyed(&daemon, parent.number());
+        let told = cox_lines(&mut daemon, opener);
+        assert!(
+            told.iter().any(|told| told
+                .contains("\"Copy\" waits for the human to answer: permission to run ls")),
+            "its opener hears it, as of a subagent here: {told:?}"
+        );
+    }
+
+    #[test]
+    fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener() {
+        use cox_core::peer::{Order, Phase, Seq, Speaker};
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = keyed(&daemon, away.chat().number());
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Idle, 1),
+        });
+        daemon.settle();
+        let line = Order::Line {
+            text: "Go on.".to_owned(),
+            attached: Vec::new(),
+            from: Speaker::Parent,
+        };
+        daemon.order_away(key, &line);
+        let opener = keyed(&daemon, parent.number());
+        if let Some(slot) = daemon.slot_mut(key) {
+            slot.whose = Whose::ran(opener, None);
+        }
+        daemon.settle();
+        assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
+
+        // Its coxd took the line, but its agent did not start again.
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: cox_core::peer::Stands {
+                taken: Seq(1),
+                ..there(Phase::Closed, 1)
+            },
+        });
+        daemon.settle();
+        assert!(
+            cox_lines(&mut daemon, opener)
+                .iter()
+                .any(|told| told.contains("The subagent \"Copy\"")),
+            "its opener hears that it came to a stop"
+        );
+    }
+
+    #[test]
+    fn a_copy_not_heard_of_since_coxd_started_is_not_marked_done_with_its_parent() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        // It was at work there as the last coxd went.
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        on_daemon(async {
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let child = keyed(&daemon, away.chat().number());
+            let parent = keyed(&daemon, parent.number());
+            // The human reads it.
+            daemon.chat(child);
+            daemon.settle();
+            let (answer, mut waited) = oneshot::channel();
+            daemon.wait_chat(parent, away.chat().number(), answer);
+            assert!(
+                waited.try_recv().is_err(),
+                "agent_report waits for it, as for one at work"
+            );
+            daemon.resolve(parent, ResolvedBy::Human);
+            assert_eq!(
+                (
+                    daemon.slot(child).unwrap().resolved.is_some(),
+                    store.owed(away).unwrap().len()
+                ),
+                (false, 0),
+                "how it stands there is not known yet: it may be at work, as it was"
+            );
+        });
+    }
+
+    #[test]
+    fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again() {
+        use cox_core::peer::{Phase, Seq, Stands};
+        let (from, fixed) = ("1111111aaaa", "2222222bbbb");
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening(from)])
+            .unwrap();
+        store.took(away, Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        on_daemon(async {
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (internal, mut heard) = unbounded_channel();
+            let spawns: Rc<dyn Spawns> = agents.clone();
+            let mut daemon = Daemon::new(
+                home.to_path_buf(),
+                false,
+                Rc::clone(&store),
+                spawns,
+                internal,
+            );
+            let opener = keyed(&daemon, parent.number());
+            let copy = keyed(&daemon, away.chat().number());
+            submit(&mut daemon, opener);
+            pump(&mut daemon, &mut heard).await;
+
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: Stands {
+                    commit: Some(fixed.to_owned()),
+                    uncommitted: 1,
+                    taken: Seq::OPEN,
+                    ..there(Phase::Idle, 1)
+                },
+            });
+            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                away,
+                fetched: Ok(crate::machines::Fetched {
+                    commit: fixed.to_owned(),
+                    past: 1,
+                }),
+            });
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                daemon.slot(copy).unwrap().whose.report(),
+                Some(Report::Pending),
+                "its opener is at work, and hears it once its turn ends"
+            );
+        });
+
+        let (mut again, _told) = daemon_of(&store, &home);
+        let copy = keyed(&again, away.chat().number());
+        assert_eq!(
+            again.slot(copy).unwrap().whose.report(),
+            Some(Report::Pending)
+        );
+        assert_eq!(
+            again.stands(copy).unwrap().back.as_deref(),
+            Some(
+                "Fetched `cox-sub/fix-cart` at `2222222`, 1 commit past `1111111`; 1 file is \
+                 left uncommitted on `sub`."
+            ),
+            "it says what came back as the last coxd heard it"
+        );
+    }
+
+    #[test]
+    fn a_copy_done_is_owed_its_closing_once_however_often_coxd_starts() {
+        use cox_core::peer::{Order, Seq};
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        store.took(away, Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        let home = TempDir::new();
+        on_daemon(async {
+            for _ in 0..2 {
+                let (mut daemon, _told) = daemon_of(&store, &home);
+                let copy = keyed(&daemon, away.chat().number());
+                daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                    away,
+                    stands: there(cox_core::peer::Phase::Idle, 1),
+                });
+                daemon.settle();
+                daemon.resolve(copy, ResolvedBy::Human);
+                daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                    away,
+                    fetched: Err("it timed out".to_owned()),
+                });
+                daemon.settle();
+            }
+        });
+        let closes = store
+            .owed(away)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, order)| matches!(order, Order::Close { .. }))
+            .count();
+        assert_eq!(closes, 1);
+    }
+
+    /// A copy of a chat that runs on `sub`, on the branch `fix-cart` made
+    /// from `1111111`, opened there, which the chat `Chat 1` opened, whose
+    /// report it heard: answers the copy and the chat that opened it.
+    fn opened_away(store: &Store) -> (cox_core::store::Away, ChatId) {
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        store
+            .keep_repository(away, Path::new("/sub/shop/directories/app"))
+            .unwrap();
+        store.took(away, cox_core::peer::Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        (away, parent)
+    }
+
+    #[test]
+    fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later() {
+        use cox_core::peer::{Phase, Stands};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (away, parent) = opened_away(&store);
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            let opener = keyed(&daemon, parent.number());
+            if let Some(slot) = daemon.slot_mut(copy) {
+                slot.whose = Whose::ran(opener, None);
+            }
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: Stands {
+                    commit: Some("2222222".to_owned()),
+                    ..there(Phase::Idle, 1)
+                },
+            });
+            daemon.settle();
+            assert!(
+                daemon.slot(copy).unwrap().at_work(Instant::now()),
+                "it is fetched"
+            );
+
+            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                away,
+                fetched: Err("ssh: connect to host sub port 22: Operation timed out".to_owned()),
+            });
+            daemon.settle();
+            assert!(!daemon.slot(copy).unwrap().at_work(Instant::now()));
+            assert!(
+                cox_lines(&mut daemon, opener)
+                    .iter()
+                    .any(|told| told.contains(
+                        "Its branch could not be fetched from `sub`: ssh: connect to host sub port \
+                     22: Operation timed out"
+                    )),
+                "its report says why"
+            );
+            let mut heard = daemon.away_heard.take().unwrap();
+            assert!(heard.try_recv().is_err(), "not fetched again at once");
+            // allow-sleep: the clock is the test's, paused, and only moves on
+            tokio::time::sleep(Duration::from_mins(1)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                matches!(heard.try_recv(), Ok(mirrors::AwaySaid::Refetch { key }) if key == copy),
+                "fetched again once a while passed"
+            );
+        });
+    }
+
+    #[test]
+    fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let (away, parent) = opened_away(&store);
+        store
+            .owe(
+                away,
+                &cox_core::peer::Order::Line {
+                    text: "Go on.".to_owned(),
+                    attached: Vec::new(),
+                    from: cox_core::peer::Speaker::Parent,
+                },
+            )
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let copy = keyed(&daemon, away.chat().number());
+        let opener = keyed(&daemon, parent.number());
+        if let Some(slot) = daemon.slot_mut(copy) {
+            slot.whose = Whose::ran(opener, None);
+        }
+        for _ in 0..2 {
+            daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
+            daemon.settle();
+        }
+        let gone: Vec<String> = cox_lines(&mut daemon, opener)
+            .into_iter()
+            .filter(|told| told.contains("Its chat is gone from `sub`"))
+            .collect();
+        assert_eq!(gone.len(), 1, "{gone:?}");
+        assert_ne!(
+            daemon.slot(copy).unwrap().whose.report(),
+            Some(Report::Pending),
+            "nor owed it again"
+        );
+        assert!(daemon.slot(copy).unwrap().resolved.is_some());
+        assert_eq!(store.owed(away).unwrap(), [], "nothing is owed it");
+        assert!(store.away().unwrap()[0].closing, "nor its closing");
+    }
+
+    #[test]
+    fn a_copy_whose_opening_never_reached_its_machine_is_not_kept() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let copy = keyed(&daemon, away.chat().number());
+        let (answer, answered) = oneshot::channel();
+        let opened = crate::agent::mcp::OpenedChat {
+            number: away.chat().number(),
+            name: "Copy".to_owned(),
+            folder: None,
+            withheld: crate::agent::setup::Withheld::default(),
+        };
+        daemon.told_away(
+            copy,
+            mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
+            opened,
+            answer,
+        );
+        let why = answered.blocking_recv().unwrap().unwrap_err();
+        assert!(
+            why.starts_with("`sub` cannot take the subagent: it cannot be reached"),
+            "{why}"
+        );
+        assert!(daemon.slot(copy).is_none());
+        assert_eq!(store.away().unwrap(), []);
+        assert_eq!(store.chats().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_agent_that_waits_for_a_copy_whose_machine_cannot_be_reached_hears_so_after_a_while() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (away, parent) = opened_away(&store);
+            store.keep_report(away.chat(), Some("working")).unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            let opener = keyed(&daemon, parent.number());
+            // `sub` is left out of the settings.
+            let (said, _) = unbounded_channel();
+            let me = cox_core::peer::Peer {
+                install: "home-1".to_owned().try_into().unwrap(),
+                speaks: cox_core::peer::SPEAKS,
+                build: "a test".to_owned(),
+            };
+            daemon.machines = Some(Rc::new(crate::machines::Machines::new(
+                Rc::clone(&store),
+                me,
+                Vec::new(),
+                crate::machines::Dial::ssh(),
+                said,
+            )));
+            let mut heard = daemon.away_heard.take().unwrap();
+            let (answer, mut answered) = oneshot::channel();
+            daemon.wait_chat(opener, away.chat().number(), answer);
+            assert!(answered.try_recv().is_err(), "it waits a while first");
+
+            // allow-sleep: the clock is the test's, paused, and only moves on
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            while let Ok(said) = heard.try_recv() {
+                daemon.hear_away(said);
+            }
+            let waited = answered.try_recv().unwrap().unwrap();
+            let unreachable = waited.unreachable.unwrap();
+            assert!(
+                unreachable.starts_with("runs on `sub`, which Cox cannot reach since ")
+                    && unreachable.ends_with(
+                        "(the settings list no machine named `sub`); it was at work as last \
+                         heard of"
+                    ),
+                "{unreachable}"
+            );
+            assert_eq!(
+                daemon.slot(copy).unwrap().whose.report(),
+                Some(Report::Working),
+                "its report is owed still, once it is heard of"
+            );
         });
     }
 }

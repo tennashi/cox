@@ -304,7 +304,9 @@ pub enum ChatRequest {
     ContinueChat {
         subagent: Subagent,
         text: String,
-        answer: oneshot::Sender<Result<(i64, String), String>>,
+        /// Its number and title, and what the agent is to know of where the
+        /// line is, when it did not go at once.
+        answer: oneshot::Sender<Result<WentOn, String>>,
     },
     /// Stop the chat `subagent` names, one the chat opened, as the human
     /// stops a chat: its turn, or, once that ended, what its agent runs in
@@ -354,15 +356,38 @@ pub struct Whereabouts {
 }
 
 /// Where a chat an agent opens works, beside what its setup says.
-#[derive(Debug, Default)]
-pub struct Within {
-    /// The project's directory a sketch of the project is a worktree of,
-    /// when the project's folder is no repository.
-    pub directory: Option<String>,
-    /// The worktree Cox makes for the chat to work in, when it is to work
-    /// in one.
-    pub worktree: Option<crate::worktrees::Asked>,
+#[derive(Debug)]
+pub enum Within {
+    /// On this machine.
+    Here {
+        /// The project's directory a sketch of the project is a worktree
+        /// of, when the project's folder is no repository.
+        directory: Option<String>,
+        /// The worktree Cox makes for the chat to work in, when it is to
+        /// work in one.
+        worktree: Option<crate::worktrees::Asked>,
+    },
+    /// On the machine of the settings named `machine`, whose coxd runs
+    /// it, in a worktree it makes there as `worktree` says, whose branch
+    /// comes back here.
+    On {
+        machine: String,
+        worktree: crate::worktrees::Asked,
+    },
 }
+
+impl Default for Within {
+    fn default() -> Self {
+        Self::Here {
+            directory: None,
+            worktree: None,
+        }
+    }
+}
+
+/// A subagent sent its next line: its number and title, and what its
+/// agent is to know of where the line is, when it did not go at once.
+pub type WentOn = (i64, String, Option<String>);
 
 /// What `agent_stop` stopped of a subagent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,6 +400,9 @@ pub enum Stopped {
     Background,
     /// Nothing: it was not at work.
     Nothing,
+    /// Nothing yet: it runs on a machine Cox cannot reach now, which is
+    /// told once Cox reaches it.
+    Queued,
 }
 
 /// A chat an agent names to `agent_report`, `agent_continue` or
@@ -412,6 +440,12 @@ pub struct Waited {
     /// asking the human: Cox leaves a sketch open, as the human ends it,
     /// so the agent that opened it is told to mark it done.
     pub sketch: Option<i64>,
+    /// What came back here of its work on another machine, as its branch
+    /// fetched, if it runs on one.
+    pub back: Option<String>,
+    /// Why Cox cannot tell how it stands now: it runs on another machine,
+    /// which Cox cannot reach, and was at work as last heard of.
+    pub unreachable: Option<String>,
 }
 
 impl Waited {
@@ -432,12 +466,17 @@ impl Waited {
     }
 
     /// `told`, followed by how CI ended on the pull requests it opened, if
-    /// it ended on any.
+    /// it ended on any, and what came back of its work, if it runs on
+    /// another machine.
     #[must_use]
     pub fn with_ci(&self, mut told: String) -> String {
         if !self.ci.is_empty() {
             told.push_str("\n\n");
             told.push_str(&self.ci.join("\n"));
+        }
+        if let Some(back) = &self.back {
+            told.push_str("\n\n");
+            told.push_str(back);
         }
         told
     }

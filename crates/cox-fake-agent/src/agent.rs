@@ -414,6 +414,7 @@ impl<W: Write> Agent<W> {
             Step::Call(call) => self.call(session, call),
             Step::Sleep(milliseconds) => return self.pause(Duration::from_millis(*milliseconds)),
             Step::WaitFor(Event::Steer) => return self.wait_for_steer(),
+            Step::WaitFor(Event::File(path)) => return self.wait_for_file(Path::new(&text(path))),
             Step::Stderr(line) => eprintln!("{}", text(line)),
             Step::Fail(error) => return Went::Failed(text(error)),
             Step::Limit(error) => return Went::Limited(text(error)),
@@ -604,6 +605,18 @@ impl<W: Write> Agent<W> {
                 Ok(message) => self.hold(message),
             }
         }
+    }
+
+    /// Waits until a file is at `path`, unless Cox cancels the turn or
+    /// goes first.
+    fn wait_for_file(&mut self, path: &Path) -> Went {
+        while !path.exists() {
+            let went = self.pause(Duration::from_millis(50));
+            if !matches!(went, Went::On) {
+                return went;
+            }
+        }
+        Went::On
     }
 
     /// Whether Cox has cancelled the turn, among what it sent so far.

@@ -300,6 +300,19 @@ pub struct Asked {
     pub from: Option<String>,
 }
 
+/// Where a worktree as `asked` says, of a directory of the project in
+/// `project`, starts, as [`make`] would take it: the repository of the
+/// directory, and the full id of the commit.
+///
+/// # Errors
+///
+/// When the project has no such directory, or it is no repository, or
+/// a worktree of another, or has no such commit, or the branch is no name
+/// Git takes, with why.
+pub fn start_of(project: &Path, asked: &Asked) -> Result<(PathBuf, String), String> {
+    plan(project, asked).map(|planned| (planned.repository, planned.commit))
+}
+
 /// Makes a worktree as `asked` says, of a directory of the project in
 /// `project`, for the chat kept as `chat`, in [`WORKTREES`] in the
 /// project's folder, in a folder of the directory's name, named after

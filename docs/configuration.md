@@ -144,6 +144,20 @@ agent logged in.
 A machine that is wrong, or named twice, is left out, and the log says
 why.
 
+A chat's agent runs a subagent on a machine of the list with the
+`machine` argument of Cox's `agent` tool, with a `worktree` and its
+`branch`. Cox pushes the commit the worktree starts from to the machine's
+repository, and the Cox there runs the subagent's chat in a worktree of
+its own, with no stage and only Cox's `run_command`, and goes on while
+this machine sleeps. This machine keeps a copy of the chat, under the
+chat that ran it, and catches up once when it is back: the report of a
+turn that ended meanwhile comes then, once. Each time a turn ends, Cox
+fetches the branch into this machine's repository as
+`refs/remotes/cox-<machine>/<branch>`. What you type into the copy, and
+what the agent sends it with `agent_continue` or `agent_stop`, goes to the
+machine, or waits until Cox reaches it again. When the machine cannot be
+reached as `agent` is called, the call fails and nothing is opened.
+
 ### Telemetry
 
 `coxd` can send how long its work for the phone's page takes as

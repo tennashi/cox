@@ -51,6 +51,7 @@ impl Runner {
                     agents,
                     path: std::env::var_os("PATH").unwrap_or_default(),
                     exe: None,
+                    dial: None,
                 };
                 coxd::daemon::process::run(
                     &socket,
@@ -116,6 +117,17 @@ impl Runner {
     pub fn settings(&self, handle: &Handle) -> Vec<Setting> {
         let (kept, chat) = self.guest(handle);
         kept.settings(chat).unwrap()
+    }
+
+    /// Whether the chat it runs for `handle` is marked done, as its home
+    /// closed it.
+    pub fn closed(&self, handle: &Handle) -> bool {
+        let (kept, chat) = self.guest(handle);
+        let chats = kept.chats().unwrap();
+        chats
+            .iter()
+            .find(|kept| kept.id == chat)
+            .is_some_and(|kept| kept.resolved.is_some())
     }
 
     fn guest(&self, handle: &Handle) -> (Store, ChatId) {

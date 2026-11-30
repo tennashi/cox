@@ -26,6 +26,7 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
                 agents: coxd::agents::Agents::new(Vec::new(), Vec::new(), Vec::new()),
                 path: std::env::var_os("PATH").unwrap_or_default(),
                 exe: None,
+                dial: None,
             };
             coxd::daemon::process::run(
                 &socket,

@@ -37,6 +37,9 @@ pub struct Launcher {
     /// The `cox` that runs, which the agent runs to reach Cox's own tools,
     /// if it is known.
     pub exe: Option<PathBuf>,
+    /// How the other machines of the settings are reached, when not over
+    /// `ssh`, as in a test.
+    pub dial: Option<crate::machines::Dial>,
 }
 
 impl Spawns for Launcher {
@@ -46,6 +49,10 @@ impl Spawns for Launcher {
 
     fn subagents(&self) -> Subagents {
         crate::settings::Saved::read().subagents
+    }
+
+    fn dial(&self) -> crate::machines::Dial {
+        self.dial.clone().unwrap_or_else(crate::machines::Dial::ssh)
     }
 
     /// Starts the agent kept as `agent` working in `cwd`, as `start`

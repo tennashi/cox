@@ -305,8 +305,20 @@ pub enum Answered {
     Guests {
         guests: Vec<Hosted>,
     },
+    /// The runner keeps no chat of the handle told or followed: it was
+    /// deleted there, as with its project, or never opened. A runner of
+    /// an older build answers that the order comes before the first.
+    Gone,
     #[serde(other)]
     Unknown,
+}
+
+/// The ref home pushes the commit a chat on `branch` starts from to, in
+/// the repository on the runner, before it opens the chat there. The
+/// runner lets go of it once it closes the chat.
+#[must_use]
+pub fn start_ref(branch: &str) -> String {
+    format!("refs/cox/from/{branch}")
 }
 
 /// A chat a runner runs for the home that asked, as [`Ask::Guests`]
@@ -576,8 +588,17 @@ pub struct Stands {
     pub taken: Seq,
     /// The commit its branch is at, as of the last turn that ended.
     pub commit: Option<String>,
+    /// How many files its worktree changed that no commit holds, as of
+    /// the last turn that ended.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub uncommitted: u64,
     /// What its agent's tools ask of home, not answered yet.
     pub wanted: Vec<Wanted>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "as serde asks it")]
+const fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// Whose move it is in a chat, as its runner says. A state this Cox
@@ -917,6 +938,24 @@ mod tests {
                 "guests": [{"handle": "home-1/42", "taken": 3}],
             }}}),
         );
+        let stands = Stands {
+            uncommitted: 2,
+            ..Stands::default()
+        };
+        crosses(
+            &stands,
+            &json!({
+                "state": "unknown", "said": null, "asking": null, "turns_ended": 0,
+                "taken": 0, "commit": null, "wanted": [], "uncommitted": 2,
+            }),
+        );
+        assert_eq!(
+            serde_json::to_value(Stands::default())
+                .unwrap()
+                .get("uncommitted"),
+            None,
+            "an older Cox reads the same head as before"
+        );
         let spec: Spec = read(json!({
             "project": "cox",
             "title": "Chat",
@@ -961,6 +1000,13 @@ mod tests {
     }
 
     #[test]
+    fn a_home_of_an_older_build_reads_a_chat_gone_as_what_it_does_not_know() {
+        crosses(&Answered::Gone, &json!({ "answer": "gone" }));
+        let gone = serde_json::to_value(Answered::Gone).unwrap();
+        assert_eq!(read::<older::Answered>(gone), older::Answered::Unknown);
+    }
+
+    #[test]
     fn a_runner_of_an_older_build_reads_the_list_of_guests_as_what_it_does_not_know() {
         let asked = serde_json::to_value(Ask::Guests).unwrap();
         assert_eq!(read::<older::Ask>(asked), older::Ask::Unknown);
@@ -1002,6 +1048,7 @@ mod tests {
                     turns_ended: 2,
                     taken: Seq(5),
                     commit: Some("61790c6".to_owned()),
+                    uncommitted: 0,
                     wanted: vec![Wanted {
                         id: 3,
                         tool: "wiki_write".to_owned(),
@@ -1270,7 +1317,7 @@ mod tests {
             .unwrap();
         let parent = home.add_chat(None, "Parent").unwrap();
         let away = home
-            .add_chat_away(parent, None, "Copy", None, "sub")
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
             .unwrap();
 
         let read = runner.since(chat, Rev::default()).unwrap();

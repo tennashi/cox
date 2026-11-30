@@ -107,6 +107,8 @@ impl Guest {
 struct BranchHead {
     turns_ended: u64,
     commit: Option<String>,
+    /// How many files the worktree changed that no commit holds.
+    uncommitted: u64,
 }
 
 /// A line a guest's home sent its agent.
@@ -294,6 +296,31 @@ fn install() -> InstallId {
     InstallId::try_from(name).expect("letters and digits name an install")
 }
 
+/// How many files the worktree `folder` changed that no commit holds, as
+/// `git status` counts them: none when Git cannot say.
+fn uncommitted(folder: &Path) -> u64 {
+    cox_git::git::run(folder, &["status", "--porcelain"]).map_or(0, |said| {
+        u64::try_from(said.lines().count()).unwrap_or(u64::MAX)
+    })
+}
+
+/// Lets go of the commit the guest that works in the worktree `folder`
+/// started from, as its home pushed it (see [`peer::start_ref`]), once
+/// the guest is closed: its branch holds what it needs of it.
+fn let_go_of_start(folder: &Path) {
+    let start = cox_git::git::run(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|branch| peer::start_ref(branch.trim()))
+        .and_then(|start| cox_git::git::run(folder, &["update-ref", "-d", &start]));
+    if let Err(why) = start {
+        tracing::debug!("the commit a guest started from is held still: {why}");
+    }
+}
+
+/// Whether `orders` open a guest: the first of them is its opening.
+fn opens(orders: &[(Seq, Order)]) -> bool {
+    orders.first().is_some_and(|(seq, _)| *seq == Seq::OPEN)
+}
+
 /// What a guest's conversation stands as, said as a home reads it.
 const fn phase(state: State) -> Phase {
     match state {
@@ -433,9 +460,13 @@ impl Daemon {
             } => self
                 .place(&project, &directory, origin.as_deref())
                 .map(|repository| Answered::Placed { repository }),
+            Ask::Tell { handle, orders } if !self.hosts(&handle) && !opens(&orders) => {
+                Ok(Answered::Gone)
+            }
             Ask::Tell { handle, orders } => self
                 .tell_guest(&handle, orders)
                 .map(|taken| Answered::Told { taken }),
+            Ask::Follow { handle, .. } if !self.hosts(&handle) => Ok(Answered::Gone),
             Ask::Follow { handle, since } => {
                 self.follow(id, handle, since).map(|()| Answered::Following)
             }
@@ -447,6 +478,14 @@ impl Daemon {
                 Err("this Cox, of an older build, does not know what was asked".to_owned())
             }
         }
+    }
+
+    /// Whether coxd keeps a chat for the guest `handle`, done or not.
+    fn hosts(&self, handle: &Handle) -> bool {
+        self.guests
+            .runs
+            .get(handle)
+            .is_some_and(|guest| self.slot(guest.key).is_some())
     }
 
     /// The guests coxd runs for the home of the connection `id`, but
@@ -702,13 +741,14 @@ impl Daemon {
     /// branch its home holds. Closed again, it stays as it is.
     fn close_guest(&mut self, key: u64, have: Option<&str>) {
         self.resolve(key, ResolvedBy::Agent);
-        let Some(have) = have else {
-            return;
-        };
         let Some(slot) = self.slot(key) else {
             return;
         };
         let Some(folder) = slot.setup.as_ref().and_then(|setup| setup.folder.clone()) else {
+            return;
+        };
+        let_go_of_start(&folder);
+        let Some(have) = have else {
             return;
         };
         let said = if slot.at_work(Instant::now()) {
@@ -853,15 +893,19 @@ impl Daemon {
             .as_ref()
             .and_then(|setup| setup.folder.clone());
         let guest = self.guests.runs.get_mut(handle)?;
-        let commit = match &guest.head {
-            Some(head) if head.turns_ended == turns_ended => head.commit.clone(),
+        let (commit, uncommitted) = match &guest.head {
+            Some(head) if head.turns_ended == turns_ended => {
+                (head.commit.clone(), head.uncommitted)
+            }
             _ => {
                 let commit = folder.as_deref().and_then(worktrees::head);
+                let uncommitted = folder.as_deref().map_or(0, uncommitted);
                 guest.head = Some(BranchHead {
                     turns_ended,
                     commit: commit.clone(),
+                    uncommitted,
                 });
-                commit
+                (commit, uncommitted)
             }
         };
         let conversation = self.chat(key)?.conversation();
@@ -872,6 +916,7 @@ impl Daemon {
             turns_ended,
             taken,
             commit,
+            uncommitted,
             wanted: Vec::new(),
         })
     }

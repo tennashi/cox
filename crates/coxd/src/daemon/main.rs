@@ -52,6 +52,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
                 tracing::error!("the agents get no tools of Cox's own: {error}");
             })
             .ok(),
+        dial: None,
     };
     let telemetry = crate::telemetry::Telemetry::read();
     let ran = crate::daemon::process::run(
