@@ -227,7 +227,8 @@ fn reports(entries: &[Entry]) -> Vec<String> {
 
 #[test]
 fn a_subagent_on_another_machine_works_on_while_home_is_away_and_reports_once_it_is_back() {
-    let runner = Runner::start(&subagent_s_turns());
+    let home_gone = scratch::made("away-signal").join("home-gone");
+    let runner = Runner::start(&subagent_s_turns(&home_gone));
     let (folder, project, app, from) = made_home();
     let mut home = Home::start(folder.clone(), runner.homes());
     let parent = home.open(&project);
@@ -261,12 +262,14 @@ fn a_subagent_on_another_machine_works_on_while_home_is_away_and_reports_once_it
         .unwrap();
     let worktree = runner.projects.join("shop/worktrees/app/fix-cart");
     let home = home.away(|| {
+        assert_eq!(runner.turns_ended(&handle), 0, "it works as home goes");
         run_git(
             &worktree,
             &["commit", "--quiet", "--allow-empty", "-m", "Fix the cart"],
         )
         .unwrap();
         std::fs::write(worktree.join("notes.txt"), "not yet").unwrap();
+        std::fs::write(&home_gone, "").unwrap();
         waits::until("the subagent ends its turn while home is away", || {
             runner.turns_ended(&handle) == 1
         });
@@ -379,15 +382,16 @@ fn made_home() -> (PathBuf, PathBuf, PathBuf, String) {
     (folder, project, app, from)
 }
 
-/// What the subagent does on the other machine: a first turn long enough
-/// for home to go away while it works, and a second once told to go on.
-fn subagent_s_turns() -> serde_json::Value {
+/// What the subagent does on the other machine: a first turn that ends
+/// only once the file `home_gone` is there, as the test makes it once home
+/// went away, and a second once told to go on.
+fn subagent_s_turns(home_gone: &Path) -> serde_json::Value {
     json!({ "turns": [
         // Ahead of the first, as for the parent's.
         { "when": "Go on", "steps": [{ "say": "Went on with it." }] },
         { "when": "cart", "steps": [
             { "say": "Hello from the other machine." },
-            { "sleep": 6000 },
+            { "wait_for": { "file": home_gone } },
             { "say": "Done with the cart." },
         ] },
     ] })

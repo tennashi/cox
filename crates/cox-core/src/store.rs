@@ -262,11 +262,20 @@ CREATE TABLE away (
     repository TEXT,
     -- The place of the last order owed it, from 1, its opening.
     owed INTEGER NOT NULL DEFAULT 0,
-    -- How many of its turns had ended as the chat that opened it last
-    -- heard its report.
-    reported INTEGER NOT NULL DEFAULT 0,
-    -- The commit of its branch this Cox fetched last.
-    fetched TEXT
+    -- Whether its closing was owed it, once done: it is owed once.
+    closing INTEGER NOT NULL DEFAULT 0,
+    -- How it stood as this Cox last looked, as the word of its state, and
+    -- how many of its turns had ended there then: at work, with none
+    -- ended, until this Cox looked.
+    stood TEXT,
+    turns INTEGER NOT NULL DEFAULT 0,
+    -- What came back of its work, as its report says, kept with the report
+    -- in the same write.
+    back TEXT,
+    -- The commit of its branch this Cox fetched last, at first the one it
+    -- started from, and how many commits that is past it.
+    fetched TEXT,
+    past INTEGER NOT NULL DEFAULT 0
 );
 -- The orders owed a chat that runs elsewhere, as JSON, by their place,
 -- until the Cox that runs it took them.
@@ -444,8 +453,12 @@ const UPGRADES: &[&str] = &[
     "ALTER TABLE away ADD COLUMN work TEXT;
      ALTER TABLE away ADD COLUMN repository TEXT;
      ALTER TABLE away ADD COLUMN owed INTEGER NOT NULL DEFAULT 0;
-     ALTER TABLE away ADD COLUMN reported INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE away ADD COLUMN closing INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE away ADD COLUMN stood TEXT;
+     ALTER TABLE away ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE away ADD COLUMN back TEXT;
      ALTER TABLE away ADD COLUMN fetched TEXT;
+     ALTER TABLE away ADD COLUMN past INTEGER NOT NULL DEFAULT 0;
      CREATE TABLE outbox (
          chat INTEGER NOT NULL REFERENCES away (chat),
          seq INTEGER NOT NULL,
@@ -792,13 +805,33 @@ pub struct KeptAway {
     pub work: Option<Work>,
     /// Where the repository of that worktree's directory is there.
     pub repository: Option<PathBuf>,
-    /// How many of its turns had ended as the chat that opened it last
-    /// heard its report.
-    pub reported: u64,
-    /// The commit of its branch this Cox fetched last.
+    /// How it stood as this Cox last looked, with what its report says.
+    pub seen: Seen,
+    /// The commit of its branch this Cox fetched last, at first the one it
+    /// started from.
     pub fetched: Option<String>,
+    /// How many commits that is past the one it started from.
+    pub past: u64,
     /// Whether orders are owed it that the Cox that runs it did not take.
     pub owes: bool,
+    /// The place of the last line, or its opening, owed it and not taken.
+    pub awaited: Seq,
+    /// Whether its closing was owed it.
+    pub closing: bool,
+}
+
+/// How a copy of a chat that runs elsewhere stood as this Cox last looked,
+/// and what its report says of what came back of its work: kept with the
+/// report its opener is owed, so that a Cox that starts tells it as it
+/// was, and once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The word of its state, or `None` before this Cox looked, when it
+    /// is taken to be at work.
+    pub stood: Option<String>,
+    /// How many of its turns had ended there.
+    pub turns: u64,
+    pub back: Option<String>,
 }
 
 /// A chat this Cox runs for another's, its home, as [`Store::guests`]
@@ -1369,16 +1402,18 @@ impl Store {
     ) -> anyhow::Result<Away> {
         let transaction = self.connection.unchecked_transaction()?;
         let chat = self.add_chat_under(parent, project, name, setup)?;
-        let work = owed
-            .iter()
-            .find_map(|order| match order {
-                Order::Open(spec) => Some(serde_json::to_string(&spec.work)),
-                _ => None,
-            })
-            .transpose()?;
+        let work = owed.iter().find_map(|order| match order {
+            Order::Open(spec) => Some(&spec.work),
+            _ => None,
+        });
         transaction.execute(
-            "INSERT INTO away (chat, machine, work) VALUES (?1, ?2, ?3)",
-            params![chat.0, machine, work],
+            "INSERT INTO away (chat, machine, work, fetched) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                chat.0,
+                machine,
+                work.map(serde_json::to_string).transpose()?,
+                work.map(|work| &work.from),
+            ],
         )?;
         for order in owed {
             owe_in(&transaction, chat, order)?;
@@ -1449,30 +1484,76 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps that the chat that opened the copy `away` heard its report
-    /// once `turns` of its turns had ended.
+    /// Keeps how the copy `away` stood as this Cox looked, `seen`, and
+    /// the report its opener is owed, `report`, as [`Self::keep_report`]
+    /// keeps it, in one write.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, leaving it as it was.
+    pub fn keep_seen(&self, away: Away, report: Option<&str>, seen: &Seen) -> anyhow::Result<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute(
+            "UPDATE chats SET report = ?2 WHERE id = ?1",
+            params![away.0.0, report],
+        )?;
+        transaction.execute(
+            "UPDATE away SET stood = ?2, turns = ?3, back = ?4 WHERE chat = ?1",
+            params![away.0.0, seen.stood, i64::try_from(seen.turns)?, seen.back],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Keeps that this Cox fetched the copy `away`'s branch at `commit`,
+    /// `past` commits past the one it started from.
     ///
     /// # Errors
     ///
     /// When the database cannot be written.
-    pub fn keep_reported(&self, away: Away, turns: u64) -> anyhow::Result<()> {
+    pub fn keep_fetched(&self, away: Away, commit: &str, past: u64) -> anyhow::Result<()> {
         self.connection.execute(
-            "UPDATE away SET reported = ?2 WHERE chat = ?1",
-            params![away.0.0, i64::try_from(turns)?],
+            "UPDATE away SET fetched = ?2, past = ?3 WHERE chat = ?1",
+            params![away.0.0, commit, i64::try_from(past)?],
         )?;
         Ok(())
     }
 
-    /// Keeps that this Cox fetched the copy `away`'s branch at `commit`.
+    /// Owes the copy `away` its closing, with the commit `have` its home
+    /// holds, unless it was owed it already: answers whether it is owed
+    /// now.
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
-    pub fn keep_fetched(&self, away: Away, commit: &str) -> anyhow::Result<()> {
-        self.connection.execute(
-            "UPDATE away SET fetched = ?2 WHERE chat = ?1",
-            params![away.0.0, commit],
+    /// When the copy is not kept, or the database cannot be written.
+    pub fn owe_close(&self, away: Away, have: Option<&str>) -> anyhow::Result<bool> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let closing = transaction.execute(
+            "UPDATE away SET closing = 1 WHERE chat = ?1 AND closing = 0",
+            [away.0.0],
         )?;
+        if closing == 0 {
+            return Ok(false);
+        }
+        let close = Order::Close {
+            have: have.map(str::to_owned),
+        };
+        owe_in(&transaction, away.0, &close)?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Owes the copy `away` nothing more, nor its closing, as when the Cox
+    /// there refused to open it.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, leaving it as it was.
+    pub fn owe_nothing(&self, away: Away) -> anyhow::Result<()> {
+        let transaction = self.connection.unchecked_transaction()?;
+        transaction.execute("DELETE FROM outbox WHERE chat = ?1", [away.0.0])?;
+        transaction.execute("UPDATE away SET closing = 1 WHERE chat = ?1", [away.0.0])?;
+        transaction.commit()?;
         Ok(())
     }
 
@@ -1486,10 +1567,15 @@ impl Store {
     pub fn away(&self) -> anyhow::Result<Vec<KeptAway>> {
         let mut statement = self.connection.prepare(
             "SELECT away.chat, away.cursor, away.machine, chats.resolved_at IS NOT NULL,
-                 away.work, away.repository, away.reported, away.fetched,
-                 EXISTS (SELECT 1 FROM outbox WHERE outbox.chat = away.chat)
+                 away.work, away.repository, away.stood, away.turns, away.back,
+                 away.fetched, away.past,
+                 EXISTS (SELECT 1 FROM outbox WHERE outbox.chat = away.chat),
+                 (SELECT IFNULL(MAX(seq), 0) FROM outbox WHERE outbox.chat = away.chat
+                     AND json_extract(owed, '$.order') IN ('open', 'line')),
+                 away.closing
              FROM away JOIN chats ON chats.id = away.chat ORDER BY away.chat",
         )?;
+        let count = |count: i64| u64::try_from(count).unwrap_or_default();
         let copies = statement.query_map([], |row| {
             let work: Option<String> = row.get(4)?;
             let repository: Option<String> = row.get(5)?;
@@ -1500,9 +1586,16 @@ impl Store {
                 done: row.get(3)?,
                 work: work.and_then(|work| serde_json::from_str(&work).ok()),
                 repository: repository.map(PathBuf::from),
-                reported: u64::try_from(row.get::<_, i64>(6)?).unwrap_or_default(),
-                fetched: row.get(7)?,
-                owes: row.get(8)?,
+                seen: Seen {
+                    stood: row.get(6)?,
+                    turns: count(row.get(7)?),
+                    back: row.get(8)?,
+                },
+                fetched: row.get(9)?,
+                past: count(row.get(10)?),
+                owes: row.get(11)?,
+                awaited: Seq(count(row.get(12)?)),
+                closing: row.get(13)?,
             })
         })?;
         Ok(copies.collect::<Result<_, _>>()?)
@@ -3181,8 +3274,23 @@ impl Record {
 /// Every write of an entry or a turn's end by this Cox passes here, which
 /// refuses a copy of a chat that runs elsewhere: a row written to it here
 /// would be none of what the chat holds where it runs.
+fn written(transaction: &Connection, chat: ChatId) -> anyhow::Result<i64> {
+    transaction
+        .prepare_cached(
+            "UPDATE chats SET rev = rev + 1
+             WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM away WHERE chat = ?1)
+             RETURNING rev",
+        )?
+        .query_row([chat.0], |row| row.get(0))
+        .optional()?
+        .with_context(|| {
+            format!("chat {chat} is not kept, or is a copy of one that runs elsewhere")
+        })
+}
+
 /// Owes the copy kept as `chat` `order`, after the last owed it, in
-/// `transaction`, and answers its place.
+/// `transaction`, and answers its place. A line owed it after its closing
+/// sets it to work again, to be closed again once done.
 fn owe_in(transaction: &Connection, chat: ChatId, order: &Order) -> anyhow::Result<Seq> {
     let seq: i64 = transaction
         .query_row(
@@ -3196,21 +3304,10 @@ fn owe_in(transaction: &Connection, chat: ChatId, order: &Order) -> anyhow::Resu
         "INSERT INTO outbox (chat, seq, owed) VALUES (?1, ?2, ?3)",
         params![chat.0, seq, serde_json::to_string(order)?],
     )?;
+    if matches!(order, Order::Line { .. }) {
+        transaction.execute("UPDATE away SET closing = 0 WHERE chat = ?1", [chat.0])?;
+    }
     Ok(Seq(u64::try_from(seq)?))
-}
-
-fn written(transaction: &Connection, chat: ChatId) -> anyhow::Result<i64> {
-    transaction
-        .prepare_cached(
-            "UPDATE chats SET rev = rev + 1
-             WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM away WHERE chat = ?1)
-             RETURNING rev",
-        )?
-        .query_row([chat.0], |row| row.get(0))
-        .optional()?
-        .with_context(|| {
-            format!("chat {chat} is not kept, or is a copy of one that runs elsewhere")
-        })
 }
 
 /// Keeps what is read of the plan that is the `number`th entry of `chat`
@@ -5271,9 +5368,12 @@ mod tests {
                 done: false,
                 work: None,
                 repository: None,
-                reported: 0,
+                seen: Seen::default(),
                 fetched: None,
+                past: 0,
                 owes: false,
+                awaited: Seq::default(),
+                closing: false,
             }]
         );
         let once = read(&home, away.chat());
@@ -5450,8 +5550,19 @@ mod tests {
             from: crate::peer::Speaker::Parent,
         };
         assert_eq!(home.owed(away).unwrap(), [(Seq::OPEN, open.clone())]);
+        let [opened] = home.away().unwrap().try_into().unwrap();
+        assert_eq!(
+            (opened.fetched.as_deref(), opened.awaited),
+            (Some("61790c6"), Seq::OPEN),
+            "fetched at the commit it starts from, and at work until opened"
+        );
         assert_eq!(home.owe(away, &line("Go on.")).unwrap(), Seq(2));
         assert_eq!(home.owe(away, &line("Finish.")).unwrap(), Seq(3));
+        assert_eq!(
+            home.away().unwrap()[0].awaited,
+            Seq(3),
+            "the last line owed"
+        );
 
         home.took(away, Seq(2)).unwrap();
         assert_eq!(home.owed(away).unwrap(), [(Seq(3), line("Finish."))]);
@@ -5468,8 +5579,13 @@ mod tests {
             "after the last"
         );
 
-        home.keep_reported(away, 2).unwrap();
-        home.keep_fetched(away, "abc123").unwrap();
+        let seen = Seen {
+            stood: Some("idle".to_owned()),
+            turns: 2,
+            back: Some("Fetched `cox-sub/fix` at `abc123`.".to_owned()),
+        };
+        home.keep_seen(away, Some("pending"), &seen).unwrap();
+        home.keep_fetched(away, "abc123", 1).unwrap();
         home.keep_repository(away, Path::new("/sub/shop/directories/app"))
             .unwrap();
         let [kept] = home.away().unwrap().try_into().unwrap();
@@ -5479,12 +5595,50 @@ mod tests {
             Some(Path::new("/sub/shop/directories/app"))
         );
         assert_eq!(
-            (kept.reported, kept.fetched.as_deref()),
-            (2, Some("abc123"))
+            (kept.seen, kept.fetched.as_deref(), kept.past),
+            (seen, Some("abc123"), 1)
+        );
+        assert_eq!(
+            home.chats().unwrap()[1].report.as_deref(),
+            Some("pending"),
+            "the report is kept with how it stood"
         );
         assert!(kept.owes);
+        assert_eq!(kept.awaited, Seq::default(), "its lines were taken");
         home.took(away, Seq(4)).unwrap();
         assert!(!home.away().unwrap()[0].owes);
+    }
+
+    #[test]
+    fn a_copy_is_owed_its_closing_once_until_a_line_sets_it_to_work_again() {
+        let home = Store::in_memory().unwrap();
+        let away = copy_in(&home);
+        let close = |have: &str| Order::Close {
+            have: Some(have.to_owned()),
+        };
+        assert!(home.owe_close(away, Some("abc123")).unwrap());
+        assert!(
+            !home.owe_close(away, Some("abc123")).unwrap(),
+            "owed once, whoever owes it"
+        );
+        assert_eq!(home.owed(away).unwrap(), [(Seq(1), close("abc123"))]);
+        assert!(home.away().unwrap()[0].closing);
+
+        let line = Order::Line {
+            text: "Go on.".to_owned(),
+            attached: Vec::new(),
+            from: crate::peer::Speaker::Parent,
+        };
+        home.owe(away, &line).unwrap();
+        assert!(
+            home.owe_close(away, Some("def456")).unwrap(),
+            "a line set it to work again"
+        );
+        assert_eq!(home.owed(away).unwrap().len(), 3);
+
+        home.owe_nothing(away).unwrap();
+        assert_eq!(home.owed(away).unwrap(), []);
+        assert!(!home.owe_close(away, None).unwrap(), "nothing to close");
     }
 
     #[test]

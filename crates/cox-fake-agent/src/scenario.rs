@@ -134,6 +134,9 @@ pub enum Step {
 pub enum Event {
     /// Cox steers a line into the turn, as `{ "wait_for": "steer" }`.
     Steer,
+    /// A file is at the path, as `{ "wait_for": { "file": "/tmp/go" } }`,
+    /// for a test to say when the turn goes on.
+    File(String),
 }
 
 /// ACP's `session/request_permission`: its `toolCall` and `options`, and

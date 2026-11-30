@@ -1494,7 +1494,10 @@ impl Daemon {
         let chat = self.make_chat(key, Some(kept), conversation, again);
         if let Some(slot) = self.slot_mut(key) {
             slot.chat = Some(chat);
-            slot.state = State::Closed;
+            // A copy stands as it last stood where it runs.
+            if !away {
+                slot.state = State::Closed;
+            }
         }
     }
 
@@ -3197,7 +3200,11 @@ impl Daemon {
             return;
         };
         let state = chat.conversation().state();
-        let state = self.mirrors.get(&key).map_or(state, mirrors::Mirror::state);
+        let last = self.slot(key).map_or(state, |slot| slot.state);
+        let state = self
+            .mirrors
+            .get(&key)
+            .map_or(state, |mirror| mirror.state(last));
         if at_work(state) {
             self.waiting.retain(|(_, answer)| !answer.is_closed());
             self.waiting.push((key, answer));
@@ -3444,7 +3451,6 @@ impl Daemon {
     /// What it heard of what the chat runs in the background, it hears
     /// again once that ended (see [`Behind`]).
     fn heard(&mut self, key: u64) {
-        self.heard_away(key);
         let behind = if self
             .chat(key)
             .is_some_and(|chat| !chat.background().is_empty())
@@ -3816,6 +3822,10 @@ impl Daemon {
     fn keep_reports(&mut self) {
         let store = Rc::clone(&self.store);
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
+            // A copy's is kept with how it stood (see [`Self::keep_mirrors`]).
+            if self.mirrors.contains_key(&slot.key) {
+                continue;
+            }
             let report = slot.whose.report();
             let Some(kept) = slot.kept.filter(|_| report != slot.kept_report) else {
                 continue;
@@ -3845,6 +3855,7 @@ impl Daemon {
             }
         }
         self.keep_reports();
+        self.keep_mirrors();
         let keys: Vec<u64> = self
             .chats
             .iter()
@@ -3955,15 +3966,17 @@ impl Daemon {
             };
             let conversation = chat.conversation();
             // A chat that runs on another machine stands as its coxd says.
-            let away = self.mirrors.get(&slot.key);
-            let state = away.map_or_else(|| conversation.state(), mirrors::Mirror::state);
-            let was = away.map_or(slot.state, |away| away.was(state));
+            let away = self.mirrors.contains_key(&slot.key);
+            let (was, state) = match self.mirrors.get_mut(&slot.key) {
+                Some(mirror) => mirror.reviewed(slot.state),
+                None => (slot.state, conversation.state()),
+            };
             let turned = resolve::Turned::of(slot, conversation);
             let quiet = slot.resolved.is_some() || turned == Some(resolve::Turned::Merged);
             turns.extend(turned.map(|turned| (slot.key, turned)));
             let ended = working(was) && !working(state) && slot.whose.waits();
             if let Some((_, report)) = slot.whose.reports() {
-                let settled = away.is_some() || chat.background_settled();
+                let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
             }
             if ended && !quiet && shown != Some(slot.key) {
@@ -8175,5 +8188,297 @@ mod tests {
             assert_eq!(resolved(&opener.daemon, opener.key), None);
             assert!(last_prompts(&opener.agents)[0].starts_with(FOUND_IT));
         });
+    }
+
+    /// How a copy stands where it runs, `state`, its coxd says, having
+    /// ended `turns_ended` of its turns.
+    fn there(state: cox_core::peer::Phase, turns_ended: u64) -> cox_core::peer::Stands {
+        cox_core::peer::Stands {
+            state,
+            turns_ended,
+            ..cox_core::peer::Stands::default()
+        }
+    }
+
+    /// The lines Cox sent the agent of the chat `key`, in the human's place.
+    fn cox_lines(daemon: &mut Daemon, key: u64) -> Vec<String> {
+        daemon
+            .chat(key)
+            .unwrap()
+            .conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Cox(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The opening of a chat on another machine, on the branch `fix-cart`
+    /// made from `from`.
+    fn opening(from: &str) -> cox_core::peer::Order {
+        serde_json::from_value(serde_json::json!({
+            "order": "open",
+            "project": "shop",
+            "title": "Copy",
+            "first_line": "Fix the cart.",
+            "opened_by": "Chat 1",
+            "work": {"directory": "app", "branch": "fix-cart", "from": from},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_copy_the_human_took_is_news_once_for_each_turn_that_ended() {
+        use cox_core::peer::Phase;
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let key = keyed(&daemon, away.chat().number());
+        assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Busy, 0),
+        });
+        daemon.settle();
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Idle, 1),
+        });
+        for _ in 0..5 {
+            daemon.settle();
+        }
+        let mut news = 0;
+        while let Ok(message) = told.try_recv() {
+            if matches!(message, FromDaemon::News { key: of, .. } if of == key) {
+                news += 1;
+            }
+        }
+        assert_eq!(
+            news, 1,
+            "one turn ended there: told once, not on each settle"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_comes_to_ask_the_human_is_reported_to_its_opener() {
+        use cox_core::peer::Phase;
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Busy, 0),
+        });
+        daemon.review();
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: cox_core::peer::Stands {
+                asking: Some("permission to run ls".to_owned()),
+                ..there(Phase::Asking, 0)
+            },
+        });
+        daemon.review();
+        let opener = keyed(&daemon, parent.number());
+        let told = cox_lines(&mut daemon, opener);
+        assert!(
+            told.iter().any(|told| told
+                .contains("\"Copy\" waits for the human to answer: permission to run ls")),
+            "its opener hears it, as of a subagent here: {told:?}"
+        );
+    }
+
+    #[test]
+    fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener() {
+        use cox_core::peer::{Order, Phase, Seq, Speaker};
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = keyed(&daemon, away.chat().number());
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: there(Phase::Idle, 1),
+        });
+        daemon.settle();
+        let line = Order::Line {
+            text: "Go on.".to_owned(),
+            attached: Vec::new(),
+            from: Speaker::Parent,
+        };
+        daemon.order_away(key, &line);
+        let opener = keyed(&daemon, parent.number());
+        if let Some(slot) = daemon.slot_mut(key) {
+            slot.whose = Whose::ran(opener, None);
+        }
+        daemon.settle();
+        assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
+
+        // Its coxd took the line, but its agent did not start again.
+        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            away,
+            stands: cox_core::peer::Stands {
+                taken: Seq(1),
+                ..there(Phase::Closed, 1)
+            },
+        });
+        daemon.settle();
+        assert!(
+            cox_lines(&mut daemon, opener)
+                .iter()
+                .any(|told| told.contains("The subagent \"Copy\"")),
+            "its opener hears that it came to a stop"
+        );
+    }
+
+    #[test]
+    fn a_copy_not_heard_of_since_coxd_started_is_not_marked_done_with_its_parent() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .unwrap();
+        // It was at work there as the last coxd went.
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let child = keyed(&daemon, away.chat().number());
+        let parent = keyed(&daemon, parent.number());
+        // The human reads it.
+        daemon.chat(child);
+        daemon.settle();
+        let (answer, mut waited) = oneshot::channel();
+        daemon.wait_chat(parent, away.chat().number(), answer);
+        assert!(
+            waited.try_recv().is_err(),
+            "agent_report waits for it, as for one at work"
+        );
+        daemon.resolve(parent, ResolvedBy::Human);
+        assert_eq!(
+            (
+                daemon.slot(child).unwrap().resolved.is_some(),
+                store.owed(away).unwrap().len()
+            ),
+            (false, 0),
+            "how it stands there is not known yet: it may be at work, as it was"
+        );
+    }
+
+    #[test]
+    fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again() {
+        use cox_core::peer::{Phase, Seq, Stands};
+        let (from, fixed) = ("1111111aaaa", "2222222bbbb");
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening(from)])
+            .unwrap();
+        store.took(away, Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("working")).unwrap();
+        let home = TempDir::new();
+        on_daemon(async {
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (internal, mut heard) = unbounded_channel();
+            let spawns: Rc<dyn Spawns> = agents.clone();
+            let mut daemon = Daemon::new(
+                home.to_path_buf(),
+                false,
+                Rc::clone(&store),
+                spawns,
+                internal,
+            );
+            let opener = keyed(&daemon, parent.number());
+            let copy = keyed(&daemon, away.chat().number());
+            submit(&mut daemon, opener);
+            pump(&mut daemon, &mut heard).await;
+
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: Stands {
+                    commit: Some(fixed.to_owned()),
+                    uncommitted: 1,
+                    taken: Seq::OPEN,
+                    ..there(Phase::Idle, 1)
+                },
+            });
+            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                away,
+                fetched: Ok(crate::machines::Fetched {
+                    commit: fixed.to_owned(),
+                    past: 1,
+                }),
+            });
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                daemon.slot(copy).unwrap().whose.report(),
+                Some(Report::Pending),
+                "its opener is at work, and hears it once its turn ends"
+            );
+        });
+
+        let (mut again, _told) = daemon_of(&store, &home);
+        let copy = keyed(&again, away.chat().number());
+        assert_eq!(
+            again.slot(copy).unwrap().whose.report(),
+            Some(Report::Pending)
+        );
+        assert_eq!(
+            again.stands(copy).unwrap().back.as_deref(),
+            Some(
+                "Fetched `cox-sub/fix-cart` at `2222222`, 1 commit past `1111111`; 1 file is \
+                 left uncommitted on `sub`."
+            ),
+            "it says what came back as the last coxd heard it"
+        );
+    }
+
+    #[test]
+    fn a_copy_done_is_owed_its_closing_once_however_often_coxd_starts() {
+        use cox_core::peer::{Order, Seq};
+        let store = Rc::new(Store::in_memory().unwrap());
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let away = store
+            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .unwrap();
+        store.took(away, Seq::OPEN).unwrap();
+        store.keep_report(away.chat(), Some("heard")).unwrap();
+        let home = TempDir::new();
+        for _ in 0..2 {
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(cox_core::peer::Phase::Idle, 1),
+            });
+            daemon.settle();
+            daemon.resolve(copy, ResolvedBy::Human);
+            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+                away,
+                fetched: Err("it timed out".to_owned()),
+            });
+            daemon.settle();
+        }
+        let closes = store
+            .owed(away)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, order)| matches!(order, Order::Close { .. }))
+            .count();
+        assert_eq!(closes, 1);
     }
 }

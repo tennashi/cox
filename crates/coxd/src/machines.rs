@@ -108,8 +108,6 @@ pub enum MachineSaid {
 pub struct Fetched {
     /// The commit it is at.
     pub commit: String,
-    /// What home keeps it as, as `cox-sub/fix`.
-    pub name: String,
     /// How many commits it is past the one the chat started from.
     pub past: u64,
 }
@@ -496,7 +494,7 @@ impl Machines {
         let from = (self.shared.dial.git)(&machine, repository);
         let said = self.shared.said.clone();
         tokio::task::spawn_local(async move {
-            let kept = format!("cox-{}/{}", machine.name, work.branch);
+            let kept = fetched_as(&machine.name, &work.branch);
             let refspec = format!("+refs/heads/{}:refs/remotes/{kept}", work.branch);
             let fetched = async {
                 git(&home, &["fetch", "--quiet", &from, &refspec]).await?;
@@ -508,11 +506,7 @@ impl Machines {
                 .await?
                 .parse()
                 .unwrap_or_default();
-                Ok(Fetched {
-                    commit,
-                    name: kept,
-                    past,
-                })
+                Ok(Fetched { commit, past })
             }
             .await;
             let _ = said.send(MachineSaid::Fetched { away, fetched });
@@ -940,12 +934,10 @@ async fn reconcile(name: &str, shared: &Shared, asks: &UnboundedSender<Asking>) 
             .find(|copy| copy.chat.chat().number() == handle.chat);
         match copy {
             Some(copy) if !copy.done || copy.owes => continue,
-            // Owed as any order is, so that its place is kept here.
+            // Owed as any order is, so that its place is kept here, and
+            // once, whoever owes it first.
             Some(copy) => {
-                let close = Order::Close {
-                    have: copy.fetched.clone(),
-                };
-                if let Err(error) = shared.store.owe(copy.chat, &close) {
+                if let Err(error) = shared.store.owe_close(copy.chat, copy.fetched.as_deref()) {
                     tracing::error!(%handle, "a chat home is done with is not closed: {error:#}");
                 }
                 continue;
@@ -1060,6 +1052,13 @@ fn mirrored(shared: &Shared, asks: &UnboundedSender<Asking>, batch: Batch) {
         }
         Err(error) => tracing::error!(%handle, "a batch is not kept: {error:#}"),
     }
+}
+
+/// What home keeps the branch `branch` of a chat on the machine `machine`
+/// as, once fetched, among its remote branches: `cox-sub/fix`.
+#[must_use]
+pub fn fetched_as(machine: &str, branch: &str) -> String {
+    format!("cox-{machine}/{branch}")
 }
 
 /// Runs Git in `folder` with `args`, as it reaches another machine over

@@ -18,7 +18,7 @@ use std::rc::Rc;
 use cox_core::entry::Entry;
 use cox_core::goal::Goal;
 use cox_core::peer::{Answered, Ask, Handle, Order, Phase, Seq, Speaker, Spec, Stands, Work};
-use cox_core::store::{Away, KeptAway, Named};
+use cox_core::store::{Away, KeptAway, Named, Seen};
 use tokio::sync::oneshot;
 
 use super::{Behind, Daemon, NAME_LENGTH, Slot, State, Whose};
@@ -29,6 +29,8 @@ use crate::machines::{Fetched, MachineSaid, Machines};
 use crate::worktrees;
 
 /// How a chat that runs on another machine stands, as its home keeps it.
+/// How it stood as the daemon last looked is its slot's state, with
+/// [`Self::turns`], both kept with the report its opener is owed.
 pub(super) struct Mirror {
     away: Away,
     machine: String,
@@ -37,51 +39,55 @@ pub(super) struct Mirror {
     repository: Option<PathBuf>,
     /// How it stands there, as last heard in this run.
     stands: Option<Stands>,
-    /// How many of its turns had ended as the chat that opened it last
-    /// heard its report.
-    reported: u64,
-    /// The commit of its branch fetched last.
+    /// How many of its turns had ended there as the daemon last looked.
+    turns: u64,
+    /// The commit of its branch fetched last, at first the one it started
+    /// from, and how many commits that is past it.
     fetched: Option<String>,
-    /// The commit whose fetch failed, not to be tried again.
-    unfetched: Option<String>,
+    past: u64,
+    /// The commit whose fetch failed, with why, not to be tried again.
+    unfetched: Option<(String, String)>,
     /// Whether a fetch of its branch runs.
     fetching: bool,
-    /// What came back of its branch, as its report says.
+    /// What came back of its work, as its report says.
     back: Option<String>,
     /// The last line or opening owed it, which sets it to work once taken.
     awaited: Seq,
-    /// Whether it was owed its closing, once done.
-    closing: bool,
+    /// What is kept of how it stood and of its report, to keep only what
+    /// changed.
+    kept: (Option<&'static str>, Seen),
 }
 
 impl Mirror {
-    fn of(kept: &KeptAway) -> Self {
+    /// The copy `kept`, its opener owed `report`, as the store keeps it.
+    fn of(kept: &KeptAway, report: Option<&'static str>) -> Self {
         Self {
             away: kept.chat,
             machine: kept.machine.clone(),
             work: kept.work.clone(),
             repository: kept.repository.clone(),
             stands: None,
-            reported: kept.reported,
+            turns: kept.seen.turns,
             fetched: kept.fetched.clone(),
+            past: kept.past,
             unfetched: None,
             fetching: false,
-            back: None,
-            awaited: Seq::default(),
-            closing: false,
+            back: kept.seen.back.clone(),
+            awaited: kept.awaited,
+            kept: (report, kept.seen.clone()),
         }
     }
 
-    /// How it stands, as the daemon reviews it: at work while a line owed
-    /// it is not taken, or its branch is not fetched; as its coxd said
-    /// otherwise, at work for a state this Cox does not know; and closed
-    /// until its coxd said, as before it is reached in this run.
-    pub(super) fn state(&self) -> State {
+    /// How it stands, as the daemon reviews it, having stood as `last`:
+    /// at work while a line owed it is not taken, or its branch is not
+    /// fetched; as its coxd said otherwise, at work for a state this Cox
+    /// does not know; and, until its coxd said in this run, as it stood.
+    pub(super) fn state(&self, last: State) -> State {
         let Some(stands) = &self.stands else {
             return if self.awaited > Seq::default() {
                 State::Busy
             } else {
-                State::Closed
+                last
             };
         };
         if stands.taken < self.awaited || self.fetch_due() {
@@ -97,19 +103,90 @@ impl Mirror {
         }
     }
 
-    /// The state the agent that opened it last heard of, for its report:
-    /// at work while a turn ended that it did not hear of, so that a turn
-    /// that started and ended while this Cox did not run is reported.
-    pub(super) fn was(&self, now: State) -> State {
+    /// How it stood as the daemon last looked, `last`, or at work when a
+    /// turn ended there since, so that a turn that started and ended
+    /// while this Cox did not look is reported.
+    pub(super) fn was(&self, last: State) -> State {
         if self
             .stands
             .as_ref()
-            .is_some_and(|stands| stands.turns_ended > self.reported)
+            .is_some_and(|stands| stands.turns_ended > self.turns)
         {
             State::Busy
         } else {
-            now
+            last
         }
+    }
+
+    /// How it stood, having stood as `last` as the daemon last looked (see
+    /// [`Self::was`]), and how it stands now (see [`Self::state`]), taken
+    /// as how it stood from now on.
+    pub(super) fn reviewed(&mut self, last: State) -> (State, State) {
+        let (was, now) = (self.was(last), self.state(last));
+        self.looked(now);
+        (was, now)
+    }
+
+    /// Takes how it stands, `now`, as how it stood once the daemon looked,
+    /// with what came back of its work once it is not at work.
+    fn looked(&mut self, now: State) {
+        let Some(stands) = &self.stands else {
+            return;
+        };
+        self.turns = stands.turns_ended;
+        if !super::at_work(now) {
+            self.back = self.says_back();
+        }
+    }
+
+    /// What came back of its work, as its report says: its branch as
+    /// fetched, or why not, and what is left uncommitted there; nothing
+    /// for one that works in no worktree.
+    fn says_back(&self) -> Option<String> {
+        let uncommitted = self.stands.as_ref().map_or(0, |stands| stands.uncommitted);
+        let machine = &self.machine;
+        let left = match uncommitted {
+            0 => format!("nothing is left uncommitted on `{machine}`"),
+            1 => format!("1 file is left uncommitted on `{machine}`"),
+            count => format!("{count} files are left uncommitted on `{machine}`"),
+        };
+        let Some(work) = &self.work else {
+            return None;
+        };
+        let from = short(&work.from);
+        let commit = self
+            .stands
+            .as_ref()
+            .and_then(|stands| stands.commit.as_ref());
+        Some(match (&self.unfetched, &self.fetched) {
+            (Some((failed, why)), _) if commit == Some(failed) => {
+                format!("Its branch could not be fetched from `{machine}`: {why}; {left}.")
+            }
+            (_, Some(fetched)) if self.past > 0 => {
+                let commits = if self.past == 1 { "commit" } else { "commits" };
+                format!(
+                    "Fetched `{}` at `{}`, {} {commits} past `{from}`; {left}.",
+                    crate::machines::fetched_as(machine, &work.branch),
+                    short(fetched),
+                    self.past
+                )
+            }
+            _ => format!(
+                "No commits came back: `{}` is at `{from}`, where it started; {left}.",
+                work.branch
+            ),
+        })
+    }
+
+    /// How it stood and what its opener is owed, `report`, as they are
+    /// kept, if that changed since they were last kept.
+    fn to_keep(&self, stood: State, report: Option<&'static str>) -> Option<Seen> {
+        let seen = Seen {
+            stood: Some(word(stood).to_owned()),
+            turns: self.turns,
+            back: self.back.clone(),
+        };
+        (self.kept != (report, seen.clone())).then_some(seen)
     }
 
     /// Whether its branch moved past what was fetched of it.
@@ -122,7 +199,32 @@ impl Mirror {
             && self.repository.is_some()
             && commit.is_some()
             && commit != self.fetched.as_ref()
-            && commit != self.unfetched.as_ref()
+            && commit != self.unfetched.as_ref().map(|(commit, _)| commit)
+    }
+}
+
+/// The word a state is kept as, for a copy.
+const fn word(state: State) -> &'static str {
+    match state {
+        State::Idle => "idle",
+        State::Busy => "busy",
+        State::Asking => "asking",
+        State::Stopping => "stopping",
+        State::Checking => "checking",
+        State::Closed => "closed",
+    }
+}
+
+/// The state kept as `word`, for a copy: at work for none, as before Cox
+/// looked, or for one this Cox does not know.
+fn stood(word: Option<&str>) -> State {
+    match word {
+        Some("idle") => State::Idle,
+        Some("asking") => State::Asking,
+        Some("stopping") => State::Stopping,
+        Some("checking") => State::Checking,
+        Some("closed") => State::Closed,
+        _ => State::Busy,
     }
 }
 
@@ -210,14 +312,37 @@ impl Daemon {
             }
         };
         for copy in kept {
-            let key = self
+            let slot = self
                 .chats
-                .iter()
-                .chain(&self.archived)
-                .find(|slot| slot.kept == Some(copy.chat.chat()))
-                .map(|slot| slot.key);
-            if let Some(key) = key {
-                self.mirrors.insert(key, Mirror::of(&copy));
+                .iter_mut()
+                .chain(&mut self.archived)
+                .find(|slot| slot.kept == Some(copy.chat.chat()));
+            if let Some(slot) = slot {
+                slot.state = stood(copy.seen.stood.as_deref());
+                let report = slot.whose.report().map(super::Report::word);
+                self.mirrors.insert(slot.key, Mirror::of(&copy, report));
+            }
+        }
+    }
+
+    /// Keeps how each copy stood as the daemon last looked, with the
+    /// report its opener is owed, where either changed, in one write.
+    pub(super) fn keep_mirrors(&mut self) {
+        for slot in self.chats.iter_mut().chain(&mut self.archived) {
+            let Some(mirror) = self.mirrors.get_mut(&slot.key) else {
+                continue;
+            };
+            let report = slot.whose.report();
+            let word = report.map(super::Report::word);
+            let Some(seen) = mirror.to_keep(slot.state, word) else {
+                continue;
+            };
+            match self.store.keep_seen(mirror.away, word, &seen) {
+                Ok(()) => {
+                    slot.kept_report = report;
+                    mirror.kept = (word, seen);
+                }
+                Err(error) => tracing::error!("how a chat away stood is not kept: {error:#}"),
             }
         }
     }
@@ -231,10 +356,21 @@ impl Daemon {
     }
 
     /// How the copy `key` stands, as the agent that waits for it hears:
-    /// as its chat says, with what came back of its branch.
+    /// as its chat says, asking what its coxd says it asks, with what came
+    /// back of its branch.
     pub(super) fn mirror_stands(&self, key: u64, stands: &mut crate::agent::mcp::Waited) {
-        if let Some(mirror) = self.mirrors.get(&key) {
-            stands.back.clone_from(&mirror.back);
+        let Some(mirror) = self.mirrors.get(&key) else {
+            return;
+        };
+        stands.back.clone_from(&mirror.back);
+        let asks = self
+            .slot(key)
+            .is_some_and(|slot| slot.state == State::Asking);
+        if asks && stands.asking.is_none() {
+            stands.asking = mirror
+                .stands
+                .as_ref()
+                .and_then(|there| there.asking.clone());
         }
     }
 
@@ -401,23 +537,27 @@ impl Daemon {
             }
         };
         let key = self.add_mirror(parent, project, away, &name, setup);
-        let mut mirror = Mirror {
-            work: Some(spec.work.clone()),
-            repository: Some(repository),
-            awaited: Seq::OPEN,
-            ..Mirror::of(&KeptAway {
+        let report = self
+            .slot(key)
+            .and_then(|slot| slot.whose.report())
+            .map(super::Report::word);
+        let mirror = Mirror::of(
+            &KeptAway {
                 chat: away,
                 cursor: cox_core::store::Rev::default(),
                 machine: machine.clone(),
                 done: false,
-                work: None,
-                repository: None,
-                reported: 0,
-                fetched: None,
+                work: Some(spec.work.clone()),
+                repository: Some(repository),
+                seen: Seen::default(),
+                fetched: Some(spec.work.from.clone()),
+                past: 0,
                 owes: true,
-            })
-        };
-        mirror.fetched = Some(spec.work.from.clone());
+                awaited: Seq::OPEN,
+                closing: false,
+            },
+            report,
+        );
         self.mirrors.insert(key, mirror);
         let opened = OpenedChat {
             number: away.chat().number(),
@@ -502,15 +642,11 @@ impl Daemon {
                 answer.send(Ok(opened)).ok();
             }
             Err(why) => {
-                if let Some(mirror) = self.mirrors.get(&key) {
-                    let away = mirror.away;
-                    if let Err(error) = self.store.took(away, Seq(u64::MAX)) {
+                if let Some(mirror) = self.mirrors.get_mut(&key) {
+                    if let Err(error) = self.store.owe_nothing(mirror.away) {
                         tracing::error!("a chat not opened is owed its opening still: {error:#}");
                     }
-                }
-                if let Some(mirror) = self.mirrors.get_mut(&key) {
                     mirror.awaited = Seq::default();
-                    mirror.closing = true;
                 }
                 self.resolve(key, cox_core::store::ResolvedBy::Agent);
                 answer
@@ -603,48 +739,26 @@ impl Daemon {
                 let Some(key) = self.key_of(away) else {
                     return;
                 };
-                if let Ok(Fetched { commit, .. }) = &fetched
-                    && let Err(error) = self.store.keep_fetched(away, commit)
+                if let Ok(Fetched { commit, past, .. }) = &fetched
+                    && let Err(error) = self.store.keep_fetched(away, commit, *past)
                 {
                     tracing::error!("what was fetched is not kept: {error:#}");
                 }
                 if let Some(mirror) = self.mirrors.get_mut(&key) {
                     mirror.fetching = false;
-                    let commit = mirror
-                        .stands
-                        .as_ref()
-                        .and_then(|stands| stands.commit.clone());
-                    let uncommitted = mirror
-                        .stands
-                        .as_ref()
-                        .map_or(0, |stands| stands.uncommitted);
-                    let from = mirror
-                        .work
-                        .as_ref()
-                        .map_or_else(String::new, |work| short(&work.from));
-                    let machine = mirror.machine.clone();
-                    let left = match uncommitted {
-                        0 => format!("nothing is left uncommitted on `{machine}`"),
-                        1 => format!("1 file is left uncommitted on `{machine}`"),
-                        count => format!("{count} files are left uncommitted on `{machine}`"),
-                    };
-                    mirror.back = Some(match fetched {
-                        Ok(Fetched { commit, name, past }) => {
-                            let at = short(&commit);
-                            mirror.fetched = Some(commit);
-                            let commits = if past == 1 { "commit" } else { "commits" };
-                            format!(
-                                "Fetched `{name}` at `{at}`, {past} {commits} past `{from}`; \
-                                 {left}."
-                            )
+                    match fetched {
+                        Ok(Fetched { commit, past, .. }) => {
+                            (mirror.fetched, mirror.past) = (Some(commit), past);
+                            mirror.unfetched = None;
                         }
                         Err(why) => {
-                            mirror.unfetched = commit;
-                            format!(
-                                "Its branch could not be fetched from `{machine}`: {why}; {left}."
-                            )
+                            let commit = mirror
+                                .stands
+                                .as_ref()
+                                .and_then(|stands| stands.commit.clone());
+                            mirror.unfetched = commit.map(|commit| (commit, why));
                         }
-                    });
+                    }
                 }
                 self.close_away(key);
             }
@@ -687,7 +801,6 @@ impl Daemon {
         };
         if matches!(order, Order::Line { .. }) {
             mirror.awaited = seq;
-            mirror.closing = false;
         }
         let machine = mirror.machine.clone();
         let Ok(machines) = self.reaching() else {
@@ -712,30 +825,21 @@ impl Daemon {
     /// is past that.
     pub(super) fn close_away(&mut self, key: u64) {
         let done = self.slot(key).is_some_and(|slot| slot.resolved.is_some());
-        let Some(mirror) = self.mirrors.get_mut(&key) else {
+        let Some(mirror) = self.mirrors.get(&key) else {
             return;
         };
-        if !done || mirror.closing || mirror.fetching || mirror.fetch_due() {
+        if !done || mirror.fetching || mirror.fetch_due() {
             return;
         }
-        mirror.closing = true;
-        let close = Order::Close {
-            have: mirror.fetched.clone(),
-        };
-        self.order_away(key, &close);
-    }
-
-    /// Keeps that the agent that opened the copy `key` heard how it stands.
-    pub(super) fn heard_away(&mut self, key: u64) {
-        let Some(mirror) = self.mirrors.get_mut(&key) else {
-            return;
-        };
-        let Some(turns) = mirror.stands.as_ref().map(|stands| stands.turns_ended) else {
-            return;
-        };
-        mirror.reported = turns;
-        if let Err(error) = self.store.keep_reported(mirror.away, turns) {
-            tracing::error!("that its report was heard is not kept: {error:#}");
+        let machine = mirror.machine.clone();
+        match self.store.owe_close(mirror.away, mirror.fetched.as_deref()) {
+            Ok(true) => {
+                if let Ok(machines) = self.reaching() {
+                    machines.deliver(&machine);
+                }
+            }
+            Ok(false) => {}
+            Err(error) => tracing::error!("a chat away is not closed: {error:#}"),
         }
     }
 
@@ -807,25 +911,42 @@ mod tests {
 
     use super::*;
 
-    fn mirror(reported: u64, stands: Option<Stands>) -> Mirror {
+    /// A copy that had ended `turns` of its turns as the daemon last
+    /// looked, which stands there as `stands` says, if it was heard of.
+    fn mirror(turns: u64, stands: Option<Stands>) -> Mirror {
         let store = Store::in_memory().unwrap();
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
             .add_chat_away(parent, None, "Chat 2", None, "sub", &[])
             .unwrap();
+        let work = Work {
+            directory: "app".to_owned(),
+            branch: "fix-cart".to_owned(),
+            from: "1111111aaaa".to_owned(),
+        };
         Mirror {
             stands,
-            ..Mirror::of(&KeptAway {
-                chat: away,
-                cursor: Rev::default(),
-                machine: "sub".to_owned(),
-                done: false,
-                work: None,
-                repository: None,
-                reported,
-                fetched: None,
-                owes: false,
-            })
+            ..Mirror::of(
+                &KeptAway {
+                    chat: away,
+                    cursor: Rev::default(),
+                    machine: "sub".to_owned(),
+                    done: false,
+                    fetched: Some(work.from.clone()),
+                    work: Some(work),
+                    repository: None,
+                    seen: Seen {
+                        stood: None,
+                        turns,
+                        back: None,
+                    },
+                    past: 0,
+                    owes: false,
+                    awaited: Seq::default(),
+                    closing: false,
+                },
+                None,
+            )
         }
     }
 
@@ -838,26 +959,30 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_that_ended_while_its_opener_did_not_hear_is_reported_once() {
-        let slept = mirror(1, Some(idle(2)));
-        assert_eq!(slept.state(), State::Idle);
-        assert_eq!(slept.was(State::Idle), State::Busy, "a turn ended unheard");
-
-        let heard = mirror(2, Some(idle(2)));
-        assert_eq!(heard.was(State::Idle), State::Idle, "heard once, as kept");
+    fn a_turn_that_ended_since_the_daemon_looked_is_reported_once() {
+        let mut slept = mirror(1, Some(idle(2)));
+        assert_eq!(slept.state(State::Idle), State::Idle);
+        assert_eq!(slept.was(State::Idle), State::Busy, "a turn ended unseen");
+        slept.looked(State::Idle);
+        assert_eq!(slept.was(State::Idle), State::Idle, "seen once");
     }
 
     #[test]
-    fn a_chat_away_works_until_its_line_is_taken_and_stands_closed_until_heard_of() {
-        assert_eq!(mirror(0, None).state(), State::Closed);
+    fn a_chat_away_works_until_its_line_is_taken_and_stands_as_it_stood_until_heard_of() {
+        assert_eq!(mirror(0, None).state(State::Idle), State::Idle);
+        assert_eq!(mirror(0, None).state(State::Busy), State::Busy);
         let mut owed = mirror(0, Some(idle(1)));
         owed.awaited = Seq(2);
-        assert_eq!(owed.state(), State::Busy, "a line owed, not taken");
+        assert_eq!(
+            owed.state(State::Idle),
+            State::Busy,
+            "a line owed, not taken"
+        );
         owed.stands = Some(Stands {
             taken: Seq(2),
             ..idle(1)
         });
-        assert_eq!(owed.state(), State::Idle);
+        assert_eq!(owed.state(State::Busy), State::Idle);
         let newer = mirror(
             0,
             Some(Stands {
@@ -865,6 +990,59 @@ mod tests {
                 ..Stands::default()
             }),
         );
-        assert_eq!(newer.state(), State::Busy, "a state this Cox does not know");
+        assert_eq!(
+            newer.state(State::Idle),
+            State::Busy,
+            "a state this Cox does not know"
+        );
+    }
+
+    #[test]
+    fn a_report_says_what_came_back_of_each_turn() {
+        let mut copy = mirror(
+            0,
+            Some(Stands {
+                commit: Some("1111111aaaa".to_owned()),
+                uncommitted: 2,
+                ..idle(1)
+            }),
+        );
+        copy.looked(State::Idle);
+        assert_eq!(
+            copy.back.as_deref(),
+            Some(
+                "No commits came back: `fix-cart` is at `1111111`, where it started; 2 files \
+                 are left uncommitted on `sub`."
+            )
+        );
+
+        copy.stands = Some(Stands {
+            commit: Some("2222222bbbb".to_owned()),
+            ..idle(2)
+        });
+        (copy.fetched, copy.past) = (Some("2222222bbbb".to_owned()), 3);
+        copy.looked(State::Idle);
+        assert_eq!(
+            copy.back.as_deref(),
+            Some(
+                "Fetched `cox-sub/fix-cart` at `2222222`, 3 commits past `1111111`; nothing \
+                 is left uncommitted on `sub`."
+            )
+        );
+
+        copy.stands = Some(Stands {
+            commit: Some("3333333cccc".to_owned()),
+            uncommitted: 1,
+            ..idle(3)
+        });
+        copy.unfetched = Some(("3333333cccc".to_owned(), "it timed out".to_owned()));
+        copy.looked(State::Idle);
+        assert_eq!(
+            copy.back.as_deref(),
+            Some(
+                "Its branch could not be fetched from `sub`: it timed out; 1 file is left \
+                 uncommitted on `sub`."
+            )
+        );
     }
 }
