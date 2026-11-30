@@ -139,8 +139,10 @@ pub fn run(
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
             .await;
-        let_go(socket, Some(bound));
+        // The homes' first: a coxd that starts once the window's socket is
+        // gone finds theirs free too, rather than this one's still there.
         let_go(&homes, homes_bound);
+        let_go(socket, Some(bound));
         tracing::info!("coxd stops");
         Ok(())
     })
