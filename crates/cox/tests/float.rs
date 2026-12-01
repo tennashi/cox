@@ -310,7 +310,7 @@ fn pill(cx: &mut VisualTestContext) -> Option<Pill> {
 async fn a_turn_that_ends_with_the_float_put_away_is_counted_on_the_pill_until_it_opens(
     cx: &mut TestAppContext,
 ) {
-    let (_agents, workspace, cx) = open(cx);
+    let (agents, workspace, cx) = open(cx);
     cx.simulate_keystrokes("secondary-j");
     let thread = thread(cx, &workspace);
     cx.simulate_input("hello Cox");
@@ -322,10 +322,22 @@ async fn a_turn_that_ends_with_the_float_put_away_is_counted_on_the_pill_until_i
         "the human saw it end"
     );
 
-    // Put away before the answer comes.
-    cx.simulate_input("and again");
+    // Put away before the answer comes: the agent holds its turn until
+    // coxd has heard that the float is put away.
+    cx.simulate_input("and again slowly");
     cx.simulate_keystrokes("enter");
     workspace.update_in(cx, Workspace::hide_float);
+    settle_until(cx, |_| {
+        agents
+            .borrow()
+            .iter()
+            .any(|agent| agent.did(&fake_agent::Event::Held))
+    })
+    .await;
+    settled(cx, &workspace);
+    for agent in agents.borrow().iter() {
+        agent.go_on();
+    }
 
     let counted = Pill::Unseen(Unseen {
         found: 0,
@@ -337,7 +349,7 @@ async fn a_turn_that_ends_with_the_float_put_away_is_counted_on_the_pill_until_i
     click(cx, &workspace, "float-pill");
 
     settle_until(cx, |cx| pill(cx) == Some(Pill::Sleeps { next: None })).await;
-    assert_eq!(humans_lines(cx, &thread), ["hello Cox", "and again"]);
+    assert_eq!(humans_lines(cx, &thread), ["hello Cox", "and again slowly"]);
     // Put away with nothing new, it counts nothing.
     click(cx, &workspace, "float-hide");
     settled(cx, &workspace);
