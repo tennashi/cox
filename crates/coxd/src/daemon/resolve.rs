@@ -107,7 +107,7 @@ impl Daemon {
             .seen_by(key)
             .ok_or("the chat has closed")?
             .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
-            .ok_or_else(|| format!("This project has no chat {number}."))?;
+            .ok_or_else(|| self.no_chat(key, number))?;
         let (target, name) = (slot.key, slot.name.clone());
         let chat = format!("Chat {number}, \"{name}\",");
         if target == key {

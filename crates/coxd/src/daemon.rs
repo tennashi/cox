@@ -2454,17 +2454,53 @@ impl Daemon {
         lines
     }
 
-    /// The chats the agent of the chat `key` may ask about, open or not:
-    /// those of its project, and those it opened, which for the standing
-    /// thread are in the projects it named; none while it is gone.
+    /// The chats the agent of the chat `key` may ask about and act on, open
+    /// or not: those of its project, and those it opened; for the standing
+    /// thread, which is in no project, only those it opened, in the
+    /// projects it named; none while it is gone.
     fn seen_by(&self, key: u64) -> Option<impl Iterator<Item = &Slot>> {
-        let project = self.slot(key)?.project;
+        let project = (!self.standing_is(key)).then_some(self.slot(key)?.project);
         Some(
             self.chats
                 .iter()
                 .chain(&self.archived)
-                .filter(move |slot| slot.project == project || slot.parent == Some(key)),
+                .filter(move |slot| Some(slot.project) == project || slot.parent == Some(key)),
         )
+    }
+
+    /// The chats the agent of the chat `key` may read, open or not: those
+    /// it may ask about (see [`Self::seen_by`]); for the standing thread,
+    /// every chat of every project, which is how it answers the human of
+    /// work it did not open. A chat's number is its own across Cox.
+    fn read_by(&self, key: u64) -> Option<impl Iterator<Item = &Slot>> {
+        let everywhere = self.standing_is(key);
+        let project = self.slot(key)?.project;
+        Some(
+            self.chats.iter().chain(&self.archived).filter(move |slot| {
+                everywhere || slot.project == project || slot.parent == Some(key)
+            }),
+        )
+    }
+
+    /// Why the agent of the chat `key` does not reach the chat it names
+    /// by `number`, as it is told: none is kept by it where it reads; or,
+    /// for the standing thread, it is a chat the thread reads and did not
+    /// open, which is not the thread's to wait for, stop or mark done.
+    fn no_chat(&self, key: u64, number: i64) -> String {
+        if !self.standing_is(key) {
+            return format!("This project has no chat {number}.");
+        }
+        let read = self.read_by(key).and_then(|mut read| {
+            read.find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
+        });
+        match read {
+            Some(slot) => format!(
+                "Chat {number}, \"{}\", is not a chat you opened: read it with read_chat. \
+                 Only the chats you opened are yours to wait for, stop and mark done.",
+                slot.name
+            ),
+            None => format!("No chat {number} is kept, in any project."),
+        }
     }
 
     /// The project a chat the chat `key` opens is of, by its place: its
@@ -2486,14 +2522,15 @@ impl Daemon {
         }
     }
 
-    /// What the chat kept as `number`, of the project of the chat `key`,
-    /// talked through, as its agent reads it, or why it cannot.
+    /// What the chat kept as `number`, of those the agent of the chat
+    /// `key` may read (see [`Self::read_by`]), talked through, as it reads
+    /// it, or why it cannot.
     fn read_chat(&self, key: u64, number: i64) -> Result<String, String> {
         let slot = self
-            .seen_by(key)
+            .read_by(key)
             .ok_or("the chat has closed")?
             .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
-            .ok_or_else(|| format!("This project has no chat {number}."))?;
+            .ok_or_else(|| self.no_chat(key, number))?;
         let entries = match &slot.chat {
             Some(chat) => chat.conversation().entries().to_vec(),
             None => slot
@@ -3434,7 +3471,7 @@ impl Daemon {
         answer: oneshot::Sender<Result<Waited, String>>,
     ) {
         let Some(key) = self.numbered(asking, number) else {
-            answer.send(Err(no_chat(number))).ok();
+            answer.send(Err(self.no_chat(asking, number))).ok();
             return;
         };
         let Some(chat) = self.chat(key) else {
@@ -3643,7 +3680,7 @@ impl Daemon {
                     .numbered(asking, *number)
                     .and_then(|key| self.slot(key))
                     .map(|slot| (slot.key, slot.name.clone()))
-                    .ok_or_else(|| no_chat(*number));
+                    .ok_or_else(|| self.no_chat(asking, *number));
             }
             Subagent::Title(title) => title,
         };
@@ -4378,12 +4415,6 @@ fn spent_kept(spent: Option<&str>) -> Option<Spent> {
             tracing::error!("what the chat's agent spent cannot be read: {error:#}");
         })
         .ok()
-}
-
-/// What an agent is told when it names by `number` a chat its project
-/// does not keep, as `read_chat` tells it.
-fn no_chat(number: i64) -> String {
-    format!("This project has no chat {number}.")
 }
 
 /// The folder an agent that starts as `start` says works in, when its
@@ -9461,14 +9492,13 @@ mod tests {
             let thread_number = store.standing().unwrap().unwrap().id.number();
 
             // The thread reads it, and finds it by its title and number,
-            // as a subagent of its own; not a chat it did not open.
+            // as a subagent of its own.
             assert!(daemon.read_chat(thread, number).is_ok());
             assert_eq!(daemon.numbered(thread, number), Some(child));
             assert_eq!(
                 daemon.find_subagent(thread, &Subagent::Title("Look".to_owned())),
                 Ok((child, "Look".to_owned()))
             );
-            assert!(daemon.read_chat(thread, shop_chat.number()).is_err());
             let brief = standing::brief(&daemon.projects, &daemon.chats, &[], thread);
             assert!(
                 brief.ends_with(&format!(
@@ -9487,6 +9517,61 @@ mod tests {
                 [format!(
                     "- chat {number}: \"Look\", at work; opened by the human's standing thread"
                 )]
+            );
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_reads_every_chat_and_waits_for_and_marks_only_those_it_opened() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let (shop, notes) = (shop_chat.number(), notes_chat.number());
+            daemon.act(ToDaemon::Submit {
+                key: keyed(&daemon, shop),
+                text: "Fix the login.".to_owned(),
+                attached: Vec::new(),
+                step: None,
+            });
+            pump(&mut daemon, &mut heard).await;
+            daemon.act(ToDaemon::Resolve {
+                key: keyed(&daemon, notes),
+                resolved: true,
+            });
+
+            // It reads a chat of the human's in any project, at work or
+            // marked done, by its number.
+            let read = daemon.read_chat(thread, shop).unwrap();
+            assert!(read.contains("Fix the login."), "{read}");
+            assert_eq!(
+                daemon.read_chat(thread, notes).as_deref(),
+                Ok("Nothing was said in chat 2 yet.")
+            );
+            assert_eq!(
+                daemon.read_chat(thread, 999),
+                Err("No chat 999 is kept, in any project.".to_owned())
+            );
+
+            // What it did not open is not its to wait for or mark done.
+            let not_its = "Chat 1, \"Fix the login.\", is not a chat you opened: read it with read_chat. \
+                           Only the chats you opened are yours to wait for, stop and mark done.";
+            assert_eq!(daemon.numbered(thread, shop), None);
+            assert_eq!(daemon.resolve_chat(thread, shop), Err(not_its.to_owned()));
+            let (answer, mut waited) = oneshot::channel();
+            daemon.asked(thread, ChatRequest::WaitChat { chat: shop, answer });
+            assert_eq!(waited.try_recv().unwrap().err().as_deref(), Some(not_its));
+
+            // A chat of a project still reads only its project's.
+            let peer = keyed(&daemon, shop);
+            assert_eq!(
+                daemon.read_chat(peer, notes),
+                Err("This project has no chat 2.".to_owned())
             );
         });
     }
