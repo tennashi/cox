@@ -6,6 +6,8 @@
 //! says it goes, and the agent's pointer over both. The human's cursor
 //! over it is the one the page asks for, as a pointing hand over a link.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -128,6 +130,15 @@ fn button(button: gpui::MouseButton) -> Option<MouseButton> {
     }
 }
 
+/// The bit a button has among those pressed on the page.
+const fn bit(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 1,
+        MouseButton::Middle => 2,
+        MouseButton::Right => 4,
+    }
+}
+
 fn clicks(count: usize) -> i32 {
     i32::try_from(count).unwrap_or(i32::MAX)
 }
@@ -201,6 +212,89 @@ impl Picture {
     }
 }
 
+/// Sends the page the buttons pressed over its picture, at `bounds` and
+/// `hitbox`, with the moves of the mouse over it, and, of a press that
+/// began on it, the moves and the release wherever they are.
+fn hear_buttons(
+    bounds: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    focus_handle: gpui::FocusHandle,
+    browser: &cox_browser::Browser,
+    pressed: Rc<Cell<u8>>,
+    window: &mut Window,
+) {
+    let hovered = hitbox.clone();
+    let target = browser.clone();
+    let held = Rc::clone(&pressed);
+    window.on_mouse_event(
+        move |event: &MouseDownEvent, phase: DispatchPhase, window, _| {
+            if !phase.bubble() || !hovered.is_hovered(window) {
+                return;
+            }
+            // The page has to have the keyboard before the click
+            // reaches it, for the field it lands in to show its caret:
+            // the focus of the window moves only on the next frame.
+            window.focus(&focus_handle);
+            target.focus();
+            if let Some(button) = button(event.button) {
+                held.set(held.get() | bit(button));
+                let (x, y) = in_stage(event.position, bounds);
+                target.mouse_down(
+                    x,
+                    y,
+                    button,
+                    clicks(event.click_count),
+                    modifiers(event.modifiers),
+                );
+            }
+        },
+    );
+
+    // A button let go anywhere ends a press that began on the page;
+    // one pressed on what lies over the page, or beside it, was never
+    // the page's.
+    let target = browser.clone();
+    let held = Rc::clone(&pressed);
+    window.on_mouse_event(move |event: &MouseUpEvent, phase: DispatchPhase, _, _| {
+        if !phase.bubble() {
+            return;
+        }
+        if let Some(button) = button(event.button) {
+            if held.get() & bit(button) == 0 {
+                return;
+            }
+            held.set(held.get() & !bit(button));
+            let (x, y) = in_stage(event.position, bounds);
+            target.mouse_up(
+                x,
+                y,
+                button,
+                clicks(event.click_count),
+                modifiers(event.modifiers),
+            );
+        }
+    });
+
+    let hovered = hitbox.clone();
+    let target = browser.clone();
+    let held = pressed;
+    window.on_mouse_event(
+        move |event: &MouseMoveEvent, phase: DispatchPhase, window, _| {
+            // Moves outside the stage matter only while dragging from it.
+            if event.pressed_button.is_none() {
+                // A release the window never heard of, as one outside it.
+                held.set(0);
+            }
+            if !phase.bubble() || (!hovered.is_hovered(window) && held.get() == 0) {
+                return;
+            }
+            let (x, y) = in_stage(event.position, bounds);
+            let pressed = event.pressed_button.and_then(button);
+            target.mouse_move(x, y, pressed, modifiers(event.modifiers));
+        },
+    );
+}
+
 impl IntoElement for Picture {
     type Element = Self;
 
@@ -256,9 +350,13 @@ impl Element for Picture {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus_handle, browser) = {
+        let (focus_handle, browser, pressed) = {
             let page = self.page.read(cx);
-            (page.focus_handle.clone(), page.browser.clone())
+            (
+                page.focus_handle.clone(),
+                page.browser.clone(),
+                Rc::clone(&page.pressed),
+            )
         };
         window.handle_input(
             &focus_handle,
@@ -276,63 +374,7 @@ impl Element for Picture {
             window.request_animation_frame();
         }
 
-        let hovered = hitbox.clone();
-        let target = browser.clone();
-        window.on_mouse_event(
-            move |event: &MouseDownEvent, phase: DispatchPhase, window, _| {
-                if !phase.bubble() || !hovered.is_hovered(window) {
-                    return;
-                }
-                // The page has to have the keyboard before the click
-                // reaches it, for the field it lands in to show its caret:
-                // the focus of the window moves only on the next frame.
-                window.focus(&focus_handle);
-                target.focus();
-                if let Some(button) = button(event.button) {
-                    let (x, y) = in_stage(event.position, bounds);
-                    target.mouse_down(
-                        x,
-                        y,
-                        button,
-                        clicks(event.click_count),
-                        modifiers(event.modifiers),
-                    );
-                }
-            },
-        );
-
-        let target = browser.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase: DispatchPhase, _, _| {
-            if !phase.bubble() {
-                return;
-            }
-            if let Some(button) = button(event.button) {
-                let (x, y) = in_stage(event.position, bounds);
-                target.mouse_up(
-                    x,
-                    y,
-                    button,
-                    clicks(event.click_count),
-                    modifiers(event.modifiers),
-                );
-            }
-        });
-
-        let hovered = hitbox.clone();
-        let target = browser.clone();
-        window.on_mouse_event(
-            move |event: &MouseMoveEvent, phase: DispatchPhase, window, _| {
-                // Moves outside the stage matter only while dragging from it.
-                if !phase.bubble()
-                    || (!hovered.is_hovered(window) && event.pressed_button.is_none())
-                {
-                    return;
-                }
-                let (x, y) = in_stage(event.position, bounds);
-                let pressed = event.pressed_button.and_then(button);
-                target.mouse_move(x, y, pressed, modifiers(event.modifiers));
-            },
-        );
+        hear_buttons(bounds, hitbox, focus_handle, &browser, pressed, window);
 
         let hovered = hitbox.clone();
         window.on_mouse_event(
