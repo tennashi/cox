@@ -3123,7 +3123,7 @@ impl Store {
             while let Some(row) = rows.next()? {
                 let entry: String = row.get(2)?;
                 match serde_json::from_str(&entry) {
-                    Ok(Entry::Human(_) | Entry::Cox(_)) => break,
+                    Ok(Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_)) => break,
                     Ok(Entry::Reply(text)) => match &mut replied {
                         Some(said) => {
                             said.text.push_str("\n\n");
