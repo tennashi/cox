@@ -197,6 +197,9 @@ pub enum Entry {
     /// A schedule woke the standing thread: its agent was sent the wake's
     /// line as its next turn. Only the standing thread has these.
     Wake(Wake),
+    /// Chats the chat's agent opened told how they stand: the agent was
+    /// sent the reports' line as its next turn.
+    Reports(Reports),
     /// Something the agent proposed, for the human to answer. It is
     /// written as the kind of it is (see [`Written`]), so it stays last.
     #[serde(untagged)]
@@ -216,6 +219,45 @@ pub struct Wake {
     /// when they changed since it was last told them, and how a wake that
     /// finds nothing ends.
     pub line: String,
+}
+
+/// The reports of the chats an agent opened, as the conversation of its
+/// chat keeps them: what the human reads of them, apart from what Cox
+/// tells the agent with them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reports {
+    /// Each chat's report, in the order the line tells them.
+    pub of: Vec<Report>,
+    /// The line the agent was sent: the reports, and how it works with
+    /// the chats it opened.
+    pub line: String,
+}
+
+/// How a chat an agent opened stands, as it reports to that agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// The chat's name, as the human's list shows it.
+    pub name: String,
+    pub stands: Stands,
+    /// What it last said, as much of it as the line holds, if it said
+    /// anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    /// How CI ended on the pull requests it opened, a line for each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ci: Vec<String>,
+}
+
+/// How a chat that reports stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stands {
+    /// Its turn ended, and nothing of it runs.
+    Ended,
+    /// Its turn ended, and what it runs in the background goes on.
+    Works,
+    /// It waits for the human to answer this.
+    Asks(String),
 }
 
 /// What woke the standing thread.

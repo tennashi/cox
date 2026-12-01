@@ -15,8 +15,8 @@ use cox_core::diff::Line;
 use cox_core::entry::{self, OnStep, alike};
 pub use cox_core::entry::{
     Answer, Attachment, Check, CheckState, Committed, Content, Entry, LoginOption, Picked,
-    Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Revision, Reworded, Step,
-    StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
+    Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Report, Reports, Revision,
+    Reworded, Stands, Step, StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
 };
 use cox_core::goal;
 use cox_core::settings::Setting;
@@ -737,12 +737,13 @@ impl Conversation {
             .find_map(|(index, entry)| match entry {
                 Entry::Human(text) | Entry::Cox(text) => Some((index, text.as_str())),
                 Entry::Wake(wake) => Some((index, wake.line.as_str())),
+                Entry::Reports(reports) => Some((index, reports.line.as_str())),
                 _ => None,
             })
     }
 
     /// The entry the last turn started on: a line of the human's, one Cox
-    /// sent in their place, or a wake.
+    /// sent in their place, a wake, or the reports of chats it opened.
     #[must_use]
     pub fn turn_opener(&self) -> Option<&Entry> {
         self.entries.iter().rev().find(|entry| is_turn_start(entry))
@@ -906,6 +907,16 @@ impl Conversation {
     pub fn woken(&mut self, wake: Wake) -> Option<Command> {
         let line = wake.line.clone();
         self.start_turn(&line, Entry::Wake(wake))
+    }
+
+    /// Takes `reports`, of the chats the agent opened, and returns the
+    /// prompt to send the agent, when it waits for one: their line, as
+    /// [`Self::told`] sends one of Cox's, kept as the reports it tells,
+    /// for the human to read them without what Cox tells the agent with
+    /// them.
+    pub fn reported(&mut self, reports: Reports) -> Option<Command> {
+        let line = reports.line.clone();
+        self.start_turn(&line, Entry::Reports(reports))
     }
 
     /// Starts a turn on `text`, Cox's in the human's place, asking the
@@ -2248,9 +2259,12 @@ pub fn folder_note(folder: &Path) -> String {
 }
 
 /// Whether `entry` starts a turn: a line sent to the agent, by the human
-/// or by Cox in their place, or a wake.
+/// or by Cox in their place, a wake, or the reports of chats it opened.
 fn is_turn_start(entry: &Entry) -> bool {
-    matches!(entry, Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_))
+    matches!(
+        entry,
+        Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_)
+    )
 }
 
 /// What the agent told in `turn`, the entries after the one that started
@@ -2614,6 +2628,35 @@ mod tests {
 
         // A wake that comes while a turn runs does not go.
         assert_eq!(conversation.woken(wake), None);
+        assert_eq!(conversation.entries().len(), 1);
+    }
+
+    #[test]
+    fn reports_start_a_turn_on_their_line_and_are_kept_as_what_each_chat_reported() {
+        let reports = Reports {
+            of: vec![Report {
+                name: "Fix the cart".to_owned(),
+                stands: Stands::Ended,
+                said: Some("Fixed.".to_owned()),
+                ci: Vec::new(),
+            }],
+            line: "The subagent \"Fix the cart\" ended its turn.".to_owned(),
+        };
+        let mut conversation = Conversation::new();
+
+        let sent = conversation.reported(reports.clone());
+
+        // The agent is sent the whole line; the conversation keeps who
+        // reported what beside it.
+        assert_eq!(sent, Some(Command::Prompt(reports.line.clone().into())));
+        assert_eq!(conversation.state(), State::Busy);
+        assert_eq!(conversation.entries(), [Entry::Reports(reports.clone())]);
+        assert_eq!(conversation.turn_start(), Some((0, reports.line.as_str())));
+        // The reports of chats it opened do not name a chat.
+        assert_eq!(conversation.first_line(), None);
+
+        // Reports that come while a turn runs do not go.
+        assert_eq!(conversation.reported(reports), None);
         assert_eq!(conversation.entries().len(), 1);
     }
 

@@ -2647,6 +2647,14 @@ impl Daemon {
         self.chat(key).is_some_and(|chat| chat.told(text))
     }
 
+    /// Sends `reports`, of the chats the agent of the chat `key` opened,
+    /// to that agent, as [`Self::go_on`] sends a line.
+    fn go_on_reports(&mut self, key: u64, reports: entry::Reports) -> bool {
+        self.reopen(key);
+        let _ = self.start_again(key);
+        self.chat(key).is_some_and(|chat| chat.reported(reports))
+    }
+
     /// Starts the agent of the chat `key` again, if it is closed and can
     /// be, making the worktree it works in again first, if Cox took it
     /// away (see [`Self::remake_worktree`]).
@@ -3991,19 +3999,21 @@ impl Daemon {
                     } else if self.deaf.contains(&parent) {
                         continue;
                     }
-                    let reports: Vec<String> = children
+                    let (of, lines): (Vec<entry::Report>, Vec<String>) = children
                         .iter()
                         .filter_map(|&child| {
                             let slot = self.slot(child)?;
                             let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
                             let number = slot.kept?.number();
                             let stands = self.stands(child)?;
-                            Some(workflow::subagent_report(number, &name, &stands, ended))
+                            Some((
+                                workflow::subagent_reported(&name, &stands),
+                                workflow::subagent_report(number, &name, &stands, ended),
+                            ))
                         })
-                        .collect();
-                    let line =
-                        workflow::SUBAGENT_REPORTS.say(&[("reports", &reports.join("\n\n"))]);
-                    if self.go_on(parent, &line) {
+                        .unzip();
+                    let line = workflow::SUBAGENT_REPORTS.say(&[("reports", &lines.join("\n\n"))]);
+                    if self.go_on_reports(parent, entry::Reports { of, line }) {
                         for child in children {
                             self.heard(child);
                         }
@@ -8773,6 +8783,7 @@ mod tests {
             .iter()
             .filter_map(|entry| match entry {
                 Entry::Cox(text) => Some(text.clone()),
+                Entry::Reports(reports) => Some(reports.line.clone()),
                 _ => None,
             })
             .collect()

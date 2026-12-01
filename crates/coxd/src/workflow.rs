@@ -19,6 +19,7 @@
 
 use std::path::Path;
 
+use cox_core::entry::{Report, Stands};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::mcp::Waited;
@@ -172,13 +173,7 @@ const OWN: [&Text; 14] = [
 /// [`left_open`]).
 #[must_use]
 pub fn subagent_report(number: i64, name: &str, stands: &Waited, settled: bool) -> String {
-    let said = match stands.said.as_deref() {
-        None => "(It said nothing.)".to_owned(),
-        Some(said) => match said.char_indices().nth(REPORT_LENGTH) {
-            Some((end, _)) => format!("{}\u{2026}", said[..end].trim_end()),
-            None => said.to_owned(),
-        },
-    };
+    let said = said_in_report(stands).unwrap_or_else(|| "(It said nothing.)".to_owned());
     let number = number.to_string();
     let mut values = vec![("number", number.as_str()), ("name", name), ("said", &said)];
     let background = crate::daemon::wire::told(&stands.background);
@@ -195,6 +190,36 @@ pub fn subagent_report(number: i64, name: &str, stands: &Waited, settled: bool) 
         None => SUBAGENT_ENDED.say(&values),
     };
     left_open(name, stands, stands.with_ci(report))
+}
+
+/// What the subagent that stands as `stands` last said, as its report
+/// holds it: cut to [`REPORT_LENGTH`], with a mark of the cut.
+fn said_in_report(stands: &Waited) -> Option<String> {
+    let said = stands.said.as_deref()?;
+    Some(match said.char_indices().nth(REPORT_LENGTH) {
+        Some((end, _)) => format!("{}\u{2026}", said[..end].trim_end()),
+        None => said.to_owned(),
+    })
+}
+
+/// The report of the subagent named `name` that stands as `stands`, as
+/// the conversation of the chat that opened it keeps it for the human
+/// (see [`Entry::Reports`]): what [`subagent_report`] tells its agent,
+/// less what Cox tells the agent alone.
+///
+/// [`Entry::Reports`]: cox_core::entry::Entry::Reports
+#[must_use]
+pub fn subagent_reported(name: &str, stands: &Waited) -> Report {
+    Report {
+        name: name.to_owned(),
+        stands: match stands.asking.as_deref() {
+            Some(asking) => Stands::Asks(asking.to_owned()),
+            None if !stands.background.is_empty() => Stands::Works,
+            None => Stands::Ended,
+        },
+        said: said_in_report(stands),
+        ci: stands.ci.clone(),
+    }
 }
 
 /// `told`, the report of the subagent named `name` that stands as
@@ -440,6 +465,49 @@ mod tests {
             ),
             "in /t/{what}, a worktree: x {unknown} {"
         );
+    }
+
+    #[test]
+    fn what_the_human_reads_of_a_report_is_who_how_it_stands_and_what_it_said() {
+        let ended = Waited {
+            said: Some("Fixed the cart.".to_owned()),
+            ci: vec!["CI passed on the pull request it opened.".to_owned()],
+            ..Waited::default()
+        };
+        assert_eq!(
+            subagent_reported("Fix the cart", &ended),
+            Report {
+                name: "Fix the cart".to_owned(),
+                stands: Stands::Ended,
+                said: Some("Fixed the cart.".to_owned()),
+                ci: vec!["CI passed on the pull request it opened.".to_owned()],
+            }
+        );
+        // None of what the agent alone is told is in it.
+        let told = subagent_report(7, "Fix the cart", &ended, false);
+        assert!(told.contains("The subagent \"Fix the cart\" ended its turn."));
+        assert!(!ended.said.as_deref().unwrap().contains("subagent"));
+
+        let asks = Waited {
+            asking: Some("permission to run ls".to_owned()),
+            ..Waited::default()
+        };
+        let reported = subagent_reported("Look", &asks);
+        assert_eq!(
+            reported.stands,
+            Stands::Asks("permission to run ls".to_owned())
+        );
+        assert_eq!(reported.said, None, "it said nothing");
+
+        // What it said is cut as the agent's line cuts it.
+        let long = Waited {
+            said: Some("a".repeat(REPORT_LENGTH + 10)),
+            ..Waited::default()
+        };
+        let said = subagent_reported("Look", &long).said.unwrap();
+        assert_eq!(said.chars().count(), REPORT_LENGTH + 1);
+        assert!(said.ends_with('\u{2026}'));
+        assert!(subagent_report(7, "Look", &long, false).contains(&said));
     }
 
     #[test]

@@ -32,7 +32,7 @@ use crate::ui::text::Writer;
 use crate::vim::hints::Hinted as _;
 use coxd::chat::conversation::{
     self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,
-    Proposed, Question, QuestionAnswer, State, Step, StepState, ToolCallResult,
+    Proposed, Question, QuestionAnswer, Report, Stands, State, Step, StepState, ToolCallResult,
 };
 use coxd::theme::{
     ACCENT, ACCENT_GROUND, ADDED_GROUND, ASKING, ASKING_BUTTON, ASKING_EDGE, ASKING_GROUND, BORDER,
@@ -99,6 +99,7 @@ impl Speaker {
             Entry::Human(_) | Entry::Attached(_) | Entry::OnStep(_) => Some(Self::Human),
             Entry::Cox(_)
             | Entry::Wake(_)
+            | Entry::Reports(_)
             | Entry::Keep { .. }
             | Entry::Checks(_)
             | Entry::Event { .. } => Some(Self::Cox),
@@ -514,6 +515,79 @@ impl ChatView {
     fn is_arriving(&self, index: usize) -> bool {
         matches!(self.conversation.state(), State::Busy | State::Stopping)
             && index + 1 == self.conversation.entries().len()
+    }
+
+    /// What the chats the agent opened reported, each under a row of its
+    /// name and how it stands: what it last said, and how CI ended on its
+    /// pull requests. A click on a row closes what is under it and opens
+    /// it again. What Cox tells the agent with the reports is the
+    /// agent's, and not drawn.
+    fn render_reports(
+        &self,
+        index: usize,
+        reports: &[Report],
+        writer: &mut Writer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let fold = Fold::Content(index);
+        let open = self.folds.is_open(fold, true);
+        let rows = reports.iter().enumerate().map(|(at, report)| {
+            let stands = match &report.stands {
+                Stands::Ended => "Reported".to_owned(),
+                Stands::Works => "At work".to_owned(),
+                Stands::Asks(asking) => format!("Asks · {asking}"),
+            };
+            let row = div()
+                .id(("report", index * 1000 + at))
+                .debug_selector(move || format!("report-{index}-{at}"))
+                .flex()
+                .gap_2()
+                .text_size(px(12.))
+                .text_color(rgb(DIM))
+                .cursor_pointer()
+                .child(disclosure(Some(open)))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w_1_2()
+                        .overflow_hidden()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(FOREGROUND))
+                        .child(ellipsis(report.name.clone())),
+                )
+                .child(div().min_w_0().overflow_hidden().child(ellipsis(stands)))
+                .on_hint_click(cx.listener(move |view, _, _, cx| {
+                    view.folds.flip(fold);
+                    cx.notify();
+                }));
+            let said = report.said.as_deref().filter(|_| open).map(|said| {
+                writer
+                    .markdown(said)
+                    .debug_selector(move || format!("report-said-{index}-{at}"))
+            });
+            let ci = report.ci.iter().filter(|_| open).map(|line| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(DIM))
+                    .child(writer.plain(line, "\n\n"))
+            });
+            div().flex().flex_col().gap_1().child(row).child(
+                div()
+                    .pl(px(INDENT))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(said)
+                    .children(ci.collect::<Vec<_>>()),
+            )
+        });
+        div()
+            .debug_selector(move || format!("reports-{index}"))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(rows.collect::<Vec<_>>())
+            .into_any_element()
     }
 
     /// The wakes of `turns` that found nothing, on one muted row: which
@@ -978,6 +1052,7 @@ impl ChatView {
                     "\n\n",
                 ))
                 .into_any_element(),
+            Entry::Reports(reports) => self.render_reports(index, &reports.of, &mut writer, cx),
             Entry::Reply(text) => writer
                 .running(self.runs(cx))
                 .showing(

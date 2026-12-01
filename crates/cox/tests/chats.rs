@@ -22,7 +22,7 @@ use cox::stage::playground::Playground;
 use cox::stage::terminal::Terminal;
 use cox::ui::input::LineInput;
 use cox::workspace::{Chat, Workspace};
-use cox_core::entry::{Answer, Proposal, Proposed};
+use cox_core::entry::{Answer, Proposal, Proposed, Report, Stands};
 use cox_core::goal::Goal as KeptGoal;
 use cox_core::settings::{Choice, Setting};
 use cox_core::store::Named;
@@ -2468,7 +2468,10 @@ async fn sketched<'a>(
     let hears = shown(cx, &workspace);
     wait_until(cx, &hears, |conversation| {
         conversation.state() == State::Idle
-            && matches!(conversation.entries(), [.., Entry::Cox(_), Entry::Reply(_)])
+            && matches!(
+                conversation.entries(),
+                [.., Entry::Reports(_), Entry::Reply(_)]
+            )
     })
     .await;
     let (first, sketch) = workspace.read_with(cx, |workspace, _| {
@@ -5587,20 +5590,47 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
     opened.await.unwrap().unwrap();
 
     let report = "The subagent \"Look\" ended its turn. It last said:\n\necho: go".to_owned();
-    let told = |entries: &[Entry]| {
+    let reported = |entries: &[Entry]| {
         entries
             .iter()
-            .any(|entry| matches!(entry, Entry::Cox(line) if line.starts_with(&report)))
+            .enumerate()
+            .find_map(|(index, entry)| match entry {
+                Entry::Reports(reports) => Some((index, reports.clone())),
+                _ => None,
+            })
     };
     let (_waiting, timeout) = given_up();
     tokio::select! {
-        () = cx.condition(&parent, |view, _| told(view.conversation().entries())) => {}
+        () = cx.condition(&parent, |view, _| reported(view.conversation().entries()).is_some()) => {}
         _ = timeout => panic!("the parent never heard: {:?}", entries(cx, &parent)),
     }
     settle_until(cx, |_| agents.borrow()[0].prompts().len() > 1).await;
+    // The agent is told the report and how it works with its subagents.
     let prompts = agents.borrow()[0].prompts();
     assert_eq!(prompts.len(), 2, "{prompts:?}");
     assert!(prompts[1].starts_with(&report), "{prompts:?}");
+    assert!(
+        prompts[1].contains("You handed this work to subagents with agent."),
+        "{prompts:?}"
+    );
+    // The human reads who reported and what it said, and none of what
+    // Cox tells the agent with it.
+    let (index, reports) = reported(&entries(cx, &parent)).unwrap();
+    assert_eq!(reports.line, prompts[1]);
+    assert_eq!(
+        reports.of,
+        [Report {
+            name: "Look".to_owned(),
+            stands: Stands::Ended,
+            said: Some("echo: go".to_owned()),
+            ci: Vec::new(),
+        }]
+    );
+    let row: &'static str = format!("report-{index}-0").leak();
+    let said: &'static str = format!("report-said-{index}-0").leak();
+    assert!(drawn(cx, row));
+    assert!(drawn(cx, said));
+    assert!(!drawn(cx, format!("cox-{index}").leak()));
 }
 
 #[gpui::test]

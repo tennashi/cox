@@ -1394,7 +1394,7 @@ const WORK = new Set(["tool_call", "thought", "plan"]);
 // with whoever spoke last.
 function speakerOf(kind) {
   if (kind === "human" || kind === "attached" || kind === "on_step") return "you";
-  if (kind === "cox" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
+  if (kind === "cox" || kind === "reports" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
   if (kind === "note" || kind === "compacted" || kind === "aside" || kind === "switched" || kind === "merge") return null;
   // A wake is a row across the conversation, of no speaker.
   if (kind === "wake") return null;
@@ -1402,7 +1402,7 @@ function speakerOf(kind) {
 }
 
 // Whether an entry of `kind` starts a turn, as coxd has it.
-const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake";
+const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake" || kind === "reports";
 
 // The wakes whose turns the human opened, by where their entries are: a
 // wake that found nothing shows as one row until they do.
@@ -1600,6 +1600,22 @@ async function readEarlier() {
   return true;
 }
 
+// What the chats the agent opened reported, each under its name and how
+// it stands: what it last said, and how CI ended on its pull requests.
+// What Cox tells the agent with them is not drawn.
+function reported(reports) {
+  return el("div", { class: "reports" }, ...reports.map((report) => {
+    const asks = report.stands && report.stands.asks;
+    const stands = asks ? `Asks · ${asks}` : report.stands === "works" ? "At work" : "Reported";
+    return el("div", { class: "report" },
+      el("div", { class: "report-head" },
+        el("span", { class: "name" }, report.name),
+        el("span", { class: "stands" }, stands)),
+      report.said ? markdown(report.said) : null,
+      ...(report.ci || []).map((line) => el("div", { class: "cox-line" }, line)));
+  }));
+}
+
 // What the entry at `at`, of `kind`, holding `value`, shows.
 function entryNode(at, kind, value, asks) {
   switch (kind) {
@@ -1609,6 +1625,8 @@ function entryNode(at, kind, value, asks) {
       return el("p", { class: "note" }, "You asked the agent to merge what it made.");
     case "cox":
       return el("div", { class: "cox-line" }, value);
+    case "reports":
+      return reported(value.of);
     case "attached":
       return handed(value);
     case "on_step":

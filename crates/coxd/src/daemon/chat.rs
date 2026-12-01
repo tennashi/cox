@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cox_core::entry::{Attachment, Committed, OnStep, Wake};
+use cox_core::entry::{Attachment, Committed, OnStep, Reports, Wake};
 use cox_core::goal;
 use cox_core::store::{ChatId, Record};
 use cox_git::commits::{self, Turn};
@@ -830,6 +830,18 @@ impl Chat {
     /// not unless the agent waits for one.
     pub fn told(&mut self, text: &str) -> bool {
         let command = self.conversation.told(text);
+        let went = command.is_some();
+        if let Some(command) = command {
+            self.send(command);
+        }
+        went
+    }
+
+    /// Sends the agent `reports`, of the chats it opened, as its next
+    /// turn. A closed chat's agent is started again first, by the daemon.
+    /// Answers whether they went: not unless the agent waits for a line.
+    pub fn reported(&mut self, reports: Reports) -> bool {
+        let command = self.conversation.reported(reports);
         let went = command.is_some();
         if let Some(command) = command {
             self.send(command);

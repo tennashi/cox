@@ -204,6 +204,7 @@ fn cox_lines(entries: &[Entry]) -> Vec<&str> {
         .iter()
         .filter_map(|entry| match entry {
             Entry::Cox(text) => Some(text.as_str()),
+            Entry::Reports(reports) => Some(reports.line.as_str()),
             _ => None,
         })
         .collect()
