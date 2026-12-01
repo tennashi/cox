@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Waited, Within};
+use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Waited, Went, Within};
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
 use crate::chat::sketch::Sketch;
 
@@ -295,6 +295,28 @@ pub(super) fn agent_report_tool() -> Value {
             },
         },
     })
+}
+
+/// Makes `tool`, the one that has a subagent go on, the standing
+/// thread's: it sends a line to any chat of the projects too, which is
+/// how the thread passes word to work it did not open.
+pub(super) fn to_any_chat(tool: &mut Value) {
+    let description = tool["description"].as_str().unwrap_or_default();
+    tool["description"] = Value::String(format!(
+        "{description} It also passes word to a chat you did not open, one the human opened \
+         too, in any project: give its number as `chat`, as the projects told you or the \
+         human named it. The line enters that chat marked as passed on by you, so that the \
+         human sees who said it, and its agent takes it as its next turn; one marked done \
+         is reopened by it. Such a chat at work, or waiting for the human, is sent nothing \
+         either, and the answer says so: tell the human the line did not go, or send it \
+         once its turn ended. Cox tells you no report of a chat you did not open, and the \
+         call does not wait for it: read what it replied with read_chat."
+    ));
+    tool["inputSchema"]["properties"]["chat"]["description"] = json!(
+        "The chat's number: the one agent answered for a subagent of yours, in place of \
+         `title` when two share a title, or, for a chat you did not open, the one the \
+         projects told you, which read_chat takes."
+    );
 }
 
 /// The tool that has a subagent go on, as the agent learns of it.
@@ -789,14 +811,30 @@ pub(super) async fn agent_continue(
             answer,
         })
         .map_err(|_| "the chat has closed".to_owned())?;
-    let (number, name, queued) = went_on
+    let (number, name, went) = went_on
         .await
         .map_err(|_| "the chat closed while the subagent went on".to_owned())??;
-    if let Some(queued) = queued {
-        return Ok(format!(
-            "The line for the subagent \"{name}\" is queued: {queued} Cox tells you its \
-             report once it ends its turn and your turn is not running."
-        ));
+    match went {
+        Went::Sent => {}
+        Went::Queued(queued) => {
+            return Ok(format!(
+                "The line for the subagent \"{name}\" is queued: {queued} Cox tells you its \
+                 report once it ends its turn and your turn is not running."
+            ));
+        }
+        Went::Passed { project, queued } => {
+            let went = match queued {
+                Some(queued) => format!("is queued: {queued} It enters the chat"),
+                None => "went, and shows there".to_owned(),
+            };
+            return Ok(format!(
+                "Your line for chat {number}, \"{name}\", of the project \"{project}\", {went} \
+                 marked as passed on by you, the human's standing thread, so that the human \
+                 sees who said it. You did not open that chat, so Cox tells you no report of \
+                 it: read what it replied with read_chat, giving {number}, once its turn \
+                 ended. Tell the human the line went, and to which chat."
+            ));
+        }
     }
     if background {
         let mut told = format!(
@@ -1036,9 +1074,19 @@ mod tests {
     /// `opened`, and answers each wait for it with `stands`, giving back
     /// what the window was asked.
     fn window(
+        asked: UnboundedReceiver<ChatRequest>,
+        opened: OpenedChat,
+        stands: Vec<Waited>,
+    ) -> tokio::task::JoinHandle<Vec<ChatRequest>> {
+        window_where(asked, opened, stands, Went::Sent)
+    }
+
+    /// As [`window`], a line sent the chat going as `went` says.
+    fn window_where(
         mut asked: UnboundedReceiver<ChatRequest>,
         opened: OpenedChat,
         stands: Vec<Waited>,
+        went: Went,
     ) -> tokio::task::JoinHandle<Vec<ChatRequest>> {
         tokio::spawn(async move {
             let mut heard = Vec::new();
@@ -1090,7 +1138,7 @@ mod tests {
                         text,
                         answer,
                     } => {
-                        let _ = answer.send(Ok((opened.number, opened.name.clone(), None)));
+                        let _ = answer.send(Ok((opened.number, opened.name.clone(), went.clone())));
                         let (answer, _) = oneshot::channel();
                         ChatRequest::ContinueChat {
                             subagent,
@@ -1654,6 +1702,40 @@ mod tests {
             "{told}"
         );
         assert!(asked.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_line_passed_to_a_chat_the_agent_did_not_open_is_not_waited_for() {
+        let (chats, asked) = unbounded_channel();
+        let passed = Went::Passed {
+            project: "shop".to_owned(),
+            queued: None,
+        };
+        let window = window_where(asked, opened(359), Vec::new(), passed);
+
+        let told = agent_continue(
+            &json!({ "chat": 359, "prompt": "The demo moved to Friday." }),
+            false,
+            &chats,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            told,
+            "Your line for chat 359, \"Review the parser\", of the project \"shop\", went, and \
+             shows there marked as passed on by you, the human's standing thread, so that \
+             the human sees who said it. You did not open that chat, so Cox tells you no \
+             report of it: read what it replied with read_chat, giving 359, once its turn \
+             ended. Tell the human the line went, and to which chat."
+        );
+        drop(chats);
+        let heard = window.await.unwrap();
+        assert!(
+            matches!(&heard[..], [ChatRequest::ContinueChat { .. }]),
+            "it asks for no report: {} requests",
+            heard.len()
+        );
     }
 
     #[tokio::test]

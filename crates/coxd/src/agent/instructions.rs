@@ -52,8 +52,6 @@ enum Whose {
     Chats,
     /// What the standing thread is.
     Standing,
-    /// The projects, as the standing thread's agent is told them.
-    Projects,
     /// Cox's own, for a human who keeps none.
     Cox,
     /// The human's, for every project, from the file at the path.
@@ -160,18 +158,14 @@ impl Instructions {
     }
 
     /// The instructions of the standing thread's agent: what it is,
-    /// `stance`, then the projects it tells the human's lines apart by,
-    /// `projects`, after the rest, in place of what a chat is told of its
-    /// project.
+    /// `stance`, after the rest, in place of what a chat is told of its
+    /// project. The projects it tells the human's lines apart by are told
+    /// it with its lines, as they change.
     #[must_use]
-    pub fn standing(mut self, stance: &str, projects: &str) -> Self {
+    pub fn standing(mut self, stance: &str) -> Self {
         self.parts.push(Part {
             whose: Whose::Standing,
             text: stance.to_owned(),
-        });
-        self.parts.push(Part {
-            whose: Whose::Projects,
-            text: projects.trim_end().to_owned(),
         });
         self
     }
@@ -183,12 +177,9 @@ impl Instructions {
         self.parts
             .iter()
             .filter_map(|part| match &part.whose {
-                Whose::Cox
-                | Whose::About(_)
-                | Whose::Wiki(_)
-                | Whose::Chats
-                | Whose::Standing
-                | Whose::Projects => None,
+                Whose::Cox | Whose::About(_) | Whose::Wiki(_) | Whose::Chats | Whose::Standing => {
+                    None
+                }
                 Whose::Human(path) | Whose::Project(path) => Some(path.clone()),
             })
             .collect()
@@ -223,11 +214,6 @@ impl Part {
                 .to_owned(),
             Whose::Standing => "What this chat is, from Cox itself. Where it says otherwise \
                  than what you were told before it, as of tools you do not have, follow it."
-                .to_owned(),
-            Whose::Projects => "The human's projects, as they stand as this session starts: \
-                 each with its folder, what it is, the folder of its own wiki when it has \
-                 one, its open pull requests, and its chats that are at work or ask the human \
-                 something."
                 .to_owned(),
             Whose::Cox => format!(
                 "{COX_START}, for every project. Follow it for the whole session, unless the \

@@ -68,13 +68,10 @@ pub(super) fn tools(only: Option<&[String]>, replaces_agent: bool, seat: Seat) -
     let mut tools = all_tools();
     if let Some(tools) = tools.as_array_mut() {
         for tool in tools.iter_mut() {
-            if tool["name"] != subagent::AGENT {
-                continue;
-            }
             if seat == Seat::Standing {
-                subagent::in_a_project(tool);
+                of_the_standing_thread(tool);
             }
-            if replaces_agent {
+            if replaces_agent && tool["name"] == subagent::AGENT {
                 subagent::in_place_of_agent(tool);
             }
         }
@@ -94,6 +91,46 @@ pub(super) fn tools(only: Option<&[String]>, replaces_agent: bool, seat: Seat) -
         });
     }
     tools
+}
+
+/// Makes `tool` the standing thread's, where it says of a chat's project
+/// what does not hold of the thread, which is in none: it opens chats in
+/// the project it names, reads every chat of every project and sends
+/// each a line, and marks done only those it opened.
+fn of_the_standing_thread(tool: &mut Value) {
+    const NUMBER: &str = "The chat's number, as the projects' chats were told you.";
+    match tool["name"].as_str() {
+        Some(subagent::AGENT) => subagent::in_a_project(tool),
+        Some(subagent::AGENT_CONTINUE) => subagent::to_any_chat(tool),
+        Some(READ_CHAT) => {
+            tool["description"] = json!(
+                "Reads what a chat of any of the human's projects talked through, whether \
+                 you opened it or not, marked done or not: what the human said in it, what \
+                 its agent replied, and the tool calls it made, by their titles, from its \
+                 end. Use it to answer the human of work that goes on or went on in a \
+                 project, as what they were doing, before you ask them or open a chat. A \
+                 chat's number is its own across the projects: those at work or asking are \
+                 told you with the projects, and the human may name one."
+            );
+            tool["inputSchema"]["properties"]["chat"]["description"] = json!(NUMBER);
+        }
+        Some(RESOLVE_CHAT) => {
+            tool["description"] = json!(
+                "Marks a chat you opened with agent done, as the human's Resolve does: it \
+                 folds away at the end of the human's list, is no longer counted among what \
+                 waits for them, and its agent closes; the chats it opened that are neither \
+                 at work nor asking the human are marked done with it, and the worktrees \
+                 made for them may go. A line sent to it later reopens it. Use it for a chat \
+                 of yours that Cox left open, as its report says, once you have what you \
+                 need of it. It marks no chat you did not open, which is the human's or its \
+                 project's to mark, nor one at work, nor one that waits for the human to \
+                 answer it."
+            );
+            tool["inputSchema"]["properties"]["chat"]["description"] =
+                json!("The chat's number, as agent answered it.");
+        }
+        _ => {}
+    }
 }
 
 /// The prompts, as the agent's client lists them, as slash commands.
@@ -2820,6 +2857,53 @@ mod tests {
         // What its setup names narrows it further, and widens nothing.
         let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
         assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
+    }
+
+    #[test]
+    fn the_standing_thread_is_told_it_reads_every_project_s_chats_and_marks_its_own() {
+        let described = |seat, name: &str| {
+            tools(None, false, seat)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()["description"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+
+        let reads = described(Seat::Standing, READ_CHAT);
+        assert!(
+            reads.starts_with("Reads what a chat of any of the human's projects talked through"),
+            "{reads}"
+        );
+        let marks = described(Seat::Standing, RESOLVE_CHAT);
+        assert!(
+            marks.starts_with("Marks a chat you opened with agent done"),
+            "{marks}"
+        );
+        for told in [&reads, &marks] {
+            assert!(!told.contains("this project"), "{told}");
+        }
+        let sends = described(Seat::Standing, subagent::AGENT_CONTINUE);
+        assert!(
+            sends.contains("It also passes word to a chat you did not open"),
+            "{sends}"
+        );
+        assert!(
+            !described(Seat::Project, subagent::AGENT_CONTINUE).contains("passes word"),
+            "only the thread sends a chat it did not open a line"
+        );
+        // A project's chat is told of its own project, as before.
+        assert!(
+            described(Seat::Project, READ_CHAT)
+                .starts_with("Reads what another chat of this project talked through")
+        );
+        assert!(
+            described(Seat::Project, RESOLVE_CHAT)
+                .starts_with("Marks another chat of this project done")
+        );
     }
 
     #[test]

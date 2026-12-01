@@ -11,9 +11,15 @@
 //!   phone's;
 //! - what the human may do to it ([`takes`]): what one does in a
 //!   conversation, and nothing one does to a piece of work;
-//! - how its agent is set up ([`setup`]) and what it is told ([`STANCE`],
-//!   [`brief`]). Which of Cox's tools it gets is its seat's (see
+//! - how its agent is set up ([`setup`]) and what it is told: what it is
+//!   ([`STANCE`]), as its session starts, and the projects ([`brief`]),
+//!   with each line of the human's and each wake that finds them changed
+//!   since it was last told ([`Standing::projects`]). Which of Cox's
+//!   tools it gets is its seat's (see
 //!   [`crate::agent::setup::Seat::Standing`]);
+//! - what it is told of a project that does not say what it is
+//!   ([`Glances`]): the start of its README and its last commits, read
+//!   apart from coxd's loop;
 //! - which project a chat it opens is of ([`project_named`]): the one it
 //!   names, of those it was told, since it is in none itself;
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
@@ -23,20 +29,22 @@
 //!   looks ([`Standing::ended`], [`Standing::pill`]);
 //! - what rings the human ([`rings`]): only its asking them something.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
-use std::path::PathBuf;
-use std::time::Instant;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use cox_core::entry::{Entry, Wake, WokenBy};
 use cox_core::store::{KeptChat, Store, TurnEnd, Unseen};
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
-use super::{Behind, Project, Slot, Whose, pulls, working};
+use super::{Behind, Project, Slot, Whose, pulls};
 use crate::agent::setup::{Policy, Setup};
 use crate::chat::conversation::State;
-use crate::github::PullState;
+use crate::github::{CheckState, Mergeable, PullState, Review, Status};
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
@@ -57,24 +65,82 @@ const PULLS_TOLD: usize = 10;
 /// most, the last the list shows.
 const BUSY_TOLD: usize = 10;
 
+/// How many of a pull request's checks that failed the agent is told by
+/// name, at most.
+const FAILED_TOLD: usize = 3;
+
+/// How much of a README's first paragraph the agent is told, at most, in
+/// characters.
+const README_TOLD: usize = 300;
+
+/// How much of a README is read to find its first paragraph, in bytes.
+const README_READ: u64 = 8 * 1024;
+
+/// How many of a project's last commits the agent is told, by their
+/// subjects.
+const COMMITS_TOLD: usize = 3;
+
+/// How long what was read of a project that does not say what it is
+/// stands, before it is read again.
+const GLANCE_STANDS: Duration = Duration::from_secs(60);
+
+/// What the projects are told under, with a line: what [`brief`] tells of
+/// each, and that what it leaves out is not there.
+const PROJECTS: &str = "The human's projects, as they stand now: each with its folder, what \
+    it is, as the human set it, or else how its README starts and its last commits, the \
+    folder of its own wiki when it has one, the open pull requests Cox follows, \
+    with how their CI and review stood when Cox last read them, and its chats that are at \
+    work or ask the human something, by the numbers read_chat takes. Where it says none, \
+    there are none. A chat that neither works nor asks is not listed, and read_chat takes \
+    its number still.";
+
 /// What the thread's agent is told it is, after the instructions every
 /// chat's agent gets, which name tools it does not have.
+///
+/// The agent the window's tests fake takes words of its prompt for cues
+/// (see `crates/cox/tests/fake_agent`), and this is in the thread's first
+/// prompt: a word that starts with `wait` here holds every turn of the
+/// thread in those tests.
 pub(super) const STANCE: &str = "You are the human's standing thread: one conversation that \
     does not end and belongs to no project. The human talks to you here without choosing a \
-    project or a chat. Work out which project each line is about from the projects below, and \
-    say which you took it to be of when that was a guess. Answer what you can from here: you \
-    work in the folder the projects are under, and read their folders and wikis without \
-    asking. You do not change a project's files yourself: when the human asks for work in a \
-    project, open a chat there with agent, naming the project as `project`, and tell the \
-    human which project you chose and the title the chat goes by in that project's list. \
-    Give it what the human asked, in their words, and what you found out; it is told its \
-    project's instructions itself. It asks the human in its own chat for what it may not do \
-    alone. Cox tells you its report once it ends its turn: tell the human what came of it, in \
-    short. When you cannot tell which project a line is about, ask, naming the projects it \
-    could be and why, before you open a chat. Of Cox's own tools you have only those that run \
-    and read chats, the wikis and what research kept: none that shows on a stage, none that \
-    proposes a project, its name or what it is. Write to the human as short written reports, \
-    key and value rows where they fit, in the language they write in.";
+    project or a chat. Work out which project each line is about from the projects, which \
+    Cox tells you with the human's lines, anew each time they changed, and say which you \
+    took it to be of when that was a guess. Answer what you can from here: you work in the \
+    folder the projects are under, and read their folders and wikis without asking. You \
+    read any chat of any project with read_chat, by its number, whether you opened it or \
+    not: to answer what the human was doing, read the chats at work or asking that the \
+    projects name. Where a project's chats say none, none is at work or asking. How a \
+    project's open pull requests stand, their CI and review, is told with the projects, as \
+    Cox last read it: answer from that, as `gh` may not run where you work, and say when \
+    Cox does not follow a pull request. You do not change a project's files yourself: when \
+    the human asks for work in a project, open a chat there with agent, naming the project \
+    as `project`, and tell the human which project you chose and the title the chat goes by \
+    in that project's list. Give it what the human asked, in their words, and what you \
+    found out; it is told its project's instructions itself. It asks the human in its own \
+    chat for what it may not do alone. Cox tells you its report once it ends its turn: tell \
+    the human what came of it, in short. To pass word to a chat that is there already, one \
+    the human opened too, send it a line with agent_continue, giving its number as `chat`: \
+    the line shows in that chat as passed on by you. A chat at work or asking takes no \
+    line: tell the human it did not go, and end your turn. Cox tells you no report of a chat \
+    you did not open: read what it replied with read_chat. Only the chats you opened report \
+    to you, and are yours to stop and mark done. When you cannot tell which project a line is \
+    about, ask, naming the projects it could be and why, before you open a chat. Of Cox's \
+    own tools you have only those that run and read chats, the wikis and what research \
+    kept: none that shows on a stage, none that proposes a project, its name or what it \
+    is. Write to the human as short written reports, key and value rows where they fit, in \
+    the language they write in.";
+
+/// The line that enters a chat the thread did not open, when the thread,
+/// which goes by `name`, passes it `text`: marked as the thread's, since
+/// the conversation shows it as a line of Cox's, as it shows a line of
+/// the agent of the chat that opened it, and the human who opens the chat
+/// is to see who said it.
+pub(super) fn word(name: &str, text: &str) -> String {
+    format!(
+        "The human's standing thread, \"{name}\", which they talk to outside any project, \
+         passes this on to this chat:\n\n{text}"
+    )
+}
 
 /// The standing thread in coxd.
 pub(super) struct Standing {
@@ -82,9 +148,10 @@ pub(super) struct Standing {
     /// Always of no project, with no parent, the human's, not done, with
     /// no goal, set up as [`setup`] says.
     slot: Slot,
-    /// What its agent was last told of the projects in a wake's line, as
-    /// [`told_as`] marks it: a wake tells it again when it differs. Not
-    /// kept, so the first wake after coxd starts tells it again.
+    /// What its agent was last told of the projects, with a line, as
+    /// [`told_as`] marks it: a line tells it again when it differs. Not
+    /// kept, and forgotten as its agent starts, so the first line after
+    /// that tells it, whether the agent goes on with its session or not.
     told: Option<u64>,
     /// How many of its turns ended with something for the human since
     /// they last looked, and what the store keeps of it, which is written
@@ -137,11 +204,21 @@ pub(super) fn rings(asks: bool) -> bool {
     asks
 }
 
+/// What a line tells the thread's agent of the projects, and what to keep
+/// once it went (see [`Standing::projects`]).
+pub(super) struct Projects {
+    /// What the line says of them, when they changed since a line last
+    /// told them.
+    pub says: Option<String>,
+    /// What marks them as they stand, as [`Standing::told`] keeps it.
+    mark: u64,
+}
+
 /// A wake to send the thread's agent, and what to keep once it went.
 pub(super) struct Waking {
     pub wake: Wake,
-    /// What its line tells of the projects, as [`Standing::told`] keeps it.
-    told: u64,
+    /// What its line tells of the projects.
+    pub projects: Projects,
 }
 
 impl Standing {
@@ -207,6 +284,31 @@ impl Standing {
         !self.slot.at_work(now) && self.slot.state != State::Asking
     }
 
+    /// What a line that goes to its agent now tells of the projects, which
+    /// stand as `brief` tells them: all of it, when it differs from what a
+    /// line last told, or nothing. Every line that tells them asks here,
+    /// a wake's as the human's, so that its agent is told them once as
+    /// they change, whichever comes first.
+    pub(super) fn projects(&self, brief: &str) -> Projects {
+        let mark = told_as(brief);
+        Projects {
+            says: (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", brief.trim_end())),
+            mark,
+        }
+    }
+
+    /// Keeps what a line that went to its agent told it of the projects.
+    pub(super) fn told(&mut self, projects: &Projects) {
+        self.told = Some(projects.mark);
+    }
+
+    /// Its agent starts: what it was told of the projects is not held to
+    /// be with it, as a session that starts anew has none of it, and one
+    /// that goes on may have it from long ago.
+    pub(super) fn started(&mut self) {
+        self.told = None;
+    }
+
     /// The wake of the schedule `name`, which asks `text`, run `now`, and
     /// last `last`, if it ran: the line its agent is sent says which
     /// schedule woke it, what the schedule asks, with `{name}`, `{now}`
@@ -231,10 +333,10 @@ impl Standing {
         }
         line.push_str("\n\n");
         line.push_str(&crate::schedule::line(text, name, now, last));
-        let told = told_as(brief);
-        if self.told != Some(told) {
-            line.push_str("\n\nThe projects, as they stand now:\n");
-            line.push_str(brief.trim_end());
+        let projects = self.projects(brief);
+        if let Some(says) = &projects.says {
+            line.push_str("\n\n");
+            line.push_str(says);
         }
         let _ = write!(
             line,
@@ -250,14 +352,8 @@ impl Standing {
                 },
                 line,
             },
-            told,
+            projects,
         }
-    }
-
-    /// Keeps what the wake `went`, whose line went to the agent, told it
-    /// of the projects.
-    pub(super) fn told(&mut self, went: &Waking) {
-        self.told = Some(went.told);
     }
 
     /// Follows a turn of it that ended as `came`: one that is not quiet
@@ -415,6 +511,144 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
     }
 }
 
+/// What coxd read of a project that does not say what it is, to tell the
+/// thread's agent in its place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Glance {
+    /// How its README starts: its first paragraph, cut at
+    /// [`README_TOLD`].
+    readme: Option<String>,
+    /// The subjects of its last commits, the last first.
+    commits: Vec<String>,
+}
+
+/// What coxd read of the projects that do not say what they are, each by
+/// its folder, and when it last set out to read each: Git and the files
+/// are read apart from coxd's loop, so what is told is what was read by
+/// then.
+#[derive(Default)]
+pub(super) struct Glances {
+    read: HashMap<PathBuf, Glance>,
+    asked: HashMap<PathBuf, Instant>,
+}
+
+impl Glances {
+    /// The folders of those of `projects` the thread's agent is told that
+    /// do not say what they are, and were not set out to be read since
+    /// [`GLANCE_STANDS`] before `now`: to read now, with [`glance`], which
+    /// this holds to be done.
+    pub(super) fn due(&mut self, projects: &[Project], now: Instant) -> Vec<PathBuf> {
+        let due: Vec<PathBuf> = told_of(projects)
+            .filter(|(_, project)| says_nothing(project))
+            .map(|(_, project)| &project.folder)
+            .filter(|folder| {
+                self.asked
+                    .get(*folder)
+                    .is_none_or(|asked| now.duration_since(*asked) >= GLANCE_STANDS)
+            })
+            .cloned()
+            .collect();
+        for folder in &due {
+            self.asked.insert(folder.clone(), now);
+        }
+        due
+    }
+
+    /// Keeps `glance`, what was read of the project in `folder`.
+    pub(super) fn keep(&mut self, folder: PathBuf, glance: Glance) {
+        self.read.insert(folder, glance);
+    }
+}
+
+/// Whether `project` does not say what it is: the human set nothing.
+fn says_nothing(project: &Project) -> bool {
+    project
+        .about
+        .as_deref()
+        .is_none_or(|about| about.trim().is_empty())
+}
+
+/// Reads what the project in `folder` shows of itself: how the README of
+/// its first repository starts, and that repository's last commits (see
+/// [`crate::repositories::of`]). It reads a file and runs Git, so it is
+/// run apart from coxd's loop.
+pub fn glance(folder: &Path) -> Glance {
+    let Some((_, repository)) = crate::repositories::of(folder).into_iter().next() else {
+        return Glance::default();
+    };
+    let commits = if repository.join(".git").exists() {
+        let count = format!("-{COMMITS_TOLD}");
+        cox_git::git::run(&repository, &["log", &count, "--format=%s"]).map_or_else(
+            |_| Vec::new(),
+            |log| log.lines().map(str::to_owned).collect(),
+        )
+    } else {
+        Vec::new()
+    };
+    Glance {
+        readme: readme_in(&repository).as_deref().and_then(first_paragraph),
+        commits,
+    }
+}
+
+/// The start of the README in `folder`, [`README_READ`] of it at most, if
+/// it has one: a file named `README`, in any case, with any ending.
+fn readme_in(folder: &Path) -> Option<String> {
+    let mut readmes: Vec<PathBuf> = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("readme"))
+                && path.is_file()
+        })
+        .collect();
+    readmes.sort();
+    let mut start = Vec::new();
+    std::fs::File::open(readmes.first()?)
+        .ok()?
+        .take(README_READ)
+        .read_to_end(&mut start)
+        .ok()?;
+    Some(String::from_utf8_lossy(&start).into_owned())
+}
+
+/// The first paragraph of `readme` that says something, on one line, cut
+/// at [`README_TOLD`]: headings, pictures, badges and markup are passed
+/// over.
+fn first_paragraph(readme: &str) -> Option<String> {
+    let says = |line: &&str| {
+        !(line.is_empty()
+            || line.starts_with(['#', '<', '|', '`'])
+            || line.starts_with("![")
+            || line.starts_with("[![")
+            || line.chars().all(|c| matches!(c, '=' | '-' | '*' | '_')))
+    };
+    let mut paragraph: Vec<&str> = Vec::new();
+    let mut lines = readme.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        // A line a row of `=` or `-` underlines is a heading too.
+        let heading = lines
+            .peek()
+            .is_some_and(|next| !next.is_empty() && next.chars().all(|c| matches!(c, '=' | '-')));
+        if says(&line) && !heading {
+            paragraph.push(line);
+        } else if !paragraph.is_empty() {
+            break;
+        }
+    }
+    if paragraph.is_empty() {
+        return None;
+    }
+    let paragraph = paragraph.join(" ");
+    Some(match paragraph.char_indices().nth(README_TOLD) {
+        Some((cut, _)) => format!("{}…", paragraph[..cut].trim_end()),
+        None => paragraph,
+    })
+}
+
 /// What marks `brief`, what the agent is told of the projects, to tell
 /// whether it changed since a wake last told it.
 fn told_as(brief: &str) -> u64 {
@@ -472,17 +706,77 @@ pub(super) fn project_named(projects: &[Project], named: Option<&str>) -> Result
     }
 }
 
+/// How the open pull request that stands as `status` is told: a draft,
+/// how its checks stand together, with the names of those that failed,
+/// what its reviews decided, and that it conflicts with its base; each
+/// only when Cox read it.
+fn pull_stands(status: &Status) -> String {
+    let mut stands: Vec<String> = Vec::new();
+    if status.state == PullState::Draft {
+        stands.push("a draft".to_owned());
+    }
+    match status.checks() {
+        Some(CheckState::Pending) => stands.push("CI runs".to_owned()),
+        Some(CheckState::Passed) => stands.push("CI passed".to_owned()),
+        Some(CheckState::Failed) => {
+            let failed: Vec<&str> = status
+                .checks
+                .iter()
+                .filter(|check| check.state == CheckState::Failed)
+                .map(|check| check.name.as_str())
+                .collect();
+            let mut told = format!(
+                "CI failed: {}",
+                failed[..failed.len().min(FAILED_TOLD)].join(", ")
+            );
+            if failed.len() > FAILED_TOLD {
+                let _ = write!(told, " and {} more", failed.len() - FAILED_TOLD);
+            }
+            stands.push(told);
+        }
+        Some(CheckState::Skipped) | None => {}
+    }
+    match status.review {
+        Some(Review::Approved) => stands.push("approved".to_owned()),
+        Some(Review::ChangesRequested) => stands.push("changes requested".to_owned()),
+        Some(Review::Required) => stands.push("waits for a review".to_owned()),
+        None => {}
+    }
+    if status.mergeable == Mergeable::Conflicting {
+        stands.push("conflicts with its base".to_owned());
+    }
+    stands.join(", ")
+}
+
+/// How a chat of `slot` stands at `now`, as the thread's agent is told
+/// it: it asks the human, or is at work, as its turn runs or what it ran
+/// in the background does; or neither.
+fn chat_stands(slot: &Slot, now: Instant) -> Option<&'static str> {
+    if slot.state == State::Asking {
+        Some("asks the human")
+    } else if slot.at_work(now) {
+        Some("at work")
+    } else {
+        None
+    }
+}
+
 /// What the thread's agent, whose chat goes by the key `thread`, is told
-/// of the projects, to tell which a line is about: each the human has,
-/// neither put away nor deleted, Cox's own left out, with its folder,
-/// what it is, the folder of its wiki when it has one, its open pull
-/// requests and its chats at work or asking the human; then the chats it
-/// opened that are not marked done, by the numbers `read_chat` takes.
+/// of the projects at `now`, to tell which a line is about and what goes
+/// on in each: each the human has, neither put away nor deleted, Cox's
+/// own left out, with its folder, what it is, or else what `glances` has
+/// of it, the folder of its wiki when it has one, the open pull requests
+/// Cox follows, as it last read them,
+/// and its chats at work or asking the human, by the numbers `read_chat`
+/// takes, or that it has none of either; then the chats it opened that
+/// are not marked done.
 pub(super) fn brief(
     projects: &[Project],
     chats: &[Slot],
     pulls: &[ProjectPull],
+    glances: &Glances,
     thread: u64,
+    now: Instant,
 ) -> String {
     let mut told = String::new();
     for (index, project) in told_of(projects) {
@@ -491,6 +785,18 @@ pub(super) fn brief(
             && !about.is_empty()
         {
             let _ = writeln!(told, "  about: {about}");
+        } else if let Some(glance) = glances.read.get(&project.folder) {
+            if let Some(readme) = &glance.readme {
+                let _ = writeln!(told, "  its README starts: {readme}");
+            }
+            if !glance.commits.is_empty() {
+                let commits: Vec<String> = glance
+                    .commits
+                    .iter()
+                    .map(|subject| format!("\"{subject}\""))
+                    .collect();
+                let _ = writeln!(told, "  last commits: {}", commits.join("; "));
+            }
         }
         let wiki = project.folder.join(crate::wiki::PROJECT_WIKI);
         if wiki.is_dir() {
@@ -502,33 +808,50 @@ pub(super) fn brief(
             .filter_map(|pull| {
                 let status = pull.status.as_ref()?;
                 matches!(status.state, PullState::Open | PullState::Draft).then(|| {
-                    format!(
+                    let mut told = format!(
                         "{}#{} \"{}\"",
                         pull.pull.repo, pull.pull.number, status.title
-                    )
+                    );
+                    let stands = pull_stands(status);
+                    if !stands.is_empty() {
+                        let _ = write!(told, " ({stands})");
+                    }
+                    told
                 })
             })
             .collect();
-        if !open.is_empty() {
-            let from = open.len().saturating_sub(PULLS_TOLD);
-            let _ = writeln!(told, "  open pull requests: {}", open[from..].join("; "));
-        }
+        let from = open.len().saturating_sub(PULLS_TOLD);
+        let _ = writeln!(
+            told,
+            "  open pull requests: {}",
+            if open.is_empty() {
+                "none that Cox follows".to_owned()
+            } else {
+                open[from..].join("; ")
+            }
+        );
         let busy: Vec<String> = chats
             .iter()
             .filter(|slot| slot.project == index && slot.resolved.is_none())
             .filter_map(|slot| {
-                let stands = match slot.state {
-                    State::Asking => "asks the human",
-                    state if working(state) => "at work",
-                    _ => return None,
-                };
-                Some(format!("\"{}\" ({stands})", slot.name))
+                let stands = chat_stands(slot, now)?;
+                Some(format!(
+                    "chat {} \"{}\" ({stands})",
+                    slot.kept?.number(),
+                    slot.name
+                ))
             })
             .collect();
-        if !busy.is_empty() {
-            let from = busy.len().saturating_sub(BUSY_TOLD);
-            let _ = writeln!(told, "  chats: {}", busy[from..].join("; "));
-        }
+        let from = busy.len().saturating_sub(BUSY_TOLD);
+        let _ = writeln!(
+            told,
+            "  chats at work or asking: {}",
+            if busy.is_empty() {
+                "none".to_owned()
+            } else {
+                busy[from..].join("; ")
+            }
+        );
     }
     if told.is_empty() {
         told.push_str("The human has no project yet.\n");
@@ -537,16 +860,12 @@ pub(super) fn brief(
         .iter()
         .filter(|slot| slot.parent == Some(thread) && slot.resolved.is_none())
         .filter_map(|slot| {
-            let stands = match slot.state {
-                State::Asking => "asks the human",
-                state if working(state) => "at work",
-                _ => "not at work",
-            };
             Some(format!(
-                "- chat {}, in {}: \"{}\" ({stands})\n",
+                "- chat {}, in {}: \"{}\" ({})\n",
                 slot.kept?,
                 projects.get(slot.project)?.name,
-                slot.name
+                slot.name,
+                chat_stands(slot, now).unwrap_or("not at work"),
             ))
         })
         .collect();
@@ -681,6 +1000,223 @@ mod tests {
             deleted: false,
             last: None,
         }
+    }
+
+    /// An open pull request of the project at `project`, numbered
+    /// `number`, whose checks stand as `checks` says, each by its name.
+    fn pull(project: usize, number: u64, checks: &[(&str, CheckState)]) -> ProjectPull {
+        ProjectPull {
+            pull: crate::github::Pull {
+                repo: "tea/shop".to_owned(),
+                number,
+            },
+            project,
+            status: Some(Status {
+                title: format!("Pull {number}"),
+                state: PullState::Open,
+                head: "abc".to_owned(),
+                checks: checks
+                    .iter()
+                    .map(|&(name, state)| crate::github::Check {
+                        name: name.to_owned(),
+                        state,
+                        link: None,
+                        ended: None,
+                    })
+                    .collect(),
+                times: crate::github::Times::default(),
+                review: None,
+                mergeable: Mergeable::Unknown,
+                size: None,
+            }),
+            author: None,
+        }
+    }
+
+    #[test]
+    fn the_projects_are_told_with_how_each_pull_request_stands_and_what_they_have_none_of() {
+        let projects = [
+            project(None, "Cox"),
+            project(Some(1), "shop"),
+            project(Some(2), "notes"),
+        ];
+        let with = |mut pull: ProjectPull, change: fn(&mut Status)| {
+            change(pull.status.as_mut().unwrap());
+            pull
+        };
+        let failed = [
+            ("build", CheckState::Passed),
+            ("test", CheckState::Failed),
+            ("lint", CheckState::Failed),
+            ("docs", CheckState::Failed),
+            ("e2e", CheckState::Failed),
+        ];
+        let pulls = [
+            with(pull(1, 7, &[("test", CheckState::Pending)]), |status| {
+                status.state = PullState::Draft;
+            }),
+            with(pull(1, 8, &[("test", CheckState::Passed)]), |status| {
+                status.review = Some(Review::Required);
+            }),
+            with(pull(1, 9, &failed), |status| {
+                status.review = Some(Review::ChangesRequested);
+                status.mergeable = Mergeable::Conflicting;
+            }),
+            // Cox read nothing of its checks or its reviews: it tells none.
+            pull(1, 10, &[]),
+            with(pull(1, 11, &[]), |status| status.state = PullState::Merged),
+            // One it did not read yet is not known to be open.
+            ProjectPull {
+                status: None,
+                ..pull(1, 12, &[])
+            },
+        ];
+
+        let told = brief(
+            &projects,
+            &[],
+            &pulls,
+            &Glances::default(),
+            7,
+            Instant::now(),
+        );
+
+        assert_eq!(
+            told,
+            "- shop, in /projects/shop-1\n  \
+             open pull requests: tea/shop#7 \"Pull 7\" (a draft, CI runs); \
+             tea/shop#8 \"Pull 8\" (CI passed, waits for a review); \
+             tea/shop#9 \"Pull 9\" (CI failed: test, lint, docs and 1 more, changes requested, \
+             conflicts with its base); \
+             tea/shop#10 \"Pull 10\"\n  \
+             chats at work or asking: none\n\
+             - notes, in /projects/notes-2\n  \
+             open pull requests: none that Cox follows\n  \
+             chats at work or asking: none\n"
+        );
+        assert_eq!(
+            brief(
+                &projects[..1],
+                &[],
+                &[],
+                &Glances::default(),
+                7,
+                Instant::now()
+            ),
+            "The human has no project yet.\n"
+        );
+    }
+
+    #[test]
+    fn a_project_that_does_not_say_what_it_is_is_told_by_its_readme_and_last_commits() {
+        use crate::testing::{TempDir, git};
+
+        let home = TempDir::new();
+        let folder = home.join("shop");
+        let repository = folder.join(crate::settings::DIRECTORIES).join("app");
+        std::fs::create_dir_all(&repository).unwrap();
+        let long = "It takes orders. ".repeat(30);
+        std::fs::write(
+            repository.join("README.md"),
+            format!(
+                "# Shop\n\n[![CI](https://ci/badge.svg)](https://ci)\n\n<img src=\"logo.png\">\n\n\
+                 A shop that\nsells tea.\n{long}\n\n## Install\n\nRun it.\n"
+            ),
+        )
+        .unwrap();
+        let run = |args: &[&str]| {
+            let ran = git(&repository).args(args).output().unwrap();
+            assert!(ran.status.success(), "{args:?}");
+        };
+        run(&["init", "--quiet"]);
+        for subject in ["one", "two", "three", "four"] {
+            run(&["commit", "--quiet", "--allow-empty", "-m", subject]);
+        }
+        let projects = [
+            project(None, "Cox"),
+            Project {
+                folder: folder.clone(),
+                ..project(Some(1), "shop")
+            },
+            Project {
+                folder: folder.clone(),
+                about: Some("The human said.".to_owned()),
+                ..project(Some(2), "said")
+            },
+        ];
+        let mut glances = Glances::default();
+        let now = Instant::now();
+
+        // Only the one that says nothing is read, and once while what was
+        // read stands.
+        assert_eq!(glances.due(&projects, now), std::slice::from_ref(&folder));
+        assert_eq!(
+            glances.due(&projects, now + Duration::from_secs(59)),
+            Vec::<PathBuf>::new()
+        );
+
+        let before = brief(&projects, &[], &[], &glances, 7, now);
+        assert!(before.starts_with("- shop, in "), "{before}");
+        assert!(!before.contains("README"), "nothing is read yet: {before}");
+
+        let read = glance(&folder);
+        let start = format!("A shop that sells tea. {long}");
+        let cut: String = start.chars().take(README_TOLD).collect();
+        assert_eq!(
+            read,
+            Glance {
+                readme: Some(format!("{}…", cut.trim_end())),
+                commits: ["four", "three", "two"].map(str::to_owned).to_vec(),
+            }
+        );
+        glances.keep(folder.clone(), read);
+        let told = brief(&projects, &[], &[], &glances, 7, now);
+        assert!(
+            told.contains(&format!(
+                "- shop, in {}\n  its README starts: {}…\n  last commits: \"four\"; \
+                 \"three\"; \"two\"\n",
+                folder.display(),
+                cut.trim_end()
+            )),
+            "{told}"
+        );
+        assert!(
+            told.contains("  about: The human said.\n  open pull requests"),
+            "what the human set stands alone: {told}"
+        );
+        assert_eq!(
+            glances.due(&projects, now + GLANCE_STANDS),
+            [folder],
+            "it is read again once that passed"
+        );
+
+        // A folder with neither tells neither.
+        assert_eq!(glance(&home.join("nowhere")), Glance::default());
+        assert_eq!(
+            first_paragraph("# Title\n\nTitle 2\n=======\n\n![logo](a.png)\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_line_tells_the_projects_when_they_differ_from_what_a_line_last_told() {
+        let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
+        let mut thread = Standing::read(kept, 7, None, Unseen::default());
+
+        let first = thread.projects("- shop\n");
+        assert_eq!(
+            first.says,
+            Some(format!("{PROJECTS}\n\n- shop")),
+            "nothing was told yet"
+        );
+        // A line that did not go told nothing.
+        assert!(thread.projects("- shop\n").says.is_some());
+        thread.told(&first);
+        assert_eq!(thread.projects("- shop\n").says, None);
+        assert!(thread.projects("- shop\n- notes\n").says.is_some());
+        // An agent that starts has none of it.
+        thread.started();
+        assert!(thread.projects("- shop\n").says.is_some());
     }
 
     #[test]
