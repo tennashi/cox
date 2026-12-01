@@ -67,13 +67,49 @@ pub(super) fn in_place_of_agent(tool: &mut Value) {
     tool["_meta"] = json!({ "anthropic/alwaysLoad": true });
 }
 
+/// Where `agent` opens a subagent's chat, as a chat is told it: in its
+/// own project.
+const OPENS_HERE: &str = "in a chat Cox opens in this project, under this one in the human's list";
+
+/// Where it opens one for the standing thread, which is in no project.
+const OPENS_THERE: &str = "in a chat Cox opens in the project you name as `project`, listed \
+    there as any of its chats";
+
+/// Where a subagent's chat works, as a chat is told it.
+const WORKS_HERE: &str = "The chat works in the same folder as this one";
+
+/// Where one the standing thread opens works.
+const WORKS_THERE: &str = "The chat works in its project's folder, as that project's other \
+    chats do";
+
+/// Makes `tool`, the one that runs a subagent, the standing thread's:
+/// it opens the chat in a project, which it has to name, since the thread
+/// is in none.
+pub(super) fn in_a_project(tool: &mut Value) {
+    let description = tool["description"].as_str().unwrap_or_default();
+    tool["description"] = Value::String(
+        description
+            .replace(OPENS_HERE, OPENS_THERE)
+            .replace(WORKS_HERE, WORKS_THERE),
+    );
+    tool["inputSchema"]["properties"]["project"] = json!({
+        "type": "string",
+        "description": "The project the chat opens in, by its name as you were told the \
+            projects. The chat works there, told that project's instructions, and you hear \
+            its report as you hear any subagent's. What you do not allow it, it asks the \
+            human in its own chat, as any chat of that project does.",
+    });
+    if let Some(required) = tool["inputSchema"]["required"].as_array_mut() {
+        required.push(json!("project"));
+    }
+}
+
 /// The tool that runs a subagent, as the agent learns of it.
 #[expect(clippy::too_many_lines, reason = "its arguments, one after another")]
 pub(super) fn agent_tool() -> Value {
     json!({
         "name": AGENT,
-        "description": "Runs a subagent: another agent, with a context of its own, in a chat \
-            Cox opens in this project, under this one in the human's list, which does the \
+        "description": "Runs a subagent: another agent, with a context of its own, {OPENS}, which does the \
             work in `prompt` and reports what it found. It takes the place of the Agent tool \
             in this session: use it wherever a skill or an instruction says to spawn a \
             subagent, a Task or an Agent, with the same arguments. The human sees the \
@@ -87,8 +123,7 @@ pub(super) fn agent_tool() -> Value {
             before, as to follow up on its report, or to resume it once it was stopped or cut \
             off, use agent_continue, which has that subagent go on in its own chat, with what \
             it did so far; run a new one only for new work. To stop one, call agent_stop, \
-            giving its title. {NOT_CLAUDES_OWN} The chat works in the \
-            same folder as this one, so two that change files at once may collide, unless \
+            giving its title. {NOT_CLAUDES_OWN} {WORKS}, so two that change files at once may collide, unless \
             `worktree` or `sketch` gives it a folder of its own. Beside the Agent tool's arguments, \
             Cox's own say how the subagent is set up: `context` is told to it after the \
             project's instructions; `tools` names which of Cox's tools it gets, all of them \
@@ -120,7 +155,9 @@ pub(super) fn agent_tool() -> Value {
             its branch comes back to this machine's repository as `cox-<machine>/<branch>` \
             each time it ends a turn. When that machine cannot be reached, agent fails at \
             once and opens nothing."
-            .replace("{NOT_CLAUDES_OWN}", NOT_CLAUDES_OWN),
+            .replace("{NOT_CLAUDES_OWN}", NOT_CLAUDES_OWN)
+            .replace("{OPENS}", OPENS_HERE)
+            .replace("{WORKS}", WORKS_HERE),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -550,7 +587,14 @@ pub(super) async fn agent(
     if sketch.is_some() && worktree.is_some() {
         return Err("give `sketch` or `worktree`, not both".to_owned());
     }
-    let within = within(string(arguments, "machine")?, directory, worktree, sketch)?;
+    let project = string(arguments, "project")?;
+    let within = within(
+        string(arguments, "machine")?,
+        project.clone(),
+        directory,
+        worktree,
+        sketch,
+    )?;
     let away = elsewhere(&within);
     let (answer, opened) = oneshot::channel();
     chats
@@ -572,35 +616,60 @@ pub(super) async fn agent(
     let mut notes = notes(&opened, sketch);
     notes.extend(away);
     if background {
-        let mut told = format!(
-            "The subagent works in the chat \"{name}\", under this one: tell the human of it \
-             by that title, as they see it in the list. Cox tells you its report once it \
-             ends its turn and your turn is not running; to wait for it sooner, call \
-             agent_report, giving that title; to stop it, agent_stop. Its number, {number}, \
-             names it to those as `chat`, should another of your subagents share its title, \
-             and to read_chat. {NOT_CLAUDES_OWN}"
+        let listed = project.map_or_else(
+            || "under this one".to_owned(),
+            |project| format!("in the project \"{project}\""),
         );
-        if let Some(model) = &model {
-            let _ = write!(
-                told,
-                " It runs with the model `{model}` when its agent offers it, and agent_report \
-                 says when it does not."
-            );
-        }
-        for note in notes {
-            let _ = write!(told, " {note}");
-        }
-        if hands_off {
-            told.push_str(
-                " This chat talks with the human and hands the work off, so its subagents \
-                 run in the background: go on with the human, or end your turn, rather than \
-                 wait for the report.",
-            );
-        }
-        return Ok(told);
+        return Ok(runs_behind(
+            &opened,
+            &listed,
+            model.as_deref(),
+            notes,
+            hands_off,
+        ));
     }
     let waited = wait(number, chats).await?;
     Ok(reported(name, &waited, notes))
+}
+
+/// What the agent is told of a subagent it ran in the background, in the
+/// chat `opened`, listed as `listed` says, with `model` if it named one,
+/// and `notes` of how it was set up; and that it does not wait for it,
+/// for a chat that hands its work off, as `hands_off` says.
+fn runs_behind(
+    opened: &OpenedChat,
+    listed: &str,
+    model: Option<&str>,
+    notes: Vec<String>,
+    hands_off: bool,
+) -> String {
+    let (number, name) = (opened.number, &opened.name);
+    let mut told = format!(
+        "The subagent works in the chat \"{name}\", {listed}: tell the human of it \
+         by that title, as they see it in the list. Cox tells you its report once it \
+         ends its turn and your turn is not running; to wait for it sooner, call \
+         agent_report, giving that title; to stop it, agent_stop. Its number, {number}, \
+         names it to those as `chat`, should another of your subagents share its title, \
+         and to read_chat. {NOT_CLAUDES_OWN}"
+    );
+    if let Some(model) = model {
+        let _ = write!(
+            told,
+            " It runs with the model `{model}` when its agent offers it, and agent_report \
+             says when it does not."
+        );
+    }
+    for note in notes {
+        let _ = write!(told, " {note}");
+    }
+    if hands_off {
+        told.push_str(
+            " This chat talks with the human and hands the work off, so its subagents \
+             run in the background: go on with the human, or end your turn, rather than \
+             wait for the report.",
+        );
+    }
+    told
 }
 
 /// What the agent is told of a subagent that works on another machine, as
@@ -621,14 +690,21 @@ fn elsewhere(within: &Within) -> Option<String> {
 }
 
 /// Where a subagent works: on `machine`, in the worktree `worktree` makes
-/// there, or here, as `directory`, `worktree` and `sketch` say.
+/// there, or here, in the project named `project` if one is, as
+/// `directory`, `worktree` and `sketch` say.
 fn within(
     machine: Option<String>,
+    project: Option<String>,
     directory: Option<String>,
     worktree: Option<crate::worktrees::Asked>,
     sketch: Option<Sketch>,
 ) -> Result<Within, String> {
     match (machine, worktree) {
+        (Some(_), _) if project.is_some() => Err(
+            "a chat in a project you name opens on this machine: give `project` or `machine`, \
+             not both"
+                .to_owned(),
+        ),
         (Some(_), None) => Err(
             "a subagent on another machine works in a worktree there: give `worktree`, with \
              the `branch` its commits come back on"
@@ -639,6 +715,7 @@ fn within(
         }
         (Some(machine), Some(worktree)) => Ok(Within::On { machine, worktree }),
         (None, worktree) => Ok(Within::Here {
+            project,
             directory,
             worktree,
         }),
@@ -1199,6 +1276,7 @@ mod tests {
         let Within::Here {
             directory,
             worktree,
+            ..
         } = &**within
         else {
             panic!("it works on this machine");
@@ -1519,6 +1597,63 @@ mod tests {
         };
         assert_eq!(subagent, &Subagent::Title("Review the parser".to_owned()));
         assert_eq!(text, "Go on.");
+    }
+
+    #[tokio::test]
+    async fn runs_a_subagent_in_the_project_named_and_says_where_it_is_listed() {
+        let (chats, asked) = unbounded_channel();
+        let window = window(asked, opened(4), Vec::new());
+
+        let (error, told) = call(
+            json!({
+                "project": "shop",
+                "description": "Review the parser",
+                "prompt": "Review it.",
+                "run_in_background": true,
+            }),
+            Path::new("/nowhere"),
+            &chats,
+        )
+        .await;
+
+        assert!(!error, "{told}");
+        assert!(
+            told.starts_with(
+                "The subagent works in the chat \"Review the parser\", in the project \"shop\": \
+                 tell the human of it by that title"
+            ),
+            "{told}"
+        );
+        drop(chats);
+        let heard = window.await.unwrap();
+        let [ChatRequest::OpenChat { within, .. }] = &heard[..] else {
+            panic!("the window was asked {} times", heard.len());
+        };
+        let Within::Here { project, .. } = &**within else {
+            panic!("it opens here: {within:?}");
+        };
+        assert_eq!(project.as_deref(), Some("shop"));
+
+        // A project named is of this machine.
+        let (chats, mut asked) = unbounded_channel();
+        let (error, told) = call(
+            json!({
+                "project": "shop",
+                "description": "Review the parser",
+                "prompt": "Review it.",
+                "machine": "mini",
+                "worktree": { "directory": "shop", "branch": "review" },
+            }),
+            Path::new("/nowhere"),
+            &chats,
+        )
+        .await;
+        assert!(error, "{told}");
+        assert!(
+            told.contains("give `project` or `machine`, not both"),
+            "{told}"
+        );
+        assert!(asked.try_recv().is_err());
     }
 
     #[tokio::test]

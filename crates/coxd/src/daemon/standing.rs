@@ -13,7 +13,9 @@
 //!   conversation, and nothing one does to a piece of work;
 //! - how its agent is set up ([`setup`]) and what it is told ([`STANCE`],
 //!   [`brief`]). Which of Cox's tools it gets is its seat's (see
-//!   [`crate::agent::setup::Seat::Standing`]).
+//!   [`crate::agent::setup::Seat::Standing`]);
+//! - which project a chat it opens is of ([`project_named`]): the one it
+//!   names, of those it was told, since it is in none itself.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -49,10 +51,14 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     project or a chat. Work out which project each line is about from the projects below, and \
     say which you took it to be of when that was a guess. Answer what you can from here: you \
     work in the folder the projects are under, and read their folders and wikis without \
-    asking. You do not change a project's files yourself, and you cannot open a chat in a \
-    project yet: when the human asks for work in one, say which project it belongs to and \
-    that it needs a chat there. When you cannot tell which project a line is about, ask, \
-    naming the projects it could be and why. Of Cox's own tools you have only those that run \
+    asking. You do not change a project's files yourself: when the human asks for work in a \
+    project, open a chat there with agent, naming the project as `project`, and tell the \
+    human which project you chose and the title the chat goes by in that project's list. \
+    Give it what the human asked, in their words, and what you found out; it is told its \
+    project's instructions itself. It asks the human in its own chat for what it may not do \
+    alone. Cox tells you its report once it ends its turn: tell the human what came of it, in \
+    short. When you cannot tell which project a line is about, ask, naming the projects it \
+    could be and why, before you open a chat. Of Cox's own tools you have only those that run \
     and read chats, the wikis and what research kept: none that shows on a stage, none that \
     proposes a project, its name or what it is. Write to the human as short written reports, \
     key and value rows where they fit, in the language they write in.";
@@ -213,17 +219,69 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
     }
 }
 
-/// What the thread's agent is told of the projects, to tell which a line
-/// is about: each the human has, neither put away nor deleted, Cox's own
-/// left out, with its folder, what it is, the folder of its wiki when it
-/// has one, its open pull requests and its chats at work or asking the
-/// human.
-pub(super) fn brief(projects: &[Project], chats: &[Slot], pulls: &[ProjectPull]) -> String {
+/// The projects the thread's agent is told, and opens chats in, each
+/// with its place among `projects`: those the human has, neither put away
+/// nor deleted, Cox's own left out.
+fn told_of(projects: &[Project]) -> impl Iterator<Item = (usize, &Project)> {
+    projects
+        .iter()
+        .enumerate()
+        .filter(|(_, project)| project.id.is_some() && !project.archived && !project.deleted)
+}
+
+/// The project a chat the thread opens is of, by its place among
+/// `projects`: the one it names as `named`, of those it was told (see
+/// [`brief`]); or why it opens in none, with the names there are. It has
+/// to name one: it is in no project a chat of its could open in.
+pub(super) fn project_named(projects: &[Project], named: Option<&str>) -> Result<usize, String> {
+    let told: Vec<&str> = told_of(projects)
+        .map(|(_, project)| project.name.as_str())
+        .collect();
+    if told.is_empty() {
+        return Err(
+            "The human has no project yet, so there is none to open a chat in: tell them so."
+                .to_owned(),
+        );
+    }
+    let there = format!("The projects are: {}.", told.join(", "));
+    let Some(named) = named.map(str::trim).filter(|named| !named.is_empty()) else {
+        return Err(format!(
+            "Say which project the chat opens in, by its name, as `project`. {there}"
+        ));
+    };
+    let of_the_name: Vec<(usize, &Project)> = told_of(projects)
+        .filter(|(_, project)| project.name == named)
+        .collect();
+    match of_the_name[..] {
+        [(index, _)] => Ok(index),
+        [] => Err(format!("No project is named \"{named}\". {there}")),
+        _ => Err(format!(
+            "{} projects are named \"{named}\", in {}: ask the human which they mean, and to \
+             name them apart. {there}",
+            of_the_name.len(),
+            of_the_name
+                .iter()
+                .map(|(_, project)| project.folder.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" and "),
+        )),
+    }
+}
+
+/// What the thread's agent, whose chat goes by the key `thread`, is told
+/// of the projects, to tell which a line is about: each the human has,
+/// neither put away nor deleted, Cox's own left out, with its folder,
+/// what it is, the folder of its wiki when it has one, its open pull
+/// requests and its chats at work or asking the human; then the chats it
+/// opened that are not marked done, by the numbers `read_chat` takes.
+pub(super) fn brief(
+    projects: &[Project],
+    chats: &[Slot],
+    pulls: &[ProjectPull],
+    thread: u64,
+) -> String {
     let mut told = String::new();
-    for (index, project) in projects.iter().enumerate() {
-        if project.id.is_none() || project.archived || project.deleted {
-            continue;
-        }
+    for (index, project) in told_of(projects) {
         let _ = writeln!(told, "- {}, in {}", project.name, project.folder.display());
         if let Some(about) = project.about.as_deref().map(str::trim)
             && !about.is_empty()
@@ -270,6 +328,27 @@ pub(super) fn brief(projects: &[Project], chats: &[Slot], pulls: &[ProjectPull])
     }
     if told.is_empty() {
         told.push_str("The human has no project yet.\n");
+    }
+    let opened: Vec<String> = chats
+        .iter()
+        .filter(|slot| slot.parent == Some(thread) && slot.resolved.is_none())
+        .filter_map(|slot| {
+            let stands = match slot.state {
+                State::Asking => "asks the human",
+                state if working(state) => "at work",
+                _ => "not at work",
+            };
+            Some(format!(
+                "- chat {}, in {}: \"{}\" ({stands})\n",
+                slot.kept?,
+                projects.get(slot.project)?.name,
+                slot.name
+            ))
+        })
+        .collect();
+    if !opened.is_empty() {
+        told.push_str("Chats you opened, not marked done:\n");
+        told.extend(opened);
     }
     told
 }
@@ -329,6 +408,67 @@ mod tests {
         for message in taken {
             assert!(takes(&message, 7), "{message:?}");
         }
+    }
+
+    fn project(id: Option<i64>, name: &str) -> Project {
+        Project {
+            id: id.map(|id| serde_json::from_value(serde_json::json!(id)).unwrap()),
+            name: name.to_owned(),
+            folder: PathBuf::from("/projects").join(format!("{name}-{}", id.unwrap_or(0))),
+            opened: 0,
+            archived: false,
+            about: None,
+            deleted: false,
+            last: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_opens_in_the_one_project_told_that_has_the_name() {
+        let projects = [
+            project(None, "Cox"),
+            project(Some(1), "shop"),
+            Project {
+                archived: true,
+                ..project(Some(2), "put-away")
+            },
+            project(Some(3), "twin"),
+            project(Some(4), "twin"),
+            Project {
+                deleted: true,
+                ..project(Some(5), "gone")
+            },
+        ];
+        let there = "The projects are: shop, twin, twin.";
+
+        assert_eq!(project_named(&projects, Some("shop")), Ok(1));
+        assert_eq!(project_named(&projects, Some(" shop ")), Ok(1));
+        assert_eq!(
+            project_named(&projects, None),
+            Err(format!(
+                "Say which project the chat opens in, by its name, as `project`. {there}"
+            ))
+        );
+        for unknown in ["tea", "Cox", "put-away", "gone", "Shop"] {
+            assert_eq!(
+                project_named(&projects, Some(unknown)),
+                Err(format!("No project is named \"{unknown}\". {there}"))
+            );
+        }
+        assert_eq!(
+            project_named(&projects, Some("twin")),
+            Err(format!(
+                "2 projects are named \"twin\", in /projects/twin-3 and /projects/twin-4: ask \
+                 the human which they mean, and to name them apart. {there}"
+            ))
+        );
+        assert_eq!(
+            project_named(&projects[..1], Some("shop")),
+            Err(
+                "The human has no project yet, so there is none to open a chat in: tell them so."
+                    .to_owned()
+            )
+        );
     }
 
     #[test]

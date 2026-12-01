@@ -43,7 +43,7 @@ pub fn at_home(asked: Option<&[String]>) -> Vec<String> {
 }
 
 fn reaching(asked: Option<&[String]>, reach_of: Reach) -> Vec<String> {
-    super::tools(asked, false)
+    super::tools(asked, false, super::Seat::Project)
         .as_array()
         .into_iter()
         .flatten()

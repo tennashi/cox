@@ -62,15 +62,20 @@ const OUTPUT_LENGTH: usize = 30_000;
 
 /// The tools, as the agent learns of them: those named in `only`, or all
 /// of them, `agent` in the place of the agent's own tools for subagents,
-/// as `replaces_agent` says.
-pub(super) fn tools(only: Option<&[String]>, replaces_agent: bool) -> Value {
+/// as `replaces_agent` says, and as a chat that sits where `seat` says
+/// runs one: the standing thread, in a project it names.
+pub(super) fn tools(only: Option<&[String]>, replaces_agent: bool, seat: Seat) -> Value {
     let mut tools = all_tools();
     if let Some(tools) = tools.as_array_mut() {
-        if replaces_agent {
-            for tool in tools.iter_mut() {
-                if tool["name"] == subagent::AGENT {
-                    subagent::in_place_of_agent(tool);
-                }
+        for tool in tools.iter_mut() {
+            if tool["name"] != subagent::AGENT {
+                continue;
+            }
+            if seat == Seat::Standing {
+                subagent::in_a_project(tool);
+            }
+            if replaces_agent {
+                subagent::in_place_of_agent(tool);
             }
         }
         tools.extend(android::tools());
@@ -144,7 +149,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
         Seat::Home => ![PROPOSE_NAME, PROPOSE_ABOUT, PROPOSE_ICON, READ_CHAT].contains(&name),
         Seat::Standing => STANDING_TOOLS.contains(&name),
     };
-    tools(only, false)
+    tools(only, false, seat)
         .as_array()
         .into_iter()
         .flatten()
@@ -2150,7 +2155,7 @@ mod tests {
                 "mac_window_scroll",
             ]);
         }
-        assert_eq!(names(tools(None, false)), expected);
+        assert_eq!(names(tools(None, false, Seat::Project)), expected);
     }
 
     #[tokio::test]
@@ -2815,6 +2820,45 @@ mod tests {
         // What its setup names narrows it further, and widens nothing.
         let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
         assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
+    }
+
+    #[test]
+    fn only_the_standing_thread_is_offered_a_project_to_run_a_subagent_in() {
+        let agent = |seat| {
+            tools(None, false, seat)
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == subagent::AGENT)
+                .unwrap()
+                .clone()
+        };
+        let required = |tool: &Value| -> Vec<String> {
+            serde_json::from_value(tool["inputSchema"]["required"].clone()).unwrap()
+        };
+
+        let standing = agent(Seat::Standing);
+        let told = standing["description"].as_str().unwrap();
+        assert!(
+            standing["inputSchema"]["properties"]["project"].is_object(),
+            "{standing}"
+        );
+        assert_eq!(required(&standing), ["description", "prompt", "project"]);
+        assert!(
+            told.contains("in a chat Cox opens in the project you name as `project`"),
+            "{told}"
+        );
+        assert!(!told.contains("under this one"), "{told}");
+        assert!(!told.contains("same folder as this one"), "{told}");
+
+        for seat in [Seat::Project, Seat::Home] {
+            let agent = agent(seat);
+            assert!(
+                agent["inputSchema"]["properties"].get("project").is_none(),
+                "{seat:?}"
+            );
+            assert_eq!(required(&agent), ["description", "prompt"]);
+        }
     }
 
     #[tokio::test]

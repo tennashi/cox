@@ -39,6 +39,7 @@ impl Daemon {
             .find(|slot| slot.key == key)
             .ok_or("the chat is not in the list")?;
         let setup = slot.setup.clone().unwrap_or_default();
+        let project = slot.project;
         if let (Some(_), Some(folder)) = (setup.sketch, &setup.folder) {
             return Err(format!(
                 "the chat is a sketch already, working in {}",
@@ -48,7 +49,7 @@ impl Daemon {
         let from = setup
             .folder
             .clone()
-            .unwrap_or_else(|| self.projects[slot.project].folder.clone());
+            .unwrap_or_else(|| self.projects[project].folder.clone());
         let talked = self
             .chat(key)
             .map_or_default(|chat| agent::talked_through(chat.conversation().entries()));
@@ -70,7 +71,7 @@ impl Daemon {
             ("from", started.what()),
             ("what", what),
         ]);
-        let (sketch, opened) = self.open_under(key, &line, setup, None, None)?;
+        let (sketch, opened) = self.open_under(key, project, &line, setup, None, None)?;
         // Named after what it tries, not after the line Cox sends it.
         let name: String = what.chars().take(NAME_LENGTH).collect();
         let store = Rc::clone(&self.store);

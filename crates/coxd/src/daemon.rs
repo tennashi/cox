@@ -1859,6 +1859,7 @@ impl Daemon {
         let folder = by
             .parent()
             .and_then(|parent| self.slot(parent))
+            .filter(|parent| parent.project == index)
             .and_then(|parent| parent.folder.clone())
             .filter(|_| setup.as_ref().is_none_or(|setup| setup.folder.is_none()));
         let project = &mut self.projects[index];
@@ -2365,7 +2366,7 @@ impl Daemon {
     /// first (see [`Self::instructions`]).
     fn instructions_of(&self, key: u64, cwd: &Path) -> Instructions {
         if self.standing_is(key) {
-            let brief = standing::brief(&self.projects, &self.chats, &self.project_pulls());
+            let brief = standing::brief(&self.projects, &self.chats, &self.project_pulls(), key);
             return Instructions::read(cwd).standing(standing::STANCE, &brief);
         }
         let index = self.slot(key).map_or(0, |slot| slot.project);
@@ -2401,10 +2402,18 @@ impl Daemon {
                     line.push_str(&goal.input());
                 }
                 // A chat the standing thread opened is told with no
-                // opener: the thread's number is none `read_chat` takes.
-                let opener = slot.parent.filter(|&parent| !self.standing_is(parent));
-                if let Some(parent) = opener.and_then(kept) {
-                    let _ = write!(line, "; opened from chat {parent}");
+                // number of its opener: the thread's is none `read_chat`
+                // takes.
+                match slot.parent {
+                    Some(parent) if self.standing_is(parent) => {
+                        line.push_str("; opened by the human's standing thread");
+                    }
+                    Some(parent) => {
+                        if let Some(parent) = kept(parent) {
+                            let _ = write!(line, "; opened from chat {parent}");
+                        }
+                    }
+                    None => {}
                 }
                 if slot
                     .setup
@@ -2432,15 +2441,35 @@ impl Daemon {
     }
 
     /// The chats the agent of the chat `key` may ask about, open or not:
-    /// those of its project; none while it is gone.
+    /// those of its project, and those it opened, which for the standing
+    /// thread are in the projects it named; none while it is gone.
     fn seen_by(&self, key: u64) -> Option<impl Iterator<Item = &Slot>> {
         let project = self.slot(key)?.project;
         Some(
             self.chats
                 .iter()
                 .chain(&self.archived)
-                .filter(move |slot| slot.project == project),
+                .filter(move |slot| slot.project == project || slot.parent == Some(key)),
         )
+    }
+
+    /// The project a chat the chat `key` opens is of, by its place: its
+    /// own, or, for the standing thread, which is in none, the one it
+    /// names as `named` (see [`standing::project_named`]); or why it
+    /// opens in none. No other chat names one: its subagents work in its
+    /// own project, so that each is listed under it.
+    fn opens_in(&self, key: u64, named: Option<&str>) -> Result<usize, String> {
+        if self.standing_is(key) {
+            return standing::project_named(&self.projects, named);
+        }
+        match named {
+            None => Ok(self.slot(key).ok_or("the chat is gone")?.project),
+            Some(_) => Err(
+                "a subagent works in this chat's project: only the human's standing thread \
+                 names another"
+                    .to_owned(),
+            ),
+        }
     }
 
     /// What the chat kept as `number`, of the project of the chat `key`,
@@ -3743,12 +3772,15 @@ impl Daemon {
         self.tell(message);
     }
 
-    /// Opens a chat under the chat `key`, in its project, set up as
+    /// Opens a chat under the chat `key`, in its project, or, for the
+    /// standing thread, in the one `within` names (see
+    /// [`Self::opens_in`]), set up as
     /// `setup` says, kept to what the chat `key` may do (see
     /// [`Setup::opened_by`]), which works until `goal` is met if given,
     /// and gets `text` as its first line, and answers how it goes by. A
     /// sketch, as the setup's `sketch` makes it, works in a folder of its
-    /// own; any other chat works where the chat that opened it does. Its
+    /// own; any other chat works where the chat that opened it does, or
+    /// in the folder of the project the standing thread named. Its
     /// agent runs with `model` as far as its session offers it, and it
     /// goes by `title`, if given, as it would by its first line, until its
     /// agent titles it. Where it works, `within` says: a sketch of the
@@ -3765,19 +3797,25 @@ impl Daemon {
         goal: Option<Goal>,
         within: Within,
     ) -> Result<OpenedChat, String> {
-        let slot = self.slot(key).ok_or("the chat is gone")?;
-        let (mut setup, withheld) = setup.opened_by(slot.setup.as_ref());
-        let folder = slot.setup.as_ref().and_then(|setup| setup.folder.clone());
-        let project = slot.project;
-        let project_folder = self.projects[project].folder.clone();
-        let mut worktree = None;
         let Within::Here {
+            project,
             directory,
             worktree: asked_worktree,
         } = within
         else {
             return Err("a chat on another machine opens there".to_owned());
         };
+        let project = self.opens_in(key, project.as_deref())?;
+        let slot = self.slot(key).ok_or("the chat is gone")?;
+        let (mut setup, withheld) = setup.opened_by(slot.setup.as_ref());
+        // The folder of a sketch the opener works in is of its own project.
+        let folder = slot
+            .setup
+            .as_ref()
+            .filter(|_| slot.project == project)
+            .and_then(|setup| setup.folder.clone());
+        let project_folder = self.projects[project].folder.clone();
+        let mut worktree = None;
         setup.folder = match (setup.sketch, asked_worktree) {
             (Some(_), Some(_)) => {
                 return Err("a subagent works in a sketch or in a worktree, not both".to_owned());
@@ -3802,7 +3840,7 @@ impl Daemon {
             }
             (None, None) => folder,
         };
-        let (child, mut opened) = self.open_under(key, text, setup, model, goal)?;
+        let (child, mut opened) = self.open_under(key, project, text, setup, model, goal)?;
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(key, slot.setup.as_ref());
         }
@@ -3822,7 +3860,8 @@ impl Daemon {
         Ok(OpenedChat { withheld, ..opened })
     }
 
-    /// Opens a chat under the chat `key`, set up as `setup` says, on
+    /// Opens a chat under the chat `key`, in the project at `project`,
+    /// set up as `setup` says, on
     /// `text`, toward `goal`, its agent running with `model` if given,
     /// and answers its key and how it goes by to the agent that opened
     /// it: by the number it is kept by, so a chat that could not be kept
@@ -3830,13 +3869,14 @@ impl Daemon {
     fn open_under(
         &mut self,
         key: u64,
+        project: usize,
         text: &str,
         setup: Setup,
         model: Option<&str>,
         goal: Option<Goal>,
     ) -> Result<(u64, OpenedChat), String> {
         let slot = self.slot(key).ok_or("the chat is gone")?;
-        let (project, kept, opened_by) = (slot.project, slot.kept, slot.name.clone());
+        let (kept, opened_by) = (slot.kept, slot.name.clone());
         let sketch = setup.sketch;
         let opened = self.open_in(project, OpenedBy::Chat { key, kept }, Some(setup));
         let slot = self.slot(opened).ok_or("the chat did not open")?;
@@ -5397,6 +5437,7 @@ mod tests {
                     goal: None,
                     sketch: None,
                     within: Box::new(Within::Here {
+                        project: None,
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5440,6 +5481,7 @@ mod tests {
                     goal: None,
                     sketch: None,
                     within: Box::new(Within::Here {
+                        project: None,
                         directory: None,
                         worktree: Some(worktrees::Asked {
                             directory: "app".to_owned(),
@@ -5547,6 +5589,7 @@ mod tests {
                 goal: None,
                 sketch: None,
                 within: Box::new(Within::Here {
+                    project: None,
                     directory: None,
                     worktree: Some(worktrees::Asked {
                         directory: "app".to_owned(),
@@ -6706,6 +6749,7 @@ mod tests {
                 goal: None,
                 sketch: None,
                 within: Box::new(Within::Here {
+                    project: None,
                     directory: None,
                     worktree: worktree.then(|| worktrees::Asked {
                         directory: "app".to_owned(),
@@ -9111,34 +9155,101 @@ mod tests {
         });
     }
 
+    /// A store with two projects, `shop` and `notes`, in folders of
+    /// `home`, each with a chat of the human's, `Chat`, and those chats.
+    fn shop_and_notes(home: &Path) -> (Rc<Store>, [ChatId; 2]) {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let chats = ["shop", "notes"].map(|name| {
+            let folder = home.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let project = store.project(&folder, name).unwrap();
+            store.add_chat(Some(project), "Chat").unwrap()
+        });
+        (store, chats)
+    }
+
+    /// Has the standing thread's agent, or that of the chat `key`, run a
+    /// subagent titled `Look`, in the project it names as `project`.
+    fn runs_look(
+        daemon: &mut Daemon,
+        key: u64,
+        project: Option<&str>,
+    ) -> Result<OpenedChat, String> {
+        let (answer, mut opened) = oneshot::channel();
+        daemon.asked(
+            key,
+            ChatRequest::OpenChat {
+                text: "look".to_owned(),
+                title: Some("Look".to_owned()),
+                setup: Setup::default(),
+                model: None,
+                goal: None,
+                sketch: None,
+                within: Box::new(Within::Here {
+                    project: project.map(str::to_owned),
+                    directory: None,
+                    worktree: None,
+                }),
+                answer,
+            },
+        );
+        opened.try_recv().unwrap()
+    }
+
     #[test]
-    fn the_standing_threads_agent_hears_the_reports_of_the_chats_it_opened() {
+    fn the_standing_thread_opens_a_chat_in_the_project_it_names_and_hears_its_report() {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            let store = Rc::new(Store::in_memory().unwrap());
+            let (store, _) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
             let thread = float_opens(&mut daemon);
             submit(&mut daemon, thread);
             pump(&mut daemon, &mut heard).await;
-            let (answer, mut opened) = oneshot::channel();
-            daemon.asked(
-                thread,
-                ChatRequest::OpenChat {
-                    text: "look".to_owned(),
-                    title: Some("Look".to_owned()),
-                    setup: Setup::default(),
-                    model: None,
-                    goal: None,
-                    sketch: None,
-                    within: Box::default(),
-                    answer,
-                },
-            );
-            let number = opened.try_recv().unwrap().unwrap().number;
+
+            let number = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
             let child = keyed(&daemon, number);
             pump(&mut daemon, &mut heard).await;
+
+            // It is a chat of the project named, listed there as any chat,
+            // project by project, with the thread as the chat it is under.
+            let listing = daemon.listed.clone().unwrap();
+            let listed: Vec<(usize, &str)> = listing
+                .chats
+                .iter()
+                .map(|row| (row.project, row.name.as_str()))
+                .collect();
+            assert_eq!(listed, [(1, "Chat"), (1, "Look"), (2, "Chat")]);
+            assert_eq!(daemon.projects[1].name, "shop");
+            assert_eq!(listing.chats[1].parent, Some(thread));
+            // It works in that project's folder, told what a chat of it is,
+            // with what a chat of it gets, and nothing allowed with no
+            // human to ask.
+            {
+                let agents = agents.0.borrow();
+                let worker = &agents[1];
+                assert_eq!(worker.cwd, home.join("shop"));
+                assert_eq!(worker.seat, Seat::Project);
+                let setup = worker
+                    .setup
+                    .clone()
+                    .expect("it is set up as its opener may");
+                assert_eq!(setup.policy, Policy::default());
+                assert_eq!((setup.stage, setup.tools), (StageUse::Drive, None));
+                let told = worker.told.join("\n\n");
+                assert!(!told.contains(standing::STANCE), "{told}");
+            }
+            let opened_by = daemon
+                .slot(child)
+                .and_then(|slot| slot.chat.as_ref())
+                .unwrap()
+                .conversation()
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, Entry::Aside(note) if note == "Opened by: Cox"));
+            assert!(opened_by, "its conversation says who opened it");
+
             tells(
                 &agents.0.borrow()[0],
                 [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
@@ -9168,16 +9279,103 @@ mod tests {
             let told = prompts(&agents);
             assert_eq!(told.len(), 1, "{told:?}");
             assert!(told[0].starts_with(FOUND_IT), "{}", told[0]);
-            assert_eq!(daemon.slot(child).unwrap().parent, Some(thread));
             drop(daemon);
 
-            // It is the thread's still once coxd starts again.
+            // It is the thread's, and the project's, still once coxd
+            // starts again.
             let (daemon, _) = played_daemon_of(&home, &agents, &store);
             let thread = daemon.standing.as_ref().unwrap().key();
+            let child = daemon.slot(keyed(&daemon, number)).unwrap();
+            assert_eq!((child.parent, child.project), (Some(thread), 1));
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_reaches_the_chats_it_opened_and_their_project_is_not_told_its_number() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let number = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+            let child = keyed(&daemon, number);
+            let peer = keyed(&daemon, shop_chat.number());
+            pump(&mut daemon, &mut heard).await;
+            let thread_number = store.standing().unwrap().unwrap().id.number();
+
+            // The thread reads it, and finds it by its title and number,
+            // as a subagent of its own; not a chat it did not open.
+            assert!(daemon.read_chat(thread, number).is_ok());
+            assert_eq!(daemon.numbered(thread, number), Some(child));
             assert_eq!(
-                daemon.slot(keyed(&daemon, number)).unwrap().parent,
-                Some(thread)
+                daemon.find_subagent(thread, &Subagent::Title("Look".to_owned())),
+                Ok((child, "Look".to_owned()))
             );
+            assert!(daemon.read_chat(thread, shop_chat.number()).is_err());
+            let brief = standing::brief(&daemon.projects, &daemon.chats, &[], thread);
+            assert!(
+                brief.ends_with(&format!(
+                    "Chats you opened, not marked done:\n- chat {number}, in shop: \"Look\" (at work)\n"
+                )),
+                "{brief}"
+            );
+
+            // The project's other chats read it as any chat of theirs,
+            // told who opened it by no number, since none reads the thread.
+            assert!(daemon.read_chat(peer, number).is_ok());
+            assert!(daemon.read_chat(peer, thread_number).is_err());
+            let told = daemon.chats_told(1, Some(peer));
+            assert_eq!(
+                told,
+                [format!(
+                    "- chat {number}: \"Look\", at work; opened by the human's standing thread"
+                )]
+            );
+        });
+    }
+
+    #[test]
+    fn a_chat_opens_in_another_project_only_as_the_standing_thread_names_one_there_is() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let peer = keyed(&daemon, shop_chat.number());
+            let there = "The projects are: shop, notes.";
+
+            assert_eq!(
+                runs_look(&mut daemon, thread, None).err(),
+                Some(format!(
+                    "Say which project the chat opens in, by its name, as `project`. {there}"
+                )),
+                "it is in no project a chat of its could open in"
+            );
+            assert_eq!(
+                runs_look(&mut daemon, thread, Some("tea")).err(),
+                Some(format!("No project is named \"tea\". {there}"))
+            );
+            assert_eq!(
+                runs_look(&mut daemon, peer, Some("notes")).err().as_deref(),
+                Some(
+                    "a subagent works in this chat's project: only the human's standing thread \
+                     names another"
+                )
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.chats.len(), 2, "none of those opened a chat");
+
+            // A chat that names none opens its subagent in its own.
+            let number = runs_look(&mut daemon, peer, None).unwrap().number;
+            assert_eq!(daemon.slot(keyed(&daemon, number)).unwrap().project, 1);
         });
     }
 
