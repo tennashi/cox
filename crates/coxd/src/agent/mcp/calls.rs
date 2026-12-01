@@ -95,12 +95,13 @@ pub(super) fn tools(only: Option<&[String]>, replaces_agent: bool, seat: Seat) -
 
 /// Makes `tool` the standing thread's, where it says of a chat's project
 /// what does not hold of the thread, which is in none: it opens chats in
-/// the project it names, reads every chat of every project, and marks
-/// done only those it opened.
+/// the project it names, reads every chat of every project and sends
+/// each a line, and marks done only those it opened.
 fn of_the_standing_thread(tool: &mut Value) {
     const NUMBER: &str = "The chat's number, as the projects' chats were told you.";
     match tool["name"].as_str() {
         Some(subagent::AGENT) => subagent::in_a_project(tool),
+        Some(subagent::AGENT_CONTINUE) => subagent::to_any_chat(tool),
         Some(READ_CHAT) => {
             tool["description"] = json!(
                 "Reads what a chat of any of the human's projects talked through, whether \
@@ -2885,6 +2886,15 @@ mod tests {
         for told in [&reads, &marks] {
             assert!(!told.contains("this project"), "{told}");
         }
+        let sends = described(Seat::Standing, subagent::AGENT_CONTINUE);
+        assert!(
+            sends.contains("It also passes word to a chat you did not open"),
+            "{sends}"
+        );
+        assert!(
+            !described(Seat::Project, subagent::AGENT_CONTINUE).contains("passes word"),
+            "only the thread sends a chat it did not open a line"
+        );
         // A project's chat is told of its own project, as before.
         assert!(
             described(Seat::Project, READ_CHAT)

@@ -306,8 +306,7 @@ pub enum ChatRequest {
     ContinueChat {
         subagent: Subagent,
         text: String,
-        /// Its number and title, and what the agent is to know of where the
-        /// line is, when it did not go at once.
+        /// Its number and title, and how the line went.
         answer: oneshot::Sender<Result<WentOn, String>>,
     },
     /// Stop the chat `subagent` names, one the chat opened, as the human
@@ -392,9 +391,27 @@ impl Default for Within {
     }
 }
 
-/// A subagent sent its next line: its number and title, and what its
-/// agent is to know of where the line is, when it did not go at once.
-pub type WentOn = (i64, String, Option<String>);
+/// A chat sent its next line by another's agent: its number and title,
+/// and how the line went.
+pub type WentOn = (i64, String, Went);
+
+/// How a line an agent sent another chat with `agent_continue` went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// To a subagent of the chat, whose report the chat hears.
+    Sent,
+    /// Not yet, to a subagent that works away: what the agent is to know
+    /// of where the line is.
+    Queued(String),
+    /// To a chat the standing thread did not open, of the project named
+    /// `project`, marked as the thread's: no report of it comes to the
+    /// thread. With `queued`, as [`Went::Queued`], when it did not go at
+    /// once.
+    Passed {
+        project: String,
+        queued: Option<String>,
+    },
+}
 
 /// What `agent_stop` stopped of a subagent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

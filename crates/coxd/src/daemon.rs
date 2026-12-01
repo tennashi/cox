@@ -63,7 +63,8 @@ use tokio::sync::oneshot;
 
 use crate::agent::instructions::Instructions;
 use crate::agent::mcp::{
-    ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, ToolRequest, Waited, Whereabouts, Within,
+    ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, ToolRequest, Waited, Went, Whereabouts,
+    Within,
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
@@ -2553,8 +2554,9 @@ impl Daemon {
         });
         match read {
             Some(slot) => format!(
-                "Chat {number}, \"{}\", is not a chat you opened: read it with read_chat. \
-                 Only the chats you opened are yours to wait for, stop and mark done.",
+                "Chat {number}, \"{}\", is not a chat you opened: read it with read_chat, and \
+                 send it a line with agent_continue. Only the chats you opened are yours to \
+                 wait for, stop and mark done.",
                 slot.name
             ),
             None => format!("No chat {number} is kept, in any project."),
@@ -3584,20 +3586,42 @@ impl Daemon {
     /// number and title, or why it cannot go on: at work still, or waiting
     /// for the human, it is not cut off, and the agent waits for its
     /// report first.
+    ///
+    /// The standing thread sends a chat it did not open a line too, which
+    /// is how it passes word (see [`Self::pass_word`]).
     fn continue_chat(
         &mut self,
         asking: u64,
         subagent: &Subagent,
         text: &str,
-    ) -> Result<(u64, String, Option<String>), String> {
+    ) -> Result<(u64, String, Went), String> {
         if text.trim().is_empty() {
             return Err("no prompt: say what the subagent is to do next as `prompt`".to_owned());
         }
-        let (child, name) = self
-            .find_subagent(asking, subagent)
-            .map_err(|why| why.replace("agent_report", "agent_continue"))?;
+        let standing = self.standing_is(asking);
+        let (child, name) = match subagent {
+            // The thread names any chat it reads by its number.
+            Subagent::Number(number) if standing => self
+                .read_by(asking)
+                .and_then(|mut read| {
+                    read.find(|slot| slot.kept.is_some_and(|kept| kept.number() == *number))
+                })
+                .map(|slot| (slot.key, slot.name.clone()))
+                .ok_or_else(|| format!("No chat {number} is kept, in any project."))?,
+            _ => self.find_subagent(asking, subagent).map_err(|why| {
+                let why = why.replace("agent_report", "agent_continue");
+                if standing {
+                    format!("{why} A chat you did not open goes by its number, as `chat`.")
+                } else {
+                    why
+                }
+            })?,
+        };
         let slot = self.slot(child).ok_or_else(|| format!("no chat {child}"))?;
         if slot.parent != Some(asking) {
+            if standing {
+                return self.pass_word(asking, child, name, text);
+            }
             return Err(format!(
                 "The chat \"{name}\" is not a subagent this chat ran with agent: only those go \
                  on with agent_continue."
@@ -3632,11 +3656,11 @@ impl Daemon {
             if let Some(slot) = self.slot_mut(child) {
                 slot.whose = Whose::ran(asking, slot.setup.as_ref());
             }
-            let queued = match owed {
-                mirrors::Owed::Sent => None,
-                mirrors::Owed::Waits(why) => Some(why),
+            let went = match owed {
+                mirrors::Owed::Sent => Went::Sent,
+                mirrors::Owed::Waits(why) => Went::Queued(why),
             };
-            return Ok((child, name, queued));
+            return Ok((child, name, went));
         }
         self.start_again(child).map_err(|why| {
             format!(
@@ -3657,7 +3681,85 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(asking, slot.setup.as_ref());
         }
-        Ok((child, name, None))
+        Ok((child, name, Went::Sent))
+    }
+
+    /// Sends `text`, from the standing thread, whose chat goes by
+    /// `thread`, to the chat `to`, titled `name`, which the thread did not
+    /// open, as its next line, marked as the thread's (see
+    /// [`standing::word`]): brought back to the list if archived, reopened
+    /// if marked done, and its agent started again first if it is closed,
+    /// as a line of the human's does; one with no line yet is named after
+    /// `text`. The chat stays whose it was: its
+    /// report goes where it went, and none comes to the thread, which
+    /// reads it. Answers the chat and its project, or why the line did not
+    /// go: a chat at work, or waiting for the human, is sent nothing.
+    fn pass_word(
+        &mut self,
+        thread: u64,
+        to: u64,
+        name: String,
+        text: &str,
+    ) -> Result<(u64, String, Went), String> {
+        let slot = self.slot(to).ok_or_else(|| format!("no chat {to}"))?;
+        let project = self.projects[slot.project].name.clone();
+        let chat = format!(
+            "Chat {}, \"{name}\", of the project \"{project}\",",
+            self.number_of(to)?
+        );
+        if slot.state == State::Asking {
+            return Err(format!(
+                "{chat} waits for the human to answer it, so nothing is sent to it: your line \
+                 did not go. Tell the human so; it takes a line once they answered."
+            ));
+        }
+        if slot.at_work(Instant::now()) {
+            return Err(format!(
+                "{chat} is at work, so nothing is sent to it: your line did not go. Tell the \
+                 human so, or read what it does with read_chat and send the line once its \
+                 turn ended."
+            ));
+        }
+        if self.archived.iter().any(|slot| slot.key == to) {
+            self.archive(to, false);
+        }
+        self.reopen(to);
+        // A chat with no line yet is named after its first: after the
+        // word itself, not the mark the line starts with.
+        let store = Rc::clone(&self.store);
+        let first = text.lines().map(str::trim).find(|line| !line.is_empty());
+        let name = self.slot_mut(to).map_or(name, |slot| {
+            slot.name_after(None, first, &store);
+            slot.name.clone()
+        });
+        let thread = self.slot(thread).map_or_default(|slot| slot.name.clone());
+        let text = standing::word(&thread, text);
+        let line = cox_core::peer::Order::Line {
+            text: text.clone(),
+            attached: Vec::new(),
+            from: cox_core::peer::Speaker::Parent,
+        };
+        if let Some(owed) = self.order_away(to, &line) {
+            let queued = match owed {
+                mirrors::Owed::Sent => None,
+                mirrors::Owed::Waits(why) => Some(why),
+            };
+            return Ok((to, name, Went::Passed { project, queued }));
+        }
+        self.start_again(to).map_err(|why| {
+            format!(
+                "{chat} cannot start again: the worktree it works in is gone, and Cox cannot \
+                 make it again: {why}."
+            )
+        })?;
+        if !self.chat(to).is_some_and(|chat| chat.told(&text)) {
+            return Err(format!(
+                "{chat} is closed and cannot start again, so your line did not go: tell the \
+                 human so."
+            ));
+        }
+        let queued = None;
+        Ok((to, name, Went::Passed { project, queued }))
     }
 
     /// Stops, in the place of the chat `asking`, the subagent it names as
@@ -9818,8 +9920,9 @@ mod tests {
             );
 
             // What it did not open is not its to wait for or mark done.
-            let not_its = "Chat 1, \"Fix the login.\", is not a chat you opened: read it with read_chat. \
-                           Only the chats you opened are yours to wait for, stop and mark done.";
+            let not_its = "Chat 1, \"Fix the login.\", is not a chat you opened: read it with \
+                           read_chat, and send it a line with agent_continue. Only the chats \
+                           you opened are yours to wait for, stop and mark done.";
             assert_eq!(daemon.numbered(thread, shop), None);
             assert_eq!(daemon.resolve_chat(thread, shop), Err(not_its.to_owned()));
             let (answer, mut waited) = oneshot::channel();
@@ -9830,6 +9933,178 @@ mod tests {
             let peer = keyed(&daemon, shop);
             assert_eq!(
                 daemon.read_chat(peer, notes),
+                Err("This project has no chat 2.".to_owned())
+            );
+        });
+    }
+
+    /// Has the agent of the chat `key` send the chat it names as
+    /// `subagent` the line `text`, as `agent_continue` does.
+    fn sends(
+        daemon: &mut Daemon,
+        key: u64,
+        subagent: Subagent,
+        text: &str,
+    ) -> Result<(i64, String, Went), String> {
+        let (answer, mut went_on) = oneshot::channel();
+        daemon.asked(
+            key,
+            ChatRequest::ContinueChat {
+                subagent,
+                text: text.to_owned(),
+                answer,
+            },
+        );
+        went_on.try_recv().unwrap()
+    }
+
+    #[test]
+    fn the_standing_thread_passes_word_to_a_chat_of_the_human_s_marked_as_its_own() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            let (shop, notes) = (shop_chat.number(), notes_chat.number());
+            let (shop_key, notes_key) = (keyed(&daemon, shop), keyed(&daemon, notes));
+            daemon.act(ToDaemon::Resolve {
+                key: notes_key,
+                resolved: true,
+            });
+            let passed = |project: &str| Went::Passed {
+                project: project.to_owned(),
+                queued: None,
+            };
+            let word = "The human's standing thread, \"Cox\", which they talk to outside any \
+                        project, passes this on to this chat:\n\nThe demo moved to Friday.";
+
+            // The line goes to a chat the human opened, by its number, as
+            // its agent's next turn, and shows there as the thread's.
+            assert_eq!(
+                sends(
+                    &mut daemon,
+                    thread,
+                    Subagent::Number(shop),
+                    "The demo moved to Friday."
+                ),
+                Ok((shop, "The demo moved to Friday.".to_owned(), passed("shop")))
+            );
+            pump(&mut daemon, &mut heard).await;
+            let prompts_of = |agents: &PlayedAgents, agent: usize| -> Vec<String> {
+                let mut agents = agents.0.borrow_mut();
+                std::iter::from_fn(|| agents[agent].commands.try_recv().ok())
+                    .filter_map(|command| match command {
+                        crate::agent::Command::Prompt(prompt) => Some(prompt.text),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(prompts_of(&agents, 1), [word]);
+            let entries = daemon
+                .chat(shop_key)
+                .unwrap()
+                .conversation()
+                .entries()
+                .to_vec();
+            assert!(
+                entries.contains(&Entry::Cox(word.to_owned())),
+                "{entries:?}"
+            );
+            // It stays the human's chat, opened by none.
+            let slot = daemon.slot(shop_key).unwrap();
+            assert_eq!((slot.parent, &slot.whose), (None, &Whose::Human));
+
+            // At work, it is sent nothing, and the thread is told so.
+            assert_eq!(
+                sends(
+                    &mut daemon,
+                    thread,
+                    Subagent::Number(shop),
+                    "And bring tea."
+                ),
+                Err(
+                    "Chat 1, \"The demo moved to Friday.\", of the project \"shop\", is at work, so nothing is sent \
+                     to it: your line did not go. Tell the human so, or read what it does with \
+                     read_chat and send the line once its turn ended."
+                        .to_owned()
+                )
+            );
+            assert_eq!(prompts_of(&agents, 1), Vec::<String>::new());
+
+            // What it replied is not reported to the thread, which reads it.
+            tells(
+                &agents.0.borrow()[1],
+                [
+                    AgentEvent::ReplyText("Noted: Friday.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), Vec::<String>::new());
+            let read = daemon.read_chat(thread, shop).unwrap();
+            assert!(read.contains("Noted: Friday."), "{read}");
+
+            // A chat marked done is reopened by the line.
+            assert_eq!(
+                sends(
+                    &mut daemon,
+                    thread,
+                    Subagent::Number(notes),
+                    "The demo moved to Friday."
+                ),
+                Ok((
+                    notes,
+                    "The demo moved to Friday.".to_owned(),
+                    passed("notes")
+                ))
+            );
+            assert_eq!(daemon.slot(notes_key).unwrap().resolved, None);
+        });
+    }
+
+    #[test]
+    fn a_chat_the_standing_thread_did_not_open_takes_its_line_by_its_number_alone() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let notes = notes_chat.number();
+            let shop_key = keyed(&daemon, shop_chat.number());
+
+            // A chat it did not open goes by its number alone, and one
+            // there is none of is said so.
+            let by_title = sends(
+                &mut daemon,
+                thread,
+                Subagent::Title("Chat".to_owned()),
+                "Hello.",
+            )
+            .unwrap_err();
+            assert!(
+                by_title.ends_with("A chat you did not open goes by its number, as `chat`."),
+                "{by_title}"
+            );
+            assert_eq!(
+                sends(&mut daemon, thread, Subagent::Number(999), "Hello."),
+                Err("No chat 999 is kept, in any project.".to_owned())
+            );
+
+            // Only the thread does: a project's chat sends a line to its
+            // subagents alone.
+            assert_eq!(
+                sends(&mut daemon, shop_key, Subagent::Number(notes), "Hello."),
                 Err("This project has no chat 2.".to_owned())
             );
         });
