@@ -658,7 +658,7 @@ const PILL_DOTS = { asks: "asks", works: "busy", sleeps: "" };
 function drawHead(row) {
   // The top's head shows over each of its sides, the thread's too.
   const top = !chat || chat.thread;
-  const standing = thread();
+  const listed = thread();
   head.back.hidden = top;
   head.icon.hidden = !top;
   head.dot.hidden = !row;
@@ -670,8 +670,8 @@ function drawHead(row) {
     if (tab.dataset.side !== "thread") continue;
     // The thread's side goes by the thread's name, as the human named
     // it, and says how it stands while another side shows.
-    tab.firstChild.textContent = standing ? standing.name : APP;
-    tab.dataset.pill = standing ? standing.pill : "";
+    tab.firstChild.textContent = listed ? listed.name : APP;
+    tab.dataset.pill = listed ? listed.pill : "";
   }
   if (top) {
     // On the top, how many chats wait for the human, in every project.
