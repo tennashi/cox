@@ -23,6 +23,7 @@ use cox_core::store::{ChatId, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+use super::super::standing;
 use super::super::wire::{Background, ChatRow, Listing, Pill, ProjectRow, PullRow, StandingRow};
 use crate::chat::conversation::State;
 use crate::chat::sketch::Sketch;
@@ -55,6 +56,9 @@ struct Standing<'a> {
     agent: &'a str,
     #[serde(flatten)]
     pill: Pill,
+    /// The line a wake's reply ends with when it found nothing: the page
+    /// draws such a wake as one row.
+    quiet: &'static str,
 }
 
 impl<'a> Standing<'a> {
@@ -68,6 +72,7 @@ impl<'a> Standing<'a> {
             state: row.state,
             agent: &row.agent,
             pill: row.pill,
+            quiet: standing::QUIET,
         }
     }
 }
@@ -273,6 +278,7 @@ mod tests {
                 "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
                 "state": "Closed", "agent": "claude",
                 "pill": "sleeps", "next": 1_764_579_600_000_i64,
+                "quiet": "NOTHING TO TELL",
             })
         );
         assert_eq!(told["chats"].as_array().unwrap().len(), 1);

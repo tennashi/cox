@@ -122,7 +122,7 @@ main {
 
 /* The pill of the agent the chat talks to, at the top of the
    conversation. */
-.pills { display: flex; padding-top: 4px; }
+.pills { display: flex; gap: 6px; padding-top: 4px; }
 .pill {
   display: inline-flex;
   align-items: center;
@@ -141,6 +141,11 @@ main {
   color: var(--foreground);
   font-family: inherit;
 }
+
+/* How the standing thread stands, beside its agent's pill. */
+.pill.stands { flex-shrink: 0; color: var(--dim); font-weight: 500; }
+.pills .pill { min-width: 0; }
+.pill.stands::before { display: none; }
 button.pill { cursor: pointer; }
 button.pill:active { background: var(--hover); }
 .pill::before {
@@ -339,6 +344,30 @@ button.pill:active { background: var(--hover); }
   background: var(--border);
 }
 .place:first-child::before { top: 10px; }
+/* A wake of the standing thread: when, and the schedule that woke it, on
+   a rule across the conversation. One that found nothing is this row
+   alone, muted. */
+.wake {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 0 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--faint);
+  text-align: left;
+}
+.wake::after { content: ""; flex: 1; min-width: 12px; height: 1px; background: var(--border); }
+.wake .time { color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; }
+.wake .source { padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; }
+.wake .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wake.quiet { cursor: pointer; }
+.wake.quiet .time { color: var(--faint); font-weight: 400; }
+.wake.quiet .came { order: 1; flex-shrink: 0; }
+
 .place.starts:not(:first-child) { padding-top: 8px; }
 .tdot {
   position: absolute;
@@ -864,6 +893,8 @@ body.trying { overflow: hidden; }
   background: var(--asking);
 }
 .seg button[data-pill="works"][aria-selected="false"]::before { background: var(--accent); }
+/* How many of its turns ended unseen, counted beside its name. */
+.seg .unseen { margin-left: 5px; padding: 1px 5px; border-radius: 8px; background: var(--accent); color: var(--ground); font-size: 10px; font-weight: 600; }
 
 /* The Activity, as the window's page of that name, laid for a phone. How
    it all stands: three tiles in a row, then every step in one bar. */

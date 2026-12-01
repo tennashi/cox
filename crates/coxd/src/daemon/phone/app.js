@@ -653,7 +653,36 @@ function showOpened() {
 }
 
 // How the standing thread stands, as its pill says it, as a dot.
-const PILL_DOTS = { asks: "asks", works: "busy", sleeps: "" };
+const PILL_DOTS = { asks: "asks", unseen: "unread", works: "busy", sleeps: "" };
+
+// How many turns of the standing thread ended with something for the
+// human since they last looked, as its pill counts them, in words.
+function unseenWords(row) {
+  if (!row || row.pill !== "unseen") return "";
+  return [row.found && `${row.found} found`, row.reported && `${row.reported} reported`]
+    .filter(Boolean).join(" · ");
+}
+
+// How the standing thread stands, as its pill says it, in words: when a
+// schedule wakes it next, while it sleeps.
+function pillWords(row) {
+  switch (row.pill) {
+    case "asks": return "Asks";
+    case "unseen": return unseenWords(row);
+    case "works": return "At work";
+    default: return row.next ? `Next wake ${clock(row.next)}` : "Sleeps";
+  }
+}
+
+// The time of day of `at`, in milliseconds since the epoch, as 09:00,
+// with its day before it, as 12/01, on another day than today.
+function clock(at) {
+  const when = new Date(at);
+  const two = (number) => String(number).padStart(2, "0");
+  const time = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  return when.toDateString() === new Date().toDateString()
+    ? time : `${two(when.getMonth() + 1)}/${two(when.getDate())} ${time}`;
+}
 
 function drawHead(row) {
   // The top's head shows over each of its sides, the thread's too.
@@ -672,6 +701,15 @@ function drawHead(row) {
     // it, and says how it stands while another side shows.
     tab.firstChild.textContent = listed ? listed.name : APP;
     tab.dataset.pill = listed ? listed.pill : "";
+    // What ended unseen is counted on it: looking at the thread clears it.
+    // The tab is narrow: with both kinds it counts them together, and
+    // says each to who has the page read out.
+    const unseen = unseenWords(listed);
+    const both = listed && listed.found && listed.reported;
+    tab.lastChild.textContent = both ? `${listed.found + listed.reported} unseen` : unseen;
+    tab.lastChild.title = unseen;
+    tab.lastChild.setAttribute("aria-label", unseen);
+    tab.lastChild.hidden = !unseen;
   }
   if (top) {
     // On the top, how many chats wait for the human, in every project.
@@ -679,7 +717,7 @@ function drawHead(row) {
     head.title.textContent = chat && row ? row.name : APP;
     if (row) {
       head.dot.className = `dot ${PILL_DOTS[row.pill] || ""}`;
-      head.dot.title = "";
+      head.dot.title = pillWords(row);
     }
     head.waiting.hidden = !count;
     head.waiting.textContent = String(count);
@@ -898,6 +936,13 @@ function drawChat() {
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const agent = (row && listing.agents && listing.agents[row.agent]) || "Agent";
   const nodes = [pill(row)];
+  // How the standing thread stands, before its agent, whose pill gives
+  // way to it: when it wakes next.
+  if (chat.thread && row) {
+    const stands = el("span", { class: "pill stands" }, pillWords(row));
+    if (nodes[0]) nodes[0].prepend(stands);
+    else nodes[0] = el("div", { class: "pills" }, stands);
+  }
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
@@ -1351,7 +1396,63 @@ function speakerOf(kind) {
   if (kind === "human" || kind === "attached" || kind === "on_step") return "you";
   if (kind === "cox" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
   if (kind === "note" || kind === "compacted" || kind === "aside" || kind === "switched" || kind === "merge") return null;
+  // A wake is a row across the conversation, of no speaker.
+  if (kind === "wake") return null;
   return "agent";
+}
+
+// Whether an entry of `kind` starts a turn, as coxd has it.
+const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake";
+
+// The wakes whose turns the human opened, by where their entries are: a
+// wake that found nothing shows as one row until they do.
+const openedWakes = new Set();
+
+// Where the turn of the wake at `at` ends among `entries`, when it found
+// nothing for the human: its turn is over, and its last reply ends with
+// the line coxd names as `quiet`, as its agent is asked to end such a
+// wake. Else null.
+function quietUntil(entries, at, quiet) {
+  let end = at + 1;
+  let reply = null;
+  while (end < entries.length) {
+    const entry = entries[end];
+    if (entry) {
+      const [kind, value] = kindOf(entry);
+      if (startsTurn(kind)) break;
+      if (kind === "reply") reply = value;
+    }
+    end++;
+  }
+  const over = end < entries.length || !(working(chat.state) || chat.state === "Asking");
+  if (!over || !quiet || reply === null) return null;
+  const lines = reply.split("\n").map((line) => line.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+  const last = lines[lines.length - 1] || "";
+  return last.toLowerCase() === quiet.toLowerCase() ? end : null;
+}
+
+// The row of the wake `value`, at `at`: when it woke, and the schedule
+// that woke it, as a rule across the conversation. One that found nothing
+// says so, muted, and opens its turn when tapped.
+function wakeRow(at, value, quiet) {
+  const name = value.by && value.by.schedule ? value.by.schedule.name : "";
+  const row = [
+    el("span", { class: "time" }, clock(value.at)),
+    el("span", { class: "source" }, "Schedule"),
+    el("span", { class: "name" }, name),
+  ];
+  if (!quiet) return el("div", { class: "wake" }, ...row);
+  const open = openedWakes.has(at);
+  return el("button", {
+    type: "button",
+    class: "wake quiet",
+    "aria-expanded": String(open),
+    onclick: () => {
+      if (open) openedWakes.delete(at);
+      else openedWakes.add(at);
+      draw();
+    },
+  }, ...row, el("span", { class: "came" }, "Nothing found"));
 }
 
 // One place of the conversation, on the line down its left: `node`, and
@@ -1389,6 +1490,17 @@ function conversation(entries, current) {
     // A line of pictures alone has no words: what the human handed, the
     // entry after it, is what they said.
     if (kind === "human" && !value.trim()) continue;
+    // A wake is a row of its own, after which whoever speaks is named
+    // again. One that found nothing is that row alone: what its turn
+    // said shows once the human opens it.
+    if (kind === "wake") {
+      speaking = null;
+      const quiet = quietUntil(entries, at, thread() && thread().quiet);
+      const first = at;
+      found.push(() => place(wakeRow(first, value, quiet !== null), null, null, false));
+      if (quiet !== null && !openedWakes.has(at)) at = quiet - 1;
+      continue;
+    }
     // Two entries of work or more in a row fold into one place, and so
     // does a tool call alone, to show as a step.
     let end = at;
