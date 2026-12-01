@@ -1518,6 +1518,7 @@ fn said(entries: &[Entry]) -> Option<(String, bool)> {
             )),
             Entry::Cox(text) => Some(format!("[cox]\n{text}")),
             Entry::Wake(wake) => Some(format!("[cox]\n{}", wake.line)),
+            Entry::Reports(reports) => Some(format!("[cox]\n{}", reports.line)),
             Entry::Merge => Some("[the human asked you to merge what you made]".to_owned()),
             Entry::Media { from, caption, .. } => Some(match caption {
                 Some(caption) => format!("[shown to the human: {from}, {caption}]"),

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use cox_acp::{Compaction, CompactionTrigger, PermissionAnswer, SlashCommand, StopReason};
@@ -14,8 +15,8 @@ use cox_core::diff::Line;
 use cox_core::entry::{self, OnStep, alike};
 pub use cox_core::entry::{
     Answer, Attachment, Check, CheckState, Committed, Content, Entry, LoginOption, Picked,
-    Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Revision, Reworded, Step,
-    StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
+    Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Report, Reports, Revision,
+    Reworded, Stands, Step, StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
 };
 use cox_core::goal;
 use cox_core::settings::Setting;
@@ -736,12 +737,13 @@ impl Conversation {
             .find_map(|(index, entry)| match entry {
                 Entry::Human(text) | Entry::Cox(text) => Some((index, text.as_str())),
                 Entry::Wake(wake) => Some((index, wake.line.as_str())),
+                Entry::Reports(reports) => Some((index, reports.line.as_str())),
                 _ => None,
             })
     }
 
     /// The entry the last turn started on: a line of the human's, one Cox
-    /// sent in their place, or a wake.
+    /// sent in their place, a wake, or the reports of chats it opened.
     #[must_use]
     pub fn turn_opener(&self) -> Option<&Entry> {
         self.entries.iter().rev().find(|entry| is_turn_start(entry))
@@ -905,6 +907,16 @@ impl Conversation {
     pub fn woken(&mut self, wake: Wake) -> Option<Command> {
         let line = wake.line.clone();
         self.start_turn(&line, Entry::Wake(wake))
+    }
+
+    /// Takes `reports`, of the chats the agent opened, and returns the
+    /// prompt to send the agent, when it waits for one: their line, as
+    /// [`Self::told`] sends one of Cox's, kept as the reports it tells,
+    /// for the human to read them without what Cox tells the agent with
+    /// them.
+    pub fn reported(&mut self, reports: Reports) -> Option<Command> {
+        let line = reports.line.clone();
+        self.start_turn(&line, Entry::Reports(reports))
     }
 
     /// Starts a turn on `text`, Cox's in the human's place, asking the
@@ -1822,20 +1834,12 @@ impl Conversation {
     /// as the turn's.
     #[must_use]
     pub fn turn_told(&self) -> Option<&str> {
-        let turn: Vec<&Entry> = self
+        let start = self
             .entries
             .iter()
-            .rev()
-            .take_while(|entry| !is_turn_start(entry))
-            .collect();
-        let after = turn
-            .iter()
-            .position(|entry| entry.checks().is_some())
-            .map_or(0, |at| at + 1);
-        turn.into_iter().skip(after).find_map(|entry| match entry {
-            Entry::Reply(text) | Entry::Note(text) => Some(text.as_str()),
-            _ => None,
-        })
+            .rposition(is_turn_start)
+            .map_or(0, |start| start + 1);
+        told_in(&self.entries[start..])
     }
 
     /// What the agent replied last in the last turn, whole, if it replied:
@@ -2190,6 +2194,39 @@ pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
     format!("Woke · {name} · {at}")
 }
 
+/// The row of `wakes`, one after another, that found nothing: which
+/// schedule woke the standing thread, when, in the time of `zone`, and
+/// how many times, when more than once. Schedules of several names are
+/// not named.
+#[must_use]
+pub fn quiet_note(wakes: &[&Wake], zone: &jiff::tz::TimeZone) -> String {
+    let (Some(first), Some(last)) = (wakes.first(), wakes.last()) else {
+        return String::new();
+    };
+    let at = |wake: &Wake, format: &str| {
+        jiff::Timestamp::from_millisecond(wake.at)
+            .map_or_default(|at| at.to_zoned(zone.clone()).strftime(format).to_string())
+    };
+    let mut row = vec![match wakes.len() {
+        1 => "Woke".to_owned(),
+        times => format!("Woke ×{times}"),
+    }];
+    let WokenBy::Schedule { name } = &first.by;
+    if wakes.iter().all(|wake| wake.by == first.by) {
+        row.push(name.clone());
+    }
+    let from = at(first, "%m/%d %H:%M");
+    row.push(if wakes.len() == 1 {
+        from
+    } else if at(first, "%m/%d") == at(last, "%m/%d") {
+        format!("{from}–{}", at(last, "%H:%M"))
+    } else {
+        format!("{from}–{}", at(last, "%m/%d %H:%M"))
+    });
+    row.push("Nothing found".to_owned());
+    row.join(" · ")
+}
+
 /// The note that tells the human which instructions the agent gets,
 /// those of the file at `path`.
 #[must_use]
@@ -2222,9 +2259,66 @@ pub fn folder_note(folder: &Path) -> String {
 }
 
 /// Whether `entry` starts a turn: a line sent to the agent, by the human
-/// or by Cox in their place, or a wake.
+/// or by Cox in their place, a wake, or the reports of chats it opened.
 fn is_turn_start(entry: &Entry) -> bool {
-    matches!(entry, Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_))
+    matches!(
+        entry,
+        Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_)
+    )
+}
+
+/// What the agent told in `turn`, the entries after the one that started
+/// it, as [`Conversation::turn_told`] says.
+fn told_in(turn: &[Entry]) -> Option<&str> {
+    let checked = turn
+        .iter()
+        .rposition(|entry| entry.checks().is_some())
+        .unwrap_or(turn.len());
+    turn[..checked].iter().rev().find_map(|entry| match entry {
+        Entry::Reply(text) | Entry::Note(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+/// The line a wake's reply ends with when it found nothing for the human.
+/// A wake's line asks for it, [`found_nothing`] reads it, and the phone's
+/// page is told it: nothing else knows it.
+pub const QUIET: &str = "NOTHING TO TELL";
+
+/// Whether `told`, what the agent told in a wake's turn, says that the
+/// wake found nothing for the human: its last line that says anything is
+/// [`QUIET`], whatever its case and the marks around it.
+#[must_use]
+pub fn found_nothing(told: Option<&str>) -> bool {
+    let last = told.and_then(|told| {
+        told.lines()
+            .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
+            .rfind(|line| !line.is_empty())
+    });
+    last.is_some_and(|last| last.eq_ignore_ascii_case(QUIET))
+}
+
+/// The turns of the wakes among `entries` that found nothing for the
+/// human, in order, each from its wake to the entry before the next turn.
+/// The last turn is none of them while it is `running`: it has yet to
+/// find something or nothing.
+#[must_use]
+pub fn quiet_wakes(entries: &[Entry], running: bool) -> Vec<Range<usize>> {
+    let mut quiet = Vec::new();
+    for (wake, entry) in entries.iter().enumerate() {
+        if !matches!(entry, Entry::Wake(_)) {
+            continue;
+        }
+        let end = entries[wake + 1..]
+            .iter()
+            .position(is_turn_start)
+            .map_or(entries.len(), |next| wake + 1 + next);
+        let over = end < entries.len() || !running;
+        if over && found_nothing(told_in(&entries[wake + 1..end])) {
+            quiet.push(wake..end);
+        }
+    }
+    quiet
 }
 
 /// The last `length` characters of `text`, at most, less blank lines at
@@ -2538,6 +2632,35 @@ mod tests {
     }
 
     #[test]
+    fn reports_start_a_turn_on_their_line_and_are_kept_as_what_each_chat_reported() {
+        let reports = Reports {
+            of: vec![Report {
+                name: "Fix the cart".to_owned(),
+                stands: Stands::Ended,
+                said: Some("Fixed.".to_owned()),
+                ci: Vec::new(),
+            }],
+            line: "The subagent \"Fix the cart\" ended its turn.".to_owned(),
+        };
+        let mut conversation = Conversation::new();
+
+        let sent = conversation.reported(reports.clone());
+
+        // The agent is sent the whole line; the conversation keeps who
+        // reported what beside it.
+        assert_eq!(sent, Some(Command::Prompt(reports.line.clone().into())));
+        assert_eq!(conversation.state(), State::Busy);
+        assert_eq!(conversation.entries(), [Entry::Reports(reports.clone())]);
+        assert_eq!(conversation.turn_start(), Some((0, reports.line.as_str())));
+        // The reports of chats it opened do not name a chat.
+        assert_eq!(conversation.first_line(), None);
+
+        // Reports that come while a turn runs do not go.
+        assert_eq!(conversation.reported(reports), None);
+        assert_eq!(conversation.entries().len(), 1);
+    }
+
+    #[test]
     fn a_line_the_human_steers_into_a_wakes_turn_makes_the_turn_theirs() {
         let mut conversation = steering();
         conversation.woken(Wake {
@@ -2569,6 +2692,77 @@ mod tests {
         assert_eq!(
             woke_note(&wake, &jiff::tz::TimeZone::UTC),
             "Woke · hourly · 12/01 09:00"
+        );
+    }
+
+    fn woke(at: i64, name: &str) -> Wake {
+        Wake {
+            at,
+            by: WokenBy::Schedule {
+                name: name.to_owned(),
+            },
+            line: "Look.".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_wakes_that_found_nothing_are_those_whose_turns_end_on_the_quiet_line() {
+        let wake = |at| Entry::Wake(woke(at, "hourly"));
+        let reply = |text: &str| Entry::Reply(text.to_owned());
+        let entries = [
+            wake(0),
+            reply("Checked.\n\nNOTHING TO TELL"),
+            wake(1),
+            reply("CI failed on #540."),
+            Entry::Human("Which check?".to_owned()),
+            reply("NOTHING TO TELL"),
+            wake(2),
+            Entry::Thought("Nothing new.".to_owned()),
+            reply("Checked.\n**nothing to tell**"),
+            Entry::Note("[EndTurn]".to_owned()),
+            wake(3),
+            reply("Checked.\n\nNOTHING TO TELL"),
+        ];
+
+        // The human's line is no wake, whatever its turn ends on, and a
+        // note of how the turn ended is no word of the agent's on what it
+        // found.
+        let (first, last) = (0..2, 10..12);
+        assert_eq!(quiet_wakes(&entries, false), [first.clone(), last]);
+        // The last turn has yet to end.
+        assert_eq!(quiet_wakes(&entries, true), std::slice::from_ref(&first));
+        assert_eq!(quiet_wakes(&entries[..11], false), [first]);
+    }
+
+    #[test]
+    fn the_row_of_wakes_that_found_nothing_says_when_and_how_many_times() {
+        const NINE: i64 = 1_764_579_600_000;
+        const MINUTE: i64 = 60_000;
+        let utc = jiff::tz::TimeZone::UTC;
+        let hourly = [
+            woke(NINE, "hourly"),
+            woke(NINE + MINUTE, "hourly"),
+            woke(NINE + 2 * MINUTE, "hourly"),
+        ];
+        let hourly: Vec<&Wake> = hourly.iter().collect();
+
+        assert_eq!(
+            quiet_note(&hourly[..1], &utc),
+            "Woke · hourly · 12/01 09:00 · Nothing found"
+        );
+        assert_eq!(
+            quiet_note(&hourly, &utc),
+            "Woke ×3 · hourly · 12/01 09:00–09:02 · Nothing found"
+        );
+        // Over midnight, the day is told again.
+        assert_eq!(
+            quiet_note(&[hourly[0], &woke(NINE + 15 * 60 * MINUTE, "hourly")], &utc),
+            "Woke ×2 · hourly · 12/01 09:00–12/02 00:00 · Nothing found"
+        );
+        // Schedules of several names are not named.
+        assert_eq!(
+            quiet_note(&[hourly[0], &woke(NINE + MINUTE, "pulls")], &utc),
+            "Woke ×2 · 12/01 09:00–09:01 · Nothing found"
         );
     }
 

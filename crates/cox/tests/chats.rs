@@ -22,7 +22,7 @@ use cox::stage::playground::Playground;
 use cox::stage::terminal::Terminal;
 use cox::ui::input::LineInput;
 use cox::workspace::{Chat, Workspace};
-use cox_core::entry::{Answer, Proposal, Proposed};
+use cox_core::entry::{Answer, Proposal, Proposed, Report, Stands};
 use cox_core::goal::Goal as KeptGoal;
 use cox_core::settings::{Choice, Setting};
 use cox_core::store::Named;
@@ -31,7 +31,9 @@ use coxd::agent::instructions::Instructions;
 use coxd::agent::mcp::{ChatRequest, Waited};
 use coxd::agent::setup::{Policy, Setup};
 use coxd::agents::Agents as Choices;
-use coxd::chat::conversation::{Check, CheckState, Conversation, Entry, Goal, State, WENT_ON};
+use coxd::chat::conversation::{
+    Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
+};
 use coxd::chat::sketch::Sketch;
 use coxd::settings::Subagents;
 use coxd::terminal::{Program, Running};
@@ -1711,6 +1713,16 @@ fn kept_chat(
     folder: &std::path::Path,
     session: Option<&str>,
 ) -> (KeptStore, cox_core::store::ChatId) {
+    kept_chat_that_showed(folder, session, &said())
+}
+
+/// A store keeping one chat, as [`kept_chat`] does, which showed
+/// `entries`.
+fn kept_chat_that_showed(
+    folder: &std::path::Path,
+    session: Option<&str>,
+    entries: &[Entry],
+) -> (KeptStore, cox_core::store::ChatId) {
     // Named by the whole folder, under the scratch folder of its test, as
     // tests running at once keep projects of the same name.
     let name = folder
@@ -1724,7 +1736,7 @@ fn kept_chat(
     std::fs::create_dir_all(folder).unwrap();
     let project = store.project(folder, "project").unwrap();
     let kept = store.add_chat(Some(project), "Chat 1").unwrap();
-    for (number, entry) in said().iter().enumerate() {
+    for (number, entry) in entries.iter().enumerate() {
         store.keep_entry(kept, number, entry).unwrap();
     }
     if let Some(session) = session {
@@ -1786,6 +1798,53 @@ async fn a_closed_chat_goes_on_with_its_session_when_the_human_sends_to_it(
     say(cx, &workspace, "more").await;
     assert_eq!(agents.borrow().len(), 1);
     assert_eq!(agent.prompts(), ["again", "more"]);
+}
+
+#[gpui::test]
+fn wakes_that_found_nothing_are_one_row_until_the_human_opens_it(cx: &mut TestAppContext) {
+    let wake = |at| {
+        Entry::Wake(Wake {
+            at,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        })
+    };
+    let nothing = || Entry::Reply(format!("Checked.\n\n{QUIET}"));
+    let folder = scratch::folder("quiet");
+    let (store, _) = kept_chat_that_showed(
+        &folder,
+        None,
+        &[
+            Entry::Human("hello".to_owned()),
+            Entry::Reply("echo: hello".to_owned()),
+            wake(0),
+            nothing(),
+            wake(60_000),
+            nothing(),
+            wake(120_000),
+            Entry::Reply("CI failed on #540.".to_owned()),
+        ],
+    );
+    let (_, _, cx) =
+        open_window_resuming(cx, scratch::folder("quiet-home"), store, Resumes::Resume);
+    show_the_kept_chat(cx);
+
+    // The two wakes that found nothing are one row; the one that found
+    // something shows whole.
+    assert!(drawn(cx, "quiet-2"));
+    for folded in ["wake-2", "reply-3", "wake-4", "reply-5"] {
+        assert!(!drawn(cx, folded), "{folded} is folded");
+    }
+    assert!(drawn(cx, "wake-6"));
+    assert!(drawn(cx, "reply-7"));
+
+    click(cx, "quiet-2");
+
+    for opened in ["wake-2", "reply-3", "wake-4", "reply-5"] {
+        assert!(drawn(cx, opened), "{opened} is opened");
+    }
 }
 
 #[gpui::test]
@@ -2409,7 +2468,10 @@ async fn sketched<'a>(
     let hears = shown(cx, &workspace);
     wait_until(cx, &hears, |conversation| {
         conversation.state() == State::Idle
-            && matches!(conversation.entries(), [.., Entry::Cox(_), Entry::Reply(_)])
+            && matches!(
+                conversation.entries(),
+                [.., Entry::Reports(_), Entry::Reply(_)]
+            )
     })
     .await;
     let (first, sketch) = workspace.read_with(cx, |workspace, _| {
@@ -5528,20 +5590,47 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
     opened.await.unwrap().unwrap();
 
     let report = "The subagent \"Look\" ended its turn. It last said:\n\necho: go".to_owned();
-    let told = |entries: &[Entry]| {
+    let reported = |entries: &[Entry]| {
         entries
             .iter()
-            .any(|entry| matches!(entry, Entry::Cox(line) if line.starts_with(&report)))
+            .enumerate()
+            .find_map(|(index, entry)| match entry {
+                Entry::Reports(reports) => Some((index, reports.clone())),
+                _ => None,
+            })
     };
     let (_waiting, timeout) = given_up();
     tokio::select! {
-        () = cx.condition(&parent, |view, _| told(view.conversation().entries())) => {}
+        () = cx.condition(&parent, |view, _| reported(view.conversation().entries()).is_some()) => {}
         _ = timeout => panic!("the parent never heard: {:?}", entries(cx, &parent)),
     }
     settle_until(cx, |_| agents.borrow()[0].prompts().len() > 1).await;
+    // The agent is told the report and how it works with its subagents.
     let prompts = agents.borrow()[0].prompts();
     assert_eq!(prompts.len(), 2, "{prompts:?}");
     assert!(prompts[1].starts_with(&report), "{prompts:?}");
+    assert!(
+        prompts[1].contains("You handed this work to subagents with agent."),
+        "{prompts:?}"
+    );
+    // The human reads who reported and what it said, and none of what
+    // Cox tells the agent with it.
+    let (index, reports) = reported(&entries(cx, &parent)).unwrap();
+    assert_eq!(reports.line, prompts[1]);
+    assert_eq!(
+        reports.of,
+        [Report {
+            name: "Look".to_owned(),
+            stands: Stands::Ended,
+            said: Some("echo: go".to_owned()),
+            ci: Vec::new(),
+        }]
+    );
+    let row: &'static str = format!("report-{index}-0").leak();
+    let said: &'static str = format!("report-said-{index}-0").leak();
+    assert!(drawn(cx, row));
+    assert!(drawn(cx, said));
+    assert!(!drawn(cx, format!("cox-{index}").leak()));
 }
 
 #[gpui::test]

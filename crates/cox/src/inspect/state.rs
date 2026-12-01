@@ -641,6 +641,21 @@ fn describe_entry(entry: &Entry) -> String {
             let cox_core::entry::WokenBy::Schedule { name } = &wake.by;
             format!("wake, by the schedule {name}: {}", text_of(&wake.line))
         }
+        Entry::Reports(reports) => {
+            let of = reports.of.iter().map(|report| {
+                let stands = match &report.stands {
+                    cox_core::entry::Stands::Ended => "reported".to_owned(),
+                    cox_core::entry::Stands::Works => "at work".to_owned(),
+                    cox_core::entry::Stands::Asks(asking) => format!("asks: {asking}"),
+                };
+                let said = report
+                    .said
+                    .as_deref()
+                    .map_or_else(|| "nothing".to_owned(), text_of);
+                format!("\"{}\", {stands}, said: {said}", report.name)
+            });
+            format!("reports: {}", of.collect::<Vec<_>>().join("; "))
+        }
         Entry::Merge => "merge: the human asked the agent to merge what it made".to_owned(),
         Entry::Reply(text) => format!("reply: {}", text_of(text)),
         Entry::Thought(text) => format!("thought: {}", text_of(text)),

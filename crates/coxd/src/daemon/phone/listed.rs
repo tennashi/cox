@@ -23,9 +23,8 @@ use cox_core::store::{ChatId, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::super::standing;
 use super::super::wire::{Background, ChatRow, Listing, Pill, ProjectRow, PullRow, StandingRow};
-use crate::chat::conversation::State;
+use crate::chat::conversation::{self, State};
 use crate::chat::sketch::Sketch;
 
 /// The list, as the page is told it, under the names the window's goes
@@ -72,7 +71,7 @@ impl<'a> Standing<'a> {
             state: row.state,
             agent: &row.agent,
             pill: row.pill,
-            quiet: standing::QUIET,
+            quiet: conversation::QUIET,
         }
     }
 }

@@ -658,7 +658,7 @@ impl Conversation {
         for entry in self.entries.iter().rev() {
             match entry {
                 Entry::ToolCall { .. } => called = true,
-                Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) => {
+                Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_) => {
                     if called {
                         break;
                     }

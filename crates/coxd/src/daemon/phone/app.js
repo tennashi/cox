@@ -1394,7 +1394,7 @@ const WORK = new Set(["tool_call", "thought", "plan"]);
 // with whoever spoke last.
 function speakerOf(kind) {
   if (kind === "human" || kind === "attached" || kind === "on_step") return "you";
-  if (kind === "cox" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
+  if (kind === "cox" || kind === "reports" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
   if (kind === "note" || kind === "compacted" || kind === "aside" || kind === "switched" || kind === "merge") return null;
   // A wake is a row across the conversation, of no speaker.
   if (kind === "wake") return null;
@@ -1402,7 +1402,7 @@ function speakerOf(kind) {
 }
 
 // Whether an entry of `kind` starts a turn, as coxd has it.
-const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake";
+const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake" || kind === "reports";
 
 // The wakes whose turns the human opened, by where their entries are: a
 // wake that found nothing shows as one row until they do.
@@ -1432,12 +1432,17 @@ function quietUntil(entries, at, quiet) {
 }
 
 // The row of the wake `value`, at `at`: when it woke, and the schedule
-// that woke it, as a rule across the conversation. One that found nothing
-// says so, muted, and opens its turn when tapped.
+// that woke it, as a rule across the conversation. With `quiet`, the
+// wakes from it on, one after another, that found nothing, it is their
+// row: it says so, muted, with how many times and until when, and opens
+// their turns when tapped.
 function wakeRow(at, value, quiet) {
-  const name = value.by && value.by.schedule ? value.by.schedule.name : "";
+  const named = (wake) => (wake.by && wake.by.schedule ? wake.by.schedule.name : "");
+  const wakes = quiet || [value];
+  const last = wakes[wakes.length - 1];
+  const name = wakes.every((wake) => named(wake) === named(value)) ? named(value) : "";
   const row = [
-    el("span", { class: "time" }, clock(value.at)),
+    el("span", { class: "time" }, wakes.length > 1 ? `${clock(value.at)}–${clock(last.at)}` : clock(value.at)),
     el("span", { class: "source" }, "Schedule"),
     el("span", { class: "name" }, name),
   ];
@@ -1452,7 +1457,9 @@ function wakeRow(at, value, quiet) {
       else openedWakes.add(at);
       draw();
     },
-  }, ...row, el("span", { class: "came" }, "Nothing found"));
+  }, ...row,
+  wakes.length > 1 ? el("span", { class: "times" }, `×${wakes.length}`) : null,
+  el("span", { class: "came" }, "Nothing found"));
 }
 
 // One place of the conversation, on the line down its left: `node`, and
@@ -1477,6 +1484,8 @@ function conversation(entries, current) {
   // Each place, to draw: what it holds is made only for those drawn.
   const found = [];
   let speaking = null;
+  // Where the wakes that found nothing whose row the human opened end.
+  let opened = 0;
   const asked = askedAt(chat);
   if (asked < 0) asking = null;
   for (let at = 0; at < entries.length; at++) {
@@ -1491,14 +1500,28 @@ function conversation(entries, current) {
     // entry after it, is what they said.
     if (kind === "human" && !value.trim()) continue;
     // A wake is a row of its own, after which whoever speaks is named
-    // again. One that found nothing is that row alone: what its turn
-    // said shows once the human opens it.
+    // again. Those that found nothing, one after another, are one row:
+    // what their turns said shows once the human opens it, each wake
+    // after the first on a row of its own.
     if (kind === "wake") {
       speaking = null;
-      const quiet = quietUntil(entries, at, thread() && thread().quiet);
       const first = at;
-      found.push(() => place(wakeRow(first, value, quiet !== null), null, null, false));
-      if (quiet !== null && !openedWakes.has(at)) at = quiet - 1;
+      const marker = thread() && thread().quiet;
+      let end = at < opened ? null : quietUntil(entries, at, marker);
+      if (end === null) {
+        found.push(() => place(wakeRow(first, value, null), null, null, false));
+        continue;
+      }
+      const run = [value];
+      while (end < entries.length && entries[end] && kindOf(entries[end])[0] === "wake") {
+        const next = quietUntil(entries, end, marker);
+        if (next === null) break;
+        run.push(kindOf(entries[end])[1]);
+        end = next;
+      }
+      found.push(() => place(wakeRow(first, value, run), null, null, false));
+      if (openedWakes.has(at)) opened = end;
+      else at = end - 1;
       continue;
     }
     // Two entries of work or more in a row fold into one place, and so
@@ -1577,6 +1600,22 @@ async function readEarlier() {
   return true;
 }
 
+// What the chats the agent opened reported, each under its name and how
+// it stands: what it last said, and how CI ended on its pull requests.
+// What Cox tells the agent with them is not drawn.
+function reported(reports) {
+  return el("div", { class: "reports" }, ...reports.map((report) => {
+    const asks = report.stands && report.stands.asks;
+    const stands = asks ? `Asks · ${asks}` : report.stands === "works" ? "At work" : "Reported";
+    return el("div", { class: "report" },
+      el("div", { class: "report-head" },
+        el("span", { class: "name" }, report.name),
+        el("span", { class: "stands" }, stands)),
+      report.said ? markdown(report.said) : null,
+      ...(report.ci || []).map((line) => el("div", { class: "cox-line" }, line)));
+  }));
+}
+
 // What the entry at `at`, of `kind`, holding `value`, shows.
 function entryNode(at, kind, value, asks) {
   switch (kind) {
@@ -1586,6 +1625,8 @@ function entryNode(at, kind, value, asks) {
       return el("p", { class: "note" }, "You asked the agent to merge what it made.");
     case "cox":
       return el("div", { class: "cox-line" }, value);
+    case "reports":
+      return reported(value.of);
     case "attached":
       return handed(value);
     case "on_step":
