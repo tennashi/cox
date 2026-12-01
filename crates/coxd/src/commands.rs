@@ -83,7 +83,7 @@ impl Chat {
         };
         for entry in entries {
             match entry {
-                Entry::Human(_) | Entry::Cox(_) => {
+                Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) => {
                     said = None;
                     fresh = true;
                 }

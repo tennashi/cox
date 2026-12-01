@@ -39,6 +39,7 @@
 pub mod app;
 pub mod busy;
 pub mod chat;
+pub mod float;
 pub mod hang;
 pub mod inspect;
 #[cfg(target_os = "macos")]

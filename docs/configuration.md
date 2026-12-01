@@ -543,6 +543,7 @@ the agent is not told.
 | `shell` | The rest of the file runs as a command in a terminal on the stage. It passes when it exits 0. It can show a picture or video by printing `![caption](path)` on a line of its own. |
 | `this` | The chat's own agent is told the rest as its next turn, once for each line of yours. Does not run on `permission.asked`. |
 | `new` | An agent of its own, with the same command as the chat's, in the chat's folder, with none of Cox's tools. It ends its reply with `PASS`, or `FAIL: ` and what the chat has to act on. It keeps one session while the file stays the same. |
+| `standing` | The standing thread is told the rest as its next turn. Only on a schedule in your workflow folder. See [Waking the standing thread](#waking-the-standing-thread). |
 
 ### `allow` and `reject`
 
@@ -598,7 +599,7 @@ the sources it comes from, to a page of the wiki, `research/{name}`.
 | Key | Meaning |
 | --- | --- |
 | `cron` | The times it runs, in local time, as cron writes them: minute, hour, day of month, month and day of week. `0 9 * * 1-5` is nine on weekdays; `0 */6 * * *` is every six hours. |
-| `by` | Always `new`. |
+| `by` | `new`, or `standing` to [wake the standing thread](#waking-the-standing-thread) instead. Without it, `new`. |
 | `project` | The project the chat works in, by name, in `projects` in the home; Cox makes its folder if needed. Without it, the chat works in the home, or, for a project's trigger, in the project. |
 | `allow`, `reject` | As above. |
 
@@ -606,6 +607,35 @@ In the first line, `{name}` stands for the trigger's name, `{now}` for
 when it runs, and `{last}` for when it last ran, or `never`. A schedule
 that missed runs, as while the machine slept, runs once; one whose last
 chat is still at work waits.
+
+#### Waking the standing thread
+
+A schedule in your workflow folder that says `by: standing` opens no
+chat. At its times, the rest of the file goes into the standing thread,
+the one conversation that belongs to no project, as its next turn.
+
+```markdown
+---
+on:
+  schedule:
+    cron: "0 * * * *"
+by: standing
+---
+
+Look at what changed since {last}: CI and reviews of my open pull
+requests, and the chats that wait for me.
+```
+
+- It takes `cron` only. `project`, `allow` and `reject` are refused: the
+  thread works in the home, and may read, search and fetch without
+  asking, however it was woken.
+- A project's own trigger cannot say `by: standing`.
+- With the text, the thread's agent is told which schedule woke it and
+  when it last did. It is told the projects again when they changed
+  since a wake last told them.
+- A wake that comes due while the thread is at work, or asks you
+  something, waits. It goes once the thread is free, once for however
+  many times passed. The same holds across a restart of Cox.
 
 ## `sketch.json`
 

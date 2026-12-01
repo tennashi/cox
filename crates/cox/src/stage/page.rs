@@ -80,6 +80,10 @@ pub struct Page {
     _pointer_changes: Option<Task<()>>,
     /// Where the page was drawn in the window last.
     origin: Point<Pixels>,
+    /// The buttons pressed on the page and not let go yet: their moves
+    /// and their release are the page's wherever the mouse goes, and no
+    /// other press's are (see [`picture`]).
+    pressed: std::rc::Rc<std::cell::Cell<u8>>,
     /// The menu of the text selected in the page, where it opened, while
     /// it is open.
     menu: Option<(Point<Pixels>, String)>,
@@ -186,6 +190,7 @@ impl Page {
             look: None,
             _pointer_changes: None,
             origin: Point::default(),
+            pressed: std::rc::Rc::default(),
             menu: None,
             editable: false,
             hinting: None,

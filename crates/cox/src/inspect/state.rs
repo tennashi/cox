@@ -16,6 +16,7 @@ use coxd::chat::conversation::{
     Answer, Attachment, Check, CheckState, Content, Entry, GOAL_TURNS, Proposal, Proposed, State,
     Step, StepState, ToolCallResult,
 };
+use coxd::daemon::wire::Pill;
 
 /// The most of a reply, a thought or a note the state tells; the rest is
 /// counted.
@@ -82,6 +83,7 @@ pub fn describe(
         told.push_str("The list of chats is open, over the conversation\n");
     }
     waits(&mut told, workspace, cx);
+    standing(&mut told, workspace, window, cx);
     if let Some(settings) = workspace.settings() {
         let _ = writeln!(
             told,
@@ -125,11 +127,75 @@ pub fn describe(
     told
 }
 
+/// The standing thread's float: whether it is open, where the float or
+/// its pill is drawn, for a click, how the thread stands, and, while the
+/// float is open, its input and its conversation.
+fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App) {
+    let float = workspace.float();
+    // A click takes points of the window with its title bar.
+    let bar =
+        crate::ui::screen::window_bounds(window, cx).size.height - window.viewport_size().height;
+    let at = float.drawn().map_or_else(
+        || "not drawn yet".to_owned(),
+        |at| {
+            format!(
+                "at {}, {}, {}×{} points",
+                f32::from(at.origin.x),
+                f32::from(at.origin.y + bar),
+                f32::from(at.size.width),
+                f32::from(at.size.height)
+            )
+        },
+    );
+    let stands = match float.pill() {
+        None => "not made yet".to_owned(),
+        Some(Pill::Sleeps { next: None }) => "asleep".to_owned(),
+        Some(pill) => {
+            let says = crate::float::says(pill, &jiff::Zoned::now());
+            match pill {
+                Pill::Sleeps { .. } => format!("asleep, {says}"),
+                Pill::Unseen(_) => format!("{says} unseen"),
+                Pill::Asks | Pill::Works => says,
+            }
+        }
+    };
+    let _ = writeln!(
+        told,
+        "The standing thread, {stands}: its float is {}, {at}{}",
+        if float.is_open() {
+            "open"
+        } else {
+            "put away to its pill"
+        },
+        if float.has_keyboard(window, cx) {
+            ", with the keyboard"
+        } else {
+            ""
+        }
+    );
+    let Some(view) = float.view().filter(|_| float.is_open()) else {
+        return;
+    };
+    let view = view.read(cx);
+    if let Some(waiting) = view.waiting() {
+        let _ = writeln!(told, "  Waiting: {waiting}");
+    }
+    let _ = writeln!(told, "  Input: {:?}", view.input().read(cx).text());
+    let entries = view.conversation().entries();
+    let _ = writeln!(told, "  Conversation, {} entries:", entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let _ = writeln!(told, "    {} {}", index + 1, describe_entry(entry));
+    }
+}
+
 /// Where the keyboard is, as far as the state can tell.
 fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
     let Some(focused) = window.focused(cx) else {
         return "nothing".to_owned();
     };
+    if workspace.float().has_keyboard(window, cx) {
+        return "the standing thread's float".to_owned();
+    }
     if let Some(card) = cx.try_global::<Shown>().and_then(|shown| shown.0.as_ref())
         && focused == card.focus_handle(cx)
     {
@@ -571,6 +637,10 @@ fn describe_entry(entry: &Entry) -> String {
         Entry::Attached(attached) => format!("attached: {}", describe_attached(attached)),
         Entry::OnStep(on) => format!("on step {}: {}", on.id, text_of(&on.text)),
         Entry::Cox(text) => format!("cox, in the human's place: {}", text_of(text)),
+        Entry::Wake(wake) => {
+            let cox_core::entry::WokenBy::Schedule { name } = &wake.by;
+            format!("wake, by the schedule {name}: {}", text_of(&wake.line))
+        }
         Entry::Merge => "merge: the human asked the agent to merge what it made".to_owned(),
         Entry::Reply(text) => format!("reply: {}", text_of(text)),
         Entry::Thought(text) => format!("thought: {}", text_of(text)),

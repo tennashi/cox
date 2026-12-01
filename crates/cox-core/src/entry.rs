@@ -194,10 +194,36 @@ pub enum Entry {
         /// The way chosen, once the human chose one.
         chosen: Option<usize>,
     },
+    /// A schedule woke the standing thread: its agent was sent the wake's
+    /// line as its next turn. Only the standing thread has these.
+    Wake(Wake),
     /// Something the agent proposed, for the human to answer. It is
     /// written as the kind of it is (see [`Written`]), so it stays last.
     #[serde(untagged)]
     Proposal(Proposal),
+}
+
+/// A wake of the standing thread, as its conversation keeps it: what
+/// tells a turn a schedule started from one the human, or Cox in their
+/// place, did, after Cox starts again as before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wake {
+    /// When it woke, in milliseconds since the epoch.
+    pub at: i64,
+    /// What woke it.
+    pub by: WokenBy,
+    /// The line its agent was sent: what the schedule asks, the projects
+    /// when they changed since it was last told them, and how a wake that
+    /// finds nothing ends.
+    pub line: String,
+}
+
+/// What woke the standing thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WokenBy {
+    /// The human's schedule of this name, as its file is named.
+    Schedule { name: String },
 }
 
 /// Something the agent proposed, for the human to carry out, change
@@ -1180,6 +1206,29 @@ pub fn written(entries: &[Entry]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wake_is_written_under_its_own_name_and_read_back() {
+        let wake = Entry::Wake(Wake {
+            at: 1_764_579_600_000,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        });
+
+        let written = serde_json::to_value(&wake).unwrap();
+
+        assert_eq!(
+            written,
+            serde_json::json!({"wake": {
+                "at": 1_764_579_600_000_i64,
+                "by": {"schedule": {"name": "hourly"}},
+                "line": "Look.",
+            }})
+        );
+        assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
+    }
 
     fn diff(path: &str) -> Content {
         Content::Diff {

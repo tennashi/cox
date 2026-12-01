@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cox_core::entry::{Attachment, Committed, OnStep};
+use cox_core::entry::{Attachment, Committed, OnStep, Wake};
 use cox_core::goal;
 use cox_core::store::{ChatId, Record};
 use cox_git::commits::{self, Turn};
@@ -120,6 +120,15 @@ impl Places {
             Self::In(root) => Some(root.join(kept.place())),
         }
     }
+}
+
+/// Which triggers run on what happens in a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Events {
+    /// Those of the folder it works in, and of the human's workflow.
+    Folder,
+    /// None, as in the standing thread, which is no piece of work.
+    None,
 }
 
 /// The agent a chat talks to, while it runs.
@@ -383,6 +392,8 @@ pub struct Chat {
     told: Option<Patch>,
     /// Where the chat finds the triggers and keeps how they ran.
     places: Places,
+    /// Which of them run on what happens in it.
+    events: Events,
     /// Where the turn that runs started, while one runs: the folder the
     /// chat works in, and the last commit of each of its repositories then,
     /// to tell the commits the agent makes in the turn.
@@ -453,10 +464,18 @@ impl Chat {
             told: None,
             turn_heads: None,
             places: Places::Cox,
+            events: Events::Folder,
             by_itself: ByItself::default(),
             settles: None,
             stop_due: None,
         }
+    }
+
+    /// The chat, with no trigger running on what happens in it.
+    #[must_use]
+    pub fn without_triggers(mut self) -> Self {
+        self.events = Events::None;
+        self
     }
 
     /// The chat, finding the human's triggers and keeping how they ran in
@@ -653,6 +672,9 @@ impl Chat {
     /// as `in_sketch` says, on what changed since each last ran, when it
     /// says which files, as the conversation runs them.
     fn due_on(&mut self, cwd: &Path, on: &On, in_sketch: bool) -> Vec<Due> {
+        if self.events == Events::None {
+            return Vec::new();
+        }
         let (triggers, unread) = trigger::of(cwd, &self.places.workflow());
         for why in unread {
             tracing::error!("a trigger does not run: {why}");
@@ -676,18 +698,22 @@ impl Chat {
             .collect();
         triggers
             .into_iter()
-            .map(|trigger| {
+            .filter_map(|trigger| {
+                let does = match trigger.by {
+                    By::Shell => Does::Run(trigger.text.trim().to_owned()),
+                    By::This => Does::Tell(trigger.text.trim().to_owned()),
+                    By::New { .. } => Does::Ask(trigger.text.trim().to_owned()),
+                    // Only a schedule wakes the standing thread, and a
+                    // schedule is due on no chat's event.
+                    By::Standing => return None,
+                };
                 let due = Due {
                     name: trigger.name.clone(),
                     file: trigger.file.clone(),
-                    does: match trigger.by {
-                        By::Shell => Does::Run(trigger.text.trim().to_owned()),
-                        By::This => Does::Tell(trigger.text.trim().to_owned()),
-                        By::New { .. } => Does::Ask(trigger.text.trim().to_owned()),
-                    },
+                    does,
                 };
                 self.due.insert(trigger.file.clone(), trigger);
-                due
+                Some(due)
             })
             .collect()
     }
@@ -804,6 +830,19 @@ impl Chat {
     /// not unless the agent waits for one.
     pub fn told(&mut self, text: &str) -> bool {
         let command = self.conversation.told(text);
+        let went = command.is_some();
+        if let Some(command) = command {
+            self.send(command);
+        }
+        went
+    }
+
+    /// Sends the agent `wake`, a schedule waking the standing thread, as
+    /// its next turn. A closed chat's agent is started again first, by
+    /// the daemon. Answers whether it went: not unless the agent waits for
+    /// a line.
+    pub fn woken(&mut self, wake: Wake) -> bool {
+        let command = self.conversation.woken(wake);
         let went = command.is_some();
         if let Some(command) = command {
             self.send(command);

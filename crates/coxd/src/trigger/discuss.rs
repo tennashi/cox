@@ -496,10 +496,13 @@ fn tried_on(tried: &Try, last: Option<&Path>) -> Tried {
         Ok(trigger) => trigger,
         Err(why) => return broken(why),
     };
+    let scheduled = || broken("A schedule runs at its times, on no turn.".to_owned());
     if trigger.cron().is_some() {
-        return broken("A schedule runs at its times, on no turn.".to_owned());
+        return scheduled();
     }
     match &trigger.by {
+        // Only a schedule wakes the standing thread.
+        By::Standing => scheduled(),
         By::Shell => run(&trigger.text, &tried.folder),
         // There is no chat to try it in: what it tells is all it does.
         By::This => Tried {

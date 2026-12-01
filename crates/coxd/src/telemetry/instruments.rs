@@ -151,6 +151,7 @@ pub const ASK: Label = Label {
     key: "ask",
     values: &[
         "key",
+        "standing",
         "pages",
         "content",
         "entries",
@@ -184,6 +185,7 @@ pub const EVENT: Label = Label {
         "view",
         "view_chat",
         "key",
+        "standing",
         "unview",
         "act",
         "folder",

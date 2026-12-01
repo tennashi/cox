@@ -23,6 +23,11 @@
 //! lasts (see [`crate::storage::Kept::Schedules`]), so that a run Cox
 //! missed, as while the machine slept, runs once as Cox finds it due,
 //! however many were missed.
+//!
+//! A schedule of the human's that says `by: standing` wakes the standing
+//! thread instead: its text goes into the thread's one conversation as
+//! its next turn, when the thread neither works nor asks, and the run is
+//! kept as run only once it went.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

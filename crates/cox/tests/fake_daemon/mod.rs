@@ -19,7 +19,7 @@ use cox_core::store::Store;
 use cox_core::tabs::KeptTabs;
 use coxd::agent::Start;
 use coxd::agent::mcp::{ChatRequest, Ended, Ran, ToolRequest};
-use coxd::agent::setup::Setup;
+use coxd::agent::setup::{Seat, Setup};
 use coxd::agents::{Agents as Choices, Known};
 use coxd::chat::judge::Starts;
 use coxd::daemon::{Running, Spawned, Spawns};
@@ -157,7 +157,7 @@ impl Spawns for FakeSpawns {
         start: Start,
         _: &str,
         _: Option<u16>,
-        _: bool,
+        _: Seat,
         subagents: Subagents,
         _: bool,
     ) -> Spawned {
@@ -359,6 +359,7 @@ pub fn open_window(
         cox::chat::view::bind_keys(cx);
         cox::settings::view::bind_keys(cx);
         cox::workspace::bind_keys(cx);
+        cox::float::bind_keys(cx);
     });
     open_bound(cx, home, kept, fakes, stages)
 }

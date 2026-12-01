@@ -23,7 +23,8 @@ use cox_core::store::{ChatId, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::super::wire::{Background, ChatRow, Listing, ProjectRow, PullRow};
+use super::super::standing;
+use super::super::wire::{Background, ChatRow, Listing, Pill, ProjectRow, PullRow, StandingRow};
 use crate::chat::conversation::State;
 use crate::chat::sketch::Sketch;
 
@@ -35,6 +36,45 @@ struct Listed<'a> {
     chats: Vec<Chat<'a>>,
     archived: Vec<Chat<'a>>,
     agents: &'a BTreeMap<String, String>,
+    /// The standing thread, once it was made: what the page's first tab
+    /// draws its head from. Its conversation comes as a chat's does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    standing: Option<Standing<'a>>,
+}
+
+/// The standing thread, as the page shows it: what it reads of a chat's
+/// row to show a conversation, and its pill, as `pill` and, beside it,
+/// what that pill has: `found` and `reported`, or `next`.
+#[derive(Serialize)]
+struct Standing<'a> {
+    key: u64,
+    kept: ChatId,
+    name: &'a str,
+    open: bool,
+    again: bool,
+    state: State,
+    agent: &'a str,
+    #[serde(flatten)]
+    pill: Pill,
+    /// The line a wake's reply ends with when it found nothing: the page
+    /// draws such a wake as one row.
+    quiet: &'static str,
+}
+
+impl<'a> Standing<'a> {
+    fn of(row: &'a StandingRow) -> Self {
+        Self {
+            key: row.key,
+            kept: row.kept,
+            name: &row.name,
+            open: row.open,
+            again: row.again,
+            state: row.state,
+            agent: &row.agent,
+            pill: row.pill,
+            quiet: standing::QUIET,
+        }
+    }
 }
 
 /// A project, as the page lists it.
@@ -143,6 +183,7 @@ pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> 
         chats: listing.chats.iter().map(Chat::of).collect(),
         archived: listing.archived.iter().map(Chat::of).collect(),
         agents: &listing.agents,
+        standing: listing.standing.as_ref().map(Standing::of),
     })?;
     let sum = format!("{:x}", Sha256::digest(&json));
     let tag = sum[..16].to_owned();
@@ -155,6 +196,8 @@ pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use cox_core::store::Unseen;
 
     use super::*;
     use crate::agent::setup::Setup;
@@ -211,6 +254,51 @@ mod tests {
                 "tag": tag,
             })
         );
+    }
+
+    #[test]
+    fn tells_a_phone_the_standing_thread_apart_from_the_chats() {
+        let mut with = listing(vec![opened_by_an_agent()]);
+        let (_, without) = listed(&with).unwrap();
+        with.standing = Some(
+            serde_json::from_value(serde_json::json!({
+                "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
+                "state": "Closed", "agent": "claude", "cwd": "/home",
+                "pill": { "pill": "sleeps", "next": 1_764_579_600_000_i64 },
+            }))
+            .unwrap(),
+        );
+
+        let (json, tag) = listed(&with).unwrap();
+
+        let told: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            told["standing"],
+            serde_json::json!({
+                "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
+                "state": "Closed", "agent": "claude",
+                "pill": "sleeps", "next": 1_764_579_600_000_i64,
+                "quiet": "NOTHING TO TELL",
+            })
+        );
+        assert_eq!(told["chats"].as_array().unwrap().len(), 1);
+        assert_ne!(tag, without, "a page that held the list without it is told");
+        let mut asks = with.clone();
+        asks.standing.as_mut().unwrap().pill = Pill::Asks;
+        assert_ne!(listed(&asks).unwrap().1, tag);
+        let mut unseen = with;
+        unseen.standing.as_mut().unwrap().pill = Pill::Unseen(Unseen {
+            found: 2,
+            reported: 1,
+        });
+        let (json, counted) = listed(&unseen).unwrap();
+        let told: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            (&told["standing"]["pill"], &told["standing"]["found"]),
+            (&serde_json::json!("unseen"), &serde_json::json!(2))
+        );
+        assert_eq!(told["standing"]["reported"], 1);
+        assert_ne!(counted, tag, "a page is told as what ended unseen changes");
     }
 
     #[test]

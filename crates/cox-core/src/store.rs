@@ -28,7 +28,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 35;
+const VERSION: i64 = 36;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -297,6 +297,20 @@ CREATE TABLE guests (
     -- one taken is never lost to Cox stopping before it went.
     held TEXT NOT NULL DEFAULT '[]'
 );
+-- The human's standing thread: the one conversation of no project that
+-- does not end. At most one row, which `one` holds to. It names the chat
+-- that holds the conversation rather than marking it, so that the chat
+-- under it can be swapped for a new one. That chat is never listed,
+-- put away, marked done or moved into a project.
+CREATE TABLE standing (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    chat INTEGER NOT NULL UNIQUE REFERENCES chats (id),
+    -- How many of its turns ended with something for the human since
+    -- they last looked: those a schedule started that found something,
+    -- and those on anything else.
+    found INTEGER NOT NULL DEFAULT 0,
+    reported INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 /// What makes the tables of each earlier version into those of the next:
@@ -465,7 +479,23 @@ const UPGRADES: &[&str] = &[
          owed TEXT NOT NULL,
          PRIMARY KEY (chat, seq)
      ) WITHOUT ROWID;",
+    "CREATE TABLE standing (
+         one INTEGER PRIMARY KEY CHECK (one = 1),
+         chat INTEGER NOT NULL UNIQUE REFERENCES chats (id),
+         found INTEGER NOT NULL DEFAULT 0,
+         reported INTEGER NOT NULL DEFAULT 0
+     );",
 ];
+
+/// The columns [`kept_chat`] reads a chat from.
+const CHAT_COLUMNS: &str =
+    "id, project, name, named, archived, goal_command, parent, setup, goal_words,
+     folder, spent, resolved_at, resolved_by,
+     COALESCE((SELECT at FROM entries WHERE entries.chat = chats.id
+               ORDER BY number DESC LIMIT 1), created), report";
+
+/// What leaves the standing thread's chat out of a query over `chats`.
+const LISTED: &str = "id NOT IN (SELECT chat FROM standing)";
 
 /// What keeps an entry of a chat, in place of what was kept there, as
 /// the write its chat's `rev` counts last.
@@ -535,6 +565,24 @@ pub struct KeptProject {
     pub archived: bool,
     /// What it is, in a sentence or two, if the human said.
     pub about: Option<String>,
+}
+
+/// How many of the standing thread's turns ended with something for the
+/// human since they last looked at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unseen {
+    /// Those a schedule started that found something.
+    pub found: u32,
+    /// Those the human's line, or the report of a chat it opened, started.
+    pub reported: u32,
+}
+
+impl Unseen {
+    /// Whether nothing ended unseen.
+    #[must_use]
+    pub fn is_none(self) -> bool {
+        self == Self::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1111,45 +1159,110 @@ impl Store {
         Ok(projects.collect::<Result<_, _>>()?)
     }
 
-    /// The chats, in the order they were opened.
+    /// The chats, in the order they were opened. Never the standing
+    /// thread's (see [`Self::standing`]), which is no row of any list.
     ///
     /// # Errors
     ///
     /// When the database cannot be read.
     pub fn chats(&self) -> anyhow::Result<Vec<KeptChat>> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, project, name, named, archived, goal_command, parent, setup, goal_words,
-             folder, spent, resolved_at, resolved_by,
-             COALESCE((SELECT at FROM entries WHERE entries.chat = chats.id
-                       ORDER BY number DESC LIMIT 1), created), report
-             FROM chats ORDER BY id",
-        )?;
-        let chats = statement.query_map([], |row| {
-            let command: Option<String> = row.get(5)?;
-            let words: Option<String> = row.get(8)?;
-            Ok(KeptChat {
-                id: ChatId(row.get(0)?),
-                project: row.get::<_, Option<i64>>(1)?.map(ProjectId),
-                name: row.get(2)?,
-                named: Named::from_number(row.get(3)?),
-                archived: row.get(4)?,
-                goal: command.map(Goal::Command).or(words.map(Goal::Words)),
-                parent: row.get::<_, Option<i64>>(6)?.map(ChatId),
-                setup: row.get(7)?,
-                folder: row.get::<_, Option<String>>(9)?.map(PathBuf::from),
-                spent: row.get(10)?,
-                resolved: {
-                    let by: Option<String> = row.get(12)?;
-                    row.get::<_, Option<i64>>(11)?.map(|at| Resolved {
-                        at,
-                        by: ResolvedBy::from_word(by.as_deref().unwrap_or("")),
-                    })
-                },
-                active: row.get(13)?,
-                report: row.get(14)?,
-            })
-        })?;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE {LISTED} ORDER BY id"
+        ))?;
+        let chats = statement.query_map([], kept_chat)?;
         Ok(chats.collect::<Result<_, _>>()?)
+    }
+
+    /// The chat that holds the standing thread's conversation, once the
+    /// thread was made.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn standing(&self) -> anyhow::Result<Option<KeptChat>> {
+        Ok(self
+            .connection
+            .query_row(
+                &format!(
+                    "SELECT {CHAT_COLUMNS} FROM chats
+                     WHERE id = (SELECT chat FROM standing)"
+                ),
+                [],
+                kept_chat,
+            )
+            .optional()?)
+    }
+
+    /// The standing thread's chat, made now and named `name` if there was
+    /// no thread. Asked again, or after a Cox that stopped at any point of
+    /// making it, it answers the one there is.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written, leaving it as it was.
+    pub fn make_standing(&self, name: &str) -> anyhow::Result<KeptChat> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let made = transaction.execute(
+            "INSERT INTO chats (project, name, created, named)
+             SELECT NULL, ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM standing)",
+            params![name, now(), Named::Human.number()],
+        )?;
+        if made == 1 {
+            transaction.execute(
+                "INSERT INTO standing (one, chat) VALUES (1, ?1)",
+                [transaction.last_insert_rowid()],
+            )?;
+        }
+        transaction.commit()?;
+        self.standing()?
+            .context("the standing thread is not kept, though it was made")
+    }
+
+    /// How many of the standing thread's turns ended with something for
+    /// the human since they last looked: none while there is no thread.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn standing_unseen(&self) -> anyhow::Result<Unseen> {
+        Ok(self
+            .connection
+            .query_row("SELECT found, reported FROM standing", [], |row| {
+                Ok(Unseen {
+                    found: row.get(0)?,
+                    reported: row.get(1)?,
+                })
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Keeps how many of the standing thread's turns ended with something
+    /// for the human since they last looked, as `unseen`.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn keep_standing_unseen(&self, unseen: Unseen) -> anyhow::Result<()> {
+        self.connection.execute(
+            "UPDATE standing SET found = ?1, reported = ?2",
+            params![unseen.found, unseen.reported],
+        )?;
+        Ok(())
+    }
+
+    /// Refuses what is done to a piece of work, `what`, when `chat` holds
+    /// the standing thread's conversation.
+    fn refuse_standing(&self, chat: ChatId, what: &str) -> anyhow::Result<()> {
+        let standing: bool = self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM standing WHERE chat = ?1)",
+            [chat.0],
+            |row| row.get(0),
+        )?;
+        if standing {
+            bail!("the standing thread is not {what}");
+        }
+        Ok(())
     }
 
     /// The chat the window showed last of each project, and when the human
@@ -1843,8 +1956,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
+    /// When the database cannot be written, or `chat` is the standing thread's.
     pub fn archive_chat(&self, chat: ChatId, archived: bool) -> anyhow::Result<()> {
+        self.refuse_standing(chat, "put away")?;
         self.connection.execute(
             "UPDATE chats SET archived = ?2 WHERE id = ?1",
             params![chat.0, archived],
@@ -1856,8 +1970,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
+    /// When the database cannot be written, or `chat` is the standing thread's.
     pub fn resolve_chat(&self, chat: ChatId, resolved: Option<Resolved>) -> anyhow::Result<()> {
+        self.refuse_standing(chat, "marked done")?;
         self.connection.execute(
             "UPDATE chats SET resolved_at = ?2, resolved_by = ?3 WHERE id = ?1",
             params![
@@ -1889,8 +2004,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When the database cannot be written.
+    /// When the database cannot be written, or `chat` is the standing thread's.
     pub fn move_chat(&self, chat: ChatId, project: Option<ProjectId>) -> anyhow::Result<()> {
+        self.refuse_standing(chat, "moved")?;
         self.connection.execute(
             "UPDATE chats SET project = ?2 WHERE id = ?1",
             params![chat.0, project.map(|project| project.0)],
@@ -2834,7 +2950,8 @@ impl Store {
 
     /// What moved in the chats since `since`, in milliseconds since the
     /// epoch: the chats that wrote an entry, the steps of their plans
-    /// done, as coxd stamped them, and the chats marked done.
+    /// done, as coxd stamped them, and the chats marked done. Never the
+    /// standing thread's.
     ///
     /// # Errors
     ///
@@ -2844,7 +2961,8 @@ impl Store {
         let mut statement = self.connection.prepare(
             "SELECT id, (SELECT at FROM entries WHERE entries.chat = chats.id
               ORDER BY number DESC LIMIT 1) AS last
-             FROM chats WHERE last >= ?1 ORDER BY id",
+             FROM chats WHERE last >= ?1 AND id NOT IN (SELECT chat FROM standing)
+             ORDER BY id",
         )?;
         let rows = statement.query_map([since], |row| Ok((ChatId(row.get(0)?), row.get(1)?)))?;
         moved.active = rows.collect::<Result<_, _>>()?;
@@ -2885,15 +3003,16 @@ impl Store {
         Ok(moved)
     }
 
-    /// When each chat was opened, in milliseconds since the epoch.
+    /// When each chat was opened, in milliseconds since the epoch. Never
+    /// the standing thread's.
     ///
     /// # Errors
     ///
     /// When the database cannot be read.
     pub fn opened(&self) -> anyhow::Result<Vec<(ChatId, i64)>> {
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT id, created FROM chats ORDER BY id")?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT id, created FROM chats WHERE {LISTED} ORDER BY id"
+        ))?;
         let rows = statement.query_map([], |row| Ok((ChatId(row.get(0)?), row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -3055,7 +3174,7 @@ impl Store {
             while let Some(row) = rows.next()? {
                 let entry: String = row.get(2)?;
                 match serde_json::from_str(&entry) {
-                    Ok(Entry::Human(_) | Entry::Cox(_)) => break,
+                    Ok(Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_)) => break,
                     Ok(Entry::Reply(text)) => match &mut replied {
                         Some(said) => {
                             said.text.push_str("\n\n");
@@ -3291,6 +3410,33 @@ impl Record {
     pub fn keep_agent(&self, agent: &str) -> anyhow::Result<()> {
         self.store.keep_agent(self.chat, agent)
     }
+}
+
+/// The chat of a row of [`CHAT_COLUMNS`].
+fn kept_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptChat> {
+    let command: Option<String> = row.get(5)?;
+    let words: Option<String> = row.get(8)?;
+    Ok(KeptChat {
+        id: ChatId(row.get(0)?),
+        project: row.get::<_, Option<i64>>(1)?.map(ProjectId),
+        name: row.get(2)?,
+        named: Named::from_number(row.get(3)?),
+        archived: row.get(4)?,
+        goal: command.map(Goal::Command).or(words.map(Goal::Words)),
+        parent: row.get::<_, Option<i64>>(6)?.map(ChatId),
+        setup: row.get(7)?,
+        folder: row.get::<_, Option<String>>(9)?.map(PathBuf::from),
+        spent: row.get(10)?,
+        resolved: {
+            let by: Option<String> = row.get(12)?;
+            row.get::<_, Option<i64>>(11)?.map(|at| Resolved {
+                at,
+                by: ResolvedBy::from_word(by.as_deref().unwrap_or("")),
+            })
+        },
+        active: row.get(13)?,
+        report: row.get(14)?,
+    })
 }
 
 /// Counts one more write of `chat`'s record, and answers the count, for
@@ -3550,7 +3696,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE guests;
+                "DROP TABLE standing;
+                 DROP TABLE guests;
                  DROP TABLE outbox;
                  DROP TABLE away;
                  DROP INDEX entries_since;
@@ -5822,6 +5969,135 @@ mod tests {
                 "the tables of version {earlier}, upgraded"
             );
         }
+    }
+
+    #[test]
+    fn the_standing_thread_is_made_once_however_often_it_is_asked_for() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.standing().unwrap(), None);
+
+        let made = store.make_standing("Cox").unwrap();
+        let again = store.make_standing("Another").unwrap();
+
+        assert_eq!(again, made);
+        assert_eq!(store.standing().unwrap(), Some(made.clone()));
+        assert_eq!(made.name, "Cox");
+        assert_eq!(made.named, Named::Human);
+        assert_eq!(made.project, None);
+        assert_eq!(made.parent, None);
+        let rows: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "asking again keeps no second chat");
+    }
+
+    #[test]
+    fn what_ended_unseen_in_the_standing_thread_is_kept() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.standing_unseen().unwrap(), Unseen::default());
+        store.make_standing("Cox").unwrap();
+        assert_eq!(store.standing_unseen().unwrap(), Unseen::default());
+
+        let unseen = Unseen {
+            found: 2,
+            reported: 1,
+        };
+        store.keep_standing_unseen(unseen).unwrap();
+
+        assert_eq!(store.standing_unseen().unwrap(), unseen);
+    }
+
+    #[test]
+    fn a_second_standing_thread_cannot_be_written() {
+        let store = Store::in_memory().unwrap();
+        store.make_standing("Cox").unwrap();
+        let other = store.add_chat(None, "Chat 1").unwrap();
+
+        let second = store
+            .connection
+            .execute("INSERT INTO standing (one, chat) VALUES (2, ?1)", [other.0]);
+
+        assert!(second.is_err());
+    }
+
+    #[test]
+    fn the_standing_thread_is_not_among_the_chats() {
+        let store = Store::in_memory().unwrap();
+        let before = store.add_chat(None, "Chat 1").unwrap();
+        let standing = store.make_standing("Cox").unwrap().id;
+        let after = store.add_chat(None, "Chat 2").unwrap();
+        store
+            .keep_entry(standing, 0, &Entry::Human("hello".to_owned()))
+            .unwrap();
+        store
+            .keep_entry(after, 0, &Entry::Human("hello".to_owned()))
+            .unwrap();
+
+        let listed: Vec<ChatId> = store.chats().unwrap().iter().map(|chat| chat.id).collect();
+        assert_eq!(listed, [before, after]);
+        let opened: Vec<ChatId> = store
+            .opened()
+            .unwrap()
+            .iter()
+            .map(|(chat, _)| *chat)
+            .collect();
+        assert_eq!(opened, [before, after]);
+        let active: Vec<ChatId> = store
+            .progress(0)
+            .unwrap()
+            .active
+            .iter()
+            .map(|(chat, _)| *chat)
+            .collect();
+        assert_eq!(active, [after]);
+        assert_eq!(
+            store.entries(standing).unwrap(),
+            [Entry::Human("hello".to_owned())],
+            "its conversation is kept as any chat's"
+        );
+    }
+
+    #[test]
+    fn the_standing_thread_is_neither_put_away_nor_marked_done_nor_moved() {
+        let store = Store::in_memory().unwrap();
+        let project = store.project(Path::new("/src/cox"), "cox").unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let made = store.make_standing("Cox").unwrap();
+
+        assert!(store.archive_chat(made.id, true).is_err());
+        assert!(
+            store
+                .resolve_chat(made.id, Some(Resolved::now(ResolvedBy::Human)))
+                .is_err()
+        );
+        assert!(store.move_chat(made.id, Some(project)).is_err());
+        assert_eq!(store.standing().unwrap(), Some(made));
+
+        store.archive_chat(chat, true).unwrap();
+        store
+            .resolve_chat(chat, Some(Resolved::now(ResolvedBy::Human)))
+            .unwrap();
+        store.move_chat(chat, Some(project)).unwrap();
+        let kept = &store.chats().unwrap()[0];
+        assert!(kept.archived && kept.resolved.is_some());
+        assert_eq!(kept.project, Some(project));
+    }
+
+    #[test]
+    fn a_store_of_version_35_gets_a_standing_thread_and_keeps_its_chats() {
+        let directory = scratch();
+        let path = directory.path().join("chats.sqlite");
+        database_of_version(&path, 35);
+
+        let store = Store::open(&path).unwrap();
+
+        assert_eq!(store.standing().unwrap(), None);
+        let made = store.make_standing("Cox").unwrap();
+        let chats = store.chats().unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].name, "Chat 1");
+        assert_ne!(chats[0].id, made.id);
     }
 
     #[test]

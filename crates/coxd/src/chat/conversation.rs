@@ -15,7 +15,7 @@ use cox_core::entry::{self, OnStep, alike};
 pub use cox_core::entry::{
     Answer, Attachment, Check, CheckState, Committed, Content, Entry, LoginOption, Picked,
     Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Revision, Reworded, Step,
-    StepState, StepsDone, TerminalLogin, ToolCallResult,
+    StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
 };
 use cox_core::goal;
 use cox_core::settings::Setting;
@@ -735,8 +735,16 @@ impl Conversation {
             .rev()
             .find_map(|(index, entry)| match entry {
                 Entry::Human(text) | Entry::Cox(text) => Some((index, text.as_str())),
+                Entry::Wake(wake) => Some((index, wake.line.as_str())),
                 _ => None,
             })
+    }
+
+    /// The entry the last turn started on: a line of the human's, one Cox
+    /// sent in their place, or a wake.
+    #[must_use]
+    pub fn turn_opener(&self) -> Option<&Entry> {
+        self.entries.iter().rev().find(|entry| is_turn_start(entry))
     }
 
     /// Closes the conversation, as `note` says why: its agent is gone.
@@ -797,7 +805,7 @@ impl Conversation {
         }
         let command = match self.steer(input) {
             Some(command) => command,
-            None => self.start_turn(input, Entry::Human)?,
+            None => self.start_turn(input, Entry::Human(input.to_owned()))?,
         };
         // The human leaves the agent to the line from here: the first
         // plan it sends after is the one its plan is told against.
@@ -869,7 +877,15 @@ impl Conversation {
         if text.trim().is_empty() {
             return None;
         }
-        self.start_turn(text, Entry::Cox)
+        self.start_turn(text, Entry::Cox(text.to_owned()))
+    }
+
+    /// Takes `wake`, a schedule waking the standing thread, and returns
+    /// the prompt to send the agent, when it waits for one: its line, as
+    /// [`Self::told`] sends one of Cox's, kept as the wake it is.
+    pub fn woken(&mut self, wake: Wake) -> Option<Command> {
+        let line = wake.line.clone();
+        self.start_turn(&line, Entry::Wake(wake))
     }
 
     /// Starts a turn on `text`, Cox's in the human's place, asking the
@@ -880,7 +896,7 @@ impl Conversation {
             return None;
         }
         self.push(Entry::Merge);
-        self.start_turn(text, Entry::Cox)
+        self.start_turn(text, Entry::Cox(text.to_owned()))
     }
 
     /// Whether the last line the agent was sent asks it to merge what it
@@ -891,19 +907,19 @@ impl Conversation {
             .entries
             .iter()
             .rev()
-            .skip_while(|entry| !matches!(entry, Entry::Human(_) | Entry::Cox(_)))
+            .skip_while(|entry| !is_turn_start(entry))
             .skip(1);
         matches!(before.next(), Some(Entry::Merge))
     }
 
-    /// Starts a turn on `text`, shown as `entry` makes it, when the agent
-    /// waits for a line: whether the line says anything is its caller's
-    /// to tell, as a line of the human's may be what they handed alone.
-    fn start_turn(&mut self, text: &str, entry: fn(String) -> Entry) -> Option<Command> {
+    /// Starts a turn on `text`, shown as `entry`, when the agent waits for
+    /// a line: whether the line says anything is its caller's to tell, as
+    /// a line of the human's may be what they handed alone.
+    fn start_turn(&mut self, text: &str, entry: Entry) -> Option<Command> {
         if self.state != State::Idle {
             return None;
         }
-        self.push(entry(text.to_owned()));
+        self.push(entry);
         self.state = State::Busy;
         self.new_line();
         Some(Command::Prompt(text.to_owned().into()))
@@ -2142,6 +2158,19 @@ pub fn switched_note(from: &str, to: &str) -> String {
     format!("Agent: {to}, in place of {from}. It goes on from the conversation so far.")
 }
 
+/// The row that says which schedule woke the standing thread, and when, in
+/// the time of `zone`.
+#[must_use]
+pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
+    let WokenBy::Schedule { name } = &wake.by;
+    let at = jiff::Timestamp::from_millisecond(wake.at).map_or_default(|at| {
+        at.to_zoned(zone.clone())
+            .strftime("%m/%d %H:%M")
+            .to_string()
+    });
+    format!("Woke · {name} · {at}")
+}
+
 /// The note that tells the human which instructions the agent gets,
 /// those of the file at `path`.
 #[must_use]
@@ -2174,9 +2203,9 @@ pub fn folder_note(folder: &Path) -> String {
 }
 
 /// Whether `entry` starts a turn: a line sent to the agent, by the human
-/// or by Cox in their place.
+/// or by Cox in their place, or a wake.
 fn is_turn_start(entry: &Entry) -> bool {
-    matches!(entry, Entry::Human(_) | Entry::Cox(_))
+    matches!(entry, Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_))
 }
 
 /// The last `length` characters of `text`, at most, less blank lines at
@@ -2456,6 +2485,71 @@ mod tests {
                 Entry::Human(String::new()),
                 Entry::Attached(a_picture()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_wake_starts_a_turn_on_its_line_and_is_kept_as_the_wake_it_is() {
+        let wake = Wake {
+            at: 1_764_547_200_000,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look at the pull requests.".to_owned(),
+        };
+        let mut conversation = Conversation::new();
+
+        let sent = conversation.woken(wake.clone());
+
+        assert_eq!(
+            sent,
+            Some(Command::Prompt(
+                "Look at the pull requests.".to_owned().into()
+            ))
+        );
+        assert_eq!(conversation.state(), State::Busy);
+        assert_eq!(conversation.entries(), [Entry::Wake(wake.clone())]);
+        assert_eq!(conversation.turn_opener(), Some(&Entry::Wake(wake.clone())));
+        // The thread is not named after what a schedule asks.
+        assert_eq!(conversation.first_line(), None);
+
+        // A wake that comes while a turn runs does not go.
+        assert_eq!(conversation.woken(wake), None);
+        assert_eq!(conversation.entries().len(), 1);
+    }
+
+    #[test]
+    fn a_line_the_human_steers_into_a_wakes_turn_makes_the_turn_theirs() {
+        let mut conversation = steering();
+        conversation.woken(Wake {
+            at: 0,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        });
+
+        conversation.submit("and at the reviews");
+
+        assert_eq!(
+            conversation.turn_opener(),
+            Some(&Entry::Human("and at the reviews".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_row_of_a_wake_says_its_schedule_and_when() {
+        let wake = Wake {
+            at: 1_764_579_600_000,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        };
+
+        assert_eq!(
+            woke_note(&wake, &jiff::tz::TimeZone::UTC),
+            "Woke · hourly · 12/01 09:00"
         );
     }
 

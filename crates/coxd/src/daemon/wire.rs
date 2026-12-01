@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep};
 use cox_core::goal::Goal;
-use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd};
+use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines};
 use serde::{Deserialize, Serialize};
 
@@ -258,9 +258,10 @@ pub struct Listing {
     /// opened.
     pub projects: Vec<ProjectRow>,
     /// The chats in the order of the tabs, project by project, each chat
-    /// an agent opened under the chat that opened it.
+    /// an agent opened under the chat that opened it. Never the standing
+    /// thread.
     pub chats: Vec<ChatRow>,
-    /// The chats the human put away.
+    /// The chats the human put away. Never the standing thread.
     pub archived: Vec<ChatRow>,
     /// The names the human knows the agents of the chats by, by their
     /// ids, for a page that knows no agents, as the phone's.
@@ -278,6 +279,60 @@ pub struct Listing {
     /// open, and those merged or closed lately.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pulls: Vec<ProjectPull>,
+    /// The standing thread, once it was made (see
+    /// [`ToDaemon::Float`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<StandingRow>,
+}
+
+/// The standing thread, as the window and the phones are told it: what a
+/// view of its conversation needs, and its pill. Not a [`ChatRow`]: it
+/// has no project, parent, goal, pull requests or mark of done to read
+/// off it, and nothing that takes a chat's row can be handed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingRow {
+    /// What it goes by while the daemon runs, as a chat's key: what the
+    /// messages of [`ToDaemon`] that are done in a conversation name it
+    /// by.
+    pub key: u64,
+    /// The number its conversation is kept by, as a phone names a chat.
+    pub kept: ChatId,
+    /// What the human calls it.
+    pub name: String,
+    /// Whether its agent runs.
+    pub open: bool,
+    /// Whether a line sent to it, closed, starts its agent again.
+    pub again: bool,
+    pub state: State,
+    /// The id of the agent it talks to.
+    pub agent: String,
+    /// The folder it works in: the home.
+    pub cwd: PathBuf,
+    /// What its agent spent, once it told any of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<Spent>,
+    pub pill: Pill,
+}
+
+/// How the standing thread stands, as its pill says it: coxd works it
+/// out, and the window and the phones only draw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "pill")]
+pub enum Pill {
+    /// It asks the human: a question, or a permission.
+    Asks,
+    /// Turns of it ended with something for the human since they last
+    /// looked: how many a schedule started that found something, and how
+    /// many on anything else.
+    Unseen(Unseen),
+    /// A turn of it runs.
+    Works,
+    /// Nothing runs. A schedule wakes it next at `next`, in milliseconds
+    /// since the epoch, if one does.
+    Sleeps {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<i64>,
+    },
 }
 
 /// A pull request a project holds, whichever of its chats' agents opened
@@ -711,6 +766,11 @@ pub enum ToDaemon {
         #[serde(default)]
         part: crate::map::Part,
     },
+    /// The window's float of the standing thread opened, or was put away.
+    /// Opening it makes the thread, when there was none. Not
+    /// [`Self::Shown`], which keeps the chat a project showed last, and
+    /// which the thread is refused.
+    Float { open: bool },
 }
 
 #[cfg(test)]

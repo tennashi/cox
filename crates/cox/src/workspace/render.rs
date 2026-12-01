@@ -7,6 +7,7 @@ use super::{
     BACKDROP, NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace,
 };
 use crate::chat::region::{self, AddRegionToChat};
+use crate::float::ToggleStanding;
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::ui::{card, keys_edge};
@@ -79,7 +80,7 @@ impl Workspace {
 
 impl Workspace {
     /// The stage of the chat shown, or an empty card until it has one.
-    fn render_stage(&self, window: &Window, cx: &App) -> Div {
+    fn render_stage(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         card()
             .track_focus(&self.stage_card)
             .relative()
@@ -97,6 +98,13 @@ impl Workspace {
                 keys_edge(&self.stage_card, window, cx)
                     .filter(|_| Region::of(&window.context_stack()) != Region::Tabs),
             )
+            .child(self.float.render(cx))
+    }
+}
+
+impl Workspace {
+    fn toggle_standing(&mut self, _: &ToggleStanding, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_float(window, cx);
     }
 }
 
@@ -190,6 +198,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &AddRegionToChat, window, cx| {
                 workspace.lay_sheet(window, cx);
             }))
+            .on_action(cx.listener(Self::toggle_standing))
             .on_action(cx.listener(Self::act))
             .on_action(cx.listener(Self::open_line))
             .on_action(cx.listener(Self::run))

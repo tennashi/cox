@@ -94,9 +94,11 @@ impl Speaker {
     fn of(entry: &Entry) -> Option<Self> {
         match entry {
             Entry::Human(_) | Entry::Attached(_) | Entry::OnStep(_) => Some(Self::Human),
-            Entry::Cox(_) | Entry::Keep { .. } | Entry::Checks(_) | Entry::Event { .. } => {
-                Some(Self::Cox)
-            }
+            Entry::Cox(_)
+            | Entry::Wake(_)
+            | Entry::Keep { .. }
+            | Entry::Checks(_)
+            | Entry::Event { .. } => Some(Self::Cox),
             Entry::Note(_) | Entry::Compacted(_) | Entry::Aside(_) | Entry::Switched { .. } => None,
             _ => Some(Self::Agent),
         }
@@ -877,6 +879,17 @@ impl ChatView {
                 .text_size(px(12.))
                 .text_color(rgb(DIM))
                 .child(writer.plain(text, "\n\n"))
+                .into_any_element(),
+            // What the wake's line asks is the schedule's, in its file:
+            // the row says which woke the thread, and when.
+            Entry::Wake(wake) => div()
+                .debug_selector(|| format!("wake-{index}"))
+                .text_size(px(12.))
+                .text_color(rgb(DIM))
+                .child(writer.plain(
+                    &conversation::woke_note(wake, &jiff::tz::TimeZone::system()),
+                    "\n\n",
+                ))
                 .into_any_element(),
             Entry::Reply(text) => writer
                 .running(self.runs(cx))

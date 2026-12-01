@@ -262,6 +262,13 @@ pub enum By {
         /// project's works in the project.
         project: Option<String>,
     },
+    /// The human's standing thread, told the trigger's text as its next
+    /// turn, in its one conversation, in place of a chat that opens for
+    /// each run. Only on a schedule, and only of the human's own: the
+    /// thread is no project's, so no project's trigger reaches it. What
+    /// it may do is the thread's, however it was woken, so it takes no
+    /// `allow`, `reject` or `project`.
+    Standing,
 }
 
 /// A trigger, as its file has it.
@@ -445,7 +452,34 @@ impl Trigger {
                      by: new, and the chat's agent is asked as the chat asks it"
                     .to_owned());
             }
-            other => return Err(format!("by: {other:?} is none of shell, this and new")),
+            "standing" if !scheduled => {
+                return Err("by: standing is woken by a schedule, as on: {schedule: \
+                     {cron: \"0 * * * *\"}}, and by no chat's event"
+                    .to_owned());
+            }
+            "standing" if scope == Scope::Project => {
+                return Err("a project's schedule opens a chat in the project: only \
+                     your own schedules wake the standing thread"
+                    .to_owned());
+            }
+            "standing" if !allow.is_empty() || !reject.is_empty() => {
+                return Err("allow and reject are for a schedule's own chat, by: new, \
+                     and the standing thread is allowed what it is however it was woken"
+                    .to_owned());
+            }
+            "standing" if project.is_some() => {
+                return Err(
+                    "project is where a schedule's chat works, by: new, and the \
+                     standing thread works in no project"
+                        .to_owned(),
+                );
+            }
+            "standing" => By::Standing,
+            other => {
+                return Err(format!(
+                    "by: {other:?} is none of shell, this, new and standing"
+                ));
+            }
         };
         if let Some(other) = properties.keys().next() {
             return Err(format!("{other:?} is no property Cox knows"));
@@ -454,7 +488,9 @@ impl Trigger {
         if text.is_empty() {
             return Err(match by {
                 By::Shell => "it has no command to run under its properties".to_owned(),
-                By::New { .. } | By::This => "it asks nothing under its properties".to_owned(),
+                By::New { .. } | By::This | By::Standing => {
+                    "it asks nothing under its properties".to_owned()
+                }
             });
         }
         Ok(Self {
@@ -1000,6 +1036,7 @@ pub fn told(
                         By::Shell => ("shell", Vec::new(), Vec::new()),
                         By::This => ("this", Vec::new(), Vec::new()),
                         By::New { allow, reject, .. } => ("new", allow.clone(), reject.clone()),
+                        By::Standing => ("standing", Vec::new(), Vec::new()),
                     };
                     let mut told = serde_json::json!({
                         "name": trigger.name,
@@ -1961,6 +1998,55 @@ mod tests {
             Path::new("/home/projects/notes")
         );
         assert!(!trigger.runs_on(&On::TurnEnd, false));
+    }
+
+    #[test]
+    fn reads_a_schedule_that_wakes_the_standing_thread() {
+        let trigger =
+            parse("---\non: {schedule: {cron: \"0 * * * *\"}}\nby: standing\n---\nLook.\n")
+                .unwrap();
+
+        assert_eq!(trigger.by, By::Standing);
+        assert_eq!(trigger.text, "Look.");
+        assert_eq!(trigger.works_in(Path::new("/home")), Path::new("/home"));
+        assert!(!trigger.runs_on(&On::TurnEnd, false));
+    }
+
+    #[test]
+    fn only_a_schedule_of_the_humans_own_wakes_the_standing_thread() {
+        let schedule = "on: {schedule: {cron: \"0 * * * *\"}}\nby: standing";
+        let refused =
+            |text: &str, scope| Trigger::parse("t", Path::new("t.md"), scope, text).unwrap_err();
+
+        assert!(
+            refused(
+                "---\non: turn.end\nby: standing\n---\nLook.\n",
+                Scope::Global
+            )
+            .contains("woken by a schedule")
+        );
+        assert!(
+            refused(&format!("---\n{schedule}\n---\nLook.\n"), Scope::Project)
+                .contains("only your own schedules")
+        );
+        assert!(
+            refused(
+                &format!("---\n{schedule}\nallow: [fetch:*]\n---\nLook.\n"),
+                Scope::Global
+            )
+            .contains("allow and reject")
+        );
+        assert!(
+            refused(
+                &format!("---\n{schedule}\nproject: notes\n---\nLook.\n"),
+                Scope::Global
+            )
+            .contains("works in no project")
+        );
+        assert!(
+            refused("---\non: turn.end\nby: other\n---\nLook.\n", Scope::Global)
+                .contains("none of shell, this, new and standing")
+        );
     }
 
     #[test]

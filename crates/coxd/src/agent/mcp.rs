@@ -48,7 +48,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
-use crate::agent::setup::Setup;
+use crate::agent::setup::{Seat, Setup};
 use crate::chat::sketch::Sketch;
 
 mod bridge;
@@ -248,7 +248,9 @@ pub enum ChatRequest {
         sketch: Option<String>,
         answer: oneshot::Sender<Result<PathBuf, String>>,
     },
-    /// Open a chat in the chat's project, under it in the list, named
+    /// Open a chat in the chat's project, under it in the list, or, when
+    /// the standing thread asks, in the project `within` names, listed
+    /// there as any of its chats; named
     /// `title` if given, whose agent is set up as `setup` says, runs with
     /// `model` as far as its session offers it (see
     /// [`crate::agent::model`]), works until `goal` is met if given, and
@@ -360,6 +362,10 @@ pub struct Whereabouts {
 pub enum Within {
     /// On this machine.
     Here {
+        /// The project the chat opens in, by its name, which the standing
+        /// thread gives, being in none, and no other chat may: a chat's
+        /// subagents work in its own project.
+        project: Option<String>,
         /// The project's directory a sketch of the project is a worktree
         /// of, when the project's folder is no repository.
         directory: Option<String>,
@@ -379,6 +385,7 @@ pub enum Within {
 impl Default for Within {
     fn default() -> Self {
         Self::Here {
+            project: None,
             directory: None,
             worktree: None,
         }
@@ -837,9 +844,10 @@ static STARTED: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the server of a chat working in `cwd`, an absolute path, which
 /// the paths the agent gives are taken from, serving the tools named in
-/// `only`, or all of them when `None`, but those of a project when the
-/// chat is in none, and the one that makes a project of a chat when it is
-/// in one, as `in_project` says, for a chat that hands its work off, or
+/// `only`, or all of them when `None`, but those a chat that sits where
+/// `seat` says does not get (see `calls::for_chat`), as that seat is
+/// offered them (see `calls::tools`), for a chat that
+/// hands its work off, or
 /// not, as `hands_off` says (see [`crate::daemon::hands_off`]): its
 /// subagents run in the background, and it waits for one only a while.
 /// `agent` takes the place of the agent's own tools for subagents, turned
@@ -851,25 +859,25 @@ static STARTED: AtomicU64 = AtomicU64::new(0);
 pub fn start(
     cwd: PathBuf,
     only: Option<&[String]>,
-    in_project: bool,
+    seat: Seat,
     hands_off: bool,
     replaces_agent: bool,
 ) -> anyhow::Result<ToolServer> {
-    let only = Some(calls::for_chat(only, in_project));
+    let only = Some(calls::for_chat(only, seat));
     let directory = private_directory()?;
     let socket = directory.join("mcp");
     let listener = listen(&socket).inspect_err(|_| {
         let _ = fs::remove_dir_all(&directory);
     })?;
-    let (sent, requests) = unbounded_channel();
-    let asks = sent.clone();
+    let (asks, requests) = unbounded_channel();
     let (chats, chat_requests) = unbounded_channel();
     let served = Arc::new(Served {
         cwd,
         only,
+        seat,
         hands_off,
         replaces_agent,
-        requests: sent,
+        requests: asks.clone(),
         chats,
     });
     // The server stops when the chat lets go of the requests.
@@ -966,13 +974,15 @@ pub fn serve(
 }
 
 /// What one chat's server serves: the tools named in `only`, or all of
-/// them, working in `cwd`, for a chat that hands its work off, or not, as
+/// them, as a chat that sits where `seat` says is offered them, working
+/// in `cwd`, for a chat that hands its work off, or not, as
 /// `hands_off` says, and whose `agent` takes the place of the agent's own
 /// tools for subagents, or not, as `replaces_agent` says, asking the
 /// chat's stage through `requests`, and the window through `chats`.
 struct Served {
     cwd: PathBuf,
     only: Option<Vec<String>>,
+    seat: Seat,
     hands_off: bool,
     replaces_agent: bool,
     requests: UnboundedSender<ToolRequest>,
@@ -981,7 +991,7 @@ struct Served {
 
 impl Serves for Served {
     fn tools(&self) -> Value {
-        calls::tools(self.only.as_deref(), self.replaces_agent)
+        calls::tools(self.only.as_deref(), self.replaces_agent, self.seat)
     }
 
     fn call<'a>(
@@ -1167,6 +1177,7 @@ mod tests {
         let served = Served {
             cwd: cwd.to_owned(),
             only: None,
+            seat: Seat::Project,
             hands_off: false,
             replaces_agent: false,
             requests: requests.clone(),
@@ -1344,7 +1355,7 @@ mod tests {
     #[test]
     fn agent_is_loaded_always_and_says_so_where_it_takes_the_place_of_the_agents_own() {
         let agent = |replaces_agent| {
-            calls::tools(None, replaces_agent)
+            calls::tools(None, replaces_agent, Seat::Project)
                 .as_array()
                 .unwrap()
                 .iter()
