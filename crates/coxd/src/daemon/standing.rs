@@ -11,8 +11,11 @@
 //!   phone's;
 //! - what the human may do to it ([`takes`]): what one does in a
 //!   conversation, and nothing one does to a piece of work;
-//! - how its agent is set up ([`setup`]) and what it is told ([`STANCE`],
-//!   [`brief`]). Which of Cox's tools it gets is its seat's (see
+//! - how its agent is set up ([`setup`]) and what it is told: what it is
+//!   ([`STANCE`]), as its session starts, and the projects ([`brief`]),
+//!   with each line of the human's and each wake that finds them changed
+//!   since it was last told ([`Standing::projects`]). Which of Cox's
+//!   tools it gets is its seat's (see
 //!   [`crate::agent::setup::Seat::Standing`]);
 //! - which project a chat it opens is of ([`project_named`]): the one it
 //!   names, of those it was told, since it is in none itself;
@@ -33,10 +36,10 @@ use cox_core::store::{KeptChat, Store, TurnEnd, Unseen};
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
-use super::{Behind, Project, Slot, Whose, pulls, working};
+use super::{Behind, Project, Slot, Whose, pulls};
 use crate::agent::setup::{Policy, Setup};
 use crate::chat::conversation::State;
-use crate::github::PullState;
+use crate::github::{CheckState, Mergeable, PullState, Review, Status};
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
@@ -56,6 +59,19 @@ const PULLS_TOLD: usize = 10;
 /// How many of a project's chats at work or asking the agent is told, at
 /// most, the last the list shows.
 const BUSY_TOLD: usize = 10;
+
+/// How many of a pull request's checks that failed the agent is told by
+/// name, at most.
+const FAILED_TOLD: usize = 3;
+
+/// What the projects are told under, with a line: what [`brief`] tells of
+/// each, and that what it leaves out is not there.
+const PROJECTS: &str = "The human's projects, as they stand now: each with its folder, what \
+    it is, the folder of its own wiki when it has one, the open pull requests Cox follows, \
+    with how their CI and review stood when Cox last read them, and its chats that are at \
+    work or ask the human something, by the numbers read_chat takes. Where it says none, \
+    there are none. A chat that neither works nor asks is not listed, and read_chat takes \
+    its number still.";
 
 /// What the thread's agent is told it is, after the instructions every
 /// chat's agent gets, which name tools it does not have.
@@ -82,9 +98,10 @@ pub(super) struct Standing {
     /// Always of no project, with no parent, the human's, not done, with
     /// no goal, set up as [`setup`] says.
     slot: Slot,
-    /// What its agent was last told of the projects in a wake's line, as
-    /// [`told_as`] marks it: a wake tells it again when it differs. Not
-    /// kept, so the first wake after coxd starts tells it again.
+    /// What its agent was last told of the projects, with a line, as
+    /// [`told_as`] marks it: a line tells it again when it differs. Not
+    /// kept, and forgotten as its agent starts, so the first line after
+    /// that tells it, whether the agent goes on with its session or not.
     told: Option<u64>,
     /// How many of its turns ended with something for the human since
     /// they last looked, and what the store keeps of it, which is written
@@ -137,11 +154,21 @@ pub(super) fn rings(asks: bool) -> bool {
     asks
 }
 
+/// What a line tells the thread's agent of the projects, and what to keep
+/// once it went (see [`Standing::projects`]).
+pub(super) struct Projects {
+    /// What the line says of them, when they changed since a line last
+    /// told them.
+    pub says: Option<String>,
+    /// What marks them as they stand, as [`Standing::told`] keeps it.
+    mark: u64,
+}
+
 /// A wake to send the thread's agent, and what to keep once it went.
 pub(super) struct Waking {
     pub wake: Wake,
-    /// What its line tells of the projects, as [`Standing::told`] keeps it.
-    told: u64,
+    /// What its line tells of the projects.
+    pub projects: Projects,
 }
 
 impl Standing {
@@ -207,6 +234,31 @@ impl Standing {
         !self.slot.at_work(now) && self.slot.state != State::Asking
     }
 
+    /// What a line that goes to its agent now tells of the projects, which
+    /// stand as `brief` tells them: all of it, when it differs from what a
+    /// line last told, or nothing. Every line that tells them asks here,
+    /// a wake's as the human's, so that its agent is told them once as
+    /// they change, whichever comes first.
+    pub(super) fn projects(&self, brief: &str) -> Projects {
+        let mark = told_as(brief);
+        Projects {
+            says: (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", brief.trim_end())),
+            mark,
+        }
+    }
+
+    /// Keeps what a line that went to its agent told it of the projects.
+    pub(super) fn told(&mut self, projects: &Projects) {
+        self.told = Some(projects.mark);
+    }
+
+    /// Its agent starts: what it was told of the projects is not held to
+    /// be with it, as a session that starts anew has none of it, and one
+    /// that goes on may have it from long ago.
+    pub(super) fn started(&mut self) {
+        self.told = None;
+    }
+
     /// The wake of the schedule `name`, which asks `text`, run `now`, and
     /// last `last`, if it ran: the line its agent is sent says which
     /// schedule woke it, what the schedule asks, with `{name}`, `{now}`
@@ -231,10 +283,10 @@ impl Standing {
         }
         line.push_str("\n\n");
         line.push_str(&crate::schedule::line(text, name, now, last));
-        let told = told_as(brief);
-        if self.told != Some(told) {
-            line.push_str("\n\nThe projects, as they stand now:\n");
-            line.push_str(brief.trim_end());
+        let projects = self.projects(brief);
+        if let Some(says) = &projects.says {
+            line.push_str("\n\n");
+            line.push_str(says);
         }
         let _ = write!(
             line,
@@ -250,14 +302,8 @@ impl Standing {
                 },
                 line,
             },
-            told,
+            projects,
         }
-    }
-
-    /// Keeps what the wake `went`, whose line went to the agent, told it
-    /// of the projects.
-    pub(super) fn told(&mut self, went: &Waking) {
-        self.told = Some(went.told);
     }
 
     /// Follows a turn of it that ended as `came`: one that is not quiet
@@ -472,17 +518,75 @@ pub(super) fn project_named(projects: &[Project], named: Option<&str>) -> Result
     }
 }
 
+/// How the open pull request that stands as `status` is told: a draft,
+/// how its checks stand together, with the names of those that failed,
+/// what its reviews decided, and that it conflicts with its base; each
+/// only when Cox read it.
+fn pull_stands(status: &Status) -> String {
+    let mut stands: Vec<String> = Vec::new();
+    if status.state == PullState::Draft {
+        stands.push("a draft".to_owned());
+    }
+    match status.checks() {
+        Some(CheckState::Pending) => stands.push("CI runs".to_owned()),
+        Some(CheckState::Passed) => stands.push("CI passed".to_owned()),
+        Some(CheckState::Failed) => {
+            let failed: Vec<&str> = status
+                .checks
+                .iter()
+                .filter(|check| check.state == CheckState::Failed)
+                .map(|check| check.name.as_str())
+                .collect();
+            let mut told = format!(
+                "CI failed: {}",
+                failed[..failed.len().min(FAILED_TOLD)].join(", ")
+            );
+            if failed.len() > FAILED_TOLD {
+                let _ = write!(told, " and {} more", failed.len() - FAILED_TOLD);
+            }
+            stands.push(told);
+        }
+        Some(CheckState::Skipped) | None => {}
+    }
+    match status.review {
+        Some(Review::Approved) => stands.push("approved".to_owned()),
+        Some(Review::ChangesRequested) => stands.push("changes requested".to_owned()),
+        Some(Review::Required) => stands.push("waits for a review".to_owned()),
+        None => {}
+    }
+    if status.mergeable == Mergeable::Conflicting {
+        stands.push("conflicts with its base".to_owned());
+    }
+    stands.join(", ")
+}
+
+/// How a chat of `slot` stands at `now`, as the thread's agent is told
+/// it: it asks the human, or is at work, as its turn runs or what it ran
+/// in the background does; or neither.
+fn chat_stands(slot: &Slot, now: Instant) -> Option<&'static str> {
+    if slot.state == State::Asking {
+        Some("asks the human")
+    } else if slot.at_work(now) {
+        Some("at work")
+    } else {
+        None
+    }
+}
+
 /// What the thread's agent, whose chat goes by the key `thread`, is told
-/// of the projects, to tell which a line is about: each the human has,
-/// neither put away nor deleted, Cox's own left out, with its folder,
-/// what it is, the folder of its wiki when it has one, its open pull
-/// requests and its chats at work or asking the human; then the chats it
-/// opened that are not marked done, by the numbers `read_chat` takes.
+/// of the projects at `now`, to tell which a line is about and what goes
+/// on in each: each the human has, neither put away nor deleted, Cox's
+/// own left out, with its folder, what it is, the folder of its wiki when
+/// it has one, the open pull requests Cox follows, as it last read them,
+/// and its chats at work or asking the human, by the numbers `read_chat`
+/// takes, or that it has none of either; then the chats it opened that
+/// are not marked done.
 pub(super) fn brief(
     projects: &[Project],
     chats: &[Slot],
     pulls: &[ProjectPull],
     thread: u64,
+    now: Instant,
 ) -> String {
     let mut told = String::new();
     for (index, project) in told_of(projects) {
@@ -502,33 +606,50 @@ pub(super) fn brief(
             .filter_map(|pull| {
                 let status = pull.status.as_ref()?;
                 matches!(status.state, PullState::Open | PullState::Draft).then(|| {
-                    format!(
+                    let mut told = format!(
                         "{}#{} \"{}\"",
                         pull.pull.repo, pull.pull.number, status.title
-                    )
+                    );
+                    let stands = pull_stands(status);
+                    if !stands.is_empty() {
+                        let _ = write!(told, " ({stands})");
+                    }
+                    told
                 })
             })
             .collect();
-        if !open.is_empty() {
-            let from = open.len().saturating_sub(PULLS_TOLD);
-            let _ = writeln!(told, "  open pull requests: {}", open[from..].join("; "));
-        }
+        let from = open.len().saturating_sub(PULLS_TOLD);
+        let _ = writeln!(
+            told,
+            "  open pull requests: {}",
+            if open.is_empty() {
+                "none that Cox follows".to_owned()
+            } else {
+                open[from..].join("; ")
+            }
+        );
         let busy: Vec<String> = chats
             .iter()
             .filter(|slot| slot.project == index && slot.resolved.is_none())
             .filter_map(|slot| {
-                let stands = match slot.state {
-                    State::Asking => "asks the human",
-                    state if working(state) => "at work",
-                    _ => return None,
-                };
-                Some(format!("\"{}\" ({stands})", slot.name))
+                let stands = chat_stands(slot, now)?;
+                Some(format!(
+                    "chat {} \"{}\" ({stands})",
+                    slot.kept?.number(),
+                    slot.name
+                ))
             })
             .collect();
-        if !busy.is_empty() {
-            let from = busy.len().saturating_sub(BUSY_TOLD);
-            let _ = writeln!(told, "  chats: {}", busy[from..].join("; "));
-        }
+        let from = busy.len().saturating_sub(BUSY_TOLD);
+        let _ = writeln!(
+            told,
+            "  chats at work or asking: {}",
+            if busy.is_empty() {
+                "none".to_owned()
+            } else {
+                busy[from..].join("; ")
+            }
+        );
     }
     if told.is_empty() {
         told.push_str("The human has no project yet.\n");
@@ -537,16 +658,12 @@ pub(super) fn brief(
         .iter()
         .filter(|slot| slot.parent == Some(thread) && slot.resolved.is_none())
         .filter_map(|slot| {
-            let stands = match slot.state {
-                State::Asking => "asks the human",
-                state if working(state) => "at work",
-                _ => "not at work",
-            };
             Some(format!(
-                "- chat {}, in {}: \"{}\" ({stands})\n",
+                "- chat {}, in {}: \"{}\" ({})\n",
                 slot.kept?,
                 projects.get(slot.project)?.name,
-                slot.name
+                slot.name,
+                chat_stands(slot, now).unwrap_or("not at work"),
             ))
         })
         .collect();
@@ -681,6 +798,118 @@ mod tests {
             deleted: false,
             last: None,
         }
+    }
+
+    /// An open pull request of the project at `project`, numbered
+    /// `number`, whose checks stand as `checks` says, each by its name.
+    fn pull(project: usize, number: u64, checks: &[(&str, CheckState)]) -> ProjectPull {
+        ProjectPull {
+            pull: crate::github::Pull {
+                repo: "tea/shop".to_owned(),
+                number,
+            },
+            project,
+            status: Some(Status {
+                title: format!("Pull {number}"),
+                state: PullState::Open,
+                head: "abc".to_owned(),
+                checks: checks
+                    .iter()
+                    .map(|&(name, state)| crate::github::Check {
+                        name: name.to_owned(),
+                        state,
+                        link: None,
+                        ended: None,
+                    })
+                    .collect(),
+                times: crate::github::Times::default(),
+                review: None,
+                mergeable: Mergeable::Unknown,
+                size: None,
+            }),
+            author: None,
+        }
+    }
+
+    #[test]
+    fn the_projects_are_told_with_how_each_pull_request_stands_and_what_they_have_none_of() {
+        let projects = [
+            project(None, "Cox"),
+            project(Some(1), "shop"),
+            project(Some(2), "notes"),
+        ];
+        let with = |mut pull: ProjectPull, change: fn(&mut Status)| {
+            change(pull.status.as_mut().unwrap());
+            pull
+        };
+        let failed = [
+            ("build", CheckState::Passed),
+            ("test", CheckState::Failed),
+            ("lint", CheckState::Failed),
+            ("docs", CheckState::Failed),
+            ("e2e", CheckState::Failed),
+        ];
+        let pulls = [
+            with(pull(1, 7, &[("test", CheckState::Pending)]), |status| {
+                status.state = PullState::Draft;
+            }),
+            with(pull(1, 8, &[("test", CheckState::Passed)]), |status| {
+                status.review = Some(Review::Required);
+            }),
+            with(pull(1, 9, &failed), |status| {
+                status.review = Some(Review::ChangesRequested);
+                status.mergeable = Mergeable::Conflicting;
+            }),
+            // Cox read nothing of its checks or its reviews: it tells none.
+            pull(1, 10, &[]),
+            with(pull(1, 11, &[]), |status| status.state = PullState::Merged),
+            // One it did not read yet is not known to be open.
+            ProjectPull {
+                status: None,
+                ..pull(1, 12, &[])
+            },
+        ];
+
+        let told = brief(&projects, &[], &pulls, 7, Instant::now());
+
+        assert_eq!(
+            told,
+            "- shop, in /projects/shop-1\n  \
+             open pull requests: tea/shop#7 \"Pull 7\" (a draft, CI runs); \
+             tea/shop#8 \"Pull 8\" (CI passed, waits for a review); \
+             tea/shop#9 \"Pull 9\" (CI failed: test, lint, docs and 1 more, changes requested, \
+             conflicts with its base); \
+             tea/shop#10 \"Pull 10\"\n  \
+             chats at work or asking: none\n\
+             - notes, in /projects/notes-2\n  \
+             open pull requests: none that Cox follows\n  \
+             chats at work or asking: none\n"
+        );
+        assert_eq!(
+            brief(&projects[..1], &[], &[], 7, Instant::now()),
+            "The human has no project yet.\n"
+        );
+    }
+
+    #[test]
+    fn a_line_tells_the_projects_when_they_differ_from_what_a_line_last_told() {
+        let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
+        let mut thread = Standing::read(kept, 7, None, Unseen::default());
+
+        let first = thread.projects("- shop\n");
+        assert_eq!(
+            first.says,
+            Some(format!("{PROJECTS}\n\n- shop")),
+            "nothing was told yet"
+        );
+        // A line that did not go told nothing.
+        assert!(thread.projects("- shop\n").says.is_some());
+        thread.told(&first);
+        assert_eq!(thread.projects("- shop\n").says, None);
+        assert!(thread.projects("- shop\n- notes\n").says.is_some());
+        // An agent that starts has none of it.
+        thread.started();
+        assert!(thread.projects("- shop\n").says.is_some());
     }
 
     #[test]

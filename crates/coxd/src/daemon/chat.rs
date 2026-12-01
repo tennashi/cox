@@ -864,7 +864,23 @@ impl Chat {
     /// turn to end, and goes then (see [`Chat::send_on_steps`]), unless
     /// the agent asks the human something.
     pub fn submit(&mut self, text: &str, attached: Vec<Attachment>, step: Option<OnStep>) -> bool {
-        match self.conversation.submit_on(text, attached, step.clone()) {
+        self.submit_told(text, attached, step, None)
+    }
+
+    /// As [`Self::submit`], telling the agent `also` with the line, unseen
+    /// in the conversation (see [`Conversation::submit_told`]). A line
+    /// that waits on a step goes without it.
+    pub fn submit_told(
+        &mut self,
+        text: &str,
+        attached: Vec<Attachment>,
+        step: Option<OnStep>,
+        also: Option<&str>,
+    ) -> bool {
+        match self
+            .conversation
+            .submit_told(text, attached, step.clone(), also)
+        {
             Some(command) => {
                 self.send(command);
                 true

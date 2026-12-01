@@ -800,6 +800,19 @@ impl Conversation {
         attached: Vec<Attachment>,
         step: Option<OnStep>,
     ) -> Option<Command> {
+        self.submit_told(input, attached, step, None)
+    }
+
+    /// As [`Self::submit_on`], telling the agent `also` after the line:
+    /// what Cox has to tell it with the human's line, which the
+    /// conversation does not keep, as it is not the human's.
+    pub fn submit_told(
+        &mut self,
+        input: &str,
+        attached: Vec<Attachment>,
+        step: Option<OnStep>,
+        also: Option<&str>,
+    ) -> Option<Command> {
         if !entry::says_something(input, &attached) {
             return None;
         }
@@ -813,12 +826,18 @@ impl Conversation {
         if !attached.is_empty() {
             self.push(Entry::Attached(attached.clone()));
         }
-        let told = |text: String| match &step {
-            Some(on) => format!(
-                "[The human writes this on the step of your plan: {}]\n\n{text}",
-                on.text
-            ),
-            None => text,
+        let told = |text: String| {
+            let text = match &step {
+                Some(on) => format!(
+                    "[The human writes this on the step of your plan: {}]\n\n{text}",
+                    on.text
+                ),
+                None => text,
+            };
+            match also {
+                Some(also) => format!("{text}\n\n[Cox tells you with this line: {also}]"),
+                None => text,
+            }
         };
         let command = match command {
             Command::Prompt(prompt) => Command::Prompt(Prompt {
