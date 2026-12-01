@@ -245,6 +245,12 @@ pub enum Internal {
     },
     /// The window of the connection `id` went.
     Detach { id: u64 },
+    /// What the project in `folder`, which does not say what it is, shows
+    /// of itself was read, for the standing thread's agent.
+    Glanced {
+        folder: PathBuf,
+        glance: standing::Glance,
+    },
     /// A phone came, as the connection `id`, to hear on `phone` the
     /// projects and chats, and how the conversation it watches changes
     /// (see [`phone`]).
@@ -382,6 +388,7 @@ impl Internal {
             Self::Cancel { .. } => "cancel",
             Self::Attach { .. } => "attach",
             Self::Detach { .. } => "detach",
+            Self::Glanced { .. } => "glanced",
             Self::View { .. } => "view",
             Self::ViewChat { .. } => "view_chat",
             Self::Key { .. } => "key",
@@ -870,6 +877,9 @@ pub struct Daemon {
     /// The human's standing thread, once it was made, apart from the
     /// chats, so that it is in no list of them (see [`standing`]).
     standing: Option<Standing>,
+    /// What was read of the projects that do not say what they are, for
+    /// the standing thread's agent (see [`standing::Glances`]).
+    glances: standing::Glances,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
     /// do not move it.
@@ -1095,6 +1105,7 @@ impl Daemon {
             chats: Vec::new(),
             archived: Vec::new(),
             standing: None,
+            glances: standing::Glances::default(),
             last_key: 0,
             home_given,
             shown: None,
@@ -1281,6 +1292,7 @@ impl Daemon {
                 Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
             }
         }
+        self.glance_projects();
         self.standing.as_ref().map(Standing::key)
     }
 
@@ -2394,15 +2406,43 @@ impl Daemon {
     /// What the standing thread, whose chat goes by `key`, tells its agent
     /// of the projects with a line that goes now (see
     /// [`Standing::projects`]), if there is a thread.
-    fn standing_projects(&self, key: u64) -> Option<standing::Projects> {
-        let brief = standing::brief(
+    fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
+        self.glance_projects();
+        let brief = self.standing_brief(key);
+        Some(self.standing.as_ref()?.projects(&brief))
+    }
+
+    /// What the standing thread's agent, whose chat goes by `key`, is told
+    /// of the projects now (see [`standing::brief`]).
+    fn standing_brief(&self, key: u64) -> String {
+        standing::brief(
             &self.projects,
             &self.chats,
             &self.project_pulls(),
+            &self.glances,
             key,
             Instant::now(),
-        );
-        Some(self.standing.as_ref()?.projects(&brief))
+        )
+    }
+
+    /// Sets out to read, apart from the daemon's loop, what each project
+    /// that does not say what it is shows of itself, for the standing
+    /// thread's agent, unless it was read a moment ago (see
+    /// [`standing::Glances::due`]). What a line tells is what was read by
+    /// then: this runs as the thread is needed, as its float opens or a
+    /// phone shows it, which is before the human's line.
+    fn glance_projects(&mut self) {
+        for folder in self.glances.due(&self.projects, Instant::now()) {
+            let internal = self.internal.clone();
+            tokio::task::spawn_local(async move {
+                let read = folder.clone();
+                if let Ok(glance) =
+                    tokio::task::spawn_blocking(move || standing::glance(&read)).await
+                {
+                    let _ = internal.send(Internal::Glanced { folder, glance });
+                }
+            });
+        }
     }
 
     /// The chats of the project at `index` but the chat `except`, as its
@@ -2869,6 +2909,7 @@ impl Daemon {
                     chat.background_settles();
                 }
             }
+            Internal::Glanced { folder, glance } => self.glances.keep(folder, glance),
             Internal::Schedules => {
                 self.run_schedules(&crate::settings::workflow(), &jiff::Zoned::now());
             }
@@ -3015,13 +3056,7 @@ impl Daemon {
         // Its agent starts first: one that starts is told the projects
         // whether they changed or not.
         let _ = self.start_again(key);
-        let brief = standing::brief(
-            &self.projects,
-            &self.chats,
-            &self.project_pulls(),
-            key,
-            Instant::now(),
-        );
+        let brief = self.standing_brief(key);
         let Some(standing) = &self.standing else {
             return;
         };
@@ -9423,6 +9458,48 @@ mod tests {
     }
 
     #[test]
+    fn the_standing_thread_is_told_how_the_readme_starts_of_a_project_that_says_nothing() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, _) = shop_and_notes(&home);
+            std::fs::write(home.join("shop/README.md"), "# Shop\n\nSells tea.\n").unwrap();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+
+            // It is read as the thread is first needed, apart from the
+            // loop, which hears it once it is.
+            let thread = float_opens(&mut daemon);
+            for _ in 0..2 {
+                let read = tokio::time::timeout(Duration::from_secs(30), heard.recv())
+                    .await
+                    .expect("each project that says nothing is read")
+                    .unwrap();
+                assert!(matches!(read, Internal::Glanced { .. }), "{}", read.name());
+                daemon.hear(read);
+            }
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            let line = thread_prompts(&agents).join("\n");
+            assert!(
+                line.contains(&format!(
+                    "- shop, in {}\n  its README starts: Sells tea.\n  open pull requests",
+                    home.join("shop").display()
+                )),
+                "{line}"
+            );
+            assert!(
+                line.contains(&format!(
+                    "- notes, in {}\n  open pull requests",
+                    home.join("notes").display()
+                )),
+                "one with no README is told with none: {line}"
+            );
+        });
+    }
+
+    #[test]
     fn a_line_of_the_human_s_tells_the_standing_thread_the_projects_only_as_they_changed() {
         on_daemon(async {
             let home = TempDir::new();
@@ -9681,8 +9758,7 @@ mod tests {
                 daemon.find_subagent(thread, &Subagent::Title("Look".to_owned())),
                 Ok((child, "Look".to_owned()))
             );
-            let brief =
-                standing::brief(&daemon.projects, &daemon.chats, &[], thread, Instant::now());
+            let brief = daemon.standing_brief(thread);
             assert!(
                 brief.ends_with(&format!(
                     "Chats you opened, not marked done:\n- chat {number}, in shop: \"Look\" (at work)\n"
