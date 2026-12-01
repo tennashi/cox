@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep};
 use cox_core::goal::Goal;
-use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd};
+use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines};
 use serde::{Deserialize, Serialize};
 
@@ -314,17 +314,25 @@ pub struct StandingRow {
     pub pill: Pill,
 }
 
-/// How the standing thread stands, in the one word its pill says: coxd
-/// works it out, and the window and the phones only draw it.
+/// How the standing thread stands, as its pill says it: coxd works it
+/// out, and the window and the phones only draw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", tag = "pill")]
 pub enum Pill {
     /// It asks the human: a question, or a permission.
     Asks,
+    /// Turns of it ended with something for the human since they last
+    /// looked: how many a schedule started that found something, and how
+    /// many on anything else.
+    Unseen(Unseen),
     /// A turn of it runs.
     Works,
-    /// Nothing runs.
-    Sleeps,
+    /// Nothing runs. A schedule wakes it next at `next`, in milliseconds
+    /// since the epoch, if one does.
+    Sleeps {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<i64>,
+    },
 }
 
 /// A pull request a project holds, whichever of its chats' agents opened

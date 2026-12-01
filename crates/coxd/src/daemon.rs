@@ -54,7 +54,9 @@ use std::time::Instant;
 
 use cox_core::entry::{self, Attachment, OnStep};
 use cox_core::goal::Goal;
-use cox_core::store::{ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd};
+use cox_core::store::{
+    ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
+};
 use cox_core::tabs::{KeptTab, KeptTabs};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -1241,8 +1243,17 @@ impl Daemon {
                     .iter()
                     .position(|(id, _)| *id == kept.id)
                     .map(|at| cut_off.swap_remove(at).1);
+                let unseen = self
+                    .store
+                    .standing_unseen()
+                    .inspect_err(|error| {
+                        tracing::error!(
+                            "what ended unseen in the standing thread cannot be read: {error:#}"
+                        );
+                    })
+                    .unwrap_or_default();
                 let key = self.next_key();
-                self.standing = Some(Standing::read(kept, key, cut_off));
+                self.standing = Some(Standing::read(kept, key, cut_off, unseen));
             }
             Ok(None) => {}
             Err(error) => tracing::error!("the standing thread cannot be read: {error:#}"),
@@ -1265,7 +1276,7 @@ impl Daemon {
             match self.store.make_standing(standing::NAME) {
                 Ok(kept) => {
                     let key = self.next_key();
-                    self.standing = Some(Standing::read(kept, key, None));
+                    self.standing = Some(Standing::read(kept, key, None, Unseen::default()));
                 }
                 Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
             }
@@ -2293,6 +2304,9 @@ impl Daemon {
                 if open {
                     self.standing_made();
                 }
+                if let Some(standing) = &mut self.standing {
+                    standing.float(open);
+                }
             }
         }
     }
@@ -2656,6 +2670,13 @@ impl Daemon {
                     slot.unread = false;
                     slot.pulls.seen();
                 }
+                // A phone that shows the standing thread looks at it.
+                if let Some(standing) = &mut self.standing
+                    && key == Some(standing.key())
+                {
+                    tracing::debug!(phone = id, "a phone shows the standing thread");
+                    standing.seen();
+                }
                 self.view_chat(id, key);
             }
             Internal::Act { message } => self.act(message),
@@ -2812,12 +2833,16 @@ impl Daemon {
         let arranged = storage::path(storage::Kept::Triggers);
         let scheduled = crate::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
         if scheduled.is_empty() {
+            if let Some(standing) = &mut self.standing {
+                standing.plan(None);
+            }
             return;
         }
         let mut ran = self
             .ran
             .take()
             .unwrap_or_else(|| crate::schedule::Ran::read(storage::path(storage::Kept::Schedules)));
+        let mut wakes = Vec::new();
         for (trigger, works) in scheduled {
             let Some(cron) = trigger.cron() else {
                 continue;
@@ -2826,6 +2851,10 @@ impl Daemon {
                 By::New { allow, reject, .. } => (allow, reject),
                 By::Standing => {
                     self.wake_standing(&trigger, cron, &mut ran, now);
+                    // Its next time, as its last run is kept now: this
+                    // minute still, for a wake that waits.
+                    let last = ran.last(&trigger.file.display().to_string());
+                    wakes.extend(cron.next(last, now).map(|next| next.timestamp()));
                     continue;
                 }
                 // No schedule is read as either.
@@ -2873,6 +2902,9 @@ impl Daemon {
                 chat.told(&line);
             }
             self.scheduled.insert(id, key);
+        }
+        if let Some(standing) = &mut self.standing {
+            standing.plan(wakes.into_iter().min());
         }
         self.ran = Some(ran);
     }
@@ -3000,6 +3032,9 @@ impl Daemon {
     /// agents that waited for its relay start without one.
     fn detach(&mut self) {
         tracing::info!("the window went; the chats go on");
+        if let Some(standing) = &mut self.standing {
+            standing.float(false);
+        }
         self.window = None;
         self.window_id = None;
         self.window_watches.clear();
@@ -4076,6 +4111,9 @@ impl Daemon {
         }
         self.keep_reports();
         self.keep_mirrors();
+        if let Some(standing) = &mut self.standing {
+            standing.keep(&self.store);
+        }
         let keys: Vec<u64> = self
             .every()
             .filter(|slot| slot.chat.is_some())
@@ -4167,6 +4205,28 @@ impl Daemon {
         }
     }
 
+    /// Follows what a turn of the standing thread that ended came to,
+    /// `came`, if one did: it is counted unless the human looks at the
+    /// thread, in the window's float or on a phone, and while they look
+    /// nothing of it is unseen.
+    fn standing_reviewed(&mut self, came: Option<standing::Came>) {
+        let Some(standing) = &mut self.standing else {
+            return;
+        };
+        let phone = self
+            .viewers
+            .values()
+            .any(|viewer| viewer.watches == Some(standing.key()));
+        let looked_at = standing.looked_at(self.window.is_some(), phone);
+        if let Some(came) = came {
+            tracing::debug!(?came, looked_at, "a turn of the standing thread ended");
+            standing.ended(came, looked_at);
+        }
+        if looked_at {
+            standing.seen();
+        }
+    }
+
     /// Follows how each chat stands now: a turn that ends in a chat of the
     /// human's while it is not shown leaves it unread, and what it is
     /// about names it, unless a name that lasts more has. A chat that comes
@@ -4184,10 +4244,12 @@ impl Daemon {
         let store = Rc::clone(&self.store);
         let shown = self.shown;
         let standing = self.standing.as_ref().map(Standing::key);
+        let mut came = None;
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             let Some(chat) = &slot.chat else {
                 continue;
             };
+            let mine = standing == Some(slot.key);
             let conversation = chat.conversation();
             // A chat that runs on another machine stands as its coxd says.
             let away = self.mirrors.contains_key(&slot.key);
@@ -4196,39 +4258,33 @@ impl Daemon {
                 None => (slot.state, conversation.state()),
             };
             let turned = resolve::Turned::of(slot, conversation);
-            let quiet = slot.resolved.is_some() || turned == Some(resolve::Turned::Merged);
             turns.extend(turned.map(|turned| (slot.key, turned)));
             let ended = working(was) && !working(state) && slot.whose.waits();
+            // What a turn of the standing thread came to: a wake that
+            // found nothing tells the human nothing.
+            if mine && ended {
+                came = Some(standing::came(
+                    conversation.turn_opener(),
+                    conversation.turn_told(),
+                ));
+            }
+            let quiet = slot.resolved.is_some()
+                || turned == Some(resolve::Turned::Merged)
+                || (mine && came == Some(standing::Came::Quiet));
             if let Some((_, report)) = slot.whose.reports() {
                 let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
             }
-            // The standing thread has no unread mark: its pill says how it
-            // stands.
-            if ended && !quiet && shown != Some(slot.key) && standing != Some(slot.key) {
+            // The standing thread has no unread mark: its pill counts what
+            // ended.
+            if ended && !quiet && shown != Some(slot.key) && !mine {
                 slot.unread = true;
             }
             // A permission request is news once what its triggers gather
             // came, or the time is up.
             let asks = state == State::Asking && !conversation.gathering();
-            let told = if asks && !slot.asks {
-                let asked = conversation.asking_for().unwrap_or("permission");
-                let mut told = format!("Asks you: {asked}");
-                for headline in conversation.headlines() {
-                    told.push('\n');
-                    told.push_str(headline);
-                }
-                Some(told)
-            } else if ended {
-                Some(
-                    conversation
-                        .last_said()
-                        .unwrap_or("The turn ended.")
-                        .to_owned(),
-                )
-            } else {
-                None
-            };
+            let asked = asks && !slot.asks;
+            let told = news_of(conversation, asked, ended);
             // The agent changing the plan the human left it to is news as
             // it goes on.
             let (changes, change) = conversation.plan_changes();
@@ -4246,7 +4302,10 @@ impl Daemon {
                 stands.extend(slot.stands().map(|stands| (slot.key, stands)));
             }
             slot.name_after(title.as_deref(), line.as_deref(), &store);
-            if let Some(body) = told.filter(|_| !quiet) {
+            // News rings the human, on the Mac or a phone: of the standing
+            // thread, only what its rule says does.
+            let rings = !mine || standing::rings(asked);
+            if let Some(body) = told.filter(|_| !quiet && rings) {
                 news.push(FromDaemon::News {
                     key: slot.key,
                     name: slot.name.clone(),
@@ -4259,6 +4318,7 @@ impl Daemon {
                 ends.push((slot.key, *sketch_ends));
             }
         }
+        self.standing_reviewed(came);
         for message in news {
             self.tell_news(message);
         }
@@ -4284,6 +4344,30 @@ impl Daemon {
             }
         }
         went_on
+    }
+}
+
+/// What a chat tells the human as news, as its `conversation` stands: what
+/// it asks them, with what its triggers gathered, as it comes to ask,
+/// `asked`, or what its agent said last, as a turn of theirs `ended`.
+fn news_of(conversation: &Conversation, asked: bool, ended: bool) -> Option<String> {
+    if asked {
+        let asked = conversation.asking_for().unwrap_or("permission");
+        let mut told = format!("Asks you: {asked}");
+        for headline in conversation.headlines() {
+            told.push('\n');
+            told.push_str(headline);
+        }
+        Some(told)
+    } else if ended {
+        Some(
+            conversation
+                .last_said()
+                .unwrap_or("The turn ended.")
+                .to_owned(),
+        )
+    } else {
+        None
     }
 }
 
@@ -9020,7 +9104,14 @@ mod tests {
             );
             pump(&mut daemon, &mut heard).await;
             let row = daemon.listed.clone().unwrap().standing.unwrap();
-            assert_eq!(row.pill, wire::Pill::Sleeps);
+            assert_eq!(
+                row.pill,
+                wire::Pill::Unseen(Unseen {
+                    found: 0,
+                    reported: 1
+                }),
+                "no window is there to show its float"
+            );
         });
     }
 
@@ -9583,7 +9674,10 @@ mod tests {
             assert_eq!(
                 woken[1].1,
                 "Woken by the schedule hourly, at 2026-12-01 10:00; it last woke you at \
-                 2026-12-01 09:00.\n\nLook at what changed since 2026-12-01 09:00."
+                 2026-12-01 09:00.\n\nLook at what changed since 2026-12-01 09:00.\n\nWhen \
+                 nothing of this needs the human, say in one line what you checked, then end \
+                 your reply with a line of its own: NOTHING TO TELL. Otherwise tell them what \
+                 you found, and end with no such line."
             );
             assert_eq!(agents.0.borrow().len(), 1, "the one agent goes on");
         });
@@ -9732,6 +9826,254 @@ mod tests {
                 Some("standing-1"),
                 "in the session it had"
             );
+        });
+    }
+
+    /// A phone comes that shows no chat, and what it is told.
+    fn phone_comes(daemon: &mut Daemon) -> UnboundedReceiver<FromDaemon> {
+        let (phone, told) = unbounded_channel();
+        daemon.view(7, phone);
+        told
+    }
+
+    /// What a phone was told since last asked that is news, by its body.
+    fn news(told: &mut UnboundedReceiver<FromDaemon>) -> Vec<String> {
+        std::iter::from_fn(|| told.try_recv().ok())
+            .filter_map(|message| match message {
+                FromDaemon::News { body, .. } => Some(body),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How the standing thread's pill shows it, as it was last listed.
+    fn pill(daemon: &Daemon) -> wire::Pill {
+        daemon
+            .listed
+            .as_ref()
+            .unwrap()
+            .standing
+            .as_ref()
+            .unwrap()
+            .pill
+    }
+
+    /// The pill of a thread of which `found` and `reported` turns ended
+    /// unseen.
+    fn unseen(found: u32, reported: u32) -> wire::Pill {
+        wire::Pill::Unseen(Unseen { found, reported })
+    }
+
+    #[test]
+    fn a_wake_that_finds_nothing_tells_the_human_nothing() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let mut phone = phone_comes(&mut daemon);
+            let (push, mut pushed) = unbounded_channel();
+            daemon.push = Some(push);
+
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            assert!(
+                wakes(&mut daemon)[0].1.ends_with(
+                    "end your reply with a line of its own: NOTHING TO TELL. Otherwise tell \
+                     them what you found, and end with no such line."
+                ),
+                "its agent is asked for the line"
+            );
+            assert_eq!(pill(&daemon), wire::Pill::Works);
+            thread_ends(&agents, "Checked 2 pull requests.\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(news(&mut phone), Vec::<String>::new());
+            assert!(pushed.try_recv().is_err(), "no phone rings");
+            assert_eq!(
+                pill(&daemon),
+                wire::Pill::Sleeps {
+                    next: Some(at("10:00").timestamp().as_millisecond())
+                },
+                "it sleeps until its next wake, with nothing counted"
+            );
+            assert_eq!(daemon.store.standing_unseen().unwrap(), Unseen::default());
+            // With the schedule gone, nothing wakes it next.
+            std::fs::remove_file(workflow.join(crate::trigger::TRIGGERS).join("hourly.md"))
+                .unwrap();
+            daemon.run_schedules(&workflow, &at("09:01"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), wire::Pill::Sleeps { next: None });
+            // What it checked stays in the conversation.
+            let thread = daemon.standing.as_ref().unwrap().key();
+            let chat = daemon.chat(thread).unwrap();
+            assert_eq!(
+                chat.conversation().turn_told(),
+                Some("Checked 2 pull requests.\nNOTHING TO TELL")
+            );
+        });
+    }
+
+    #[test]
+    fn a_wake_that_finds_something_is_counted_and_rings_nothing() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let mut phone = phone_comes(&mut daemon);
+            let (push, mut pushed) = unbounded_channel();
+            daemon.push = Some(push);
+
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "CI failed on #540.");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            assert_eq!(news(&mut phone), Vec::<String>::new());
+            assert!(pushed.try_recv().is_err(), "no phone rings");
+
+            // A second wake that finds something, and a turn on a line of
+            // the human's, are counted beside it, each as what it is.
+            daemon.run_schedules(&workflow, &at("10:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "A review came on #540.");
+            pump(&mut daemon, &mut heard).await;
+            let thread = daemon.standing.as_ref().unwrap().key();
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "NOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(pill(&daemon), unseen(2, 1));
+            assert_eq!(news(&mut phone), Vec::<String>::new());
+            assert!(pushed.try_recv().is_err(), "no phone rings");
+            assert_eq!(
+                daemon.store.standing_unseen().unwrap(),
+                Unseen {
+                    found: 2,
+                    reported: 1
+                }
+            );
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_rings_the_human_only_as_it_asks_them() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let mut phone = phone_comes(&mut daemon);
+            let (push, mut pushed) = unbounded_channel();
+            daemon.push = Some(push);
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rerun".to_owned(),
+                    title: Some("gh run rerun 7".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(pill(&daemon), wire::Pill::Asks);
+            assert_eq!(news(&mut phone), ["Asks you: gh run rerun 7"]);
+            let notice = pushed.try_recv().expect("a phone rings");
+            assert_eq!(
+                (notice.title.as_str(), notice.body.as_str()),
+                (standing::NAME, "Asks you: gh run rerun 7")
+            );
+            assert_eq!(
+                notice.kept,
+                daemon.store.standing().unwrap().map(|kept| kept.id)
+            );
+
+            // Answered, the turn ends as a wake that found something:
+            // counted, and no ring.
+            let thread = daemon.standing.as_ref().unwrap().key();
+            daemon.act(ToDaemon::Choose {
+                key: thread,
+                index: 0,
+            });
+            thread_ends(&agents, "Ran the checks of #540 again.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            assert_eq!(news(&mut phone), Vec::<String>::new());
+            assert!(pushed.try_recv().is_err());
+        });
+    }
+
+    #[test]
+    fn what_ended_in_the_standing_thread_is_unseen_until_the_human_looks() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let mut hour = 9;
+            let mut finds = async |daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>| {
+                daemon.run_schedules(&workflow, &at(&format!("{hour:02}:00")));
+                hour += 1;
+                pump(daemon, heard).await;
+                thread_ends(&agents, "CI failed on #540.");
+                pump(daemon, heard).await;
+            };
+            finds(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+
+            // A phone that shows the thread looks at it; what ends while
+            // it does is seen as it ends.
+            let thread = daemon.standing.as_ref().unwrap().key();
+            let _phone = phone_comes(&mut daemon);
+            daemon.hear(Internal::ViewChat {
+                id: 7,
+                key: Some(thread),
+            });
+            pump(&mut daemon, &mut heard).await;
+            assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+            finds(&mut daemon, &mut heard).await;
+            assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+            assert_eq!(store.standing_unseen().unwrap(), Unseen::default());
+
+            // The phone gone, what ends is unseen again, and is kept as
+            // coxd starts again.
+            daemon.hear(Internal::Unview { id: 7 });
+            finds(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            drop(daemon);
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+
+            // The window's float of it, opened, looks at it, while a
+            // window is there.
+            let (window, _told) = unbounded_channel();
+            daemon.window = Some(window);
+            daemon.act(ToDaemon::Float { open: true });
+            pump(&mut daemon, &mut heard).await;
+            assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+            finds(&mut daemon, &mut heard).await;
+            assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+            // Put away, or its window gone, it is looked at no more.
+            daemon.act(ToDaemon::Float { open: false });
+            finds(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            daemon.act(ToDaemon::Float { open: true });
+            daemon.detach();
+            finds(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
         });
     }
 }

@@ -42,7 +42,8 @@ struct Listed<'a> {
 }
 
 /// The standing thread, as the page shows it: what it reads of a chat's
-/// row to show a conversation, and its pill.
+/// row to show a conversation, and its pill, as `pill` and, beside it,
+/// what that pill has: `found` and `reported`, or `next`.
 #[derive(Serialize)]
 struct Standing<'a> {
     key: u64,
@@ -52,6 +53,7 @@ struct Standing<'a> {
     again: bool,
     state: State,
     agent: &'a str,
+    #[serde(flatten)]
     pill: Pill,
 }
 
@@ -190,6 +192,8 @@ pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> 
 mod tests {
     use std::path::PathBuf;
 
+    use cox_core::store::Unseen;
+
     use super::*;
     use crate::agent::setup::Setup;
     use crate::chat::spent::Spent;
@@ -254,7 +258,8 @@ mod tests {
         with.standing = Some(
             serde_json::from_value(serde_json::json!({
                 "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
-                "state": "Closed", "agent": "claude", "cwd": "/home", "pill": "sleeps",
+                "state": "Closed", "agent": "claude", "cwd": "/home",
+                "pill": { "pill": "sleeps", "next": 1_764_579_600_000_i64 },
             }))
             .unwrap(),
         );
@@ -266,14 +271,28 @@ mod tests {
             told["standing"],
             serde_json::json!({
                 "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
-                "state": "Closed", "agent": "claude", "pill": "sleeps",
+                "state": "Closed", "agent": "claude",
+                "pill": "sleeps", "next": 1_764_579_600_000_i64,
             })
         );
         assert_eq!(told["chats"].as_array().unwrap().len(), 1);
         assert_ne!(tag, without, "a page that held the list without it is told");
-        let mut asks = with;
+        let mut asks = with.clone();
         asks.standing.as_mut().unwrap().pill = Pill::Asks;
         assert_ne!(listed(&asks).unwrap().1, tag);
+        let mut unseen = with;
+        unseen.standing.as_mut().unwrap().pill = Pill::Unseen(Unseen {
+            found: 2,
+            reported: 1,
+        });
+        let (json, counted) = listed(&unseen).unwrap();
+        let told: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            (&told["standing"]["pill"], &told["standing"]["found"]),
+            (&serde_json::json!("unseen"), &serde_json::json!(2))
+        );
+        assert_eq!(told["standing"]["reported"], 1);
+        assert_ne!(counted, tag, "a page is told as what ended unseen changes");
     }
 
     #[test]

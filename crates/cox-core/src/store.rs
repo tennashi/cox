@@ -567,6 +567,24 @@ pub struct KeptProject {
     pub about: Option<String>,
 }
 
+/// How many of the standing thread's turns ended with something for the
+/// human since they last looked at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unseen {
+    /// Those a schedule started that found something.
+    pub found: u32,
+    /// Those the human's line, or the report of a chat it opened, started.
+    pub reported: u32,
+}
+
+impl Unseen {
+    /// Whether nothing ended unseen.
+    #[must_use]
+    pub fn is_none(self) -> bool {
+        self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptChat {
     pub id: ChatId,
@@ -1198,6 +1216,39 @@ impl Store {
         transaction.commit()?;
         self.standing()?
             .context("the standing thread is not kept, though it was made")
+    }
+
+    /// How many of the standing thread's turns ended with something for
+    /// the human since they last looked: none while there is no thread.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn standing_unseen(&self) -> anyhow::Result<Unseen> {
+        Ok(self
+            .connection
+            .query_row("SELECT found, reported FROM standing", [], |row| {
+                Ok(Unseen {
+                    found: row.get(0)?,
+                    reported: row.get(1)?,
+                })
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Keeps how many of the standing thread's turns ended with something
+    /// for the human since they last looked, as `unseen`.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn keep_standing_unseen(&self, unseen: Unseen) -> anyhow::Result<()> {
+        self.connection.execute(
+            "UPDATE standing SET found = ?1, reported = ?2",
+            params![unseen.found, unseen.reported],
+        )?;
+        Ok(())
     }
 
     /// Refuses what is done to a piece of work, `what`, when `chat` holds
@@ -5939,6 +5990,22 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM chats", [], |row| row.get(0))
             .unwrap();
         assert_eq!(rows, 1, "asking again keeps no second chat");
+    }
+
+    #[test]
+    fn what_ended_unseen_in_the_standing_thread_is_kept() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.standing_unseen().unwrap(), Unseen::default());
+        store.make_standing("Cox").unwrap();
+        assert_eq!(store.standing_unseen().unwrap(), Unseen::default());
+
+        let unseen = Unseen {
+            found: 2,
+            reported: 1,
+        };
+        store.keep_standing_unseen(unseen).unwrap();
+
+        assert_eq!(store.standing_unseen().unwrap(), unseen);
     }
 
     #[test]

@@ -17,15 +17,19 @@
 //! - which project a chat it opens is of ([`project_named`]): the one it
 //!   names, of those it was told, since it is in none itself;
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
-//!   schedule's, when it neither works nor asks.
+//!   schedule's, when it neither works nor asks;
+//! - what a turn of it came to ([`came`]): a wake that found nothing is
+//!   quiet, and raises nothing; any other turn is counted until the human
+//!   looks ([`Standing::ended`], [`Standing::pill`]);
+//! - what rings the human ([`rings`]): only its asking them something.
 
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use cox_core::entry::{Wake, WokenBy};
-use cox_core::store::{KeptChat, TurnEnd};
+use cox_core::entry::{Entry, Wake, WokenBy};
+use cox_core::store::{KeptChat, Store, TurnEnd, Unseen};
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
@@ -36,6 +40,10 @@ use crate::github::PullState;
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
+
+/// The line a wake's reply ends with when it found nothing for the human.
+/// A wake's line asks for it, and [`came`] reads it: nothing else knows it.
+pub(super) const QUIET: &str = "NOTHING TO TELL";
 
 /// What the thread's agent does with no human to ask, as a policy reads
 /// it: it reads, searches and fetches, and asks before anything else.
@@ -78,6 +86,55 @@ pub(super) struct Standing {
     /// [`told_as`] marks it: a wake tells it again when it differs. Not
     /// kept, so the first wake after coxd starts tells it again.
     told: Option<u64>,
+    /// How many of its turns ended with something for the human since
+    /// they last looked, and what the store keeps of it, which is written
+    /// only when it differs.
+    unseen: Unseen,
+    kept_unseen: Unseen,
+    /// Whether the window's float of it is open: what ends while it is,
+    /// in a window that is there, the human sees as it ends.
+    float_open: bool,
+    /// When a schedule wakes it next, if one does.
+    next: Option<Timestamp>,
+}
+
+/// What a turn of the thread came to, as its conversation tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Came {
+    /// A wake found nothing for the human: its reply ended with [`QUIET`].
+    Quiet,
+    /// A wake found something.
+    Found,
+    /// Any other turn: on a line of the human's, as one they wrote into a
+    /// wake's turn, or on what Cox told it, as the report of a chat it
+    /// opened.
+    Reported,
+}
+
+/// What the turn that started on `opener`, in which the agent last told
+/// `told`, came to.
+pub(super) fn came(opener: Option<&Entry>, told: Option<&str>) -> Came {
+    let Some(Entry::Wake(_)) = opener else {
+        return Came::Reported;
+    };
+    let last = told.and_then(|told| {
+        told.lines()
+            .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
+            .rfind(|line| !line.is_empty())
+    });
+    if last.is_some_and(|last| last.eq_ignore_ascii_case(QUIET)) {
+        Came::Quiet
+    } else {
+        Came::Found
+    }
+}
+
+/// Whether the thread rings the human, as a phone's notification or the
+/// Mac's: only as it comes to ask them something, `asks`. What a wake
+/// found and what a turn reported are counted on its pill, and ring
+/// nothing.
+pub(super) fn rings(asks: bool) -> bool {
+    asks
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -91,8 +148,10 @@ impl Standing {
     /// The thread whose conversation is kept as `kept`, going by `key` in
     /// this run, closed, its last turn cut off as `cut_off` says. What is
     /// kept of how the chat is set up is not read: its setup is
-    /// [`setup`]'s, the same whenever it is read.
-    pub(super) fn read(kept: KeptChat, key: u64, cut_off: Option<TurnEnd>) -> Self {
+    /// [`setup`]'s, the same whenever it is read. `unseen` of its turns
+    /// ended with something for the human since they last looked, as the
+    /// store keeps it.
+    pub(super) fn read(kept: KeptChat, key: u64, cut_off: Option<TurnEnd>, unseen: Unseen) -> Self {
         Self {
             slot: Slot {
                 key,
@@ -121,6 +180,10 @@ impl Standing {
                 chat: None,
             },
             told: None,
+            unseen,
+            kept_unseen: unseen,
+            float_open: false,
+            next: None,
         }
     }
 
@@ -173,6 +236,12 @@ impl Standing {
             line.push_str("\n\nThe projects, as they stand now:\n");
             line.push_str(brief.trim_end());
         }
+        let _ = write!(
+            line,
+            "\n\nWhen nothing of this needs the human, say in one line what you checked, then \
+             end your reply with a line of its own: {QUIET}. Otherwise tell them what you \
+             found, and end with no such line."
+        );
         Waking {
             wake: Wake {
                 at: now.timestamp().as_millisecond(),
@@ -191,14 +260,71 @@ impl Standing {
         self.told = Some(went.told);
     }
 
-    /// How its pill shows it: it asks, before it works, before it sleeps.
+    /// Follows a turn of it that ended as `came`: one that is not quiet
+    /// is counted, unless the human looks at the thread, `looked_at`, and
+    /// so saw it end.
+    pub(super) fn ended(&mut self, came: Came, looked_at: bool) {
+        match came {
+            Came::Quiet => {}
+            _ if looked_at => {}
+            Came::Found => self.unseen.found += 1,
+            Came::Reported => self.unseen.reported += 1,
+        }
+    }
+
+    /// The window's float of it opened, or was put away, as `open` says.
+    /// Opening it is looking.
+    pub(super) fn float(&mut self, open: bool) {
+        self.float_open = open;
+        if open {
+            self.seen();
+        }
+    }
+
+    /// Whether the human looks at it: its float is open in a window that
+    /// is there, `window`, or a phone shows it, `phone`.
+    pub(super) fn looked_at(&self, window: bool, phone: bool) -> bool {
+        (self.float_open && window) || phone
+    }
+
+    /// The human looked at it: nothing of it is unseen.
+    pub(super) fn seen(&mut self) {
+        self.unseen = Unseen::default();
+    }
+
+    /// Keeps in `store` how many of its turns ended unseen, when that
+    /// changed since it was last kept.
+    pub(super) fn keep(&mut self, store: &Store) {
+        if self.unseen == self.kept_unseen {
+            return;
+        }
+        match store.keep_standing_unseen(self.unseen) {
+            Ok(()) => self.kept_unseen = self.unseen,
+            Err(error) => {
+                tracing::error!("what ended unseen in the standing thread is not kept: {error:#}");
+            }
+        }
+    }
+
+    /// A schedule wakes it next at `next`, if one does.
+    pub(super) fn plan(&mut self, next: Option<Timestamp>) {
+        self.next = next;
+    }
+
+    /// How its pill shows it, in the order of what matters to the human:
+    /// it asks, before what ended unseen, before it works, before it
+    /// sleeps until its next wake.
     fn pill(&self, now: Instant) -> Pill {
         if self.slot.state == State::Asking {
             Pill::Asks
+        } else if !self.unseen.is_none() {
+            Pill::Unseen(self.unseen)
         } else if self.slot.at_work(now) {
             Pill::Works
         } else {
-            Pill::Sleeps
+            Pill::Sleeps {
+                next: self.next.map(Timestamp::as_millisecond),
+            }
         }
     }
 
@@ -486,6 +612,62 @@ mod tests {
         for message in taken {
             assert!(takes(&message, 7), "{message:?}");
         }
+    }
+
+    fn wake() -> Entry {
+        Entry::Wake(Wake {
+            at: 0,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        })
+    }
+
+    #[test]
+    fn a_wake_whose_reply_ends_with_the_quiet_line_found_nothing() {
+        let wake = wake();
+        let quiet = [
+            "Checked 2 pull requests.\nNOTHING TO TELL",
+            "Checked 2 pull requests.\n\nNOTHING TO TELL\n\n",
+            "nothing to tell",
+            "Checked.\n**NOTHING TO TELL**",
+            "Checked.\n`NOTHING TO TELL`.",
+        ];
+        for told in quiet {
+            assert_eq!(came(Some(&wake), Some(told)), Came::Quiet, "{told:?}");
+        }
+
+        let found = [
+            "CI failed on #540.",
+            "NOTHING TO TELL\nBut CI failed on #540.",
+            "There is NOTHING TO TELL about #540",
+        ];
+        for told in found {
+            assert_eq!(came(Some(&wake), Some(told)), Came::Found, "{told:?}");
+        }
+        assert_eq!(came(Some(&wake), None), Came::Found, "it told nothing");
+    }
+
+    #[test]
+    fn a_turn_no_wake_started_is_reported_whatever_it_ends_with() {
+        let quiet = Some("NOTHING TO TELL");
+
+        assert_eq!(
+            came(Some(&Entry::Human("anything?".to_owned())), quiet),
+            Came::Reported
+        );
+        assert_eq!(
+            came(Some(&Entry::Cox("A report.".to_owned())), quiet),
+            Came::Reported
+        );
+        assert_eq!(came(None, quiet), Came::Reported);
+    }
+
+    #[test]
+    fn only_asking_the_human_rings() {
+        assert!(rings(true));
+        assert!(!rings(false));
     }
 
     fn project(id: Option<i64>, name: &str) -> Project {
