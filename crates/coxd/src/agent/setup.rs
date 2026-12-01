@@ -36,6 +36,32 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::sketch::Sketch;
 
+/// Where a chat sits, which with its setup says what its agent gets:
+/// which of Cox's own tools, and whether a stage. Worked out as its
+/// agent starts, never kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// A chat of a project.
+    Project,
+    /// A chat of Cox's own, in no project.
+    Home,
+    /// The standing thread (see [`crate::daemon`]'s `standing`).
+    Standing,
+}
+
+impl Seat {
+    /// Whether its agent is given a stage: the relay to its browser, and
+    /// Cox's tools that show things there. The standing thread has none
+    /// the human sees.
+    #[must_use]
+    pub fn has_stage(self) -> bool {
+        match self {
+            Self::Project | Self::Home => true,
+            Self::Standing => false,
+        }
+    }
+}
+
 /// How a chat's agent is set up, as the chat that opened it said.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

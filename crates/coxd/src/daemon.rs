@@ -62,7 +62,7 @@ use crate::agent::instructions::Instructions;
 use crate::agent::mcp::{
     ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, ToolRequest, Waited, Whereabouts, Within,
 };
-use crate::agent::setup::{Policy, Setup, StageUse, Withheld, keeps_in_wiki};
+use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
 use crate::agents::Agents;
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
@@ -114,8 +114,8 @@ pub trait Spawns {
     /// absolute path, as `start` says, its browser tools reaching the
     /// chat's stage through the relay on `relay`, when given, and gives it
     /// Cox's own tools, unless the chat's setup says otherwise, but those
-    /// of a project when the chat is in none, as `in_project` says, its
-    /// subagents run as `subagents` says. A chat the human opened, not one
+    /// a chat that sits where `seat` says does not get, its subagents run
+    /// as `subagents` says. A chat the human opened, not one
     /// an agent or a sketch did, as `top_level` says, hands its work off
     /// (see [`launcher::hands_off`]).
     #[expect(clippy::too_many_arguments, reason = "what a chat's agent starts with")]
@@ -125,7 +125,7 @@ pub trait Spawns {
         start: Start,
         agent: &str,
         relay: Option<u16>,
-        in_project: bool,
+        seat: Seat,
         subagents: Subagents,
         top_level: bool,
     ) -> Spawned;
@@ -1923,12 +1923,16 @@ impl Daemon {
         };
         let agent = chat.agent_id().to_owned();
         // The first project is Cox's own chats', in none.
-        let in_project = slot.project != 0;
+        let seat = if slot.project == 0 {
+            Seat::Home
+        } else {
+            Seat::Project
+        };
         let top_level = slot.parent.is_none();
         let subagents = self.subagents_of(slot.kept, &start);
         let Spawned { agent, stage } = self
             .spawns
-            .chat(cwd, start, &agent, relay, in_project, subagents, top_level);
+            .chat(cwd, start, &agent, relay, seat, subagents, top_level);
         let also = stage.map_or_default(|mut stage| {
             let internal = self.internal.clone();
             vec![spawn(async move {
@@ -4191,7 +4195,7 @@ mod tests {
             _: Start,
             _: &str,
             _: Option<u16>,
-            _: bool,
+            _: Seat,
             _: Subagents,
             _: bool,
         ) -> Spawned {
@@ -4776,7 +4780,7 @@ mod tests {
             start: Start,
             _: &str,
             _: Option<u16>,
-            _: bool,
+            _: Seat,
             _: Subagents,
             _: bool,
         ) -> Spawned {

@@ -48,7 +48,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
-use crate::agent::setup::Setup;
+use crate::agent::setup::{Seat, Setup};
 use crate::chat::sketch::Sketch;
 
 mod bridge;
@@ -837,9 +837,9 @@ static STARTED: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the server of a chat working in `cwd`, an absolute path, which
 /// the paths the agent gives are taken from, serving the tools named in
-/// `only`, or all of them when `None`, but those of a project when the
-/// chat is in none, and the one that makes a project of a chat when it is
-/// in one, as `in_project` says, for a chat that hands its work off, or
+/// `only`, or all of them when `None`, but those a chat that sits where
+/// `seat` says does not get (see `calls::for_chat`), for a chat that
+/// hands its work off, or
 /// not, as `hands_off` says (see [`crate::daemon::hands_off`]): its
 /// subagents run in the background, and it waits for one only a while.
 /// `agent` takes the place of the agent's own tools for subagents, turned
@@ -851,25 +851,24 @@ static STARTED: AtomicU64 = AtomicU64::new(0);
 pub fn start(
     cwd: PathBuf,
     only: Option<&[String]>,
-    in_project: bool,
+    seat: Seat,
     hands_off: bool,
     replaces_agent: bool,
 ) -> anyhow::Result<ToolServer> {
-    let only = Some(calls::for_chat(only, in_project));
+    let only = Some(calls::for_chat(only, seat));
     let directory = private_directory()?;
     let socket = directory.join("mcp");
     let listener = listen(&socket).inspect_err(|_| {
         let _ = fs::remove_dir_all(&directory);
     })?;
-    let (sent, requests) = unbounded_channel();
-    let asks = sent.clone();
+    let (asks, requests) = unbounded_channel();
     let (chats, chat_requests) = unbounded_channel();
     let served = Arc::new(Served {
         cwd,
         only,
         hands_off,
         replaces_agent,
-        requests: sent,
+        requests: asks.clone(),
         chats,
     });
     // The server stops when the chat lets go of the requests.

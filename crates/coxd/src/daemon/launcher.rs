@@ -20,6 +20,7 @@ use cox_acp::McpServer;
 
 use super::{Spawned, Spawns};
 use crate::agent::mcp::{AGENT_TOOL, ToolServer};
+use crate::agent::setup::Seat;
 use crate::agent::{Agent, Start};
 use crate::agents::Agents;
 use crate::chat::judge::Starts;
@@ -59,8 +60,8 @@ impl Spawns for Launcher {
     /// says, with Cox's own tools, and the stage's through the relay on
     /// `relay`, when given, its subagents run as `subagents` says. The
     /// chat's setup, if it has one, says which of Cox's tools the agent
-    /// gets, and a chat in no project, as `in_project` says, gets none of
-    /// a project's. A chat the human opened, as `top_level` says, hands
+    /// gets, and where the chat sits, `seat`, which of them it gets at
+    /// most. A chat the human opened, as `top_level` says, hands
     /// its work off, when it can (see [`hands_off`]).
     fn chat(
         &self,
@@ -68,7 +69,7 @@ impl Spawns for Launcher {
         start: Start,
         agent: &str,
         relay: Option<u16>,
-        in_project: bool,
+        seat: Seat,
         subagents: Subagents,
         top_level: bool,
     ) -> Spawned {
@@ -76,7 +77,7 @@ impl Spawns for Launcher {
         let only = start.setup().and_then(|setup| setup.tools.as_deref());
         let hands_off = hands_off(top_level, subagents, only, self.exe.is_some());
         let replaces_agent = runs_chats(subagents, only, self.exe.is_some());
-        let server = self.server(&cwd, only, in_project, hands_off, replaces_agent);
+        let server = self.server(&cwd, only, seat, hands_off, replaces_agent);
         // What the agent gets: the MCP servers it starts to reach both.
         let tools = self.tools(&cwd, relay, server.as_ref());
         let meta = Some(session_meta(subagents, only, server.is_some()));
@@ -112,8 +113,8 @@ impl Spawns for Launcher {
 
 impl Launcher {
     /// Starts the server of Cox's own tools for a chat working in `cwd`,
-    /// serving the tools named in `only`, or all of them, but those of a
-    /// project when the chat is in none, as `in_project` says, for a chat
+    /// serving the tools named in `only`, or all of them, but those a
+    /// chat that sits where `seat` says does not get, for a chat
     /// that hands its work off, or not, as `hands_off` says, whose `agent`
     /// takes the place of the agent's own, or not, as `replaces_agent`
     /// says, and answers it with the `cox` the agent runs to reach it, or
@@ -122,13 +123,13 @@ impl Launcher {
         &self,
         cwd: &std::path::Path,
         only: Option<&[String]>,
-        in_project: bool,
+        seat: Seat,
         hands_off: bool,
         replaces_agent: bool,
     ) -> Option<(PathBuf, ToolServer)> {
         let exe = self.exe.clone()?;
         let started =
-            crate::agent::mcp::start(cwd.to_owned(), only, in_project, hands_off, replaces_agent);
+            crate::agent::mcp::start(cwd.to_owned(), only, seat, hands_off, replaces_agent);
         match started {
             Ok(server) => Some((exe, server)),
             Err(error) => {

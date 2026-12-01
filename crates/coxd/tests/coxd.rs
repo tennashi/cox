@@ -13,6 +13,7 @@ use cox_core::entry::Attachment;
 use cox_core::store::Store;
 use cox_core::tabs::{KeptTab, KeptTabs};
 use coxd::agent::Start;
+use coxd::agent::setup::Seat;
 use coxd::agents::Agents;
 use coxd::chat::judge::Starts;
 use coxd::daemon::client::{self, Connected};
@@ -39,7 +40,7 @@ impl Spawns for NoAgents {
         _: Start,
         _: &str,
         _: Option<u16>,
-        _: bool,
+        _: Seat,
         _: Subagents,
         _: bool,
     ) -> Spawned {

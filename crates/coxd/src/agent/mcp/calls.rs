@@ -17,6 +17,7 @@ use crate::agent::mcp::{
     ASKS, Answered, ChatRequest, Ended, INVALID_PARAMS, Ran, ToolRequest, Whereabouts, answered,
     answered_with_picture,
 };
+use crate::agent::setup::Seat;
 use crate::chat::sketch::Sketch;
 use crate::{raw, wiki, worktrees};
 
@@ -109,24 +110,46 @@ pub(super) fn prompt(params: &Value) -> Answered {
     }
 }
 
-/// The names of the tools a chat gets, in a project or in none, as
-/// `in_project` says: those named in `only`, or all of them, but the ones
-/// that propose a name for the chat's project, what it is and its icon,
-/// and the one that reads the project's other chats, for a chat in none,
-/// and the one
-/// that proposes a project to make of the chat, for a chat in one.
-pub(super) fn for_chat(only: Option<&[String]>, in_project: bool) -> Vec<String> {
-    let left_out: &[&str] = if in_project {
-        &[PROPOSE_PROJECT]
-    } else {
-        &[PROPOSE_NAME, PROPOSE_ABOUT, PROPOSE_ICON, READ_CHAT]
+/// What the standing thread's agent gets of Cox's own tools: opening
+/// chats and hearing them, reading and marking done the chats it sees,
+/// the wikis, and what research keeps. A list of what it gets, not of
+/// what it does not: it runs with no human there, and a tool Cox adds
+/// later is not its until it is put here. So it gets nothing that shows
+/// on a stage or runs in the window's terminal, and nothing that proposes
+/// of a project or makes one of the chat, which would move it into one.
+const STANDING_TOOLS: &[&str] = &[
+    subagent::AGENT,
+    subagent::AGENT_REPORT,
+    subagent::AGENT_CONTINUE,
+    subagent::AGENT_STOP,
+    READ_CHAT,
+    RESOLVE_CHAT,
+    WIKI_SEARCH,
+    WIKI_READ,
+    WIKI_WRITE,
+    RAW_KEEP,
+    RAW_SEARCH,
+    RAW_READ,
+];
+
+/// The names of the tools a chat gets, where it sits, as `seat` says:
+/// of those named in `only`, or of all of them, a chat of a project gets
+/// all but the one that proposes a project to make of the chat; a chat
+/// in none, all but the ones that propose a name for the chat's project,
+/// what it is and its icon, and the one that reads the project's other
+/// chats; and the standing thread, only [`STANDING_TOOLS`].
+pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
+    let gets = |name: &str| match seat {
+        Seat::Project => name != PROPOSE_PROJECT,
+        Seat::Home => ![PROPOSE_NAME, PROPOSE_ABOUT, PROPOSE_ICON, READ_CHAT].contains(&name),
+        Seat::Standing => STANDING_TOOLS.contains(&name),
     };
     tools(only, false)
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|tool| tool.get("name")?.as_str())
-        .filter(|name| !left_out.contains(name))
+        .filter(|name| gets(name))
         .map(str::to_owned)
         .collect()
 }
@@ -2756,16 +2779,42 @@ mod tests {
 
     #[test]
     fn a_chat_in_no_project_gets_no_tool_to_say_what_its_project_is() {
-        let none = for_chat(None, false);
+        let none = for_chat(None, Seat::Home);
         assert!(!none.iter().any(|name| {
             [PROPOSE_ABOUT, PROPOSE_NAME, PROPOSE_ICON, READ_CHAT].contains(&name.as_str())
         }));
         assert!(none.iter().any(|name| name == PROPOSE_PROJECT));
-        let some = for_chat(None, true);
+        let some = for_chat(None, Seat::Project);
         assert!(some.iter().any(|name| name == PROPOSE_ABOUT));
         assert!(some.iter().any(|name| name == PROPOSE_ICON));
         assert!(some.iter().any(|name| name == READ_CHAT));
         assert!(!some.iter().any(|name| name == PROPOSE_PROJECT));
+    }
+
+    #[test]
+    fn the_standing_thread_gets_only_the_tools_listed_for_it() {
+        let standing = for_chat(None, Seat::Standing);
+
+        assert_eq!(standing.len(), STANDING_TOOLS.len(), "{standing:?}");
+        assert!(standing.iter().any(|name| name == subagent::AGENT));
+        assert!(standing.iter().any(|name| name == WIKI_READ));
+        for withheld in [
+            PROPOSE_PROJECT,
+            PROPOSE_NAME,
+            PROPOSE_ABOUT,
+            PROPOSE_ICON,
+            PROPOSE_GOAL,
+            SHOW_MEDIA,
+            RUN_COMMAND,
+            START_SKETCH,
+            MAKE_WORKTREE,
+            RENAME_CHAT,
+        ] {
+            assert!(!standing.iter().any(|name| name == withheld), "{withheld}");
+        }
+        // What its setup names narrows it further, and widens nothing.
+        let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
+        assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
     }
 
     #[tokio::test]
