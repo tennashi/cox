@@ -359,6 +359,7 @@ pub fn open_window(
         cox::chat::view::bind_keys(cx);
         cox::settings::view::bind_keys(cx);
         cox::workspace::bind_keys(cx);
+        cox::float::bind_keys(cx);
     });
     open_bound(cx, home, kept, fakes, stages)
 }

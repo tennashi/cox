@@ -20,6 +20,7 @@ pub enum Icon {
     Flow,
     Folder,
     Globe,
+    Hide,
     Inbox,
     Map,
     Phone,
@@ -35,7 +36,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::Bell,
         Self::Bolt,
         Self::Book,
@@ -47,6 +48,7 @@ impl Icon {
         Self::Flow,
         Self::Folder,
         Self::Globe,
+        Self::Hide,
         Self::Inbox,
         Self::Map,
         Self::Phone,
@@ -75,6 +77,7 @@ impl Icon {
             Self::Flow => "icons/flow.svg",
             Self::Folder => "icons/folder.svg",
             Self::Globe => "icons/globe.svg",
+            Self::Hide => "icons/hide.svg",
             Self::Inbox => "icons/inbox.svg",
             Self::Map => "icons/map.svg",
             Self::Phone => "icons/phone.svg",
@@ -104,6 +107,7 @@ impl Icon {
             Self::Flow => include_bytes!("../../assets/icons/flow.svg"),
             Self::Folder => include_bytes!("../../assets/icons/folder.svg"),
             Self::Globe => include_bytes!("../../assets/icons/globe.svg"),
+            Self::Hide => include_bytes!("../../assets/icons/hide.svg"),
             Self::Inbox => include_bytes!("../../assets/icons/inbox.svg"),
             Self::Map => include_bytes!("../../assets/icons/map.svg"),
             Self::Phone => include_bytes!("../../assets/icons/phone.svg"),

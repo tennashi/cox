@@ -576,6 +576,9 @@ pub struct Workspace {
     /// with the keyboard.
     stage_card: FocusHandle,
     chat_card: FocusHandle,
+    /// The standing thread, apart from the chats: its float over the
+    /// stage.
+    pub(crate) float: crate::float::Float,
     /// Show the chat of a stage's tab that the human asks a stage to.
     shows_chats: Vec<Subscription>,
     /// Whether the daemon listed the chats to the window yet: the first
@@ -647,6 +650,7 @@ impl Workspace {
             }
         });
         let asking_maps = Self::asking_maps(cx);
+        let float = crate::float::Float::new(link.clone(), agents.clone(), cx);
         Self {
             projects: vec![Project {
                 id: None,
@@ -702,6 +706,7 @@ impl Workspace {
             line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
             stage_card: cx.focus_handle(),
             chat_card: cx.focus_handle(),
+            float,
             shows_chats: Vec::new(),
             listed: false,
             chat_names: Rc::default(),
@@ -764,7 +769,11 @@ impl Workspace {
         match message {
             FromDaemon::Listing(listing) => self.list(listing, window, cx),
             FromDaemon::Patch { key, patch } => {
-                if let Some(view) = self.chat(key).and_then(Chat::view) {
+                let view = self
+                    .chat(key)
+                    .and_then(Chat::view)
+                    .or_else(|| self.float.view_of(key));
+                if let Some(view) = view.cloned() {
                     view.update(cx, |view, cx| view.apply(patch, cx));
                 }
             }
@@ -777,7 +786,7 @@ impl Workspace {
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
-                let shown = self.shown().map(Chat::key) == Some(key);
+                let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);
                 let seen = shown && window.is_window_active();
                 if !seen && let Some(notices) = cx.try_global::<AppNotices>() {
                     notices.0.notify(key, &name, &body);
@@ -825,8 +834,10 @@ impl Workspace {
             github,
             chosen,
             pulls,
+            standing,
             ..
         } = listing;
+        self.float.follow(standing, window, cx);
         self.github = github;
         self.pulls = pulls;
         self.list_projects(projects);
@@ -1663,10 +1674,31 @@ impl Workspace {
         }
     }
 
+    /// The standing thread's float (see [`crate::float`]).
+    #[must_use]
+    pub const fn float(&self) -> &crate::float::Float {
+        &self.float
+    }
+
+    /// Summons the standing thread's float, or puts it away while it has
+    /// the keyboard.
+    pub fn toggle_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let otherwise = self.focus_handle(cx);
+        self.float.toggle(&otherwise, window, cx);
+    }
+
+    /// Puts the standing thread's float away to its pill.
+    pub fn hide_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let otherwise = self.focus_handle(cx);
+        self.float.hide(&otherwise, window, cx);
+    }
+
     /// Shows the chat `key` names, bringing it back to the list if it was
     /// archived, as a click on what it told the human does.
     pub fn reveal(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.index_of(key) {
+        if self.float.key() == Some(key) {
+            self.float.summon(window, cx);
+        } else if let Some(index) = self.index_of(key) {
             self.show(index, window, cx);
         } else if self.archived.iter().any(|chat| chat.key == key) {
             self.tell(ToDaemon::Archive {

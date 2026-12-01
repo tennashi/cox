@@ -125,11 +125,14 @@ pub enum Kept {
     /// How wide the human made the parts of the window (see
     /// `cox::widths`).
     Window,
+    /// Whether the standing thread's float is open in the window, and
+    /// where the human put it (see `cox::float`).
+    Float,
 }
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Settings,
         Self::Agents,
         Self::Servers,
@@ -159,6 +162,7 @@ impl Kept {
         Self::IndexerDownloads,
         Self::IndexBuilds,
         Self::Window,
+        Self::Float,
     ];
 
     /// Where it is kept, from the folder Cox keeps what lasts in.
@@ -194,6 +198,7 @@ impl Kept {
             Self::IndexerDownloads => "cache/indexers",
             Self::IndexBuilds => "cache/index-builds",
             Self::Window => "state/window.json",
+            Self::Float => "state/float.json",
         }
     }
 }

@@ -360,6 +360,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::stage::bind_keys(cx);
     crate::stage::page::address::bind_keys(cx);
     crate::workspace::bind_keys(cx);
+    crate::float::bind_keys(cx);
     // After the window's, which a terminal's own keys stand before.
     crate::stage::terminal::bind_keys(cx);
     crate::stage::playground::bind_keys(cx);

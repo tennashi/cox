@@ -1,0 +1,377 @@
+//! A human talking to the standing thread in its float over the stage,
+//! with the agents faked in memory.
+
+#[expect(dead_code, reason = "these tests use only part of the fake agent")]
+mod fake_agent;
+#[expect(dead_code, reason = "these tests use only part of the fake daemon")]
+mod fake_daemon;
+use coxd::testing::scratch;
+use coxd::testing::waits;
+
+use cox::chat::view::ChatView;
+use cox::float::{Kept as KeptFloat, Place};
+use cox::workspace::Workspace;
+use cox_core::store::Unseen;
+use coxd::chat::conversation::{Entry, State};
+use coxd::daemon::wire::Pill;
+use coxd::storage;
+use fake_daemon::{Agents, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
+use gpui::{
+    Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
+};
+use waits::given_up;
+
+/// Opens the window on a chat of Cox's own, with a stand-in for its
+/// stage, its input holding the keyboard.
+fn open(cx: &mut TestAppContext) -> (Agents, Entity<Workspace>, &mut VisualTestContext) {
+    let fakes = Fakes::default();
+    let agents = fakes.agents.clone();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::Memory, fakes, stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    (agents, workspace, cx)
+}
+
+/// The view of the chat shown.
+fn shown(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> Entity<ChatView> {
+    settled(cx, workspace);
+    workspace.read_with(cx, |workspace, _| {
+        let chat = workspace.shown().expect("a chat is shown");
+        chat.view().expect("the chat shown has a view").clone()
+    })
+}
+
+/// The view of the standing thread's conversation, in the float.
+fn thread(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> Entity<ChatView> {
+    settled(cx, workspace);
+    workspace.read_with(cx, |workspace, _| {
+        let view = workspace.float().view();
+        view.expect("the float shows the thread").clone()
+    })
+}
+
+/// Where what `selector` names is drawn, once the daemon has settled.
+fn at(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    selector: &'static str,
+) -> gpui::Bounds<Pixels> {
+    settled(cx, workspace);
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+fn click(cx: &mut VisualTestContext, workspace: &Entity<Workspace>, selector: &'static str) {
+    let position = at(cx, workspace, selector).center();
+    cx.simulate_click(position, Modifiers::none());
+}
+
+/// Drags the left button from `from` by `by`, in two moves.
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(from + by * 0.5, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(from + by, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(from + by, MouseButton::Left, Modifiers::none());
+}
+
+/// Waits until a turn of the conversation `view` shows has ended.
+async fn wait_for_turn(cx: &mut VisualTestContext, view: &Entity<ChatView>) {
+    settle(cx).await;
+    let (_waiting, timeout) = given_up();
+    tokio::select! {
+        () = cx.condition(view, |view, _| {
+            matches!(view.conversation().state(), State::Idle | State::Closed)
+                && !view.conversation().entries().is_empty()
+        }) => {}
+        _ = timeout => {
+            let told = view.read_with(cx, |view, cx| {
+                format!(
+                    "{:?} {:?} input {:?}",
+                    view.conversation().state(),
+                    view.conversation().entries(),
+                    view.input().read(cx).text()
+                )
+            });
+            panic!("the agent never answered: {told}")
+        }
+    }
+    settle(cx).await;
+}
+
+fn humans_lines(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        view.conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Human(line) => Some(line.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn kept_float() -> KeptFloat {
+    KeptFloat::read(&storage::path(storage::Kept::Float).expect("the test keeps its data"))
+}
+
+fn has_keyboard(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> bool {
+    settled(cx, workspace);
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.float().has_keyboard(window, cx)
+    })
+}
+
+#[gpui::test]
+async fn the_key_opens_the_float_on_the_standing_thread_and_hide_puts_it_away(
+    cx: &mut TestAppContext,
+) {
+    let (agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    at(cx, &workspace, "float-pill");
+    workspace.read_with(cx, |workspace, _| {
+        assert!(!workspace.float().is_open());
+        assert_eq!(workspace.float().key(), None, "nothing made the thread yet");
+    });
+
+    cx.simulate_keystrokes("secondary-j");
+
+    assert!(has_keyboard(cx, &workspace), "its composer takes the keys");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    assert_eq!(humans_lines(cx, &thread), ["hello Cox"]);
+    assert_eq!(
+        humans_lines(cx, &chat),
+        [""; 0],
+        "the chat shown heard none"
+    );
+    let prompted: Vec<bool> = agents
+        .borrow()
+        .iter()
+        .map(|agent| agent.prompts().concat().contains("hello Cox"))
+        .collect();
+    assert_eq!(
+        prompted,
+        [false, true],
+        "the line went to the thread's agent"
+    );
+    // It is in no list of chats.
+    workspace.read_with(cx, |workspace, _| {
+        let listed: Vec<u64> = workspace.listed().map(|(chat, _)| chat.key()).collect();
+        let key = workspace.float().key().expect("the thread is listed apart");
+        assert!(!listed.contains(&key));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(workspace.float().pill(), Some(Pill::Sleeps { next: None }));
+    });
+    assert!(kept_float().open);
+
+    click(cx, &workspace, "float-hide");
+
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
+    assert!(!kept_float().open);
+    let back = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| assert!(back.is_focused(window), "the chat's input has the keys"));
+    // The pill opens it again, on the same conversation.
+    click(cx, &workspace, "float-pill");
+    assert!(has_keyboard(cx, &workspace));
+    assert_eq!(humans_lines(cx, &thread), ["hello Cox"]);
+}
+
+#[gpui::test]
+fn the_key_brings_the_keyboard_to_an_open_float_before_it_hides_it(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    assert!(has_keyboard(cx, &workspace));
+    let back = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| window.focus(&back));
+    assert!(!has_keyboard(cx, &workspace));
+
+    cx.simulate_keystrokes("secondary-j");
+
+    assert!(has_keyboard(cx, &workspace));
+    workspace.read_with(cx, |workspace, _| assert!(workspace.float().is_open()));
+
+    cx.simulate_keystrokes("secondary-j");
+
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
+}
+
+#[gpui::test]
+fn the_float_stays_over_the_stage_as_it_is_moved_and_keeps_its_place(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let (stage, panel) = (
+        at(cx, &workspace, "stage-panel"),
+        at(cx, &workspace, "chat-panel"),
+    );
+    let float = at(cx, &workspace, "float");
+    assert!(stage.contains(&float.origin) && stage.contains(&float.bottom_right()));
+
+    // Toward the chat's card, further than the stage is wide.
+    let head = at(cx, &workspace, "float-head");
+    drag(
+        cx,
+        head.origin + point(px(120.), px(20.)),
+        point(px(2000.), px(-40.)),
+    );
+
+    let moved = at(cx, &workspace, "float");
+    assert!(moved.left() > float.left(), "the head moved it");
+    assert_eq!(moved.size, float.size);
+    assert!(moved.right() < panel.left(), "never over the chat's card");
+    assert!(stage.contains(&moved.origin) && stage.contains(&moved.bottom_right()));
+    assert!(kept_float().place.at.is_some(), "where it was left is kept");
+    // Put away and opened again, it is where it was left.
+    click(cx, &workspace, "float-hide");
+    click(cx, &workspace, "float-pill");
+    assert_eq!(at(cx, &workspace, "float"), moved);
+
+    let corner = at(cx, &workspace, "float-corner");
+    drag(cx, corner.center(), point(px(-100.), px(-50.)));
+
+    let resized = at(cx, &workspace, "float");
+    assert_eq!(resized.origin, moved.origin);
+    assert_eq!(resized.size.width, moved.size.width - px(100.));
+    assert_eq!(resized.size.height, moved.size.height - px(50.));
+    assert_eq!(
+        kept_float().place.size,
+        (
+            f32::from(resized.size.width),
+            f32::from(resized.size.height)
+        )
+    );
+}
+
+#[gpui::test]
+fn the_float_opens_as_it_was_when_the_window_closed(cx: &mut TestAppContext) {
+    scratch::data();
+    let place = Place {
+        at: Some((40., 60.)),
+        size: (420., 320.),
+    };
+    let file = storage::path(storage::Kept::Float).unwrap();
+    KeptFloat { open: true, place }.write(&file).unwrap();
+
+    let (_agents, workspace, cx) = open(cx);
+
+    let chat = shown(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| {
+        assert!(workspace.float().is_open());
+        assert_eq!(workspace.float().place(), place);
+        assert!(
+            workspace.float().view().is_some(),
+            "on the thread, made for it"
+        );
+    });
+    let float = at(cx, &workspace, "float");
+    assert_eq!(float.size, gpui::size(px(420.), px(320.)));
+    // It takes the keyboard only when the human summons it.
+    let input = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| assert!(input.is_focused(window)));
+}
+
+#[gpui::test]
+async fn the_float_stays_put_away_until_the_human_opens_it(cx: &mut TestAppContext) {
+    let (agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &chat).await;
+
+    workspace.read_with(cx, |workspace, _| {
+        assert!(!workspace.float().is_open());
+        assert_eq!(workspace.float().key(), None);
+    });
+    assert_eq!(agents.borrow().len(), 1, "no agent started for the thread");
+    assert_eq!(kept_float(), KeptFloat::default());
+}
+
+fn pill(cx: &mut VisualTestContext) -> Option<Pill> {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+        workspace.read(cx).float().pill()
+    })
+}
+
+#[gpui::test]
+async fn a_turn_that_ends_with_the_float_put_away_is_counted_on_the_pill_until_it_opens(
+    cx: &mut TestAppContext,
+) {
+    let (_agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    assert_eq!(
+        pill(cx),
+        Some(Pill::Sleeps { next: None }),
+        "the human saw it end"
+    );
+
+    // Put away before the answer comes.
+    cx.simulate_input("and again");
+    cx.simulate_keystrokes("enter");
+    workspace.update_in(cx, Workspace::hide_float);
+
+    let counted = Pill::Unseen(Unseen {
+        found: 0,
+        reported: 1,
+    });
+    settle_until(cx, |cx| pill(cx) == Some(counted)).await;
+    at(cx, &workspace, "float-says");
+
+    click(cx, &workspace, "float-pill");
+
+    settle_until(cx, |cx| pill(cx) == Some(Pill::Sleeps { next: None })).await;
+    assert_eq!(humans_lines(cx, &thread), ["hello Cox", "and again"]);
+    // Put away with nothing new, it counts nothing.
+    click(cx, &workspace, "float-hide");
+    settled(cx, &workspace);
+    assert_eq!(pill(cx), Some(Pill::Sleeps { next: None }));
+}
+
+#[gpui::test]
+async fn the_thread_asks_on_the_pill_and_the_float_takes_the_answer(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("permission");
+    cx.simulate_keystrokes("enter");
+    workspace.update_in(cx, Workspace::hide_float);
+    settle_until(cx, |cx| pill(cx) == Some(Pill::Asks)).await;
+    at(cx, &workspace, "float-says");
+
+    cx.simulate_keystrokes("secondary-j");
+
+    assert!(has_keyboard(cx, &workspace), "the float takes the answer");
+    // Put away and summoned while it asks, it has the keyboard still.
+    cx.simulate_keystrokes("secondary-j");
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
+    cx.simulate_keystrokes("secondary-j");
+    assert!(
+        has_keyboard(cx, &workspace),
+        "the float takes the answer again"
+    );
+    cx.simulate_keystrokes("1");
+    wait_for_turn(cx, &thread).await;
+    assert_eq!(pill(cx), Some(Pill::Sleeps { next: None }));
+    // The key puts it away again: it had the keyboard all along.
+    cx.simulate_keystrokes("secondary-j");
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
+}
