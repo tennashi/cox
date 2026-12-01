@@ -15,13 +15,18 @@
 //!   [`brief`]). Which of Cox's tools it gets is its seat's (see
 //!   [`crate::agent::setup::Seat::Standing`]);
 //! - which project a chat it opens is of ([`project_named`]): the one it
-//!   names, of those it was told, since it is in none itself.
+//!   names, of those it was told, since it is in none itself;
+//! - how a schedule wakes it ([`Standing::wake`]): with a line of the
+//!   schedule's, when it neither works nor asks.
 
 use std::fmt::Write as _;
+use std::hash::{Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use cox_core::entry::{Wake, WokenBy};
 use cox_core::store::{KeptChat, TurnEnd};
+use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
 use super::{Behind, Project, Slot, Whose, pulls, working};
@@ -69,6 +74,17 @@ pub(super) struct Standing {
     /// Always of no project, with no parent, the human's, not done, with
     /// no goal, set up as [`setup`] says.
     slot: Slot,
+    /// What its agent was last told of the projects in a wake's line, as
+    /// [`told_as`] marks it: a wake tells it again when it differs. Not
+    /// kept, so the first wake after coxd starts tells it again.
+    told: Option<u64>,
+}
+
+/// A wake to send the thread's agent, and what to keep once it went.
+pub(super) struct Waking {
+    pub wake: Wake,
+    /// What its line tells of the projects, as [`Standing::told`] keeps it.
+    told: u64,
 }
 
 impl Standing {
@@ -104,6 +120,7 @@ impl Standing {
                 cut_off,
                 chat: None,
             },
+            told: None,
         }
     }
 
@@ -119,6 +136,59 @@ impl Standing {
 
     pub(super) fn slot_mut(&mut self) -> &mut Slot {
         &mut self.slot
+    }
+
+    /// Whether a wake goes in at `now`: its agent takes no turn, runs
+    /// nothing by itself, and asks the human nothing.
+    pub(super) fn wakeable(&self, now: Instant) -> bool {
+        !self.slot.at_work(now) && self.slot.state != State::Asking
+    }
+
+    /// The wake of the schedule `name`, which asks `text`, run `now`, and
+    /// last `last`, if it ran: the line its agent is sent says which
+    /// schedule woke it, what the schedule asks, with `{name}`, `{now}`
+    /// and `{last}` filled in as in a schedule's chat, and the projects as
+    /// `brief` tells them, when that differs from what a wake last told.
+    pub(super) fn wake(
+        &self,
+        name: &str,
+        text: &str,
+        now: &Zoned,
+        last: Option<Timestamp>,
+        brief: &str,
+    ) -> Waking {
+        let at = |when: &Zoned| when.strftime("%Y-%m-%d %H:%M").to_string();
+        let mut line = format!("Woken by the schedule {name}, at {}", at(now));
+        match last {
+            Some(last) => {
+                let last = last.to_zoned(now.time_zone().clone());
+                let _ = write!(line, "; it last woke you at {}.", at(&last));
+            }
+            None => line.push_str(", for the first time."),
+        }
+        line.push_str("\n\n");
+        line.push_str(&crate::schedule::line(text, name, now, last));
+        let told = told_as(brief);
+        if self.told != Some(told) {
+            line.push_str("\n\nThe projects, as they stand now:\n");
+            line.push_str(brief.trim_end());
+        }
+        Waking {
+            wake: Wake {
+                at: now.timestamp().as_millisecond(),
+                by: WokenBy::Schedule {
+                    name: name.to_owned(),
+                },
+                line,
+            },
+            told,
+        }
+    }
+
+    /// Keeps what the wake `went`, whose line went to the agent, told it
+    /// of the projects.
+    pub(super) fn told(&mut self, went: &Waking) {
+        self.told = Some(went.told);
     }
 
     /// How its pill shows it: it asks, before it works, before it sleeps.
@@ -217,6 +287,14 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::EndSketch { key, .. }
         | ToDaemon::SaveToWiki { key } => *key != standing,
     }
+}
+
+/// What marks `brief`, what the agent is told of the projects, to tell
+/// whether it changed since a wake last told it.
+fn told_as(brief: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    brief.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The projects the thread's agent is told, and opens chats in, each

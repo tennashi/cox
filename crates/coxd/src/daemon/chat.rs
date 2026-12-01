@@ -698,18 +698,22 @@ impl Chat {
             .collect();
         triggers
             .into_iter()
-            .map(|trigger| {
+            .filter_map(|trigger| {
+                let does = match trigger.by {
+                    By::Shell => Does::Run(trigger.text.trim().to_owned()),
+                    By::This => Does::Tell(trigger.text.trim().to_owned()),
+                    By::New { .. } => Does::Ask(trigger.text.trim().to_owned()),
+                    // Only a schedule wakes the standing thread, and a
+                    // schedule is due on no chat's event.
+                    By::Standing => return None,
+                };
                 let due = Due {
                     name: trigger.name.clone(),
                     file: trigger.file.clone(),
-                    does: match trigger.by {
-                        By::Shell => Does::Run(trigger.text.trim().to_owned()),
-                        By::This => Does::Tell(trigger.text.trim().to_owned()),
-                        By::New { .. } => Does::Ask(trigger.text.trim().to_owned()),
-                    },
+                    does,
                 };
                 self.due.insert(trigger.file.clone(), trigger);
-                due
+                Some(due)
             })
             .collect()
     }

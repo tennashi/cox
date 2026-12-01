@@ -2798,7 +2798,8 @@ impl Daemon {
     /// each run, in the project of the folder it works in, or of Cox's
     /// own, on the trigger's text, sent in the human's place, its agent
     /// going on unasked with what the trigger allows (see
-    /// [`crate::schedule`]).
+    /// [`crate::schedule`]). One of the human's that says `by: standing`
+    /// wakes the standing thread instead (see [`Self::wake_standing`]).
     fn run_schedules(&mut self, workflow: &Path, now: &jiff::Zoned) {
         // The first is Cox's own, in the home.
         let home = self.projects[0].folder.clone();
@@ -2818,8 +2819,17 @@ impl Daemon {
             .take()
             .unwrap_or_else(|| crate::schedule::Ran::read(storage::path(storage::Kept::Schedules)));
         for (trigger, works) in scheduled {
-            let (Some(cron), By::New { allow, reject, .. }) = (trigger.cron(), &trigger.by) else {
+            let Some(cron) = trigger.cron() else {
                 continue;
+            };
+            let (allow, reject) = match &trigger.by {
+                By::New { allow, reject, .. } => (allow, reject),
+                By::Standing => {
+                    self.wake_standing(&trigger, cron, &mut ran, now);
+                    continue;
+                }
+                // No schedule is read as either.
+                By::Shell | By::This => continue,
             };
             let id = trigger.file.display().to_string();
             let at_work = self
@@ -2865,6 +2875,58 @@ impl Daemon {
             self.scheduled.insert(id, key);
         }
         self.ran = Some(ran);
+    }
+
+    /// Wakes the standing thread, made now if there was none, on
+    /// `trigger`, a schedule of `cron` that is due `now` as `ran` keeps
+    /// its last run, when the thread neither works nor asks. The run is
+    /// kept as run only once the line went: a wake that came due while
+    /// the thread was at work or asking stays due, and goes once when it
+    /// is free, however many of its times passed, as a run Cox missed
+    /// while the machine slept does.
+    fn wake_standing(
+        &mut self,
+        trigger: &crate::trigger::Trigger,
+        cron: &crate::schedule::Cron,
+        ran: &mut crate::schedule::Ran,
+        now: &jiff::Zoned,
+    ) {
+        let id = trigger.file.display().to_string();
+        let last = ran.last(&id);
+        if !cron.due(last, now) {
+            return;
+        }
+        let Some(key) = self.standing_made() else {
+            return;
+        };
+        let brief = standing::brief(&self.projects, &self.chats, &self.project_pulls(), key);
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        if !standing.wakeable(Instant::now()) {
+            tracing::debug!(
+                schedule = id,
+                "a wake waits: the standing thread is not free"
+            );
+            return;
+        }
+        let waking = standing.wake(&trigger.name, &trigger.text, now, last, &brief);
+        let _ = self.start_again(key);
+        let went = self
+            .chat(key)
+            .is_some_and(|chat| chat.woken(waking.wake.clone()));
+        if !went {
+            tracing::warn!(
+                schedule = id,
+                "a wake did not go: the standing thread's agent takes no line"
+            );
+            return;
+        }
+        tracing::info!(schedule = id, "a schedule wakes the standing thread");
+        ran.ran(&id, now.timestamp());
+        if let Some(standing) = &mut self.standing {
+            standing.told(&waking);
+        }
     }
 
     /// Takes the window of the connection `id`, which says `hello`, to
@@ -9397,5 +9459,279 @@ mod tests {
         assert_eq!(listed.key, thread, "the phone is told the list with it");
         assert_eq!(key_of(&mut daemon, listed.kept), thread);
         assert_eq!(store.chats().unwrap(), [], "no chat is kept for it");
+    }
+
+    /// A workflow in `home` whose one schedule, `hourly`, wakes the
+    /// standing thread on each hour, asking it to look, and the workflow's
+    /// folder.
+    fn hourly_wakes(home: &Path) -> PathBuf {
+        let workflow = home.join("workflow");
+        let triggers = workflow.join(crate::trigger::TRIGGERS);
+        std::fs::create_dir_all(&triggers).unwrap();
+        std::fs::write(
+            triggers.join("hourly.md"),
+            "---\non: {schedule: {cron: \"0 * * * *\"}}\nby: standing\n---\n\
+             Look at what changed since {last}.\n",
+        )
+        .unwrap();
+        workflow
+    }
+
+    /// The first of December 2026, at `time`, as `09:00`.
+    fn at(time: &str) -> jiff::Zoned {
+        format!("2026-12-01T{time}:00[UTC]").parse().unwrap()
+    }
+
+    /// The wakes the standing thread's conversation keeps, each by the
+    /// time it woke, as `09:00`, and its line.
+    fn wakes(daemon: &mut Daemon) -> Vec<(String, String)> {
+        let key = daemon.standing.as_ref().expect("the thread is made").key();
+        let chat = daemon.chat(key).expect("its conversation is read");
+        chat.conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Wake(wake) => Some((
+                    jiff::Timestamp::from_millisecond(wake.at)
+                        .unwrap()
+                        .strftime("%H:%M")
+                        .to_string(),
+                    wake.line.clone(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Has the standing thread's agent, the last started, end its turn
+    /// saying `reply`.
+    fn thread_ends(agents: &PlayedAgents, reply: &str) {
+        let agents = agents.0.borrow();
+        tells(
+            agents.last().expect("its agent started"),
+            [
+                AgentEvent::ReplyText(reply.to_owned()),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_schedule_by_standing_wakes_the_standing_thread_on_its_text_and_opens_no_chat() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let (store, _) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let chats = daemon.chats.len();
+
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            // The thread is made for it, and its agent is sent the wake's
+            // line as its turn: which schedule, what it asks, the projects.
+            assert_eq!(daemon.chats.len(), chats, "no chat opens for the run");
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1);
+            let (when, line) = &woken[0];
+            assert_eq!(when, "09:00");
+            assert!(
+                line.starts_with(
+                    "Woken by the schedule hourly, at 2026-12-01 09:00, for the first time.\n\n\
+                     Look at what changed since never."
+                ),
+                "{line}"
+            );
+            assert!(line.contains("- shop, in "), "{line}");
+            let sent: Vec<String> = {
+                let mut agents = agents.0.borrow_mut();
+                assert_eq!(agents.len(), 1);
+                assert_eq!(agents[0].seat, Seat::Standing);
+                std::iter::from_fn(|| agents[0].commands.try_recv().ok())
+                    .filter_map(|command| match command {
+                        crate::agent::Command::Prompt(prompt) => Some(prompt.text),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(sent, std::slice::from_ref(line));
+            assert_eq!(
+                daemon
+                    .slot(daemon.standing.as_ref().unwrap().key())
+                    .unwrap()
+                    .state,
+                State::Busy
+            );
+
+            // The same minute again, and the minutes before its next time,
+            // wake it no more.
+            thread_ends(&agents, "Nothing changed.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("09:00"));
+            daemon.run_schedules(&workflow, &at("09:59"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 1);
+
+            // Its next time wakes it again, in the same conversation, told
+            // when it last ran, and not the projects, which stand as told.
+            daemon.run_schedules(&workflow, &at("10:00"));
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert_eq!(
+                woken[1].1,
+                "Woken by the schedule hourly, at 2026-12-01 10:00; it last woke you at \
+                 2026-12-01 09:00.\n\nLook at what changed since 2026-12-01 09:00."
+            );
+            assert_eq!(agents.0.borrow().len(), 1, "the one agent goes on");
+        });
+    }
+
+    #[test]
+    fn a_wake_tells_the_projects_again_once_they_changed() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Nothing changed.");
+            pump(&mut daemon, &mut heard).await;
+
+            // A chat of a project starts to work.
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("10:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert!(
+                woken[1]
+                    .1
+                    .contains("The projects, as they stand now:\n- shop, in ")
+                    && woken[1].1.contains("chats: \"work\" (at work)"),
+                "{}",
+                woken[1].1
+            );
+        });
+    }
+
+    #[test]
+    fn a_wake_that_comes_due_while_the_standing_thread_works_or_asks_goes_once_it_is_free() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.run_schedules(&workflow, &at("08:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Nothing changed.");
+            pump(&mut daemon, &mut heard).await;
+            let thread = daemon.standing.as_ref().unwrap().key();
+
+            // The human's line has it at work as three of its times pass,
+            // and then it asks them something.
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("09:00"));
+            daemon.run_schedules(&workflow, &at("10:00"));
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.slot(thread).unwrap().state, State::Asking);
+            daemon.run_schedules(&workflow, &at("11:00"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                wakes(&mut daemon).len(),
+                1,
+                "none went while it was not free"
+            );
+
+            // Free again, it is woken once for the three, told when the
+            // schedule last woke it, and not again until its next time.
+            daemon.act(ToDaemon::Choose {
+                key: thread,
+                index: 0,
+            });
+            thread_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("11:01"));
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert_eq!(woken[1].0, "11:01");
+            assert!(
+                woken[1].1.contains("it last woke you at 2026-12-01 08:00."),
+                "{}",
+                woken[1].1
+            );
+            thread_ends(&agents, "Nothing changed.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("11:02"));
+            daemon.run_schedules(&workflow, &at("11:59"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 2);
+        });
+    }
+
+    #[test]
+    fn a_wake_that_waited_as_coxd_stopped_goes_once_coxd_starts_again() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            {
+                let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+                daemon.run_schedules(&workflow, &at("08:00"));
+                pump(&mut daemon, &mut heard).await;
+                tells(
+                    agents.0.borrow().last().unwrap(),
+                    [AgentEvent::Opened {
+                        id: "standing-1".to_owned(),
+                        how: crate::agent::Opened::New,
+                        steers: false,
+                    }],
+                );
+                thread_ends(&agents, "Nothing changed.");
+                pump(&mut daemon, &mut heard).await;
+                let thread = daemon.standing.as_ref().unwrap().key();
+                submit(&mut daemon, thread);
+                pump(&mut daemon, &mut heard).await;
+                // Its time passes while it works, and coxd stops.
+                daemon.run_schedules(&workflow, &at("09:00"));
+                pump(&mut daemon, &mut heard).await;
+                assert_eq!(wakes(&mut daemon).len(), 1);
+            }
+
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            daemon.run_schedules(&workflow, &at("09:20"));
+            pump(&mut daemon, &mut heard).await;
+
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2, "the wake that waited goes");
+            assert_eq!(woken[1].0, "09:20");
+            assert_eq!(
+                agents.0.borrow().last().unwrap().resumes.as_deref(),
+                Some("standing-1"),
+                "in the session it had"
+            );
+        });
     }
 }

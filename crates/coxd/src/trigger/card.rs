@@ -59,6 +59,7 @@ impl Draft {
                 reject,
                 project,
             } => ("new", allow.clone(), reject.clone(), project.clone()),
+            By::Standing => ("standing", Vec::new(), Vec::new(), None),
         };
         Self {
             name: trigger.name.clone(),
