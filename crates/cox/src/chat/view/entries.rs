@@ -60,6 +60,9 @@ const INDENT: f32 = 16.;
 pub(super) enum Shown {
     Entry(usize),
     Work(Range<usize>),
+    /// The turns of wakes of the standing thread, one after another, that
+    /// found nothing for the human: one row, until they open it.
+    Quiet(Range<usize>),
     /// What the human closes the work on, after the entries, which
     /// number this many (see [`closing`]).
     Closing(usize),
@@ -131,7 +134,7 @@ impl Place {
     pub(super) fn first(&self) -> usize {
         match &self.shown {
             Shown::Entry(index) | Shown::Closing(index) => *index,
-            Shown::Work(work) => work.start,
+            Shown::Work(work) | Shown::Quiet(work) => work.start,
         }
     }
 }
@@ -228,11 +231,25 @@ fn is_work(entry: &Entry) -> bool {
 /// What the conversation shows of `entries`, in order: two entries of
 /// work or more in a row fold into one place, and so does a tool call
 /// alone, to show as a step. A receipt of how the plan changed that the
-/// drift after it tells (see [`drift_revision`]) shows in none.
-pub(super) fn shown(entries: &[Entry]) -> Vec<Shown> {
+/// drift after it tells (see [`drift_revision`]) shows in none. The
+/// wakes that found nothing, as coxd tells them (see
+/// [`conversation::quiet_wakes`]), fold into one place for each run of
+/// them, the last turn being none of them while it is `running`.
+pub(super) fn shown(entries: &[Entry], running: bool) -> Vec<Shown> {
+    let mut quiet = conversation::quiet_wakes(entries, running)
+        .into_iter()
+        .peekable();
     let mut shown = Vec::new();
     let mut index = 0;
     while index < entries.len() {
+        if let Some(mut run) = quiet.next_if(|turn| turn.start == index) {
+            while let Some(next) = quiet.next_if(|turn| turn.start == run.end) {
+                run.end = next.end;
+            }
+            index = run.end;
+            shown.push(Shown::Quiet(run));
+            continue;
+        }
         if drift_revision(entries, index + 1).is_some() {
             index += 1;
             continue;
@@ -313,6 +330,9 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
 pub(super) enum Fold {
     Content(usize),
     Work(usize),
+    /// The wakes that found nothing, folded from the entry at an index
+    /// on.
+    Quiet(usize),
     Step(usize),
     /// What one of what ran as a turn ended said, by its place among
     /// them, under their chips.
@@ -348,10 +368,22 @@ impl ChatView {
         let mut agents = AgentNames::new(entries, self.agent_name());
         let mut speaking = None;
         let mut places = Vec::new();
-        for shown in shown(entries) {
+        let running = !matches!(self.conversation.state(), State::Idle | State::Closed);
+        for shown in shown(entries, running) {
             let first = match &shown {
                 Shown::Entry(index) | Shown::Closing(index) => *index,
                 Shown::Work(work) => work.start,
+                // A row across the conversation, of no speaker, after
+                // which whoever speaks is named again.
+                Shown::Quiet(_) => {
+                    speaking = None;
+                    places.push(Place {
+                        shown,
+                        mark: None,
+                        name: None,
+                    });
+                    continue;
+                }
             };
             let entry = &entries[first];
             if let Entry::Switched { to, .. } = entry {
@@ -433,6 +465,7 @@ impl ChatView {
                 }
             }
             Shown::Work(work) => self.render_work(work, name, cx),
+            Shown::Quiet(turns) => self.render_quiet(turns, cx),
             Shown::Closing(index) => self.render_closing(index, cx),
         };
         let marked = self.marked.is_some_and(|marked| {
@@ -481,6 +514,60 @@ impl ChatView {
     fn is_arriving(&self, index: usize) -> bool {
         matches!(self.conversation.state(), State::Busy | State::Stopping)
             && index + 1 == self.conversation.entries().len()
+    }
+
+    /// The wakes of `turns` that found nothing, on one muted row: which
+    /// schedule woke the thread, when, and how many times. A click opens
+    /// what their turns said under it.
+    fn render_quiet(&self, turns: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.conversation.entries();
+        let start = turns.start;
+        let fold = Fold::Quiet(start);
+        let open = self.folds.is_open(fold, false);
+        let wakes: Vec<&conversation::Wake> = entries[turns.clone()]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Wake(wake) => Some(wake),
+                _ => None,
+            })
+            .collect();
+        let row = div()
+            .id(("quiet", start))
+            .debug_selector(move || format!("quiet-{start}"))
+            .flex()
+            .gap_2()
+            .text_size(px(12.))
+            .text_color(rgb(FAINT))
+            .cursor_pointer()
+            .hover(|style| style.text_color(rgb(DIM)))
+            .child(disclosure(Some(open)))
+            .child(conversation::quiet_note(
+                &wakes,
+                &jiff::tz::TimeZone::system(),
+            ))
+            .on_hint_click(cx.listener(move |view, _, _, cx| {
+                view.folds.flip(fold);
+                cx.notify();
+            }));
+        // The row of one wake alone is that wake's.
+        let alone = wakes.len() == 1;
+        let said = turns
+            .filter(|&index| open && !(alone && index == start))
+            .map(|index| self.render_entry(index, &entries[index], cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(row)
+            .child(
+                div()
+                    .pl(px(INDENT))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(said),
+            )
+            .into_any_element()
     }
 
     /// The work the agent did one after another, under a line that names
@@ -2960,7 +3047,7 @@ mod tests {
         ];
 
         assert_eq!(
-            shown(&entries),
+            shown(&entries, false),
             [
                 Shown::Entry(0),
                 Shown::Work(1..2),
@@ -2969,6 +3056,50 @@ mod tests {
                 Shown::Entry(6),
                 Shown::Work(7..9),
             ]
+        );
+    }
+
+    #[test]
+    fn folds_the_wakes_in_a_row_that_found_nothing_into_one_place() {
+        let wake = || {
+            Entry::Wake(conversation::Wake {
+                at: 0,
+                by: conversation::WokenBy::Schedule {
+                    name: "hourly".to_owned(),
+                },
+                line: "Look.".to_owned(),
+            })
+        };
+        let nothing = || Entry::Reply(format!("Checked.\n\n{}", conversation::QUIET));
+        let entries = [
+            Entry::Human("look".to_owned()),
+            Entry::Reply("Here.".to_owned()),
+            wake(),
+            nothing(),
+            wake(),
+            call("call-1"),
+            nothing(),
+            wake(),
+            Entry::Reply("CI failed on #540.".to_owned()),
+            wake(),
+            nothing(),
+        ];
+
+        assert_eq!(
+            shown(&entries, false),
+            [
+                Shown::Entry(0),
+                Shown::Entry(1),
+                Shown::Quiet(2..7),
+                Shown::Entry(7),
+                Shown::Entry(8),
+                Shown::Quiet(9..11),
+            ]
+        );
+        // The turn that runs shows as it arrives.
+        assert_eq!(
+            shown(&entries, true)[5..],
+            [Shown::Entry(9), Shown::Entry(10)]
         );
     }
 
@@ -2985,7 +3116,7 @@ mod tests {
         ];
 
         assert_eq!(
-            shown(&entries),
+            shown(&entries, false),
             [
                 Shown::Entry(0),
                 Shown::Entry(1),
@@ -3025,7 +3156,7 @@ mod tests {
         ];
 
         assert_eq!(
-            shown(&entries),
+            shown(&entries, false),
             [
                 Shown::Entry(0),
                 Shown::Entry(1),

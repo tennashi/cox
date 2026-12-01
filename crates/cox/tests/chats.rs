@@ -31,7 +31,9 @@ use coxd::agent::instructions::Instructions;
 use coxd::agent::mcp::{ChatRequest, Waited};
 use coxd::agent::setup::{Policy, Setup};
 use coxd::agents::Agents as Choices;
-use coxd::chat::conversation::{Check, CheckState, Conversation, Entry, Goal, State, WENT_ON};
+use coxd::chat::conversation::{
+    Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
+};
 use coxd::chat::sketch::Sketch;
 use coxd::settings::Subagents;
 use coxd::terminal::{Program, Running};
@@ -1711,6 +1713,16 @@ fn kept_chat(
     folder: &std::path::Path,
     session: Option<&str>,
 ) -> (KeptStore, cox_core::store::ChatId) {
+    kept_chat_that_showed(folder, session, &said())
+}
+
+/// A store keeping one chat, as [`kept_chat`] does, which showed
+/// `entries`.
+fn kept_chat_that_showed(
+    folder: &std::path::Path,
+    session: Option<&str>,
+    entries: &[Entry],
+) -> (KeptStore, cox_core::store::ChatId) {
     // Named by the whole folder, under the scratch folder of its test, as
     // tests running at once keep projects of the same name.
     let name = folder
@@ -1724,7 +1736,7 @@ fn kept_chat(
     std::fs::create_dir_all(folder).unwrap();
     let project = store.project(folder, "project").unwrap();
     let kept = store.add_chat(Some(project), "Chat 1").unwrap();
-    for (number, entry) in said().iter().enumerate() {
+    for (number, entry) in entries.iter().enumerate() {
         store.keep_entry(kept, number, entry).unwrap();
     }
     if let Some(session) = session {
@@ -1786,6 +1798,53 @@ async fn a_closed_chat_goes_on_with_its_session_when_the_human_sends_to_it(
     say(cx, &workspace, "more").await;
     assert_eq!(agents.borrow().len(), 1);
     assert_eq!(agent.prompts(), ["again", "more"]);
+}
+
+#[gpui::test]
+fn wakes_that_found_nothing_are_one_row_until_the_human_opens_it(cx: &mut TestAppContext) {
+    let wake = |at| {
+        Entry::Wake(Wake {
+            at,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        })
+    };
+    let nothing = || Entry::Reply(format!("Checked.\n\n{QUIET}"));
+    let folder = scratch::folder("quiet");
+    let (store, _) = kept_chat_that_showed(
+        &folder,
+        None,
+        &[
+            Entry::Human("hello".to_owned()),
+            Entry::Reply("echo: hello".to_owned()),
+            wake(0),
+            nothing(),
+            wake(60_000),
+            nothing(),
+            wake(120_000),
+            Entry::Reply("CI failed on #540.".to_owned()),
+        ],
+    );
+    let (_, _, cx) =
+        open_window_resuming(cx, scratch::folder("quiet-home"), store, Resumes::Resume);
+    show_the_kept_chat(cx);
+
+    // The two wakes that found nothing are one row; the one that found
+    // something shows whole.
+    assert!(drawn(cx, "quiet-2"));
+    for folded in ["wake-2", "reply-3", "wake-4", "reply-5"] {
+        assert!(!drawn(cx, folded), "{folded} is folded");
+    }
+    assert!(drawn(cx, "wake-6"));
+    assert!(drawn(cx, "reply-7"));
+
+    click(cx, "quiet-2");
+
+    for opened in ["wake-2", "reply-3", "wake-4", "reply-5"] {
+        assert!(drawn(cx, opened), "{opened} is opened");
+    }
 }
 
 #[gpui::test]

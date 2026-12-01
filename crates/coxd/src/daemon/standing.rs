@@ -43,15 +43,11 @@ use jiff::{Timestamp, Zoned};
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
 use super::{Behind, Project, Slot, Whose, pulls};
 use crate::agent::setup::{Policy, Setup};
-use crate::chat::conversation::State;
+use crate::chat::conversation::{QUIET, State, found_nothing};
 use crate::github::{CheckState, Mergeable, PullState, Review, Status};
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
-
-/// The line a wake's reply ends with when it found nothing for the human.
-/// A wake's line asks for it, and [`came`] reads it: nothing else knows it.
-pub(super) const QUIET: &str = "NOTHING TO TELL";
 
 /// What the thread's agent does with no human to ask, as a policy reads
 /// it: it reads, searches and fetches, and asks before anything else.
@@ -184,12 +180,7 @@ pub(super) fn came(opener: Option<&Entry>, told: Option<&str>) -> Came {
     let Some(Entry::Wake(_)) = opener else {
         return Came::Reported;
     };
-    let last = told.and_then(|told| {
-        told.lines()
-            .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
-            .rfind(|line| !line.is_empty())
-    });
-    if last.is_some_and(|last| last.eq_ignore_ascii_case(QUIET)) {
+    if found_nothing(told) {
         Came::Quiet
     } else {
         Came::Found

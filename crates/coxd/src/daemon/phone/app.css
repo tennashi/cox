@@ -366,6 +366,7 @@ button.pill:active { background: var(--hover); }
 .wake .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wake.quiet { cursor: pointer; }
 .wake.quiet .time { color: var(--faint); font-weight: 400; }
+.wake.quiet .times { flex-shrink: 0; }
 .wake.quiet .came { order: 1; flex-shrink: 0; }
 
 .place.starts:not(:first-child) { padding-top: 8px; }
