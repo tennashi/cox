@@ -4,16 +4,20 @@
 // of chats and its chat's panel. Everything the agents wrote is put in
 // as text, never as HTML.
 //
-// The top of the page has two sides, which the head's two segments
-// switch between: "Activity", what goes on, which shows first when the
-// page opens, and "Chats", the list of chats, at `#chats`. A chat is at
-// `#kept/<number>`; the head's arrow goes back from it to the side of the
-// top the human came from, Activity when they came by a notice or the
-// chat's own address.
+// The top of the page has three sides, which the head's segments switch
+// between: the standing thread, the one conversation of no project,
+// which shows first when the page opens; "Activity", what goes on, at
+// `#activity`; and "Chats", the list of chats, at `#chats`. The thread
+// is no chat of the list: its side shows its conversation under the
+// top's head. A chat is at `#kept/<number>`; the head's arrow goes back
+// from it to the side of the top the human came from, Activity when they
+// came by a notice or the chat's own address.
 
 "use strict";
 
 const main = document.getElementById("main");
+// What the app goes by, as the page's title has it.
+const APP = document.title;
 const compose = {
   form: document.getElementById("compose"),
   line: document.getElementById("line"),
@@ -64,9 +68,16 @@ const head = {
 };
 
 let listing = null;
-// The side of the top that shows, or showed last, as the address has it:
-// "activity", or "chats" at `#chats`. A chat goes back to it.
-let side = location.hash === "#chats" ? "chats" : "activity";
+// Where each side of the top is: the standing thread's at the top's own
+// address.
+const SIDES = { thread: "", activity: "#activity", chats: "#chats" };
+// The side of the top `hash` names.
+function sideOf(hash) {
+  return Object.keys(SIDES).find((one) => SIDES[one] === hash) || "thread";
+}
+// The side of the top that shows, or showed last, as the address has it.
+// A chat goes back to it.
+let side = /^#kept\//.test(location.hash) ? "activity" : sideOf(location.hash);
 // The pages the chat shown has for the human to try, the mocks of the
 // sketch it works in and the pages of its stage served on the Mac's own
 // address: { key, asked, told: { pages: [{ name, port, path }] } }, as
@@ -83,7 +94,8 @@ let sketching = null;
 // What a sketch the human starts beside the chat starts from, "project"
 // or "empty", as the input's chip has it.
 let sketchFrom = "project";
-let chat = null; // { key, entries, from, state, steers, title, goal, settings, commands }
+// The conversation shown: a chat's, or, `thread`, the standing thread's.
+let chat = null; // { thread, kept, key, entries, from, state, steers, title, goal, settings, commands }
 let events = null;
 let drawing = false;
 // What the human opened of the conversation, folded otherwise, as the
@@ -340,22 +352,61 @@ function keyOf(kept) {
   return row ? row.key : null;
 }
 
+// The standing thread, as coxd last listed it, once it did.
+function thread() {
+  return listing && listing.standing ? listing.standing : null;
+}
+
+// Whether the top's first side shows: the standing thread.
+function onThread() {
+  return shownKept() === null && side === "thread";
+}
+
+// The row of the conversation shown, as coxd last listed it: the
+// thread's, or a chat's.
+function rowOfShown() {
+  if (chat.thread) return thread();
+  return (listing && listing.chats.concat(listing.archived).find((one) => one.key === chat.key)) || null;
+}
+
+// Shows the standing thread on its side when the address names it as a
+// chat, by the number it is kept by, as a notice of it does. Answers
+// whether it did.
+function toThread() {
+  const row = thread();
+  if (!row || shownKept() !== row.kept) return false;
+  side = "thread";
+  history.replaceState(null, "", location.pathname + location.search);
+  connect();
+  return true;
+}
+
 // Follows the chats, and the chat the address names, anew, or, `again`,
 // as the page followed that chat before, keeping what it holds of it and
 // what it drew, as after the stream was lost or the page put away.
 function connect(again = false) {
   if (events) events.close();
   const kept = shownKept();
-  const keeps = again && chat !== null && chat.kept === kept;
+  const standing = onThread();
+  const keeps = again && chat !== null && chat.thread === standing && (standing || chat.kept === kept);
   if (!keeps) {
-    chat = kept === null ? null : { kept, key: keyOf(kept), entries: [], from: 0, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false };
+    const row = standing ? thread() : null;
+    chat = kept === null && !standing ? null : {
+      thread: standing,
+      kept: row ? row.kept : kept,
+      key: row ? row.key : keyOf(kept),
+      entries: [], from: 0, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
+    };
     contents.clear();
     drawnPlaces = PLACES;
   }
   // Of the entries before those coxd tells first, the page asks for no
   // more of those it read back to already: coxd tells it all from there.
   const asks = new URLSearchParams();
-  if (kept !== null) asks.set("kept", kept);
+  // The thread is asked for as such, not by a number: coxd makes it if
+  // there was none.
+  if (standing) asks.set("standing", "1");
+  else if (kept !== null) asks.set("kept", kept);
   if (keeps && chat.from > 0) asks.set("from", chat.from);
   // Nor to be told the list of chats it holds, which coxd tagged: only
   // one that reads otherwise. What goes on, which the page asks for as
@@ -385,7 +436,14 @@ function hear(told) {
     listing = told.Listing;
     // What goes on changed with the list, and who waits for the human.
     readActivity();
-    if (chat) chat.key = keyOf(chat.kept);
+    if (toThread()) return;
+    if (chat && chat.thread) {
+      const row = thread();
+      chat.kept = row ? row.kept : null;
+      chat.key = row ? row.key : null;
+    } else if (chat) {
+      chat.key = keyOf(chat.kept);
+    }
     // A sketch opened as a project, or on its way to an end, ends no more.
     if (sketching) sketching.asked = false;
     showOpened();
@@ -594,22 +652,40 @@ function showOpened() {
   location.hash = `#kept/${opened.kept}`;
 }
 
+// How the standing thread stands, as its pill says it, as a dot.
+const PILL_DOTS = { asks: "asks", works: "busy", sleeps: "" };
+
 function drawHead(row) {
-  head.back.hidden = !chat;
-  head.icon.hidden = Boolean(chat);
+  // The top's head shows over each of its sides, the thread's too.
+  const top = !chat || chat.thread;
+  const standing = thread();
+  head.back.hidden = top;
+  head.icon.hidden = !top;
   head.dot.hidden = !row;
   head.switcher.setAttribute("href", "#");
-  head.switcher.classList.toggle("home", !chat);
-  head.seg.hidden = Boolean(chat);
-  for (const tab of head.seg.children) tab.setAttribute("aria-selected", String(tab.dataset.side === side));
-  if (!chat) {
+  head.switcher.classList.toggle("home", top);
+  head.seg.hidden = !top;
+  for (const tab of head.seg.children) {
+    tab.setAttribute("aria-selected", String(tab.dataset.side === side));
+    if (tab.dataset.side !== "thread") continue;
+    // The thread's side goes by the thread's name, as the human named
+    // it, and says how it stands while another side shows.
+    tab.firstChild.textContent = standing ? standing.name : APP;
+    tab.dataset.pill = standing ? standing.pill : "";
+  }
+  if (top) {
     // On the top, how many chats wait for the human, in every project.
     const count = waiting().length;
-    head.title.textContent = "Cox";
+    head.title.textContent = chat && row ? row.name : APP;
+    if (row) {
+      head.dot.className = `dot ${PILL_DOTS[row.pill] || ""}`;
+      head.dot.title = "";
+    }
     head.waiting.hidden = !count;
     head.waiting.textContent = String(count);
     head.waiting.classList.add("asks");
-    head.plan.hidden = true;
+    if (chat) drawPlan();
+    else head.plan.hidden = true;
     return;
   }
   if (row) {
@@ -746,7 +822,7 @@ function drawHome() {
   compose.sketchButton.hidden = true;
   compose.sketch.hidden = true;
   drawHead(null);
-  document.title = "Cox";
+  document.title = APP;
   if (side === "activity") {
     main.replaceChildren(...activityPage());
     return;
@@ -797,21 +873,26 @@ function drawHome() {
 }
 
 function drawChat() {
-  const row = listing && listing.chats.concat(listing.archived).find((one) => one.key === chat.key);
+  const row = rowOfShown();
+  // A piece of work has a goal, changes, sketches and a map; the
+  // standing thread, which is none, has a conversation alone.
+  const work = row && !chat.thread ? row : null;
   drawHead(row);
-  document.title = row ? row.name : "Cox";
+  document.title = row ? row.name : APP;
   compose.form.hidden = !row;
-  compose.goalButton.hidden = !row;
+  compose.goalButton.hidden = !work;
   // The home's chats work in no project, which has no map.
-  compose.mapButton.hidden = !row || listing.projects[row.project].id === null;
-  if (row) findChanges(row);
+  compose.mapButton.hidden = !work || listing.projects[work.project].id === null;
+  if (work) findChanges(work);
   drawChangesButton();
-  if (row) findSketching(row);
+  if (work) findSketching(work);
   drawSketchButton();
   if (row) drawCompose(row);
   if (listing && !row) {
-    main.replaceChildren(el("p", { class: "empty" }, "This chat is not there any more. ",
-      el("a", { href: "#" }, "Back to the chats")));
+    main.replaceChildren(chat.thread
+      ? el("p", { class: "empty" }, "Reaching Cox…")
+      : el("p", { class: "empty" }, "This chat is not there any more. ",
+        el("a", { href: SIDES.chats }, "Back to the chats")));
     return;
   }
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
@@ -821,11 +902,11 @@ function drawChat() {
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
   const places = conversation(chat.entries, agent);
-  const closes = closing(chat.entries, row);
+  const closes = closing(chat.entries, work);
   if (closes) places.push(place(closes, null, null, false));
   // The pages to try, where the human reads on.
-  if (row) {
-    findPages(row);
+  if (work) {
+    findPages(work);
     const tried = pageBar();
     if (tried) places.push(place(tried, null, null, false));
   }
@@ -3299,17 +3380,25 @@ function activityPage() {
 head.seg.addEventListener("click", (event) => {
   const tab = event.target.closest("[data-side]");
   if (!tab || tab.dataset.side === side) return;
+  // The thread's side shows a conversation, which the page follows, and
+  // the others none.
+  const follows = side === "thread" || tab.dataset.side === "thread";
   side = tab.dataset.side;
-  history.replaceState(null, "", side === "chats" ? "#chats" : location.pathname + location.search);
+  history.replaceState(null, "", SIDES[side] || location.pathname + location.search);
   say("");
   if (side === "activity") readActivity();
-  draw();
+  if (follows) {
+    leave();
+    connect();
+  } else {
+    draw();
+  }
   window.scrollTo(0, 0);
 });
 // What goes on is asked again while the top shows, as a plan goes on
 // with no change to the list of chats, and drawn again as time passes.
 setInterval(() => {
-  if (!chat && document.visibilityState === "visible") readActivity();
+  if ((!chat || chat.thread) && document.visibilityState === "visible") readActivity();
 }, ACTIVITY_EVERY);
 setInterval(() => {
   if (!chat && side === "activity" && document.visibilityState === "visible") redraw();
@@ -3319,11 +3408,11 @@ setInterval(() => {
 // from.
 head.back.addEventListener("click", (event) => {
   event.preventDefault();
-  location.hash = side === "chats" ? "#chats" : "";
+  location.hash = SIDES[side];
 });
-window.addEventListener("hashchange", () => {
-  telemetry.went(shownKept() !== null);
-  if (shownKept() === null) side = location.hash === "#chats" ? "chats" : "activity";
+// Lets go of what the human did in the conversation shown, as another
+// comes to show, or none.
+function leave() {
   const trying = document.getElementById("trial");
   if (trying) trying.remove();
   document.body.classList.remove("trying");
@@ -3336,7 +3425,12 @@ window.addEventListener("hashchange", () => {
   compose.sketch.hidden = true;
   compose.failed.hidden = true;
   say("");
-  connect();
+}
+window.addEventListener("hashchange", () => {
+  telemetry.went(shownKept() !== null);
+  if (shownKept() === null) side = sideOf(location.hash);
+  leave();
+  if (!toThread()) connect();
   window.scrollTo(0, 0);
 });
 // A phone puts a page away when it goes behind another app: the stream
@@ -3369,7 +3463,7 @@ function say(text) {
 }
 
 function drawPush() {
-  push.button.hidden = chat !== null;
+  push.button.hidden = chat !== null && !chat.thread;
   push.button.setAttribute("aria-pressed", push.on ? "true" : "false");
   push.button.classList.toggle("on", push.on);
 }

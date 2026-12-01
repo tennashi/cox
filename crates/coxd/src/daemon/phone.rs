@@ -22,7 +22,9 @@
 //! and chats, of which it is told what it reads, whenever that changes,
 //! and not what it holds already, which it names by its tag,
 //! `&listed=<tag>` (see [`listed`]), the [`FromDaemon::Patch`]es of the
-//! chat named by `?kept=<number>`, all of it first, and the
+//! chat named by `?kept=<number>`, or of the standing thread, which
+//! coxd makes if there was none, for a page that asks for it with
+//! `?standing`, all of it first, and the
 //! [`FromDaemon::News`] of the chats that come to wait for the human;
 //! but for what the conversation's tool calls show, which it asks for on
 //! `/content` as the human opens one (see [`for_the_phone`]), and, of a
@@ -1384,9 +1386,20 @@ impl Page {
         self.telemetry.waited("key", key).await.ok().flatten()
     }
 
+    /// The key of the standing thread, which coxd makes if there was
+    /// none, or nothing when it cannot.
+    async fn standing_key(&self) -> Option<u64> {
+        let (asked, key) = tokio::sync::oneshot::channel();
+        self.internal
+            .send(Internal::Standing { answer: asked })
+            .ok()?;
+        self.telemetry.waited("standing", key).await.ok().flatten()
+    }
+
     /// The stream of events of a phone that follows the chats, watching
     /// the conversation of the chat `request` names, `?kept=<number>`, if
-    /// it names one there is.
+    /// it names one there is, or that of the standing thread, made if
+    /// there was none, when it asks for it, `?standing`.
     async fn events(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(
@@ -1397,6 +1410,7 @@ impl Page {
         }
         let chat = match chat_asked(request) {
             Some(kept) => self.key_of(kept).await,
+            None if text_asked(request, "standing").is_some() => self.standing_key().await,
             None => None,
         };
         let holds = number_asked(request, "from").unwrap_or(usize::MAX);
@@ -2500,6 +2514,38 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_phone_that_asks_for_the_standing_thread_watches_the_one_coxd_makes() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let events = tokio::task::spawn_local(ask(
+                port,
+                "GET /events?standing=1 HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\r\n",
+                "}}\n\n",
+            ));
+
+            let Some(Internal::Standing { answer }) = heard.recv().await else {
+                panic!("coxd is not asked for the standing thread");
+            };
+            answer.send(Some(9)).unwrap();
+            let Some(Internal::View { id, phone }) = heard.recv().await else {
+                panic!("the phone did not come");
+            };
+            assert!(matches!(
+                heard.recv().await,
+                Some(Internal::ViewChat { id: chat_of, key: Some(9) }) if chat_of == id
+            ));
+            phone
+                .send(FromDaemon::Listing(super::super::wire::Listing::default()))
+                .unwrap();
+            events.await.unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the phone is told in time");
     }
 
     #[tokio::test(flavor = "current_thread")]

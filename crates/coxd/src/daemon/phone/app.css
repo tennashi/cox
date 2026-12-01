@@ -850,6 +850,20 @@ body.trying { overflow: hidden; }
 }
 .seg button::after { content: ""; position: absolute; inset: -8px 0; }
 .seg button[aria-selected="true"] { background: var(--selected); color: var(--foreground); box-shadow: 0 0 0 1px var(--control-edge); }
+/* How the standing thread stands, on its side's segment, while another
+   side shows. */
+.seg button[data-pill="asks"][aria-selected="false"]::before,
+.seg button[data-pill="works"][aria-selected="false"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--asking);
+}
+.seg button[data-pill="works"][aria-selected="false"]::before { background: var(--accent); }
 
 /* The Activity, as the window's page of that name, laid for a phone. How
    it all stands: three tiles in a row, then every step in one bar. */
