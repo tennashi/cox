@@ -40,6 +40,7 @@ mod pulls;
 pub mod push;
 mod resolve;
 mod sketches;
+mod standing;
 mod tidy;
 pub mod wire;
 
@@ -77,6 +78,7 @@ use crate::trigger::By;
 use crate::workflow;
 use crate::worktrees;
 use chat::{Again, Chat, Task, spawn};
+use standing::Standing;
 use wire::{AtWork, ChatRow, FromDaemon, Hello, Listing, ProjectRow, StageAsk, ToDaemon};
 
 /// What the project of chats with no folder is called.
@@ -259,6 +261,12 @@ pub enum Internal {
     },
     /// The phone of the connection `id` went.
     Unview { id: u64 },
+    /// The key of the standing thread, made now if there was none, told
+    /// on `answer`, for a phone that shows it; or nothing when it cannot
+    /// be made (see [`standing`]).
+    Standing {
+        answer: oneshot::Sender<Option<u64>>,
+    },
     /// The human did `message` on their phone, as they would in the
     /// window (see [`phone`]).
     Act { message: ToDaemon },
@@ -375,6 +383,7 @@ impl Internal {
             Self::View { .. } => "view",
             Self::ViewChat { .. } => "view_chat",
             Self::Key { .. } => "key",
+            Self::Standing { .. } => "standing",
             Self::Unview { .. } => "unview",
             Self::Act { .. } => "act",
             Self::Folder { .. } => "folder",
@@ -852,9 +861,13 @@ struct Preparing {
 pub struct Daemon {
     /// Cox's own first, then the human's.
     projects: Vec<Project>,
-    /// The chats in the order of the tabs.
+    /// The chats in the order of the tabs. Never the standing thread.
     chats: Vec<Slot>,
+    /// The chats the human put away. Never the standing thread.
     archived: Vec<Slot>,
+    /// The human's standing thread, once it was made, apart from the
+    /// chats, so that it is in no list of them (see [`standing`]).
+    standing: Option<Standing>,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
     /// do not move it.
@@ -1038,6 +1051,23 @@ pub fn start(
     }
 }
 
+/// Every slot whose conversation coxd follows, whatever it is: the chats
+/// listed, those put away, and the standing thread. For what is done to
+/// each conversation, as following how it stands and telling how it
+/// changed; a list of chats is built from `chats` and `archived` alone.
+/// Over the fields, so that what borrows another field of the daemon
+/// beside it can.
+fn every_mut<'a>(
+    chats: &'a mut [Slot],
+    archived: &'a mut [Slot],
+    standing: &'a mut Option<Standing>,
+) -> impl Iterator<Item = &'a mut Slot> {
+    chats
+        .iter_mut()
+        .chain(archived)
+        .chain(standing.as_mut().map(Standing::slot_mut))
+}
+
 impl Daemon {
     /// The daemon of the projects and chats kept in `store`, Cox's own
     /// chats working in `home`.
@@ -1062,6 +1092,7 @@ impl Daemon {
             }],
             chats: Vec::new(),
             archived: Vec::new(),
+            standing: None,
             last_key: 0,
             home_given,
             shown: None,
@@ -1135,6 +1166,8 @@ impl Daemon {
                 deleted: false,
                 last: None,
             }));
+        // Before the chats, which it may have opened.
+        self.read_standing(&mut cut_off);
         for chat in chats {
             let Some(index) = self
                 .projects
@@ -1148,9 +1181,7 @@ impl Daemon {
             // The chats come in the order they were opened, so the parent
             // is listed before its children.
             let parent = chat.parent.and_then(|parent| {
-                self.chats
-                    .iter()
-                    .chain(&self.archived)
+                self.every()
                     .find(|other| other.kept == Some(parent))
                     .map(|other| other.key)
             });
@@ -1182,15 +1213,7 @@ impl Daemon {
                 folder: chat.folder,
                 ending: None,
                 pulls: pulls::Pulls::default(),
-                spent: chat.spent.as_deref().and_then(|spent| {
-                    serde_json::from_str(spent)
-                        .inspect_err(|error| {
-                            tracing::error!(
-                                "what the chat's agent spent cannot be read: {error:#}"
-                            );
-                        })
-                        .ok()
-                }),
+                spent: spent_kept(chat.spent.as_deref()),
                 resolved: chat.resolved,
                 active: chat.active,
                 cut_off: cut_off
@@ -1207,6 +1230,63 @@ impl Daemon {
         }
         self.read_pulls(Instant::now());
         self.read_shown();
+    }
+
+    /// Reads the standing thread, if one is kept, closed, taking how its
+    /// last turn was cut off out of `cut_off`.
+    fn read_standing(&mut self, cut_off: &mut Vec<(ChatId, TurnEnd)>) {
+        match self.store.standing() {
+            Ok(Some(kept)) => {
+                let cut_off = cut_off
+                    .iter()
+                    .position(|(id, _)| *id == kept.id)
+                    .map(|at| cut_off.swap_remove(at).1);
+                let key = self.next_key();
+                self.standing = Some(Standing::read(kept, key, cut_off));
+            }
+            Ok(None) => {}
+            Err(error) => tracing::error!("the standing thread cannot be read: {error:#}"),
+        }
+    }
+
+    /// The key of the standing thread, made now if there was none: the
+    /// first time something needs it, as the window's float opening or a
+    /// phone showing it. Made closed, as one kept is read: its agent
+    /// starts with the first line sent to it. `None` only when it cannot
+    /// be kept.
+    fn standing_made(&mut self) -> Option<u64> {
+        if self.standing.is_none() {
+            // It works in the home: its agent's session fails to open, and
+            // says so, if the home cannot be made.
+            let home = &self.projects[0].folder;
+            if let Err(error) = std::fs::create_dir_all(home) {
+                tracing::error!("cannot make {}: {error}", home.display());
+            }
+            match self.store.make_standing(standing::NAME) {
+                Ok(kept) => {
+                    let key = self.next_key();
+                    self.standing = Some(Standing::read(kept, key, None));
+                }
+                Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
+            }
+        }
+        self.standing.as_ref().map(Standing::key)
+    }
+
+    /// Whether the chat `key` is the standing thread. What differs for it
+    /// is worked out from this, never kept on its slot.
+    fn standing_is(&self, key: u64) -> bool {
+        self.standing
+            .as_ref()
+            .is_some_and(|standing| standing.key() == key)
+    }
+
+    /// Every slot whose conversation coxd follows (see [`every_mut`]).
+    fn every(&self) -> impl Iterator<Item = &Slot> {
+        self.chats
+            .iter()
+            .chain(&self.archived)
+            .chain(self.standing.as_ref().map(Standing::slot))
     }
 
     /// Reads the chat the window showed last of each project, and the
@@ -1329,7 +1409,7 @@ impl Daemon {
                 .seconds(Instrument::SettleDuration, since, &[]);
         }
         // The chats' agents stop with them.
-        for slot in self.chats.iter_mut().chain(&mut self.archived) {
+        for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             slot.chat = None;
         }
     }
@@ -1390,17 +1470,16 @@ impl Daemon {
         depth
     }
 
+    /// The slot of the chat `key`, or of the standing thread when it is
+    /// its key: what is done in a conversation by its key is done in the
+    /// thread's as in any chat's.
     fn slot(&self, key: u64) -> Option<&Slot> {
-        self.chats
-            .iter()
-            .chain(&self.archived)
-            .find(|slot| slot.key == key)
+        self.every().find(|slot| slot.key == key)
     }
 
+    /// As [`Self::slot`].
     fn slot_mut(&mut self, key: u64) -> Option<&mut Slot> {
-        self.chats
-            .iter_mut()
-            .chain(&mut self.archived)
+        every_mut(&mut self.chats, &mut self.archived, &mut self.standing)
             .find(|slot| slot.key == key)
     }
 
@@ -1515,7 +1594,7 @@ impl Daemon {
         let agents = self.spawns.agents();
         let chosen = agent_of(&agents, kept, &self.store);
         let starts = self.spawns.starts(&chosen);
-        Chat::new(
+        let chat = Chat::new(
             key,
             conversation,
             record,
@@ -1523,7 +1602,14 @@ impl Daemon {
             Some(starts),
             Some((agents, chosen)),
             self.internal.clone(),
-        )
+        );
+        // The standing thread works in the home, where the triggers of the
+        // human's workflow are every project's: none runs on its turns.
+        if self.standing_is(key) {
+            chat.without_triggers()
+        } else {
+            chat
+        }
     }
 
     /// Reads the chat `key` again from what is kept of it, as when it
@@ -1871,9 +1957,10 @@ impl Daemon {
             return;
         };
         let cwd = start_cwd(&start).unwrap_or_else(|| self.cwd(slot));
-        let drives = start
-            .setup()
-            .is_none_or(|setup| setup.stage == StageUse::Drive);
+        let drives = self.seat_of(slot).has_stage()
+            && start
+                .setup()
+                .is_none_or(|setup| setup.stage == StageUse::Drive);
         let Some(chat) = self.slot_mut(key).and_then(|slot| slot.chat.as_mut()) else {
             return;
         };
@@ -1922,12 +2009,7 @@ impl Daemon {
             return;
         };
         let agent = chat.agent_id().to_owned();
-        // The first project is Cox's own chats', in none.
-        let seat = if slot.project == 0 {
-            Seat::Home
-        } else {
-            Seat::Project
-        };
+        let seat = self.seat_of(slot);
         let top_level = slot.parent.is_none();
         let subagents = self.subagents_of(slot.kept, &start);
         let Spawned { agent, stage } = self
@@ -1945,6 +2027,19 @@ impl Daemon {
         });
         if let Some(chat) = self.slot_mut(key).and_then(|slot| slot.chat.as_mut()) {
             chat.attach(agent, generation, also);
+        }
+    }
+
+    /// Where the chat of `slot` sits, which says which of Cox's tools its
+    /// agent gets, and whether a stage.
+    fn seat_of(&self, slot: &Slot) -> Seat {
+        if self.standing_is(slot.key) {
+            Seat::Standing
+        } else if slot.project == 0 {
+            // The first project is Cox's own chats', in none.
+            Seat::Home
+        } else {
+            Seat::Project
         }
     }
 
@@ -1988,6 +2083,12 @@ impl Daemon {
         reason = "one arm for each thing the human does"
     )]
     fn act(&mut self, message: ToDaemon) {
+        if let Some(standing) = &self.standing
+            && !standing::takes(&message, standing.key())
+        {
+            tracing::warn!("not done to the standing thread: {message:?}");
+            return;
+        }
         let Some(message) = self.act_away(message) else {
             return;
         };
@@ -2187,6 +2288,11 @@ impl Daemon {
                 again,
                 part,
             } => self.tell_map(id, folder, name, again, part),
+            ToDaemon::Float { open } => {
+                if open {
+                    self.standing_made();
+                }
+            }
         }
     }
 
@@ -2258,6 +2364,10 @@ impl Daemon {
     /// What the agent of the chat `key`, which works in `cwd`, is told
     /// first (see [`Self::instructions`]).
     fn instructions_of(&self, key: u64, cwd: &Path) -> Instructions {
+        if self.standing_is(key) {
+            let brief = standing::brief(&self.projects, &self.chats, &self.project_pulls());
+            return Instructions::read(cwd).standing(standing::STANCE, &brief);
+        }
         let index = self.slot(key).map_or(0, |slot| slot.project);
         self.instructions(index, cwd, Some(key))
     }
@@ -2290,7 +2400,10 @@ impl Daemon {
                     line.push_str("; works until: ");
                     line.push_str(&goal.input());
                 }
-                if let Some(parent) = slot.parent.and_then(kept) {
+                // A chat the standing thread opened is told with no
+                // opener: the thread's number is none `read_chat` takes.
+                let opener = slot.parent.filter(|&parent| !self.standing_is(parent));
+                if let Some(parent) = opener.and_then(kept) {
                     let _ = write!(line, "; opened from chat {parent}");
                 }
                 if slot
@@ -2519,11 +2632,16 @@ impl Daemon {
             Internal::Act { message } => self.act(message),
             Internal::Key { number, answer } => {
                 let key = self
-                    .chats
-                    .iter()
-                    .chain(&self.archived)
+                    .every()
                     .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
                     .map(|slot| slot.key);
+                answer.send(key).ok();
+            }
+            Internal::Standing { answer } => {
+                let key = self.standing_made();
+                // The phone that asked is told the list next, with the
+                // thread in it.
+                self.tell_listing();
                 answer.send(key).ok();
             }
             Internal::Folder { key, answer } => {
@@ -2736,11 +2854,7 @@ impl Daemon {
         if self.window.is_some() {
             return FromDaemon::Taken;
         }
-        let at_work = self
-            .chats
-            .iter()
-            .chain(&self.archived)
-            .any(|slot| slot.at_work(now));
+        let at_work = self.every().any(|slot| slot.at_work(now));
         let answer = hello.answer(wire::VERSION, at_work);
         match answer {
             FromDaemon::Joined(_) => {}
@@ -2778,9 +2892,7 @@ impl Daemon {
     /// The chats at work at `now`, as a window waiting for coxd to stop
     /// tells the human.
     fn chats_at_work(&self, now: Instant) -> Vec<AtWork> {
-        self.chats
-            .iter()
-            .chain(&self.archived)
+        self.every()
             .filter(|slot| slot.at_work(now))
             .map(|slot| AtWork {
                 project: self
@@ -3570,7 +3682,8 @@ impl Daemon {
     /// When the agent of the chat `key` can hear the reports of the
     /// subagents it opened.
     fn hears(&mut self, key: u64) -> Hears {
-        if !self.chats.iter().any(|slot| slot.key == key) {
+        // The standing thread is in no list, and is not gone.
+        if !self.standing_is(key) && !self.chats.iter().any(|slot| slot.key == key) {
             return Hears::Never;
         }
         let Some(chat) = self.chat(key) else {
@@ -3846,7 +3959,7 @@ impl Daemon {
     /// chat stands, the reports the chats' openers are owed, and the list.
     fn settle(&mut self) {
         // A line written on a step while a turn ran goes once it ended.
-        for slot in self.chats.iter_mut().chain(&mut self.archived) {
+        for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             if let Some(chat) = &mut slot.chat {
                 chat.send_on_steps();
             }
@@ -3862,9 +3975,7 @@ impl Daemon {
         self.keep_reports();
         self.keep_mirrors();
         let keys: Vec<u64> = self
-            .chats
-            .iter()
-            .chain(&self.archived)
+            .every()
             .filter(|slot| slot.chat.is_some())
             .map(|slot| slot.key)
             .collect();
@@ -3927,12 +4038,17 @@ impl Daemon {
             github: self.github.clone(),
             chosen: self.chosen,
             pulls: self.project_pulls(),
+            standing: self.standing.as_ref().and_then(|standing| {
+                let slot = standing.slot();
+                standing.row(self.row(slot, &agents), self.cwd(slot))
+            }),
         };
         let ids: HashSet<&str> = listing
             .chats
             .iter()
             .chain(&listing.archived)
             .map(|row| row.agent.as_str())
+            .chain(listing.standing.as_ref().map(|row| row.agent.as_str()))
             .collect();
         let names = agents
             .all()
@@ -3965,7 +4081,8 @@ impl Daemon {
         let (mut ends, mut turns) = (Vec::new(), Vec::new());
         let store = Rc::clone(&self.store);
         let shown = self.shown;
-        for slot in self.chats.iter_mut().chain(&mut self.archived) {
+        let standing = self.standing.as_ref().map(Standing::key);
+        for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             let Some(chat) = &slot.chat else {
                 continue;
             };
@@ -3984,7 +4101,9 @@ impl Daemon {
                 let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
             }
-            if ended && !quiet && shown != Some(slot.key) {
+            // The standing thread has no unread mark: its pill says how it
+            // stands.
+            if ended && !quiet && shown != Some(slot.key) && standing != Some(slot.key) {
                 slot.unread = true;
             }
             // A permission request is news once what its triggers gather
@@ -4064,6 +4183,15 @@ impl Daemon {
         }
         went_on
     }
+}
+
+/// What a chat's agent spent, as `spent` keeps it as JSON, if it reads.
+fn spent_kept(spent: Option<&str>) -> Option<Spent> {
+    serde_json::from_str(spent?)
+        .inspect_err(|error| {
+            tracing::error!("what the chat's agent spent cannot be read: {error:#}");
+        })
+        .ok()
 }
 
 /// What an agent is told when it names by `number` a chat its project
@@ -4759,6 +4887,12 @@ mod tests {
         resumes: Option<String>,
         /// Where it was started to work.
         cwd: PathBuf,
+        /// Where its chat sits, which says which of Cox's tools it gets.
+        seat: Seat,
+        /// How it was set up, if its chat has a setup.
+        setup: Option<Setup>,
+        /// What it was told first, part by part.
+        told: Vec<String>,
     }
 
     /// Agents the test plays, each kept as it starts.
@@ -4780,21 +4914,32 @@ mod tests {
             start: Start,
             _: &str,
             _: Option<u16>,
-            _: Seat,
+            seat: Seat,
             _: Subagents,
             _: bool,
         ) -> Spawned {
             let (commands, commands_got) = unbounded_channel();
             let (events_sent, events) = unbounded_channel();
-            let resumes = match start {
-                Start::Again { session, .. } => session,
-                Start::New { .. } => None,
+            let (resumes, instructions, setup) = match start {
+                Start::Again {
+                    session,
+                    instructions,
+                    setup,
+                    ..
+                } => (session, instructions, setup),
+                Start::New {
+                    instructions,
+                    setup,
+                } => (None, instructions, setup),
             };
             self.0.borrow_mut().push(Played {
                 commands: commands_got,
                 events: events_sent,
                 resumes,
                 cwd: cwd.clone(),
+                seat,
+                setup,
+                told: instructions.map_or_default(|instructions| instructions.prompts()),
             });
             Spawned {
                 agent: Agent {
@@ -4822,12 +4967,22 @@ mod tests {
         home: &Path,
         agents: &Rc<PlayedAgents>,
     ) -> (Daemon, UnboundedReceiver<Internal>) {
+        played_daemon_of(home, agents, &Rc::new(Store::in_memory().unwrap()))
+    }
+
+    /// As [`played_daemon`], of what `store` keeps, as a coxd that starts
+    /// again reads it.
+    fn played_daemon_of(
+        home: &Path,
+        agents: &Rc<PlayedAgents>,
+        store: &Rc<Store>,
+    ) -> (Daemon, UnboundedReceiver<Internal>) {
         let (internal, heard) = unbounded_channel();
         let spawns: Rc<dyn Spawns> = agents.clone();
         let daemon = Daemon::new(
             home.to_path_buf(),
             false,
-            Rc::new(Store::in_memory().unwrap()),
+            Rc::clone(store),
             spawns,
             internal,
         );
@@ -8698,5 +8853,351 @@ mod tests {
                 "its report is owed still, once it is heard of"
             );
         });
+    }
+
+    /// Opens the standing thread, as the window's float opening does,
+    /// and answers its key.
+    fn float_opens(daemon: &mut Daemon) -> u64 {
+        daemon.act(ToDaemon::Float { open: true });
+        daemon.standing.as_ref().expect("the thread is made").key()
+    }
+
+    #[test]
+    fn the_standing_thread_is_in_no_list_of_chats_and_in_its_own() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.act(ToDaemon::NewChat { folder: None });
+            pump(&mut daemon, &mut heard).await;
+            let chat = daemon.chats[0].key;
+            assert_eq!(daemon.listed.as_ref().unwrap().standing, None);
+
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            let listing = daemon.listed.clone().unwrap();
+            let listed: Vec<u64> = listing
+                .chats
+                .iter()
+                .chain(&listing.archived)
+                .map(|row| row.key)
+                .collect();
+            assert_eq!(listed, [chat], "the chat alone is listed");
+            let row = listing.standing.expect("the thread is told apart");
+            assert_eq!((row.key, row.name.as_str()), (thread, standing::NAME));
+            assert_eq!(row.pill, wire::Pill::Works);
+            assert_eq!(row.cwd, *home);
+            // Nor is it a chat to what goes on, or to another chat's agent.
+            let (answer, told) = oneshot::channel();
+            daemon.hear(Internal::Activity { answer });
+            let (told, _) = told.await.unwrap();
+            assert_eq!(
+                told.chats.iter().map(|chat| chat.key).collect::<Vec<_>>(),
+                [chat]
+            );
+            assert!(daemon.read_chat(chat, row.kept.number()).is_err());
+            assert_eq!(
+                daemon.read_chat(thread, row.kept.number()).ok(),
+                None,
+                "nor to its own"
+            );
+
+            tells(
+                &agents.0.borrow()[1],
+                [
+                    AgentEvent::ReplyText("Two projects.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let row = daemon.listed.clone().unwrap().standing.unwrap();
+            assert_eq!(row.pill, wire::Pill::Sleeps);
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_is_made_once_and_is_the_same_as_coxd_starts_again() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            assert_eq!(
+                float_opens(&mut daemon),
+                thread,
+                "opened again, it is the same"
+            );
+            let kept = store.standing().unwrap().unwrap().id;
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[0],
+                [
+                    AgentEvent::Opened {
+                        id: "standing-1".to_owned(),
+                        how: crate::agent::Opened::New,
+                        steers: false,
+                    },
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            drop(daemon);
+
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            daemon.settle();
+            let row = daemon.listed.clone().unwrap().standing.unwrap();
+            assert_eq!(row.kept, kept, "read again, with nothing opening it");
+            assert_eq!(store.standing().unwrap().unwrap().id, kept);
+            submit(&mut daemon, row.key);
+            pump(&mut daemon, &mut heard).await;
+
+            let agents = agents.0.borrow();
+            let (before, after) = (&agents[0], &agents[1]);
+            assert_eq!(after.resumes.as_deref(), Some("standing-1"));
+            assert_eq!((before.seat, after.seat), (Seat::Standing, Seat::Standing));
+            assert_eq!(before.setup, Some(standing::setup()));
+            assert_eq!(after.setup, before.setup);
+            assert_eq!(after.cwd, before.cwd);
+        });
+    }
+
+    #[test]
+    fn what_is_done_to_a_piece_of_work_is_refused_of_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            daemon.act(ToDaemon::NewChat { folder: None });
+            let chat = daemon.chats[0].key;
+            let thread = float_opens(&mut daemon);
+            pump(&mut daemon, &mut heard).await;
+            let does = |daemon: &mut Daemon, key: u64| {
+                daemon.act(ToDaemon::Shown {
+                    key: Some(key),
+                    project: 0,
+                });
+                daemon.act(ToDaemon::Resolve {
+                    key,
+                    resolved: true,
+                });
+                daemon.act(ToDaemon::Archive {
+                    key,
+                    archived: true,
+                });
+            };
+
+            does(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            let listing = daemon.listed.clone().unwrap();
+            assert_eq!(listing.standing.map(|row| row.key), Some(thread));
+            assert_eq!(listing.archived, []);
+            let kept = store.standing().unwrap().unwrap();
+            assert!(!kept.archived && kept.resolved.is_none());
+            assert_eq!(daemon.shown, None);
+            assert!(
+                store
+                    .shown()
+                    .unwrap()
+                    .iter()
+                    .all(|shown| shown.chat.is_none()),
+                "it is not kept as the chat shown last"
+            );
+
+            // The same is done to a chat.
+            does(&mut daemon, chat);
+            pump(&mut daemon, &mut heard).await;
+            let listing = daemon.listed.clone().unwrap();
+            assert_eq!(daemon.shown, Some(chat));
+            assert_eq!(listing.archived.len(), 1);
+            assert!(listing.archived[0].resolved.is_some());
+        });
+    }
+
+    #[test]
+    fn no_trigger_of_the_workflow_runs_on_a_turn_of_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let triggers = home.join("workflow").join(crate::trigger::TRIGGERS);
+            std::fs::create_dir_all(&triggers).unwrap();
+            std::fs::write(
+                triggers.join("test.md"),
+                "---\non: turn.end\nby: shell\n---\ncargo test\n",
+            )
+            .unwrap();
+            std::fs::create_dir_all(home.join("data")).unwrap();
+            std::fs::write(
+                home.join("data").join(storage::Kept::Settings.place()),
+                serde_json::json!({ "workflow": home.join("workflow") }).to_string(),
+            )
+            .unwrap();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.act(ToDaemon::NewChat { folder: None });
+            let chat = daemon.chats[0].key;
+            let thread = float_opens(&mut daemon);
+            pump(&mut daemon, &mut heard).await;
+
+            for key in [chat, thread] {
+                submit(&mut daemon, key);
+            }
+            pump(&mut daemon, &mut heard).await;
+            for agent in agents.0.borrow().iter() {
+                tells(agent, [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)]);
+            }
+            pump(&mut daemon, &mut heard).await;
+
+            let checked = |daemon: &Daemon, key: u64| {
+                let chat = daemon.slot(key).unwrap().chat.as_ref().unwrap();
+                chat.conversation()
+                    .entries()
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Checks(_)))
+            };
+            assert!(checked(&daemon, chat), "the chat's turn runs the trigger");
+            assert!(!checked(&daemon, thread));
+        });
+    }
+
+    #[test]
+    fn the_standing_threads_agent_is_told_what_it_is_and_every_project_the_human_has() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (shop_in, notes_in) = (home.join("shop"), home.join("notes"));
+            std::fs::create_dir_all(shop_in.join(crate::wiki::PROJECT_WIKI)).unwrap();
+            let shop = store.project(&shop_in, "shop").unwrap();
+            store
+                .keep_about(shop, Some("A shop that sells tea."))
+                .unwrap();
+            let away = store.project(Path::new("/src/away"), "put-away").unwrap();
+            store.archive_project(away, true).unwrap();
+            store.project(&notes_in, "notes").unwrap();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            let told = agents.0.borrow()[0].told.join("\n\n");
+            assert!(told.contains(standing::STANCE), "{told}");
+            let shop_told = format!(
+                "- shop, in {shop}\n  about: A shop that sells tea.\n  wiki: {shop}/wiki\n",
+                shop = shop_in.display()
+            );
+            assert!(told.contains(&shop_told), "{shop_told}\nis not in:\n{told}");
+            // A project with no wiki is told with none.
+            let notes_told = format!("- notes, in {}", notes_in.display());
+            assert!(
+                told.ends_with(&notes_told),
+                "{notes_told}\nis not last in:\n{told}"
+            );
+            assert!(!told.contains("put-away"), "{told}");
+            assert!(
+                !told.contains(&format!("- {COX}, in")),
+                "Cox's own is no project: {told}"
+            );
+        });
+    }
+
+    #[test]
+    fn the_standing_threads_agent_hears_the_reports_of_the_chats_it_opened() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let (answer, mut opened) = oneshot::channel();
+            daemon.asked(
+                thread,
+                ChatRequest::OpenChat {
+                    text: "look".to_owned(),
+                    title: Some("Look".to_owned()),
+                    setup: Setup::default(),
+                    model: None,
+                    goal: None,
+                    sketch: None,
+                    within: Box::default(),
+                    answer,
+                },
+            );
+            let number = opened.try_recv().unwrap().unwrap().number;
+            let child = keyed(&daemon, number);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[0],
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let prompts = |agents: &PlayedAgents| {
+                let mut agents = agents.0.borrow_mut();
+                let mut prompts = Vec::new();
+                while let Ok(command) = agents[0].commands.try_recv() {
+                    if let crate::agent::Command::Prompt(prompt) = command {
+                        prompts.push(prompt.text);
+                    }
+                }
+                prompts
+            };
+            prompts(&agents);
+
+            tells(
+                &agents.0.borrow()[1],
+                [
+                    AgentEvent::ReplyText("Found it.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+
+            let told = prompts(&agents);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].starts_with(FOUND_IT), "{}", told[0]);
+            assert_eq!(daemon.slot(child).unwrap().parent, Some(thread));
+            drop(daemon);
+
+            // It is the thread's still once coxd starts again.
+            let (daemon, _) = played_daemon_of(&home, &agents, &store);
+            let thread = daemon.standing.as_ref().unwrap().key();
+            assert_eq!(
+                daemon.slot(keyed(&daemon, number)).unwrap().parent,
+                Some(thread)
+            );
+        });
+    }
+
+    #[test]
+    fn a_phone_makes_the_standing_thread_and_reaches_it_by_its_number() {
+        let store = Rc::new(Store::in_memory().unwrap());
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let asks = |daemon: &mut Daemon| {
+            let (answer, key) = oneshot::channel();
+            daemon.hear(Internal::Standing { answer });
+            key.blocking_recv().unwrap().unwrap()
+        };
+
+        let thread = asks(&mut daemon);
+
+        assert_eq!(asks(&mut daemon), thread);
+        let listed = daemon.listed.clone().unwrap().standing.unwrap();
+        assert_eq!(listed.key, thread, "the phone is told the list with it");
+        assert_eq!(key_of(&mut daemon, listed.kept), thread);
+        assert_eq!(store.chats().unwrap(), [], "no chat is kept for it");
     }
 }

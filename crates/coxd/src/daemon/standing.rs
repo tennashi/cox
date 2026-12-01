@@ -1,0 +1,354 @@
+//! The standing thread: the one conversation of the human's that does not
+//! end and belongs to no project, which they talk to without choosing
+//! where.
+//!
+//! Every rule that is the thread's alone is here:
+//!
+//! - what it is in coxd: a [`Slot`], as a chat's, held in
+//!   `Daemon::standing`, never among the chats listed or put away. Every
+//!   list is built from those, so the thread is in none: not the window's,
+//!   not Activity's, not the one the chats' agents are told, not a
+//!   phone's;
+//! - what the human may do to it ([`takes`]): what one does in a
+//!   conversation, and nothing one does to a piece of work;
+//! - how its agent is set up ([`setup`]) and what it is told ([`STANCE`],
+//!   [`brief`]). Which of Cox's tools it gets is its seat's (see
+//!   [`crate::agent::setup::Seat::Standing`]).
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use cox_core::store::{KeptChat, TurnEnd};
+
+use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
+use super::{Behind, Project, Slot, Whose, pulls, working};
+use crate::agent::setup::{Policy, Setup};
+use crate::chat::conversation::State;
+use crate::github::PullState;
+
+/// What the thread goes by until the human names it otherwise.
+pub const NAME: &str = "Cox";
+
+/// What the thread's agent does with no human to ask, as a policy reads
+/// it: it reads, searches and fetches, and asks before anything else.
+const ALLOWS: &[&str] = &["read:*", "search:*", "think:*", "fetch:*"];
+
+/// How many of a project's open pull requests the agent is told, at most,
+/// the last seen.
+const PULLS_TOLD: usize = 10;
+
+/// How many of a project's chats at work or asking the agent is told, at
+/// most, the last the list shows.
+const BUSY_TOLD: usize = 10;
+
+/// What the thread's agent is told it is, after the instructions every
+/// chat's agent gets, which name tools it does not have.
+pub(super) const STANCE: &str = "You are the human's standing thread: one conversation that \
+    does not end and belongs to no project. The human talks to you here without choosing a \
+    project or a chat. Work out which project each line is about from the projects below, and \
+    say which you took it to be of when that was a guess. Answer what you can from here: you \
+    work in the folder the projects are under, and read their folders and wikis without \
+    asking. You do not change a project's files yourself, and you cannot open a chat in a \
+    project yet: when the human asks for work in one, say which project it belongs to and \
+    that it needs a chat there. When you cannot tell which project a line is about, ask, \
+    naming the projects it could be and why. Of Cox's own tools you have only those that run \
+    and read chats, the wikis and what research kept: none that shows on a stage, none that \
+    proposes a project, its name or what it is. Write to the human as short written reports, \
+    key and value rows where they fit, in the language they write in.";
+
+/// The standing thread in coxd.
+pub(super) struct Standing {
+    /// Its conversation and how it stands, as a chat's slot holds them.
+    /// Always of no project, with no parent, the human's, not done, with
+    /// no goal, set up as [`setup`] says.
+    slot: Slot,
+}
+
+impl Standing {
+    /// The thread whose conversation is kept as `kept`, going by `key` in
+    /// this run, closed, its last turn cut off as `cut_off` says. What is
+    /// kept of how the chat is set up is not read: its setup is
+    /// [`setup`]'s, the same whenever it is read.
+    pub(super) fn read(kept: KeptChat, key: u64, cut_off: Option<TurnEnd>) -> Self {
+        Self {
+            slot: Slot {
+                key,
+                project: 0,
+                kept: Some(kept.id),
+                name: kept.name,
+                named: kept.named,
+                titled: None,
+                state: State::Closed,
+                unread: false,
+                plan_changes: 0,
+                asks: false,
+                behind: Behind::Untold,
+                goal: None,
+                parent: None,
+                whose: Whose::Human,
+                kept_report: None,
+                setup: Some(setup()),
+                folder: None,
+                ending: None,
+                pulls: pulls::Pulls::default(),
+                spent: super::spent_kept(kept.spent.as_deref()),
+                resolved: None,
+                active: kept.active,
+                cut_off,
+                chat: None,
+            },
+        }
+    }
+
+    pub(super) fn key(&self) -> u64 {
+        self.slot.key
+    }
+
+    /// Its slot, for what is done in a conversation by its key, as in
+    /// any chat's.
+    pub(super) fn slot(&self) -> &Slot {
+        &self.slot
+    }
+
+    pub(super) fn slot_mut(&mut self) -> &mut Slot {
+        &mut self.slot
+    }
+
+    /// How its pill shows it: it asks, before it works, before it sleeps.
+    fn pill(&self, now: Instant) -> Pill {
+        if self.slot.state == State::Asking {
+            Pill::Asks
+        } else if self.slot.at_work(now) {
+            Pill::Works
+        } else {
+            Pill::Sleeps
+        }
+    }
+
+    /// How the window and the phones are told of it: what `row`, its
+    /// slot's as a chat's, has of it, working in `cwd`.
+    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<StandingRow> {
+        Some(StandingRow {
+            key: row.key,
+            kept: row.kept?,
+            name: row.name,
+            open: row.open,
+            again: row.again,
+            state: row.state,
+            agent: row.agent,
+            cwd,
+            spent: row.spent,
+            pill: self.pill(Instant::now()),
+        })
+    }
+}
+
+/// How the thread's agent is set up. Worked out here each time, never
+/// kept: the same after coxd starts again, and changed for the thread by
+/// changing this.
+///
+/// It allows [`ALLOWS`] with no human to ask. It leaves the stage at
+/// `Drive`, though the thread's seat gives it none: a chat the thread
+/// opens drives its stage only when its opener's setup does (see
+/// [`Setup::opened_by`]).
+pub(super) fn setup() -> Setup {
+    Setup {
+        policy: Policy {
+            allow: ALLOWS.iter().map(|&pattern| pattern.to_owned()).collect(),
+            ..Policy::default()
+        },
+        ..Setup::default()
+    }
+}
+
+/// Whether `message`, from the window or a phone, is done now that the
+/// thread goes by the key `standing`: anything not done to the thread,
+/// and, of what is, only what one does in a conversation. Each message
+/// is named, so that a new one is put on one side before Cox builds.
+pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
+    match message {
+        // What one does in a conversation: the thread's as any chat's.
+        ToDaemon::Watch { .. }
+        | ToDaemon::Submit { .. }
+        | ToDaemon::Choose { .. }
+        | ToDaemon::AnswerQuestion { .. }
+        | ToDaemon::Stop { .. }
+        | ToDaemon::AnswerKeep { .. }
+        | ToDaemon::Set { .. }
+        | ToDaemon::SwitchAgent { .. }
+        | ToDaemon::Rename { .. }
+        | ToDaemon::Float { .. }
+        // What is done to no chat.
+        | ToDaemon::Open { .. }
+        | ToDaemon::NewProject
+        | ToDaemon::NewProjectAside
+        | ToDaemon::NewChat { .. }
+        | ToDaemon::StageOf { .. }
+        | ToDaemon::Tabs { .. }
+        | ToDaemon::Ran { .. }
+        | ToDaemon::Seen { .. }
+        | ToDaemon::Prepared { .. }
+        | ToDaemon::Home { .. }
+        | ToDaemon::UnpairPhones
+        | ToDaemon::RenameProject { .. }
+        | ToDaemon::SetAbout { .. }
+        | ToDaemon::CompareWith { .. }
+        | ToDaemon::ArchiveProject { .. }
+        | ToDaemon::DeleteProject { .. }
+        | ToDaemon::Sync { .. }
+        | ToDaemon::Map { .. } => true,
+        // What one does to a piece of work: never to the thread. Showing
+        // it would keep it as the chat its project showed last.
+        ToDaemon::Shown { key, .. } => *key != Some(standing),
+        ToDaemon::Archive { key, .. }
+        | ToDaemon::Resolve { key, .. }
+        | ToDaemon::Merge { key }
+        | ToDaemon::SetGoal { key, .. }
+        | ToDaemon::AnswerProposal { key, .. }
+        | ToDaemon::ChangeProposal { key, .. }
+        | ToDaemon::StartSketch { key, .. }
+        | ToDaemon::EndSketch { key, .. }
+        | ToDaemon::SaveToWiki { key } => *key != standing,
+    }
+}
+
+/// What the thread's agent is told of the projects, to tell which a line
+/// is about: each the human has, neither put away nor deleted, Cox's own
+/// left out, with its folder, what it is, the folder of its wiki when it
+/// has one, its open pull requests and its chats at work or asking the
+/// human.
+pub(super) fn brief(projects: &[Project], chats: &[Slot], pulls: &[ProjectPull]) -> String {
+    let mut told = String::new();
+    for (index, project) in projects.iter().enumerate() {
+        if project.id.is_none() || project.archived || project.deleted {
+            continue;
+        }
+        let _ = writeln!(told, "- {}, in {}", project.name, project.folder.display());
+        if let Some(about) = project.about.as_deref().map(str::trim)
+            && !about.is_empty()
+        {
+            let _ = writeln!(told, "  about: {about}");
+        }
+        let wiki = project.folder.join(crate::wiki::PROJECT_WIKI);
+        if wiki.is_dir() {
+            let _ = writeln!(told, "  wiki: {}", wiki.display());
+        }
+        let open: Vec<String> = pulls
+            .iter()
+            .filter(|pull| pull.project == index)
+            .filter_map(|pull| {
+                let status = pull.status.as_ref()?;
+                matches!(status.state, PullState::Open | PullState::Draft).then(|| {
+                    format!(
+                        "{}#{} \"{}\"",
+                        pull.pull.repo, pull.pull.number, status.title
+                    )
+                })
+            })
+            .collect();
+        if !open.is_empty() {
+            let from = open.len().saturating_sub(PULLS_TOLD);
+            let _ = writeln!(told, "  open pull requests: {}", open[from..].join("; "));
+        }
+        let busy: Vec<String> = chats
+            .iter()
+            .filter(|slot| slot.project == index && slot.resolved.is_none())
+            .filter_map(|slot| {
+                let stands = match slot.state {
+                    State::Asking => "asks the human",
+                    state if working(state) => "at work",
+                    _ => return None,
+                };
+                Some(format!("\"{}\" ({stands})", slot.name))
+            })
+            .collect();
+        if !busy.is_empty() {
+            let from = busy.len().saturating_sub(BUSY_TOLD);
+            let _ = writeln!(told, "  chats: {}", busy[from..].join("; "));
+        }
+    }
+    if told.is_empty() {
+        told.push_str("The human has no project yet.\n");
+    }
+    told
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_done_to_a_piece_of_work_is_not_done_to_the_thread() {
+        let refused = |key: u64| {
+            [
+                ToDaemon::Shown {
+                    key: Some(key),
+                    project: 0,
+                },
+                ToDaemon::Archive {
+                    key,
+                    archived: true,
+                },
+                ToDaemon::Resolve {
+                    key,
+                    resolved: true,
+                },
+                ToDaemon::Merge { key },
+                ToDaemon::SetGoal { key, goal: None },
+                ToDaemon::SaveToWiki { key },
+            ]
+        };
+
+        for message in refused(7) {
+            assert!(!takes(&message, 7), "{message:?}");
+        }
+        for message in refused(8) {
+            assert!(takes(&message, 7), "of another chat: {message:?}");
+        }
+    }
+
+    #[test]
+    fn what_one_does_in_a_conversation_is_done_in_the_thread() {
+        let taken = [
+            ToDaemon::Watch { key: 7 },
+            ToDaemon::Submit {
+                key: 7,
+                text: "hello".to_owned(),
+                attached: Vec::new(),
+                step: None,
+            },
+            ToDaemon::Stop { key: 7 },
+            ToDaemon::Shown {
+                key: None,
+                project: 0,
+            },
+            ToDaemon::Float { open: true },
+        ];
+
+        for message in taken {
+            assert!(takes(&message, 7), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn its_setup_allows_reading_and_asks_of_the_rest() {
+        use crate::agent::setup::{Asked, Decision};
+        use cox_acp::ToolKind;
+
+        let policy = setup().policy;
+        let asked = |kind| Asked {
+            title: "anything",
+            kind: Some(kind),
+            locations: &[],
+        };
+
+        assert_eq!(policy.decide(asked(ToolKind::Read)), Some(Decision::Allow));
+        assert_eq!(
+            policy.decide(asked(ToolKind::Search)),
+            Some(Decision::Allow)
+        );
+        assert_eq!(policy.decide(asked(ToolKind::Edit)), None);
+        assert_eq!(policy.decide(asked(ToolKind::Execute)), None);
+    }
+}

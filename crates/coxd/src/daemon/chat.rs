@@ -122,6 +122,15 @@ impl Places {
     }
 }
 
+/// Which triggers run on what happens in a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Events {
+    /// Those of the folder it works in, and of the human's workflow.
+    Folder,
+    /// None, as in the standing thread, which is no piece of work.
+    None,
+}
+
 /// The agent a chat talks to, while it runs.
 struct Running {
     commands: UnboundedSender<Command>,
@@ -383,6 +392,8 @@ pub struct Chat {
     told: Option<Patch>,
     /// Where the chat finds the triggers and keeps how they ran.
     places: Places,
+    /// Which of them run on what happens in it.
+    events: Events,
     /// Where the turn that runs started, while one runs: the folder the
     /// chat works in, and the last commit of each of its repositories then,
     /// to tell the commits the agent makes in the turn.
@@ -453,10 +464,18 @@ impl Chat {
             told: None,
             turn_heads: None,
             places: Places::Cox,
+            events: Events::Folder,
             by_itself: ByItself::default(),
             settles: None,
             stop_due: None,
         }
+    }
+
+    /// The chat, with no trigger running on what happens in it.
+    #[must_use]
+    pub fn without_triggers(mut self) -> Self {
+        self.events = Events::None;
+        self
     }
 
     /// The chat, finding the human's triggers and keeping how they ran in
@@ -653,6 +672,9 @@ impl Chat {
     /// as `in_sketch` says, on what changed since each last ran, when it
     /// says which files, as the conversation runs them.
     fn due_on(&mut self, cwd: &Path, on: &On, in_sketch: bool) -> Vec<Due> {
+        if self.events == Events::None {
+            return Vec::new();
+        }
         let (triggers, unread) = trigger::of(cwd, &self.places.workflow());
         for why in unread {
             tracing::error!("a trigger does not run: {why}");
