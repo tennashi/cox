@@ -356,7 +356,7 @@ fn made_home() -> (PathBuf, PathBuf, PathBuf, String) {
                     "prompt": "Go on.",
                     "run_in_background": true,
                 } } },
-                { "say": "Went on: {result}" },
+                said_at_once("Went on: {result}"),
             ] },
             { "when": "handed this work", "steps": [{ "say": "Heard it all." }] },
             { "when": "Run it", "steps": [
@@ -367,7 +367,7 @@ fn made_home() -> (PathBuf, PathBuf, PathBuf, String) {
                     "worktree": { "directory": "app", "branch": "fix-cart" },
                     "run_in_background": true,
                 } } },
-                { "say": "Handed off: {result}" },
+                said_at_once("Handed off: {result}"),
             ] },
         ] })
         .to_string(),
@@ -384,6 +384,18 @@ fn made_home() -> (PathBuf, PathBuf, PathBuf, String) {
         .to_owned();
 
     (folder, project, app, from)
+}
+
+/// The step of a scenario that replies with `text` whole, rather than a
+/// word at a time as `say` does. What a tool answered is some 150 words,
+/// which `say` spreads over as many timers of 30 ms: over 4 s on a
+/// machine whose timers are on time, and three times that on CI's Macs,
+/// more as they are busy, until a wait for the reply gives up.
+fn said_at_once(text: &str) -> serde_json::Value {
+    json!({ "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": text },
+    } })
 }
 
 /// What the subagent does on the other machine: a first turn that ends
