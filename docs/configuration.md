@@ -543,7 +543,7 @@ the agent is not told.
 | `shell` | The rest of the file runs as a command in a terminal on the stage. It passes when it exits 0. It can show a picture or video by printing `![caption](path)` on a line of its own. |
 | `this` | The chat's own agent is told the rest as its next turn, once for each line of yours. Does not run on `permission.asked`. |
 | `new` | An agent of its own, with the same command as the chat's, in the chat's folder, with none of Cox's tools. It ends its reply with `PASS`, or `FAIL: ` and what the chat has to act on. It keeps one session while the file stays the same. |
-| `standing` | The standing thread is told the rest as its next turn. Only on a schedule in your workflow folder. See [Waking the standing thread](#waking-the-standing-thread). |
+| `standing` | The standing thread is told the rest as its next turn. Only in your workflow folder, on a schedule, or on `turn.end`, `goal.met` and `permission.asked`. See [Waking the standing thread](#waking-the-standing-thread). |
 
 ### `allow` and `reject`
 
@@ -629,7 +629,8 @@ requests, and the chats that wait for me.
 - It takes `cron` only. `project`, `allow` and `reject` are refused: the
   thread works in the home, and may read, search and fetch without
   asking, however it was woken.
-- A project's own trigger cannot say `by: standing`.
+- A project's own trigger cannot say `by: standing`, on a schedule or
+  on any event.
 - With the text, the thread's agent is told which schedule woke it and
   when it last did. It is told the projects again when they changed
   since a wake last told them.
@@ -648,6 +649,44 @@ booked wake goes as a schedule's does, and waits the same way.
 - The thread's float lists them under its head, and the phone's page
   under the thread's pill: `Booked`, when, and what for. `Remove` takes
   one back.
+
+##### As chats end or ask
+
+A trigger in your workflow folder that says `by: standing` on
+`turn.end`, `goal.met` or `permission.asked` runs nothing in the chat.
+The standing thread is told which chats ended a turn, met their goal or
+ask you something, so that you need not look into each.
+
+```markdown
+---
+on: [turn.end, permission.asked]
+by: standing
+---
+
+Look over the chats that ended or ask, and tell me what needs me.
+```
+
+- `turn.end` tells of a chat of yours whose turn ended, `goal.met` of
+  one that ended with its goal met, and `permission.asked` of any chat
+  that comes to ask you something: to allow a tool call, a question, or
+  to log in.
+- What happens within 2 minutes of the first goes in one wake. Its line
+  names each chat by its title and its project, with how what it last
+  said starts, or all of what it asks.
+- A chat you look at as it happens, in the window or on the phone's
+  page, is left out. So is one you looked at, or answered, before the
+  wake went. When none is left, nothing wakes the thread.
+- The thread's own turns never wake it. The chats it opened report to
+  it already, and are left out.
+- While the thread is at work, or asks you something, what happened is
+  kept, and goes in one wake once it is free. It is not kept across a
+  restart of Cox.
+- It takes `sketch` of `when`. `changed`, `project`, `allow` and
+  `reject` are refused, as is any other event.
+- You turn it off for a project on that project's Triggers tab, as any
+  trigger of yours.
+- The wake's row names the trigger and how many chats it tells of, as
+  `look-over · 2 chats`.
 
 ## `sketch.json`
 

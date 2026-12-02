@@ -27,6 +27,12 @@
 //!   names, of those it was told, since it is in none itself;
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
 //!   schedule's, when it neither works nor asks;
+//! - how the chats wake it ([`Gathered`], [`Standing::wake_on_chats`]):
+//!   a trigger of the human's `by: standing` that runs as a chat's turn
+//!   ends, its goal is met or it asks the human has the thread told so,
+//!   what happened within [`GATHERS`] in one wake, of the chats the
+//!   human does not look at, and never of its own turns nor of the chats
+//!   it opened, which report to it;
 //! - how it wakes itself: its agent books a wake, once, for a time, to
 //!   look at something ([`Standing::book`], within [`BOOKED_MOST`],
 //!   [`SOONEST`] and [`LATEST`]), which goes as a schedule's does
@@ -106,6 +112,18 @@ const LATEST: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 /// characters.
 const WHY_MOST: usize = 500;
 
+/// How long what happens in the chats is gathered, from the first of it,
+/// before the thread is woken on all of it: chats an agent ran side by
+/// side end close together, and a wake is a whole turn of the thread's
+/// agent. Counted from the first, not from the last, so that chats that
+/// keep ending do not put the wake off; what a chat asks rings the human
+/// by itself meanwhile.
+pub(super) const GATHERS: Duration = Duration::from_mins(2);
+
+/// How much of what a chat last said the thread's agent is told with its
+/// turn's end, at most, in characters: it reads the rest with `read_chat`.
+const SAID_TOLD: usize = 500;
+
 /// What the projects are told under, with a line: what [`brief`] tells of
 /// each, and that what it leaves out is not there.
 const PROJECTS: &str = "The human's projects, as they stand now: each with its folder, what \
@@ -165,7 +183,9 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     the human opened too, send it a line with agent_continue, giving its number as `chat`: \
     the line shows in that chat as passed on by you. A chat at work or asking takes no \
     line: tell the human it did not go, and end your turn. Cox tells you no report of a chat \
-    you did not open: read what it replied with read_chat. Only the chats you opened report \
+    you did not open: read what it replied with read_chat. When a trigger of the human's \
+    wakes you on what happened in such chats, its line names each: tell the human of them \
+    as the trigger asks. Only the chats you opened report \
     to you, and are yours to stop and mark done. When you cannot tell which project a line is \
     about, ask, naming the projects it could be and why, before you open a chat. Of Cox's \
     own tools you have only those that run and read chats, the wikis and what research \
@@ -218,6 +238,167 @@ pub(super) struct Standing {
     /// lost and book it again. Not kept: after coxd starts again, its
     /// agent is told only the wakes that stand.
     taken_back: Vec<BookedWake>,
+}
+
+/// What happened in a chat that a trigger `by: standing` has the thread
+/// told of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum What {
+    /// Its turn ended, and waits for the human.
+    Ended,
+    /// Its turn ended with its goal met.
+    GoalMet,
+    /// It came to ask the human something: the ask of this number in its
+    /// conversation (see [`asked`]), when Cox holds it.
+    Asks { ask: Option<usize> },
+}
+
+impl What {
+    /// The event a trigger says, as `on`, to run on it: a turn that ends
+    /// with its goal met is the end of a turn too.
+    pub(super) fn runs(self, on: &crate::trigger::On) -> bool {
+        use crate::trigger::On;
+        match self {
+            Self::Ended => *on == On::TurnEnd,
+            Self::GoalMet => matches!(on, On::TurnEnd | On::GoalMet),
+            Self::Asks { .. } => *on == On::PermissionAsked,
+        }
+    }
+}
+
+/// A trigger `by: standing` that asks the thread to be told of what
+/// happened in a chat: its file, its name and what it asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Asker {
+    pub file: PathBuf,
+    pub name: String,
+    pub text: String,
+}
+
+/// What happened in the chat `chat`, at `at`, which the triggers `askers`
+/// have the thread told of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Happened {
+    pub chat: u64,
+    pub what: What,
+    pub at: Timestamp,
+    pub askers: Vec<Asker>,
+}
+
+/// What happened in the chats that the thread is to be told of, gathered
+/// until it is woken on all of it at once: of each chat what happened
+/// last, as a chat that asked and then ended ended. Held apart from the
+/// thread, which there may not be yet, and not kept: what was gathered
+/// as coxd stops is not told, as the turns that ran then are cut off.
+#[derive(Default)]
+pub(super) struct Gathered {
+    happened: Vec<Happened>,
+    /// When the first of it happened.
+    since: Option<Instant>,
+}
+
+impl Gathered {
+    /// Notes `happened`, at `now`, in place of what it held of that chat;
+    /// answers whether it held nothing, so that the wake is due
+    /// [`GATHERS`] from now.
+    pub(super) fn note(&mut self, happened: Happened, now: Instant) -> bool {
+        self.happened.retain(|held| held.chat != happened.chat);
+        self.happened.push(happened);
+        let first = self.since.is_none();
+        self.since.get_or_insert(now);
+        first
+    }
+
+    /// Whether the thread is to be woken on it at `now`: it holds
+    /// something, the first of it from [`GATHERS`] ago or more.
+    pub(super) fn due(&self, now: Instant) -> bool {
+        self.since
+            .is_some_and(|since| now.duration_since(since) >= GATHERS)
+    }
+
+    /// What it holds, in the order it happened.
+    pub(super) fn happened(&self) -> &[Happened] {
+        &self.happened
+    }
+
+    /// Forgets all of it: the thread was told, or none of it holds.
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// What the thread's agent is told of `happened` in the chat of `slot`,
+/// of the project named `project`, if it is of one, in the time of
+/// `zone`: the chat by its title, its number and its project, then that
+/// its turn ended, with its goal met or not, and how what it last said
+/// starts, or all of what it asks the human (see [`asked::told`]). Or
+/// nothing, when it holds no more: the human looked at the chat since,
+/// or marked it done, its agent took another turn, or what it asked was
+/// answered.
+pub(super) fn happened_told(
+    slot: &Slot,
+    project: Option<&str>,
+    happened: &Happened,
+    zone: &TimeZone,
+) -> Option<String> {
+    let conversation = slot.chat.as_ref()?.conversation();
+    let mut told = format!("- \"{}\" (chat {}), ", slot.name, slot.kept?.number());
+    match project {
+        Some(project) => {
+            let _ = write!(told, "in {project}");
+        }
+        None => told.push_str("in no project"),
+    }
+    let at = happened
+        .at
+        .to_zoned(zone.clone())
+        .strftime("%H:%M")
+        .to_string();
+    match happened.what {
+        What::Ended | What::GoalMet => {
+            if slot.resolved.is_some() || !slot.unread || super::working(slot.state) {
+                return None;
+            }
+            if happened.what == What::GoalMet {
+                let _ = write!(told, ": its goal is met, and its turn ended at {at}.");
+            } else {
+                let _ = write!(told, ": its turn ended at {at}.");
+            }
+            match conversation.turn_told().map(str::trim) {
+                Some(said) if !said.is_empty() => {
+                    let said = match said.char_indices().nth(SAID_TOLD) {
+                        Some((cut, _)) => format!("{}\u{2026}", said[..cut].trim_end()),
+                        None => said.to_owned(),
+                    };
+                    let _ = write!(told, " It last said:\n  {}", said.replace('\n', "\n  "));
+                }
+                _ => told.push_str(" It said nothing in that turn."),
+            }
+        }
+        What::Asks { ask } => {
+            if slot.state != State::Asking {
+                return None;
+            }
+            match (conversation.asks_now(), ask) {
+                (Some((now, entry)), Some(ask)) if now == ask => {
+                    let _ = write!(told, ", {}", asked::told(now, entry).replace('\n', "\n  "));
+                }
+                // It asks something else by now, which was noted too, or
+                // will be.
+                (Some(_), _) => return None,
+                // A chat that works on another machine: Cox holds only
+                // what it asks in short.
+                (None, _) => {
+                    let _ = write!(
+                        told,
+                        ", asks the human, since {at}: {}",
+                        conversation.asking_for().unwrap_or("something")
+                    );
+                }
+            }
+        }
+    }
+    Some(told)
 }
 
 /// What a turn of the thread came to, as its conversation tells.
@@ -605,6 +786,53 @@ impl Standing {
             },
             now,
             self.projects(brief, now.time_zone()),
+        )
+    }
+
+    /// The wake on what happened in the human's chats since `since`, as
+    /// `told` tells it, a row for each chat (see [`happened_told`]),
+    /// going at `now`, as the triggers `askers` ask: the line its agent
+    /// is sent says which triggers, what each asks, and the chats, then
+    /// what a schedule's wake says (see [`Self::wake`]).
+    pub(super) fn wake_on_chats(
+        &self,
+        askers: &[&Asker],
+        told: &[String],
+        since: Timestamp,
+        now: &Zoned,
+        brief: &str,
+    ) -> Waking {
+        let zone = now.time_zone();
+        let names: Vec<&str> = askers.iter().map(|asker| asker.name.as_str()).collect();
+        let by = match names.as_slice() {
+            [name] => format!("trigger {name} asks"),
+            names => format!("triggers {} ask", names.join(" and ")),
+        };
+        let mut line = format!(
+            "Woken by what happened in the human's chats, at {}, as their {by}.",
+            clock(now.timestamp(), zone)
+        );
+        for asker in askers {
+            line.push_str("\n\n");
+            line.push_str(asker.text.trim());
+        }
+        let _ = write!(
+            line,
+            "\n\nWhat happened since {}, in chats you did not open, which the human has not \
+             looked at since: a chat whose turn ended is left for them to read what it came \
+             to, and one that asks, for them to answer. Each by its title, as the human sees \
+             it, the number read_chat takes, and its project:\n\n{}",
+            clock(since, zone),
+            told.join("\n")
+        );
+        Self::waking(
+            line,
+            WokenBy::Chats {
+                name: names.join(", "),
+                chats: told.len(),
+            },
+            now,
+            self.projects(brief, zone),
         )
     }
 
@@ -1253,6 +1481,50 @@ pub(super) fn brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_happened_in_a_chat_runs_the_triggers_of_its_event() {
+        use crate::trigger::On;
+
+        assert!(What::Ended.runs(&On::TurnEnd));
+        assert!(!What::Ended.runs(&On::GoalMet));
+        // A turn that ends with its goal met is the end of a turn too.
+        assert!(What::GoalMet.runs(&On::GoalMet));
+        assert!(What::GoalMet.runs(&On::TurnEnd));
+        assert!(What::Asks { ask: Some(3) }.runs(&On::PermissionAsked));
+        assert!(!What::Asks { ask: None }.runs(&On::TurnEnd));
+        assert!(!What::Ended.runs(&On::ChatOpen));
+    }
+
+    #[test]
+    fn what_happens_in_the_chats_is_gathered_from_the_first_and_of_each_chat_the_last() {
+        let happened = |chat, what| Happened {
+            chat,
+            what,
+            at: Timestamp::UNIX_EPOCH,
+            askers: Vec::new(),
+        };
+        let start = Instant::now();
+        let mut gathered = Gathered::default();
+        assert!(!gathered.due(start + GATHERS));
+
+        assert!(gathered.note(happened(1, What::Asks { ask: Some(2) }), start));
+        assert!(!gathered.note(happened(2, What::Ended), start + GATHERS / 2));
+        assert!(!gathered.note(happened(1, What::Ended), start + GATHERS / 2));
+        assert!(!gathered.due(start + GATHERS / 2));
+        // Due from the first, though more came since.
+        assert!(gathered.due(start + GATHERS));
+        let held: Vec<(u64, What)> = gathered
+            .happened()
+            .iter()
+            .map(|happened| (happened.chat, happened.what))
+            .collect();
+        assert_eq!(held, [(2, What::Ended), (1, What::Ended)]);
+
+        gathered.clear();
+        assert!(!gathered.due(start + GATHERS));
+        assert!(gathered.note(happened(1, What::Ended), start));
+    }
 
     #[test]
     fn the_stance_has_chats_named_to_the_human_by_title_and_holds_no_turn() {

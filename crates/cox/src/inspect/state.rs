@@ -652,6 +652,9 @@ fn describe_entry(entry: &Entry) -> String {
             let by = match &wake.by {
                 cox_core::entry::WokenBy::Schedule { name } => format!("the schedule {name}"),
                 cox_core::entry::WokenBy::Booked { .. } => "a wake it booked".to_owned(),
+                cox_core::entry::WokenBy::Chats { name, chats } => {
+                    format!("what happened in {chats} of the chats, as the trigger {name} asks")
+                }
             };
             format!("wake, by {by}: {}", text_of(&wake.line))
         }

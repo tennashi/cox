@@ -1451,25 +1451,36 @@ function quietUntil(entries, at, quiet) {
 }
 
 // The row of the wake `value`, at `at`: when it woke, and what woke it,
-// a schedule by its name or a wake it booked by what for, as a rule
+// a schedule by its name, a wake it booked by what for, or what happened
+// in the chats by the trigger's name and how many chats, as a rule
 // across the conversation. With `quiet`, the
 // wakes from it on, one after another, that found nothing, it is their
 // row: it says so, muted, with how many times and until when, and opens
 // their turns when tapped.
 function wakeRow(at, value, quiet) {
-  const booked = (wake) => Boolean(wake.by && wake.by.booked);
+  // What woke it: a wake it booked, what happened in the chats, as a
+  // trigger asks, or a schedule.
+  const source = (wake) => {
+    if (wake.by && wake.by.booked) return "Booked";
+    return wake.by && wake.by.chats ? "Chats" : "Schedule";
+  };
   const named = (wake) => {
-    if (booked(wake)) return wake.by.booked.why;
-    return wake.by && wake.by.schedule ? wake.by.schedule.name : "";
+    if (!wake.by) return "";
+    if (wake.by.booked) return wake.by.booked.why;
+    if (wake.by.chats) {
+      const { name, chats } = wake.by.chats;
+      return `${name} · ${chats} ${chats === 1 ? "chat" : "chats"}`;
+    }
+    return wake.by.schedule ? wake.by.schedule.name : "";
   };
   const wakes = quiet || [value];
   const last = wakes[wakes.length - 1];
   // Wakes that differ in what woke them say neither.
-  const same = wakes.every((wake) => booked(wake) === booked(value) && named(wake) === named(value));
+  const same = wakes.every((wake) => source(wake) === source(value) && named(wake) === named(value));
   const row = [
     el("span", { class: "time" }, wakes.length > 1 ? `${clock(value.at)}–${clock(last.at)}` : clock(value.at)),
-    same || wakes.every((wake) => booked(wake) === booked(value))
-      ? el("span", { class: "source" }, booked(value) ? "Booked" : "Schedule") : null,
+    same || wakes.every((wake) => source(wake) === source(value))
+      ? el("span", { class: "source" }, source(value)) : null,
     el("span", { class: "name" }, same ? named(value) : ""),
   ];
   if (!quiet) return el("div", { class: "wake" }, ...row);
