@@ -27,6 +27,11 @@
 //!   names, of those it was told, since it is in none itself;
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
 //!   schedule's, when it neither works nor asks;
+//! - how it wakes itself: its agent books a wake, once, for a time, to
+//!   look at something ([`Standing::book`], within [`BOOKED_MOST`],
+//!   [`SOONEST`] and [`LATEST`]), which goes as a schedule's does
+//!   ([`Standing::wake_booked`]) unless it, or the human, takes it back
+//!   first ([`Standing::unbook`]);
 //! - what a turn of it came to ([`came`]): a wake that found nothing is
 //!   quiet, and raises nothing; any other turn is counted until the human
 //!   looks ([`Standing::ended`], [`Standing::pill`]);
@@ -40,11 +45,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cox_core::entry::{Entry, Wake, WokenBy};
-use cox_core::store::{KeptChat, Store, TurnEnd, Unseen};
+use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
+use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
 use super::{Behind, Project, Slot, Whose, asked, pulls};
+use crate::agent::mcp::When;
 use crate::agent::setup::{Policy, Setup};
 use crate::chat::conversation::{QUIET, State, found_nothing};
 use crate::github::{CheckState, Mergeable, PullState, Review, Status};
@@ -82,6 +89,22 @@ const COMMITS_TOLD: usize = 3;
 /// How long what was read of a project that does not say what it is
 /// stands, before it is read again.
 const GLANCE_STANDS: Duration = Duration::from_secs(60);
+
+/// How many wakes the thread's agent has booked at once, at most: a
+/// handful it follows, not a schedule of its own making.
+pub(super) const BOOKED_MOST: usize = 5;
+
+/// The soonest a wake is booked for, from now: a wake is a turn of its
+/// agent, and one each minute is busy polling.
+const SOONEST: jiff::SignedDuration = jiff::SignedDuration::from_mins(2);
+
+/// The latest a wake is booked for, from now: what is further off than a
+/// month is a schedule's, or forgotten.
+const LATEST: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
+
+/// How much the thread's agent says of what a wake is for, at most, in
+/// characters.
+const WHY_MOST: usize = 500;
 
 /// What the projects are told under, with a line: what [`brief`] tells of
 /// each, and that what it leaves out is not there.
@@ -132,7 +155,13 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     Every answer you pass on comes from the human's own words, a denial too: never choose \
     an option they did not state, and never answer for them, however sure it seems. When \
     their words do not settle which chat, which ask or which option they mean, put that to \
-    them first. To pass word to a chat that is there already, one \
+    them first. When something you started or promised is to be looked at again hours or \
+    days on, as a review, CI, or what the human asked you to check tomorrow, book a wake \
+    of your own with wake_me, saying what to look at then, and tell the human when you \
+    look again. Book none to poll: the report of a chat you opened comes by itself, and \
+    the human's schedules wake you as they set them. Cox tells you the wakes you booked \
+    as they change; take one back with cancel_wake once it is settled. A wake the human \
+    took back is theirs to decide: never book it again unless they ask. To pass word to a chat that is there already, one \
     the human opened too, send it a line with agent_continue, giving its number as `chat`: \
     the line shows in that chat as passed on by you. A chat at work or asking takes no \
     line: tell the human it did not go, and end your turn. Cox tells you no report of a chat \
@@ -177,6 +206,18 @@ pub(super) struct Standing {
     float_open: bool,
     /// When a schedule wakes it next, if one does.
     next: Option<Timestamp>,
+    /// The wakes its agent booked that did not go yet, the one due first
+    /// first, as the store keeps them.
+    booked: Vec<BookedWake>,
+    /// What its agent was last told of the wakes it booked, with a line,
+    /// as [`told_as`] marks it: told again when it differs, as the
+    /// projects are, and forgotten with them.
+    told_booked: Option<u64>,
+    /// The wakes the human took back since its agent was last told the
+    /// wakes it booked: told with them, so that it does not take one for
+    /// lost and book it again. Not kept: after coxd starts again, its
+    /// agent is told only the wakes that stand.
+    taken_back: Vec<BookedWake>,
 }
 
 /// What a turn of the thread came to, as its conversation tells.
@@ -213,14 +254,16 @@ pub(super) fn rings(asks: bool) -> bool {
     asks
 }
 
-/// What a line tells the thread's agent of the projects, and what to keep
-/// once it went (see [`Standing::projects`]).
+/// What a line tells the thread's agent of the projects and of the wakes
+/// it booked, and what to keep once it went (see [`Standing::projects`]).
 pub(super) struct Projects {
-    /// What the line says of them, when they changed since a line last
-    /// told them.
+    /// What the line says of them, of each when it changed since a line
+    /// last told it.
     pub says: Option<String>,
-    /// What marks them as they stand, as [`Standing::told`] keeps it.
+    /// What marks the projects as they stand, as [`Standing::told`] keeps
+    /// it, and the wakes booked.
     mark: u64,
+    booked: u64,
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -236,8 +279,16 @@ impl Standing {
     /// kept of how the chat is set up is not read: its setup is
     /// [`setup`]'s, the same whenever it is read. `unseen` of its turns
     /// ended with something for the human since they last looked, as the
-    /// store keeps it.
-    pub(super) fn read(kept: KeptChat, key: u64, cut_off: Option<TurnEnd>, unseen: Unseen) -> Self {
+    /// store keeps it, as it keeps `booked`, the wakes its agent booked
+    /// that did not go yet.
+    pub(super) fn read(
+        kept: KeptChat,
+        key: u64,
+        cut_off: Option<TurnEnd>,
+        unseen: Unseen,
+        mut booked: Vec<BookedWake>,
+    ) -> Self {
+        booked.sort_by_key(|wake| (wake.at, wake.id));
         Self {
             slot: Slot {
                 key,
@@ -270,6 +321,9 @@ impl Standing {
             kept_unseen: unseen,
             float_open: false,
             next: None,
+            booked,
+            told_booked: None,
+            taken_back: Vec::new(),
         }
     }
 
@@ -297,25 +351,227 @@ impl Standing {
     /// stand as `brief` tells them: all of it, when it differs from what a
     /// line last told, or nothing. Every line that tells them asks here,
     /// a wake's as the human's, so that its agent is told them once as
-    /// they change, whichever comes first.
-    pub(super) fn projects(&self, brief: &str) -> Projects {
+    /// they change, whichever comes first. The wakes it booked are told
+    /// the same way, in the time of `zone`: as they change, as when the
+    /// human took one back, and not while it never booked one.
+    pub(super) fn projects(&self, brief: &str, zone: &TimeZone) -> Projects {
+        self.projects_without(brief, zone, None)
+    }
+
+    /// As [`Self::projects`], with the wake `going` left out of those it
+    /// booked: the one whose line this is.
+    fn projects_without(&self, brief: &str, zone: &TimeZone, going: Option<i64>) -> Projects {
         let mark = told_as(brief);
+        let wakes: Vec<&BookedWake> = self
+            .booked
+            .iter()
+            .filter(|wake| Some(wake.id) != going)
+            .collect();
+        let mut listed = booked_list(&wakes, zone);
+        let booked = told_as(&listed);
+        let tells_booked = !self.taken_back.is_empty()
+            || (self.told_booked != Some(booked)
+                && !(wakes.is_empty() && self.told_booked.is_none()));
+        for taken in &self.taken_back {
+            let at = Timestamp::from_millisecond(taken.at).map_or_default(|at| clock(at, zone));
+            let _ = write!(
+                listed,
+                "\nThe human took back wake {}, which was due {at}, for: {}",
+                taken.id, taken.why
+            );
+        }
+        if !self.taken_back.is_empty() {
+            listed.push_str("\nNever book again what the human took back, unless they ask for it.");
+        }
+        let says: Vec<String> = [
+            (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", brief.trim_end())),
+            tells_booked.then_some(listed),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         Projects {
-            says: (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", brief.trim_end())),
+            says: (!says.is_empty()).then(|| says.join("\n\n")),
             mark,
+            booked,
         }
     }
 
-    /// Keeps what a line that went to its agent told it of the projects.
+    /// Keeps what a line that went to its agent told it of the projects
+    /// and of the wakes it booked.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        // While it never booked one, nothing was told: the mark of none
+        // is kept only once a list was.
+        if self.told_booked.is_some() || !self.booked.is_empty() || !self.taken_back.is_empty() {
+            self.told_booked = Some(projects.booked);
+        }
+        self.taken_back.clear();
     }
 
-    /// Its agent starts: what it was told of the projects is not held to
-    /// be with it, as a session that starts anew has none of it, and one
-    /// that goes on may have it from long ago.
+    /// Its agent starts: what it was told of the projects, and of the
+    /// wakes it booked, is not held to be with it, as a session that
+    /// starts anew has none of it, and one that goes on may have it from
+    /// long ago.
     pub(super) fn started(&mut self) {
         self.told = None;
+        self.told_booked = None;
+    }
+
+    /// Books a wake of it, once, due `when`, counted from `now`, to look
+    /// at `why`, and keeps it in `store`; answers what its agent is told:
+    /// the wake's number and when it is due, with the wakes booked, or
+    /// why none was booked. A wake is due on a whole minute, as its
+    /// time is shown, and goes on coxd's next look for those due, within
+    /// a minute of it.
+    pub(super) fn book(
+        &mut self,
+        store: &Store,
+        when: &When,
+        why: &str,
+        now: &Zoned,
+    ) -> Result<String, String> {
+        let why = why.trim();
+        if why.is_empty() {
+            return Err("no why: say what you are to look at then".to_owned());
+        }
+        if why.chars().count() > WHY_MOST {
+            return Err(format!(
+                "what the wake is for is said in {WHY_MOST} characters at most: say what to \
+                 look at and where, and keep the rest in a wiki page it names"
+            ));
+        }
+        let zone = now.time_zone();
+        if self.booked.len() >= BOOKED_MOST {
+            return Err(format!(
+                "{BOOKED_MOST} wakes are booked, which is the most at once: nothing was \
+                 booked. Take one back with cancel_wake first, or look at both in one wake.\n\n{}",
+                booked_list(&self.booked.iter().collect::<Vec<_>>(), zone)
+            ));
+        }
+        let at = due(when, now)?;
+        let wake = store
+            .book_wake(at.as_millisecond(), why, now.timestamp().as_millisecond())
+            .map_err(|error| format!("the wake could not be kept: {error:#}"))?;
+        let booked = format!(
+            "Booked wake {}, due {}; it is {} now.",
+            wake.id,
+            clock(at, zone),
+            clock(now.timestamp(), zone)
+        );
+        self.booked.push(wake);
+        self.booked.sort_by_key(|wake| (wake.at, wake.id));
+        let listed = booked_list(&self.booked.iter().collect::<Vec<_>>(), zone);
+        // Its agent has the wakes as this answer lists them.
+        self.told_booked = Some(told_as(&listed));
+        Ok(format!("{booked}\n\n{listed}"))
+    }
+
+    /// Forgets the wake booked as `id`, in `store` too, as it went or was
+    /// taken back: it does not go again. Answers whether it was booked.
+    /// Its agent is told the wakes with its next line, as they changed.
+    pub(super) fn unbook(&mut self, store: &Store, id: i64) -> bool {
+        let Some(at) = self.booked.iter().position(|wake| wake.id == id) else {
+            return false;
+        };
+        if let Err(error) = store.unbook_wake(id) {
+            tracing::error!("a booked wake is not forgotten: {error:#}");
+            return false;
+        }
+        self.booked.remove(at);
+        true
+    }
+
+    /// The human takes back the wake booked as `id`, in `store` too (see
+    /// [`Self::unbook`]): its agent is told so with its next line, and
+    /// not to book it again. Answers whether it was booked.
+    pub(super) fn take_back(&mut self, store: &Store, id: i64) -> bool {
+        let taken = self.booked.iter().find(|wake| wake.id == id).cloned();
+        let gone = self.unbook(store, id);
+        if gone {
+            self.taken_back.extend(taken);
+        }
+        gone
+    }
+
+    /// What its agent is told as it takes back the wake booked as `id`,
+    /// in the time of `zone`: the wakes booked still, or that it booked
+    /// none of that number.
+    pub(super) fn cancel(
+        &mut self,
+        store: &Store,
+        id: i64,
+        zone: &TimeZone,
+    ) -> Result<String, String> {
+        let taken = self.unbook(store, id);
+        let listed = booked_list(&self.booked.iter().collect::<Vec<_>>(), zone);
+        self.told_booked = Some(told_as(&listed));
+        if taken {
+            Ok(format!("Took back wake {id}: it does not go.\n\n{listed}"))
+        } else {
+            Err(format!(
+                "No wake {id} is booked: it went, or was taken back, by you or the human.\n\n{listed}"
+            ))
+        }
+    }
+
+    /// The wake it booked that is due at `now`, the one due first, if
+    /// one is: one whose time passed while Cox did not run is due still,
+    /// and goes once.
+    pub(super) fn due_wake(&self, now: Timestamp) -> Option<&BookedWake> {
+        self.booked
+            .first()
+            .filter(|wake| wake.at <= now.as_millisecond())
+    }
+
+    /// The wake `booked`, which its agent booked, going at `now`: the
+    /// line its agent is sent says when it booked the wake and for when,
+    /// what for, in its own words, then what a schedule's wake says (see
+    /// [`Self::wake`]), with the wakes it booked besides.
+    pub(super) fn wake_booked(&self, booked: &BookedWake, now: &Zoned, brief: &str) -> Waking {
+        let zone = now.time_zone();
+        let at =
+            |millis: i64| Timestamp::from_millisecond(millis).map_or_default(|at| clock(at, zone));
+        let line = format!(
+            "Woken by the wake you booked, at {}: you booked it at {}, for {}, to look at \
+             this.\n\n{}",
+            clock(now.timestamp(), zone),
+            at(booked.booked),
+            at(booked.at),
+            booked.why
+        );
+        Self::waking(
+            line,
+            WokenBy::Booked {
+                why: booked.why.clone(),
+            },
+            now,
+            self.projects_without(brief, zone, Some(booked.id)),
+        )
+    }
+
+    /// The wake by `by` whose line starts as `line`, going at `now`,
+    /// which tells `projects` after it, then how a wake that finds
+    /// nothing ends.
+    fn waking(mut line: String, by: WokenBy, now: &Zoned, projects: Projects) -> Waking {
+        if let Some(says) = &projects.says {
+            line.push_str("\n\n");
+            line.push_str(says);
+        }
+        let _ = write!(
+            line,
+            "\n\nWhen nothing of this needs the human, say in one line what you checked, then \
+             end your reply with a line of its own: {QUIET}. Otherwise tell them what you \
+             found, and end with no such line."
+        );
+        Waking {
+            wake: Wake {
+                at: now.timestamp().as_millisecond(),
+                by,
+                line,
+            },
+            projects,
+        }
     }
 
     /// The wake of the schedule `name`, which asks `text`, run `now`, and
@@ -342,27 +598,14 @@ impl Standing {
         }
         line.push_str("\n\n");
         line.push_str(&crate::schedule::line(text, name, now, last));
-        let projects = self.projects(brief);
-        if let Some(says) = &projects.says {
-            line.push_str("\n\n");
-            line.push_str(says);
-        }
-        let _ = write!(
+        Self::waking(
             line,
-            "\n\nWhen nothing of this needs the human, say in one line what you checked, then \
-             end your reply with a line of its own: {QUIET}. Otherwise tell them what you \
-             found, and end with no such line."
-        );
-        Waking {
-            wake: Wake {
-                at: now.timestamp().as_millisecond(),
-                by: WokenBy::Schedule {
-                    name: name.to_owned(),
-                },
-                line,
+            WokenBy::Schedule {
+                name: name.to_owned(),
             },
-            projects,
-        }
+            now,
+            self.projects(brief, now.time_zone()),
+        )
     }
 
     /// Follows a turn of it that ended as `came`: one that is not quiet
@@ -418,7 +661,8 @@ impl Standing {
 
     /// How its pill shows it, in the order of what matters to the human:
     /// it asks, before what ended unseen, before it works, before it
-    /// sleeps until its next wake.
+    /// sleeps until its next wake, a schedule's or one it booked,
+    /// whichever comes first.
     fn pill(&self, now: Instant) -> Pill {
         if self.slot.state == State::Asking {
             Pill::Asks
@@ -428,7 +672,12 @@ impl Standing {
             Pill::Works
         } else {
             Pill::Sleeps {
-                next: self.next.map(Timestamp::as_millisecond),
+                next: self
+                    .next
+                    .map(Timestamp::as_millisecond)
+                    .into_iter()
+                    .chain(self.booked.first().map(|wake| wake.at))
+                    .min(),
             }
         }
     }
@@ -447,6 +696,7 @@ impl Standing {
             cwd,
             spent: row.spent,
             pill: self.pill(Instant::now()),
+            wakes: self.booked.clone(),
         })
     }
 }
@@ -486,6 +736,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::SwitchAgent { .. }
         | ToDaemon::Rename { .. }
         | ToDaemon::Float { .. }
+        | ToDaemon::Unbook { .. }
         // What is done to no chat.
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -656,6 +907,102 @@ fn first_paragraph(readme: &str) -> Option<String> {
         Some((cut, _)) => format!("{}…", paragraph[..cut].trim_end()),
         None => paragraph,
     })
+}
+
+/// `at` as the thread's agent is told a time, by the clock of `zone`.
+fn clock(at: Timestamp, zone: &TimeZone) -> String {
+    at.to_zoned(zone.clone())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+/// When a wake booked for `when` at `now` is due: on the whole minute it
+/// names, or the next after it, no sooner than [`SOONEST`] and no later
+/// than [`LATEST`]; or why it is not booked, with what time it is, which
+/// the agent may not know.
+fn due(when: &When, now: &Zoned) -> Result<Timestamp, String> {
+    const MINUTE: i64 = 60_000;
+    let zone = now.time_zone();
+    let it_is = format!("it is {} where the human is", clock(now.timestamp(), zone));
+    let at = match when {
+        When::In(minutes) => i64::try_from(*minutes)
+            .ok()
+            .and_then(|minutes| {
+                now.timestamp()
+                    .checked_add(jiff::SignedDuration::from_mins(minutes))
+                    .ok()
+            })
+            .ok_or_else(|| format!("no such time: {minutes} minutes from now"))?,
+        When::At(text) => {
+            let unread = || {
+                format!(
+                    "`at` is a time as `2026-12-03 09:00`, or `09:00` for the next time it is \
+                     that time, not \"{text}\": {it_is}"
+                )
+            };
+            // A day and a time first: a time alone is read of both.
+            let civil = if let Ok(day_and_time) = text.parse::<jiff::civil::DateTime>() {
+                day_and_time
+            } else {
+                let time = text.parse::<jiff::civil::Time>().map_err(|_| unread())?;
+                // The next time the clock says so: today, or tomorrow.
+                let today = now.date().to_datetime(time);
+                if today > now.datetime() {
+                    today
+                } else {
+                    today
+                        .checked_add(jiff::Span::new().days(1))
+                        .map_err(|_| unread())?
+                }
+            };
+            civil
+                .to_zoned(zone.clone())
+                .map_err(|_| unread())?
+                .timestamp()
+        }
+    };
+    let from_now = at.duration_since(now.timestamp());
+    if from_now < SOONEST {
+        return Err(format!(
+            "a wake is booked no sooner than {} minutes from now: {it_is}. Nothing was booked.",
+            SOONEST.as_mins()
+        ));
+    }
+    if from_now > LATEST {
+        return Err(format!(
+            "a wake is booked no later than {} days from now: {it_is}. Nothing was booked: \
+             what is further off is for a schedule of the human's.",
+            LATEST.as_hours() / 24
+        ));
+    }
+    // Up to the whole minute, as its time is shown.
+    let millis = at.as_millisecond();
+    Timestamp::from_millisecond(
+        millis.div_euclid(MINUTE) * MINUTE
+            + if millis.rem_euclid(MINUTE) == 0 {
+                0
+            } else {
+                MINUTE
+            },
+    )
+    .map_err(|_| format!("no such time: {it_is}"))
+}
+
+/// The wakes the thread's agent booked, `wakes`, as it is told them, in
+/// the time of `zone`: each by the number `cancel_wake` takes, when it
+/// is due and what for, or that none stands.
+fn booked_list(wakes: &[&BookedWake], zone: &TimeZone) -> String {
+    if wakes.is_empty() {
+        return "The wakes you booked: none stands now.".to_owned();
+    }
+    let mut told = "The wakes you booked, as they stand now, each by the number cancel_wake \
+        takes:"
+        .to_owned();
+    for wake in wakes {
+        let at = Timestamp::from_millisecond(wake.at).map_or_default(|at| clock(at, zone));
+        let _ = write!(told, "\n- wake {}, due {at}: {}", wake.id, wake.why);
+    }
+    told
 }
 
 /// What marks `brief`, what the agent is told of the projects, to tell
@@ -924,6 +1271,12 @@ mod tests {
                 "{cue}: {STANCE}"
             );
         }
+        // It books a wake to follow up, not to poll.
+        assert!(
+            STANCE.contains("book a wake of your own with wake_me")
+                && STANCE.contains("Book none to poll"),
+            "{STANCE}"
+        );
         // An answer it passes on is the human's.
         assert!(
             STANCE.contains("Every answer you pass on comes from the human's own words"),
@@ -977,10 +1330,59 @@ mod tests {
                 project: 0,
             },
             ToDaemon::Float { open: true },
+            ToDaemon::Unbook { wake: 1 },
         ];
 
         for message in taken {
             assert!(takes(&message, 7), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_booked_wake_is_due_on_a_whole_minute_no_sooner_than_two_and_no_later_than_thirty_days() {
+        let now: Zoned = "2026-12-01T09:00:40[UTC]".parse().unwrap();
+        let due_at = |when: When| {
+            due(&when, &now).map(|at| {
+                at.to_zoned(TimeZone::UTC)
+                    .strftime("%m/%d %H:%M:%S")
+                    .to_string()
+            })
+        };
+        let at = |text: &str| When::At(text.to_owned());
+
+        // Up to the whole minute, as its time is shown.
+        assert_eq!(due_at(When::In(2)).as_deref(), Ok("12/01 09:03:00"));
+        assert_eq!(due_at(When::In(120)).as_deref(), Ok("12/01 11:01:00"));
+        assert_eq!(due_at(at("09:30")).as_deref(), Ok("12/01 09:30:00"));
+        assert_eq!(due_at(at("09:00")).as_deref(), Ok("12/02 09:00:00"));
+        assert_eq!(
+            due_at(at("2026-12-03 09:00")).as_deref(),
+            Ok("12/03 09:00:00")
+        );
+        assert_eq!(
+            due_at(at("2026-12-03T09:00:00")).as_deref(),
+            Ok("12/03 09:00:00")
+        );
+        assert_eq!(
+            due_at(When::In(30 * 24 * 60)).as_deref(),
+            Ok("12/31 09:01:00")
+        );
+
+        for refused in [
+            When::In(0),
+            When::In(1),
+            When::In(30 * 24 * 60 + 1),
+            When::In(u64::MAX),
+            at("09:02"),
+            at("2026-11-30 09:00"),
+            at("2027-02-01 09:00"),
+            at("in two hours"),
+        ] {
+            let why = due_at(refused.clone()).unwrap_err();
+            assert!(
+                why.contains("2026-12-01 09:00") || why.starts_with("no such time"),
+                "{refused:?} is refused with what time it is: {why}"
+            );
         }
     }
 
@@ -1252,22 +1654,27 @@ mod tests {
     #[test]
     fn a_line_tells_the_projects_when_they_differ_from_what_a_line_last_told() {
         let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
-        let mut thread = Standing::read(kept, 7, None, Unseen::default());
+        let mut thread = Standing::read(kept, 7, None, Unseen::default(), Vec::new());
 
-        let first = thread.projects("- shop\n");
+        let first = thread.projects("- shop\n", &TimeZone::UTC);
         assert_eq!(
             first.says,
             Some(format!("{PROJECTS}\n\n- shop")),
             "nothing was told yet"
         );
         // A line that did not go told nothing.
-        assert!(thread.projects("- shop\n").says.is_some());
+        assert!(thread.projects("- shop\n", &TimeZone::UTC).says.is_some());
         thread.told(&first);
-        assert_eq!(thread.projects("- shop\n").says, None);
-        assert!(thread.projects("- shop\n- notes\n").says.is_some());
+        assert_eq!(thread.projects("- shop\n", &TimeZone::UTC).says, None);
+        assert!(
+            thread
+                .projects("- shop\n- notes\n", &TimeZone::UTC)
+                .says
+                .is_some()
+        );
         // An agent that starts has none of it.
         thread.started();
-        assert!(thread.projects("- shop\n").says.is_some());
+        assert!(thread.projects("- shop\n", &TimeZone::UTC).says.is_some());
     }
 
     #[test]

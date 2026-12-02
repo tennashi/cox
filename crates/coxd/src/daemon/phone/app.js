@@ -664,7 +664,7 @@ function unseenWords(row) {
 }
 
 // How the standing thread stands, as its pill says it, in words: when a
-// schedule wakes it next, while it sleeps.
+// schedule, or a wake it booked, wakes it next, while it sleeps.
 function pillWords(row) {
   switch (row.pill) {
     case "asks": return "Asks";
@@ -672,6 +672,22 @@ function pillWords(row) {
     case "works": return "At work";
     default: return row.next ? `Next wake ${clock(row.next)}` : "Sleeps";
   }
+}
+
+// The wakes the standing thread booked for itself, `wakes`, the one due
+// first first: a row each, when it is due, what for, and `Remove`, which
+// takes it back, so that it does not go.
+function bookedWakes(wakes) {
+  return el("div", { class: "booked" }, ...wakes.map((wake) => el("div", { class: "booked-wake" },
+    el("span", { class: "source" }, "Booked"),
+    el("span", { class: "time" }, clock(wake.at)),
+    el("span", { class: "name" }, wake.why),
+    el("button", {
+      type: "button",
+      class: "remove",
+      "aria-label": `Remove the wake booked for ${clock(wake.at)}`,
+      onclick: () => act({ Unbook: { wake: wake.id } }),
+    }, "Remove"))));
 }
 
 // The time of day of `at`, in milliseconds since the epoch, as 09:00,
@@ -943,6 +959,9 @@ function drawChat() {
     if (nodes[0]) nodes[0].prepend(stands);
     else nodes[0] = el("div", { class: "pills" }, stands);
   }
+  // The wakes the thread booked that did not go yet, each with what takes
+  // it back.
+  if (chat.thread && row && row.wakes && row.wakes.length) nodes.push(bookedWakes(row.wakes));
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
@@ -1431,20 +1450,27 @@ function quietUntil(entries, at, quiet) {
   return last.toLowerCase() === quiet.toLowerCase() ? end : null;
 }
 
-// The row of the wake `value`, at `at`: when it woke, and the schedule
-// that woke it, as a rule across the conversation. With `quiet`, the
+// The row of the wake `value`, at `at`: when it woke, and what woke it,
+// a schedule by its name or a wake it booked by what for, as a rule
+// across the conversation. With `quiet`, the
 // wakes from it on, one after another, that found nothing, it is their
 // row: it says so, muted, with how many times and until when, and opens
 // their turns when tapped.
 function wakeRow(at, value, quiet) {
-  const named = (wake) => (wake.by && wake.by.schedule ? wake.by.schedule.name : "");
+  const booked = (wake) => Boolean(wake.by && wake.by.booked);
+  const named = (wake) => {
+    if (booked(wake)) return wake.by.booked.why;
+    return wake.by && wake.by.schedule ? wake.by.schedule.name : "";
+  };
   const wakes = quiet || [value];
   const last = wakes[wakes.length - 1];
-  const name = wakes.every((wake) => named(wake) === named(value)) ? named(value) : "";
+  // Wakes that differ in what woke them say neither.
+  const same = wakes.every((wake) => booked(wake) === booked(value) && named(wake) === named(value));
   const row = [
     el("span", { class: "time" }, wakes.length > 1 ? `${clock(value.at)}–${clock(last.at)}` : clock(value.at)),
-    el("span", { class: "source" }, "Schedule"),
-    el("span", { class: "name" }, name),
+    same || wakes.every((wake) => booked(wake) === booked(value))
+      ? el("span", { class: "source" }, booked(value) ? "Booked" : "Schedule") : null,
+    el("span", { class: "name" }, same ? named(value) : ""),
   ];
   if (!quiet) return el("div", { class: "wake" }, ...row);
   const open = openedWakes.has(at);

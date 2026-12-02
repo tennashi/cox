@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep};
 use cox_core::goal::Goal;
-use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
+use cox_core::store::{BookedWake, ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines};
 use serde::{Deserialize, Serialize};
 
@@ -312,6 +312,11 @@ pub struct StandingRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spent: Option<Spent>,
     pub pill: Pill,
+    /// The wakes it booked for itself that did not go yet, the one due
+    /// first first, for the human to see and take back (see
+    /// [`ToDaemon::Unbook`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<BookedWake>,
 }
 
 /// How the standing thread stands, as its pill says it: coxd works it
@@ -327,8 +332,8 @@ pub enum Pill {
     Unseen(Unseen),
     /// A turn of it runs.
     Works,
-    /// Nothing runs. A schedule wakes it next at `next`, in milliseconds
-    /// since the epoch, if one does.
+    /// Nothing runs. A schedule, or a wake it booked, wakes it next at
+    /// `next`, in milliseconds since the epoch, if one does.
     Sleeps {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<i64>,
@@ -771,6 +776,9 @@ pub enum ToDaemon {
     /// [`Self::Shown`], which keeps the chat a project showed last, and
     /// which the thread is refused.
     Float { open: bool },
+    /// Take back the wake the standing thread booked that goes by the
+    /// number `wake`: it does not go.
+    Unbook { wake: i64 },
 }
 
 #[cfg(test)]

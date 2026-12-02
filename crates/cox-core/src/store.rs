@@ -28,7 +28,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 36;
+const VERSION: i64 = 37;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -311,6 +311,19 @@ CREATE TABLE standing (
     found INTEGER NOT NULL DEFAULT 0,
     reported INTEGER NOT NULL DEFAULT 0
 );
+-- The wakes the standing thread booked for itself, each once: a row goes
+-- as its wake does, or as the human, or the thread, takes it back. A
+-- number is never given twice, so that one the thread still holds names
+-- no later wake.
+CREATE TABLE wakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- When it is due, and when it was booked, in milliseconds since the
+    -- epoch.
+    at INTEGER NOT NULL,
+    -- What the thread is to look at then, in its own words.
+    why TEXT NOT NULL,
+    booked INTEGER NOT NULL
+);
 ";
 
 /// What makes the tables of each earlier version into those of the next:
@@ -485,6 +498,12 @@ const UPGRADES: &[&str] = &[
          found INTEGER NOT NULL DEFAULT 0,
          reported INTEGER NOT NULL DEFAULT 0
      );",
+    "CREATE TABLE wakes (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         at INTEGER NOT NULL,
+         why TEXT NOT NULL,
+         booked INTEGER NOT NULL
+     );",
 ];
 
 /// The columns [`kept_chat`] reads a chat from.
@@ -583,6 +602,21 @@ impl Unseen {
     pub fn is_none(self) -> bool {
         self == Self::default()
     }
+}
+
+/// A wake the standing thread booked for itself, once, as kept until it
+/// goes or is taken back.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BookedWake {
+    /// The number it is kept by, as the thread and the human name it to
+    /// take it back: never given twice.
+    pub id: i64,
+    /// When it is due, in milliseconds since the epoch.
+    pub at: i64,
+    /// What the thread is to look at then, in its own words.
+    pub why: String,
+    /// When it was booked, in milliseconds since the epoch.
+    pub booked: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1249,6 +1283,59 @@ impl Store {
             params![unseen.found, unseen.reported],
         )?;
         Ok(())
+    }
+
+    /// The wakes the standing thread booked that did not go yet, the one
+    /// due first first.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn booked_wakes(&self) -> anyhow::Result<Vec<BookedWake>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, at, why, booked FROM wakes ORDER BY at, id")?;
+        let wakes = statement.query_map([], |row| {
+            Ok(BookedWake {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                why: row.get(2)?,
+                booked: row.get(3)?,
+            })
+        })?;
+        Ok(wakes.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps a wake the standing thread booked at `booked`, due at `at`,
+    /// to look at `why`, both times in milliseconds since the epoch.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn book_wake(&self, at: i64, why: &str, booked: i64) -> anyhow::Result<BookedWake> {
+        self.connection.execute(
+            "INSERT INTO wakes (at, why, booked) VALUES (?1, ?2, ?3)",
+            params![at, why, booked],
+        )?;
+        Ok(BookedWake {
+            id: self.connection.last_insert_rowid(),
+            at,
+            why: why.to_owned(),
+            booked,
+        })
+    }
+
+    /// Forgets the booked wake `id`, as it went or was taken back.
+    /// Answers whether it was kept.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn unbook_wake(&self, id: i64) -> anyhow::Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM wakes WHERE id = ?1", [id])?
+            == 1)
     }
 
     /// Refuses what is done to a piece of work, `what`, when `chat` holds
@@ -3698,7 +3785,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE standing;
+                "DROP TABLE wakes;
+                 DROP TABLE standing;
                  DROP TABLE guests;
                  DROP TABLE outbox;
                  DROP TABLE away;
@@ -6008,6 +6096,26 @@ mod tests {
         store.keep_standing_unseen(unseen).unwrap();
 
         assert_eq!(store.standing_unseen().unwrap(), unseen);
+    }
+
+    #[test]
+    fn a_booked_wake_is_kept_until_it_is_forgotten_and_its_number_is_given_once() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.booked_wakes().unwrap(), []);
+
+        let later = store.book_wake(2_000, "look at the review", 10).unwrap();
+        let sooner = store.book_wake(1_000, "look at CI", 20).unwrap();
+
+        assert_eq!(
+            store.booked_wakes().unwrap(),
+            [sooner.clone(), later.clone()],
+            "the one due first first"
+        );
+        assert!(store.unbook_wake(sooner.id).unwrap());
+        assert!(!store.unbook_wake(sooner.id).unwrap(), "it is gone");
+        assert!(store.unbook_wake(later.id).unwrap());
+        let next = store.book_wake(3_000, "look again", 30).unwrap();
+        assert!(next.id > later.id, "no number names two wakes");
     }
 
     #[test]

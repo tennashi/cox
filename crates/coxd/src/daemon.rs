@@ -1266,7 +1266,13 @@ impl Daemon {
                     })
                     .unwrap_or_default();
                 let key = self.next_key();
-                self.standing = Some(Standing::read(kept, key, cut_off, unseen));
+                let booked = self.store.booked_wakes().unwrap_or_else(|error| {
+                    tracing::error!(
+                        "the wakes the standing thread booked cannot be read: {error:#}"
+                    );
+                    Vec::new()
+                });
+                self.standing = Some(Standing::read(kept, key, cut_off, unseen, booked));
             }
             Ok(None) => {}
             Err(error) => tracing::error!("the standing thread cannot be read: {error:#}"),
@@ -1289,7 +1295,13 @@ impl Daemon {
             match self.store.make_standing(standing::NAME) {
                 Ok(kept) => {
                     let key = self.next_key();
-                    self.standing = Some(Standing::read(kept, key, None, Unseen::default()));
+                    self.standing = Some(Standing::read(
+                        kept,
+                        key,
+                        None,
+                        Unseen::default(),
+                        Vec::new(),
+                    ));
                 }
                 Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
             }
@@ -2327,6 +2339,16 @@ impl Daemon {
                     standing.float(open);
                 }
             }
+            ToDaemon::Unbook { wake } => {
+                if let Some(standing) = &mut self.standing
+                    && standing.take_back(&self.store, wake)
+                {
+                    tracing::info!(
+                        wake,
+                        "the human took back a wake the standing thread booked"
+                    );
+                }
+            }
         }
     }
 
@@ -2411,7 +2433,11 @@ impl Daemon {
     fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
         self.glance_projects();
         let brief = self.standing_brief(key);
-        Some(self.standing.as_ref()?.projects(&brief))
+        Some(
+            self.standing
+                .as_ref()?
+                .projects(&brief, &jiff::tz::TimeZone::system()),
+        )
     }
 
     /// What the standing thread's agent, whose chat goes by `key`, is told
@@ -2937,7 +2963,11 @@ impl Daemon {
             }
             Internal::Glanced { folder, glance } => self.glances.keep(folder, glance),
             Internal::Schedules => {
-                self.run_schedules(&crate::settings::workflow(), &jiff::Zoned::now());
+                let now = jiff::Zoned::now();
+                self.run_schedules(&crate::settings::workflow(), &now);
+                // After the human's schedules: one of theirs due this
+                // minute goes first, and a booked wake once it is free.
+                self.wake_booked(&now);
             }
             Internal::Pulls => {
                 let now = Instant::now();
@@ -3101,6 +3131,86 @@ impl Daemon {
         ran.ran(&id, now.timestamp());
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
+        }
+    }
+
+    /// Wakes the standing thread on the wake it booked that is due `now`,
+    /// the one due first, when it neither works nor asks: as a schedule
+    /// wakes it (see [`Self::wake_standing`]), once, the wake booked no
+    /// more once its line went. One due while the thread was not free, or
+    /// while coxd did not run, stays due, and goes on a later pass.
+    fn wake_booked(&mut self, now: &jiff::Zoned) {
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        let Some(due) = standing.due_wake(now.timestamp()).cloned() else {
+            return;
+        };
+        if !standing.wakeable(Instant::now()) {
+            tracing::debug!(
+                wake = due.id,
+                "a booked wake waits: the standing thread is not free"
+            );
+            return;
+        }
+        let key = standing.key();
+        // Its agent starts first, as for a schedule's wake.
+        let _ = self.start_again(key);
+        let brief = self.standing_brief(key);
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        let waking = standing.wake_booked(&due, now, &brief);
+        let went = self
+            .chat(key)
+            .is_some_and(|chat| chat.woken(waking.wake.clone()));
+        if !went {
+            tracing::warn!(
+                wake = due.id,
+                "a booked wake did not go: the standing thread's agent takes no line"
+            );
+            return;
+        }
+        tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
+        if let Some(standing) = &mut self.standing {
+            standing.unbook(&self.store, due.id);
+            standing.told(&waking.projects);
+        }
+    }
+
+    /// Books a wake of the standing thread, whose chat goes by `key`, as
+    /// its agent asks with `wake_me`: once, due `when`, counted from
+    /// `now`, to look at `why` (see [`Standing::book`]). Answers what its
+    /// agent is told. Only the thread books one: a chat of a project ends
+    /// its turn, and nothing of Cox's wakes it but the human's schedules.
+    fn book_wake(
+        &mut self,
+        key: u64,
+        when: &crate::agent::mcp::When,
+        why: &str,
+        now: &jiff::Zoned,
+    ) -> Result<String, String> {
+        match &mut self.standing {
+            Some(standing) if standing.key() == key => {
+                let booked = standing.book(&self.store, when, why, now);
+                if booked.is_ok() {
+                    tracing::info!("the standing thread booked a wake");
+                }
+                booked
+            }
+            _ => Err("only the human's standing thread books a wake".to_owned()),
+        }
+    }
+
+    /// Takes back the wake `wake` of the standing thread, whose chat goes
+    /// by `key`, as its agent asks with `cancel_wake`, and answers what
+    /// its agent is told (see [`Standing::cancel`]).
+    fn cancel_wake(&mut self, key: u64, wake: i64) -> Result<String, String> {
+        match &mut self.standing {
+            Some(standing) if standing.key() == key => {
+                standing.cancel(&self.store, wake, &jiff::tz::TimeZone::system())
+            }
+            _ => Err("only the human's standing thread books a wake".to_owned()),
         }
     }
 
@@ -3359,6 +3469,14 @@ impl Daemon {
             }
             ChatRequest::AnswerChat { answer, reply } => {
                 reply.send(self.answer_chat(key, answer)).ok();
+            }
+            ChatRequest::WakeMe { when, why, answer } => {
+                answer
+                    .send(self.book_wake(key, &when, &why, &jiff::Zoned::now()))
+                    .ok();
+            }
+            ChatRequest::CancelWake { wake, answer } => {
+                answer.send(self.cancel_wake(key, wake)).ok();
             }
             ChatRequest::ResolveChat { chat, answer } => {
                 answer.send(self.resolve_chat(key, chat)).ok();
@@ -10936,6 +11054,394 @@ mod tests {
     /// unseen.
     fn unseen(found: u32, reported: u32) -> wire::Pill {
         wire::Pill::Unseen(Unseen { found, reported })
+    }
+
+    /// Has the standing thread's agent book a wake at `now`, as `wake_me`
+    /// does: `minutes` from then, to look at `why`.
+    fn books(
+        daemon: &mut Daemon,
+        minutes: u64,
+        why: &str,
+        now: &jiff::Zoned,
+    ) -> Result<String, String> {
+        let key = daemon.standing.as_ref().expect("the thread is made").key();
+        daemon.book_wake(key, &crate::agent::mcp::When::In(minutes), why, now)
+    }
+
+    /// The wakes the standing thread booked, as they were last listed:
+    /// each by its number and when it is due, as `11:00`.
+    fn booked(daemon: &mut Daemon) -> Vec<(i64, String)> {
+        daemon.settle();
+        let row = daemon.listed.clone().unwrap().standing.unwrap();
+        row.wakes
+            .iter()
+            .map(|wake| {
+                let at = jiff::Timestamp::from_millisecond(wake.at).unwrap();
+                (wake.id, at.strftime("%H:%M").to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_wake_the_standing_thread_booked_wakes_it_once_and_tells_nothing_when_it_finds_nothing() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let mut phone = phone_comes(&mut daemon);
+            let (push, mut pushed) = unbounded_channel();
+            daemon.push = Some(push);
+            daemon.standing_made();
+
+            let answered = books(
+                &mut daemon,
+                120,
+                "Look at the review of #540.",
+                &at("09:00"),
+            );
+
+            assert_eq!(
+                answered.as_deref(),
+                Ok(
+                    "Booked wake 1, due 2026-12-01 11:00; it is 2026-12-01 09:00 now.\n\nThe \
+                     wakes you booked, as they stand now, each by the number cancel_wake \
+                     takes:\n- wake 1, due 2026-12-01 11:00: Look at the review of #540."
+                )
+            );
+            assert_eq!(booked(&mut daemon), [(1, "11:00".to_owned())]);
+            assert_eq!(
+                pill(&daemon),
+                wire::Pill::Sleeps {
+                    next: Some(at("11:00").timestamp().as_millisecond())
+                },
+                "it sleeps until the wake it booked"
+            );
+
+            // Before its time it does not go.
+            daemon.wake_booked(&at("10:59"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon), []);
+
+            daemon.wake_booked(&at("11:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            // Its agent is sent what it booked the wake for, as its turn,
+            // and how a wake that finds nothing ends.
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1);
+            assert!(
+                woken[0].1.starts_with(
+                    "Woken by the wake you booked, at 2026-12-01 11:00: you booked it at \
+                     2026-12-01 09:00, for 2026-12-01 11:00, to look at this.\n\nLook at the \
+                     review of #540.\n\nThe human's projects, as they stand now: "
+                ) && woken[0].1.ends_with(
+                    "\n\nThe human has no project yet.\n\nWhen nothing of this needs the \
+                     human, say in one line what you checked, then end your reply with a line \
+                     of its own: NOTHING TO TELL. Otherwise tell them what you found, and end \
+                     with no such line."
+                ),
+                "{}",
+                woken[0].1
+            );
+            assert_eq!(thread_prompts(&agents), [woken[0].1.clone()]);
+            let thread = daemon.standing.as_ref().unwrap().key();
+            assert_eq!(
+                daemon
+                    .chat(thread)
+                    .unwrap()
+                    .conversation()
+                    .turn_opener()
+                    .cloned(),
+                Some(Entry::Wake(cox_core::entry::Wake {
+                    at: at("11:00").timestamp().as_millisecond(),
+                    by: cox_core::entry::WokenBy::Booked {
+                        why: "Look at the review of #540.".to_owned(),
+                    },
+                    line: woken[0].1.clone(),
+                })),
+                "the conversation keeps what woke it"
+            );
+            // It is booked no more, and goes no second time.
+            assert_eq!(booked(&mut daemon), []);
+            assert_eq!(daemon.store.booked_wakes().unwrap(), []);
+            assert_eq!(pill(&daemon), wire::Pill::Works);
+            thread_ends(&agents, "No review yet.\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+            daemon.wake_booked(&at("11:01"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 1);
+
+            // It found nothing: no phone rings, and nothing is counted.
+            assert_eq!(news(&mut phone), Vec::<String>::new());
+            assert!(pushed.try_recv().is_err(), "no phone rings");
+            assert_eq!(pill(&daemon), wire::Pill::Sleeps { next: None });
+            assert_eq!(daemon.store.standing_unseen().unwrap(), Unseen::default());
+        });
+    }
+
+    #[test]
+    fn a_booked_wake_that_finds_something_is_counted_and_the_next_of_a_schedule_or_a_booked_wake_shows()
+     {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Nothing changed.\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+
+            // A wake booked before the schedule's next time is the next.
+            books(&mut daemon, 30, "Look at CI of #540.", &at("09:05")).unwrap();
+            assert_eq!(booked(&mut daemon), [(1, "09:35".to_owned())]);
+            assert_eq!(
+                pill(&daemon),
+                wire::Pill::Sleeps {
+                    next: Some(at("09:35").timestamp().as_millisecond())
+                }
+            );
+
+            daemon.run_schedules(&workflow, &at("09:35"));
+            daemon.wake_booked(&at("09:35"));
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(
+                woken.len(),
+                2,
+                "the schedule is not due; the booked wake goes"
+            );
+            assert!(
+                woken[1].1.starts_with("Woken by the wake you booked, at"),
+                "{}",
+                woken[1].1
+            );
+            thread_ends(&agents, "CI of #540 has a check that does not pass.");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(pill(&daemon), unseen(1, 0), "what it found is counted");
+            daemon.act(ToDaemon::Float { open: true });
+            daemon.settle();
+            assert_eq!(
+                pill(&daemon),
+                wire::Pill::Sleeps {
+                    next: Some(at("10:00").timestamp().as_millisecond())
+                },
+                "the schedule wakes it next"
+            );
+        });
+    }
+
+    #[test]
+    fn the_wakes_the_standing_thread_booked_are_kept_as_coxd_starts_again_and_one_missed_goes_once()
+    {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, _) = played_daemon_of(&home, &agents, &store);
+            daemon.standing_made();
+            books(&mut daemon, 120, "Look at the deploy.", &at("09:00")).unwrap();
+            books(&mut daemon, 60, "Look at the review.", &at("09:00")).unwrap();
+            drop(daemon);
+
+            // coxd starts again long after both came due.
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            assert_eq!(
+                booked(&mut daemon),
+                [(2, "10:00".to_owned()), (1, "11:00".to_owned())],
+                "read again, the one due first first"
+            );
+            daemon.wake_booked(&at("15:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            // The one due first goes; the other while the thread is free.
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1);
+            assert!(
+                woken[0].1.starts_with(
+                    "Woken by the wake you booked, at 2026-12-01 15:00: you booked it at \
+                     2026-12-01 09:00, for 2026-12-01 10:00, to look at this.\n\nLook at the \
+                     review.\n\nThe human's projects, as they stand now: "
+                ) && woken[0].1.contains(
+                    "\n\nThe wakes you booked, as they stand now, each by the number \
+                     cancel_wake takes:\n- wake 1, due 2026-12-01 11:00: Look at the \
+                     deploy.\n\nWhen nothing of this needs the human"
+                ),
+                "{}",
+                woken[0].1
+            );
+            daemon.wake_booked(&at("15:00"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 1, "it works: the other waits");
+            thread_ends(&agents, "Approved.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.wake_booked(&at("15:01"));
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert!(
+                woken[1].1.contains(
+                    "\n\nLook at the deploy.\n\nThe wakes you booked: none stands now.\n\n"
+                ),
+                "{}",
+                woken[1].1
+            );
+            assert_eq!(store.booked_wakes().unwrap(), []);
+            thread_ends(&agents, "Deployed.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.wake_booked(&at("15:02"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 2, "each went once");
+        });
+    }
+
+    #[test]
+    fn a_wake_is_booked_only_by_the_standing_thread_and_within_its_limits() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, _) = played_daemon_of(&home, &agents, &store);
+            daemon.standing_made();
+            let now = at("09:00");
+
+            // Too soon, too far off, and at no time.
+            let soon = books(&mut daemon, 1, "Look.", &now).unwrap_err();
+            assert_eq!(
+                soon,
+                "a wake is booked no sooner than 2 minutes from now: it is 2026-12-01 09:00 \
+                 where the human is. Nothing was booked."
+            );
+            let far = books(&mut daemon, 30 * 24 * 60 + 1, "Look.", &now).unwrap_err();
+            assert!(
+                far.starts_with("a wake is booked no later than 30 days from now"),
+                "{far}"
+            );
+            let thread = daemon.standing.as_ref().unwrap().key();
+            let at_no_time = daemon
+                .book_wake(
+                    thread,
+                    &crate::agent::mcp::When::At("tomorrow morning".to_owned()),
+                    "Look.",
+                    &now,
+                )
+                .unwrap_err();
+            assert!(
+                at_no_time.contains("not \"tomorrow morning\""),
+                "{at_no_time}"
+            );
+            assert_eq!(booked(&mut daemon), []);
+
+            // By the clock: the next time it is that time, or a day.
+            for at_clock in ["08:30", "2026-12-01 21:15"] {
+                daemon
+                    .book_wake(
+                        thread,
+                        &crate::agent::mcp::When::At(at_clock.to_owned()),
+                        "Look.",
+                        &now,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(
+                booked(&mut daemon),
+                [(2, "21:15".to_owned()), (1, "08:30".to_owned())],
+                "08:30 is past today: tomorrow's, after today's 21:15"
+            );
+
+            // The most at once.
+            for _ in 2..standing::BOOKED_MOST {
+                books(&mut daemon, 60, "Look.", &now).unwrap();
+            }
+            let over = books(&mut daemon, 60, "Look again.", &now).unwrap_err();
+            assert!(
+                over.starts_with(
+                    "5 wakes are booked, which is the most at once: nothing was booked."
+                ) && over.contains("- wake 1, due 2026-12-02 08:30: Look."),
+                "{over}"
+            );
+            assert_eq!(booked(&mut daemon).len(), standing::BOOKED_MOST);
+            // Once it took one back, there is room for one.
+            assert!(
+                daemon
+                    .cancel_wake(thread, 1)
+                    .unwrap()
+                    .starts_with("Took back wake 1: it does not go.")
+            );
+            assert!(daemon.cancel_wake(thread, 1).is_err(), "it is gone");
+            books(&mut daemon, 60, "Look again.", &now).unwrap();
+
+            // No chat of a project books one, nor takes one back.
+            let shop = keyed(&daemon, shop_chat.number());
+            let refused = "only the human's standing thread books a wake";
+            assert_eq!(
+                daemon.book_wake(shop, &crate::agent::mcp::When::In(60), "Look.", &now),
+                Err(refused.to_owned())
+            );
+            assert_eq!(daemon.cancel_wake(shop, 2), Err(refused.to_owned()));
+            assert_eq!(booked(&mut daemon).len(), standing::BOOKED_MOST);
+        });
+    }
+
+    #[test]
+    fn a_booked_wake_the_human_took_back_does_not_go_and_the_thread_is_told_with_its_next_line() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let thread = float_opens(&mut daemon);
+            says(&mut daemon, thread, "look at the review in an hour");
+            pump(&mut daemon, &mut heard).await;
+            books(&mut daemon, 60, "Look at the review.", &at("09:00")).unwrap();
+            books(&mut daemon, 90, "Look at the deploy.", &at("09:00")).unwrap();
+            thread_ends(&agents, "I look again at 10:00.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+
+            daemon.act(ToDaemon::Unbook { wake: 1 });
+
+            assert_eq!(booked(&mut daemon), [(2, "10:30".to_owned())]);
+            assert_eq!(daemon.store.booked_wakes().unwrap().len(), 1);
+            daemon.wake_booked(&at("10:00"));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon), [], "it does not go");
+            // One that is not booked takes nothing back.
+            daemon.act(ToDaemon::Unbook { wake: 7 });
+            assert_eq!(booked(&mut daemon).len(), 1);
+
+            // Its agent is told the wakes with its next line, as they
+            // changed, and not again while they stand.
+            says(&mut daemon, thread, "hello");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            // The time is told by the clock where the human is.
+            assert!(
+                line.starts_with(
+                    "hello\n\n[Cox tells you with this line: The wakes you booked, as they \
+                     stand now, each by the number cancel_wake takes:\n- wake 2, due 2026-12-"
+                ) && line.contains(
+                    ": Look at the deploy.\nThe human took back wake 1, which was due 2026-12-"
+                ) && line.ends_with(
+                    ", for: Look at the review.\nNever book again what the human took back, \
+                     unless they ask for it.]"
+                ),
+                "{line}"
+            );
+            thread_ends(&agents, "Hello.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "and again");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), ["and again"]);
+        });
     }
 
     #[test]

@@ -30,18 +30,19 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase,
     Entity, FocusHandle, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Size, Task, Window, canvas, deferred, div, point, prelude::*, px,
-    rgb, size,
+    MouseUpEvent, Pixels, Point, SharedString, Size, Task, Window, canvas, deferred, div, point,
+    prelude::*, px, rgb, size,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::chat::view::{ChatView, Row};
 use crate::ui::depth::Stand as _;
+use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::workspace::Workspace;
-use cox_core::store::Unseen;
+use cox_core::store::{BookedWake, Unseen};
 use coxd::agents::Agents;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Pill, StandingRow, ToDaemon};
@@ -216,9 +217,10 @@ impl Kept {
 
 /// How the pill says the thread stands, after its name, at `now`, in the
 /// words the phone's page says it in: what ended unseen as `2 found · 1
-/// reported`, and, while it sleeps, when a schedule wakes it next, as
-/// `Next wake 20:05`, with the day before the time on another day than
-/// `now`'s. Nothing while it sleeps with no schedule to wake it.
+/// reported`, and, while it sleeps, when a schedule, or a wake it booked,
+/// wakes it next, as `Next wake 20:05`, with the day before the time on
+/// another day than `now`'s. Nothing while it sleeps with nothing to wake
+/// it.
 #[must_use]
 pub fn says(pill: Pill, now: &jiff::Zoned) -> String {
     match pill {
@@ -231,17 +233,30 @@ pub fn says(pill: Pill, now: &jiff::Zoned) -> String {
             .join(" · "),
         Pill::Works => "At work".to_owned(),
         Pill::Sleeps { next } => next
-            .and_then(|next| jiff::Timestamp::from_millisecond(next).ok())
-            .map(|next| next.to_zoned(now.time_zone().clone()))
-            .map_or_default(|next| {
-                let clock = if next.date() == now.date() {
-                    "%H:%M"
-                } else {
-                    "%m/%d %H:%M"
-                };
-                format!("Next wake {}", next.strftime(clock))
-            }),
+            .and_then(|next| clock(next, now))
+            .map_or_default(|next| format!("Next wake {next}")),
     }
+}
+
+/// The time of day of `at`, in milliseconds since the epoch, as `20:05`,
+/// with the day before it, as `12/02 09:00`, on another day than `now`'s.
+fn clock(at: i64, now: &jiff::Zoned) -> Option<String> {
+    let at = jiff::Timestamp::from_millisecond(at)
+        .ok()?
+        .to_zoned(now.time_zone().clone());
+    let clock = if at.date() == now.date() {
+        "%H:%M"
+    } else {
+        "%m/%d %H:%M"
+    };
+    Some(at.strftime(clock).to_string())
+}
+
+/// When `wake`, which the thread booked, is due, at `now`, as its row
+/// says it after `Booked`: as the pill says its next wake.
+#[must_use]
+pub fn due(wake: &BookedWake, now: &jiff::Zoned) -> String {
+    clock(wake.at, now).unwrap_or_default()
 }
 
 /// The key that summons the float, as the pill and the head show it.
@@ -338,6 +353,18 @@ impl Float {
     #[must_use]
     pub fn pill(&self) -> Option<Pill> {
         self.row.as_ref().map(|row| row.pill)
+    }
+
+    /// The wakes the thread booked that did not go yet, as coxd last
+    /// listed them, the one due first first.
+    #[must_use]
+    pub fn wakes(&self) -> &[BookedWake] {
+        self.row.as_ref().map_or(&[], |row| &row.wakes)
+    }
+
+    /// Takes back the wake the thread booked that goes by `wake`.
+    fn unbook(&self, wake: i64) {
+        self.link.send(ToDaemon::Unbook { wake });
     }
 
     /// The view of the thread's conversation, once the float opened on
@@ -760,9 +787,74 @@ impl Float {
             .child(hide)
     }
 
+    /// The wakes the thread booked that did not go yet, under the head,
+    /// a row each: `Booked`, when it is due, what for, and what takes it
+    /// back. Nothing while it booked none.
+    fn render_wakes(&self, cx: &mut Context<Workspace>) -> Option<gpui::Div> {
+        let wakes = self.wakes();
+        if wakes.is_empty() {
+            return None;
+        }
+        let now = jiff::Zoned::now();
+        let rows = wakes.iter().map(|wake| {
+            let id = wake.id;
+            let remove = div()
+                .id(SharedString::from(format!("float-unbook-{id}")))
+                .debug_selector(move || format!("float-unbook-{id}"))
+                .flex_none()
+                .size(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(HOVER)))
+                .tooltip(tip("Remove"))
+                .child(icon(Icon::Close, 12., FAINT))
+                .on_hint_click(cx.listener(move |workspace, _, _, _| {
+                    workspace.float.unbook(id);
+                }));
+            div()
+                .debug_selector(move || format!("float-wake-{id}"))
+                .h(px(26.))
+                .pl(px(12.))
+                .pr(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(TEXT_SM))
+                .child(div().flex_none().text_color(rgb(FAINT)).child("Booked"))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(FOREGROUND))
+                        .child(due(wake, &now)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rgb(DIM))
+                        .child(ellipsis(wake.why.replace('\n', " "))),
+                )
+                .child(remove)
+        });
+        Some(
+            div()
+                .flex_none()
+                .py(px(3.))
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .children(rows),
+        )
+    }
+
     fn render_card(&self, room: Size<Pixels>, cx: &mut Context<Workspace>) -> AnyElement {
         let at = self.kept.place.fitted(room);
         let head = self.render_head(cx);
+        let wakes = self.render_wakes(cx);
         let corner = div()
             .id("float-corner")
             .debug_selector(|| "float-corner".to_owned())
@@ -808,6 +900,7 @@ impl Float {
             .stand(OVERLAY)
             .text_color(rgb(FOREGROUND))
             .child(head)
+            .children(wakes)
             .child(
                 div()
                     .flex_1()
@@ -966,6 +1059,24 @@ mod tests {
             ),
             "Next wake 12/02 09:00"
         );
+    }
+
+    #[test]
+    fn a_booked_wake_says_when_it_is_due_as_the_pill_says_the_next_wake() {
+        let now: jiff::Zoned = "2026-12-01T19:00:00[UTC]".parse().unwrap();
+        let wake = |at: &str| BookedWake {
+            id: 1,
+            at: at
+                .parse::<jiff::Zoned>()
+                .unwrap()
+                .timestamp()
+                .as_millisecond(),
+            why: "Look at the review.".to_owned(),
+            booked: 0,
+        };
+
+        assert_eq!(due(&wake("2026-12-01T20:05:00[UTC]"), &now), "20:05");
+        assert_eq!(due(&wake("2026-12-02T09:00:00[UTC]"), &now), "12/02 09:00");
     }
 
     #[test]

@@ -207,17 +207,17 @@ pub enum Entry {
 }
 
 /// A wake of the standing thread, as its conversation keeps it: what
-/// tells a turn a schedule started from one the human, or Cox in their
-/// place, did, after Cox starts again as before.
+/// tells a turn a schedule, or a wake it booked, started from one the
+/// human, or Cox in their place, did, after Cox starts again as before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wake {
     /// When it woke, in milliseconds since the epoch.
     pub at: i64,
     /// What woke it.
     pub by: WokenBy,
-    /// The line its agent was sent: what the schedule asks, the projects
-    /// when they changed since it was last told them, and how a wake that
-    /// finds nothing ends.
+    /// The line its agent was sent: what the schedule asks, or what it
+    /// booked the wake for, the projects when they changed since it was
+    /// last told them, and how a wake that finds nothing ends.
     pub line: String,
 }
 
@@ -266,7 +266,28 @@ pub enum Stands {
 pub enum WokenBy {
     /// The human's schedule of this name, as its file is named.
     Schedule { name: String },
+    /// A wake it booked for itself, to look at `why`, in its own words.
+    Booked { why: String },
 }
+
+impl WokenBy {
+    /// What woke it, as the rows of a wake label it: the schedule's name,
+    /// or `Booked` and what it booked the wake for.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Schedule { name } => name.clone(),
+            Self::Booked { why } => match why.char_indices().nth(WHY_SHOWN) {
+                Some((cut, _)) => format!("Booked · {}…", why[..cut].trim_end()),
+                None => format!("Booked · {why}"),
+            },
+        }
+    }
+}
+
+/// How much of what a wake was booked for its row shows, at most, in
+/// characters.
+const WHY_SHOWN: usize = 80;
 
 /// Something the agent proposed, for the human to carry out, change
 /// first, as a goal, or let be.
@@ -1269,6 +1290,18 @@ mod tests {
                 "line": "Look.",
             }})
         );
+        let booked = WokenBy::Booked {
+            why: "look at the review".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&booked).unwrap(),
+            serde_json::json!({"booked": {"why": "look at the review"}})
+        );
+        assert_eq!(booked.label(), "Booked · look at the review");
+        let long = WokenBy::Booked {
+            why: "é".repeat(WHY_SHOWN + 1),
+        };
+        assert_eq!(long.label(), format!("Booked · {}…", "é".repeat(WHY_SHOWN)));
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
     }
 

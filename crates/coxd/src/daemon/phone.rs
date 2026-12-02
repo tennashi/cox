@@ -1684,7 +1684,9 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::Set { key, .. }
         | ToDaemon::StartSketch { key, .. }
         | ToDaemon::EndSketch { key, .. } => Some(Done::In(key)),
-        ToDaemon::NewChat { .. } | ToDaemon::NewProjectAside => Some(Done::Apart),
+        ToDaemon::NewChat { .. } | ToDaemon::NewProjectAside | ToDaemon::Unbook { .. } => {
+            Some(Done::Apart)
+        }
         _ => None,
     }
 }
@@ -4179,6 +4181,8 @@ mod tests {
         );
         assert_eq!(done(ToDaemon::NewChat { folder: None }), May::Apart);
         assert_eq!(done(ToDaemon::NewProjectAside), May::Apart);
+        // A wake the standing thread booked is taken back from the page.
+        assert_eq!(done(ToDaemon::Unbook { wake: 1 }), May::Apart);
         assert_eq!(done(ToDaemon::NewProject), May::Not);
         assert_eq!(done(ToDaemon::Open { folder: None }), May::Not);
         assert_eq!(

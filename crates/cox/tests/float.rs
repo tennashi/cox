@@ -387,3 +387,64 @@ async fn the_thread_asks_on_the_pill_and_the_float_takes_the_answer(cx: &mut Tes
     settled(cx, &workspace);
     workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
 }
+
+#[gpui::test]
+async fn the_wakes_the_thread_booked_show_under_the_head_and_the_human_takes_one_back(
+    cx: &mut TestAppContext,
+) {
+    // The thread booked two wakes before the window opened.
+    let path = scratch::made("store-booked").join("chats.sqlite");
+    let store = cox_core::store::Store::open(&path).unwrap();
+    store.make_standing("Cox").unwrap();
+    let day = 24 * 60 * 60 * 1000;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let review = store
+        .book_wake(now + day, "Look at the review of #540.", now)
+        .unwrap();
+    let deploy = store
+        .book_wake(now + 2 * day, "Look at the deploy.", now)
+        .unwrap();
+    let fakes = Fakes::default();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::At(path), fakes, stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    let booked = |cx: &mut VisualTestContext| -> Vec<i64> {
+        cx.update(|window, cx| {
+            let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+            let wakes = workspace.read(cx).float().wakes().to_vec();
+            wakes.iter().map(|wake| wake.id).collect()
+        })
+    };
+
+    cx.simulate_keystrokes("secondary-j");
+
+    settle_until(cx, |cx| booked(cx) == [review.id, deploy.id]).await;
+    let first = at(cx, &workspace, "float-wake-1");
+    let second = at(cx, &workspace, "float-wake-2");
+    assert!(first.origin.y < second.origin.y, "the one due first first");
+    // It sleeps until the first of them.
+    assert_eq!(
+        pill(cx),
+        Some(Pill::Sleeps {
+            next: Some(review.at)
+        })
+    );
+
+    click(cx, &workspace, "float-unbook-1");
+
+    settle_until(cx, |cx| booked(cx) == [deploy.id]).await;
+    assert_eq!(store.booked_wakes().unwrap(), std::slice::from_ref(&deploy));
+    assert_eq!(
+        pill(cx),
+        Some(Pill::Sleeps {
+            next: Some(deploy.at)
+        })
+    );
+    at(cx, &workspace, "float-wake-2");
+}

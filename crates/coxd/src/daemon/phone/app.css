@@ -369,6 +369,34 @@ button.pill:active { background: var(--hover); }
 .wake.quiet .times { flex-shrink: 0; }
 .wake.quiet .came { order: 1; flex-shrink: 0; }
 
+/* The wakes the standing thread booked that did not go yet, under its
+   pills: when each is due, what for, and what takes it back. */
+.booked { display: flex; flex-direction: column; padding-top: 4px; }
+.booked-wake {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.booked-wake .source { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--faint); }
+.booked-wake .time { flex-shrink: 0; color: var(--foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
+.booked-wake .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.booked-wake .remove {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.booked-wake .remove:active { background: var(--hover); }
+
 .place.starts:not(:first-child) { padding-top: 8px; }
 .tdot {
   position: absolute;
