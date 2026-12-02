@@ -28,6 +28,7 @@
 //! - [`macos`] gives CEF what it expects of the app there, and asks the
 //!   app to quit through [`cox_core::quit`], as signals do.
 
+pub mod chromium_log;
 mod cursor;
 mod events;
 mod favicon;
@@ -402,7 +403,10 @@ pub fn run_helper() -> i32 {
     load_framework(Process::Helper);
     cef::api_hash(cef::sys::CEF_API_VERSION, 0);
     let args = Args::new();
-    let mut app = handlers::StageApp::new(BrowsersRef::default());
+    let mut app = handlers::StageApp::new(
+        BrowsersRef::default(),
+        chromium_log::Kept::from_env().modules(),
+    );
     cef::execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
@@ -432,7 +436,8 @@ pub struct Browser {
     events: UnboundedSender<Event>,
 }
 
-/// Starts CEF, and returns the handle to it.
+/// Starts CEF, and returns the handle to it. Chromium keeps its log in the
+/// file at `log`, when given (see [`chromium_log`]).
 ///
 /// Call this before anything else, on the main thread. On Linux, CEF's
 /// helper processes (renderer, GPU, ...) run this same executable, and exit
@@ -442,7 +447,7 @@ pub struct Browser {
 ///
 /// When CEF does not load or initialize.
 #[must_use]
-pub fn start(profile: Option<PathBuf>) -> Cef {
+pub fn start(profile: Option<PathBuf>, log: Option<PathBuf>) -> Cef {
     #[cfg(target_os = "macos")]
     load_framework(Process::Main);
     // The bindings were generated for this API version; tell CEF before
@@ -455,7 +460,8 @@ pub fn start(profile: Option<PathBuf>) -> Cef {
     let command_line = args.as_cmd_line().expect("CEF reads the command line");
     let is_helper = command_line.has_switch(Some(&CefString::from("type"))) == 1;
 
-    let mut app = handlers::StageApp::new(Arc::clone(&browsers));
+    let kept = chromium_log::Kept::from_env();
+    let mut app = handlers::StageApp::new(Arc::clone(&browsers), kept.modules());
     let code = cef::execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
@@ -477,7 +483,27 @@ pub fn start(profile: Option<PathBuf>) -> Cef {
             None
         }
     };
+    let log = log.filter(|log| {
+        let made = log.parent().map_or(Ok(()), std::fs::create_dir_all);
+        made.inspect_err(|error| {
+            tracing::warn!("Chromium's log is not kept in {}: {error}", log.display());
+        })
+        .is_ok()
+    });
     let settings = Settings {
+        // With no file to keep it in, CEF's defaults: on macOS, nothing kept.
+        log_file: log
+            .as_ref()
+            .map_or_default(|log| CefString::from(log.to_string_lossy().as_ref())),
+        log_severity: match (&log, &kept) {
+            (None, _) => cef::LogSeverity::default(),
+            (Some(_), chromium_log::Kept::Errors) => {
+                cef::sys::cef_log_severity_t::LOGSEVERITY_ERROR.into()
+            }
+            (Some(_), chromium_log::Kept::Verbose(_)) => {
+                cef::sys::cef_log_severity_t::LOGSEVERITY_VERBOSE.into()
+            }
+        },
         no_sandbox: 1,
         windowless_rendering_enabled: 1,
         // CEF runs its own UI thread, so GPUI can own the main thread.
@@ -510,6 +536,9 @@ pub fn start(profile: Option<PathBuf>) -> Cef {
         std::ptr::null_mut(),
     );
     assert_eq!(initialized, 1, "CEF initializes");
+    if let Some(log) = log {
+        chromium_log::watch(log);
+    }
     let ticked = Arc::clone(&browsers);
     std::thread::Builder::new()
         .name("cox-stage-frames".to_owned())

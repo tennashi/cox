@@ -222,7 +222,7 @@ pub fn run(settings: Settings) -> ExitCode {
     // arguments of their own, and exit inside `start`, before they reach
     // coxd.
     if std::env::args().any(|arg| arg.starts_with("--type=")) {
-        let _ = cox_browser::start(profile.clone());
+        let _ = cox_browser::start(profile.clone(), None);
     }
     #[cfg(target_os = "macos")]
     crate::login_item::keep();
@@ -284,7 +284,7 @@ pub fn run(settings: Settings) -> ExitCode {
     drop(waiting);
     // CEF after coxd is started, which would hold what CEF opens
     // otherwise.
-    let cef = cox_browser::start(profile);
+    let cef = cox_browser::start(profile, coxd::logs::chromium());
     let devtools = cef.devtools_port();
     // In place of CEF's handlers, which quit without the app's quit handlers.
     if let Err(error) = cox_core::quit::on_signals() {

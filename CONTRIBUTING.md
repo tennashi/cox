@@ -184,6 +184,13 @@ as `target/debug/cox-run/logs`. `COX_LOG` sets what goes into it, and the
 doc comment of [`logs.rs`](crates/coxd/src/logs.rs) lists the targets
 worth asking for.
 
+The stage's Chromium keeps its errors beside each run's log, in
+`<run>.chromium.log`, kept under 1 MiB with what it held before as
+`<run>.chromium.log.1`. To have it keep more, as what it does with a
+passkey from a phone, set `COX_CHROMIUM_LOG` to Chromium's `--vmodule`,
+such as `device_event_log_impl=1`; see
+[`chromium_log.rs`](crates/cox-browser/src/chromium_log.rs).
+
 ## Making a pull request
 
 1. Make a branch from `main`.
