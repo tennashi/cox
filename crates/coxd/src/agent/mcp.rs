@@ -205,6 +205,13 @@ pub enum ChatRequest {
         chat: i64,
         answer: oneshot::Sender<Result<String, String>>,
     },
+    /// Pass the human's answer, `answer`, to what the chat it names asks
+    /// them, as the standing thread does; answer what went, or why it
+    /// did not.
+    AnswerChat {
+        answer: Relayed,
+        reply: oneshot::Sender<Result<String, String>>,
+    },
     /// Mark the chat of the chat's project kept as `chat` done, as the
     /// human's Resolve does, unless it is this chat, at work or asking
     /// the human; answer what was marked, or why it cannot be.
@@ -440,11 +447,42 @@ pub enum Subagent {
     Number(i64),
 }
 
+/// The human's answer to what a chat asks them, as the standing thread,
+/// where they gave it, passes it on with `answer_chat`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relayed {
+    /// The chat's number.
+    pub chat: i64,
+    /// Which ask of the chat's it answers, by the number the ask was told
+    /// with: one the chat asked since is not answered by it.
+    pub ask: usize,
+    /// The human's own words that give the answer, as they wrote them in
+    /// the standing thread.
+    pub said: String,
+    pub gives: Gives,
+}
+
+/// What an answer the standing thread passes on gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gives {
+    /// The option at this index, counted from 0: of a request for
+    /// permission, or of the one question a chat asks, which takes one.
+    Option(usize),
+    /// What the human picked of each question, in the questions' order.
+    Picked(Vec<cox_core::entry::Picked>),
+    /// The human chose not to answer the questions.
+    Declined,
+}
+
 /// How a chat stands, as the agent that waited for it is told.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Waited {
     /// What it asks the human, when it waits for them to answer.
     pub asking: Option<String>,
+    /// All of what it asks, with each question and its options, when it
+    /// waits for the human to answer: what the agent told passes on to
+    /// the human (see [`crate::daemon::asked::told`]).
+    pub asked: Option<String>,
     /// What came last in its last turn: its agent's reply, or Cox's note
     /// of how the turn ended, if anything did.
     pub said: Option<String>,
@@ -473,6 +511,19 @@ pub struct Waited {
 }
 
 impl Waited {
+    /// `told`, what the agent is told of the chat `name`, followed by all
+    /// of what the chat asks the human, when it waits on them.
+    #[must_use]
+    pub fn with_ask(&self, name: &str, mut told: String) -> String {
+        if let Some(asked) = &self.asked {
+            told.push_str("\n\nIn full, the chat \"");
+            told.push_str(name);
+            told.push_str("\" ");
+            told.push_str(asked);
+        }
+        told
+    }
+
     /// What it runs in the background, though its turn ended, as the
     /// agent that waited is told, if anything runs: "ended its turn, but
     /// still works in the background", what runs, and that Cox tells that
@@ -1240,7 +1291,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 26 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 27 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

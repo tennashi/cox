@@ -180,7 +180,7 @@ pub fn subagent_report(number: i64, name: &str, stands: &Waited, settled: bool) 
     let report = match stands.asking.as_deref() {
         Some(asking) => {
             values.push(("asking", asking));
-            SUBAGENT_ASKS.say(&values)
+            stands.with_ask(name, SUBAGENT_ASKS.say(&values))
         }
         None if !stands.background.is_empty() => {
             values.push(("background", &background));
