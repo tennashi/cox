@@ -109,7 +109,7 @@ impl Daemon {
             .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
             .ok_or_else(|| self.no_chat(key, number))?;
         let (target, name) = (slot.key, slot.name.clone());
-        let chat = format!("Chat {number}, \"{name}\",");
+        let chat = format!("The chat \"{name}\" (chat {number})");
         if target == key {
             return Err(format!(
                 "{chat} is this chat: the human marks it done, or Cox does once its work ends."
@@ -143,7 +143,7 @@ impl Daemon {
             .filter_map(|slot| slot.kept)
             .map(|kept| format!("chat {}", kept.number()))
             .collect();
-        let mut done = format!("Marked chat {number}, \"{name}\", done");
+        let mut done = format!("Marked the chat \"{name}\" (chat {number}) done");
         if !with.is_empty() {
             done.push_str(", with the chats it opened: ");
             done.push_str(&with.join(", "));

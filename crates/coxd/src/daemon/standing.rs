@@ -86,9 +86,9 @@ const PROJECTS: &str = "The human's projects, as they stand now: each with its f
     it is, as the human set it, or else how its README starts and its last commits, the \
     folder of its own wiki when it has one, the open pull requests Cox follows, \
     with how their CI and review stood when Cox last read them, and its chats that are at \
-    work or ask the human something, by the numbers read_chat takes. Where it says none, \
-    there are none. A chat that neither works nor asks is not listed, and read_chat takes \
-    its number still.";
+    work or ask the human something, each by its title, as the human sees it, then the \
+    number read_chat takes. Where it says none, there are none. A chat that neither works \
+    nor asks is not listed, and read_chat takes its number still.";
 
 /// What the thread's agent is told it is, after the instructions every
 /// chat's agent gets, which name tools it does not have.
@@ -105,7 +105,11 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     folder the projects are under, and read their folders and wikis without asking. You \
     read any chat of any project with read_chat, by its number, whether you opened it or \
     not: to answer what the human was doing, read the chats at work or asking that the \
-    projects name. Where a project's chats say none, none is at work or asking. How a \
+    projects name. Where a project's chats say none, none is at work or asking. The human \
+    sees a chat by its title and never by its number: name each chat to them by its title, \
+    and its project, and keep its number for the tools, which take it. Of a chat you know \
+    by its number alone, as from a line of the human's or a page of a wiki, read the title \
+    with read_chat before you name it. How a \
     project's open pull requests stand, their CI and review, is told with the projects, as \
     Cox last read it: answer from that, as `gh` may not run where you work, and say when \
     Cox does not follow a pull request. You do not change a project's files yourself: when \
@@ -758,9 +762,10 @@ fn chat_stands(slot: &Slot, now: Instant) -> Option<&'static str> {
 /// own left out, with its folder, what it is, or else what `glances` has
 /// of it, the folder of its wiki when it has one, the open pull requests
 /// Cox follows, as it last read them,
-/// and its chats at work or asking the human, by the numbers `read_chat`
-/// takes, or that it has none of either; then the chats it opened that
-/// are not marked done.
+/// and its chats at work or asking the human, each by its title, which
+/// is what the human sees of it and so what the agent names it by to
+/// them, then the number `read_chat` takes, or that it has none of
+/// either; then the chats it opened that are not marked done.
 pub(super) fn brief(
     projects: &[Project],
     chats: &[Slot],
@@ -827,9 +832,9 @@ pub(super) fn brief(
             .filter_map(|slot| {
                 let stands = chat_stands(slot, now)?;
                 Some(format!(
-                    "chat {} \"{}\" ({stands})",
+                    "\"{}\" (chat {}, {stands})",
+                    slot.name,
                     slot.kept?.number(),
-                    slot.name
                 ))
             })
             .collect();
@@ -852,10 +857,10 @@ pub(super) fn brief(
         .filter(|slot| slot.parent == Some(thread) && slot.resolved.is_none())
         .filter_map(|slot| {
             Some(format!(
-                "- chat {}, in {}: \"{}\" ({})\n",
-                slot.kept?,
-                projects.get(slot.project)?.name,
+                "- \"{}\", in {} (chat {}, {})\n",
                 slot.name,
+                projects.get(slot.project)?.name,
+                slot.kept?,
                 chat_stands(slot, now).unwrap_or("not at work"),
             ))
         })
@@ -870,6 +875,22 @@ pub(super) fn brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stance_has_chats_named_to_the_human_by_title_and_holds_no_turn() {
+        assert!(
+            STANCE.contains("name each chat to them by its title"),
+            "{STANCE}"
+        );
+        // The window tests' fake agent holds a turn whose prompt has a
+        // word that starts with `wait`.
+        assert!(
+            !STANCE
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word.to_lowercase().starts_with("wait")),
+            "{STANCE}"
+        );
+    }
 
     #[test]
     fn what_is_done_to_a_piece_of_work_is_not_done_to_the_thread() {

@@ -2554,9 +2554,9 @@ impl Daemon {
         });
         match read {
             Some(slot) => format!(
-                "Chat {number}, \"{}\", is not a chat you opened: read it with read_chat, and \
-                 send it a line with agent_continue. Only the chats you opened are yours to \
-                 wait for, stop and mark done.",
+                "The chat \"{}\" (chat {number}) is not a chat you opened: read it with \
+                 read_chat, and send it a line with agent_continue. Only the chats you \
+                 opened are yours to wait for, stop and mark done.",
                 slot.name
             ),
             None => format!("No chat {number} is kept, in any project."),
@@ -3712,7 +3712,7 @@ impl Daemon {
         let slot = self.slot(to).ok_or_else(|| format!("no chat {to}"))?;
         let project = self.projects[slot.project].name.clone();
         let chat = format!(
-            "Chat {}, \"{name}\", of the project \"{project}\",",
+            "The chat \"{name}\" (chat {}), of the project \"{project}\",",
             self.number_of(to)?
         );
         if slot.state == State::Asking {
@@ -8726,7 +8726,7 @@ mod tests {
             assert_eq!(
                 done,
                 format!(
-                    "Marked chat {look_number}, \"Look\", done. Anything that arrives in it \
+                    "Marked the chat \"Look\" (chat {look_number}) done. Anything that arrives in it \
                      reopens it."
                 )
             );
@@ -9677,7 +9677,7 @@ mod tests {
                 "{third}"
             );
             assert!(
-                third.contains("  chats at work or asking: chat 1 \"Fix the login.\" (at work)\n"),
+                third.contains("  chats at work or asking: \"Fix the login.\" (chat 1, at work)\n"),
                 "{third}"
             );
             thread_ends(&agents, "A chat works.");
@@ -9874,7 +9874,7 @@ mod tests {
             let brief = daemon.standing_brief(thread);
             assert!(
                 brief.ends_with(&format!(
-                    "Chats you opened, not marked done:\n- chat {number}, in shop: \"Look\" (at work)\n"
+                    "Chats you opened, not marked done:\n- \"Look\", in shop (chat {number}, at work)\n"
                 )),
                 "{brief}"
             );
@@ -9931,9 +9931,9 @@ mod tests {
             );
 
             // What it did not open is not its to wait for or mark done.
-            let not_its = "Chat 1, \"Fix the login.\", is not a chat you opened: read it with \
-                           read_chat, and send it a line with agent_continue. Only the chats \
-                           you opened are yours to wait for, stop and mark done.";
+            let not_its = "The chat \"Fix the login.\" (chat 1) is not a chat you opened: read \
+                           it with read_chat, and send it a line with agent_continue. Only \
+                           the chats you opened are yours to wait for, stop and mark done.";
             assert_eq!(daemon.numbered(thread, shop), None);
             assert_eq!(daemon.resolve_chat(thread, shop), Err(not_its.to_owned()));
             let (answer, mut waited) = oneshot::channel();
@@ -10041,7 +10041,7 @@ mod tests {
                     "And bring tea."
                 ),
                 Err(
-                    "Chat 1, \"The demo moved to Friday.\", of the project \"shop\", is at work, so nothing is sent \
+                    "The chat \"The demo moved to Friday.\" (chat 1), of the project \"shop\", is at work, so nothing is sent \
                      to it: your line did not go. Tell the human so, or read what it does with \
                      read_chat and send the line once its turn ended."
                         .to_owned()
@@ -10341,7 +10341,7 @@ mod tests {
                     && woken[1].1.contains("\n\n- shop, in ")
                     && woken[1]
                         .1
-                        .contains("chats at work or asking: chat 1 \"work\" (at work)\n"),
+                        .contains("chats at work or asking: \"work\" (chat 1, at work)\n"),
                 "{}",
                 woken[1].1
             );
