@@ -120,6 +120,15 @@ const WHY_MOST: usize = 500;
 /// by itself meanwhile.
 pub(super) const GATHERS: Duration = Duration::from_mins(2);
 
+/// How a wake that tells of a chat whose turn ended asks its agent to end:
+/// the human did not see the chat end, so it tells them of each, whatever
+/// it came to, and has no quiet ending to choose.
+const TELL_ENDED: &str = "\n\nThe human did not see these chats end, and hears of each \
+    from you: tell them of every chat above whose turn ended, a line at least for each, by its \
+    title and its project, with what it came to, even when that needs nothing of them, and \
+    say so then. Then tell them what needs them, if anything does. This wake does not end \
+    quietly.";
+
 /// How much of what a chat last said the thread's agent is told with its
 /// turn's end, at most, in characters: it reads the rest with `read_chat`.
 const SAID_TOLD: usize = 500;
@@ -417,10 +426,11 @@ pub(super) enum Came {
 /// What the turn that started on `opener`, in which the agent last told
 /// `told`, came to.
 pub(super) fn came(opener: Option<&Entry>, told: Option<&str>) -> Came {
-    let Some(Entry::Wake(_)) = opener else {
+    let Some(Entry::Wake(wake)) = opener else {
         return Came::Reported;
     };
-    if found_nothing(told) {
+    // One that tells of a chat that ended found that, whatever it says.
+    if wake.by.may_be_quiet() && found_nothing(told) {
         Came::Quiet
     } else {
         Came::Found
@@ -739,12 +749,16 @@ impl Standing {
             line.push_str("\n\n");
             line.push_str(says);
         }
-        let _ = write!(
-            line,
-            "\n\nWhen nothing of this needs the human, say in one line what you checked, then \
-             end your reply with a line of its own: {QUIET}. Otherwise tell them what you \
-             found, and end with no such line."
-        );
+        if by.may_be_quiet() {
+            let _ = write!(
+                line,
+                "\n\nWhen nothing of this needs the human, say in one line what you checked, \
+                 then end your reply with a line of its own: {QUIET}. Otherwise tell them what \
+                 you found, and end with no such line."
+            );
+        } else {
+            line.push_str(TELL_ENDED);
+        }
         Waking {
             wake: Wake {
                 at: now.timestamp().as_millisecond(),
@@ -790,14 +804,18 @@ impl Standing {
     }
 
     /// The wake on what happened in the human's chats since `since`, as
-    /// `told` tells it, a row for each chat (see [`happened_told`]),
-    /// going at `now`, as the triggers `askers` ask: the line its agent
-    /// is sent says which triggers, what each asks, and the chats, then
-    /// what a schedule's wake says (see [`Self::wake`]).
+    /// `told` tells it, a row for each chat (see [`happened_told`]), of
+    /// which `ended` ended a turn, going at `now`, as the triggers
+    /// `askers` ask: the line its agent is sent says which triggers, what
+    /// each asks, and the chats, then what a schedule's wake says (see
+    /// [`Self::wake`]). One that tells of a chat that ended does not end
+    /// quietly: its agent is asked to tell the human of each that ended
+    /// ([`TELL_ENDED`]), and what it says is found, whatever it says.
     pub(super) fn wake_on_chats(
         &self,
         askers: &[&Asker],
         told: &[String],
+        ended: usize,
         since: Timestamp,
         now: &Zoned,
         brief: &str,
@@ -830,6 +848,7 @@ impl Standing {
             WokenBy::Chats {
                 name: names.join(", "),
                 chats: told.len(),
+                ended,
             },
             now,
             self.projects(brief, zone),

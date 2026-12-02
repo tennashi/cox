@@ -2326,7 +2326,8 @@ pub fn found_nothing(told: Option<&str>) -> bool {
 pub fn quiet_wakes(entries: &[Entry], running: bool) -> Vec<Range<usize>> {
     let mut quiet = Vec::new();
     for (wake, entry) in entries.iter().enumerate() {
-        if !matches!(entry, Entry::Wake(_)) {
+        // A wake that tells of a chat that ended is never quiet.
+        if !matches!(entry, Entry::Wake(woke) if woke.by.may_be_quiet()) {
             continue;
         }
         let end = entries[wake + 1..]
@@ -2731,6 +2732,7 @@ mod tests {
             by: WokenBy::Chats {
                 name: "look-over".to_owned(),
                 chats: 2,
+                ended: 0,
             },
             ..booked
         };

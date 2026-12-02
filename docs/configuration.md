@@ -673,6 +673,10 @@ Look over the chats that ended or ask, and tell me what needs me.
 - What happens within 2 minutes of the first goes in one wake. Its line
   names each chat by its title and its project, with how what it last
   said starts, or all of what it asks.
+- A wake that tells of a chat that ended never ends quietly: the thread
+  tells you of each such chat, by its title and project, even when it
+  needs nothing of you. A wake on chats that ask alone may end quietly,
+  as what they ask notifies you by itself.
 - A chat you look at as it happens, in the window or on the phone's
   page, is left out. So is one you looked at, or answered, before the
   wake went. When none is left, nothing wakes the thread.

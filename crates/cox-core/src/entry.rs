@@ -272,8 +272,14 @@ pub enum WokenBy {
     Booked { why: String },
     /// What happened in `chats` of the human's chats, a turn that ended or
     /// something asked of the human, gathered into one wake, as the
-    /// human's trigger of this name asks, or their triggers, each named.
-    Chats { name: String, chats: usize },
+    /// human's trigger of this name asks, or their triggers, each named;
+    /// in `ended` of them, a turn that ended.
+    Chats {
+        name: String,
+        chats: usize,
+        #[serde(default)]
+        ended: usize,
+    },
 }
 
 impl WokenBy {
@@ -288,9 +294,18 @@ impl WokenBy {
                 Some((cut, _)) => format!("Booked · {}…", why[..cut].trim_end()),
                 None => format!("Booked · {why}"),
             },
-            Self::Chats { name, chats: 1 } => format!("{name} · 1 chat"),
-            Self::Chats { name, chats } => format!("{name} · {chats} chats"),
+            Self::Chats { name, chats: 1, .. } => format!("{name} · 1 chat"),
+            Self::Chats { name, chats, .. } => format!("{name} · {chats} chats"),
         }
+    }
+
+    /// Whether a wake of it may end quietly, as one that found nothing
+    /// for the human: any but one that tells of a chat whose turn ended,
+    /// which the human hears of whatever it came to, since they did not
+    /// see it end.
+    #[must_use]
+    pub fn may_be_quiet(&self) -> bool {
+        !matches!(self, Self::Chats { ended, .. } if *ended > 0)
     }
 }
 
@@ -1314,17 +1329,22 @@ mod tests {
         let chats = WokenBy::Chats {
             name: "look-over".to_owned(),
             chats: 2,
+            ended: 1,
         };
         assert_eq!(
             serde_json::to_value(&chats).unwrap(),
-            serde_json::json!({"chats": {"name": "look-over", "chats": 2}})
+            serde_json::json!({"chats": {"name": "look-over", "chats": 2, "ended": 1}})
         );
         assert_eq!(chats.label(), "look-over · 2 chats");
-        let one = WokenBy::Chats {
+        assert!(!chats.may_be_quiet(), "a chat that ended is told");
+        let asks = WokenBy::Chats {
             name: "look-over".to_owned(),
             chats: 1,
+            ended: 0,
         };
-        assert_eq!(one.label(), "look-over · 1 chat");
+        assert_eq!(asks.label(), "look-over · 1 chat");
+        assert!(asks.may_be_quiet());
+        assert!(booked.may_be_quiet());
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
     }
 

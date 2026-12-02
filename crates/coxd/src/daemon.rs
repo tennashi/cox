@@ -3308,6 +3308,15 @@ impl Daemon {
             }
         }
         let askers: Vec<standing::Asker> = askers.into_iter().cloned().collect();
+        let ended = told
+            .iter()
+            .filter(|(_, happened)| {
+                matches!(
+                    happened.what,
+                    standing::What::Ended | standing::What::GoalMet
+                )
+            })
+            .count();
         let told: Vec<String> = told.into_iter().map(|(told, _)| told).collect();
         let Some(key) = self.standing_made() else {
             return;
@@ -3326,8 +3335,14 @@ impl Daemon {
         let Some(standing) = &self.standing else {
             return;
         };
-        let waking =
-            standing.wake_on_chats(&askers.iter().collect::<Vec<_>>(), &told, since, at, &brief);
+        let waking = standing.wake_on_chats(
+            &askers.iter().collect::<Vec<_>>(),
+            &told,
+            ended,
+            since,
+            at,
+            &brief,
+        );
         let went = self
             .chat(key)
             .is_some_and(|chat| chat.woken(waking.wake.clone()));
@@ -11211,12 +11226,16 @@ mod tests {
                 .unwrap_or_else(|| panic!("the chat is named: {line}"));
             let rows: Vec<&str> = line.lines().skip(row + 1).take(2).collect();
             assert_eq!(rows, ["  Fixed the cart.", "  Its total adds up now."]);
-            assert!(line.ends_with("and end with no such line."), "{line}");
+            // It has no quiet ending to choose: the human did not see the
+            // chat end, and hears of it from the thread.
+            assert!(!line.contains("NOTHING TO TELL"), "{line}");
+            assert!(line.ends_with("This wake does not end quietly."), "{line}");
             assert_eq!(
                 woken_by(&mut daemon),
                 [cox_core::entry::WokenBy::Chats {
                     name: "look-over".to_owned(),
-                    chats: 1
+                    chats: 1,
+                    ended: 1,
                 }]
             );
 
@@ -11268,7 +11287,8 @@ mod tests {
                 woken_by(&mut daemon),
                 [cox_core::entry::WokenBy::Chats {
                     name: "look-over".to_owned(),
-                    chats: 2
+                    chats: 2,
+                    ended: 2,
                 }]
             );
         });
@@ -11452,6 +11472,79 @@ mod tests {
                 "{line}"
             );
             assert_eq!(daemon.gathered.happened(), []);
+        });
+    }
+
+    #[test]
+    fn a_wake_on_a_chat_that_ended_is_never_quiet_and_one_on_an_ask_alone_may_be() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let [shop, notes] = [shop_chat, notes_chat].map(|chat| kept_as(&daemon, chat));
+            let folded = |daemon: &mut Daemon| {
+                let key = daemon.standing.as_ref().unwrap().key();
+                let conversation = daemon.chat(key).unwrap().conversation();
+                crate::chat::conversation::quiet_wakes(conversation.entries(), false).len()
+            };
+
+            // A chat ends, and the thread's agent answers as if nothing
+            // were to tell: the wake is found all the same, counted on its
+            // pill, and not folded away.
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Hello!");
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Checked the chat.\n\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            assert_eq!(folded(&mut daemon), 0);
+
+            // A chat that asks, alone, may still end quietly: what it asks
+            // rings the human by itself.
+            daemon.standing.as_mut().unwrap().seen();
+            submit(&mut daemon, notes);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:10");
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert!(
+                woken[1].1.ends_with("and end with no such line."),
+                "{}",
+                woken[1].1
+            );
+            tells(
+                agents
+                    .0
+                    .borrow()
+                    .iter()
+                    .find(|agent| agent.seat == Seat::Standing)
+                    .unwrap(),
+                [
+                    AgentEvent::ReplyText("It asks to remove build.\n\nNOTHING TO TELL".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let pill = pill(&daemon);
+            assert!(matches!(pill, wire::Pill::Sleeps { .. }), "{pill:?}");
+            assert_eq!(folded(&mut daemon), 1);
         });
     }
 

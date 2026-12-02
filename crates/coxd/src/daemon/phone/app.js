@@ -1428,10 +1428,14 @@ const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wak
 const openedWakes = new Set();
 
 // Where the turn of the wake at `at` ends among `entries`, when it found
-// nothing for the human: its turn is over, and its last reply ends with
-// the line coxd names as `quiet`, as its agent is asked to end such a
-// wake. Else null.
+// nothing for the human: it may end quietly, its turn is over, and its
+// last reply ends with the line coxd names as `quiet`, as its agent is
+// asked to end such a wake. Else null.
 function quietUntil(entries, at, quiet) {
+  // A wake that tells of a chat that ended is never quiet: the human did
+  // not see it end.
+  const [, woke] = kindOf(entries[at]);
+  if (woke && woke.by && woke.by.chats && woke.by.chats.ended > 0) return null;
   let end = at + 1;
   let reply = null;
   while (end < entries.length) {
