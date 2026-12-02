@@ -7,8 +7,10 @@
 //! it down to `debug`, or as `COX_LOG` asks, in a file of each run's own,
 //! one JSON object a line, for an agent that debugs Cox to read and search
 //! once the run is over too: `logs/<time>-<process id>.jsonl` where Cox
-//! keeps what lasts (see [`crate::storage`]). It keeps the files of the
-//! last [`RUNS_KEPT`] runs. A panic goes there too, with its backtrace.
+//! keeps what lasts (see [`crate::storage`]). The stage's Chromium keeps
+//! its errors beside it, in `<time>-<process id>.chromium.log` (see
+//! [`chromium`]). It keeps the files of the last [`RUNS_KEPT`] runs. A
+//! panic goes there too, with its backtrace.
 //! Each line says where in Cox's code it was said, so that what Cox did
 //! can be followed back to the code, as [`flow`] does for a tool call.
 //!
@@ -65,6 +67,18 @@ static FILE: OnceLock<PathBuf> = OnceLock::new();
 pub fn file() -> Option<&'static Path> {
     FILE.get().map(PathBuf::as_path)
 }
+
+/// The file the stage's Chromium keeps its log of this run in, beside the
+/// run's own, if this run is kept: `<run>.chromium.log`, and what it held
+/// once it grew too large, `<run>.chromium.log.1` (see
+/// `cox_browser::chromium_log`).
+#[must_use]
+pub fn chromium() -> Option<PathBuf> {
+    file().map(|file| file.with_extension(CHROMIUM))
+}
+
+/// What ends the name of a run's Chromium log, in place of `jsonl`.
+const CHROMIUM: &str = "chromium.log";
 
 /// The directory the files of the runs are in, if this run is kept.
 #[must_use]
@@ -155,8 +169,9 @@ fn open(directory: &Path) -> io::Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
-/// Removes the files of runs in `directory` but the last `keep`. Their
-/// names start with the time the run started, so they sort by it.
+/// Removes the files of runs in `directory` but the last `keep`, with
+/// their Chromium logs. Their names start with the time the run started,
+/// so they sort by it.
 fn prune(directory: &Path, keep: usize) -> io::Result<()> {
     let mut runs: Vec<PathBuf> = fs::read_dir(directory)?
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -169,6 +184,15 @@ fn prune(directory: &Path, keep: usize) -> io::Result<()> {
     let past = runs.len().saturating_sub(keep);
     for run in &runs[..past] {
         fs::remove_file(run)?;
+        let chromium = run.with_extension(CHROMIUM);
+        let mut aside = chromium.as_os_str().to_owned();
+        aside.push(".1");
+        for log in [chromium, PathBuf::from(aside)] {
+            match fs::remove_file(&log) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
     }
     Ok(())
 }
@@ -230,6 +254,30 @@ mod tests {
                 "20261101T090000Z-2.jsonl",
                 "20261101T100000Z-3.jsonl",
                 "notes.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_chromium_logs_of_a_run_go_with_it() {
+        let directory = TempDir::new();
+        for name in [
+            "20261101T090000Z-2.jsonl",
+            "20261101T090000Z-2.chromium.log",
+            "20261101T090000Z-2.chromium.log.1",
+            "20261101T100000Z-3.jsonl",
+            "20261101T100000Z-3.chromium.log",
+        ] {
+            fs::write(directory.join(name), "").unwrap();
+        }
+
+        prune(&directory, 1).unwrap();
+
+        assert_eq!(
+            names(&directory),
+            [
+                "20261101T100000Z-3.chromium.log",
+                "20261101T100000Z-3.jsonl"
             ]
         );
     }

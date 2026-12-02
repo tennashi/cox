@@ -934,6 +934,7 @@ file of that name. Cox's own plugins, in
 | --- | --- |
 | `RUST_LOG` | What Cox writes to standard error. Errors only by default. |
 | `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. Down to `debug` by default. |
+| `COX_CHROMIUM_LOG` | What the stage's Chromium keeps in `logs/<run>.chromium.log` in the data folder, besides its errors: Chromium's `--vmodule`, as `device_event_log_impl=1` for passkeys, Bluetooth and USB devices. Only the errors by default. |
 | `COX_REGISTRY` | Another ACP Registry to fetch, such as a mirror. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` sends its [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |

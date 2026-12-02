@@ -14,6 +14,9 @@ use super::*;
 wrap_app! {
     pub(super) struct StageApp {
         browsers: BrowsersRef,
+        // The modules whose verbose lines Chromium keeps in its log, as
+        // its `--vmodule` names them (see `crate::chromium_log`).
+        verbose: Option<String>,
     }
 
     impl App {
@@ -42,6 +45,16 @@ wrap_app! {
                 );
                 #[cfg(target_os = "macos")]
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
+                // The verbose lines of these modules alone: CEF, asked for
+                // verbose lines, has Chromium keep every module's down to
+                // level 1, and the first pattern a module matches is the
+                // one that counts.
+                if let Some(modules) = &self.verbose {
+                    command_line.append_switch_with_value(
+                        Some(&CefString::from("vmodule")),
+                        Some(&CefString::from(format!("{modules},*=0").as_str())),
+                    );
+                }
             }
         }
 
@@ -578,6 +591,19 @@ wrap_display_handler! {
                 tracing::debug!(?cursor, "the page asks for a cursor");
                 let _ = self.events.send(Event::Cursor);
             }
+            1
+        }
+
+        /// What the page writes to its console is not kept in Chromium's
+        /// log (see [`crate::chromium_log`]); `DevTools` still has it.
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _level: cef::LogSeverity,
+            _message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: c_int,
+        ) -> c_int {
             1
         }
 
