@@ -802,15 +802,18 @@ impl Float {
                 .id(SharedString::from(format!("float-unbook-{id}")))
                 .debug_selector(move || format!("float-unbook-{id}"))
                 .flex_none()
-                .size(px(22.))
+                .h(px(20.))
+                .px(px(8.))
                 .flex()
                 .items_center()
-                .justify_center()
-                .rounded(px(6.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .text_size(px(TEXT_XS))
+                .text_color(rgb(DIM))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(HOVER)))
-                .tooltip(tip("Remove"))
-                .child(icon(Icon::Close, 12., FAINT))
+                .child("Remove")
                 .on_hint_click(cx.listener(move |workspace, _, _, _| {
                     workspace.float.unbook(id);
                 }));
