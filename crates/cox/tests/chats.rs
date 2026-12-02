@@ -5453,6 +5453,11 @@ async fn an_agent_waits_for_the_chat_it_opened(cx: &mut TestAppContext) {
         waited.await.unwrap(),
         Ok(Waited {
             asking: Some("Edit x.txt".to_owned()),
+            asked: Some(
+                "asks the human to allow a tool call (ask 3): Edit x.txt\n  options: 1. Allow \
+                 once; 2. Reject once"
+                    .to_owned()
+            ),
             ..Waited::default()
         })
     );

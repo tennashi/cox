@@ -2042,6 +2042,10 @@ impl Chat {
     pub fn stands(&self) -> crate::agent::mcp::Waited {
         crate::agent::mcp::Waited {
             asking: self.conversation.asking_for().map(str::to_owned),
+            asked: self
+                .conversation
+                .asks_now()
+                .map(|(at, entry)| super::asked::told(at, entry)),
             said: self.conversation.last_told().map(str::to_owned),
             reply: self.conversation.turn_reply().map(str::to_owned),
             unoffered: self.conversation.unoffered().map(str::to_owned),

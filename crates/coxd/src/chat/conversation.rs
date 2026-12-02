@@ -1091,6 +1091,13 @@ impl Conversation {
         self.asked_at().map(|index| &self.entries[index])
     }
 
+    /// What the agent waits on the human to answer, while it does: the
+    /// entry, and its index, which tells this ask from the next.
+    #[must_use]
+    pub fn asks_now(&self) -> Option<(usize, &Entry)> {
+        self.asked_at().map(|index| (index, &self.entries[index]))
+    }
+
     /// Shows that the agent asks the human to log in, one of the ways of
     /// `options`, and waits for them.
     fn ask_to_log_in(&mut self, options: Vec<LoginOption>, failed: Option<String>) {

@@ -20,6 +20,9 @@
 //! - what it is told of a project that does not say what it is
 //!   ([`Glances`]): the start of its README and its last commits, read
 //!   apart from coxd's loop;
+//! - what it is told of a chat that asks the human ([`chat_asks`]): all
+//!   of the ask, to relay, as the human answers it in the thread, and
+//!   the thread passes their answer on (see [`asked`]);
 //! - which project a chat it opens is of ([`project_named`]): the one it
 //!   names, of those it was told, since it is in none itself;
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
@@ -41,7 +44,7 @@ use cox_core::store::{KeptChat, Store, TurnEnd, Unseen};
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
-use super::{Behind, Project, Slot, Whose, pulls};
+use super::{Behind, Project, Slot, Whose, asked, pulls};
 use crate::agent::setup::{Policy, Setup};
 use crate::chat::conversation::{QUIET, State, found_nothing};
 use crate::github::{CheckState, Mergeable, PullState, Review, Status};
@@ -87,8 +90,9 @@ const PROJECTS: &str = "The human's projects, as they stand now: each with its f
     folder of its own wiki when it has one, the open pull requests Cox follows, \
     with how their CI and review stood when Cox last read them, and its chats that are at \
     work or ask the human something, each by its title, as the human sees it, then the \
-    number read_chat takes. Where it says none, there are none. A chat that neither works \
-    nor asks is not listed, and read_chat takes its number still.";
+    number read_chat takes, and, of each that asks, all of what it asks, by the number of \
+    the ask, which answer_chat takes. Where it says none, there are none. A chat that \
+    neither works nor asks is not listed, and read_chat takes its number still.";
 
 /// What the thread's agent is told it is, after the instructions every
 /// chat's agent gets, which name tools it does not have.
@@ -96,7 +100,8 @@ const PROJECTS: &str = "The human's projects, as they stand now: each with its f
 /// The agent the window's tests fake takes words of its prompt for cues
 /// (see `crates/cox/tests/fake_agent`), and this is in the thread's first
 /// prompt: a word that starts with `wait` here holds every turn of the
-/// thread in those tests.
+/// thread in those tests, and one that starts with `questions` or
+/// `permission` has every turn of it ask the human.
 pub(super) const STANCE: &str = "You are the human's standing thread: one conversation that \
     does not end and belongs to no project. The human talks to you here without choosing a \
     project or a chat. Work out which project each line is about from the projects, which \
@@ -118,7 +123,16 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     in that project's list. Give it what the human asked, in their words, and what you \
     found out; it is told its project's instructions itself. It asks the human in its own \
     chat for what it may not do alone. Cox tells you its report once it ends its turn: tell \
-    the human what came of it, in short. To pass word to a chat that is there already, one \
+    the human what came of it, in short. When a chat asks the human something, one you \
+    opened or not, Cox tells you all of what it asks, with its report or with the projects, \
+    each ask by a number: relay it to the human here, naming the chat by its title, with \
+    each question and its options as they stand, so that they can answer without opening \
+    that chat. Once the human answered it here, pass their answer on with answer_chat, \
+    giving the chat's number, the ask's number, and the words of theirs that answer it. \
+    Every answer you pass on comes from the human's own words, a denial too: never choose \
+    an option they did not state, and never answer for them, however sure it seems. When \
+    their words do not settle which chat, which ask or which option they mean, put that to \
+    them first. To pass word to a chat that is there already, one \
     the human opened too, send it a line with agent_continue, giving its number as `chat`: \
     the line shows in that chat as passed on by you. A chat at work or asking takes no \
     line: tell the human it did not go, and end your turn. Cox tells you no report of a chat \
@@ -743,6 +757,19 @@ fn pull_stands(status: &Status) -> String {
     stands.join(", ")
 }
 
+/// All of what the chat of `slot` asks the human, while it waits on them,
+/// as the thread's agent is told it under the chat's project, to relay
+/// (see [`asked::told`]): nothing of a chat Cox does not follow here.
+fn chat_asks(slot: &Slot) -> Option<String> {
+    let (at, entry) = slot.chat.as_ref()?.conversation().asks_now()?;
+    Some(format!(
+        "  the chat \"{}\" (chat {}) {}",
+        slot.name,
+        slot.kept?.number(),
+        asked::told(at, entry).replace('\n', "\n  ")
+    ))
+}
+
 /// How a chat of `slot` stands at `now`, as the thread's agent is told
 /// it: it asks the human, or is at work, as its turn runs or what it ran
 /// in the background does; or neither.
@@ -765,7 +792,8 @@ fn chat_stands(slot: &Slot, now: Instant) -> Option<&'static str> {
 /// and its chats at work or asking the human, each by its title, which
 /// is what the human sees of it and so what the agent names it by to
 /// them, then the number `read_chat` takes, or that it has none of
-/// either; then the chats it opened that are not marked done.
+/// either, and all of what each that asks asks ([`chat_asks`]); then the
+/// chats it opened that are not marked done.
 pub(super) fn brief(
     projects: &[Project],
     chats: &[Slot],
@@ -826,28 +854,31 @@ pub(super) fn brief(
                 open[from..].join("; ")
             }
         );
-        let busy: Vec<String> = chats
+        let busy: Vec<(String, Option<String>)> = chats
             .iter()
             .filter(|slot| slot.project == index && slot.resolved.is_none())
             .filter_map(|slot| {
                 let stands = chat_stands(slot, now)?;
-                Some(format!(
-                    "\"{}\" (chat {}, {stands})",
-                    slot.name,
-                    slot.kept?.number(),
+                Some((
+                    format!("\"{}\" (chat {}, {stands})", slot.name, slot.kept?.number()),
+                    chat_asks(slot),
                 ))
             })
             .collect();
         let from = busy.len().saturating_sub(BUSY_TOLD);
+        let (busy, asks): (Vec<String>, Vec<Option<String>>) = busy.into_iter().skip(from).unzip();
         let _ = writeln!(
             told,
             "  chats at work or asking: {}",
             if busy.is_empty() {
                 "none".to_owned()
             } else {
-                busy[from..].join("; ")
+                busy.join("; ")
             }
         );
+        for asks in asks.into_iter().flatten() {
+            let _ = writeln!(told, "{asks}");
+        }
     }
     if told.is_empty() {
         told.push_str("The human has no project yet.\n");
@@ -883,11 +914,19 @@ mod tests {
             "{STANCE}"
         );
         // The window tests' fake agent holds a turn whose prompt has a
-        // word that starts with `wait`.
+        // word that starts with `wait`, and asks the human on one that
+        // starts with `questions` or `permission`.
+        for cue in ["wait", "questions", "permission"] {
+            assert!(
+                !STANCE
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| word.to_lowercase().starts_with(cue)),
+                "{cue}: {STANCE}"
+            );
+        }
+        // An answer it passes on is the human's.
         assert!(
-            !STANCE
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| word.to_lowercase().starts_with("wait")),
+            STANCE.contains("Every answer you pass on comes from the human's own words"),
             "{STANCE}"
         );
     }

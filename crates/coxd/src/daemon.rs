@@ -27,6 +27,7 @@
 //!   them beside the window, and [`push`] tells the phone of the chats that
 //!   need the human while they are away from the Mac.
 
+pub mod asked;
 pub mod chat;
 pub mod client;
 pub mod guests;
@@ -2600,8 +2601,23 @@ impl Daemon {
                 .map_err(|error| format!("Chat {number} cannot be read: {error:#}"))?
                 .unwrap_or_default(),
         };
-        Ok(crate::agent::read_out(number, &slot.name, &entries)
-            .unwrap_or_else(|| format!("Nothing was said in chat {number} yet.")))
+        let mut read = crate::agent::read_out(number, &slot.name, &entries)
+            .unwrap_or_else(|| format!("Nothing was said in chat {number} yet."));
+        // What it waits on the human to answer now, in full: the
+        // conversation tells an ask by its short line alone.
+        if let Some((at, entry)) = slot
+            .chat
+            .as_ref()
+            .and_then(|chat| chat.conversation().asks_now())
+        {
+            let _ = write!(
+                read,
+                "\n\nIt waits for the human to answer now: the chat \"{}\" {}",
+                slot.name,
+                asked::told(at, entry)
+            );
+        }
+        Ok(read)
     }
 
     /// The human sent `text` in the chat `key`, on the step of its plan
@@ -3340,6 +3356,9 @@ impl Daemon {
             }
             ChatRequest::ReadChat { chat, answer } => {
                 answer.send(self.read_chat(key, chat)).ok();
+            }
+            ChatRequest::AnswerChat { answer, reply } => {
+                reply.send(self.answer_chat(key, answer)).ok();
             }
             ChatRequest::ResolveChat { chat, answer } => {
                 answer.send(self.resolve_chat(key, chat)).ok();
@@ -4712,6 +4731,7 @@ mod tests {
     use super::chat::GOES_ON_QUIET;
     use super::wire::Version;
     use super::*;
+    use crate::agent::mcp::{Gives, Relayed};
     use crate::testing::TempDir;
 
     /// No agents, for a daemon whose chats stay closed.
@@ -10235,6 +10255,429 @@ mod tests {
                 AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
             ],
         );
+    }
+
+    /// Has the agent of the chat `key` pass on, as `answer_chat` does, an
+    /// answer to the ask `ask` of the chat kept as `chat`, which the human
+    /// gave as `said`.
+    fn answers(
+        daemon: &mut Daemon,
+        key: u64,
+        chat: i64,
+        ask: usize,
+        said: &str,
+        gives: Gives,
+    ) -> Result<String, String> {
+        let (reply, mut went) = oneshot::channel();
+        daemon.asked(
+            key,
+            ChatRequest::AnswerChat {
+                answer: Relayed {
+                    chat,
+                    ask,
+                    said: said.to_owned(),
+                    gives,
+                },
+                reply,
+            },
+        );
+        went.try_recv().unwrap()
+    }
+
+    /// Has the human write `text` in the chat `key`.
+    fn says(daemon: &mut Daemon, key: u64, text: &str) {
+        daemon.act(ToDaemon::Submit {
+            key,
+            text: text.to_owned(),
+            attached: Vec::new(),
+            step: None,
+        });
+    }
+
+    /// The commands the agent `agent` was sent since they were last read
+    /// that answer what it asked.
+    fn answers_got(agents: &PlayedAgents, agent: usize) -> Vec<crate::agent::Command> {
+        let mut agents = agents.0.borrow_mut();
+        std::iter::from_fn(|| agents[agent].commands.try_recv().ok())
+            .filter(|command| {
+                matches!(
+                    command,
+                    crate::agent::Command::Answer(_) | crate::agent::Command::AnswerQuestion(_)
+                )
+            })
+            .collect()
+    }
+
+    /// The standing thread and the chat `Look` it opened in `shop`, which
+    /// asks the human two questions on a card, its ask `ask`, as the
+    /// thread's agent, the first started, was sent the report of it.
+    struct LookAsks {
+        _home: TempDir,
+        daemon: Daemon,
+        heard: UnboundedReceiver<Internal>,
+        agents: Rc<PlayedAgents>,
+        thread: u64,
+        child: u64,
+        number: i64,
+        ask: usize,
+    }
+
+    impl LookAsks {
+        async fn new() -> Self {
+            use cox_core::entry::{Question, QuestionOption};
+
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, _) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let number = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+            let child = keyed(&daemon, number);
+            pump(&mut daemon, &mut heard).await;
+            let mut asks = Self {
+                _home: home,
+                daemon,
+                heard,
+                agents,
+                thread,
+                child,
+                number,
+                ask: 0,
+            };
+            asks.ends(0, "Opened \"Look\" in shop.").await;
+            thread_prompts(&asks.agents);
+            let option = |label: &str, description: Option<&str>| QuestionOption {
+                label: label.to_owned(),
+                description: description.map(str::to_owned),
+            };
+            let question = |header: &str, text: &str, options, multiple| Question {
+                header: Some(header.to_owned()),
+                text: Some(text.to_owned()),
+                options,
+                multiple,
+                other: !multiple,
+            };
+            tells(
+                &asks.agents.0.borrow()[1],
+                [AgentEvent::Question {
+                    message: "Please answer the following questions.".to_owned(),
+                    questions: vec![
+                        question(
+                            "Passkey",
+                            "Did the sign-in work?",
+                            vec![
+                                option("Worked", Some("Cox stayed up")),
+                                option("Crashed", None),
+                            ],
+                            false,
+                        ),
+                        question(
+                            "Sites",
+                            "Which sites did you try?",
+                            vec![option("GitHub", None), option("Google", None)],
+                            true,
+                        ),
+                    ],
+                }],
+            );
+            asks.pump().await;
+            let conversation = asks.daemon.chat(child).unwrap().conversation();
+            asks.ask = conversation.asked_at().expect("it asks");
+            asks
+        }
+
+        async fn pump(&mut self) {
+            pump(&mut self.daemon, &mut self.heard).await;
+        }
+
+        /// The agent `agent`, the thread's being 0 and the chat's 1, ends
+        /// its turn, saying `reply`.
+        async fn ends(&mut self, agent: usize, reply: &str) {
+            tells(
+                &self.agents.0.borrow()[agent],
+                [
+                    AgentEvent::ReplyText(reply.to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            self.pump().await;
+        }
+
+        /// Has the agent of the chat `key` pass on an answer to the card,
+        /// to its ask `ask`, which the human gave as `said`.
+        fn answers(
+            &mut self,
+            key: u64,
+            ask: usize,
+            said: &str,
+            gives: Gives,
+        ) -> Result<String, String> {
+            answers(&mut self.daemon, key, self.number, ask, said, gives)
+        }
+    }
+
+    /// The first option of the first question of [`LookAsks`], and both
+    /// of the second.
+    fn worked_on_both() -> Vec<cox_core::entry::Picked> {
+        [vec![0], vec![0, 1]]
+            .map(|chosen| cox_core::entry::Picked {
+                chosen,
+                other: None,
+            })
+            .to_vec()
+    }
+
+    #[test]
+    fn the_standing_thread_is_told_all_of_what_a_chat_asks_the_human() {
+        on_daemon(async {
+            let mut asks = LookAsks::new().await;
+            let (thread, number, ask) = (asks.thread, asks.number, asks.ask);
+            let asked = format!(
+                "the chat \"Look\" asks the human (ask {ask}): Please answer the following \
+                 questions.\n  question 1, \"Passkey\": Did the sign-in work? (takes one \
+                 option, or the human's own words)\n    1. Worked: Cox stayed up\n    2. \
+                 Crashed\n  question 2, \"Sites\": Which sites did you try? (takes any of the \
+                 options)\n    1. GitHub\n    2. Google"
+            );
+
+            // Its report tells the thread all of what it asks, as reading
+            // the chat and asking for its report do.
+            let told = thread_prompts(&asks.agents);
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(
+                told[0].contains("The subagent \"Look\" waits for the human to answer"),
+                "{}",
+                told[0]
+            );
+            assert!(
+                told[0].contains(&format!("In full, {asked}")),
+                "{}",
+                told[0]
+            );
+            let read = asks.daemon.read_chat(thread, number).unwrap();
+            assert!(
+                read.ends_with(&format!("It waits for the human to answer now: {asked}")),
+                "{read}"
+            );
+            assert_eq!(
+                asks.daemon.stands(asks.child).unwrap().asked.as_deref(),
+                asked.strip_prefix("the chat \"Look\" ")
+            );
+
+            // No answer goes in a turn Cox started: the human has not
+            // answered yet.
+            let refused = asks
+                .answers(thread, ask, "Worked", Gives::Picked(worked_on_both()))
+                .unwrap_err();
+            assert!(
+                refused.starts_with(
+                    "This turn started on what Cox told you, not on a line of the human's"
+                ),
+                "{refused}"
+            );
+            assert_eq!(answers_got(&asks.agents, 1), []);
+            asks.ends(0, "\"Look\" asks you: did the sign-in work?")
+                .await;
+
+            // A line of the human's tells the thread what the chat asks
+            // with the projects, as they changed.
+            says(&mut asks.daemon, thread, "What does it ask?");
+            asks.pump().await;
+            let told = thread_prompts(&asks.agents);
+            assert!(
+                told[0].contains(&format!(
+                    "  chats at work or asking: \"Look\" (chat {number}, asks the human)\n  \
+                     the chat \"Look\" (chat {number}) asks the human (ask {ask}): Please \
+                     answer the following questions.\n    question 1, \"Passkey\": Did the \
+                     sign-in work?"
+                )),
+                "{}",
+                told[0]
+            );
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_passes_the_human_s_answer_on_to_the_card_of_a_chat_it_opened() {
+        use cox_core::entry::QuestionAnswer;
+
+        on_daemon(async {
+            let mut asks = LookAsks::new().await;
+            let (thread, number, ask) = (asks.thread, asks.number, asks.ask);
+            let both = || Gives::Picked(worked_on_both());
+            asks.ends(0, "\"Look\" asks you: did the sign-in work?")
+                .await;
+            let said = "Worked, on GitHub and Google both.";
+            says(&mut asks.daemon, thread, said);
+            asks.pump().await;
+
+            // Words the human did not write pass nothing on, nor does an
+            // answer to another ask, nor one the card does not take.
+            let refused = asks.answers(thread, ask, "Crashed", both()).unwrap_err();
+            assert!(
+                refused.starts_with("The human wrote no such words here"),
+                "{refused}"
+            );
+            let refused = asks.answers(thread, ask + 1, "Worked", both()).unwrap_err();
+            assert!(refused.contains("asks something else now"), "{refused}");
+            let refused = asks
+                .answers(thread, ask, "Worked", Gives::Option(0))
+                .unwrap_err();
+            assert!(
+                refused.starts_with("It asks 2 questions, and this answers 1"),
+                "{refused}"
+            );
+            // Only the thread passes answers on.
+            assert!(asks.answers(asks.child, ask, "Worked", both()).is_err());
+            assert_eq!(answers_got(&asks.agents, 1), []);
+
+            // The human's answer goes to the card, as their own on it.
+            assert_eq!(
+                asks.answers(thread, ask, said, both()),
+                Ok(format!(
+                    "The chat \"Look\" (chat {number}), of the project \"shop\", took the \
+                     human's answer: Worked; GitHub, Google. It goes on from there. Cox tells \
+                     you its report once its turn ends and yours is not running. Tell the \
+                     human their answer went, and to which chat, by its title."
+                ))
+            );
+            let given = QuestionAnswer::Given(worked_on_both());
+            assert_eq!(
+                answers_got(&asks.agents, 1),
+                [crate::agent::Command::AnswerQuestion(given.clone())]
+            );
+            let conversation = asks.daemon.chat(asks.child).unwrap().conversation();
+            assert_eq!(conversation.asked_at(), None);
+            let entries = conversation.entries();
+            assert!(
+                matches!(
+                    &entries[ask],
+                    Entry::Question { answer: Some(answer), .. } if *answer == given
+                ),
+                "{:?}",
+                entries[ask]
+            );
+            // The chat shows where the answer came from.
+            let from = format!(
+                "Answered through the standing thread \"Cox\", where the human said: {said}"
+            );
+            assert!(entries.contains(&Entry::Aside(from)), "{entries:?}");
+            // Answered, it takes no second answer.
+            let refused = asks.answers(thread, ask, "Worked", both()).unwrap_err();
+            assert!(refused.contains("asks the human nothing now"), "{refused}");
+
+            // It goes on, and its report comes to the thread as before.
+            asks.ends(0, "Passed your answer to \"Look\".").await;
+            asks.ends(1, "The passkey works.").await;
+            let told = thread_prompts(&asks.agents);
+            assert!(
+                told.iter().any(|told| told.contains("The passkey works.")),
+                "{told:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_passes_on_the_human_s_denial_of_a_tool_call_of_a_chat_it_did_not_open() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+
+            // A chat the human opened asks to run a command.
+            let shop = shop_chat.number();
+            let shop_key = keyed(&daemon, shop);
+            submit(&mut daemon, shop_key);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[1],
+                [AgentEvent::PermissionRequest {
+                    id: "clean".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let ask = daemon
+                .chat(shop_key)
+                .unwrap()
+                .conversation()
+                .asked_at()
+                .expect("it asks");
+            // It reports to no agent: the thread is told nothing by itself.
+            assert_eq!(thread_prompts(&agents), Vec::<String>::new());
+
+            // The human's next line in the thread tells it, with the
+            // projects, and the thread passes their denial on.
+            says(
+                &mut daemon,
+                thread,
+                "What is going on? If shop asks to delete, reject it.",
+            );
+            pump(&mut daemon, &mut heard).await;
+            let told = thread_prompts(&agents);
+            assert!(
+                told[0].contains(&format!(
+                    "  the chat \"work\" (chat {shop}) asks the human to allow a tool call \
+                     (ask {ask}): rm -rf build\n    options: 1. Allow; 2. Reject\n"
+                )),
+                "{}",
+                told[0]
+            );
+            let went = answers(
+                &mut daemon,
+                thread,
+                shop,
+                ask,
+                "reject it",
+                Gives::Option(1),
+            )
+            .unwrap();
+            assert_eq!(
+                went,
+                format!(
+                    "The chat \"work\" (chat {shop}), of the project \"shop\", took the \
+                     human's answer: Reject. It goes on from there. You did not open it, so \
+                     Cox tells you no report of it: read what it does with read_chat. Tell \
+                     the human their answer went, and to which chat, by its title."
+                )
+            );
+            assert_eq!(
+                answers_got(&agents, 1),
+                [crate::agent::Command::Answer(
+                    cox_acp::PermissionAnswer::Select(1)
+                )]
+            );
+            let conversation = daemon.chat(shop_key).unwrap().conversation();
+            assert_eq!(conversation.asked_at(), None);
+            assert!(
+                matches!(
+                    &conversation.entries()[ask],
+                    Entry::Permission {
+                        chosen: Some(1),
+                        by_setup: false,
+                        ..
+                    }
+                ),
+                "{:?}",
+                conversation.entries()[ask]
+            );
+            // It stays the human's chat.
+            let slot = daemon.slot(shop_key).unwrap();
+            assert_eq!((slot.parent, &slot.whose), (None, &Whose::Human));
+        });
     }
 
     #[test]

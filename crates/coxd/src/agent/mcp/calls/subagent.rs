@@ -755,7 +755,7 @@ fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
             .collect::<Vec<_>>()
             .join(" ");
     }
-    let mut told = match (&waited.asking, waited.ended_but(), &waited.said) {
+    let told = match (&waited.asking, waited.ended_but(), &waited.said) {
         (Some(asking), _, _) => format!(
             "The subagent \"{name}\" waits for the human to answer: {asking}. Get its report \
              with agent_report, giving its title, once it goes on."
@@ -769,6 +769,7 @@ fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
             format!("The subagent \"{name}\" ended its turn and said nothing.")
         }
     };
+    let mut told = waited.with_ask(name, told);
     let notes: Vec<String> = waited.unoffered.iter().cloned().chain(notes).collect();
     if !notes.is_empty() {
         told.push_str("\n\n");
@@ -1051,6 +1052,7 @@ pub(super) async fn agent_report(
         }
         None => told.push_str(" It said nothing."),
     }
+    let mut told = waited.with_ask(&name, told);
     if let Some(unoffered) = &waited.unoffered {
         told.push_str("\n\n");
         told.push_str(unoffered);

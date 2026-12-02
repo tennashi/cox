@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
+use cox_core::entry::Picked;
+
 use crate::agent::mcp::{
-    ASKS, Answered, ChatRequest, Ended, INVALID_PARAMS, Ran, ToolRequest, Whereabouts, answered,
-    answered_with_picture,
+    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ToolRequest,
+    Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
 use crate::chat::sketch::Sketch;
@@ -34,6 +36,7 @@ const SHOW_MEDIA: &str = "show_media";
 const RUN_COMMAND: &str = "run_command";
 const READ_CHAT: &str = "read_chat";
 const RESOLVE_CHAT: &str = "resolve_chat";
+const ANSWER_CHAT: &str = "answer_chat";
 const RENAME_CHAT: &str = "rename_chat";
 const PROPOSE_GOAL: &str = "propose_goal";
 const PROPOSE_NAME: &str = "propose_name";
@@ -154,7 +157,8 @@ pub(super) fn prompt(params: &Value) -> Answered {
 
 /// What the standing thread's agent gets of Cox's own tools: opening
 /// chats and hearing them, reading and marking done the chats it sees,
-/// the wikis, and what research keeps. A list of what it gets, not of
+/// passing the human's answers on to those that ask them, the wikis, and
+/// what research keeps. A list of what it gets, not of
 /// what it does not: it runs with no human there, and a tool Cox adds
 /// later is not its until it is put here. So it gets nothing that shows
 /// on a stage or runs in the window's terminal, and nothing that proposes
@@ -165,6 +169,7 @@ const STANDING_TOOLS: &[&str] = &[
     subagent::AGENT_CONTINUE,
     subagent::AGENT_STOP,
     READ_CHAT,
+    ANSWER_CHAT,
     RESOLVE_CHAT,
     WIKI_SEARCH,
     WIKI_READ,
@@ -176,14 +181,23 @@ const STANDING_TOOLS: &[&str] = &[
 
 /// The names of the tools a chat gets, where it sits, as `seat` says:
 /// of those named in `only`, or of all of them, a chat of a project gets
-/// all but the one that proposes a project to make of the chat; a chat
-/// in none, all but the ones that propose a name for the chat's project,
-/// what it is and its icon, and the one that reads the project's other
-/// chats; and the standing thread, only [`STANDING_TOOLS`].
+/// all but the one that proposes a project to make of the chat and the
+/// one that passes the human's answers on, which is the standing
+/// thread's; a chat in none, all but those and the ones that propose a
+/// name for the chat's project, what it is and its icon, and the one that
+/// reads the project's other chats; and the standing thread, only
+/// [`STANDING_TOOLS`].
 pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
     let gets = |name: &str| match seat {
-        Seat::Project => name != PROPOSE_PROJECT,
-        Seat::Home => ![PROPOSE_NAME, PROPOSE_ABOUT, PROPOSE_ICON, READ_CHAT].contains(&name),
+        Seat::Project => ![PROPOSE_PROJECT, ANSWER_CHAT].contains(&name),
+        Seat::Home => ![
+            PROPOSE_NAME,
+            PROPOSE_ABOUT,
+            PROPOSE_ICON,
+            READ_CHAT,
+            ANSWER_CHAT,
+        ]
+        .contains(&name),
         Seat::Standing => STANDING_TOOLS.contains(&name),
     };
     tools(only, false, seat)
@@ -277,6 +291,7 @@ fn all_tools() -> Value {
     subagent::agent_continue_tool(),
     subagent::agent_stop_tool(),
     read_chat_tool(),
+    answer_chat_tool(),
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
@@ -841,6 +856,82 @@ fn read_chat_tool() -> Value {
     })
 }
 
+/// The tool that passes the human's answer on to what a chat asks them,
+/// as the standing thread's agent, which alone gets it, learns of it.
+fn answer_chat_tool() -> Value {
+    json!(
+    {
+        "name": ANSWER_CHAT,
+        "description": "Passes the human's answer on to what a chat of any project asks \
+            them, a card of one or more questions or a request to allow a tool call, as if \
+            they answered on the card in that chat, so that they need not open it: the chat \
+            goes on with it. Cox tells you what a chat asks, in full, with the projects and \
+            with the report of a chat you opened, each ask by a number, as `ask 14`: relay \
+            it to the human first, naming the chat by its title, with each question and its \
+            options. Call this only once the human answered it here, in a turn their line \
+            started. Every answer you pass on must come from the human's own words: give \
+            those words as `said`, as they wrote them, and never choose an option the human \
+            did not state, nor answer for them, however sure the answer seems. A denial of \
+            theirs is passed on the same way. When their words do not settle which chat, \
+            which ask or which option they mean, put that to them instead. Give `option` \
+            for a request to allow a tool call, or for a card of one question that takes one \
+            option; `answers` for a card of questions, one for each in their order; or \
+            `decline`, when the human chose not to answer the card. It answers nothing a \
+            chat asked since the ask you name, and no request to log in, which the human \
+            does in that chat: the answer says what went, or why nothing did.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chat": {
+                    "type": "integer",
+                    "description": "The chat's number, as the projects' chats were told you.",
+                },
+                "ask": {
+                    "type": "integer",
+                    "description": "The number of the ask, as Cox told it with what the \
+                        chat asks.",
+                },
+                "said": {
+                    "type": "string",
+                    "description": "The human's own words that give this answer, as they \
+                        wrote them here: Cox passes nothing on that they did not write.",
+                },
+                "option": {
+                    "type": "integer",
+                    "description": "The number of the option the human chose, as the ask \
+                        was told, from 1.",
+                },
+                "answers": {
+                    "type": "array",
+                    "description": "What the human answered to each question of the card, in \
+                        their order; an empty one for a question they skipped.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "options": {
+                                "type": "array",
+                                "items": { "type": "integer" },
+                                "description": "The numbers of the options they chose, \
+                                    from 1: one at most, unless the question takes more.",
+                            },
+                            "words": {
+                                "type": "string",
+                                "description": "Their own words, where the question takes \
+                                    them, in place of an option or beside it.",
+                            },
+                        },
+                    },
+                },
+                "decline": {
+                    "type": "boolean",
+                    "description": "true when the human chose not to answer the card.",
+                },
+            },
+            "required": ["chat", "ask", "said"],
+        },
+    })
+}
+
 /// The tool that marks another chat of the project done, as the agent
 /// learns of it.
 fn resolve_chat_tool() -> Value {
@@ -1016,6 +1107,7 @@ pub(super) async fn call(
         subagent::AGENT_CONTINUE => subagent::agent_continue(arguments, hands_off, chats).await,
         subagent::AGENT_STOP => subagent::agent_stop(arguments, chats).await,
         READ_CHAT => read_chat(arguments, chats).await,
+        ANSWER_CHAT => answer_chat(arguments, chats).await,
         RESOLVE_CHAT => resolve_chat(arguments, chats).await,
         RENAME_CHAT => rename_chat(arguments, chats).await,
         PROPOSE_GOAL => propose_goal(arguments, chats).await,
@@ -1405,6 +1497,93 @@ async fn read_chat(
         .map_err(|_| "the chat has closed".to_owned())?;
     read.await
         .map_err(|_| "the chat closed before it read the other".to_owned())?
+}
+
+/// The human's answer `arguments` pass on, or what is missing of it.
+/// Options are numbered from 1, as they are told.
+fn relayed(arguments: &Value) -> Result<Relayed, String> {
+    let from_one = |number: &Value| {
+        number
+            .as_u64()
+            .and_then(|number| usize::try_from(number).ok()?.checked_sub(1))
+            .ok_or("an option goes by its number, from 1, as the ask was told")
+    };
+    let chat = arguments
+        .get("chat")
+        .and_then(Value::as_i64)
+        .ok_or("no chat: give the chat's number as `chat`")?;
+    let ask = arguments
+        .get("ask")
+        .and_then(Value::as_u64)
+        .and_then(|ask| usize::try_from(ask).ok())
+        .ok_or("no ask: give the number of the ask, as Cox told it, as `ask`")?;
+    let said = arguments
+        .get("said")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|said| !said.is_empty())
+        .ok_or(
+            "no words of the human's: give, as `said`, what they wrote that answers it. \
+             Never answer for them.",
+        )?
+        .to_owned();
+    let declines = arguments.get("decline").and_then(Value::as_bool) == Some(true);
+    let gives = match (
+        arguments.get("option").filter(|option| !option.is_null()),
+        arguments.get("answers").and_then(Value::as_array),
+        declines,
+    ) {
+        (Some(option), None, false) => Gives::Option(from_one(option)?),
+        (None, Some(answers), false) => Gives::Picked(
+            answers
+                .iter()
+                .map(|answer| {
+                    Ok(Picked {
+                        chosen: answer
+                            .get("options")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .map(from_one)
+                            .collect::<Result<_, _>>()?,
+                        other: answer
+                            .get("words")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|words| !words.is_empty())
+                            .map(str::to_owned),
+                    })
+                })
+                .collect::<Result<_, &str>>()?,
+        ),
+        (None, None, true) => Gives::Declined,
+        _ => {
+            return Err(
+                "give one of `option`, `answers` and `decline`, as the human answered".to_owned(),
+            );
+        }
+    };
+    Ok(Relayed {
+        chat,
+        ask,
+        said,
+        gives,
+    })
+}
+
+/// Asks the window to pass the human's answer on to what the chat
+/// `arguments` name asks them, and tells the agent what went.
+async fn answer_chat(
+    arguments: &Value,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let answer = relayed(arguments)?;
+    let (reply, went) = oneshot::channel();
+    chats
+        .send(ChatRequest::AnswerChat { answer, reply })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    went.await
+        .map_err(|_| "the chat closed before the answer went".to_owned())?
 }
 
 /// Asks the window to mark the chat of the project `arguments` name
@@ -2158,6 +2337,7 @@ mod tests {
             "agent_continue",
             "agent_stop",
             "read_chat",
+            "answer_chat",
             "resolve_chat",
             "rename_chat",
             "show_media",
@@ -2857,6 +3037,72 @@ mod tests {
         // What its setup names narrows it further, and widens nothing.
         let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
         assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
+    }
+
+    #[test]
+    fn only_the_standing_thread_passes_the_human_s_answers_on_and_only_in_their_words() {
+        assert!(
+            for_chat(None, Seat::Standing)
+                .iter()
+                .any(|name| name == ANSWER_CHAT)
+        );
+        for seat in [Seat::Project, Seat::Home] {
+            assert!(!for_chat(None, seat).iter().any(|name| name == ANSWER_CHAT));
+        }
+        let told = answer_chat_tool()["description"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            told.contains("Every answer you pass on must come from the human's own words"),
+            "{told}"
+        );
+        assert!(
+            told.contains("never choose an option the human did not state"),
+            "{told}"
+        );
+
+        // Options go by their numbers, from 1, as they are told.
+        let pick = |chosen: &[usize], other: Option<&str>| Picked {
+            chosen: chosen.to_vec(),
+            other: other.map(str::to_owned),
+        };
+        let relayed = |arguments: Value| relayed(&arguments).map(|relayed| relayed.gives);
+        let of = |answer: Value| {
+            let mut arguments = json!({ "chat": 3, "ask": 14, "said": "the second" });
+            for (name, value) in answer.as_object().unwrap() {
+                arguments[name] = value.clone();
+            }
+            arguments
+        };
+        assert_eq!(
+            super::relayed(&of(json!({ "option": 2 }))),
+            Ok(Relayed {
+                chat: 3,
+                ask: 14,
+                said: "the second".to_owned(),
+                gives: Gives::Option(1),
+            })
+        );
+        assert_eq!(
+            relayed(of(json!({ "answers": [
+                { "options": [1] },
+                { "options": [1, 2], "words": " and Bing " },
+                {},
+            ] }))),
+            Ok(Gives::Picked(vec![
+                pick(&[0], None),
+                pick(&[0, 1], Some("and Bing")),
+                pick(&[], None),
+            ]))
+        );
+        assert_eq!(relayed(of(json!({ "decline": true }))), Ok(Gives::Declined));
+        // Not without the human's words, nor with no answer, nor two.
+        assert!(relayed(json!({ "chat": 3, "ask": 14, "option": 1 })).is_err());
+        assert!(relayed(json!({ "chat": 3, "ask": 14, "said": " ", "option": 1 })).is_err());
+        assert!(relayed(of(json!({}))).is_err());
+        assert!(relayed(of(json!({ "option": 1, "decline": true }))).is_err());
+        assert!(relayed(of(json!({ "option": 0 }))).is_err());
     }
 
     #[test]
