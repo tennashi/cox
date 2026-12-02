@@ -637,6 +637,18 @@ requests, and the chats that wait for me.
   something, waits. It goes once the thread is free, once for however
   many times passed. The same holds across a restart of Cox.
 
+The thread also books wakes of its own, to look again at what it
+started or promised: once each, with what it is to look at then. A
+booked wake goes as a schedule's does, and waits the same way.
+
+- At most 5 are booked at once, none sooner than 2 minutes or later
+  than 30 days ahead.
+- They are kept across a restart of Cox. One whose time passed while
+  Cox did not run goes once.
+- The thread's float lists them under its head, and the phone's page
+  under the thread's pill: `Booked`, when, and what for. `Remove` takes
+  one back.
+
 ## `sketch.json`
 
 How sketches end, in your workflow folder. `allow` lists the calls a

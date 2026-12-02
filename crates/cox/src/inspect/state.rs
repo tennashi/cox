@@ -173,6 +173,17 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
             ""
         }
     );
+    // The wakes it booked, as the float lists them under its head.
+    let now = jiff::Zoned::now();
+    for wake in float.wakes() {
+        let _ = writeln!(
+            told,
+            "  Booked wake {}, due {}: {}",
+            wake.id,
+            crate::float::due(wake, &now),
+            text_of(&wake.why)
+        );
+    }
     let Some(view) = float.view().filter(|_| float.is_open()) else {
         return;
     };
@@ -638,8 +649,11 @@ fn describe_entry(entry: &Entry) -> String {
         Entry::OnStep(on) => format!("on step {}: {}", on.id, text_of(&on.text)),
         Entry::Cox(text) => format!("cox, in the human's place: {}", text_of(text)),
         Entry::Wake(wake) => {
-            let cox_core::entry::WokenBy::Schedule { name } = &wake.by;
-            format!("wake, by the schedule {name}: {}", text_of(&wake.line))
+            let by = match &wake.by {
+                cox_core::entry::WokenBy::Schedule { name } => format!("the schedule {name}"),
+                cox_core::entry::WokenBy::Booked { .. } => "a wake it booked".to_owned(),
+            };
+            format!("wake, by {by}: {}", text_of(&wake.line))
         }
         Entry::Reports(reports) => {
             let of = reports.of.iter().map(|report| {

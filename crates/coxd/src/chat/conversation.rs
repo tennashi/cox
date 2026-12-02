@@ -2188,11 +2188,11 @@ pub fn switched_note(from: &str, to: &str) -> String {
     format!("Agent: {to}, in place of {from}. It goes on from the conversation so far.")
 }
 
-/// The row that says which schedule woke the standing thread, and when, in
-/// the time of `zone`.
+/// The row that says what woke the standing thread, a schedule by its
+/// name or a wake it booked by what for, and when, in the time of `zone`.
 #[must_use]
 pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
-    let WokenBy::Schedule { name } = &wake.by;
+    let name = wake.by.label();
     let at = jiff::Timestamp::from_millisecond(wake.at).map_or_default(|at| {
         at.to_zoned(zone.clone())
             .strftime("%m/%d %H:%M")
@@ -2201,10 +2201,10 @@ pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
     format!("Woke · {name} · {at}")
 }
 
-/// The row of `wakes`, one after another, that found nothing: which
-/// schedule woke the standing thread, when, in the time of `zone`, and
-/// how many times, when more than once. Schedules of several names are
-/// not named.
+/// The row of `wakes`, one after another, that found nothing: what woke
+/// the standing thread, when, in the time of `zone`, and how many times,
+/// when more than once. What woke it is not said of wakes that differ in
+/// it.
 #[must_use]
 pub fn quiet_note(wakes: &[&Wake], zone: &jiff::tz::TimeZone) -> String {
     let (Some(first), Some(last)) = (wakes.first(), wakes.last()) else {
@@ -2218,9 +2218,8 @@ pub fn quiet_note(wakes: &[&Wake], zone: &jiff::tz::TimeZone) -> String {
         1 => "Woke".to_owned(),
         times => format!("Woke ×{times}"),
     }];
-    let WokenBy::Schedule { name } = &first.by;
     if wakes.iter().all(|wake| wake.by == first.by) {
-        row.push(name.clone());
+        row.push(first.by.label());
     }
     let from = at(first, "%m/%d %H:%M");
     row.push(if wakes.len() == 1 {
@@ -2699,6 +2698,20 @@ mod tests {
         assert_eq!(
             woke_note(&wake, &jiff::tz::TimeZone::UTC),
             "Woke · hourly · 12/01 09:00"
+        );
+        let booked = Wake {
+            by: WokenBy::Booked {
+                why: "look at the review".to_owned(),
+            },
+            ..wake
+        };
+        assert_eq!(
+            woke_note(&booked, &jiff::tz::TimeZone::UTC),
+            "Woke · Booked · look at the review · 12/01 09:00"
+        );
+        assert_eq!(
+            quiet_note(&[&booked], &jiff::tz::TimeZone::UTC),
+            "Woke · Booked · look at the review · 12/01 09:00 · Nothing found"
         );
     }
 

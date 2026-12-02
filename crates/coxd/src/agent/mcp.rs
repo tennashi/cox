@@ -212,6 +212,21 @@ pub enum ChatRequest {
         answer: Relayed,
         reply: oneshot::Sender<Result<String, String>>,
     },
+    /// Book a wake of the standing thread, whose agent asks, once, at
+    /// `when`, to look at `why`; answer what was booked, or why nothing
+    /// was.
+    WakeMe {
+        when: When,
+        why: String,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
+    /// Take back the wake the standing thread booked that goes by the
+    /// number `wake`; answer what is booked still, or why nothing was
+    /// taken back.
+    CancelWake {
+        wake: i64,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
     /// Mark the chat of the chat's project kept as `chat` done, as the
     /// human's Resolve does, unless it is this chat, at work or asking
     /// the human; answer what was marked, or why it cannot be.
@@ -445,6 +460,16 @@ pub enum Stopped {
 pub enum Subagent {
     Title(String),
     Number(i64),
+}
+
+/// When a wake the standing thread books with `wake_me` is due.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum When {
+    /// This many minutes from now.
+    In(u64),
+    /// At this time where the human is, as `2026-12-03 09:00`, or, for
+    /// the next time the clock says so, `09:00`.
+    At(String),
 }
 
 /// The human's answer to what a chat asks them, as the standing thread,
@@ -1291,7 +1316,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 27 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 29 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

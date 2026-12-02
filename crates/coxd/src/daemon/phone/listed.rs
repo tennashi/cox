@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use cox_core::goal::Goal;
-use cox_core::store::{ChatId, ProjectId, Resolved, TurnEnd};
+use cox_core::store::{BookedWake, ChatId, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
@@ -58,6 +58,10 @@ struct Standing<'a> {
     /// The line a wake's reply ends with when it found nothing: the page
     /// draws such a wake as one row.
     quiet: &'static str,
+    /// The wakes it booked that did not go yet, for the page to list and
+    /// take back.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    wakes: &'a [BookedWake],
 }
 
 impl<'a> Standing<'a> {
@@ -72,6 +76,7 @@ impl<'a> Standing<'a> {
             agent: &row.agent,
             pill: row.pill,
             quiet: conversation::QUIET,
+            wakes: &row.wakes,
         }
     }
 }
@@ -282,6 +287,24 @@ mod tests {
         );
         assert_eq!(told["chats"].as_array().unwrap().len(), 1);
         assert_ne!(tag, without, "a page that held the list without it is told");
+        // The wakes it booked are told with it, to list and take back.
+        let mut booked = with.clone();
+        booked.standing.as_mut().unwrap().wakes = vec![BookedWake {
+            id: 3,
+            at: 1_764_583_200_000,
+            why: "look at the review".to_owned(),
+            booked: 1_764_579_600_000,
+        }];
+        let (json, with_a_wake) = listed(&booked).unwrap();
+        let told_booked: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            told_booked["standing"]["wakes"],
+            serde_json::json!([{
+                "id": 3, "at": 1_764_583_200_000_i64, "why": "look at the review",
+                "booked": 1_764_579_600_000_i64,
+            }])
+        );
+        assert_ne!(with_a_wake, tag);
         let mut asks = with.clone();
         asks.standing.as_mut().unwrap().pill = Pill::Asks;
         assert_ne!(listed(&asks).unwrap().1, tag);

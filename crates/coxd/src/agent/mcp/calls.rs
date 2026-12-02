@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 use cox_core::entry::Picked;
 
 use crate::agent::mcp::{
-    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ToolRequest,
+    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ToolRequest, When,
     Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
@@ -37,6 +37,8 @@ const RUN_COMMAND: &str = "run_command";
 const READ_CHAT: &str = "read_chat";
 const RESOLVE_CHAT: &str = "resolve_chat";
 const ANSWER_CHAT: &str = "answer_chat";
+const WAKE_ME: &str = "wake_me";
+const CANCEL_WAKE: &str = "cancel_wake";
 const RENAME_CHAT: &str = "rename_chat";
 const PROPOSE_GOAL: &str = "propose_goal";
 const PROPOSE_NAME: &str = "propose_name";
@@ -157,8 +159,8 @@ pub(super) fn prompt(params: &Value) -> Answered {
 
 /// What the standing thread's agent gets of Cox's own tools: opening
 /// chats and hearing them, reading and marking done the chats it sees,
-/// passing the human's answers on to those that ask them, the wikis, and
-/// what research keeps. A list of what it gets, not of
+/// passing the human's answers on to those that ask them, booking its
+/// own next wake, the wikis, and what research keeps. A list of what it gets, not of
 /// what it does not: it runs with no human there, and a tool Cox adds
 /// later is not its until it is put here. So it gets nothing that shows
 /// on a stage or runs in the window's terminal, and nothing that proposes
@@ -171,6 +173,8 @@ const STANDING_TOOLS: &[&str] = &[
     READ_CHAT,
     ANSWER_CHAT,
     RESOLVE_CHAT,
+    WAKE_ME,
+    CANCEL_WAKE,
     WIKI_SEARCH,
     WIKI_READ,
     WIKI_WRITE,
@@ -181,21 +185,23 @@ const STANDING_TOOLS: &[&str] = &[
 
 /// The names of the tools a chat gets, where it sits, as `seat` says:
 /// of those named in `only`, or of all of them, a chat of a project gets
-/// all but the one that proposes a project to make of the chat and the
-/// one that passes the human's answers on, which is the standing
-/// thread's; a chat in none, all but those and the ones that propose a
+/// all but the one that proposes a project to make of the chat and those
+/// that pass the human's answers on and book a wake, which are the
+/// standing thread's; a chat in none, all but those and the ones that propose a
 /// name for the chat's project, what it is and its icon, and the one that
 /// reads the project's other chats; and the standing thread, only
 /// [`STANDING_TOOLS`].
 pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
     let gets = |name: &str| match seat {
-        Seat::Project => ![PROPOSE_PROJECT, ANSWER_CHAT].contains(&name),
+        Seat::Project => ![PROPOSE_PROJECT, ANSWER_CHAT, WAKE_ME, CANCEL_WAKE].contains(&name),
         Seat::Home => ![
             PROPOSE_NAME,
             PROPOSE_ABOUT,
             PROPOSE_ICON,
             READ_CHAT,
             ANSWER_CHAT,
+            WAKE_ME,
+            CANCEL_WAKE,
         ]
         .contains(&name),
         Seat::Standing => STANDING_TOOLS.contains(&name),
@@ -292,6 +298,8 @@ fn all_tools() -> Value {
     subagent::agent_stop_tool(),
     read_chat_tool(),
     answer_chat_tool(),
+    wake_me_tool(),
+    cancel_wake_tool(),
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
@@ -856,6 +864,55 @@ fn read_chat_tool() -> Value {
     })
 }
 
+/// The tool that books a wake of the standing thread, once, as its
+/// agent, which alone gets it, learns of it.
+fn wake_me_tool() -> Value {
+    json!(
+    {
+        "name": WAKE_ME,
+        "description": "Books a wake of your own, once: at the time you give, Cox starts a             turn of yours with what you gave as `why`, with no line of the human's, as a             schedule of theirs does. Use it to follow up on what you started or promised             for later, hours or days on: to look again at a review, at CI, at a chat you             opened that works long, or at what the human asked you to check tomorrow. Do             not use it to poll: Cox tells you the report of a chat you opened once its turn             ends, by itself, and a wake that finds nothing spends a turn for nothing. Give             `in_minutes`, or `at`, a time where the human is, never both. Write `why` so             that you can act on it then with nothing else at hand: what to look at, where,             and what the human is to be told. A wake goes once; to look again after it,             book another in that turn. At most 5 wakes stand booked at once, none sooner             than 2 minutes or later than 30 days from now: the answer says when one is             refused, and lists the wakes booked, each by a number, which cancel_wake takes.             The human sees the wakes you booked and can take one back.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "in_minutes": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "description": "How many minutes from now the wake is due, as 120 for                         two hours on.",
+                },
+                "at": {
+                    "type": "string",
+                    "description": "When the wake is due, by the clock where the human is:                         `2026-12-03 09:00`, or `09:00` for the next time it is that time.",
+                },
+                "why": {
+                    "type": "string",
+                    "description": "What you are to look at then, and what for: the line                         the wake starts your turn with.",
+                },
+            },
+            "required": ["why"],
+        },
+    })
+}
+
+/// The tool that takes back a wake the standing thread booked, as its
+/// agent, which alone gets it, learns of it.
+fn cancel_wake_tool() -> Value {
+    json!(
+    {
+        "name": CANCEL_WAKE,
+        "description": "Takes back a wake you booked with wake_me, by its number, as when             what it was to look at is settled, or the human says not to: it does not go.             The answer lists the wakes booked still.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "wake": {
+                    "type": "integer",
+                    "description": "The wake's number, as wake_me answered it.",
+                },
+            },
+            "required": ["wake"],
+        },
+    })
+}
+
 /// The tool that passes the human's answer on to what a chat asks them,
 /// as the standing thread's agent, which alone gets it, learns of it.
 fn answer_chat_tool() -> Value {
@@ -1108,6 +1165,8 @@ pub(super) async fn call(
         subagent::AGENT_STOP => subagent::agent_stop(arguments, chats).await,
         READ_CHAT => read_chat(arguments, chats).await,
         ANSWER_CHAT => answer_chat(arguments, chats).await,
+        WAKE_ME => wake_me(arguments, chats).await,
+        CANCEL_WAKE => cancel_wake(arguments, chats).await,
         RESOLVE_CHAT => resolve_chat(arguments, chats).await,
         RENAME_CHAT => rename_chat(arguments, chats).await,
         PROPOSE_GOAL => propose_goal(arguments, chats).await,
@@ -1584,6 +1643,71 @@ async fn answer_chat(
         .map_err(|_| "the chat has closed".to_owned())?;
     went.await
         .map_err(|_| "the chat closed before the answer went".to_owned())?
+}
+
+/// When the wake `arguments` book is due, and what for.
+fn booking(arguments: &Value) -> Result<(When, String), String> {
+    let why = arguments
+        .get("why")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|why| !why.is_empty())
+        .ok_or("no why: say, as `why`, what you are to look at then")?
+        .to_owned();
+    let minutes = arguments.get("in_minutes").filter(|given| !given.is_null());
+    let at = arguments
+        .get("at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|at| !at.is_empty());
+    let when = match (minutes, at) {
+        (Some(minutes), None) => When::In(
+            minutes
+                .as_u64()
+                .ok_or("`in_minutes` is a whole number of minutes from now, as 120")?,
+        ),
+        (None, Some(at)) => When::At(at.to_owned()),
+        (Some(_), Some(_)) => return Err("give `in_minutes` or `at`, not both".to_owned()),
+        (None, None) => {
+            return Err("no time: give `in_minutes`, or `at` as `2026-12-03 09:00`".to_owned());
+        }
+    };
+    Ok((when, why))
+}
+
+/// Asks the window to book the wake `arguments` name, and tells the
+/// agent what was booked.
+async fn wake_me(
+    arguments: &Value,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let (when, why) = booking(arguments)?;
+    let (answer, booked) = oneshot::channel();
+    chats
+        .send(ChatRequest::WakeMe { when, why, answer })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    booked
+        .await
+        .map_err(|_| "the chat closed before the wake was booked".to_owned())?
+}
+
+/// Asks the window to take back the wake `arguments` name, and tells
+/// the agent what is booked still.
+async fn cancel_wake(
+    arguments: &Value,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let wake = arguments
+        .get("wake")
+        .and_then(Value::as_i64)
+        .ok_or("no wake: give the wake's number, as wake_me answered it, as `wake`")?;
+    let (answer, taken) = oneshot::channel();
+    chats
+        .send(ChatRequest::CancelWake { wake, answer })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    taken
+        .await
+        .map_err(|_| "the chat closed before the wake was taken back".to_owned())?
 }
 
 /// Asks the window to mark the chat of the project `arguments` name
@@ -2338,6 +2462,8 @@ mod tests {
             "agent_stop",
             "read_chat",
             "answer_chat",
+            "wake_me",
+            "cancel_wake",
             "resolve_chat",
             "rename_chat",
             "show_media",
@@ -3037,6 +3163,39 @@ mod tests {
         // What its setup names narrows it further, and widens nothing.
         let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
         assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
+    }
+
+    #[test]
+    fn only_the_standing_thread_books_a_wake_at_one_time_for_something() {
+        for tool in [WAKE_ME, CANCEL_WAKE] {
+            assert!(
+                for_chat(None, Seat::Standing)
+                    .iter()
+                    .any(|name| name == tool)
+            );
+            for seat in [Seat::Project, Seat::Home] {
+                assert!(!for_chat(None, seat).iter().any(|name| name == tool));
+            }
+        }
+
+        assert_eq!(
+            booking(&json!({"in_minutes": 120, "why": " look at the review "})),
+            Ok((When::In(120), "look at the review".to_owned()))
+        );
+        assert_eq!(
+            booking(&json!({"at": "2026-12-03 09:00", "why": "look"})),
+            Ok((When::At("2026-12-03 09:00".to_owned()), "look".to_owned()))
+        );
+        for refused in [
+            json!({"in_minutes": 5}),
+            json!({"in_minutes": 5, "why": " "}),
+            json!({"why": "look"}),
+            json!({"in_minutes": 5, "at": "09:00", "why": "look"}),
+            json!({"in_minutes": -5, "why": "look"}),
+            json!({"in_minutes": "soon", "why": "look"}),
+        ] {
+            assert!(booking(&refused).is_err(), "{refused}");
+        }
     }
 
     #[test]
