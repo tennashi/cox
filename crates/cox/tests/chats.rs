@@ -2195,7 +2195,7 @@ async fn a_chat_is_told_the_projects_other_chats_and_reads_them(cx: &mut TestApp
     settled(cx, &workspace);
     let first = first.await.unwrap().unwrap();
     assert!(
-        first.starts_with(&format!("Chat {kept}, \"Chat 1\"")),
+        first.starts_with(&format!("The chat \"Chat 1\" (chat {kept})")),
         "{first}"
     );
     assert!(

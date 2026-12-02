@@ -1604,7 +1604,7 @@ pub fn read_out(number: i64, name: &str, entries: &[Entry]) -> Option<String> {
         told = format!("[… the start is left out]\n{kept}");
     }
     Some(format!(
-        "Chat {number}, \"{name}\", as Cox kept it, where [you] stands for that chat's agent, \
+        "The chat \"{name}\" (chat {number}), as Cox kept it, where [you] stands for that chat's agent, \
          not you:\n\n{told}"
     ))
 }
@@ -1879,7 +1879,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            read.starts_with("Chat 3, \"Cart\", as Cox kept it"),
+            read.starts_with("The chat \"Cart\" (chat 3), as Cox kept it"),
             "{read}"
         );
         assert!(

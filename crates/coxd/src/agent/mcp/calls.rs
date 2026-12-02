@@ -2627,7 +2627,7 @@ mod tests {
             let Some(ChatRequest::ReadChat { chat, answer }) = asked.recv().await else {
                 panic!("the window was not asked");
             };
-            let _ = answer.send(Ok("Chat 3, \"Cart\"".to_owned()));
+            let _ = answer.send(Ok("The chat \"Cart\" (chat 3)".to_owned()));
             chat
         });
         let read = |arguments: Value| {
@@ -2641,7 +2641,7 @@ mod tests {
         };
         let answered = read(json!({ "chat": 3 })).await;
         assert_eq!(answered["isError"], false);
-        assert_eq!(answered["content"][0]["text"], "Chat 3, \"Cart\"");
+        assert_eq!(answered["content"][0]["text"], "The chat \"Cart\" (chat 3)");
         assert_eq!(window.await.unwrap(), 3);
         // No number asks nothing.
         let none = read(json!({ "chat": "Cart" })).await;
@@ -2656,7 +2656,7 @@ mod tests {
             let Some(ChatRequest::ResolveChat { chat, answer }) = asked.recv().await else {
                 panic!("the window was not asked");
             };
-            let _ = answer.send(Ok("Marked chat 3, \"Cart\", done.".to_owned()));
+            let _ = answer.send(Ok("Marked the chat \"Cart\" (chat 3) done.".to_owned()));
             chat
         });
         let resolve = |arguments: Value| {
@@ -2672,7 +2672,7 @@ mod tests {
         assert_eq!(answered["isError"], false);
         assert_eq!(
             answered["content"][0]["text"],
-            "Marked chat 3, \"Cart\", done."
+            "Marked the chat \"Cart\" (chat 3) done."
         );
         assert_eq!(window.await.unwrap(), 3);
         // No number asks nothing.

@@ -828,11 +828,12 @@ pub(super) async fn agent_continue(
                 None => "went, and shows there".to_owned(),
             };
             return Ok(format!(
-                "Your line for chat {number}, \"{name}\", of the project \"{project}\", {went} \
-                 marked as passed on by you, the human's standing thread, so that the human \
-                 sees who said it. You did not open that chat, so Cox tells you no report of \
-                 it: read what it replied with read_chat, giving {number}, once its turn \
-                 ended. Tell the human the line went, and to which chat."
+                "Your line for the chat \"{name}\" (chat {number}), of the project \
+                 \"{project}\", {went} marked as passed on by you, the human's standing \
+                 thread, so that the human sees who said it. You did not open that chat, so \
+                 Cox tells you no report of it: read what it replied with read_chat, giving \
+                 {number}, once its turn ended. Tell the human the line went, and to which \
+                 chat, by its title."
             ));
         }
     }
@@ -1723,11 +1724,12 @@ mod tests {
 
         assert_eq!(
             told,
-            "Your line for chat 359, \"Review the parser\", of the project \"shop\", went, and \
-             shows there marked as passed on by you, the human's standing thread, so that \
-             the human sees who said it. You did not open that chat, so Cox tells you no \
-             report of it: read what it replied with read_chat, giving 359, once its turn \
-             ended. Tell the human the line went, and to which chat."
+            "Your line for the chat \"Review the parser\" (chat 359), of the project \
+             \"shop\", went, and shows there marked as passed on by you, the human's \
+             standing thread, so that the human sees who said it. You did not open that \
+             chat, so Cox tells you no report of it: read what it replied with read_chat, \
+             giving 359, once its turn ended. Tell the human the line went, and to which \
+             chat, by its title."
         );
         drop(chats);
         let heard = window.await.unwrap();
