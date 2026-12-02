@@ -1456,14 +1456,14 @@ function quietUntil(entries, at, quiet) {
 
 // The row of the wake `value`, at `at`: when it woke, and what woke it,
 // a schedule by its name, a wake it booked by what for, or what happened
-// in the chats by the trigger's name and how many chats, as a rule
+// in the chats by how many chats, as a rule
 // across the conversation. With `quiet`, the
 // wakes from it on, one after another, that found nothing, it is their
 // row: it says so, muted, with how many times and until when, and opens
 // their turns when tapped.
 function wakeRow(at, value, quiet) {
-  // What woke it: a wake it booked, what happened in the chats, as a
-  // trigger asks, or a schedule.
+  // What woke it: a wake it booked, what happened in the chats, or a
+  // schedule.
   const source = (wake) => {
     if (wake.by && wake.by.booked) return "Booked";
     return wake.by && wake.by.chats ? "Chats" : "Schedule";
@@ -1472,8 +1472,8 @@ function wakeRow(at, value, quiet) {
     if (!wake.by) return "";
     if (wake.by.booked) return wake.by.booked.why;
     if (wake.by.chats) {
-      const { name, chats } = wake.by.chats;
-      return `${name} · ${chats} ${chats === 1 ? "chat" : "chats"}`;
+      const { chats } = wake.by.chats;
+      return `${chats} ${chats === 1 ? "chat" : "chats"}`;
     }
     return wake.by.schedule ? wake.by.schedule.name : "";
   };

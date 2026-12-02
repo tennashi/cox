@@ -22,7 +22,9 @@
 //! chat's agent runs its subagents, as `{"subagents": "chats"}` (see
 //! [`Subagents`]), and the other machines whose Cox may run chats for
 //! this one, as `{"machines": [{"name": "sub", "ssh": "pon-work-sub"}]}`
-//! (see [`Machine`]).
+//! (see [`Machine`]), and whether the standing thread is told of the
+//! chats that end or ask, as `{"standing": {"chats": false}}` (see
+//! [`Standing`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -71,6 +73,43 @@ pub struct Saved {
     /// The other machines whose Cox may run chats for this one, in the
     /// order the human listed them.
     pub machines: Vec<Machine>,
+    /// What the standing thread does by itself.
+    pub standing: Standing,
+}
+
+/// What the standing thread does by itself, as `settings.json` says:
+/// `{"standing": {"chats": false}}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    /// Whether it is woken on the chats that end a turn or ask the human
+    /// something (see `crate::daemon::standing`). On unless the human
+    /// turns it off.
+    pub chats: bool,
+}
+
+impl Default for Standing {
+    fn default() -> Self {
+        Self { chats: true }
+    }
+}
+
+impl Standing {
+    /// What `value` says, as `settings.json` holds it: what is wrong with
+    /// it is said, and stays as it is by default.
+    fn of(value: &Value) -> Self {
+        let chats = match value.get("chats") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(chats)) => *chats,
+            Some(_) => {
+                tracing::error!("\"standing.chats\" is neither true nor false");
+                true
+            }
+        };
+        if !value.is_object() {
+            tracing::error!("\"standing\" is not as {{\"chats\": false}}");
+        }
+        Self { chats }
+    }
 }
 
 /// Another machine whose Cox may run chats for this one, as
@@ -436,6 +475,10 @@ impl Saved {
             None | Some(Value::Null) => Vec::new(),
             Some(listed) => Machine::listed(listed),
         };
+        let standing = match value.get("standing") {
+            None | Some(Value::Null) => Standing::default(),
+            Some(standing) => Standing::of(standing),
+        };
         Ok(Self {
             home,
             workflow,
@@ -447,6 +490,7 @@ impl Saved {
             search,
             subagents,
             machines,
+            standing,
         })
     }
 }
@@ -494,6 +538,13 @@ pub fn vim() -> bool {
 #[must_use]
 pub fn search() -> SearchEngine {
     Saved::read().search.unwrap_or_default()
+}
+
+/// What the standing thread does by itself, as `settings.json` says now:
+/// read each time, so that a change holds without Cox starting again.
+#[must_use]
+pub fn standing() -> Standing {
+    Saved::read().standing
 }
 
 /// A folder the human keeps their own in, which `settings.json` names,
@@ -798,6 +849,25 @@ mod tests {
         assert_eq!(saved.home, Some(PathBuf::from("/work")));
         assert_eq!(saved.workflow, None);
         assert_eq!(Saved::parse(br#"{"workflow": 3}"#).unwrap().workflow, None);
+    }
+
+    #[test]
+    fn the_standing_thread_is_told_of_the_chats_unless_the_human_says_not() {
+        for bytes in [
+            &b"{}"[..],
+            br#"{"standing": {}}"#,
+            br#"{"standing": {"chats": true}}"#,
+            br#"{"standing": {"chats": "no"}}"#,
+            br#"{"standing": false}"#,
+        ] {
+            assert!(Saved::parse(bytes).unwrap().standing.chats);
+        }
+        assert!(
+            !Saved::parse(br#"{"standing": {"chats": false}}"#)
+                .unwrap()
+                .standing
+                .chats
+        );
     }
 
     #[test]

@@ -86,6 +86,7 @@ Every key is optional. Paths may be absolute or start with `~`.
   "vim": true,
   "search": "https://duckduckgo.com/?q=%s",
   "subagents": "chats",
+  "standing": {"chats": false},
   "machines": [{"name": "sub", "ssh": "pon-work-sub", "permissions": "acceptEdits"}]
 }
 ```
@@ -107,6 +108,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `vim` | `true` makes the keys work as in Vim. See [Vim's keys](#vims-keys). | `false` |
 | `search` | The search engine: the address of its results, from `http://` or `https://`, with `%s` where the words go. Cox searches with it for the words typed in a page's address line, as a browser does (a `?` first searches for whatever follows), in the menu of the stage's +, and after Vim's `:open` or `:tabopen`. One without `%s` is not used. | `https://www.google.com/search?q=%s` |
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
+| `standing.chats` | `false` stops the standing thread from being woken on the chats that end a turn or ask you something. A change applies at once, without a restart. See [As chats end or ask](#as-chats-end-or-ask). | `true` |
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
@@ -543,7 +545,7 @@ the agent is not told.
 | `shell` | The rest of the file runs as a command in a terminal on the stage. It passes when it exits 0. It can show a picture or video by printing `![caption](path)` on a line of its own. |
 | `this` | The chat's own agent is told the rest as its next turn, once for each line of yours. Does not run on `permission.asked`. |
 | `new` | An agent of its own, with the same command as the chat's, in the chat's folder, with none of Cox's tools. It ends its reply with `PASS`, or `FAIL: ` and what the chat has to act on. It keeps one session while the file stays the same. |
-| `standing` | The standing thread is told the rest as its next turn. Only in your workflow folder, on a schedule, or on `turn.end`, `goal.met` and `permission.asked`. See [Waking the standing thread](#waking-the-standing-thread). |
+| `standing` | The standing thread is told the rest as its next turn. Only on a schedule in your workflow folder. See [Waking the standing thread](#waking-the-standing-thread). |
 
 ### `allow` and `reject`
 
@@ -629,8 +631,7 @@ requests, and the chats that wait for me.
 - It takes `cron` only. `project`, `allow` and `reject` are refused: the
   thread works in the home, and may read, search and fetch without
   asking, however it was woken.
-- A project's own trigger cannot say `by: standing`, on a schedule or
-  on any event.
+- A project's own trigger cannot say `by: standing`.
 - With the text, the thread's agent is told which schedule woke it and
   when it last did. It is told the projects again when they changed
   since a wake last told them.
@@ -652,24 +653,19 @@ booked wake goes as a schedule's does, and waits the same way.
 
 ##### As chats end or ask
 
-A trigger in your workflow folder that says `by: standing` on
-`turn.end`, `goal.met` or `permission.asked` runs nothing in the chat.
-The standing thread is told which chats ended a turn, met their goal or
-ask you something, so that you need not look into each.
+The standing thread is woken by itself, with no trigger, on the chats
+that ended a turn, met their goal or ask you something, so that you need
+not look into each. It tells you what needs you.
 
-```markdown
----
-on: [turn.end, permission.asked]
-by: standing
----
+To turn it off, say so in [`settings.json`](#settingsjson):
 
-Look over the chats that ended or ask, and tell me what needs me.
+```json
+{"standing": {"chats": false}}
 ```
 
-- `turn.end` tells of a chat of yours whose turn ended, `goal.met` of
-  one that ended with its goal met, and `permission.asked` of any chat
-  that comes to ask you something: to allow a tool call, a question, or
-  to log in.
+- It is told of a chat of yours whose turn ended, with its goal met or
+  not, and of any chat that comes to ask you something: to allow a tool
+  call, a question, or to log in.
 - What happens within 2 minutes of the first goes in one wake. Its line
   names each chat by its title and its project, with how what it last
   said starts, or all of what it asks.
@@ -685,12 +681,10 @@ Look over the chats that ended or ask, and tell me what needs me.
 - While the thread is at work, or asks you something, what happened is
   kept, and goes in one wake once it is free. It is not kept across a
   restart of Cox.
-- It takes `sketch` of `when`. `changed`, `project`, `allow` and
-  `reject` are refused, as is any other event.
-- You turn it off for a project on that project's Triggers tab, as any
-  trigger of yours.
-- The wake's row names the trigger and how many chats it tells of, as
-  `look-over · 2 chats`.
+- The wake's row says `Chats` and how many chats it tells of, as
+  `Chats · 2 chats`.
+- No trigger asks for it: one that says `by: standing` on `turn.end`,
+  `goal.met` or `permission.asked` is refused.
 
 ## `sketch.json`
 

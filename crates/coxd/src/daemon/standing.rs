@@ -28,9 +28,10 @@
 //! - how a schedule wakes it ([`Standing::wake`]): with a line of the
 //!   schedule's, when it neither works nor asks;
 //! - how the chats wake it ([`Gathered`], [`Standing::wake_on_chats`]):
-//!   a trigger of the human's `by: standing` that runs as a chat's turn
-//!   ends, its goal is met or it asks the human has the thread told so,
-//!   what happened within [`GATHERS`] in one wake, of the chats the
+//!   by itself, with no trigger, unless `settings.json` turns it off
+//!   (see [`crate::settings::Standing`]), the thread is told as a chat's
+//!   turn ends, its goal is met or it asks the human, what happened
+//!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
 //! - how it wakes itself: its agent books a wake, once, for a time, to
@@ -120,6 +121,14 @@ const WHY_MOST: usize = 500;
 /// by itself meanwhile.
 pub(super) const GATHERS: Duration = Duration::from_mins(2);
 
+/// What a wake on what happened in the chats asks of the thread's agent,
+/// before the chats: what the human would otherwise go and look into
+/// each chat for.
+const LOOK_OVER: &str = "Cox wakes you on this by itself, so that the human need not go and \
+    look into each chat. Look over the chats below, and tell the human what needs them: what \
+    a chat came to that they have to check, decide or answer. Read a chat with read_chat \
+    when what is told of it here is not enough to say.";
+
 /// How a wake that tells of a chat whose turn ended asks its agent to end:
 /// the human did not see the chat end, so it tells them of each, whatever
 /// it came to, and has no quiet ending to choose.
@@ -192,9 +201,9 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     the human opened too, send it a line with agent_continue, giving its number as `chat`: \
     the line shows in that chat as passed on by you. A chat at work or asking takes no \
     line: tell the human it did not go, and end your turn. Cox tells you no report of a chat \
-    you did not open: read what it replied with read_chat. When a trigger of the human's \
-    wakes you on what happened in such chats, its line names each: tell the human of them \
-    as the trigger asks. Only the chats you opened report \
+    you did not open: read what it replied with read_chat. Cox wakes you by itself \
+    on what happened in such chats, a turn that ended or something asked of the human, \
+    and the wake's line names each: tell the human of them as it asks. Only the chats you opened report \
     to you, and are yours to stop and mark done. When you cannot tell which project a line is \
     about, ask, naming the projects it could be and why, before you open a chat. Of Cox's \
     own tools you have only those that run and read chats, the wikis and what research \
@@ -249,8 +258,7 @@ pub(super) struct Standing {
     taken_back: Vec<BookedWake>,
 }
 
-/// What happened in a chat that a trigger `by: standing` has the thread
-/// told of.
+/// What happened in a chat that the thread is told of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum What {
     /// Its turn ended, and waits for the human.
@@ -262,36 +270,12 @@ pub(super) enum What {
     Asks { ask: Option<usize> },
 }
 
-impl What {
-    /// The event a trigger says, as `on`, to run on it: a turn that ends
-    /// with its goal met is the end of a turn too.
-    pub(super) fn runs(self, on: &crate::trigger::On) -> bool {
-        use crate::trigger::On;
-        match self {
-            Self::Ended => *on == On::TurnEnd,
-            Self::GoalMet => matches!(on, On::TurnEnd | On::GoalMet),
-            Self::Asks { .. } => *on == On::PermissionAsked,
-        }
-    }
-}
-
-/// A trigger `by: standing` that asks the thread to be told of what
-/// happened in a chat: its file, its name and what it asks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Asker {
-    pub file: PathBuf,
-    pub name: String,
-    pub text: String,
-}
-
-/// What happened in the chat `chat`, at `at`, which the triggers `askers`
-/// have the thread told of.
+/// What happened in the chat `chat`, at `at`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Happened {
     pub chat: u64,
     pub what: What,
     pub at: Timestamp,
-    pub askers: Vec<Asker>,
 }
 
 /// What happened in the chats that the thread is to be told of, gathered
@@ -805,15 +789,14 @@ impl Standing {
 
     /// The wake on what happened in the human's chats since `since`, as
     /// `told` tells it, a row for each chat (see [`happened_told`]), of
-    /// which `ended` ended a turn, going at `now`, as the triggers
-    /// `askers` ask: the line its agent is sent says which triggers, what
-    /// each asks, and the chats, then what a schedule's wake says (see
+    /// which `ended` ended a turn, going at `now`: the line its agent is
+    /// sent says what to make of them ([`LOOK_OVER`]), and the chats,
+    /// then what a schedule's wake says (see
     /// [`Self::wake`]). One that tells of a chat that ended does not end
     /// quietly: its agent is asked to tell the human of each that ended
     /// ([`TELL_ENDED`]), and what it says is found, whatever it says.
     pub(super) fn wake_on_chats(
         &self,
-        askers: &[&Asker],
         told: &[String],
         ended: usize,
         since: Timestamp,
@@ -821,19 +804,10 @@ impl Standing {
         brief: &str,
     ) -> Waking {
         let zone = now.time_zone();
-        let names: Vec<&str> = askers.iter().map(|asker| asker.name.as_str()).collect();
-        let by = match names.as_slice() {
-            [name] => format!("trigger {name} asks"),
-            names => format!("triggers {} ask", names.join(" and ")),
-        };
         let mut line = format!(
-            "Woken by what happened in the human's chats, at {}, as their {by}.",
+            "Woken by what happened in the human's chats, at {}.\n\n{LOOK_OVER}",
             clock(now.timestamp(), zone)
         );
-        for asker in askers {
-            line.push_str("\n\n");
-            line.push_str(asker.text.trim());
-        }
         let _ = write!(
             line,
             "\n\nWhat happened since {}, in chats you did not open, which the human has not \
@@ -846,7 +820,6 @@ impl Standing {
         Self::waking(
             line,
             WokenBy::Chats {
-                name: names.join(", "),
                 chats: told.len(),
                 ended,
             },
@@ -1502,26 +1475,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_happened_in_a_chat_runs_the_triggers_of_its_event() {
-        use crate::trigger::On;
-
-        assert!(What::Ended.runs(&On::TurnEnd));
-        assert!(!What::Ended.runs(&On::GoalMet));
-        // A turn that ends with its goal met is the end of a turn too.
-        assert!(What::GoalMet.runs(&On::GoalMet));
-        assert!(What::GoalMet.runs(&On::TurnEnd));
-        assert!(What::Asks { ask: Some(3) }.runs(&On::PermissionAsked));
-        assert!(!What::Asks { ask: None }.runs(&On::TurnEnd));
-        assert!(!What::Ended.runs(&On::ChatOpen));
-    }
-
-    #[test]
     fn what_happens_in_the_chats_is_gathered_from_the_first_and_of_each_chat_the_last() {
         let happened = |chat, what| Happened {
             chat,
             what,
             at: Timestamp::UNIX_EPOCH,
-            askers: Vec::new(),
         };
         let start = Instant::now();
         let mut gathered = Gathered::default();
