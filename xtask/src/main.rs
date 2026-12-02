@@ -651,11 +651,56 @@ fn icns(svg: &str) -> anyhow::Result<Vec<u8>> {
     Ok(icns)
 }
 
-/// The `Info.plist` of the app, with its icon, or of a helper, which
+/// What the app's `Info.plist` says each thing macOS guards is used for,
+/// which macOS shows as it asks the human whether Cox may use it. macOS
+/// ends an app that reaches for one of them with nothing said, rather
+/// than refuse it, and the stage's Chromium reaches for them as pages ask:
+/// for Bluetooth as soon as a page asks for a passkey, to look for a phone
+/// nearby. Chromium does so in the app's own process or in a helper, and
+/// macOS holds the app responsible for its helpers, so the app's
+/// `Info.plist` alone says them, as Chrome's does.
+const USAGES: &[(&str, &str)] = &[
+    (
+        "NSAudioCaptureUsageDescription",
+        "A page on the stage asks to record this Mac's sound.",
+    ),
+    (
+        "NSBluetoothAlwaysUsageDescription",
+        "A page on the stage asks for a Bluetooth device, as a phone nearby to sign in with a passkey.",
+    ),
+    (
+        "NSBluetoothPeripheralUsageDescription",
+        "A page on the stage asks for a Bluetooth device, as a phone nearby to sign in with a passkey.",
+    ),
+    (
+        "NSCameraUsageDescription",
+        "A page on the stage asks for the camera.",
+    ),
+    (
+        "NSLocalNetworkUsageDescription",
+        "A page on the stage asks for a device on the local network.",
+    ),
+    (
+        "NSLocationUsageDescription",
+        "A page on the stage asks where this Mac is.",
+    ),
+    (
+        "NSMicrophoneUsageDescription",
+        "A page on the stage asks for the microphone.",
+    ),
+];
+
+/// The `Info.plist` of the app, with its icon and what it uses the things
+/// macOS guards for ([`USAGES`]), or of a helper, which
 /// stays out of the Dock instead. `MallocNanoZone` is what Chromium's own bundle sets: its
 /// allocator does not get on with macOS's nano zone.
 fn info_plist(name: &str, identifier: &str, helper: bool) -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let usages: Vec<String> = if helper { &[] } else { USAGES }
+        .iter()
+        .map(|(key, usage)| format!("\n\t<key>{key}</key>\n\t<string>{usage}</string>"))
+        .collect();
+    let usages = usages.concat();
     let ui_element = if helper {
         "\n\t<key>LSUIElement</key>\n\t<true/>"
     } else {
@@ -695,7 +740,7 @@ fn info_plist(name: &str, identifier: &str, helper: bool) -> String {
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
-	<true/>
+	<true/>{usages}
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>{ui_element}
 </dict>
@@ -777,6 +822,35 @@ mod tests {
         assert_eq!(helper["CFBundleExecutable"], "Cox Helper");
         assert_eq!(helper["LSUIElement"], true);
         assert_eq!(helper.get("CFBundleIconFile"), None);
+    }
+
+    #[test]
+    fn the_app_says_what_it_uses_each_thing_macos_guards_for() {
+        let app = plist(&info_plist(APP, "com.example.cox", false));
+        for key in [
+            "NSAudioCaptureUsageDescription",
+            "NSBluetoothAlwaysUsageDescription",
+            "NSBluetoothPeripheralUsageDescription",
+            "NSCameraUsageDescription",
+            "NSLocalNetworkUsageDescription",
+            "NSLocationUsageDescription",
+            "NSMicrophoneUsageDescription",
+        ] {
+            let usage = app[key].as_str().unwrap_or_else(|| panic!("no {key}"));
+            assert!(!usage.is_empty(), "{key} says nothing");
+        }
+    }
+
+    #[test]
+    fn a_helper_leaves_what_it_uses_to_the_app() {
+        let helper = plist(&info_plist("Cox Helper", "com.example.cox.helper", true));
+        let usages: Vec<_> = helper
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|key| key.ends_with("UsageDescription"))
+            .collect();
+        assert!(usages.is_empty(), "{usages:?}");
     }
 
     #[test]
