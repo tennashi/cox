@@ -217,8 +217,8 @@ pub struct Wake {
     /// What woke it.
     pub by: WokenBy,
     /// The line its agent was sent: what the schedule asks, what it
-    /// booked the wake for, or what happened in which chats and what the
-    /// trigger asks of it, the projects when they changed since it was
+    /// booked the wake for, or what happened in which chats, the projects
+    /// when they changed since it was
     /// last told them, and how a wake that finds nothing ends.
     pub line: String,
 }
@@ -271,11 +271,11 @@ pub enum WokenBy {
     /// A wake it booked for itself, to look at `why`, in its own words.
     Booked { why: String },
     /// What happened in `chats` of the human's chats, a turn that ended or
-    /// something asked of the human, gathered into one wake, as the
-    /// human's trigger of this name asks, or their triggers, each named;
-    /// in `ended` of them, a turn that ended.
+    /// something asked of the human, gathered into one wake, which Cox
+    /// has it told of by itself; in `ended` of them, a turn that ended.
+    /// One kept while a trigger asked for it named the trigger too, which
+    /// is read past.
     Chats {
-        name: String,
         chats: usize,
         #[serde(default)]
         ended: usize,
@@ -284,8 +284,8 @@ pub enum WokenBy {
 
 impl WokenBy {
     /// What woke it, as the rows of a wake label it: the schedule's name,
-    /// `Booked` and what it booked the wake for, or the trigger's name
-    /// and how many chats it tells of.
+    /// `Booked` and what it booked the wake for, or `Chats` and how many
+    /// chats it tells of.
     #[must_use]
     pub fn label(&self) -> String {
         match self {
@@ -294,8 +294,8 @@ impl WokenBy {
                 Some((cut, _)) => format!("Booked · {}…", why[..cut].trim_end()),
                 None => format!("Booked · {why}"),
             },
-            Self::Chats { name, chats: 1, .. } => format!("{name} · 1 chat"),
-            Self::Chats { name, chats, .. } => format!("{name} · {chats} chats"),
+            Self::Chats { chats: 1, .. } => "Chats · 1 chat".to_owned(),
+            Self::Chats { chats, .. } => format!("Chats · {chats} chats"),
         }
     }
 
@@ -1326,23 +1326,23 @@ mod tests {
             why: "é".repeat(WHY_SHOWN + 1),
         };
         assert_eq!(long.label(), format!("Booked · {}…", "é".repeat(WHY_SHOWN)));
-        let chats = WokenBy::Chats {
-            name: "look-over".to_owned(),
-            chats: 2,
-            ended: 1,
-        };
+        let chats = WokenBy::Chats { chats: 2, ended: 1 };
         assert_eq!(
             serde_json::to_value(&chats).unwrap(),
-            serde_json::json!({"chats": {"name": "look-over", "chats": 2, "ended": 1}})
+            serde_json::json!({"chats": {"chats": 2, "ended": 1}})
         );
-        assert_eq!(chats.label(), "look-over · 2 chats");
+        // One kept while a trigger asked for it, by its name, still reads.
+        assert_eq!(
+            serde_json::from_value::<WokenBy>(
+                serde_json::json!({"chats": {"name": "look-over", "chats": 2, "ended": 1}})
+            )
+            .unwrap(),
+            chats
+        );
+        assert_eq!(chats.label(), "Chats · 2 chats");
         assert!(!chats.may_be_quiet(), "a chat that ended is told");
-        let asks = WokenBy::Chats {
-            name: "look-over".to_owned(),
-            chats: 1,
-            ended: 0,
-        };
-        assert_eq!(asks.label(), "look-over · 1 chat");
+        let asks = WokenBy::Chats { chats: 1, ended: 0 };
+        assert_eq!(asks.label(), "Chats · 1 chat");
         assert!(asks.may_be_quiet());
         assert!(booked.may_be_quiet());
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);

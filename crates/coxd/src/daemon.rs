@@ -887,8 +887,8 @@ pub struct Daemon {
     /// the standing thread's agent (see [`standing::Glances`]).
     glances: standing::Glances,
     /// What happened in the chats that the standing thread is to be told
-    /// of, as the human's triggers `by: standing` ask, until it is woken
-    /// on all of it (see [`Self::note_for_standing`]).
+    /// of, until it is woken on all of it (see
+    /// [`Self::note_for_standing`]).
     gathered: standing::Gathered,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
@@ -3201,43 +3201,16 @@ impl Daemon {
                 .any(|viewer| viewer.watches == Some(key))
     }
 
-    /// The human's triggers `by: standing` that run on `what` in the
-    /// chat `key`: those of their workflow's folder turned on in the
-    /// folder the chat works in, as the triggers that run in the chat
-    /// are (see [`crate::trigger::Arranged`]), in a sketch or not.
-    fn standing_askers(&self, key: u64, what: standing::What) -> Vec<standing::Asker> {
-        let Some(slot) = self.slot(key) else {
-            return Vec::new();
-        };
-        let cwd = self.cwd(slot);
-        let in_sketch = self.sketch_of(key).is_some();
-        let (triggers, _) = crate::trigger::of(&cwd, &crate::settings::workflow());
-        let arranged = storage::path(storage::Kept::Triggers);
-        crate::trigger::Arranged::read(arranged.as_deref(), &cwd)
-            .apply(triggers)
-            .into_iter()
-            .filter(|(trigger, enabled)| {
-                *enabled
-                    && trigger.by == By::Standing
-                    && trigger
-                        .on
-                        .iter()
-                        .any(|on| what.runs(on) && trigger.runs_on(on, in_sketch))
-            })
-            .map(|(trigger, _)| standing::Asker {
-                file: trigger.file,
-                name: trigger.name,
-                text: trigger.text,
-            })
-            .collect()
-    }
-
     /// Notes `what`, which happened in the chat `key`, for the standing
-    /// thread to be told of, when a trigger of the human's `by: standing`
-    /// runs on it and the human does not look at the chat: gathered with
+    /// thread to be told of, with no trigger asking for it, unless the
+    /// human turned that off in `settings.json` (see
+    /// [`crate::settings::Standing`]) or looks at the chat: gathered with
     /// what happens in the chats within [`standing::GATHERS`] of the
     /// first, and told in one wake (see [`Self::wake_on_chats`]).
     fn note_for_standing(&mut self, key: u64, what: standing::What) {
+        if !crate::settings::standing().chats {
+            return;
+        }
         if self.looked_at(key) {
             tracing::debug!(
                 chat = key,
@@ -3245,16 +3218,11 @@ impl Daemon {
             );
             return;
         }
-        let askers = self.standing_askers(key, what);
-        if askers.is_empty() {
-            return;
-        }
         tracing::info!(chat = key, ?what, "noted for the standing thread");
         let happened = standing::Happened {
             chat: key,
             what,
             at: jiff::Timestamp::now(),
-            askers,
         };
         if self.gathered.note(happened, Instant::now()) {
             let internal = self.internal.clone();
@@ -3269,13 +3237,17 @@ impl Daemon {
     /// happened in the chats, once it was gathered for long enough at
     /// `now`, when the thread neither works nor asks: one wake for all
     /// of it, which names each chat and what happened in it, as it
-    /// holds still (see [`standing::happened_told`]), and says what the
-    /// triggers that had it noted ask. What was gathered while the
+    /// holds still (see [`standing::happened_told`]). What was gathered while the
     /// thread was not free stays, with what is noted meanwhile, and goes
-    /// on a later pass, as a booked wake does; once none of it holds, it
-    /// is forgotten, and nothing wakes the thread.
+    /// on a later pass, as a booked wake does; once none of it holds, or
+    /// the human turned it off meanwhile, it is forgotten, and nothing
+    /// wakes the thread.
     fn wake_on_chats(&mut self, now: Instant, at: &jiff::Zoned) {
         if !self.gathered.due(now) {
+            return;
+        }
+        if !crate::settings::standing().chats {
+            self.gathered.clear();
             return;
         }
         let zone = at.time_zone();
@@ -3301,13 +3273,6 @@ impl Daemon {
             self.gathered.clear();
             return;
         };
-        let mut askers: Vec<&standing::Asker> = Vec::new();
-        for asker in told.iter().flat_map(|(_, happened)| &happened.askers) {
-            if !askers.iter().any(|held| held.file == asker.file) {
-                askers.push(asker);
-            }
-        }
-        let askers: Vec<standing::Asker> = askers.into_iter().cloned().collect();
         let ended = told
             .iter()
             .filter(|(_, happened)| {
@@ -3335,14 +3300,7 @@ impl Daemon {
         let Some(standing) = &self.standing else {
             return;
         };
-        let waking = standing.wake_on_chats(
-            &askers.iter().collect::<Vec<_>>(),
-            &told,
-            ended,
-            since,
-            at,
-            &brief,
-        );
+        let waking = standing.wake_on_chats(&told, ended, since, at, &brief);
         let went = self
             .chat(key)
             .is_some_and(|chat| chat.woken(waking.wake.clone()));
@@ -9162,71 +9120,79 @@ mod tests {
 
     #[test]
     fn a_copy_the_human_took_is_news_once_for_each_turn_that_ended() {
-        use cox_core::peer::Phase;
-        let store = Rc::new(Store::in_memory().unwrap());
-        let parent = store.add_chat(None, "Chat 1").unwrap();
-        let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[])
-            .unwrap();
-        let home = TempDir::new();
-        let (mut daemon, mut told) = daemon_of(&store, &home);
-        let key = keyed(&daemon, away.chat().number());
-        assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: there(Phase::Busy, 0),
-        });
-        daemon.settle();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: there(Phase::Idle, 1),
-        });
-        for _ in 0..5 {
+        // What happens in a chat is gathered for the standing thread, on a
+        // timer.
+        on_daemon(async {
+            use cox_core::peer::Phase;
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Chat 1").unwrap();
+            let away = store
+                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .unwrap();
+            let home = TempDir::new();
+            let (mut daemon, mut told) = daemon_of(&store, &home);
+            let key = keyed(&daemon, away.chat().number());
+            assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(Phase::Busy, 0),
+            });
             daemon.settle();
-        }
-        let mut news = 0;
-        while let Ok(message) = told.try_recv() {
-            if matches!(message, FromDaemon::News { key: of, .. } if of == key) {
-                news += 1;
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(Phase::Idle, 1),
+            });
+            for _ in 0..5 {
+                daemon.settle();
             }
-        }
-        assert_eq!(
-            news, 1,
-            "one turn ended there: told once, not on each settle"
-        );
+            let mut news = 0;
+            while let Ok(message) = told.try_recv() {
+                if matches!(message, FromDaemon::News { key: of, .. } if of == key) {
+                    news += 1;
+                }
+            }
+            assert_eq!(
+                news, 1,
+                "one turn ended there: told once, not on each settle"
+            );
+        });
     }
 
     #[test]
     fn a_copy_that_comes_to_ask_the_human_is_reported_to_its_opener() {
-        use cox_core::peer::Phase;
-        let store = Rc::new(Store::in_memory().unwrap());
-        let parent = store.add_chat(None, "Chat 1").unwrap();
-        let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[])
-            .unwrap();
-        store.keep_report(away.chat(), Some("working")).unwrap();
-        let home = TempDir::new();
-        let (mut daemon, _told) = daemon_of(&store, &home);
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: there(Phase::Busy, 0),
+        // What happens in a chat is gathered for the standing thread, on a
+        // timer.
+        on_daemon(async {
+            use cox_core::peer::Phase;
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Chat 1").unwrap();
+            let away = store
+                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .unwrap();
+            store.keep_report(away.chat(), Some("working")).unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(Phase::Busy, 0),
+            });
+            daemon.review();
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: cox_core::peer::Stands {
+                    asking: Some("permission to run ls".to_owned()),
+                    ..there(Phase::Asking, 0)
+                },
+            });
+            daemon.review();
+            let opener = keyed(&daemon, parent.number());
+            let told = cox_lines(&mut daemon, opener);
+            assert!(
+                told.iter().any(|told| told
+                    .contains("\"Copy\" waits for the human to answer: permission to run ls")),
+                "its opener hears it, as of a subagent here: {told:?}"
+            );
         });
-        daemon.review();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: cox_core::peer::Stands {
-                asking: Some("permission to run ls".to_owned()),
-                ..there(Phase::Asking, 0)
-            },
-        });
-        daemon.review();
-        let opener = keyed(&daemon, parent.number());
-        let told = cox_lines(&mut daemon, opener);
-        assert!(
-            told.iter().any(|told| told
-                .contains("\"Copy\" waits for the human to answer: permission to run ls")),
-            "its opener hears it, as of a subagent here: {told:?}"
-        );
     }
 
     #[test]
@@ -11128,22 +11094,13 @@ mod tests {
         });
     }
 
-    /// A workflow in `home`, which the settings name, whose one trigger,
-    /// `look-over`, has the standing thread told of the chats whose turn
-    /// ended, whose goal is met, or that ask the human.
-    fn chats_wake(home: &Path) {
-        let triggers = home.join("workflow").join(crate::trigger::TRIGGERS);
-        std::fs::create_dir_all(&triggers).unwrap();
-        std::fs::write(
-            triggers.join("look-over.md"),
-            "---\non: [turn.end, goal.met, permission.asked]\nby: standing\n---\n\
-             Look over the chats that ended or ask.\n",
-        )
-        .unwrap();
+    /// Keeps `settings`, as `settings.json` holds them, in the data of
+    /// `home`.
+    fn settings_say(home: &Path, settings: &serde_json::Value) {
         std::fs::create_dir_all(home.join("data")).unwrap();
         std::fs::write(
             home.join("data").join(storage::Kept::Settings.place()),
-            serde_json::json!({ "workflow": home.join("workflow") }).to_string(),
+            settings.to_string(),
         )
         .unwrap();
     }
@@ -11189,7 +11146,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, _]) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
@@ -11214,9 +11170,10 @@ mod tests {
             assert_eq!(when, "09:03");
             assert!(
                 line.starts_with(
-                    "Woken by what happened in the human's chats, at 2026-12-01 09:03, as \
-                     their trigger look-over asks.\n\nLook over the chats that ended or \
-                     ask.\n\nWhat happened since "
+                    "Woken by what happened in the human's chats, at 2026-12-01 09:03.\n\nCox \
+                     wakes you on this by itself, so that the human need not go and look \
+                     into each chat. Look over the chats below, and tell the human what \
+                     needs them: "
                 ),
                 "{line}"
             );
@@ -11232,11 +11189,7 @@ mod tests {
             assert!(line.ends_with("This wake does not end quietly."), "{line}");
             assert_eq!(
                 woken_by(&mut daemon),
-                [cox_core::entry::WokenBy::Chats {
-                    name: "look-over".to_owned(),
-                    chats: 1,
-                    ended: 1,
-                }]
+                [cox_core::entry::WokenBy::Chats { chats: 1, ended: 1 }]
             );
 
             // Its own turn's end is nothing it is told of, and what it
@@ -11251,11 +11204,48 @@ mod tests {
     }
 
     #[test]
+    fn no_chat_wakes_the_standing_thread_once_the_settings_turn_it_off() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            settings_say(&home, &serde_json::json!({"standing": {"chats": false}}));
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let [shop, notes] = [shop_chat, notes_chat].map(|chat| kept_as(&daemon, chat));
+
+            // Turned off, a chat that ends is not noted, and nothing wakes
+            // the thread.
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing wakes it");
+
+            // Turned on again, as Cox runs, the next chat that ends is
+            // noted; turned off before the wake goes, it is forgotten.
+            settings_say(&home, &serde_json::json!({"standing": {"chats": true}}));
+            submit(&mut daemon, notes);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened().len(), 1);
+            settings_say(&home, &serde_json::json!({"standing": {"chats": false}}));
+            gathered_enough(&mut daemon, "09:10");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing wakes it");
+            assert_eq!(daemon.gathered.happened(), []);
+        });
+    }
+
+    #[test]
     fn chats_that_end_close_together_wake_the_standing_thread_once() {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
@@ -11285,11 +11275,7 @@ mod tests {
             );
             assert_eq!(
                 woken_by(&mut daemon),
-                [cox_core::entry::WokenBy::Chats {
-                    name: "look-over".to_owned(),
-                    chats: 2,
-                    ended: 2,
-                }]
+                [cox_core::entry::WokenBy::Chats { chats: 2, ended: 2 }]
             );
         });
     }
@@ -11299,7 +11285,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
             let in_shop = store.project(&home.join("shop"), "shop").unwrap();
             let other = store.add_chat(Some(in_shop), "Other").unwrap();
@@ -11352,7 +11337,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, _) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
@@ -11408,7 +11392,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
@@ -11480,7 +11463,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
@@ -11553,7 +11535,6 @@ mod tests {
         on_daemon(async {
             let home = TempDir::new();
             storage::keep_on_this_thread(Some(home.join("data")));
-            chats_wake(&home);
             let (store, [shop_chat, _]) = shop_and_notes(&home);
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);

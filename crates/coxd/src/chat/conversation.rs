@@ -2202,8 +2202,8 @@ pub fn switched_note(from: &str, to: &str) -> String {
 }
 
 /// The row that says what woke the standing thread, a schedule by its
-/// name, a wake it booked by what for, or a trigger of the chats' events
-/// by its name and how many chats, and when, in the time of `zone`.
+/// name, a wake it booked by what for, or what happened in the chats by
+/// how many chats, and when, in the time of `zone`.
 #[must_use]
 pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
     let name = wake.by.label();
@@ -2729,20 +2729,16 @@ mod tests {
             "Woke · Booked · look at the review · 12/01 09:00 · Nothing found"
         );
         let chats = Wake {
-            by: WokenBy::Chats {
-                name: "look-over".to_owned(),
-                chats: 2,
-                ended: 0,
-            },
+            by: WokenBy::Chats { chats: 2, ended: 0 },
             ..booked
         };
         assert_eq!(
             woke_note(&chats, &jiff::tz::TimeZone::UTC),
-            "Woke · look-over · 2 chats · 12/01 09:00"
+            "Woke · Chats · 2 chats · 12/01 09:00"
         );
         assert_eq!(
             quiet_note(&[&chats], &jiff::tz::TimeZone::UTC),
-            "Woke · look-over · 2 chats · 12/01 09:00 · Nothing found"
+            "Woke · Chats · 2 chats · 12/01 09:00 · Nothing found"
         );
     }
 

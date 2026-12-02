@@ -501,12 +501,8 @@ fn tried_on(tried: &Try, last: Option<&Path>) -> Tried {
         return scheduled();
     }
     match &trigger.by {
-        // It runs in no chat: the standing thread is told of the chats.
-        By::Standing => broken(
-            "It wakes your standing thread once chats ended or ask, those of a few minutes \
-             at once, and runs on no one turn."
-                .to_owned(),
-        ),
+        // Only a schedule wakes the standing thread.
+        By::Standing => scheduled(),
         By::Shell => run(&trigger.text, &tried.folder),
         // There is no chat to try it in: what it tells is all it does.
         By::This => Tried {
