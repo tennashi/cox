@@ -703,8 +703,9 @@ impl Chat {
                     By::Shell => Does::Run(trigger.text.trim().to_owned()),
                     By::This => Does::Tell(trigger.text.trim().to_owned()),
                     By::New { .. } => Does::Ask(trigger.text.trim().to_owned()),
-                    // Only a schedule wakes the standing thread, and a
-                    // schedule is due on no chat's event.
+                    // Nothing runs in the chat for the standing thread:
+                    // coxd tells it of the chat, with the others of those
+                    // minutes (see `Daemon::note_for_standing`).
                     By::Standing => return None,
                 };
                 let due = Due {

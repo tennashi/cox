@@ -94,7 +94,9 @@ pub enum On {
     PlanChanged,
     /// A chat's agent asks the human's permission for a tool call:
     /// `permission.asked`. Its triggers gather what the human needs to
-    /// answer, and the human is asked once they did.
+    /// answer, and the human is asked once they did. A trigger `by:
+    /// standing` runs on it as the chat comes to ask the human anything:
+    /// a question of its agent's, or to log in, too.
     #[serde(rename = "permission.asked")]
     PermissionAsked,
     /// The times a cron says, in no chat, as `schedule: {cron: "0 9 * * *"}`
@@ -189,6 +191,17 @@ impl On {
         }
     }
 
+    /// Whether a trigger `by: standing` runs on it: a schedule, or what
+    /// the human would otherwise go and look for in each chat, that its
+    /// turn ended, that its goal is met, or that it asks them something.
+    #[must_use]
+    pub fn wakes_standing(&self) -> bool {
+        matches!(
+            self,
+            Self::Schedule { .. } | Self::TurnEnd | Self::GoalMet | Self::PermissionAsked
+        )
+    }
+
     /// The name of the event, as `on` writes it.
     #[must_use]
     pub fn name(&self) -> &'static str {
@@ -264,10 +277,14 @@ pub enum By {
     },
     /// The human's standing thread, told the trigger's text as its next
     /// turn, in its one conversation, in place of a chat that opens for
-    /// each run. Only on a schedule, and only of the human's own: the
+    /// each run: on a schedule, or as chats end a turn, meet their goal
+    /// or ask the human something ([`On::wakes_standing`]), with which
+    /// chats and what happened in each, a few minutes of it in one turn
+    /// (see `crate::daemon::standing`). Only of the human's own: the
     /// thread is no project's, so no project's trigger reaches it. What
     /// it may do is the thread's, however it was woken, so it takes no
-    /// `allow`, `reject` or `project`.
+    /// `allow`, `reject` or `project`; and it is told of chats, not of
+    /// files, so it takes no `changed`.
     Standing,
 }
 
@@ -452,18 +469,24 @@ impl Trigger {
                      by: new, and the chat's agent is asked as the chat asks it"
                     .to_owned());
             }
-            "standing" if !scheduled => {
-                return Err("by: standing is woken by a schedule, as on: {schedule: \
-                     {cron: \"0 * * * *\"}}, and by no chat's event"
+            "standing" if scope == Scope::Project => {
+                return Err("a project's trigger runs in the project: only your own \
+                     triggers, in your workflow's folder, wake the standing thread"
                     .to_owned());
             }
-            "standing" if scope == Scope::Project => {
-                return Err("a project's schedule opens a chat in the project: only \
-                     your own schedules wake the standing thread"
+            "standing" if on.iter().any(|on| !on.wakes_standing()) => {
+                return Err("by: standing is woken by a schedule, as on: {schedule: \
+                     {cron: \"0 * * * *\"}}, or as chats end or ask: turn.end, goal.met \
+                     and permission.asked, and by no other event"
+                    .to_owned());
+            }
+            "standing" if when.changed.is_some() => {
+                return Err("changed is for what runs in the chat whose turn ended: \
+                     the standing thread is told of chats, whatever files changed"
                     .to_owned());
             }
             "standing" if !allow.is_empty() || !reject.is_empty() => {
-                return Err("allow and reject are for a schedule's own chat, by: new, \
+                return Err("allow and reject are for a trigger's own agent, by: new, \
                      and the standing thread is allowed what it is however it was woken"
                     .to_owned());
             }
@@ -2013,21 +2036,63 @@ mod tests {
     }
 
     #[test]
-    fn only_a_schedule_of_the_humans_own_wakes_the_standing_thread() {
+    fn reads_a_trigger_that_wakes_the_standing_thread_as_chats_end_or_ask() {
+        let trigger = parse(
+            "---\non: [turn.end, goal.met, permission.asked]\nwhen:\n  sketch: skip\n\
+             by: standing\n---\nLook over the chats.\n",
+        )
+        .unwrap();
+
+        assert_eq!(trigger.by, By::Standing);
+        assert_eq!(
+            trigger.on,
+            vec![On::TurnEnd, On::GoalMet, On::PermissionAsked]
+        );
+        assert_eq!(trigger.cron(), None);
+        assert!(trigger.runs_on(&On::TurnEnd, false));
+        assert!(!trigger.runs_on(&On::TurnEnd, true), "not in a sketch");
+        assert!(!trigger.runs_on(&On::ChatOpen, false));
+    }
+
+    #[test]
+    fn only_a_trigger_of_the_humans_own_wakes_the_standing_thread() {
         let schedule = "on: {schedule: {cron: \"0 * * * *\"}}\nby: standing";
         let refused =
             |text: &str, scope| Trigger::parse("t", Path::new("t.md"), scope, text).unwrap_err();
 
-        assert!(
-            refused(
-                "---\non: turn.end\nby: standing\n---\nLook.\n",
-                Scope::Global
-            )
-            .contains("woken by a schedule")
-        );
+        for on in [
+            "wiki.written",
+            "sketch.end",
+            "chat.open",
+            "plan.changed",
+            "[turn.end, chat.open]",
+        ] {
+            assert!(
+                refused(
+                    &format!("---\non: {on}\nby: standing\n---\nLook.\n"),
+                    Scope::Global
+                )
+                .contains("and by no other event"),
+                "{on}"
+            );
+        }
         assert!(
             refused(&format!("---\n{schedule}\n---\nLook.\n"), Scope::Project)
-                .contains("only your own schedules")
+                .contains("only your own triggers")
+        );
+        assert!(
+            refused(
+                "---\non: [turn.end, permission.asked]\nby: standing\n---\nLook.\n",
+                Scope::Project
+            )
+            .contains("only your own triggers")
+        );
+        assert!(
+            refused(
+                "---\non: turn.end\nwhen:\n  changed: \"**/*.rs\"\nby: standing\n---\nLook.\n",
+                Scope::Global
+            )
+            .contains("whatever files changed")
         );
         assert!(
             refused(

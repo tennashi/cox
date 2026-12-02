@@ -369,6 +369,9 @@ pub enum Internal {
     Tidied {
         removed: Vec<crate::worktrees::Removed>,
     },
+    /// What happened in the chats was gathered for long enough, for the
+    /// standing thread to be woken on it (see [`standing::Gathered`]).
+    ChatsGathered,
 }
 
 impl Internal {
@@ -407,6 +410,7 @@ impl Internal {
             Self::Push { .. } => "push",
             Self::Quit => "quit",
             Self::Schedules => "schedules",
+            Self::ChatsGathered => "chats_gathered",
             Self::Pulls => "pulls",
             Self::Pulled { .. } => "pulled",
             Self::Listed { .. } => "listed",
@@ -882,6 +886,10 @@ pub struct Daemon {
     /// What was read of the projects that do not say what they are, for
     /// the standing thread's agent (see [`standing::Glances`]).
     glances: standing::Glances,
+    /// What happened in the chats that the standing thread is to be told
+    /// of, as the human's triggers `by: standing` ask, until it is woken
+    /// on all of it (see [`Self::note_for_standing`]).
+    gathered: standing::Gathered,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
     /// do not move it.
@@ -1108,6 +1116,7 @@ impl Daemon {
             archived: Vec::new(),
             standing: None,
             glances: standing::Glances::default(),
+            gathered: standing::Gathered::default(),
             last_key: 0,
             home_given,
             shown: None,
@@ -2968,7 +2977,11 @@ impl Daemon {
                 // After the human's schedules: one of theirs due this
                 // minute goes first, and a booked wake once it is free.
                 self.wake_booked(&now);
+                // Then what the chats came to, which waited for the
+                // thread to be free.
+                self.wake_on_chats(Instant::now(), &now);
             }
+            Internal::ChatsGathered => self.wake_on_chats(Instant::now(), &jiff::Zoned::now()),
             Internal::Pulls => {
                 let now = Instant::now();
                 self.look_at_pulls(now);
@@ -3174,6 +3187,174 @@ impl Daemon {
         tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
         if let Some(standing) = &mut self.standing {
             standing.unbook(&self.store, due.id);
+            standing.told(&waking.projects);
+        }
+    }
+
+    /// Whether the human looks at the chat `key` now: the window shows
+    /// it, or a phone's page does. A window that went shows none.
+    fn looked_at(&self, key: u64) -> bool {
+        self.shown == Some(key)
+            || self
+                .viewers
+                .values()
+                .any(|viewer| viewer.watches == Some(key))
+    }
+
+    /// The human's triggers `by: standing` that run on `what` in the
+    /// chat `key`: those of their workflow's folder turned on in the
+    /// folder the chat works in, as the triggers that run in the chat
+    /// are (see [`crate::trigger::Arranged`]), in a sketch or not.
+    fn standing_askers(&self, key: u64, what: standing::What) -> Vec<standing::Asker> {
+        let Some(slot) = self.slot(key) else {
+            return Vec::new();
+        };
+        let cwd = self.cwd(slot);
+        let in_sketch = self.sketch_of(key).is_some();
+        let (triggers, _) = crate::trigger::of(&cwd, &crate::settings::workflow());
+        let arranged = storage::path(storage::Kept::Triggers);
+        crate::trigger::Arranged::read(arranged.as_deref(), &cwd)
+            .apply(triggers)
+            .into_iter()
+            .filter(|(trigger, enabled)| {
+                *enabled
+                    && trigger.by == By::Standing
+                    && trigger
+                        .on
+                        .iter()
+                        .any(|on| what.runs(on) && trigger.runs_on(on, in_sketch))
+            })
+            .map(|(trigger, _)| standing::Asker {
+                file: trigger.file,
+                name: trigger.name,
+                text: trigger.text,
+            })
+            .collect()
+    }
+
+    /// Notes `what`, which happened in the chat `key`, for the standing
+    /// thread to be told of, when a trigger of the human's `by: standing`
+    /// runs on it and the human does not look at the chat: gathered with
+    /// what happens in the chats within [`standing::GATHERS`] of the
+    /// first, and told in one wake (see [`Self::wake_on_chats`]).
+    fn note_for_standing(&mut self, key: u64, what: standing::What) {
+        if self.looked_at(key) {
+            tracing::debug!(
+                chat = key,
+                "not noted for the standing thread: the human looks"
+            );
+            return;
+        }
+        let askers = self.standing_askers(key, what);
+        if askers.is_empty() {
+            return;
+        }
+        tracing::info!(chat = key, ?what, "noted for the standing thread");
+        let happened = standing::Happened {
+            chat: key,
+            what,
+            at: jiff::Timestamp::now(),
+            askers,
+        };
+        if self.gathered.note(happened, Instant::now()) {
+            let internal = self.internal.clone();
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(standing::GATHERS).await;
+                let _ = internal.send(Internal::ChatsGathered);
+            });
+        }
+    }
+
+    /// Wakes the standing thread, made now if there was none, on what
+    /// happened in the chats, once it was gathered for long enough at
+    /// `now`, when the thread neither works nor asks: one wake for all
+    /// of it, which names each chat and what happened in it, as it
+    /// holds still (see [`standing::happened_told`]), and says what the
+    /// triggers that had it noted ask. What was gathered while the
+    /// thread was not free stays, with what is noted meanwhile, and goes
+    /// on a later pass, as a booked wake does; once none of it holds, it
+    /// is forgotten, and nothing wakes the thread.
+    fn wake_on_chats(&mut self, now: Instant, at: &jiff::Zoned) {
+        if !self.gathered.due(now) {
+            return;
+        }
+        let zone = at.time_zone();
+        let told: Vec<(String, &standing::Happened)> = self
+            .gathered
+            .happened()
+            .iter()
+            .filter_map(|happened| {
+                let slot = self.slot(happened.chat)?;
+                let project = self
+                    .projects
+                    .get(slot.project)
+                    .filter(|project| project.id.is_some())
+                    .map(|project| project.name.as_str());
+                Some((
+                    standing::happened_told(slot, project, happened, zone)?,
+                    happened,
+                ))
+            })
+            .collect();
+        let Some(since) = told.iter().map(|(_, happened)| happened.at).min() else {
+            tracing::debug!("nothing gathered of the chats holds: the standing thread sleeps");
+            self.gathered.clear();
+            return;
+        };
+        let mut askers: Vec<&standing::Asker> = Vec::new();
+        for asker in told.iter().flat_map(|(_, happened)| &happened.askers) {
+            if !askers.iter().any(|held| held.file == asker.file) {
+                askers.push(asker);
+            }
+        }
+        let askers: Vec<standing::Asker> = askers.into_iter().cloned().collect();
+        let ended = told
+            .iter()
+            .filter(|(_, happened)| {
+                matches!(
+                    happened.what,
+                    standing::What::Ended | standing::What::GoalMet
+                )
+            })
+            .count();
+        let told: Vec<String> = told.into_iter().map(|(told, _)| told).collect();
+        let Some(key) = self.standing_made() else {
+            return;
+        };
+        if !self
+            .standing
+            .as_ref()
+            .is_some_and(|standing| standing.wakeable(Instant::now()))
+        {
+            tracing::debug!("what the chats came to waits: the standing thread is not free");
+            return;
+        }
+        // Its agent starts first, as for a schedule's wake.
+        let _ = self.start_again(key);
+        let brief = self.standing_brief(key);
+        let Some(standing) = &self.standing else {
+            return;
+        };
+        let waking = standing.wake_on_chats(
+            &askers.iter().collect::<Vec<_>>(),
+            &told,
+            ended,
+            since,
+            at,
+            &brief,
+        );
+        let went = self
+            .chat(key)
+            .is_some_and(|chat| chat.woken(waking.wake.clone()));
+        if !went {
+            tracing::warn!(
+                "what the chats came to did not go: the standing thread's agent takes no line"
+            );
+            return;
+        }
+        tracing::info!(chats = told.len(), "the chats wake the standing thread");
+        self.gathered.clear();
+        if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
         }
     }
@@ -4611,6 +4792,7 @@ impl Daemon {
         let shown = self.shown;
         let standing = self.standing.as_ref().map(Standing::key);
         let mut came = None;
+        let mut happened = Vec::new();
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             let Some(chat) = &slot.chat else {
                 continue;
@@ -4658,6 +4840,9 @@ impl Daemon {
                 (changes > slot.plan_changes)
                     .then(|| format!("The plan changed:\n{}", change.unwrap_or_default()))
             });
+            let what = (!mine && !quiet)
+                .then(|| happened_in(slot.whose, standing, conversation, ended, asked));
+            happened.extend(what.flatten().map(|what| (slot.key, what)));
             slot.plan_changes = changes;
             slot.asks = asks;
             (slot.state, slot.active) = (state, moved(slot.state, state, slot.active));
@@ -4685,6 +4870,9 @@ impl Daemon {
             }
         }
         self.standing_reviewed(came);
+        for (key, what) in happened {
+            self.note_for_standing(key, what);
+        }
         for message in news {
             self.tell_news(message);
         }
@@ -4710,6 +4898,37 @@ impl Daemon {
             }
         }
         went_on
+    }
+}
+
+/// What happened in a chat that the standing thread, whose chat goes by
+/// `standing`, may be told of, as a turn of the human's `ended` in it or
+/// it `asked` them something, as its `conversation` stands: nothing of a
+/// chat the thread opened, whose it is as `whose` says, which reports to
+/// it. Its own turns are never asked of here.
+fn happened_in(
+    whose: Whose,
+    standing: Option<u64>,
+    conversation: &Conversation,
+    ended: bool,
+    asked: bool,
+) -> Option<standing::What> {
+    if let Whose::Agent { parent, .. } | Whose::Sketch { parent, .. } = whose
+        && standing == Some(parent)
+    {
+        return None;
+    }
+    if ended {
+        Some(if conversation.goal_met() {
+            standing::What::GoalMet
+        } else {
+            standing::What::Ended
+        })
+    } else if asked {
+        let ask = conversation.asks_now().map(|(ask, _)| ask);
+        Some(standing::What::Asks { ask })
+    } else {
+        None
     }
 }
 
@@ -10906,6 +11125,463 @@ mod tests {
                 "{}",
                 woken[1].1
             );
+        });
+    }
+
+    /// A workflow in `home`, which the settings name, whose one trigger,
+    /// `look-over`, has the standing thread told of the chats whose turn
+    /// ended, whose goal is met, or that ask the human.
+    fn chats_wake(home: &Path) {
+        let triggers = home.join("workflow").join(crate::trigger::TRIGGERS);
+        std::fs::create_dir_all(&triggers).unwrap();
+        std::fs::write(
+            triggers.join("look-over.md"),
+            "---\non: [turn.end, goal.met, permission.asked]\nby: standing\n---\n\
+             Look over the chats that ended or ask.\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        std::fs::write(
+            home.join("data").join(storage::Kept::Settings.place()),
+            serde_json::json!({ "workflow": home.join("workflow") }).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The key the daemon lists the chat kept as `kept` by.
+    fn kept_as(daemon: &Daemon, kept: ChatId) -> u64 {
+        daemon
+            .chats
+            .iter()
+            .find(|slot| slot.kept == Some(kept))
+            .expect("the chat is listed")
+            .key
+    }
+
+    /// Has the agent started last end its turn, saying `said`.
+    fn last_ends(agents: &PlayedAgents, said: &str) {
+        thread_ends(agents, said);
+    }
+
+    /// Has the daemon look, once what happened in the chats was gathered
+    /// for long enough, whether to wake the standing thread on it, at
+    /// `time` of the first of December 2026.
+    fn gathered_enough(daemon: &mut Daemon, time: &str) {
+        daemon.wake_on_chats(Instant::now() + standing::GATHERS, &at(time));
+    }
+
+    /// What woke the standing thread, wake by wake.
+    fn woken_by(daemon: &mut Daemon) -> Vec<cox_core::entry::WokenBy> {
+        let key = daemon.standing.as_ref().expect("the thread is made").key();
+        let chat = daemon.chat(key).expect("its conversation is read");
+        chat.conversation()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Wake(wake) => Some(wake.by.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chat_whose_turn_ends_wakes_the_standing_thread_once_with_the_chat_named() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+
+            // A chat of a project, which the human does not look at, ends
+            // its turn: nothing wakes the thread until it was gathered for
+            // long enough.
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Fixed the cart.\nIts total adds up now.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.wake_on_chats(Instant::now(), &at("09:01"));
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "it gathers for a while first");
+
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1);
+            let (when, line) = &woken[0];
+            assert_eq!(when, "09:03");
+            assert!(
+                line.starts_with(
+                    "Woken by what happened in the human's chats, at 2026-12-01 09:03, as \
+                     their trigger look-over asks.\n\nLook over the chats that ended or \
+                     ask.\n\nWhat happened since "
+                ),
+                "{line}"
+            );
+            let row = line
+                .lines()
+                .position(|row| row.starts_with("- \"work\" (chat 1), in shop: its turn ended at "))
+                .unwrap_or_else(|| panic!("the chat is named: {line}"));
+            let rows: Vec<&str> = line.lines().skip(row + 1).take(2).collect();
+            assert_eq!(rows, ["  Fixed the cart.", "  Its total adds up now."]);
+            // It has no quiet ending to choose: the human did not see the
+            // chat end, and hears of it from the thread.
+            assert!(!line.contains("NOTHING TO TELL"), "{line}");
+            assert!(line.ends_with("This wake does not end quietly."), "{line}");
+            assert_eq!(
+                woken_by(&mut daemon),
+                [cox_core::entry::WokenBy::Chats {
+                    name: "look-over".to_owned(),
+                    chats: 1,
+                    ended: 1,
+                }]
+            );
+
+            // Its own turn's end is nothing it is told of, and what it
+            // was told of is not told again.
+            last_ends(&agents, "The cart is fixed, in shop.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:10");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon).len(), 1);
+        });
+    }
+
+    #[test]
+    fn chats_that_end_close_together_wake_the_standing_thread_once() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+
+            for chat in [shop_chat, notes_chat] {
+                let key = kept_as(&daemon, chat);
+                submit(&mut daemon, key);
+                pump(&mut daemon, &mut heard).await;
+                last_ends(&agents, "Done.");
+                pump(&mut daemon, &mut heard).await;
+            }
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1, "one wake for both");
+            let line = &woken[0].1;
+            assert!(
+                line.contains(&format!(
+                    "\n- \"work\" (chat {}), in shop: its turn ended at ",
+                    shop_chat.number()
+                )) && line.contains(&format!(
+                    "\n- \"work\" (chat {}), in notes: its turn ended at ",
+                    notes_chat.number()
+                )),
+                "{line}"
+            );
+            assert_eq!(
+                woken_by(&mut daemon),
+                [cox_core::entry::WokenBy::Chats {
+                    name: "look-over".to_owned(),
+                    chats: 2,
+                    ended: 2,
+                }]
+            );
+        });
+    }
+
+    #[test]
+    fn a_chat_the_human_looks_at_is_not_told_to_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let in_shop = store.project(&home.join("shop"), "shop").unwrap();
+            let other = store.add_chat(Some(in_shop), "Other").unwrap();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let [shop, notes, other] =
+                [shop_chat, notes_chat, other].map(|chat| kept_as(&daemon, chat));
+
+            // The window shows one, a phone another: neither is told.
+            daemon.act(ToDaemon::Shown {
+                key: Some(shop),
+                project: 1,
+            });
+            let _phone = phone_comes(&mut daemon);
+            daemon.hear(Internal::ViewChat {
+                id: 7,
+                key: Some(notes),
+            });
+            for key in [shop, notes] {
+                submit(&mut daemon, key);
+                pump(&mut daemon, &mut heard).await;
+                last_ends(&agents, "Done.");
+                pump(&mut daemon, &mut heard).await;
+            }
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing wakes it");
+
+            // One that ended unseen, which the human looks at before the
+            // thread is woken, is told no more either.
+            submit(&mut daemon, other);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened().len(), 1);
+            daemon.act(ToDaemon::Shown {
+                key: Some(other),
+                project: 1,
+            });
+            gathered_enough(&mut daemon, "09:10");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "the human saw it by then");
+            assert_eq!(daemon.gathered.happened(), []);
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_is_not_woken_on_its_own_turns_nor_on_the_chats_it_opened() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, _) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            daemon.act(ToDaemon::Float { open: false });
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            // The thread opens a chat and ends its turn; the chat ends its
+            // own, which the thread hears as its report, once.
+            runs_look(&mut daemon, thread, Some("shop")).unwrap();
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[0],
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[1],
+                [
+                    AgentEvent::ReplyText("Looked.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let reports = |daemon: &mut Daemon| {
+                daemon
+                    .chat(thread)
+                    .unwrap()
+                    .conversation()
+                    .entries()
+                    .iter()
+                    .filter(|entry| matches!(entry, Entry::Reports(_)))
+                    .count()
+            };
+            assert_eq!(reports(&mut daemon), 1, "the chat reports to it");
+            tells(
+                &agents.0.borrow()[0],
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon), [], "no wake tells it again");
+            assert_eq!(reports(&mut daemon), 1);
+        });
+    }
+
+    #[test]
+    fn what_the_chats_came_to_while_the_standing_thread_works_is_told_once_it_is_free() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let [shop, notes] = [shop_chat, notes_chat].map(|chat| kept_as(&daemon, chat));
+            let thread = float_opens(&mut daemon);
+            daemon.act(ToDaemon::Float { open: false });
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+
+            // A chat ends while the thread is at work on the human's line.
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(wakes(&mut daemon), [], "none goes while it is at work");
+
+            // Another asks the human meanwhile, which is kept with it.
+            submit(&mut daemon, notes);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+
+            // Free, it is woken once on both.
+            tells(
+                &agents.0.borrow()[0],
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:05");
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 1);
+            let line = &woken[0].1;
+            assert!(
+                line.contains("\n- \"work\" (chat 1), in shop: its turn ended at "),
+                "{line}"
+            );
+            let ask = daemon
+                .chat(notes)
+                .unwrap()
+                .conversation()
+                .asks_now()
+                .unwrap()
+                .0;
+            assert!(
+                line.contains(&format!(
+                    "\n- \"work\" (chat {}), in notes, asks the human to allow a tool call \
+                     (ask {ask}): rm -rf build\n    options: 1. Allow; 2. Reject\n",
+                    notes_chat.number()
+                )),
+                "{line}"
+            );
+            assert_eq!(daemon.gathered.happened(), []);
+        });
+    }
+
+    #[test]
+    fn a_wake_on_a_chat_that_ended_is_never_quiet_and_one_on_an_ask_alone_may_be() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let [shop, notes] = [shop_chat, notes_chat].map(|chat| kept_as(&daemon, chat));
+            let folded = |daemon: &mut Daemon| {
+                let key = daemon.standing.as_ref().unwrap().key();
+                let conversation = daemon.chat(key).unwrap().conversation();
+                crate::chat::conversation::quiet_wakes(conversation.entries(), false).len()
+            };
+
+            // A chat ends, and the thread's agent answers as if nothing
+            // were to tell: the wake is found all the same, counted on its
+            // pill, and not folded away.
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Hello!");
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Checked the chat.\n\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(pill(&daemon), unseen(1, 0));
+            assert_eq!(folded(&mut daemon), 0);
+
+            // A chat that asks, alone, may still end quietly: what it asks
+            // rings the human by itself.
+            daemon.standing.as_mut().unwrap().seen();
+            submit(&mut daemon, notes);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:10");
+            pump(&mut daemon, &mut heard).await;
+            let woken = wakes(&mut daemon);
+            assert_eq!(woken.len(), 2);
+            assert!(
+                woken[1].1.ends_with("and end with no such line."),
+                "{}",
+                woken[1].1
+            );
+            tells(
+                agents
+                    .0
+                    .borrow()
+                    .iter()
+                    .find(|agent| agent.seat == Seat::Standing)
+                    .unwrap(),
+                [
+                    AgentEvent::ReplyText("It asks to remove build.\n\nNOTHING TO TELL".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            let pill = pill(&daemon);
+            assert!(matches!(pill, wire::Pill::Sleeps { .. }), "{pill:?}");
+            assert_eq!(folded(&mut daemon), 1);
+        });
+    }
+
+    #[test]
+    fn what_a_chat_asked_is_not_told_to_the_standing_thread_once_the_human_answered() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            chats_wake(&home);
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                agents.0.borrow().last().unwrap(),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened().len(), 1);
+
+            // The human answers it, from their phone's notification say,
+            // and the chat goes on.
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing of it holds");
         });
     }
 

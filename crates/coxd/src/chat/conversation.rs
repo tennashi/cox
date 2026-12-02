@@ -336,6 +336,10 @@ pub struct Conversation {
     /// whether to keep what was learned once the triggers pass too, and
     /// the host runs the triggers of.
     met: Met,
+    /// Whether the goal was met as the last turn ended, for as long as
+    /// no later turn ended: what tells a turn that ended with its goal
+    /// met from any other, after its triggers ran.
+    goal_met: bool,
     /// How many turns the chat took on the human's last line.
     turns: usize,
     /// What happened whose triggers wait for the chat to wait for the
@@ -387,6 +391,7 @@ impl Conversation {
             due: Vec::new(),
             checks: None,
             met: Met::No,
+            goal_met: false,
             turns: 0,
             waiting: VecDeque::new(),
             told_line: BTreeSet::new(),
@@ -445,6 +450,7 @@ impl Conversation {
             due: Vec::new(),
             checks: None,
             met: Met::No,
+            goal_met: false,
             turns: 0,
             waiting: VecDeque::new(),
             told_line: BTreeSet::new(),
@@ -1091,6 +1097,12 @@ impl Conversation {
         self.asked_at().map(|index| &self.entries[index])
     }
 
+    /// Whether the goal was met as the last turn ended.
+    #[must_use]
+    pub fn goal_met(&self) -> bool {
+        self.goal_met
+    }
+
     /// What the agent waits on the human to answer, while it does: the
     /// entry, and its index, which tells this ask from the next.
     #[must_use]
@@ -1549,6 +1561,7 @@ impl Conversation {
         } else {
             rest.pop_front().map(At::Trigger)
         };
+        self.goal_met = false;
         match first {
             Some(at) if reason == StopReason::EndTurn && self.state == State::Busy => {
                 self.met = Met::No;
@@ -2189,7 +2202,8 @@ pub fn switched_note(from: &str, to: &str) -> String {
 }
 
 /// The row that says what woke the standing thread, a schedule by its
-/// name or a wake it booked by what for, and when, in the time of `zone`.
+/// name, a wake it booked by what for, or a trigger of the chats' events
+/// by its name and how many chats, and when, in the time of `zone`.
 #[must_use]
 pub fn woke_note(wake: &Wake, zone: &jiff::tz::TimeZone) -> String {
     let name = wake.by.label();
@@ -2312,7 +2326,8 @@ pub fn found_nothing(told: Option<&str>) -> bool {
 pub fn quiet_wakes(entries: &[Entry], running: bool) -> Vec<Range<usize>> {
     let mut quiet = Vec::new();
     for (wake, entry) in entries.iter().enumerate() {
-        if !matches!(entry, Entry::Wake(_)) {
+        // A wake that tells of a chat that ended is never quiet.
+        if !matches!(entry, Entry::Wake(woke) if woke.by.may_be_quiet()) {
             continue;
         }
         let end = entries[wake + 1..]
@@ -2712,6 +2727,22 @@ mod tests {
         assert_eq!(
             quiet_note(&[&booked], &jiff::tz::TimeZone::UTC),
             "Woke · Booked · look at the review · 12/01 09:00 · Nothing found"
+        );
+        let chats = Wake {
+            by: WokenBy::Chats {
+                name: "look-over".to_owned(),
+                chats: 2,
+                ended: 0,
+            },
+            ..booked
+        };
+        assert_eq!(
+            woke_note(&chats, &jiff::tz::TimeZone::UTC),
+            "Woke · look-over · 2 chats · 12/01 09:00"
+        );
+        assert_eq!(
+            quiet_note(&[&chats], &jiff::tz::TimeZone::UTC),
+            "Woke · look-over · 2 chats · 12/01 09:00 · Nothing found"
         );
     }
 

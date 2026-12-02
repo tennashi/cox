@@ -476,6 +476,7 @@ impl Conversation {
                 if trigger.is_none() {
                     self.push(Entry::Note(format!("Goal met: `{command}` passed.")));
                     self.met = Met::Now;
+                    self.goal_met = true;
                 }
                 return self.passed();
             }
@@ -542,6 +543,7 @@ impl Conversation {
                     format!("Goal met, as judged: {said}")
                 }));
                 self.met = Met::Now;
+                self.goal_met = true;
                 return self.passed();
             }
             Verdict::NotMet(why) => why,
@@ -778,8 +780,11 @@ mod tests {
         conversation.set_goal(Some(goal::Goal::Command("make".to_owned())));
         conversation.submit("fix");
         take_turn(&mut conversation, true);
+        assert!(!conversation.goal_met());
         conversation.checked(ran(0, "ok"));
+        assert!(conversation.goal_met(), "for as long as no later turn ends");
         assert!(conversation.take_goal_met());
+        assert!(conversation.goal_met());
         conversation.run_event(happened.clone(), vec![commit.clone()]);
         assert!(conversation.run_waiting());
         assert_eq!(

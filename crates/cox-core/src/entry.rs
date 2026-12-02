@@ -207,16 +207,18 @@ pub enum Entry {
 }
 
 /// A wake of the standing thread, as its conversation keeps it: what
-/// tells a turn a schedule, or a wake it booked, started from one the
-/// human, or Cox in their place, did, after Cox starts again as before.
+/// tells a turn a schedule, a wake it booked, or what happened in the
+/// human's chats started from one the human, or Cox in their place, did,
+/// after Cox starts again as before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wake {
     /// When it woke, in milliseconds since the epoch.
     pub at: i64,
     /// What woke it.
     pub by: WokenBy,
-    /// The line its agent was sent: what the schedule asks, or what it
-    /// booked the wake for, the projects when they changed since it was
+    /// The line its agent was sent: what the schedule asks, what it
+    /// booked the wake for, or what happened in which chats and what the
+    /// trigger asks of it, the projects when they changed since it was
     /// last told them, and how a wake that finds nothing ends.
     pub line: String,
 }
@@ -268,11 +270,22 @@ pub enum WokenBy {
     Schedule { name: String },
     /// A wake it booked for itself, to look at `why`, in its own words.
     Booked { why: String },
+    /// What happened in `chats` of the human's chats, a turn that ended or
+    /// something asked of the human, gathered into one wake, as the
+    /// human's trigger of this name asks, or their triggers, each named;
+    /// in `ended` of them, a turn that ended.
+    Chats {
+        name: String,
+        chats: usize,
+        #[serde(default)]
+        ended: usize,
+    },
 }
 
 impl WokenBy {
     /// What woke it, as the rows of a wake label it: the schedule's name,
-    /// or `Booked` and what it booked the wake for.
+    /// `Booked` and what it booked the wake for, or the trigger's name
+    /// and how many chats it tells of.
     #[must_use]
     pub fn label(&self) -> String {
         match self {
@@ -281,7 +294,18 @@ impl WokenBy {
                 Some((cut, _)) => format!("Booked · {}…", why[..cut].trim_end()),
                 None => format!("Booked · {why}"),
             },
+            Self::Chats { name, chats: 1, .. } => format!("{name} · 1 chat"),
+            Self::Chats { name, chats, .. } => format!("{name} · {chats} chats"),
         }
+    }
+
+    /// Whether a wake of it may end quietly, as one that found nothing
+    /// for the human: any but one that tells of a chat whose turn ended,
+    /// which the human hears of whatever it came to, since they did not
+    /// see it end.
+    #[must_use]
+    pub fn may_be_quiet(&self) -> bool {
+        !matches!(self, Self::Chats { ended, .. } if *ended > 0)
     }
 }
 
@@ -1302,6 +1326,25 @@ mod tests {
             why: "é".repeat(WHY_SHOWN + 1),
         };
         assert_eq!(long.label(), format!("Booked · {}…", "é".repeat(WHY_SHOWN)));
+        let chats = WokenBy::Chats {
+            name: "look-over".to_owned(),
+            chats: 2,
+            ended: 1,
+        };
+        assert_eq!(
+            serde_json::to_value(&chats).unwrap(),
+            serde_json::json!({"chats": {"name": "look-over", "chats": 2, "ended": 1}})
+        );
+        assert_eq!(chats.label(), "look-over · 2 chats");
+        assert!(!chats.may_be_quiet(), "a chat that ended is told");
+        let asks = WokenBy::Chats {
+            name: "look-over".to_owned(),
+            chats: 1,
+            ended: 0,
+        };
+        assert_eq!(asks.label(), "look-over · 1 chat");
+        assert!(asks.may_be_quiet());
+        assert!(booked.may_be_quiet());
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
     }
 
