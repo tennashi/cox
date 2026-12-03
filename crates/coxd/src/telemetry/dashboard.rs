@@ -1714,31 +1714,37 @@ fn listed_traces(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Valu
     })
 }
 
+/// A panel of what Cox said as Grafana reads it, placed as [`drawn`]
+/// places one.
+fn listed_lines(panel: &Panel, said: Said, id: usize, x: u8, y: usize, high: usize) -> Value {
+    json!({
+        "id": id,
+        "type": "logs",
+        "title": panel.title,
+        "datasource": loki(),
+        "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
+        "options": {
+            "showTime": true,
+            "wrapLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending",
+            "dedupStrategy": "none",
+        },
+        "targets": [{
+            "refId": "A",
+            "datasource": loki(),
+            "expr": said.expr(),
+            "queryType": "range",
+            "maxLines": 500,
+        }],
+    })
+}
+
 /// A panel as Grafana reads it, with the number `id`, at `x` and `y` of
 /// the grid, `high` of its lines high.
 fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
     if let Shape::Said(said) = panel.shape {
-        return json!({
-            "id": id,
-            "type": "logs",
-            "title": panel.title,
-            "datasource": loki(),
-            "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
-            "options": {
-                "showTime": true,
-                "wrapLogMessage": true,
-                "enableLogDetails": true,
-                "sortOrder": "Descending",
-                "dedupStrategy": "none",
-            },
-            "targets": [{
-                "refId": "A",
-                "datasource": loki(),
-                "expr": said.expr(),
-                "queryType": "range",
-                "maxLines": 500,
-            }],
-        });
+        return listed_lines(panel, said, id, x, y, high);
     }
     if panel.shape == Shape::SlowTurns {
         return listed_traces(panel, id, x, y, high);
@@ -1777,6 +1783,9 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
                 "displayMode": "basic",
                 "valueMode": "text",
                 "namePlacement": if named_by_labels { "top" } else { "left" },
+                // Left to itself, Grafana names no bar that stands alone,
+                // as when only one value of a label was told.
+                "textMode": "value_and_name",
                 "showUnfilled": true,
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
             }),
@@ -2194,6 +2203,44 @@ fn a_bar_named_by_the_values_of_labels_has_its_name_above_it() {
         placed("cox-phone.json", "Cold start: how long until each phase"),
         "left"
     );
+}
+
+/// Every panel of every dashboard as Grafana reads it, the folded rows'
+/// too, with the file it is in.
+fn every_drawn() -> Vec<(&'static str, Value)> {
+    let mut panels = Vec::new();
+    for dashboard in dashboards() {
+        let drawn = drawn_dashboard(&dashboard);
+        for panel in drawn["panels"].as_array().unwrap() {
+            let folded = panel["panels"].as_array().cloned().unwrap_or_default();
+            for panel in folded.into_iter().chain([panel.clone()]) {
+                if panel["type"] != "row" {
+                    panels.push((dashboard.file, panel));
+                }
+            }
+        }
+    }
+    panels
+}
+
+#[test]
+fn every_bar_says_what_it_is_of_even_when_it_stands_alone() {
+    let bars = every_drawn()
+        .into_iter()
+        .filter(|(_, panel)| panel["type"] == "bargauge");
+    for (file, panel) in bars {
+        let title = &panel["title"];
+        assert_eq!(
+            panel["options"]["textMode"], "value_and_name",
+            "{file}: {title}"
+        );
+        for target in panel["targets"].as_array().unwrap() {
+            assert_ne!(
+                target["legendFormat"], "",
+                "{file}: {title} has a bar with no name"
+            );
+        }
+    }
 }
 
 /// A counter's samples, a sample every `every` seconds from none, and

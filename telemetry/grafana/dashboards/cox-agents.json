@@ -106,6 +106,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -461,6 +462,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -640,6 +642,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -761,6 +764,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -884,6 +888,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -938,6 +943,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1115,6 +1121,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1182,6 +1189,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1303,6 +1311,7 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
