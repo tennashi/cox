@@ -11,6 +11,47 @@
 //! ```sh
 //! COX_WRITE_DASHBOARD=1 cargo test -p coxd telemetry::dashboard
 //! ```
+//!
+//! # A total over a window
+//!
+//! A panel that tells how often something happened over a window, or
+//! how much of it there was, does not ask `increase()`. `increase()`
+//! takes the samples in the window and extrapolates what they rose by to
+//! the window's edges, so three turns read as 3.10, then 3.12 as the
+//! window moves, and a series that began in the window reads as more
+//! than it holds. A total reads the counter `X` at steps of [`STEP`], in
+//! a subquery, and adds up what it rose by from each step to the next:
+//!
+//! ```text
+//! sum_over_time(((X - X offset 1m) >= 0 or X * 1)[$__range:1m])
+//! ```
+//!
+//! At a step where the counter is not below what it was a step before,
+//! it rose by the difference. At a step where it is below, coxd started
+//! again, and the counter counted all it holds since. At a step where it
+//! held nothing a step before, the series began, and it holds all it
+//! counted. `or` takes `X` where the difference has nothing to say, and
+//! `* 1` drops `X`'s name, which the difference has not, so that the two
+//! make one series. The differences add up to what the counter rose by
+//! from the last step at or before the window's start to the last step
+//! at or before its end: a total of whole events is whole, and the
+//! window's edges fall on whole minutes.
+//!
+//! The step is a fixed minute, not Grafana's `$__interval`: a step
+//! longer than Prometheus's five minutes of lookback would find a
+//! counter holding nothing, and count all it holds again. A shorter one
+//! reads the same total with more steps.
+//!
+//! What values alone cannot tell: Prometheus answers a counter's last
+//! value for five minutes after its last sample. A coxd that starts
+//! again within them, whose counter's first value is not below the last
+//! value of the coxd before, reads as one that went on, and only the
+//! difference is counted. Prometheus's own detection of a reset reads
+//! values the same way. With `created-timestamp-zero-ingestion`, as
+//! `telemetry/compose.yaml` runs Prometheus, a counter is told as zero
+//! at the time coxd started, and a step falls between that and its first
+//! value, since coxd first sends what it counted a minute after it
+//! starts, unless `OTEL_METRIC_EXPORT_INTERVAL` says sooner.
 
 use serde_json::{Value, json};
 
@@ -76,6 +117,10 @@ const WRITE: &str = "COX_WRITE_DASHBOARD";
 fn prometheus() -> Value {
     json!({"type": "prometheus", "uid": "prometheus"})
 }
+
+/// The step at which a total over a window reads a counter (see the
+/// module's doc).
+const STEP: &str = "1m";
 
 /// What a query tells of a histogram.
 #[derive(Clone, Copy)]
@@ -255,6 +300,13 @@ impl Query {
         let over = |function: &str, part: &str, by: String| {
             format!("sum{by}({function}({}[{window}]))", self.series(part))
         };
+        let total = |part: &str, by: String| {
+            let counter = self.series(part);
+            format!(
+                "sum{by}(sum_over_time((({counter} - {counter} offset {STEP}) >= 0 \
+                 or {counter} * 1)[{window}:{STEP}]))"
+            )
+        };
         match self.asked {
             Asked::Histogram(_, Measure::Quantile(of_hundred)) => format!(
                 "histogram_quantile({}, {})",
@@ -263,9 +315,9 @@ impl Query {
             ),
             Asked::Histogram(_, Measure::Total) => over("rate", "sum", keys(None)),
             Asked::Histogram(_, Measure::Events) => over("rate", "count", keys(None)),
-            Asked::Histogram(_, Measure::Number) => over("increase", "count", keys(None)),
+            Asked::Histogram(_, Measure::Number) => total("count", keys(None)),
             Asked::Counter(_, Counted::Rate) => over("rate", "total", keys(None)),
-            Asked::Counter(_, Counted::Sum) => over("increase", "total", keys(None)),
+            Asked::Counter(_, Counted::Sum) => total("total", keys(None)),
             Asked::Counter(_, Counted::Hourly) => {
                 format!("{} * 3600", over("rate", "total", keys(None)))
             }
@@ -845,6 +897,9 @@ fn phone() -> Vec<Row> {
 /// the grid, `high` of its lines high.
 fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
     let bars = panel.shape == Shape::Bars;
+    // A bar named by the values of labels may have a long name, which
+    // fits only above the bar.
+    let named_by_labels = panel.queries.iter().any(|query| !query.by.is_empty());
     let window = if bars { "$__range" } else { "$__rate_interval" };
     let targets: Vec<_> = ('A'..='Z')
         .zip(&panel.queries)
@@ -874,7 +929,7 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
                 "orientation": "horizontal",
                 "displayMode": "basic",
                 "valueMode": "text",
-                "namePlacement": "left",
+                "namePlacement": if named_by_labels { "top" } else { "left" },
                 "showUnfilled": true,
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
             }),
@@ -1140,7 +1195,9 @@ fn a_query_asks_for_a_long_time_a_counter_and_a_gauge_each_in_its_own_way() {
     let started = Query::counted(Counter::Starts, Counted::Sum, &[]);
     assert_eq!(
         started.expr("$__range"),
-        "sum(increase(cox_daemon_starts_total{instance=~\"$machine\"}[$__range]))"
+        "sum(sum_over_time(((cox_daemon_starts_total{instance=~\"$machine\"} - \
+         cox_daemon_starts_total{instance=~\"$machine\"} offset 1m) >= 0 or \
+         cox_daemon_starts_total{instance=~\"$machine\"} * 1)[$__range:1m]))"
     );
     assert_eq!(started.unit(), "none");
     let projects = Query::held(Gauge::Projects, &[]);
@@ -1164,8 +1221,12 @@ fn a_query_asks_for_what_the_agents_do_by_the_project_chosen() {
     let ended = Query::of(Histogram::TurnDuration, Measure::Number, &[&ENDED]);
     assert_eq!(
         ended.expr("$__range"),
-        "sum by (ended) (increase(cox_agent_turn_duration_seconds_count{\
-         instance=~\"$machine\", project=~\"$project\"}[$__range]))"
+        "sum by (ended) (sum_over_time(((\
+         cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} - \
+         cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} \
+         offset 1m) >= 0 or \
+         cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} \
+         * 1)[$__range:1m]))"
     );
     assert_eq!(ended.unit(), "none");
     let cost = Query::counted(Counter::Cost, Counted::Hourly, &[&PROJECT]);
@@ -1213,5 +1274,68 @@ fn a_dashboard_lets_the_human_choose_what_its_panels_are_of() {
     assert_eq!(
         chosen("cox-overview.json"),
         ["machine", "project", "client"]
+    );
+}
+
+/// Every query of every panel of every dashboard, as Grafana asks it.
+fn every_expr() -> Vec<(&'static str, String)> {
+    dashboards()
+        .iter()
+        .flat_map(|dashboard| &dashboard.rows)
+        .flat_map(|row| &row.panels)
+        .flat_map(|panel| {
+            let window = if panel.shape == Shape::Bars {
+                "$__range"
+            } else {
+                "$__rate_interval"
+            };
+            panel
+                .queries
+                .iter()
+                .map(move |query| (panel.title, query.expr(window)))
+        })
+        .collect()
+}
+
+#[test]
+fn no_total_is_extrapolated_to_the_edges_of_its_window() {
+    for (title, expr) in every_expr() {
+        assert!(!expr.contains("increase("), "{title}: {expr}");
+        assert!(
+            !expr.contains("sum_over_time(") || expr.contains(&format!(":{STEP}])")),
+            "{title} reads a total at another step: {expr}"
+        );
+    }
+}
+
+#[test]
+fn a_bar_named_by_the_values_of_labels_has_its_name_above_it() {
+    let placed = |file: &str, title: &str| {
+        let dashboard = dashboards()
+            .into_iter()
+            .find(|dashboard| dashboard.file == file)
+            .unwrap();
+        let drawn = drawn_dashboard(&dashboard);
+        let mut panels: Vec<Value> = Vec::new();
+        for panel in drawn["panels"].as_array().unwrap() {
+            panels.push(panel.clone());
+            panels.extend(panel["panels"].as_array().cloned().unwrap_or_default());
+        }
+        let panel = panels
+            .into_iter()
+            .find(|panel| panel["title"] == title)
+            .unwrap();
+        panel["options"]["namePlacement"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        placed("cox-agents.json", "What the agents asked, by who answers"),
+        "top"
+    );
+    assert_eq!(
+        placed("cox-phone.json", "Cold start: how long until each phase"),
+        "left"
     );
 }

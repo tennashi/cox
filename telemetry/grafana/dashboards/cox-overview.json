@@ -127,7 +127,7 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "left",
+        "namePlacement": "top",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -144,7 +144,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (ended) (increase(cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"}[$__range]))",
+          "expr": "sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} - cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} offset 1m) >= 0 or cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
           "legendFormat": "{{ended}}",
           "instant": true,
           "range": false
@@ -416,7 +416,7 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "left",
+        "namePlacement": "top",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -433,7 +433,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (project) (increase(cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"}[$__range]))",
+          "expr": "sum by (project) (sum_over_time(((cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} - cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} offset 1m) >= 0 or cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
           "legendFormat": "{{project}}",
           "instant": true,
           "range": false

@@ -331,6 +331,17 @@ curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
   'query=histogram_quantile(0.95, sum by (le) (rate(cox_phone_page_cold_start_seconds_bucket{phase="drawn"}[1h])))'
 ```
 
+`increase()` does not tell how often something happened: it
+extrapolates to the edges of its window, so three turns read as 3.1. To
+ask how many turns ended in the last hour, read the counter a minute
+at a time, as the dashboards do, and as the doc comment of
+[`dashboard.rs`](../crates/coxd/src/telemetry/dashboard.rs) explains:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - cox_agent_turn_duration_seconds_count offset 1m) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
+```
+
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:
 
