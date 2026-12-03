@@ -376,7 +376,7 @@ impl Query {
     fn name(&self, part: &str) -> String {
         let spec = self.instrument().spec();
         let unit = match spec.unit {
-            Unit::Seconds | Unit::LongSeconds | Unit::Moment => "_seconds",
+            Unit::Seconds | Unit::LongSeconds | Unit::Stuck | Unit::Moment => "_seconds",
             Unit::Bytes | Unit::Stored => "_bytes",
             Unit::Count | Unit::Share | Unit::Dollars | Unit::Things(_) => "",
         };
@@ -474,7 +474,7 @@ impl Query {
     fn unit(&self) -> &'static str {
         // Of one measurement, or of what a counter or a gauge holds.
         let itself = |unit| match unit {
-            Unit::Seconds | Unit::LongSeconds => "s",
+            Unit::Seconds | Unit::LongSeconds | Unit::Stuck => "s",
             Unit::Moment => "dateTimeAsIso",
             Unit::Bytes | Unit::Stored => "bytes",
             Unit::Share => "percentunit",
@@ -483,7 +483,7 @@ impl Query {
         };
         // Of how much of it there is in each second.
         let a_second = |unit| match unit {
-            Unit::Seconds | Unit::LongSeconds => "percentunit",
+            Unit::Seconds | Unit::LongSeconds | Unit::Stuck => "percentunit",
             Unit::Bytes | Unit::Stored => "Bps",
             Unit::Count | Unit::Share | Unit::Moment => "none",
             Unit::Dollars | Unit::Things(_) => "ops",

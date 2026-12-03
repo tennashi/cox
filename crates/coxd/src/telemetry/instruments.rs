@@ -28,6 +28,10 @@ pub enum Unit {
     /// A time of the length of a turn, a run of CI or an indexing: from a
     /// tenth of a second to hours.
     LongSeconds,
+    /// A time a thread stuck, which is not told under three seconds and
+    /// rarely runs past a minute: in seconds, half a second apart from
+    /// three on, so that one hang's quantile reads close to it.
+    Stuck,
     Bytes,
     /// A size on disk, of all the files of a kind: up to a petabyte.
     Stored,
@@ -54,7 +58,7 @@ impl Unit {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Seconds | Self::LongSeconds | Self::Moment => "s",
+            Self::Seconds | Self::LongSeconds | Self::Stuck | Self::Moment => "s",
             Self::Bytes | Self::Stored => "By",
             Self::Count | Self::Share => "1",
             Self::Dollars => "{USD}",
@@ -70,6 +74,10 @@ impl Unit {
             Self::Seconds => vec![
                 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.35, 0.5,
                 0.75, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0,
+            ],
+            Self::Stuck => vec![
+                3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 15.0, 20.0, 30.0, 45.0,
+                60.0, 120.0, 300.0,
             ],
             Self::LongSeconds | Self::Moment => vec![
                 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,
@@ -92,6 +100,7 @@ impl Unit {
             Self::Seconds => 600.0,
             // A year: coxd itself runs for weeks.
             Self::LongSeconds => 366.0 * 86_400.0,
+            Self::Stuck => 86_400.0,
             Self::Share => 1.0,
             Self::Stored => 1e15,
             Self::Moment => 1e11,
@@ -1100,7 +1109,7 @@ instruments! {
         WindowWork = "cox.window.work.duration", Seconds, [WORK], None, by Window;
         /// How long the window's thread stuck, each time it did for three
         /// seconds or more, told once it was free.
-        WindowHang = "cox.window.hang.duration", LongSeconds, [], None, by Window;
+        WindowHang = "cox.window.hang.duration", Stuck, [], None, by Window;
         /// How long the window took to draw itself, from when it started
         /// to lay itself out until it had painted, before the picture
         /// went to the screen.
@@ -1426,6 +1435,22 @@ mod tests {
         ] {
             assert_eq!(REACHED.value(reached.word(), &none), reached.word());
         }
+    }
+
+    #[test]
+    fn a_hang_is_told_within_half_a_second_from_three_seconds_on() {
+        let buckets = Unit::Stuck.buckets();
+        assert!(buckets.is_sorted());
+        let bounds: Vec<f64> = [3.0].into_iter().chain(buckets).collect();
+        for pair in bounds.windows(2).filter(|pair| pair[1] <= 6.0) {
+            assert!(pair[1] - pair[0] <= 0.5, "{pair:?}");
+        }
+        for pair in bounds.windows(2).filter(|pair| pair[1] <= 10.0) {
+            assert!(pair[1] - pair[0] <= 1.0, "{pair:?}");
+        }
+        assert!(bounds.iter().any(|bound| *bound >= 60.0));
+        assert_eq!(Unit::Stuck.name(), "s");
+        assert!(Unit::Stuck.takes(3600.0));
     }
 
     #[test]

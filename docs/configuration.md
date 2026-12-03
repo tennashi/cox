@@ -427,9 +427,11 @@ A histogram of seconds sorts into buckets from half a millisecond to 30
 seconds, and leaves out a measurement over ten minutes. Those of
 `cox.daemon.run.duration`, `cox.daemon.disk.measure.duration`,
 `cox.daemon.process.duration`, `cox.agent.*`, `cox.subagent.duration`,
-`cox.trigger.run.duration`, `cox.ci.duration` and
-`cox.window.hang.duration` sort into buckets from a tenth of a second
-to eight hours, for what takes that long.
+`cox.trigger.run.duration` and `cox.ci.duration` sort into buckets from
+a tenth of a second to eight hours, for what takes that long. Those of
+`cox.window.hang.duration` go from 3 seconds to 5 minutes, half a
+second apart up to 6 seconds and a second apart up to 10, as a hang is
+3 seconds or more and rarely longer than a minute.
 
 `coxd` measures what Cox keeps on disk two minutes after it starts, and
 every half hour after, on a thread of its own. To measure a kind is to
