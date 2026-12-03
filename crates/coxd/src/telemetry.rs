@@ -3,6 +3,10 @@
 //! OpenTelemetry metrics over OTLP/HTTP to the endpoint `settings.json`
 //! names, as `{"telemetry": {"endpoint": "http://127.0.0.1:4318"}}`, and
 //! to nowhere unless it names one. coxd reads the setting as it starts.
+//! The window measures itself too, and sends by itself, as a service of
+//! its own name, what [`Telemetry::of_window`] records: it is another
+//! process, and what it measured would otherwise have to pass through
+//! coxd.
 //! The warnings and the errors Cox says go there too, as OpenTelemetry
 //! logs: see [`logs`]. And where the time of each turn went, as
 //! OpenTelemetry traces: see [`traces`].
@@ -45,7 +49,7 @@ pub mod instruments;
 pub mod logs;
 pub mod traces;
 
-pub use instruments::{Counter, Gauge, Histogram, Instrument};
+pub use instruments::{Counter, Gauge, Histogram, Instrument, Service};
 use instruments::{ProjectNames, Spec};
 
 /// The key of `settings.json` that turns the telemetry on.
@@ -73,12 +77,14 @@ pub struct Telemetry(Option<Arc<Sending>>);
 
 /// What sends the measurements: the SDK's provider, whose reader has the
 /// thread, and what the SDK records each instrument on, in the order of
-/// its kind's `ALL`.
+/// its kind's `ALL`: nothing for an instrument another process records.
 struct Sending {
+    /// The process that sends.
+    service: Service,
     provider: SdkMeterProvider,
-    histograms: Vec<metrics::Histogram<f64>>,
-    counters: Vec<metrics::Counter<f64>>,
-    gauges: Vec<metrics::Gauge<f64>>,
+    histograms: Vec<Option<metrics::Histogram<f64>>>,
+    counters: Vec<Option<metrics::Counter<f64>>>,
+    gauges: Vec<Option<metrics::Gauge<f64>>>,
     /// Whether a project is told by its name, as the settings say.
     names: bool,
     /// The projects coxd knows, which stay none unless `names`.
@@ -234,53 +240,75 @@ impl Telemetry {
     pub fn read() -> Self {
         let setting = Setting::said(crate::settings::kept(SETTING).as_ref());
         logs::LINES.send(setting.as_ref(), Sender::this, || Ureq::new(OF_LOGS), COXD);
-        Self::as_set(setting.as_ref(), Sender::this, Ureq::new)
+        Self::as_set(setting.as_ref(), Sender::this, Ureq::new, Service::Coxd)
+    }
+
+    /// [`Self::read`] for the window's process: what it records and the
+    /// warnings and the errors it says are sent as the window's, and it
+    /// sends no traces.
+    #[must_use]
+    pub fn of_window() -> Self {
+        let setting = Setting::said(crate::settings::kept(SETTING).as_ref());
+        let service = Service::Window;
+        logs::LINES.send(
+            setting.as_ref(),
+            Sender::this,
+            || Ureq::of_window(OF_LOGS),
+            service.name(),
+        );
+        Self::as_set(setting.as_ref(), Sender::this, Ureq::of_window, service)
     }
 
     /// Sends where `setting`, what `settings.json` holds as `telemetry`,
     /// says, if it says, as the coxd `sender` tells, with the client
     /// `client` makes for each of what it sends.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn set_up<C: HttpClient + 'static>(
         setting: Option<&Value>,
         sender: impl FnOnce() -> Sender,
         client: impl Fn(&'static str) -> C,
+        service: Service,
     ) -> Self {
-        Self::as_set(Setting::said(setting).as_ref(), sender, client)
+        Self::as_set(Setting::said(setting).as_ref(), sender, client, service)
     }
 
-    /// Sends as `setting` says, if it names an endpoint, as the coxd
-    /// `sender` tells, with the client `client` makes for each of what it
-    /// sends: [`OF_METRICS`], and [`OF_TRACES`].
+    /// Sends as `setting` says, if it names an endpoint, as the Cox
+    /// `sender` tells and the process `service` of it, with the client
+    /// `client` makes for each of what it sends: [`OF_METRICS`], and
+    /// [`OF_TRACES`].
     fn as_set<C: HttpClient + 'static>(
         setting: Option<&Setting>,
         sender: impl FnOnce() -> Sender,
         client: impl Fn(&'static str) -> C,
+        service: Service,
     ) -> Self {
         let Some(setting) = setting else {
             return Self::off();
         };
-        match Self::to(setting, &sender(), client) {
+        let name = service.name();
+        match Self::to(setting, &sender(), client, service) {
             Ok(telemetry) => {
                 tracing::info!(
                     endpoint = setting.endpoint,
-                    "coxd sends its telemetry over OTLP"
+                    "{name} sends its telemetry over OTLP"
                 );
                 telemetry
             }
             Err(error) => {
-                tracing::error!("coxd's telemetry is not sent: {error:#}");
+                tracing::error!("{name}'s telemetry is not sent: {error:#}");
                 Self::off()
             }
         }
     }
 
-    /// Sends as `setting` says, as the coxd `sender`, with the clients
-    /// `client` makes.
+    /// Sends as `setting` says, as the process `service` of the Cox
+    /// `sender`, with the clients `client` makes: the instruments
+    /// `service` records, and for coxd the traces.
     fn to<C: HttpClient + 'static>(
         setting: &Setting,
         sender: &Sender,
         client: impl Fn(&'static str) -> C,
+        service: Service,
     ) -> anyhow::Result<Self> {
         let endpoint = &setting.endpoint;
         let exporter = MetricExporter::builder()
@@ -290,46 +318,50 @@ impl Telemetry {
             .build()
             .with_context(|| format!("{endpoint} is no endpoint to send to"))?;
         let provider = SdkMeterProvider::builder()
-            .with_resource(sender.resource(COXD))
+            .with_resource(sender.resource(service.name()))
             .with_periodic_exporter(exporter)
             .build();
-        let meter = provider.meter(COXD);
+        let meter = provider.meter(service.name());
+        let own = |spec: &'static Spec| (spec.by == service).then_some(spec);
         let histograms = Histogram::ALL
             .iter()
             .map(|histogram| {
-                let spec = histogram.spec();
-                meter
+                let spec = own(histogram.spec())?;
+                let built = meter
                     .f64_histogram(spec.name)
                     .with_unit(spec.unit.name())
                     .with_boundaries(spec.unit.buckets())
-                    .build()
+                    .build();
+                Some(built)
             })
             .collect();
         let counters = Counter::ALL
             .iter()
             .map(|counter| {
-                let spec = counter.spec();
-                meter
+                let spec = own(counter.spec())?;
+                let built = meter
                     .f64_counter(spec.name)
                     .with_unit(spec.unit.name())
-                    .build()
+                    .build();
+                Some(built)
             })
             .collect();
         let gauges = Gauge::ALL
             .iter()
             .map(|gauge| {
-                let spec = gauge.spec();
-                meter
+                let spec = own(gauge.spec())?;
+                let built = meter
                     .f64_gauge(spec.name)
                     .with_unit(spec.unit.name())
-                    .build()
+                    .build();
+                Some(built)
             })
             .collect();
-        let traces = setting
-            .traces
+        let traces = (service == Service::Coxd && setting.traces)
             .then(|| traces::Traces::to(setting, sender, client(OF_TRACES)))
             .transpose()?;
         Ok(Self(Some(Arc::new(Sending {
+            service,
             provider,
             histograms,
             counters,
@@ -349,15 +381,24 @@ impl Telemetry {
     /// Records the measurement `value` on `histogram`, with the values of
     /// its labels, `labels`, in the order of its spec's. A label's value
     /// the table does not let through is told as `other`, and a `value`
-    /// no measurement can be is left out.
+    /// no measurement can be is left out, as is a measurement on an
+    /// instrument another process records.
     pub fn record(&self, histogram: Histogram, value: f64, labels: &[&str]) {
         let Some(sending) = &self.0 else {
             return;
         };
+        let Some(recorded) = &sending.histograms[histogram as usize] else {
+            return;
+        };
         let spec = histogram.spec();
         if spec.unit.takes(value) {
-            sending.histograms[histogram as usize].record(value, &sending.labels(spec, labels));
+            recorded.record(value, &sending.labels(spec, labels));
         }
+    }
+
+    /// Records `lasted` on `histogram`, in seconds.
+    pub fn lasted(&self, histogram: Histogram, lasted: Duration, labels: &[&str]) {
+        self.record(histogram, lasted.as_secs_f64(), labels);
     }
 
     /// Records the time since `since` on `histogram`.
@@ -388,9 +429,12 @@ impl Telemetry {
         let Some(sending) = &self.0 else {
             return;
         };
+        let Some(adds) = &sending.counters[counter as usize] else {
+            return;
+        };
         let spec = counter.spec();
         if spec.unit.takes(amount) {
-            sending.counters[counter as usize].add(amount, &sending.labels(spec, labels));
+            adds.add(amount, &sending.labels(spec, labels));
         }
     }
 
@@ -400,9 +444,12 @@ impl Telemetry {
         let Some(sending) = &self.0 else {
             return;
         };
+        let Some(held) = &sending.gauges[gauge as usize] else {
+            return;
+        };
         let spec = gauge.spec();
         if spec.unit.takes(value) {
-            sending.gauges[gauge as usize].record(value, &sending.labels(spec, labels));
+            held.record(value, &sending.labels(spec, labels));
         }
     }
 
@@ -533,7 +580,8 @@ impl Telemetry {
             return;
         };
         if let Err(error) = sending.provider.shutdown() {
-            tracing::warn!("coxd's last telemetry was not sent: {error}");
+            let name = sending.service.name();
+            tracing::warn!("{name}'s last telemetry was not sent: {error}");
         }
         if let Some(traces) = &sending.traces {
             traces.stop();
@@ -557,6 +605,8 @@ struct Ureq {
     /// What it sends: [`OF_METRICS`], [`OF_LOGS`] or [`OF_TRACES`].
     signal: &'static str,
     failing: AtomicBool,
+    /// The counter of the sends of the process that sends.
+    sends: Counter,
     /// Where how each send went is counted: this is the reader's thread,
     /// in the middle of a send.
     counted: &'static aside::Aside,
@@ -565,6 +615,15 @@ struct Ureq {
 impl Ureq {
     fn new(signal: &'static str) -> Self {
         Self::counted_in(signal, &aside::ASIDE)
+    }
+
+    /// [`Self::new`] for the window's process, whose sends are counted as
+    /// its own.
+    fn of_window(signal: &'static str) -> Self {
+        Self {
+            sends: Counter::WindowTelemetrySends,
+            ..Self::new(signal)
+        }
     }
 
     fn counted_in(signal: &'static str, counted: &'static aside::Aside) -> Self {
@@ -577,6 +636,7 @@ impl Ureq {
             agent,
             signal,
             failing: AtomicBool::new(false),
+            sends: Counter::TelemetrySends,
             counted,
         }
     }
@@ -605,8 +665,7 @@ impl HttpClient for Ureq {
             Ok(_) => "refused",
             Err(_) => "failed",
         };
-        self.counted
-            .count(Counter::TelemetrySends, &[self.signal, result]);
+        self.counted.count(self.sends, &[self.signal, result]);
         let failed = self.failing.swap(refused.is_some(), Ordering::Relaxed);
         // Said on the exporter's thread, where the SDK suppresses the
         // telemetry, so this goes to the run's file and never into what
@@ -622,9 +681,14 @@ impl HttpClient for Ureq {
     }
 }
 
-/// An OTLP endpoint of a test's own, which keeps what is sent to it.
-#[cfg(test)]
-pub(crate) mod testing {
+/// An OTLP endpoint of a test's own, which keeps what is sent to it: for
+/// coxd's tests, and the window's, which read what it measured there.
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the window's tests use a part of what coxd's do")
+)]
+pub mod testing {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -645,11 +709,11 @@ pub(crate) mod testing {
     use prost::Message as _;
     use serde_json::json;
 
-    use super::{Sender, Telemetry, Ureq};
+    use super::{Sender, Service, Telemetry, Ureq};
 
     /// What a series holds as it was sent, by the kind of its instrument.
     #[derive(Clone, Copy, Debug, PartialEq)]
-    pub(crate) enum Held {
+    pub enum Held {
         /// A histogram, of this many measurements.
         Measurements(u64),
         /// A counter that only goes up and tells its total since coxd
@@ -662,16 +726,21 @@ pub(crate) mod testing {
     /// What one series of an instrument holds as it was sent: its name
     /// and unit, its labels, and what it holds.
     #[derive(Debug, PartialEq)]
-    pub(crate) struct Series {
-        pub(crate) name: String,
-        pub(crate) unit: String,
-        pub(crate) labels: BTreeMap<String, String>,
-        pub(crate) held: Held,
+    pub struct Series {
+        pub name: String,
+        pub unit: String,
+        pub labels: BTreeMap<String, String>,
+        pub held: Held,
     }
 
     impl Series {
         /// How many measurements it counts, for a histogram's.
-        pub(crate) fn count(&self) -> u64 {
+        ///
+        /// # Panics
+        ///
+        /// When it is no histogram's.
+        #[must_use]
+        pub fn count(&self) -> u64 {
             match self.held {
                 Held::Measurements(count) => count,
                 Held::Total(_) | Held::Now(_) => panic!("{} is no histogram", self.name),
@@ -681,7 +750,7 @@ pub(crate) mod testing {
 
     /// The endpoint: what was posted to it, as the path and the body of
     /// each request.
-    pub(crate) struct Collector {
+    pub struct Collector {
         /// The port it listens on, when it does.
         port: Option<u16>,
         keeps: Keeps<(String, Vec<u8>)>,
@@ -731,7 +800,8 @@ pub(crate) mod testing {
     impl Collector {
         /// Keeps what a telemetry of its own hands it, with no port, so
         /// that a test runs where none can be listened on.
-        pub(crate) fn start() -> Self {
+        #[must_use]
+        pub fn start() -> Self {
             let (keeps, posted) = channel();
             Self {
                 port: None,
@@ -795,15 +865,25 @@ pub(crate) mod testing {
 
         /// A telemetry that sends here, set up as a `settings.json` would
         /// have it that says `more` beside the endpoint.
-        pub(crate) fn telemetry_with(&self, mut more: serde_json::Value) -> Telemetry {
+        pub(crate) fn telemetry_with(&self, more: serde_json::Value) -> Telemetry {
+            self.telemetry_of(Service::Coxd, more)
+        }
+
+        /// A telemetry of the window's process that sends here.
+        #[must_use]
+        pub fn window(&self) -> Telemetry {
+            self.telemetry_of(Service::Window, json!({}))
+        }
+
+        fn telemetry_of(&self, service: Service, mut more: serde_json::Value) -> Telemetry {
             let sender = Self::sender;
             let Some(port) = self.port else {
                 more["endpoint"] = json!("http://collector.invalid/");
                 let handed = |_| Handed(self.keeps.clone());
-                return Telemetry::set_up(Some(&more), sender, handed);
+                return Telemetry::set_up(Some(&more), sender, handed, service);
             };
             more["endpoint"] = json!(format!("http://127.0.0.1:{port}/"));
-            Telemetry::set_up(Some(&more), sender, Ureq::new)
+            Telemetry::set_up(Some(&more), sender, Ureq::new, service)
         }
 
         /// The Cox that a test's telemetry sends as.
@@ -881,7 +961,8 @@ pub(crate) mod testing {
 
         /// The series `telemetry` sent here by the time it stopped, which
         /// stops it.
-        pub(crate) fn sent_by(&self, telemetry: &Telemetry) -> Vec<Series> {
+        #[must_use]
+        pub fn sent_by(&self, telemetry: &Telemetry) -> Vec<Series> {
             self.sent_with_sender_by(telemetry).1
         }
 
@@ -1019,7 +1100,8 @@ pub(crate) mod testing {
     }
 
     /// The labels of a series, as a test writes them.
-    pub(crate) fn labels(labels: &[(&str, &str)]) -> BTreeMap<String, String> {
+    #[must_use]
+    pub fn labels(labels: &[(&str, &str)]) -> BTreeMap<String, String> {
         labels
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
@@ -1142,6 +1224,7 @@ mod tests {
                 setting.as_ref(),
                 || panic!("a coxd that sends nothing has no need to say which it is"),
                 Ureq::new,
+                Service::Coxd,
             );
             assert!(!telemetry.on(), "{setting:?}");
             telemetry.record(Histogram::SettleDuration, 0.01, &[]);
@@ -1338,6 +1421,64 @@ mod tests {
                 name: "cox.daemon.telemetry.sends".to_owned(),
                 unit: "{send}".to_owned(),
                 labels: labels(&[("signal", "metrics"), ("result", "failed")]),
+                held: Held::Total(1.0),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_process_sends_only_the_instruments_it_records_as_a_service_of_its_own_name() {
+        let collector = Collector::start();
+        let window = collector.window();
+        window.lasted(Histogram::WindowBusy, Duration::from_millis(300), &[]);
+        window.now(Gauge::WindowHungAt, &[]);
+        window.count(Counter::Starts, &[]);
+        window.set(Gauge::Projects, 2.0, &[]);
+        window.record(Histogram::LoopLag, 0.01, &[]);
+        assert!(!window.traces());
+
+        let (sender, sent) = collector.sent_with_sender_by(&window);
+        assert_eq!(sender["service.name"], "cox-window");
+        assert_eq!(sender["service.instance.id"], "an-install");
+        let mut names: Vec<_> = sent.iter().map(|series| series.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["cox.window.busy.duration", "cox.window.hung_at"]);
+
+        let collector = Collector::start();
+        let coxd = collector.telemetry();
+        coxd.lasted(Histogram::WindowBusy, Duration::from_millis(300), &[]);
+        coxd.now(Gauge::WindowHungAt, &[]);
+        coxd.count(Counter::Starts, &[]);
+        let sent = collector.sent_by(&coxd);
+        let names: Vec<_> = sent.iter().map(|series| series.name.as_str()).collect();
+        assert_eq!(names, ["cox.daemon.starts"]);
+    }
+
+    #[test]
+    fn counts_a_send_of_the_window_as_the_windows() {
+        let counted: &'static aside::Aside = Box::leak(Box::default());
+        let client = Ureq {
+            sends: Ureq::of_window(OF_LOGS).sends,
+            ..Ureq::counted_in(OF_LOGS, counted)
+        };
+        let request = Request::post("http://127.0.0.1:1/v1/logs")
+            .body(Bytes::new())
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        assert!(runtime.block_on(client.send_bytes(request)).is_err());
+
+        let collector = Collector::start();
+        let window = collector.window();
+        window.take_in(counted);
+        assert_eq!(
+            collector.sent_by(&window),
+            [Series {
+                name: "cox.window.telemetry.sends".to_owned(),
+                unit: "{send}".to_owned(),
+                labels: labels(&[("signal", "logs"), ("result", "failed")]),
                 held: Held::Total(1.0),
             }]
         );

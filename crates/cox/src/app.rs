@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Application, Bounds, Focusable, WindowBounds, WindowHandle, WindowOptions, actions,
@@ -251,23 +251,12 @@ pub fn run(settings: Settings) -> ExitCode {
     let data = settings.data;
     let behind = settings.behind;
     let mut waiting = crate::waiting::Shown::new(behind);
-    let connected = coxd::storage::path(coxd::storage::Kept::Daemon)
-        .ok_or_else(|| anyhow::anyhow!("there is no place for coxd's socket"))
-        .and_then(|socket| {
-            coxd::daemon::client::connect(
-                &socket,
-                &hello,
-                &|| start_daemon(data.as_deref()),
-                &mut waiting,
-                // The window shows nothing once coxd is gone.
-                cox_core::quit::ask,
-            )
-        });
     let coxd::daemon::client::Connected {
         link,
         from_daemon,
         coxd,
-    } = match connected {
+        ..
+    } = match reach_coxd(&hello, data.as_deref(), &mut waiting) {
         Ok(connected) => connected,
         Err(error) if error.is::<coxd::daemon::client::Quit>() => {
             tracing::info!("{error}");
@@ -323,6 +312,34 @@ pub fn run(settings: Settings) -> ExitCode {
             crate::inspect::start(window, devtools, inspected, cx);
         });
     ExitCode::SUCCESS
+}
+
+/// Reaches coxd, which keeps its data in `data` when given, saying
+/// `hello`, and starting it when none runs, the human seeing a wait for
+/// it on `waiting` (see [`coxd::daemon::client::connect`]). The
+/// telemetry measures how long the window took to come to it.
+fn reach_coxd(
+    hello: &coxd::daemon::wire::Hello,
+    data: Option<&Path>,
+    waiting: &mut crate::waiting::Shown,
+) -> anyhow::Result<coxd::daemon::client::Connected> {
+    let asked = Instant::now();
+    let socket = coxd::storage::path(coxd::storage::Kept::Daemon)
+        .ok_or_else(|| anyhow::anyhow!("there is no place for coxd's socket"))?;
+    let connected = coxd::daemon::client::connect(
+        &socket,
+        hello,
+        &|| start_daemon(data),
+        waiting,
+        // The window shows nothing once coxd is gone.
+        cox_core::quit::ask,
+    )?;
+    crate::telemetry::started(
+        crate::telemetry::window(),
+        asked.elapsed(),
+        connected.reached,
+    );
+    Ok(connected)
 }
 
 /// Starts coxd, as this program run as `cox [--data <dir>] --daemon`,
@@ -393,7 +410,7 @@ fn serve_browser(cef: &Cef, cx: &mut App) {
                 () = cx.background_executor().timer(PUMP_INTERVAL) => {}
                 () = cox_browser::macos::pump_wanted() => {}
             }
-            crate::busy::timed("CEF's turn", || pumped.pump());
+            crate::busy::timed(crate::busy::Work::Cef, || pumped.pump());
         }
     })
     .detach();
@@ -416,15 +433,15 @@ fn quit_when_asked(cx: &mut App) {
 }
 
 /// Shuts the browser down when the app quits, then takes away what this
-/// run kept only while it ran (see [`coxd::scratch`]), and sends the
-/// warnings and the errors the window said that were not sent yet.
+/// run kept only while it ran (see [`coxd::scratch`]), and sends what
+/// the window measured and said that was not sent yet.
 /// Quitting ends the app's run loop, or on macOS the whole process, so
 /// the browsers go before either. coxd, and the chats' agents, go on.
 fn shut_down_on_quit(cef: Cef, cx: &mut App) {
     cx.on_app_quit(move |_| {
         cef.clone().shutdown();
         coxd::scratch::take_away();
-        coxd::telemetry::logs::LINES.stop();
+        crate::telemetry::stop();
         async {}
     })
     .detach();

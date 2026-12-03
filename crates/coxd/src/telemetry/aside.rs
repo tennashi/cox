@@ -4,8 +4,10 @@
 //! wait, and how the sends of the telemetry itself went, on the reader's.
 //!
 //! [`ASIDE`] is the one of the process. coxd's main loop takes it in once
-//! a minute, and as coxd stops. A process that never takes it in, as the
-//! window's, keeps no more than each counter's total and the last
+//! a minute, and as coxd stops. The window takes its own in once a
+//! minute too, for the sends of its telemetry: what only coxd records is
+//! left out there as it is taken in. A process that never takes it in,
+//! as `cox --mcp`, keeps no more than each counter's total and the last
 //! [`MOST`] measurements.
 
 use std::collections::{BTreeMap, VecDeque};

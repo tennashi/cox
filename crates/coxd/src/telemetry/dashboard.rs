@@ -104,12 +104,12 @@ use super::COXD;
 use super::logs::WINDOW;
 
 use super::instruments::{
-    ANSWERED, ANSWERS, ASK, ASKED, CAME, CHECK, CHECKS, CI, CI_TOLD, CLIENT, COLD_PHASE, Counter,
-    ENDED, EVENT, FILE, GH, GH_RESULT, Gauge, HEARD, HELD_BACK, Histogram, Instrument, KEPT,
-    LOGGED, Label, MACHINE, MACHINE_ASK, NOT_KEPT, ON, OPEN_PHASE, OPENED, OPENING, PROCESS_ENDED,
-    PROGRAM, PROJECT, PULL, PUSHED, RESOLVED_BY, RESULT, RESUMED, ROUTE, RUN_BY, SCHEDULED, SCOPE,
-    SENT, SKETCH, SOURCE, STANDS, STATUS, STOPPED, TOKEN, TOLD, TOOL, TRIGGER, Unit, VIEW, WAKE,
-    WHERE, WOKEN_BY, WORKTREE,
+    ADDRESS, ANSWERED, ANSWERS, ASK, ASKED, CAME, CHECK, CHECKS, CI, CI_TOLD, CLIENT, COLD_PHASE,
+    Counter, ENDED, EVENT, FILE, GH, GH_RESULT, Gauge, HEARD, HELD_BACK, Histogram, Instrument,
+    KEPT, LOGGED, Label, MACHINE, MACHINE_ASK, NOT_KEPT, ON, OPEN_PHASE, OPENED, OPENING,
+    PROCESS_ENDED, PROGRAM, PROJECT, PULL, PUSHED, REACHED, RESOLVED_BY, RESULT, RESUMED, ROUTE,
+    RUN_BY, SCHEDULED, SCOPE, SENT, SERVED, SIGNAL, SKETCH, SOURCE, STANDS, STATUS, STOPPED,
+    Service, TOKEN, TOLD, TOOL, TRIGGER, Unit, VIEW, WAKE, WHERE, WOKEN_BY, WORK, WORKTREE,
 };
 
 /// Where the repository holds the dashboards.
@@ -142,8 +142,8 @@ macro_rules! dashboard {
 }
 
 /// Every dashboard: what tells whether Cox is well and busy, what the
-/// agents do, what Cox does by itself, how coxd itself does, and the
-/// phone's page.
+/// agents do, what Cox does by itself, how coxd itself does, how the
+/// window on the Mac does, and the phone's page.
 fn dashboards() -> Vec<Dashboard> {
     vec![
         dashboard!(
@@ -160,6 +160,7 @@ fn dashboards() -> Vec<Dashboard> {
             automation()
         ),
         dashboard!("cox-coxd.json", "cox-coxd", "Cox: coxd", coxd()),
+        dashboard!("cox-window.json", "cox-window", "Cox: window", window()),
         dashboard!(
             "cox-phone.json",
             "cox-phone",
@@ -257,6 +258,10 @@ enum Asked {
 /// The label Prometheus keeps the name of the sender's data folder as,
 /// which the OTLP resource says as `service.instance.id`.
 const INSTANCE: &str = "instance";
+
+/// The label Prometheus keeps the name of the process that sends as,
+/// which the OTLP resource says as `service.name`.
+const JOB: &str = "job";
 
 /// The label Prometheus's `target_info` keeps the sender's machine as,
 /// which the OTLP resource says as `host.name`.
@@ -388,9 +393,15 @@ impl Query {
     /// The series of the instrument's `part` the query is of: those of
     /// the machines chosen on the dashboard, of the projects chosen, for
     /// what is of a project, and of the phones chosen, for what a page
-    /// measures.
+    /// measures. A machine's window and its coxd send as the same
+    /// machine, so what the window records is asked of the window by
+    /// name.
     fn series(&self, part: &str) -> String {
         let mut matchers = vec![format!("{INSTANCE}=~\"$machine\"")];
+        let by = self.instrument().spec().by;
+        if by == Service::Window {
+            matchers.push(format!("{JOB}=\"{}\"", by.name()));
+        }
         for (label, variable) in [(&PROJECT, "project"), (&CLIENT, "client")] {
             if self.has(label) {
                 matchers.push(format!("{}=~\"${variable}\"", label.key));
@@ -744,6 +755,167 @@ fn overview() -> Vec<Row> {
                     Shape::Lines,
                     12,
                     spread(I::LoopLag, &[]),
+                ),
+                panel(
+                    "Times the window's thread stuck for 3 s or more",
+                    Shape::Bars,
+                    12,
+                    vec![Query::changed(Gauge::WindowHungAt, &[]).named("hangs")],
+                ),
+                panel(
+                    "Share of the time the window's thread was too busy to draw",
+                    Shape::Lines,
+                    12,
+                    vec![Query::of(I::WindowBusy, Measure::Total, &[]).named("busy")],
+                ),
+            ],
+        },
+    ]
+}
+
+/// The rows of the window's dashboard: what the human feels at the Mac,
+/// on top, then the pages of the stage, and what the window waits for
+/// and sends.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
+fn window() -> Vec<Row> {
+    use Histogram as I;
+    let sum = |counter, by: &[&'static Label]| vec![Query::counted(counter, Counted::Sum, by)];
+    vec![
+        Row {
+            title: "Whether the window keeps up",
+            open: true,
+            panels: vec![
+                panel(
+                    "Share of the time the window's thread was too busy to draw",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::WindowBusy, Measure::Total, &[]).named("busy")],
+                ),
+                panel(
+                    "Times the thread was busy for 100 ms or more",
+                    Shape::Bars,
+                    8,
+                    vec![Query::of(I::WindowBusy, Measure::Number, &[]).named("busy")],
+                ),
+                panel(
+                    "How long the thread was busy each time",
+                    Shape::Lines,
+                    8,
+                    spread(I::WindowBusy, &[]),
+                ),
+                panel(
+                    "Times the thread stuck for 3 s or more",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::changed(Gauge::WindowHungAt, &[]).named("seen stuck"),
+                        Query::of(I::WindowHang, Measure::Number, &[]).named("free again"),
+                    ],
+                ),
+                panel(
+                    "How long the thread stuck each time",
+                    Shape::Lines,
+                    8,
+                    spread(I::WindowHang, &[]),
+                ),
+                panel(
+                    "How long the window takes to draw itself",
+                    Shape::Lines,
+                    8,
+                    spread(I::WindowDraw, &[]),
+                ),
+                panel(
+                    "Draws of the window in a second",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::WindowDraw, Measure::Events, &[]).named("draws")],
+                ),
+                panel(
+                    "Share of the time named work kept the thread, by work",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::of(I::WindowWork, Measure::Total, &[&WORK])],
+                ),
+                panel(
+                    "How long named work kept the thread, by work",
+                    Shape::Lines,
+                    8,
+                    spread(I::WindowWork, &[&WORK]),
+                ),
+            ],
+        },
+        Row {
+            title: "The pages of the stage",
+            open: true,
+            panels: vec![
+                panel(
+                    "How long a page takes to paint after the wheel turns",
+                    Shape::Lines,
+                    8,
+                    spread(I::WheelWait, &[]),
+                ),
+                panel(
+                    "Times a page stuck under the wheel for 50 ms or more",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::counted(Counter::PageStuck, Counted::Sum, &[]).named("stuck"),
+                        Query::of(I::WheelWait, Measure::Number, &[]).named("pictures waited for"),
+                    ],
+                ),
+                panel(
+                    "Times a page stuck under the wheel, in a second",
+                    Shape::Lines,
+                    8,
+                    vec![Query::counted(Counter::PageStuck, Counted::Rate, &[]).named("stuck")],
+                ),
+                panel(
+                    "How long an answer to a cox: address takes, by address",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::AddressDuration, P95, &[&ADDRESS])],
+                ),
+                panel(
+                    "Answers to cox: addresses in a second, by address",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::of(I::AddressDuration, Measure::Events, &[&ADDRESS])],
+                ),
+                panel(
+                    "cox: addresses asked for with nothing there, by address",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::of(I::AddressDuration, Measure::Number, &[&ADDRESS])
+                            .only(&SERVED, "no"),
+                    ],
+                ),
+            ],
+        },
+        Row {
+            title: "coxd, and the window's telemetry",
+            open: false,
+            panels: vec![
+                panel(
+                    "Starts of the window, by how it came to coxd",
+                    Shape::Bars,
+                    8,
+                    vec![Query::changed(Gauge::WindowStartedAt, &[&REACHED])],
+                ),
+                panel(
+                    "How long the window that runs waited for coxd as it started",
+                    Shape::Lines,
+                    8,
+                    vec![Query::held(Gauge::DaemonWait, &[&REACHED])],
+                ),
+                panel(
+                    "Sends of the window's telemetry, by what and how they went",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::WindowTelemetrySends, &[&SIGNAL, &SENT]),
                 ),
             ],
         },
@@ -1951,6 +2123,7 @@ fn a_dashboard_lets_the_human_choose_what_its_panels_are_of() {
     assert_eq!(chosen("cox-agents.json"), ["machine", "project"]);
     assert_eq!(chosen("cox-automation.json"), ["machine", "project"]);
     assert_eq!(chosen("cox-coxd.json"), ["machine", "project"]);
+    assert_eq!(chosen("cox-window.json"), ["machine"]);
     assert_eq!(
         chosen("cox-overview.json"),
         ["machine", "project", "client"]
@@ -2353,5 +2526,24 @@ fn the_logs_are_asked_of_loki_by_the_machine_and_the_project_chosen() {
                 assert!(variables.contains(&"machine") && variables.contains(&"project"));
             }
         }
+    }
+}
+
+#[test]
+fn what_the_window_records_is_asked_of_the_window_of_the_machine_chosen() {
+    let busy = Query::of(Histogram::WindowBusy, Measure::Total, &[]);
+    assert_eq!(
+        busy.expr("5m"),
+        "sum(rate(cox_window_busy_duration_seconds_sum\
+         {instance=~\"$machine\", job=\"cox-window\"}[5m]))"
+    );
+    let lag = Query::of(Histogram::LoopLag, Measure::Total, &[]);
+    assert!(!lag.expr("5m").contains(JOB), "{}", lag.expr("5m"));
+    for (title, expr) in every_expr() {
+        assert_eq!(
+            expr.contains("cox_window_"),
+            expr.contains("job=\"cox-window\""),
+            "{title}: {expr}"
+        );
     }
 }

@@ -1,7 +1,7 @@
-//! The table of what coxd and the phone's page measure of themselves:
-//! each instrument's kind and name, its unit, which sets a histogram's
-//! buckets, and the labels a measurement carries, each with the values it
-//! may take.
+//! The table of what coxd, the window and the phone's page measure of
+//! themselves: each instrument's kind and name, its unit, which sets a
+//! histogram's buckets, the labels a measurement carries, each with the
+//! values it may take, and which process records it (see [`Service`]).
 //!
 //! The table is the one place that says them. coxd records by
 //! [`Histogram`], [`Counter`] or [`Gauge`], each of which [`Telemetry`]
@@ -722,6 +722,69 @@ pub const SENT: Label = Label {
     values: Values::Listed(&["ok", "refused", "failed"]),
 };
 
+/// Work the window's thread did that Cox times by name: a turn it gave
+/// CEF.
+pub const WORK: Label = Label {
+    key: "work",
+    values: Values::Listed(&["cef"]),
+};
+
+/// What a page of the stage asked for at a `cox:` address, as the
+/// pattern of the address: what Cox knows at `cox://api/<what>`, by the
+/// first part of its path alone, a file of a page Cox has built in, or a
+/// file of a plugin of the project's, whose name is not told.
+pub const ADDRESS: Label = Label {
+    key: "address",
+    values: Values::Listed(&[
+        "api/theme.css",
+        "api/media",
+        "api/map",
+        "api/wiki",
+        "api/triggers",
+        "api/activity",
+        "api/project-wiki",
+        "api/raw",
+        "api/project-raw",
+        "page",
+        "plugin",
+    ]),
+};
+
+/// Whether there was something at the address a page asked for.
+pub const SERVED: Label = Label {
+    key: "served",
+    values: Values::Listed(&["yes", "no"]),
+};
+
+/// How the window came to the coxd it shows the chats of: it joined the
+/// one that ran, it started one, it had the one that ran stop and
+/// started its own, or it waited for the one that ran to end its work
+/// first.
+pub const REACHED: Label = Label {
+    key: "reached",
+    values: Values::Listed(&["joined", "started", "replaced", "waited"]),
+};
+
+/// The process of Cox that records an instrument, and sends it as the
+/// service of its name: coxd, or the window. A process makes only its
+/// own instruments, so that no series is sent that stays empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    Coxd,
+    Window,
+}
+
+impl Service {
+    /// The name it sends as, which OpenTelemetry calls `service.name`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Coxd => super::COXD,
+            Self::Window => super::logs::WINDOW,
+        }
+    }
+}
+
 /// How an instrument keeps what is recorded on it, which is also how it
 /// is recorded and how it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -763,6 +826,8 @@ pub struct Spec {
     /// measures. Its first label is then [`CLIENT`], which coxd gives,
     /// and the page says the rest.
     pub page: Option<&'static str>,
+    /// The process that records it.
+    pub by: Service,
 }
 
 impl Spec {
@@ -784,6 +849,17 @@ impl Spec {
     }
 }
 
+/// The process a line of the table says records its instrument: coxd,
+/// unless the line ends in `by` and another.
+macro_rules! by {
+    () => {
+        Service::Coxd
+    };
+    ($by:ident) => {
+        Service::$by
+    };
+}
+
 /// Declares the instruments of one kind as an enum, one variant for each
 /// line, with what the table says of each.
 macro_rules! kind {
@@ -792,7 +868,8 @@ macro_rules! kind {
         $kind:ident {$(
             $(#[$doc:meta])*
             $instrument:ident =
-                $name:literal, $unit:ident $(($things:literal))?, [$($label:ident),*], $page:expr;
+                $name:literal, $unit:ident $(($things:literal))?, [$($label:ident),*], $page:expr
+                $(, by $by:ident)?;
         )*}
     ) => {
         $(#[$of])*
@@ -815,6 +892,7 @@ macro_rules! kind {
                         unit: Unit::$unit $(($things))?,
                         labels: &[$(&$label,)*],
                         page: $page,
+                        by: by!($($by)?),
                     },)*
                 }
             }
@@ -824,23 +902,25 @@ macro_rules! kind {
 
 /// Declares [`Histogram`], [`Counter`] and [`Gauge`], and [`Instrument`],
 /// which is any of them, so that the instruments and the table cannot
-/// differ. Only a histogram has a name the page reports it by.
+/// differ. Only a histogram has a name the page reports it by. A line
+/// that ends in `by Window` is of an instrument the window records, and
+/// every other of one coxd does (see [`Service`]).
 macro_rules! instruments {
     (
         histograms {$(
             $(#[$histogram_doc:meta])*
             $histogram:ident = $histogram_name:literal, $histogram_unit:ident,
-                [$($histogram_label:ident),*], $page:expr;
+                [$($histogram_label:ident),*], $page:expr $(, by $histogram_by:ident)?;
         )*}
         counters {$(
             $(#[$counter_doc:meta])*
             $counter:ident = $counter_name:literal, $counter_unit:ident $(($counted:literal))?,
-                [$($counter_label:ident),*];
+                [$($counter_label:ident),*] $(, by $counter_by:ident)?;
         )*}
         gauges {$(
             $(#[$gauge_doc:meta])*
             $gauge:ident = $gauge_name:literal, $gauge_unit:ident $(($held:literal))?,
-                [$($gauge_label:ident),*];
+                [$($gauge_label:ident),*] $(, by $gauge_by:ident)?;
         )*}
     ) => {
         kind! {
@@ -853,7 +933,8 @@ macro_rules! instruments {
             /// [`Telemetry::amount`]: super::Telemetry::amount
             Histogram {$(
                 $(#[$histogram_doc])*
-                $histogram = $histogram_name, $histogram_unit, [$($histogram_label),*], $page;
+                $histogram = $histogram_name, $histogram_unit, [$($histogram_label),*], $page
+                    $(, by $histogram_by)?;
             )*}
         }
         kind! {
@@ -864,7 +945,8 @@ macro_rules! instruments {
             /// [`Telemetry::add`]: super::Telemetry::add
             Counter {$(
                 $(#[$counter_doc])*
-                $counter = $counter_name, $counter_unit $(($counted))?, [$($counter_label),*], None;
+                $counter = $counter_name, $counter_unit $(($counted))?, [$($counter_label),*], None
+                    $(, by $counter_by)?;
             )*}
         }
         kind! {
@@ -874,7 +956,8 @@ macro_rules! instruments {
             /// [`Telemetry::set`]: super::Telemetry::set
             Gauge {$(
                 $(#[$gauge_doc])*
-                $gauge = $gauge_name, $gauge_unit $(($held))?, [$($gauge_label),*], None;
+                $gauge = $gauge_name, $gauge_unit $(($held))?, [$($gauge_label),*], None
+                    $(, by $gauge_by)?;
             )*}
         }
 
@@ -1009,6 +1092,26 @@ instruments! {
         /// How late a timer of the page's thread fired: the most in each
         /// report.
         PageLag = "cox.phone.page.lag", Seconds, [CLIENT], Some("lag");
+        /// How long the window's thread was busy, each time it was for a
+        /// tenth of a second or more: nothing on the window moved then.
+        WindowBusy = "cox.window.busy.duration", Seconds, [], None, by Window;
+        /// How long work Cox times by name kept the window's thread, each
+        /// time it did for a tenth of a second or more.
+        WindowWork = "cox.window.work.duration", Seconds, [WORK], None, by Window;
+        /// How long the window's thread stuck, each time it did for three
+        /// seconds or more, told once it was free.
+        WindowHang = "cox.window.hang.duration", LongSeconds, [], None, by Window;
+        /// How long the window took to draw itself, from when it started
+        /// to lay itself out until it had painted, before the picture
+        /// went to the screen.
+        WindowDraw = "cox.window.draw.duration", Seconds, [], None, by Window;
+        /// How long a page of the stage took to paint after the wheel
+        /// first turned on it since its last picture.
+        WheelWait = "cox.window.page.wheel.wait", Seconds, [], None, by Window;
+        /// How long the window took to answer a page of the stage that
+        /// asked for a `cox:` address.
+        AddressDuration = "cox.window.address.duration", Seconds, [ADDRESS, SERVED], None,
+            by Window;
     }
     counters {
         /// How often coxd started.
@@ -1054,6 +1157,12 @@ instruments! {
         PushHeld = "cox.push.held", Things("{push}"), [HELD_BACK];
         /// How often Cox asked something of the coxd of another machine.
         MachineAsks = "cox.machine.asks", Things("{ask}"), [MACHINE_ASK];
+        /// How often a page of the stage took long enough to paint after
+        /// the wheel turned for the human to see it stuck.
+        PageStuck = "cox.window.page.stuck", Things("{wait}"), [], by Window;
+        /// How often the window sent its telemetry.
+        WindowTelemetrySends = "cox.window.telemetry.sends", Things("{send}"), [SIGNAL, SENT],
+            by Window;
     }
     gauges {
         /// How many projects coxd knows.
@@ -1078,6 +1187,19 @@ instruments! {
         Machines = "cox.machines", Things("{machine}"), [MACHINE];
         /// How many chats on other machines are owed an order not taken.
         MachineOrders = "cox.machine.orders.waiting", Things("{chat}"), [];
+        /// When the window last started, told once it came to coxd. Each
+        /// start sets another value, which is how starts are counted: a
+        /// window starts again too often for a counter that counts one
+        /// in each run to tell them.
+        WindowStartedAt = "cox.window.started_at", Moment, [REACHED], by Window;
+        /// How long the window that runs took to come to coxd as it
+        /// started.
+        DaemonWait = "cox.window.daemon.wait", LongSeconds, [REACHED], by Window;
+        /// When the window's thread was last seen stuck for three seconds
+        /// or more, set while it is stuck. Each hang sets another value,
+        /// which is how hangs are counted, one that ends as the human
+        /// quits Cox too.
+        WindowHungAt = "cox.window.hung_at", Moment, [], by Window;
     }
 }
 
@@ -1196,6 +1318,20 @@ mod tests {
     }
 
     #[test]
+    fn the_window_records_the_instruments_named_for_it_and_coxd_the_rest() {
+        for instrument in Instrument::ALL {
+            let spec = instrument.spec();
+            let by = if spec.name.starts_with("cox.window.") {
+                Service::Window
+            } else {
+                Service::Coxd
+            };
+            assert_eq!(spec.by, by, "{}", spec.name);
+        }
+        assert_eq!(Service::Window.name(), "cox-window");
+    }
+
+    #[test]
     fn no_gauge_is_in_the_unit_prometheus_names_a_ratio_by() {
         for gauge in Gauge::ALL {
             let spec = gauge.spec();
@@ -1275,6 +1411,20 @@ mod tests {
             Ended::Other,
         ] {
             assert_eq!(ENDED.value(how.word(), &none), how.word());
+        }
+    }
+
+    #[test]
+    fn the_labels_list_the_ways_a_window_reaches_coxd() {
+        use crate::daemon::client::Reached;
+        let none = ProjectNames::default();
+        for reached in [
+            Reached::Joined,
+            Reached::Started,
+            Reached::Replaced,
+            Reached::Waited,
+        ] {
+            assert_eq!(REACHED.value(reached.word(), &none), reached.word());
         }
     }
 

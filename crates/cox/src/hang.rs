@@ -9,7 +9,10 @@
 //! [`AGAIN_AFTER`]. It says nothing in the log while the thread is stuck,
 //! as that may be what it is stuck on; once the thread is free, it says how
 //! long it stuck and where the samples are. Cox keeps the last [`KEPT`] of
-//! the files, and `cox --inspect frames` tells them.
+//! the files, and `cox --inspect frames` tells them. The telemetry is
+//! told when the thread was seen stuck as it is seen, from this thread,
+//! so that a hang the human ends by quitting Cox is still sent, and
+//! measures how long it stuck once it is free.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -18,6 +21,8 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use coxd::telemetry::{Gauge, Histogram, Telemetry};
 
 /// How long the window's thread is busy before it counts as stuck.
 pub const STUCK_AFTER: Duration = Duration::from_secs(3);
@@ -86,8 +91,9 @@ pub struct Stuck {
 }
 
 /// Starts watching the window's thread, keeping the samples of it stuck in
-/// `directory`, the run's log's, beside `run`'s log.
-pub fn watch(directory: &Path, run: &Path) {
+/// `directory`, the run's log's, beside `run`'s log, and measuring on
+/// `telemetry` how often and how long it stuck.
+pub fn watch(directory: &Path, run: &Path, telemetry: Telemetry) {
     let Some(run) = run.file_stem().and_then(|stem| stem.to_str()) else {
         return;
     };
@@ -103,19 +109,22 @@ pub fn watch(directory: &Path, run: &Path) {
             sample(&directory, &run)
         },
         |stuck| tell(&stuck),
+        telemetry,
     );
 }
 
 /// Watches `heart` on a thread of its own: once it has not beat for
 /// `after`, takes a `sample`, and another once it has not for `again`, and
 /// once it beats again, tells `freed` how long it stuck. Nothing else is
-/// done while it is stuck.
+/// done while it is stuck, but to tell `telemetry` when, which measures
+/// how long it stuck once it is free.
 fn guard(
     heart: &'static Heart,
     after: Duration,
     again: Duration,
     mut sample: impl FnMut() -> Result<PathBuf, String> + Send + 'static,
     mut freed: impl FnMut(Stuck) + Send + 'static,
+    telemetry: Telemetry,
 ) {
     let look_every = LOOK_EVERY.min(after / 4);
     let spawned = thread::Builder::new()
@@ -130,10 +139,13 @@ fn guard(
                     None if quiet >= after => {
                         heart.longest_quiet();
                         stuck = Some((last, vec![sample()]));
+                        telemetry.now(Gauge::WindowHungAt, &[]);
                     }
                     Some((since, samples)) if last != *since => {
+                        let lasted = heart.longest_quiet();
+                        telemetry.lasted(Histogram::WindowHang, lasted, &[]);
                         freed(Stuck {
-                            lasted: heart.longest_quiet(),
+                            lasted,
                             samples: std::mem::take(samples),
                         });
                         stuck = None;
@@ -274,15 +286,31 @@ pub fn block_when_asked(cx: &mut gpui::App) {
 mod tests {
     use std::sync::mpsc;
 
+    use coxd::telemetry::testing::Collector;
     use coxd::testing::TempDir;
 
     use super::*;
+    use crate::telemetry::testing::sent;
 
-    /// A heart of a test's own, which beat once, with a guard that samples
-    /// into `folder` and says each sample and each time it is freed.
+    /// [`measured`], measuring nothing.
     fn guarded(
         folder: &Path,
         again: Duration,
+    ) -> (
+        &'static Heart,
+        mpsc::Receiver<PathBuf>,
+        mpsc::Receiver<Stuck>,
+    ) {
+        measured(folder, again, Telemetry::off())
+    }
+
+    /// A heart of a test's own, which beat once, with a guard that samples
+    /// into `folder` and says each sample and each time it is freed, and
+    /// measures on `telemetry`.
+    fn measured(
+        folder: &Path,
+        again: Duration,
+        telemetry: Telemetry,
     ) -> (
         &'static Heart,
         mpsc::Receiver<PathBuf>,
@@ -308,6 +336,7 @@ mod tests {
             move |stuck| {
                 let _ = says_freed.send(stuck);
             },
+            telemetry,
         );
         (heart, samples, frees)
     }
@@ -331,6 +360,28 @@ mod tests {
         assert!(stuck.lasted >= Duration::from_millis(100), "{stuck:?}");
         assert_eq!(kept(folder.path()), [sample]);
         assert!(samples.try_recv().is_err(), "sampled once");
+    }
+
+    #[test]
+    fn a_stuck_thread_is_told_when_it_is_seen_and_how_long_it_stuck_once_free() {
+        let folder = TempDir::new();
+        let collector = Collector::start();
+        let telemetry = collector.window();
+        let (heart, samples, frees) =
+            measured(folder.path(), Duration::from_hours(1), telemetry.clone());
+        samples.recv_timeout(WAIT).expect("sampled");
+        heart.beat();
+        frees.recv_timeout(WAIT).expect("told once free");
+
+        let sent = sent(&collector, &telemetry);
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[0], ("cox.window.hang.duration{}".to_owned(), 1.0));
+        let (seen, at) = &sent[1];
+        assert_eq!(seen, "cox.window.hung_at{}");
+        let now = jiff::Timestamp::now().as_second();
+        #[expect(clippy::cast_possible_truncation, reason = "seconds since 1970")]
+        let ago = now - *at as i64;
+        assert!((0..120).contains(&ago), "{sent:?}");
     }
 
     #[test]
