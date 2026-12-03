@@ -468,7 +468,11 @@ It holds five dashboards:
   then a cold start of the phone's page, and how late `coxd`'s thread
   comes back to a timer.
 - "Cox: agents" tells everything Cox measures of what your agents do, by
-  project.
+  project. Its row "Slow turns" lists the traces of the turns that took
+  a minute or longer, from a Tempo data source whose uid is `tempo`, each
+  a link to where the turn's time went. This Grafana has none, so the
+  row is folded and says so when opened: it is for a Grafana that has a
+  Tempo, as an LGTM stack's.
 - "Cox: automation" tells what Cox does by itself while you do not look:
   the subagents, the triggers and the schedules, the standing thread,
   the pull requests and their CI, the pushes to the phones, and the

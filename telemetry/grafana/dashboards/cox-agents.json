@@ -378,18 +378,60 @@
     {
       "id": 7,
       "type": "row",
-      "title": "Tool calls",
-      "collapsed": false,
+      "title": "Slow turns",
+      "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 17
       },
+      "panels": [
+        {
+          "id": 8,
+          "type": "table",
+          "title": "Turns that took a minute or longer: open one to see where its time went",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 18
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "tempo",
+                "uid": "tempo"
+              },
+              "queryType": "traceql",
+              "query": "{resource.service.name=\"coxd\" && resource.service.instance.id=~\"${machine:regex}\" && name=\"turn\" && span.project=~\"${project:regex}\" && duration>=1m}",
+              "tableType": "traces",
+              "limit": 50
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Tool calls",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
       "panels": []
     },
     {
-      "id": 8,
+      "id": 10,
       "type": "bargauge",
       "title": "Tool calls, by kind and how they ended",
       "datasource": {
@@ -400,7 +442,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 18
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -443,7 +485,7 @@
       ]
     },
     {
-      "id": 9,
+      "id": 11,
       "type": "timeseries",
       "title": "Tool calls over time, by project",
       "datasource": {
@@ -454,7 +496,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 18
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -499,7 +541,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 12,
       "type": "timeseries",
       "title": "How long a tool call takes, by kind",
       "datasource": {
@@ -510,7 +552,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 18
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -555,7 +597,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 13,
       "type": "row",
       "title": "Waiting for the human",
       "collapsed": false,
@@ -563,12 +605,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 43
       },
       "panels": []
     },
     {
-      "id": 12,
+      "id": 14,
       "type": "bargauge",
       "title": "What the agents asked, by who answers",
       "datasource": {
@@ -579,7 +621,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 27
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -622,7 +664,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 15,
       "type": "timeseries",
       "title": "How long the human takes to answer",
       "datasource": {
@@ -633,7 +675,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 27
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -689,7 +731,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 16,
       "type": "bargauge",
       "title": "Asked of the human, by project and whether they answered",
       "datasource": {
@@ -700,7 +742,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 27
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -743,7 +785,7 @@
       ]
     },
     {
-      "id": 15,
+      "id": 17,
       "type": "row",
       "title": "What the agents spend",
       "collapsed": false,
@@ -751,12 +793,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 52
       },
       "panels": []
     },
     {
-      "id": 16,
+      "id": 18,
       "type": "timeseries",
       "title": "Tokens spent in a second, by kind",
       "datasource": {
@@ -767,7 +809,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 36
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -812,7 +854,7 @@
       ]
     },
     {
-      "id": 17,
+      "id": 19,
       "type": "bargauge",
       "title": "Tokens spent, by project and kind",
       "datasource": {
@@ -823,7 +865,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 36
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -866,7 +908,7 @@
       ]
     },
     {
-      "id": 18,
+      "id": 20,
       "type": "bargauge",
       "title": "Cost, by project",
       "datasource": {
@@ -877,7 +919,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 36
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -920,7 +962,7 @@
       ]
     },
     {
-      "id": 19,
+      "id": 21,
       "type": "timeseries",
       "title": "Cost at this pace, in dollars an hour, by project",
       "datasource": {
@@ -931,7 +973,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 44
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -976,7 +1018,7 @@
       ]
     },
     {
-      "id": 20,
+      "id": 22,
       "type": "timeseries",
       "title": "How full the context is, by project",
       "datasource": {
@@ -987,7 +1029,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 44
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1043,7 +1085,7 @@
       ]
     },
     {
-      "id": 21,
+      "id": 23,
       "type": "bargauge",
       "title": "Compactions of the context, by what started them and how they ended",
       "datasource": {
@@ -1054,7 +1096,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 44
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1097,7 +1139,7 @@
       ]
     },
     {
-      "id": 22,
+      "id": 24,
       "type": "row",
       "title": "Starting an agent",
       "collapsed": false,
@@ -1105,12 +1147,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 69
       },
       "panels": []
     },
     {
-      "id": 23,
+      "id": 25,
       "type": "bargauge",
       "title": "Agents that started, by project and how the session opened",
       "datasource": {
@@ -1121,7 +1163,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 53
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
@@ -1164,7 +1206,7 @@
       ]
     },
     {
-      "id": 24,
+      "id": 26,
       "type": "timeseries",
       "title": "How long an agent takes to start, by how the session opened",
       "datasource": {
@@ -1175,7 +1217,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 53
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
@@ -1231,7 +1273,7 @@
       ]
     },
     {
-      "id": 25,
+      "id": 27,
       "type": "bargauge",
       "title": "Agents that did not start, by project",
       "datasource": {
@@ -1242,7 +1284,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 53
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
