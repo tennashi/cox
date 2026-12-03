@@ -48,7 +48,7 @@ pub mod wire;
 
 pub use launcher::{Launcher, hands_off, session_meta};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -77,6 +77,7 @@ use crate::chat::sketch::{self, Sketch};
 use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
+use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
 use crate::telemetry::{Gauge, Histogram, Telemetry};
 use crate::terminal::run_unseen;
 use crate::trigger::By;
@@ -951,6 +952,9 @@ pub struct Daemon {
     phones: Option<Rc<phone::Phones>>,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
+    /// How many chats whose agent runs the telemetry was last told, by
+    /// what it tells their project as and how they stand.
+    chats_told: BTreeMap<(String, &'static str), u32>,
     /// What keeps the Mac from idle sleep while a chat is at work (see
     /// [`crate::awake`]): nothing, unless coxd runs as a process of its
     /// own.
@@ -1167,6 +1171,7 @@ impl Daemon {
             push: None,
             phones: None,
             telemetry: Telemetry::off(),
+            chats_told: BTreeMap::new(),
             awake: crate::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
@@ -4705,20 +4710,90 @@ impl Daemon {
             self.tell(FromDaemon::Reveal { key });
         }
         self.tell_homes();
-        if self.telemetry.on() {
-            let known = || self.projects.iter().filter(|project| !project.deleted);
-            self.telemetry
-                .know_projects(known().map(|project| project.name.as_str()));
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a number of projects too large to be whole is left out anyway"
-            )]
-            let projects = known().filter(|project| project.id.is_some()).count() as f64;
-            self.telemetry.set(Gauge::Projects, projects, &[]);
-        }
         let now = Instant::now();
+        self.measure(now);
         let at_work = self.every().any(|slot| slot.at_work(now));
         self.awake.hold(at_work);
+    }
+
+    /// Tells the telemetry what the chats' agents did since it was last
+    /// told, each as of its chat's project, and how many projects and
+    /// chats there are at `now`.
+    fn measure(&mut self, now: Instant) {
+        let mut measured = Vec::new();
+        for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
+            if let Some(chat) = &mut slot.chat {
+                let project = slot.project;
+                measured.extend(chat.take_measured().into_iter().map(|one| (project, one)));
+            }
+        }
+        if !self.telemetry.on() {
+            return;
+        }
+        let known = || self.projects.iter().filter(|project| !project.deleted);
+        // A gauge tells its last value for a project that went away until
+        // it is set again, so it is set to none while the telemetry still
+        // tells the project by its name.
+        let gone =
+            |project: &str| project != OTHER_PROJECT && !known().any(|known| known.name == project);
+        for (project, stands) in self.chats_told.keys() {
+            if gone(project) {
+                self.telemetry.set(Gauge::Chats, 0.0, &[project, stands]);
+            }
+        }
+        self.telemetry
+            .know_projects(known().map(|project| project.name.as_str()));
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a number of projects too large to be whole is left out anyway"
+        )]
+        let projects = known().filter(|project| project.id.is_some()).count() as f64;
+        self.telemetry.set(Gauge::Projects, projects, &[]);
+        for (project, measured) in measured {
+            measured.record(&self.telemetry, &self.projects[project].name);
+        }
+        let chats = self.chats_standing(now);
+        let unnamed = self
+            .chats_told
+            .keys()
+            .filter(|told| told.0 == OTHER_PROJECT && !chats.contains_key(told))
+            .map(|told| (told, &0));
+        for (told, count) in chats.iter().chain(unnamed) {
+            if self.chats_told.get(told) != Some(count) {
+                let (project, stands) = told;
+                self.telemetry
+                    .set(Gauge::Chats, f64::from(*count), &[project, stands]);
+            }
+        }
+        self.chats_told = chats;
+    }
+
+    /// How many chats whose agent runs there are at `now`, by what the
+    /// telemetry tells their project as and how they stand: none too, for
+    /// each project there is.
+    fn chats_standing(&self, now: Instant) -> BTreeMap<(String, &'static str), u32> {
+        const STANDS: [&str; 3] = ["at_work", "asking", "idle"];
+        let told = |project: &Project| self.telemetry.project(&project.name).into_owned();
+        let mut chats: BTreeMap<_, _> = self
+            .projects
+            .iter()
+            .filter(|project| !project.deleted)
+            .flat_map(|project| STANDS.map(|stands| ((told(project), stands), 0)))
+            .collect();
+        for slot in self.every() {
+            let stands = if slot.state == State::Asking {
+                "asking"
+            } else if slot.at_work(now) {
+                "at_work"
+            } else if slot.chat.as_ref().is_some_and(Chat::is_open) {
+                "idle"
+            } else {
+                continue;
+            };
+            let project = told(&self.projects[slot.project]);
+            *chats.entry((project, stands)).or_default() += 1;
+        }
+        chats
     }
 
     /// How the chat of `slot` stands, as the window lists it: one whose
@@ -5108,6 +5183,7 @@ mod tests {
     use super::wire::Version;
     use super::*;
     use crate::agent::mcp::{Gives, Relayed};
+    use crate::telemetry::testing::{Collector, Held, Series, labels};
     use crate::testing::TempDir;
 
     /// No agents, for a daemon whose chats stay closed.
@@ -12798,6 +12874,412 @@ mod tests {
             daemon.detach();
             finds(&mut daemon, &mut heard).await;
             assert_eq!(pill(&daemon), unseen(1, 0));
+        });
+    }
+
+    /// A daemon whose chats' agents `agents` plays, which sends its
+    /// telemetry to `collector`, set up as a `settings.json` would have
+    /// it that says `more`.
+    fn metered_daemon(
+        home: &TempDir,
+        agents: &Rc<PlayedAgents>,
+        collector: &Collector,
+        more: serde_json::Value,
+    ) -> (Daemon, UnboundedReceiver<Internal>) {
+        storage::keep_on_this_thread(Some(home.join("data")));
+        crate::trash::keep_on_this_thread(Some(home.join("Trash")));
+        let (mut daemon, heard) = played_daemon(home, agents);
+        daemon.telemetry = collector.telemetry_with(more);
+        (daemon, heard)
+    }
+
+    /// Opens a chat in the project of the folder `name` of `home`, made
+    /// if it is not there, and answers its key.
+    async fn chat_in(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        home: &TempDir,
+        name: &str,
+    ) -> u64 {
+        let folder = home.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        daemon.act(ToDaemon::Open {
+            folder: Some(folder),
+        });
+        pump(daemon, heard).await;
+        daemon.chats.last().unwrap().key
+    }
+
+    /// Has the agent started `at`th tell `events`, and the daemon hear
+    /// them.
+    async fn told(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        at: usize,
+        events: impl IntoIterator<Item = AgentEvent>,
+    ) {
+        tells(&agents.0.borrow()[at], events);
+        pump(daemon, heard).await;
+    }
+
+    /// What the series of the instrument `name` whose labels are `with`
+    /// holds, of those `sent`.
+    fn held(sent: &[Series], name: &str, with: &[(&str, &str)]) -> Option<Held> {
+        let with = labels(with);
+        let mut of: Vec<_> = sent
+            .iter()
+            .filter(|series| series.name == name && series.labels == with)
+            .collect();
+        assert!(of.len() <= 1, "{of:?}");
+        of.pop().map(|series| series.held)
+    }
+
+    fn opened_new() -> AgentEvent {
+        AgentEvent::Opened {
+            id: "session".to_owned(),
+            how: crate::agent::Opened::New,
+            steers: false,
+        }
+    }
+
+    fn asks_permission() -> AgentEvent {
+        AgentEvent::PermissionRequest {
+            id: "rm".to_owned(),
+            title: Some("rm -rf build".to_owned()),
+            content: None,
+            options: vec!["Allow".to_owned(), "Reject".to_owned()],
+        }
+    }
+
+    fn usage(used: u64, micros: u64) -> AgentEvent {
+        AgentEvent::Usage(cox_acp::Usage {
+            used,
+            size: 200_000,
+            cost: Some(cox_acp::Microdollars(micros)),
+        })
+    }
+
+    /// The series `sent` of the instruments whose names start with `of`,
+    /// each as its name with its labels, and what it holds.
+    fn series_of(sent: &[Series], of: &str) -> Vec<(String, Held)> {
+        let mut series: Vec<_> = sent
+            .iter()
+            .filter(|series| series.name.starts_with(of))
+            .map(|series| {
+                let labels: Vec<_> = series
+                    .labels
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect();
+                let name = format!("{}{{{}}}", series.name, labels.join(","));
+                (name, series.held)
+            })
+            .collect();
+        series.sort_by(|one, other| one.0.cmp(&other.0));
+        series
+    }
+
+    /// Has the agent of the chat `key`, the first that started, take a
+    /// turn in which it does a thing of each kind the telemetry is told,
+    /// and the human answer what it asks.
+    async fn a_turn_of_every_kind(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        key: u64,
+    ) {
+        let tool = |id: &str, kind, result| AgentEvent::ToolCall {
+            id: id.to_owned(),
+            title: None,
+            kind,
+            content: None,
+            result,
+        };
+        told(daemon, heard, agents, 0, [opened_new()]).await;
+        submit(daemon, key);
+        let works = [
+            usage(50_000, 250_000),
+            AgentEvent::ThoughtText("Hm.".to_owned()),
+            tool("test", Some(cox_acp::ToolKind::Execute), None),
+            tool("test", None, Some(ToolCallResult::Completed)),
+            tool(
+                "read",
+                Some(cox_acp::ToolKind::Read),
+                Some(ToolCallResult::Failed),
+            ),
+            tool("mcp", None, Some(ToolCallResult::Completed)),
+            AgentEvent::PermissionDecided {
+                id: "ls".to_owned(),
+                title: None,
+                content: None,
+                options: vec!["Allow".to_owned()],
+                chosen: 0,
+            },
+            asks_permission(),
+        ];
+        told(daemon, heard, agents, 0, works).await;
+        daemon.act(ToDaemon::Choose { key, index: 0 });
+        let asks = AgentEvent::Question {
+            message: "Which?".to_owned(),
+            questions: Vec::new(),
+        };
+        told(daemon, heard, agents, 0, [asks]).await;
+        daemon.act(ToDaemon::AnswerQuestion {
+            key,
+            answer: cox_core::entry::QuestionAnswer::Declined,
+        });
+        let ends = [
+            AgentEvent::Compacted(cox_acp::Compaction {
+                trigger: Some(cox_acp::CompactionTrigger::Automatic),
+                before: Some(190_000),
+                after: Some(20_000),
+                took: None,
+                failed: None,
+            }),
+            AgentEvent::TurnTokens(cox_acp::Tokens {
+                input: 1200,
+                output: 300,
+                cache_read: 40_000,
+                cache_write: 0,
+            }),
+            usage(20_000, 400_000),
+            AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+        ];
+        told(daemon, heard, agents, 0, ends).await;
+    }
+
+    #[test]
+    fn the_telemetry_is_told_what_a_chat_s_agent_does_as_of_its_project() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            a_turn_of_every_kind(&mut daemon, &mut heard, &agents, key).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let measured = |times| Held::Measurements(times);
+            let expected = [
+                (
+                    "ask.wait{answered=yes,asked=permission,project=shop}",
+                    measured(1),
+                ),
+                (
+                    "ask.wait{answered=yes,asked=question,project=shop}",
+                    measured(1),
+                ),
+                (
+                    "asks{asked=permission,by=human,project=shop}",
+                    Held::Total(1.0),
+                ),
+                (
+                    "asks{asked=permission,by=policy,project=shop}",
+                    Held::Total(1.0),
+                ),
+                (
+                    "asks{asked=question,by=human,project=shop}",
+                    Held::Total(1.0),
+                ),
+                (
+                    "compactions{project=shop,result=completed,trigger=automatic}",
+                    Held::Total(1.0),
+                ),
+                ("context.used{project=shop}", measured(2)),
+                ("cost{project=shop}", Held::Total(0.4)),
+                ("start.duration{opened=new,project=shop}", measured(1)),
+                (
+                    "tokens{project=shop,token=cache_read}",
+                    Held::Total(40_000.0),
+                ),
+                ("tokens{project=shop,token=cache_write}", Held::Total(0.0)),
+                ("tokens{project=shop,token=input}", Held::Total(1200.0)),
+                ("tokens{project=shop,token=output}", Held::Total(300.0)),
+                (
+                    "tool.calls{project=shop,result=completed,tool=execute}",
+                    Held::Total(1.0),
+                ),
+                (
+                    "tool.calls{project=shop,result=completed,tool=other}",
+                    Held::Total(1.0),
+                ),
+                (
+                    "tool.calls{project=shop,result=failed,tool=read}",
+                    Held::Total(1.0),
+                ),
+                ("tool.duration{tool=execute}", measured(1)),
+                ("tool.duration{tool=other}", measured(1)),
+                ("tool.duration{tool=read}", measured(1)),
+                ("turn.duration{ended=done,project=shop}", measured(1)),
+                ("turn.first_output{project=shop}", measured(1)),
+            ]
+            .map(|(series, held)| (format!("cox.agent.{series}"), held));
+            assert_eq!(series_of(&sent, "cox.agent."), expected);
+            let chats = |stands| {
+                held(
+                    &sent,
+                    "cox.daemon.chats",
+                    &[("project", "shop"), ("state", stands)],
+                )
+            };
+            assert_eq!(chats("idle"), Some(Held::Now(1.0)));
+            assert_eq!(chats("at_work"), Some(Held::Now(0.0)));
+            assert_eq!(chats("asking"), Some(Held::Now(0.0)));
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_a_turn_the_human_stopped_and_an_agent_that_did_not_start() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            let broken = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+            submit(&mut daemon, key);
+            told(&mut daemon, &mut heard, &agents, 0, [asks_permission()]).await;
+            let asking = chats_told(&daemon, "asking");
+            daemon.act(ToDaemon::Stop { key });
+            let stopped = AgentEvent::TurnEnded(cox_acp::StopReason::Cancelled);
+            told(&mut daemon, &mut heard, &agents, 0, [stopped]).await;
+            let failed = AgentEvent::Closed(Some("no such program".to_owned()));
+            told(&mut daemon, &mut heard, &agents, 1, [failed]).await;
+            assert_eq!(daemon.slot(broken).unwrap().state, State::Closed);
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let shop = ("project", "shop");
+            assert_eq!(asking, 1, "while the agent asked");
+            assert_eq!(
+                held(
+                    &sent,
+                    "cox.agent.turn.duration",
+                    &[shop, ("ended", "stopped")]
+                ),
+                Some(Held::Measurements(1))
+            );
+            assert_eq!(
+                held(
+                    &sent,
+                    "cox.agent.ask.wait",
+                    &[shop, ("asked", "permission"), ("answered", "no")]
+                ),
+                Some(Held::Measurements(1))
+            );
+            assert_eq!(
+                held(&sent, "cox.agent.start.failures", &[shop]),
+                Some(Held::Total(1.0))
+            );
+            assert_eq!(
+                held(
+                    &sent,
+                    "cox.agent.start.duration",
+                    &[shop, ("opened", "new")]
+                ),
+                Some(Held::Measurements(1)),
+                "the one that started"
+            );
+            assert_eq!(
+                held(&sent, "cox.daemon.chats", &[shop, ("state", "idle")]),
+                Some(Held::Now(1.0)),
+                "the chat whose agent did not start is closed"
+            );
+        });
+    }
+
+    /// How many chats the daemon last told its telemetry stand as
+    /// `stands`, in all the projects.
+    fn chats_told(daemon: &Daemon, stands: &str) -> u32 {
+        daemon
+            .chats_told
+            .iter()
+            .filter(|((_, told), _)| *told == stands)
+            .map(|(_, count)| count)
+            .sum()
+    }
+
+    #[test]
+    fn the_telemetry_is_told_no_chats_of_a_project_that_is_no_more() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            chat_in(&mut daemon, &mut heard, &home, "blog").await;
+            submit(&mut daemon, key);
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(chats_told(&daemon, "at_work"), 1);
+            assert_eq!(chats_told(&daemon, "idle"), 1);
+            let ends = AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 0, [ends]).await;
+            assert_eq!(chats_told(&daemon, "idle"), 2);
+
+            let shop = daemon.projects[daemon.slot(key).unwrap().project].id;
+            daemon.act(ToDaemon::DeleteProject {
+                project: shop.unwrap(),
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let chats = |project, stands| {
+                held(
+                    &sent,
+                    "cox.daemon.chats",
+                    &[("project", project), ("state", stands)],
+                )
+            };
+            assert_eq!(chats("shop", "at_work"), Some(Held::Now(0.0)));
+            assert_eq!(chats("shop", "idle"), Some(Held::Now(0.0)));
+            assert_eq!(chats("blog", "idle"), Some(Held::Now(1.0)));
+            assert_eq!(chats("other", "at_work"), None);
+        });
+    }
+
+    #[test]
+    fn the_telemetry_counts_the_chats_of_every_project_together_when_it_tells_no_names() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let names_off = serde_json::json!({"projects": false});
+            let (mut daemon, mut heard) = metered_daemon(&home, &agents, &collector, names_off);
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            chat_in(&mut daemon, &mut heard, &home, "blog").await;
+            chat_in(&mut daemon, &mut heard, &home, "blog").await;
+            told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+            submit(&mut daemon, key);
+            let ends = AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 0, [ends]).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let other = ("project", "other");
+            assert_eq!(
+                held(&sent, "cox.daemon.chats", &[other, ("state", "idle")]),
+                Some(Held::Now(3.0))
+            );
+            assert_eq!(
+                held(
+                    &sent,
+                    "cox.agent.turn.duration",
+                    &[other, ("ended", "done")]
+                ),
+                Some(Held::Measurements(1))
+            );
+            assert!(
+                sent.iter().all(|series| series
+                    .labels
+                    .get("project")
+                    .is_none_or(|told| told == "other")),
+                "{sent:?}"
+            );
         });
     }
 }

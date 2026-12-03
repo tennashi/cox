@@ -21,6 +21,7 @@
 //! the recording itself. A gauge is therefore set from coxd's thread,
 //! where what it tells changes, and not read by the reader's.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -371,6 +372,20 @@ impl Telemetry {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner) = ProjectNames::named(names);
         }
+    }
+
+    /// What a label tells the project named `name` as: its name, once
+    /// coxd knows it, or `other`.
+    #[must_use]
+    pub fn project(&self, name: &str) -> Cow<'static, str> {
+        let Some(sending) = &self.0 else {
+            return Cow::Borrowed(instruments::OTHER);
+        };
+        let projects = sending
+            .projects
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        instruments::PROJECT.value(name, &projects)
     }
 
     /// The answer coxd's main loop gives to `ask`, recording how long the

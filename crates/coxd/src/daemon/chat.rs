@@ -29,10 +29,12 @@ use crate::chat::conversation::{
     Proposed, QuestionAnswer, State, TerminalLogin,
 };
 use crate::chat::judge::{Heard, Judge, Starts};
+use crate::chat::meter::{Measured, Meter};
+use crate::chat::spent::Spent;
 use crate::daemon::Internal;
 use crate::daemon::wire::{Background, BackgroundKind, OnStepLine};
 use crate::trigger::{self, Arranged, By, On, Trigger};
-use cox_acp::{Login, StopReason};
+use cox_acp::{Login, Microdollars, StopReason};
 
 /// How long the name of the chat that opened a chat grows, in
 /// characters, in the note that says so.
@@ -407,6 +409,8 @@ pub struct Chat {
     /// What ends the agent once [`STOP_WAIT`] has passed since the human
     /// last asked it to stop, if it has not stopped by then.
     stop_due: Option<Task>,
+    /// What measures the agent for the telemetry.
+    meter: Meter,
 }
 
 /// A repository of the folder a chat works in, as a turn started.
@@ -468,6 +472,7 @@ impl Chat {
             by_itself: ByItself::default(),
             settles: None,
             stop_due: None,
+            meter: Meter::default(),
         }
     }
 
@@ -551,7 +556,14 @@ impl Chat {
     pub fn next_generation(&mut self) -> u64 {
         self.generation += 1;
         self.starting = true;
+        self.meter.starts(Instant::now());
         self.generation
+    }
+
+    /// What was measured of the chat's agent since this was last called,
+    /// for the telemetry.
+    pub fn take_measured(&mut self) -> Vec<Measured> {
+        self.meter.take()
     }
 
     /// What starts the agent of the closed chat again, if it can, and has
@@ -743,6 +755,7 @@ impl Chat {
         }
         self.starting = false;
         self.queued.clear();
+        self.meter.not_started();
         self.conversation.close(why);
     }
 
@@ -1010,7 +1023,13 @@ impl Chat {
         }
         let asks = matches!(event, AgentEvent::PermissionRequest { .. });
         let was_checking = self.conversation.state() == State::Checking;
+        // What the sessions cost more is told by what the conversation
+        // makes of the agent's count, which starts again as a session does.
+        let cost = self.cost();
+        self.meter.hear(&event, Instant::now());
         self.conversation.apply(event);
+        self.meter
+            .cost(Microdollars(self.cost().0.saturating_sub(cost.0)));
         if let Some(about) = self.conversation.take_plan_changed() {
             self.fire(&On::PlanChanged, about, in_sketch);
         }
@@ -1031,6 +1050,11 @@ impl Chat {
         } else {
             self.after();
         }
+    }
+
+    /// What the chat's sessions cost so far, as its agent told it.
+    fn cost(&self) -> Microdollars {
+        self.conversation.spent().map_or_default(Spent::cost)
     }
 
     /// Shows the commits the agent made in the turn that ends, in the
@@ -1950,9 +1974,16 @@ impl Chat {
             // The agent side is gone once the connection closes, which the
             // conversation shows when the `Closed` event arrives.
             Some(running) => {
-                if matches!(command, Command::Prompt(_)) {
-                    let cwd = running.cwd.clone();
-                    self.turn_heads = Some((cwd.clone(), heads(&cwd)));
+                match command {
+                    Command::Prompt(_) => {
+                        let cwd = running.cwd.clone();
+                        self.turn_heads = Some((cwd.clone(), heads(&cwd)));
+                        self.meter.prompted(Instant::now());
+                    }
+                    Command::Answer(_) | Command::AnswerQuestion(_) => {
+                        self.meter.answered(Instant::now());
+                    }
+                    _ => {}
                 }
                 let Some(running) = &self.running else {
                     return;

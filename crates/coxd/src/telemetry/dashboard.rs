@@ -1,13 +1,12 @@
-//! The Grafana dashboard of the phone's page,
-//! `telemetry/grafana/dashboards/cox-phone.json`, made from the table of
-//! [`instruments`](super::instruments): a panel asks only for an
-//! instrument the table has, in a way its kind can be asked, by labels
-//! and values that instrument has, under the name Prometheus keeps it
-//! by.
+//! The Grafana dashboards, the files of `telemetry/grafana/dashboards`,
+//! made from the table of [`instruments`](super::instruments): a panel
+//! asks only for an instrument the table has, in a way its kind can be
+//! asked, by labels and values that instrument has, under the name
+//! Prometheus keeps it by.
 //!
-//! The file in the repository is what [`dashboard`] makes, and a test
-//! fails when the two differ. To write the file again after a change
-//! here or in the table:
+//! Each file in the repository is what [`dashboards`] makes of it, and a
+//! test fails when the two differ. To write the files again after a
+//! change here or in the table:
 //!
 //! ```sh
 //! COX_WRITE_DASHBOARD=1 cargo test -p coxd telemetry::dashboard
@@ -16,20 +15,61 @@
 use serde_json::{Value, json};
 
 use super::instruments::{
-    ASK, CLIENT, COLD_PHASE, Counter, EVENT, FILE, Gauge, HEARD, Histogram, Instrument, Label,
-    OPEN_PHASE, PROJECT, ROUTE, STATUS, TOLD, Unit, VIEW,
+    ANSWERED, ANSWERS, ASK, ASKED, CLIENT, COLD_PHASE, Counter, ENDED, EVENT, FILE, Gauge, HEARD,
+    Histogram, Instrument, Label, OPEN_PHASE, OPENED, PROJECT, RESULT, ROUTE, STANDS, STATUS,
+    TOKEN, TOLD, TOOL, TRIGGER, Unit, VIEW,
 };
 
-/// The dashboard as the repository holds it.
-const KEPT: &str = include_str!("../../../../telemetry/grafana/dashboards/cox-phone.json");
-
-/// Where the repository holds it.
-const PATH: &str = concat!(
+/// Where the repository holds the dashboards.
+const FOLDER: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../telemetry/grafana/dashboards/cox-phone.json"
+    "/../../telemetry/grafana/dashboards"
 );
 
-/// The environment variable that has the test write the file.
+/// A dashboard: the file the repository holds it in, there, with what
+/// the file holds, and what it shows.
+struct Dashboard {
+    file: &'static str,
+    kept: &'static str,
+    uid: &'static str,
+    title: &'static str,
+    rows: Vec<Row>,
+}
+
+/// The dashboard of the file `$file` of the repository's dashboards.
+macro_rules! dashboard {
+    ($file:literal, $uid:literal, $title:literal, $rows:expr) => {
+        Dashboard {
+            file: $file,
+            kept: include_str!(concat!("../../../../telemetry/grafana/dashboards/", $file)),
+            uid: $uid,
+            title: $title,
+            rows: $rows,
+        }
+    };
+}
+
+/// Every dashboard: what tells whether Cox is well and busy, what the
+/// agents do, and the phone's page.
+fn dashboards() -> Vec<Dashboard> {
+    vec![
+        dashboard!(
+            "cox-overview.json",
+            "cox-overview",
+            "Cox: overview",
+            overview()
+        ),
+        dashboard!("cox-agents.json", "cox-agents", "Cox: agents", agents()),
+        dashboard!(
+            "cox-phone.json",
+            "cox-phone",
+            "Cox: the phone's page",
+            phone()
+        ),
+    ]
+}
+
+/// The environment variable that has the test write the files.
 const WRITE: &str = "COX_WRITE_DASHBOARD";
 
 /// The data source `telemetry/grafana/datasource.yaml` sets up.
@@ -47,6 +87,9 @@ enum Measure {
     Total,
     /// How many measurements there were in each second.
     Events,
+    /// How many measurements there were over the window: for what
+    /// happens too seldom to tell by the second, as a turn's end.
+    Number,
 }
 
 /// What a query tells of a counter.
@@ -57,6 +100,9 @@ enum Counted {
     /// How much it went up over the window: over the whole of the time
     /// the dashboard shows, in a panel of bars.
     Sum,
+    /// How much it would go up in an hour at the pace of the window: for
+    /// what a second holds too little of to read, as dollars.
+    Hourly,
 }
 
 /// What a query asks, which sets how Prometheus is asked: an instrument
@@ -161,7 +207,7 @@ impl Query {
         let unit = match spec.unit {
             Unit::Seconds | Unit::LongSeconds => "_seconds",
             Unit::Bytes => "_bytes",
-            Unit::Count | Unit::Things(_) => "",
+            Unit::Count | Unit::Share | Unit::Dollars | Unit::Things(_) => "",
         };
         let part = if part.is_empty() {
             String::new()
@@ -171,13 +217,21 @@ impl Query {
         format!("{}{unit}{part}", spec.name.replace('.', "_"))
     }
 
+    /// Whether the instrument it is of has `label`.
+    fn has(&self, label: &Label) -> bool {
+        self.instrument().spec().labels.contains(&label)
+    }
+
     /// The series of the instrument's `part` the query is of: those of
-    /// the machines chosen on the dashboard, and of the phones chosen,
-    /// for what a page measures.
+    /// the machines chosen on the dashboard, of the projects chosen, for
+    /// what is of a project, and of the phones chosen, for what a page
+    /// measures.
     fn series(&self, part: &str) -> String {
         let mut matchers = vec![format!("{INSTANCE}=~\"$machine\"")];
-        if self.instrument().spec().labels.contains(&&CLIENT) {
-            matchers.push(format!("{}=~\"$client\"", CLIENT.key));
+        for (label, variable) in [(&PROJECT, "project"), (&CLIENT, "client")] {
+            if self.has(label) {
+                matchers.push(format!("{}=~\"${variable}\"", label.key));
+            }
         }
         if let Some((label, value)) = self.only {
             matchers.push(format!("{}=\"{value}\"", label.key));
@@ -209,8 +263,12 @@ impl Query {
             ),
             Asked::Histogram(_, Measure::Total) => over("rate", "sum", keys(None)),
             Asked::Histogram(_, Measure::Events) => over("rate", "count", keys(None)),
+            Asked::Histogram(_, Measure::Number) => over("increase", "count", keys(None)),
             Asked::Counter(_, Counted::Rate) => over("rate", "total", keys(None)),
             Asked::Counter(_, Counted::Sum) => over("increase", "total", keys(None)),
+            Asked::Counter(_, Counted::Hourly) => {
+                format!("{} * 3600", over("rate", "total", keys(None)))
+            }
             Asked::Gauge(_) => format!("sum{}({})", keys(None), self.series("")),
         }
     }
@@ -233,20 +291,23 @@ impl Query {
         let itself = |unit| match unit {
             Unit::Seconds | Unit::LongSeconds => "s",
             Unit::Bytes => "bytes",
+            Unit::Share => "percentunit",
+            Unit::Dollars => "currencyUSD",
             Unit::Count | Unit::Things(_) => "none",
         };
         // Of how much of it there is in each second.
         let a_second = |unit| match unit {
             Unit::Seconds | Unit::LongSeconds => "percentunit",
             Unit::Bytes => "Bps",
-            Unit::Count => "none",
-            Unit::Things(_) => "ops",
+            Unit::Count | Unit::Share => "none",
+            Unit::Dollars | Unit::Things(_) => "ops",
         };
         let unit = self.instrument().spec().unit;
         match self.asked {
             Asked::Histogram(_, Measure::Quantile(_))
-            | Asked::Counter(_, Counted::Sum)
+            | Asked::Counter(_, Counted::Sum | Counted::Hourly)
             | Asked::Gauge(_) => itself(unit),
+            Asked::Histogram(_, Measure::Number) => "none",
             Asked::Histogram(_, Measure::Total) | Asked::Counter(_, Counted::Rate) => {
                 a_second(unit)
             }
@@ -318,20 +379,259 @@ fn spread(instrument: Histogram, by: &[&'static Label]) -> Vec<Query> {
     ]
 }
 
-/// The rows of the dashboard: what the human asks first on top, open,
-/// and under it every other instrument, folded.
-#[expect(
-    clippy::too_many_lines,
-    reason = "it is the table of the panels, a line or two for each"
-)]
-fn rows() -> Vec<Row> {
-    use Histogram as I;
-    let panel = |title, shape, wide, queries| Panel {
+fn panel(title: &'static str, shape: Shape, wide: u8, queries: Vec<Query>) -> Panel {
+    Panel {
         title,
         shape,
         wide,
         queries,
-    };
+    }
+}
+
+/// The rows of the overview: the few numbers that say whether Cox is
+/// well and busy.
+fn overview() -> Vec<Row> {
+    use Histogram as I;
+    vec![
+        Row {
+            title: "What the agents do",
+            open: true,
+            panels: vec![
+                panel(
+                    "Turns that ended, by how",
+                    Shape::Bars,
+                    8,
+                    vec![Query::of(I::TurnDuration, Measure::Number, &[&ENDED])],
+                ),
+                panel(
+                    "Chats whose agent runs, by how they stand",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::held(Gauge::Chats, &[&STANDS])],
+                ),
+                panel(
+                    "How long a turn takes",
+                    Shape::Lines,
+                    8,
+                    spread(I::TurnDuration, &[]),
+                ),
+                panel(
+                    "Tokens spent in a second, by kind",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::counted(Counter::Tokens, Counted::Rate, &[&TOKEN])],
+                ),
+                panel(
+                    "Cost at this pace, in dollars an hour, by project",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::counted(Counter::Cost, Counted::Hourly, &[&PROJECT])],
+                ),
+                panel(
+                    "Cost, by project",
+                    Shape::Bars,
+                    8,
+                    vec![Query::counted(Counter::Cost, Counted::Sum, &[&PROJECT])],
+                ),
+            ],
+        },
+        Row {
+            title: "Cox itself",
+            open: true,
+            panels: vec![
+                panel(
+                    "Cold start of the phone's page: how long until each phase",
+                    Shape::Bars,
+                    12,
+                    by_phase(I::PageColdStart, &COLD_PHASE),
+                ),
+                panel(
+                    "How late coxd's one thread comes back to a timer",
+                    Shape::Lines,
+                    12,
+                    spread(I::LoopLag, &[]),
+                ),
+            ],
+        },
+    ]
+}
+
+/// The rows of the agents' dashboard: everything Cox measures of what
+/// its agents do, by project.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
+fn agents() -> Vec<Row> {
+    use Histogram as I;
+    let sum = |counter, by: &[&'static Label]| vec![Query::counted(counter, Counted::Sum, by)];
+    let number = |histogram, by: &[&'static Label]| vec![Query::of(histogram, Measure::Number, by)];
+    vec![
+        Row {
+            title: "Turns",
+            open: true,
+            panels: vec![
+                panel(
+                    "Turns that ended, by project and how",
+                    Shape::Bars,
+                    8,
+                    number(I::TurnDuration, &[&PROJECT, &ENDED]),
+                ),
+                panel(
+                    "How long a turn takes, by project",
+                    Shape::Lines,
+                    8,
+                    spread(I::TurnDuration, &[&PROJECT]),
+                ),
+                panel(
+                    "How long until the agent first says something, by project",
+                    Shape::Lines,
+                    8,
+                    spread(I::TurnFirstOutput, &[&PROJECT]),
+                ),
+                panel(
+                    "Turns that ended, over time, by how",
+                    Shape::Stacked,
+                    12,
+                    number(I::TurnDuration, &[&ENDED]),
+                ),
+                panel(
+                    "Chats whose agent runs, by project and how they stand",
+                    Shape::Stacked,
+                    12,
+                    vec![Query::held(Gauge::Chats, &[&PROJECT, &STANDS])],
+                ),
+            ],
+        },
+        Row {
+            title: "Tool calls",
+            open: true,
+            panels: vec![
+                panel(
+                    "Tool calls, by kind and how they ended",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::ToolCalls, &[&TOOL, &RESULT]),
+                ),
+                panel(
+                    "Tool calls over time, by project",
+                    Shape::Stacked,
+                    8,
+                    sum(Counter::ToolCalls, &[&PROJECT]),
+                ),
+                panel(
+                    "How long a tool call takes, by kind",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::ToolDuration, P95, &[&TOOL])],
+                ),
+            ],
+        },
+        Row {
+            title: "Waiting for the human",
+            open: true,
+            panels: vec![
+                panel(
+                    "What the agents asked, by who answers",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::Asks, &[&ASKED, &ANSWERS]),
+                ),
+                panel(
+                    "How long the human takes to answer",
+                    Shape::Lines,
+                    8,
+                    vec![
+                        Query::of(I::HumanWait, P50, &[&ASKED]).only(&ANSWERED, "yes"),
+                        Query::of(I::HumanWait, P95, &[&ASKED]).only(&ANSWERED, "yes"),
+                    ],
+                ),
+                panel(
+                    "Asked of the human, by project and whether they answered",
+                    Shape::Bars,
+                    8,
+                    number(I::HumanWait, &[&PROJECT, &ANSWERED]),
+                ),
+            ],
+        },
+        Row {
+            title: "What the agents spend",
+            open: true,
+            panels: vec![
+                panel(
+                    "Tokens spent in a second, by kind",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::counted(Counter::Tokens, Counted::Rate, &[&TOKEN])],
+                ),
+                panel(
+                    "Tokens spent, by project and kind",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::Tokens, &[&PROJECT, &TOKEN]),
+                ),
+                panel(
+                    "Cost, by project",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::Cost, &[&PROJECT]),
+                ),
+                panel(
+                    "Cost at this pace, in dollars an hour, by project",
+                    Shape::Stacked,
+                    8,
+                    vec![Query::counted(Counter::Cost, Counted::Hourly, &[&PROJECT])],
+                ),
+                panel(
+                    "How full the context is, by project",
+                    Shape::Lines,
+                    8,
+                    spread(I::ContextUsed, &[&PROJECT]),
+                ),
+                panel(
+                    "Compactions of the context, by what started them and how they ended",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::Compactions, &[&TRIGGER, &RESULT]),
+                ),
+            ],
+        },
+        Row {
+            title: "Starting an agent",
+            open: true,
+            panels: vec![
+                panel(
+                    "Agents that started, by project and how the session opened",
+                    Shape::Bars,
+                    8,
+                    number(I::StartDuration, &[&PROJECT, &OPENED]),
+                ),
+                panel(
+                    "How long an agent takes to start, by how the session opened",
+                    Shape::Lines,
+                    8,
+                    spread(I::StartDuration, &[&OPENED]),
+                ),
+                panel(
+                    "Agents that did not start, by project",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::StartFailures, &[&PROJECT]),
+                ),
+            ],
+        },
+    ]
+}
+
+/// The rows of the phone's dashboard: what the human asks first on top,
+/// open, and under it every other instrument that is not of the agents,
+/// folded.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
+fn phone() -> Vec<Row> {
+    use Histogram as I;
     vec![
         Row {
             title: "At a glance",
@@ -622,11 +922,28 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
 /// How many of the grid's lines a panel is high, at the least.
 const HIGH: usize = 8;
 
-/// The dashboard as Grafana reads it.
-fn dashboard() -> Value {
+/// A variable of a dashboard that chooses among the values of a label,
+/// all of them unless the human chooses.
+fn variable(name: &str, label: &str, kind: u8, query: &str) -> Value {
+    json!({
+        "name": name,
+        "label": label,
+        "type": "query",
+        "datasource": prometheus(),
+        "query": {"qryType": kind, "query": query, "refId": name},
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {"text": "All", "value": "$__all"},
+    })
+}
+
+/// `dashboard` as Grafana reads it.
+fn drawn_dashboard(dashboard: &Dashboard) -> Value {
     let mut panels = Vec::new();
     let (mut id, mut y) = (0, 0);
-    for row in rows() {
+    for row in &dashboard.rows {
         id += 1;
         let (head, at) = (id, y);
         y += 1;
@@ -671,11 +988,13 @@ fn dashboard() -> Value {
             panels.push(row_drawn);
         }
     }
-    let clients = format!(
-        "label_values({}, {})",
-        Query::of(Histogram::PageLag, Measure::Events, &[]).name("count"),
-        CLIENT.key
-    );
+    let values = |query: Query, part, label: &Label| {
+        format!("label_values({}, {})", query.name(part), label.key)
+    };
+    let shows = |label: &Label| {
+        let mut queries = dashboard.rows.iter().flat_map(|row| &row.panels);
+        queries.any(|panel| panel.queries.iter().any(|query| query.has(label)))
+    };
     // Each coxd that sends, called by its machine's name and the start of
     // its data folder's, which tells two on one machine apart. Prometheus
     // keeps the machine's name on `target_info` alone, unless it is set
@@ -685,67 +1004,86 @@ fn dashboard() -> Value {
          \"short\", \"$1\", \"{INSTANCE}\", \"(.{{6}}).*\"), \
          \"machine\", \" \", \"{HOST}\", \"short\"))"
     );
-    let machine = format!("/{INSTANCE}=\"(?<value>[^\"]+)\".*machine=\"(?<text>[^\"]+)\"/");
+    let mut machine = variable("machine", "Machine", 3, &machines);
+    machine["regex"] = json!(format!(
+        "/{INSTANCE}=\"(?<value>[^\"]+)\".*machine=\"(?<text>[^\"]+)\"/"
+    ));
+    let mut variables = vec![machine];
+    // The gauge of the chats tells every project there is, with or
+    // without a chat.
+    if shows(&PROJECT) {
+        let projects = values(Query::held(Gauge::Chats, &[]), "", &PROJECT);
+        variables.push(variable("project", "Project", 1, &projects));
+    }
+    if shows(&CLIENT) {
+        let clients = values(
+            Query::of(Histogram::PageLag, Measure::Events, &[]),
+            "count",
+            &CLIENT,
+        );
+        variables.push(variable("client", "Phone", 1, &clients));
+    }
     json!({
-        "uid": "cox-phone",
-        "title": "Cox: the phone's page",
+        "uid": dashboard.uid,
+        "title": dashboard.title,
         "tags": ["cox"],
         "schemaVersion": 39,
         "editable": false,
         "timezone": "browser",
         "time": {"from": "now-6h", "to": "now"},
         "refresh": "1m",
-        "templating": {"list": [{
-            "name": "machine",
-            "label": "Machine",
-            "type": "query",
-            "datasource": prometheus(),
-            "query": {"qryType": 3, "query": machines, "refId": "machine"},
-            "regex": machine,
-            "refresh": 2,
-            "includeAll": true,
-            "allValue": ".*",
-            "multi": true,
-            "current": {"text": "All", "value": "$__all"},
-        }, {
-            "name": "client",
-            "label": "Phone",
-            "type": "query",
-            "datasource": prometheus(),
-            "query": {"qryType": 1, "query": clients, "refId": "client"},
-            "refresh": 2,
-            "includeAll": true,
-            "allValue": ".*",
-            "multi": true,
-            "current": {"text": "All", "value": "$__all"},
-        }]},
+        "templating": {"list": variables},
         "panels": panels,
     })
 }
 
 #[test]
-fn the_dashboard_in_the_repository_is_what_the_table_of_instruments_makes() {
-    let made = dashboard();
-    if std::env::var_os(WRITE).is_some() {
-        let mut text = serde_json::to_string_pretty(&made).unwrap();
-        text.push('\n');
-        std::fs::write(PATH, text).unwrap();
-        return;
+fn each_dashboard_in_the_repository_is_what_the_table_of_instruments_makes() {
+    for dashboard in dashboards() {
+        let made = drawn_dashboard(&dashboard);
+        if std::env::var_os(WRITE).is_some() {
+            let mut text = serde_json::to_string_pretty(&made).unwrap();
+            text.push('\n');
+            std::fs::write(format!("{FOLDER}/{}", dashboard.file), text).unwrap();
+            continue;
+        }
+        // As values: a feature of serde_json that any crate of the build
+        // may turn on sets the order an object's keys are written in.
+        assert!(
+            serde_json::from_str::<Value>(dashboard.kept).ok() == Some(made),
+            "telemetry/grafana/dashboards/{} is not what \
+             crates/coxd/src/telemetry/dashboard.rs makes: write it again with \
+             `{WRITE}=1 cargo test -p coxd telemetry::dashboard`",
+            dashboard.file
+        );
     }
-    // As values: a feature of serde_json that any crate of the build may
-    // turn on sets the order an object's keys are written in.
-    assert!(
-        serde_json::from_str::<Value>(KEPT).ok() == Some(made),
-        "telemetry/grafana/dashboards/cox-phone.json is not what \
-         crates/coxd/src/telemetry/dashboard.rs makes: write it again with \
-         `{WRITE}=1 cargo test -p coxd telemetry::dashboard`"
-    );
 }
 
 #[test]
-fn the_dashboard_shows_every_instrument() {
-    let shown: Vec<_> = rows()
+fn the_repository_holds_no_dashboard_but_those_made_here() {
+    let mut held: Vec<_> = std::fs::read_dir(FOLDER)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect();
+    held.sort();
+    let mut made: Vec<_> = dashboards()
         .iter()
+        .map(|dashboard| dashboard.file)
+        .collect();
+    made.sort_unstable();
+    assert_eq!(held, made);
+    let mut uids: Vec<_> = dashboards().iter().map(|dashboard| dashboard.uid).collect();
+    uids.sort_unstable();
+    uids.dedup();
+    assert_eq!(uids.len(), made.len());
+}
+
+#[test]
+fn the_dashboards_show_every_instrument() {
+    let dashboards = dashboards();
+    let shown: Vec<_> = dashboards
+        .iter()
+        .flat_map(|dashboard| &dashboard.rows)
         .flat_map(|row| &row.panels)
         .flat_map(|panel| &panel.queries)
         .map(Query::instrument)
@@ -815,7 +1153,65 @@ fn a_query_asks_for_a_long_time_a_counter_and_a_gauge_each_in_its_own_way() {
     assert_eq!(
         read.expr("5m"),
         "histogram_quantile(0.95, sum by (le, project) (rate(\
-         cox_daemon_chat_read_duration_seconds_bucket{instance=~\"$machine\"}[5m])))"
+         cox_daemon_chat_read_duration_seconds_bucket{instance=~\"$machine\", \
+         project=~\"$project\"}[5m])))"
     );
     assert_eq!(read.legend(), "{{project}} p95");
+}
+
+#[test]
+fn a_query_asks_for_what_the_agents_do_by_the_project_chosen() {
+    let ended = Query::of(Histogram::TurnDuration, Measure::Number, &[&ENDED]);
+    assert_eq!(
+        ended.expr("$__range"),
+        "sum by (ended) (increase(cox_agent_turn_duration_seconds_count{\
+         instance=~\"$machine\", project=~\"$project\"}[$__range]))"
+    );
+    assert_eq!(ended.unit(), "none");
+    let cost = Query::counted(Counter::Cost, Counted::Hourly, &[&PROJECT]);
+    assert_eq!(
+        cost.expr("5m"),
+        "sum by (project) (rate(cox_agent_cost_total{instance=~\"$machine\", \
+         project=~\"$project\"}[5m])) * 3600"
+    );
+    assert_eq!(cost.unit(), "currencyUSD");
+    let full = Query::of(Histogram::ContextUsed, P95, &[]);
+    assert_eq!(
+        full.expr("5m"),
+        "histogram_quantile(0.95, sum by (le) (rate(cox_agent_context_used_bucket{\
+         instance=~\"$machine\", project=~\"$project\"}[5m])))"
+    );
+    assert_eq!(full.unit(), "percentunit");
+    let chats = Query::held(Gauge::Chats, &[&STANDS]);
+    assert_eq!(
+        chats.expr("5m"),
+        "sum by (state) (cox_daemon_chats{instance=~\"$machine\", project=~\"$project\"})"
+    );
+    let tools = Query::of(Histogram::ToolDuration, P95, &[&TOOL]);
+    assert_eq!(
+        tools.expr("5m"),
+        "histogram_quantile(0.95, sum by (le, tool) (rate(\
+         cox_agent_tool_duration_seconds_bucket{instance=~\"$machine\"}[5m])))"
+    );
+}
+
+#[test]
+fn a_dashboard_lets_the_human_choose_what_its_panels_are_of() {
+    let chosen = |file: &str| {
+        let dashboard = dashboards()
+            .into_iter()
+            .find(|dashboard| dashboard.file == file)
+            .unwrap();
+        let drawn = drawn_dashboard(&dashboard);
+        let variables = drawn["templating"]["list"].as_array().unwrap().clone();
+        variables
+            .iter()
+            .map(|variable| variable["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chosen("cox-agents.json"), ["machine", "project"]);
+    assert_eq!(
+        chosen("cox-overview.json"),
+        ["machine", "project", "client"]
+    );
 }

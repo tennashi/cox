@@ -26,9 +26,14 @@ pub enum Unit {
     /// A time of the length of a request or a draw: up to ten minutes.
     Seconds,
     /// A time of the length of a turn, a run of CI or an indexing: from a
-    /// second to hours.
+    /// tenth of a second to hours.
     LongSeconds,
     Bytes,
+    /// How much of a whole something is, from none of it to all: as how
+    /// full a context is.
+    Share,
+    /// An amount of US dollars.
+    Dollars,
     /// A number of things in a histogram, as the events that wait in a
     /// channel.
     Count,
@@ -46,7 +51,8 @@ impl Unit {
         match self {
             Self::Seconds | Self::LongSeconds => "s",
             Self::Bytes => "By",
-            Self::Count => "1",
+            Self::Count | Self::Share => "1",
+            Self::Dollars => "{USD}",
             Self::Things(things) => things,
         }
     }
@@ -61,11 +67,12 @@ impl Unit {
                 0.75, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0,
             ],
             Self::LongSeconds => vec![
-                1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0,
-                7200.0, 14400.0, 28800.0,
+                0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,
+                1800.0, 3600.0, 7200.0, 14400.0, 28800.0,
             ],
             Self::Bytes => (8..=24).map(|power| f64::from(1_u32 << power)).collect(),
-            Self::Count | Self::Things(_) => vec![
+            Self::Share => (1..=10).map(|tenth| f64::from(tenth) / 10.0).collect(),
+            Self::Count | Self::Dollars | Self::Things(_) => vec![
                 0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 2000.0, 10000.0,
             ],
         }
@@ -80,7 +87,8 @@ impl Unit {
             Self::Seconds => 600.0,
             // A year: coxd itself runs for weeks.
             Self::LongSeconds => 366.0 * 86_400.0,
-            Self::Bytes | Self::Count | Self::Things(_) => 1e9,
+            Self::Share => 1.0,
+            Self::Bytes | Self::Count | Self::Dollars | Self::Things(_) => 1e9,
         };
         value.is_finite() && (0.0..=most).contains(&value)
     }
@@ -346,6 +354,93 @@ pub const HEARD: Label = Label {
     values: Values::Listed(&["listing", "patch", "news"]),
 };
 
+/// How a turn of an agent ended, as Cox keeps it: `other` for a reason
+/// Cox does not know.
+pub const ENDED: Label = Label {
+    key: "ended",
+    values: Values::Listed(&[
+        "done",
+        "stopped",
+        "too_long",
+        "too_many_requests",
+        "refused",
+        "failed",
+        "limited",
+        "closed",
+    ]),
+};
+
+/// The kind of a tool call, as the agent said it: `other` for a call of
+/// another kind, or of none it said.
+pub const TOOL: Label = Label {
+    key: "tool",
+    values: Values::Listed(&[
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+    ]),
+};
+
+/// How a tool call, or a compaction, ended.
+pub const RESULT: Label = Label {
+    key: "result",
+    values: Values::Listed(&["completed", "failed", "cancelled"]),
+};
+
+/// What an agent asked: permission for a tool call, or questions of the
+/// human.
+pub const ASKED: Label = Label {
+    key: "asked",
+    values: Values::Listed(&["permission", "question"]),
+};
+
+/// Who answers what an agent asked: the policy its chat was set up with,
+/// in the human's place, or the human.
+pub const ANSWERS: Label = Label {
+    key: "by",
+    values: Values::Listed(&["policy", "human"]),
+};
+
+/// Whether the human answered what an agent asked them: `no` when the
+/// turn stopped, or the agent closed, before they did.
+pub const ANSWERED: Label = Label {
+    key: "answered",
+    values: Values::Listed(&["yes", "no"]),
+};
+
+/// The kind of tokens a turn spent.
+pub const TOKEN: Label = Label {
+    key: "token",
+    values: Values::Listed(&["input", "output", "cache_read", "cache_write"]),
+};
+
+/// What started a compaction of an agent's context: `other` when the
+/// agent did not say.
+pub const TRIGGER: Label = Label {
+    key: "trigger",
+    values: Values::Listed(&["idle", "automatic", "manual"]),
+};
+
+/// How an agent's session opened: new, the one the chat had before, or
+/// new and told the conversation so far.
+pub const OPENED: Label = Label {
+    key: "opened",
+    values: Values::Listed(&["new", "resumed", "retold"]),
+};
+
+/// How a chat whose agent runs stands: at work, waiting for the human to
+/// answer what its agent asks, or waiting for a line.
+pub const STANDS: Label = Label {
+    key: "state",
+    values: Values::Listed(&["at_work", "asking", "idle"]),
+};
+
 /// How an instrument keeps what is recorded on it, which is also how it
 /// is recorded and how it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,6 +678,22 @@ instruments! {
         ChatReadEntries = "cox.daemon.chat.read.entries", Count, [PROJECT], None;
         /// How long coxd had run as it stopped.
         RunDuration = "cox.daemon.run.duration", LongSeconds, [], None;
+        /// How long a turn of an agent took, from the line it was sent
+        /// until it ended.
+        TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED], None;
+        /// How long after a turn's line the agent first said or did
+        /// something.
+        TurnFirstOutput = "cox.agent.turn.first_output", LongSeconds, [PROJECT], None;
+        /// How long a tool call of an agent took.
+        ToolDuration = "cox.agent.tool.duration", LongSeconds, [TOOL], None;
+        /// How long an agent waited for the human to answer what it
+        /// asked.
+        HumanWait = "cox.agent.ask.wait", LongSeconds, [PROJECT, ASKED, ANSWERED], None;
+        /// How full an agent's context was, each time the agent told it.
+        ContextUsed = "cox.agent.context.used", Share, [PROJECT], None;
+        /// How long an agent took to start, from when Cox started it
+        /// until its session opened.
+        StartDuration = "cox.agent.start.duration", LongSeconds, [PROJECT, OPENED], None;
         /// How long after the page was asked for a cold start reached
         /// each phase.
         PageColdStart = "cox.phone.page.cold_start", Seconds, [CLIENT, COLD_PHASE], Some("cold");
@@ -607,10 +718,24 @@ instruments! {
     counters {
         /// How often coxd started.
         Starts = "cox.daemon.starts", Things("{start}"), [];
+        /// How many tool calls of agents ended.
+        ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT];
+        /// How often an agent asked permission, or questions.
+        Asks = "cox.agent.asks", Things("{ask}"), [PROJECT, ASKED, ANSWERS];
+        /// How many tokens the turns of agents spent.
+        Tokens = "cox.agent.tokens", Things("{token}"), [PROJECT, TOKEN];
+        /// What the sessions of agents cost.
+        Cost = "cox.agent.cost", Dollars, [PROJECT];
+        /// How often an agent compacted its context.
+        Compactions = "cox.agent.compactions", Things("{compaction}"), [PROJECT, TRIGGER, RESULT];
+        /// How often an agent did not start.
+        StartFailures = "cox.agent.start.failures", Things("{failure}"), [PROJECT];
     }
     gauges {
         /// How many projects coxd knows.
         Projects = "cox.daemon.projects", Things("{project}"), [];
+        /// How many chats have an agent that runs.
+        Chats = "cox.daemon.chats", Things("{chat}"), [PROJECT, STANDS];
     }
 }
 
@@ -732,7 +857,7 @@ mod tests {
     fn no_gauge_is_in_the_unit_prometheus_names_a_ratio_by() {
         for gauge in Gauge::ALL {
             let spec = gauge.spec();
-            assert_ne!(spec.unit, Unit::Count, "{}", spec.name);
+            assert_ne!(spec.unit.name(), "1", "{}", spec.name);
         }
     }
 
@@ -781,13 +906,44 @@ mod tests {
     }
 
     #[test]
+    fn a_share_is_of_a_whole() {
+        assert!(Unit::Share.takes(0.0));
+        assert!(Unit::Share.takes(1.0));
+        assert!(!Unit::Share.takes(1.5));
+        assert_eq!(Unit::Share.buckets().last(), Some(&1.0));
+        assert!(Unit::Share.buckets().is_sorted());
+    }
+
+    #[test]
+    fn the_labels_list_the_kinds_of_tool_and_the_ways_a_turn_ends() {
+        use cox_core::store::Ended;
+        let none = ProjectNames::default();
+        for kind in cox_acp::ToolKind::ALL {
+            assert_eq!(TOOL.value(kind.name(), &none), kind.name());
+        }
+        for how in [
+            Ended::Done,
+            Ended::Stopped,
+            Ended::TooLong,
+            Ended::TooManyRequests,
+            Ended::Refused,
+            Ended::Failed,
+            Ended::Limited,
+            Ended::Closed,
+            Ended::Other,
+        ] {
+            assert_eq!(ENDED.value(how.word(), &none), how.word());
+        }
+    }
+
+    #[test]
     fn a_long_time_fits_where_a_short_one_is_left_out() {
         let hours = 3.0 * 3600.0;
         assert!(!Unit::Seconds.takes(hours));
         assert!(Unit::LongSeconds.takes(hours));
         assert!(!Unit::LongSeconds.takes(f64::INFINITY));
         let buckets = Unit::LongSeconds.buckets();
-        assert!(buckets.first().is_some_and(|least| *least <= 1.0));
+        assert!(buckets.first().is_some_and(|least| *least < 1.0));
         assert!(buckets.last().is_some_and(|most| *most > hours));
         assert!(buckets.is_sorted());
         assert_eq!(Unit::LongSeconds.name(), Unit::Seconds.name());

@@ -1531,17 +1531,7 @@ impl Conversation {
     /// does, having done what it was asked, is when the goal is looked
     /// at, and the triggers due run.
     fn turn_ended(&mut self, reason: StopReason) {
-        self.turn_over(
-            match reason {
-                StopReason::EndTurn => TurnOver::Done,
-                StopReason::Cancelled => TurnOver::Stopped,
-                StopReason::MaxTokens => TurnOver::TooLong,
-                StopReason::MaxTurnRequests => TurnOver::TooManyRequests,
-                StopReason::Refusal => TurnOver::Refused,
-                StopReason::Other => TurnOver::Other,
-            },
-            None,
-        );
+        self.turn_over(super::meter::ended_for(reason), None);
         if let Some(note) = ended(reason) {
             self.push(Entry::Note(note.to_owned()));
         }
