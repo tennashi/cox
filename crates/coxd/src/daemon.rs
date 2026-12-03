@@ -8188,11 +8188,11 @@ mod tests {
                 Some("s-1"),
                 "on its session"
             );
-            assert_eq!(prompts_of(&agents, 1), [crate::activity::RESUME]);
+            assert_eq!(prompts_of(&agents, 1), [resume::GO_ON]);
             assert!(
                 shown(&mut daemon, kept).ends_with(&[
                     Entry::Aside(resume::RESUMED.to_owned()),
-                    Entry::Cox(crate::activity::RESUME.to_owned()),
+                    Entry::Cox(resume::GO_ON.to_owned()),
                 ]),
                 "{:?}",
                 shown(&mut daemon, kept)
@@ -8352,7 +8352,7 @@ mod tests {
                 "only the subagent's agent started"
             );
             assert_eq!(agents.0.borrow()[2].resumes.as_deref(), Some("look-1"));
-            assert_eq!(prompts_of(&agents, 2), [crate::activity::RESUME]);
+            assert_eq!(prompts_of(&agents, 2), [resume::GO_ON]);
 
             turn_ends(&agents, 2, Some("All of it."));
             pump(&mut daemon, &mut heard).await;

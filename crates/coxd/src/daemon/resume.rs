@@ -1,8 +1,13 @@
 //! Chats whose turn coxd went under go on by themselves as coxd starts
-//! again: Cox sends each, in the human's place, the line the Activity
-//! page's Resume sends ([`activity::RESUME`]), and notes in the chat that
-//! it did ([`RESUMED`]), so that work handed to Cox goes on across a
-//! crash, a restart or an update, with no one there to press Resume.
+//! again: Cox sends each, in the human's place, a line that has its
+//! agent go on ([`GO_ON`]), and notes in the chat that it did
+//! ([`RESUMED`]), so that work handed to Cox goes on across a crash, a
+//! restart or an update, with no one there to press Resume. Unlike the
+//! Activity page's Resume ([`crate::activity::RESUME`]), which the human
+//! presses having looked, the line tells the agent that Cox, not the
+//! human, stopped it, as its tool call, cut, reads to it as one the human
+//! rejected, and to look how things stand before it does anything again,
+//! as a command cut half-way may have done part of its work.
 //!
 //! Only a turn coxd went under ([`COXD_WENT`]) goes on so: one a usage
 //! limit ended, or that failed, or whose agent closed under it, waits for
@@ -15,11 +20,17 @@
 use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
 use super::Daemon;
-use crate::activity::RESUME;
 use crate::chat::conversation::Entry;
 
 /// What Cox notes in a chat it resumed.
 pub const RESUMED: &str = "Resumed by Cox: Cox stopped while the turn ran.";
+
+/// The line Cox sends a chat it resumes, in the human's place.
+pub const GO_ON: &str = "Cox stopped while your turn ran, and has started again. The human \
+     did not reject or interrupt anything: a tool call that reads as rejected or interrupted \
+     was cut off by Cox stopping, and may have partly run. Before you redo anything, check how \
+     things stand now, such as the files, git, the processes running and any messages already \
+     sent, then go on from where you were cut off, without repeating what was already done.";
 
 /// Why a chat whose turn coxd went under is left for the human.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +57,7 @@ pub(super) fn left(entries: &[Entry]) -> Option<Left> {
         )
     });
     let since = line.map_or(entries, |line| &entries[line..]);
-    if matches!(since.first(), Some(Entry::Cox(text)) if text == RESUME) {
+    if matches!(since.first(), Some(Entry::Cox(text)) if text == GO_ON) {
         return Some(Left::Again);
     }
     since
@@ -89,7 +100,7 @@ impl Daemon {
                 continue;
             }
             chat.note(RESUMED.to_owned());
-            if self.go_on(key, RESUME) {
+            if self.go_on(key, GO_ON) {
                 tracing::info!(chat = number, "a chat cut off as coxd went goes on");
             } else {
                 tracing::warn!(chat = number, "a chat cut off as coxd went does not go on");
@@ -100,7 +111,7 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
-    use super::{Left, left};
+    use super::{GO_ON, Left, left};
     use crate::activity::RESUME;
     use crate::chat::conversation::Entry;
 
@@ -121,6 +132,28 @@ mod tests {
     }
 
     #[test]
+    fn the_line_says_cox_stopped_it_may_have_partly_run_and_to_check_first() {
+        for said in [
+            "Cox stopped",
+            "did not reject",
+            "may have partly run",
+            "check how things stand now",
+            "files, git, the processes running and any messages already sent",
+            "Before you redo anything",
+        ] {
+            assert!(GO_ON.contains(said), "{said:?}");
+        }
+        assert_ne!(GO_ON, RESUME, "the human's Resume keeps its own line");
+        // A word starting so is a step of the fake agent's scenarios.
+        assert!(
+            !GO_ON
+                .split(|c: char| !c.is_alphabetic())
+                .any(|word| word.to_lowercase().starts_with("wait")),
+            "{GO_ON}"
+        );
+    }
+
+    #[test]
     fn a_turn_coxd_went_under_goes_on_unless_it_asks_or_was_resumed_so() {
         let reply = Entry::Reply("Half".to_owned());
         assert_eq!(left(&[human("Work"), reply.clone()]), None);
@@ -136,7 +169,7 @@ mod tests {
             "asked before the line"
         );
         assert_eq!(
-            left(&[human("Work"), Entry::Cox(RESUME.to_owned()), reply.clone()]),
+            left(&[human("Work"), Entry::Cox(GO_ON.to_owned()), reply.clone()]),
             Some(Left::Again)
         );
         assert_eq!(
@@ -145,7 +178,7 @@ mod tests {
             "the human's own Resume, cut off, goes on once"
         );
         assert_eq!(
-            left(&[Entry::Cox(RESUME.to_owned()), reply, human("More")]),
+            left(&[Entry::Cox(GO_ON.to_owned()), reply, human("More")]),
             None,
             "a line after Cox's"
         );
