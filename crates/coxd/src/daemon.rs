@@ -920,6 +920,10 @@ pub struct Daemon {
     phones: Option<Rc<phone::Phones>>,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
+    /// What keeps the Mac from idle sleep while a chat is at work (see
+    /// [`crate::awake`]): nothing, unless coxd runs as a process of its
+    /// own.
+    awake: crate::awake::Awake,
     /// What the window was last told of the projects and chats.
     listed: Option<Listing>,
     /// The commands the window runs, by their numbers, with where their
@@ -1132,6 +1136,7 @@ impl Daemon {
             push: None,
             phones: None,
             telemetry: Telemetry::off(),
+            awake: crate::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
             seeing: HashMap::new(),
@@ -4641,6 +4646,9 @@ impl Daemon {
             self.tell(FromDaemon::Reveal { key });
         }
         self.tell_homes();
+        let now = Instant::now();
+        let at_work = self.every().any(|slot| slot.at_work(now));
+        self.awake.hold(at_work);
     }
 
     /// How the chat of `slot` stands, as the window lists it: one whose
