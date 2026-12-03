@@ -130,7 +130,7 @@ use crate::activity;
 use crate::chat::conversation::{Content, Entry};
 use crate::media::Unfit;
 use crate::storage::{self, Kept};
-use crate::telemetry::{Histogram, Telemetry, instruments};
+use crate::telemetry::{Counter, Histogram, Telemetry, instruments};
 use crate::theme;
 
 /// The cookie that holds the secret, once the phone is paired.
@@ -623,7 +623,7 @@ pub async fn serve(
     if let Some(pushes) = &phones.pushes {
         let (to, notices) = unbounded_channel();
         if internal.send(Internal::Push { to }).is_ok() {
-            tokio::task::spawn_local(push_all(Rc::clone(pushes), notices));
+            tokio::task::spawn_local(push_all(Rc::clone(pushes), notices, telemetry.clone()));
         }
     }
     let page = Rc::new(Page {
@@ -1602,16 +1602,28 @@ const TEXT: &str = "text/plain; charset=utf-8";
 
 /// Pushes each of the `notices` to the phones that asked, forgetting a
 /// phone whose push service says it is gone.
-async fn push_all(pushes: Rc<RefCell<Pushes>>, mut notices: UnboundedReceiver<Notice>) {
+async fn push_all(
+    pushes: Rc<RefCell<Pushes>>,
+    mut notices: UnboundedReceiver<Notice>,
+    telemetry: Telemetry,
+) {
     while let Some(notice) = notices.recv().await {
         let ready = pushes.borrow().pushes(&notice);
         let chat = notice.kept.map(ChatId::number);
         for ready in ready {
             let pushes = Rc::clone(&pushes);
+            let telemetry = telemetry.clone();
             tokio::task::spawn_local(async move {
                 let endpoint = ready.endpoint.clone();
                 let service = push::service(&endpoint);
-                match tokio::task::spawn_blocking(move || push::send(&ready)).await {
+                let went = tokio::task::spawn_blocking(move || push::send(&ready)).await;
+                let result = match &went {
+                    Ok(Pushed::Done) => "done",
+                    Ok(Pushed::Gone) => "gone",
+                    Ok(Pushed::Failed(_)) | Err(_) => "failed",
+                };
+                telemetry.count(Counter::PushSends, &[result]);
+                match went {
                     Ok(Pushed::Done) => tracing::info!(service, chat, "pushed"),
                     Ok(Pushed::Gone) => {
                         tracing::info!(service, "a phone takes pushes no more");

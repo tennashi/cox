@@ -425,6 +425,17 @@ pub(super) enum Came {
     Reported,
 }
 
+impl Came {
+    /// What the telemetry names it.
+    pub(super) const fn word(self) -> &'static str {
+        match self {
+            Self::Quiet => "quiet",
+            Self::Found => "found",
+            Self::Reported => "reported",
+        }
+    }
+}
+
 /// What the turn that started on `opener`, in which the agent last told
 /// `told`, came to.
 pub(super) fn came(opener: Option<&Entry>, told: Option<&str>) -> Came {
@@ -707,6 +718,11 @@ impl Standing {
                 "No wake {id} is booked: it went, or was taken back, by you or the human.\n\n{listed}"
             ))
         }
+    }
+
+    /// How many wakes it booked that have not gone.
+    pub(super) fn booked_wakes(&self) -> usize {
+        self.booked.len()
     }
 
     /// The wake it booked that is due at `now`, the one due first, if

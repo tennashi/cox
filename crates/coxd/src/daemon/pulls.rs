@@ -44,6 +44,7 @@ use cox_core::store::{ChatId, ProjectId};
 use super::{Daemon, FromDaemon, Hears, Internal, Slot, Whose};
 use crate::daemon::wire::{ProjectPull, PullRow};
 use crate::github::{self, CheckState, Problem, Pull, Status};
+use crate::telemetry::{Counter, Histogram};
 use crate::workflow;
 use crate::worktrees;
 
@@ -85,6 +86,31 @@ pub(super) struct Watch {
     next: Option<Instant>,
     /// Whether `gh` reads it now.
     reading: bool,
+    /// Since when coxd saw its checks run, in milliseconds since the
+    /// epoch, while they do: how long its CI ran is told from it.
+    ci_since: Option<i64>,
+}
+
+impl Watch {
+    /// The project that holds it, how it stands and how its checks do, as
+    /// the telemetry names them, while Cox reads it: not once it is
+    /// merged or closed, nor before it was first read.
+    pub(super) fn stands(&self) -> Option<(Option<ProjectId>, &'static str, &'static str)> {
+        let status = self.status.as_ref().filter(|status| !status.done())?;
+        let state = if status.state == github::PullState::Draft {
+            "draft"
+        } else {
+            "open"
+        };
+        let checks = match status.checks() {
+            Some(CheckState::Pending) => "pending",
+            Some(CheckState::Passed) => "passed",
+            Some(CheckState::Failed) => "failed",
+            Some(CheckState::Skipped) => "skipped",
+            None => "none",
+        };
+        Some((self.project, state, checks))
+    }
 }
 
 /// What a chat has of the pull requests its agent opened.
@@ -402,6 +428,8 @@ impl Daemon {
         self.listing.reading.remove(&project);
         let added = cox_core::store::now();
         for (repo, listed) in read {
+            self.telemetry
+                .count(Counter::GhCalls, &["list", Problem::result(&listed)]);
             let pulls = match listed {
                 Ok(pulls) => pulls,
                 Err(problem) => {
@@ -488,6 +516,7 @@ impl Daemon {
                     status: kept.status,
                     next,
                     reading: false,
+                    ci_since: None,
                 },
             );
         }
@@ -497,6 +526,8 @@ impl Daemon {
     /// last read, the human hears so, unless they look at the chat, and
     /// the agent that opened the chat with its next report.
     pub(super) fn pulled(&mut self, pull: &Pull, read: Result<Status, Problem>, now: Instant) {
+        self.telemetry
+            .count(Counter::GhCalls, &["view", Problem::result(&read)]);
         let (status, next) = match read {
             Ok(status) => {
                 self.github = None;
@@ -526,6 +557,20 @@ impl Daemon {
         };
         let ended = status.ended_since(watch.status.as_ref());
         let title = status.title.clone();
+        let runs = status.checks() == Some(CheckState::Pending);
+        let ran = watch.status.as_ref().is_some_and(|was| {
+            was.head == status.head && was.checks() == Some(CheckState::Pending)
+        });
+        if runs && !ran {
+            watch.ci_since = Some(cox_core::store::now());
+        }
+        let took = (!runs)
+            .then(|| watch.ci_since.take())
+            .flatten()
+            .map(|since| {
+                let ended = status.checks.iter().filter_map(|check| check.ended).max();
+                ended.unwrap_or_else(cox_core::store::now) - since
+            });
         if watch.status.as_ref() != Some(&status) {
             let gone = status.done().then(|| {
                 status
@@ -543,7 +588,7 @@ impl Daemon {
         }
         watch.status = Some(status);
         if let Some(ended) = ended {
-            self.ci_ended(pull, &title, ended);
+            self.ci_ended(pull, &title, ended, took);
         }
     }
 
@@ -555,7 +600,7 @@ impl Daemon {
     /// open, hears with its report again; no other. Of one no chat
     /// opened, as one the human opened by hand, no one is told, which
     /// the log says.
-    fn ci_ended(&mut self, pull: &Pull, title: &str, ended: CheckState) {
+    fn ci_ended(&mut self, pull: &Pull, title: &str, ended: CheckState, took: Option<i64>) {
         let outcome = match ended {
             CheckState::Passed => "passed",
             CheckState::Failed => "failed",
@@ -563,7 +608,26 @@ impl Daemon {
         };
         let url = pull.url();
         tracing::info!(pull = url, outcome, "CI ended");
-        let Some(key) = self.author(pull) else {
+        let author = self.author(pull);
+        let held = self.watches[pull].project;
+        let project = self
+            .projects
+            .iter()
+            .find(|project| project.id == held)
+            .map_or_default(|project| project.name.as_str());
+        let told = if author.is_some() { "yes" } else { "no" };
+        self.telemetry
+            .count(Counter::CiEnds, &[project, outcome, told]);
+        if let Some(took) = took {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a run of CI lasts far fewer milliseconds than a float holds whole"
+            )]
+            let seconds = took as f64 / 1000.0;
+            self.telemetry
+                .record(Histogram::CiDuration, seconds, &[outcome]);
+        }
+        let Some(key) = author else {
             tracing::warn!(
                 pull = url,
                 outcome,

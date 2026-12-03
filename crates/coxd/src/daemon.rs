@@ -43,6 +43,7 @@ mod resolve;
 mod resume;
 mod sketches;
 mod standing;
+mod stock;
 mod tidy;
 pub mod wire;
 
@@ -78,7 +79,7 @@ use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
 use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
-use crate::telemetry::{Gauge, Histogram, Telemetry};
+use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
 use crate::terminal::run_unseen;
 use crate::trigger::By;
 use crate::workflow;
@@ -955,6 +956,8 @@ pub struct Daemon {
     /// How many chats whose agent runs the telemetry was last told, by
     /// what it tells their project as and how they stand.
     chats_told: BTreeMap<(String, &'static str), u32>,
+    /// What the telemetry was told of what Cox does by itself.
+    stock: stock::Stock,
     /// What keeps the Mac from idle sleep while a chat is at work (see
     /// [`crate::awake`]): nothing, unless coxd runs as a process of its
     /// own.
@@ -1172,6 +1175,7 @@ impl Daemon {
             phones: None,
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
+            stock: stock::Stock::default(),
             awake: crate::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
@@ -1452,7 +1456,8 @@ impl Daemon {
             crate::settings::Saved::read().machines,
             self.spawns.dial(),
             machine_said,
-        );
+        )
+        .measured_by(self.telemetry.clone());
         machines.start();
         self.machines = Some(Rc::new(machines));
         let (_, no_away) = unbounded_channel();
@@ -1823,6 +1828,7 @@ impl Daemon {
         };
         if self.at_the_mac() {
             tracing::debug!(chat = key, "not pushed: the human is at the Mac");
+            self.telemetry.count(Counter::PushHeld, &["at_the_mac"]);
             return;
         }
         if self
@@ -1831,6 +1837,7 @@ impl Daemon {
             .any(|viewer| viewer.watches == Some(*key))
         {
             tracing::debug!(chat = key, "not pushed: the human looks at it on a phone");
+            self.telemetry.count(Counter::PushHeld, &["looked_at"]);
             return;
         }
         let _ = push.send(push::Notice {
@@ -3046,6 +3053,7 @@ impl Daemon {
                 // Then what the chats came to, which waited for the
                 // thread to be free.
                 self.wake_on_chats(Instant::now(), &now);
+                self.take_stock(Instant::now());
             }
             Internal::ChatsGathered => self.wake_on_chats(Instant::now(), &jiff::Zoned::now()),
             Internal::Pulls => {
@@ -3115,7 +3123,12 @@ impl Daemon {
                 .and_then(|&key| self.slot(key))
                 .is_some_and(|slot| slot.at_work(Instant::now()));
             let last = ran.last(&id);
-            if at_work || !cron.due(last, now) {
+            if !cron.due(last, now) {
+                continue;
+            }
+            if at_work {
+                let project = self.project_at(&works);
+                self.schedule_due(&id, project, false);
                 continue;
             }
             tracing::info!(schedule = id, "a schedule runs");
@@ -3149,6 +3162,7 @@ impl Daemon {
             if let Some(chat) = self.chat(key) {
                 chat.told(&line);
             }
+            self.schedule_due(&id, Some(project), true);
             self.scheduled.insert(id, key);
         }
         if let Some(standing) = &mut self.standing {
@@ -3188,6 +3202,7 @@ impl Daemon {
                 schedule = id,
                 "a wake waits: the standing thread is not free"
             );
+            self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Waits);
             return;
         }
         // Its agent starts first: one that starts is told the projects
@@ -3206,9 +3221,11 @@ impl Daemon {
                 schedule = id,
                 "a wake did not go: the standing thread's agent takes no line"
             );
+            self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Failed);
             return;
         }
         tracing::info!(schedule = id, "a schedule wakes the standing thread");
+        self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Went);
         ran.ran(&id, now.timestamp());
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
@@ -3232,6 +3249,7 @@ impl Daemon {
                 wake = due.id,
                 "a booked wake waits: the standing thread is not free"
             );
+            self.wake_due(stock::Wakes::Booked, &due.id.to_string(), stock::Due::Waits);
             return;
         }
         let key = standing.key();
@@ -3250,9 +3268,15 @@ impl Daemon {
                 wake = due.id,
                 "a booked wake did not go: the standing thread's agent takes no line"
             );
+            self.wake_due(
+                stock::Wakes::Booked,
+                &due.id.to_string(),
+                stock::Due::Failed,
+            );
             return;
         }
         tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
+        self.wake_due(stock::Wakes::Booked, &due.id.to_string(), stock::Due::Went);
         if let Some(standing) = &mut self.standing {
             standing.unbook(&self.store, due.id);
             standing.told(&waking.projects);
@@ -3364,6 +3388,7 @@ impl Daemon {
             .is_some_and(|standing| standing.wakeable(Instant::now()))
         {
             tracing::debug!("what the chats came to waits: the standing thread is not free");
+            self.wake_due(stock::Wakes::Chats, "", stock::Due::Waits);
             return;
         }
         // Its agent starts first, as for a schedule's wake.
@@ -3380,9 +3405,11 @@ impl Daemon {
             tracing::warn!(
                 "what the chats came to did not go: the standing thread's agent takes no line"
             );
+            self.wake_due(stock::Wakes::Chats, "", stock::Due::Failed);
             return;
         }
         tracing::info!(chats = told.len(), "the chats wake the standing thread");
+        self.wake_due(stock::Wakes::Chats, "", stock::Due::Went);
         self.gathered.clear();
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
@@ -3741,6 +3768,7 @@ impl Daemon {
                         self.open_away(key, asked, answer);
                     }
                     within @ Within::Here { .. } => {
+                        let asked = stock::Asked::here(setup.sketch, &within);
                         let opened = self.open_chat(
                             key,
                             &text,
@@ -3750,6 +3778,8 @@ impl Daemon {
                             goal,
                             within,
                         );
+                        let number = opened.as_ref().ok().map(|opened| opened.number);
+                        self.subagent_asked(key, asked, number);
                         answer.send(opened).ok();
                     }
                 }
@@ -4741,6 +4771,7 @@ impl Daemon {
                 self.telemetry.set(Gauge::Chats, 0.0, &[project, stands]);
             }
         }
+        self.stock.forget(&self.telemetry, gone);
         self.telemetry
             .know_projects(known().map(|project| project.name.as_str()));
         #[expect(
@@ -4882,6 +4913,7 @@ impl Daemon {
         if let Some(came) = came {
             tracing::debug!(?came, looked_at, "a turn of the standing thread ended");
             standing.ended(came, looked_at);
+            self.telemetry.count(Counter::StandingTurns, &[came.word()]);
         }
         if looked_at {
             standing.seen();
@@ -13280,6 +13312,394 @@ mod tests {
                     .is_none_or(|told| told == "other")),
                 "{sent:?}"
             );
+        });
+    }
+
+    /// Asks, as the agent of the chat `key` does, for a subagent that
+    /// works as `within` says.
+    fn asks_for_a_subagent(
+        daemon: &mut Daemon,
+        key: u64,
+        within: Within,
+    ) -> Result<OpenedChat, String> {
+        let (answer, mut opened) = oneshot::channel();
+        daemon.asked(
+            key,
+            ChatRequest::OpenChat {
+                text: "look".to_owned(),
+                title: Some("Look".to_owned()),
+                setup: Setup::default(),
+                model: None,
+                goal: None,
+                sketch: None,
+                within: Box::new(within),
+                answer,
+            },
+        );
+        opened.try_recv().unwrap()
+    }
+
+    #[test]
+    fn the_telemetry_is_told_the_subagents_asked_for_those_at_work_and_how_long_one_lasted() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            let look = asks_for_a_subagent(&mut daemon, key, Within::default()).unwrap();
+            let elsewhere = Within::Here {
+                project: Some("elsewhere".to_owned()),
+                directory: None,
+                worktree: None,
+            };
+            asks_for_a_subagent(&mut daemon, key, elsewhere).unwrap_err();
+            pump(&mut daemon, &mut heard).await;
+            daemon.take_stock(Instant::now());
+            let at_work = daemon.stock.told(Gauge::SubagentsAtWork, &["shop"]);
+            let ends = [
+                AgentEvent::ReplyText("Found it.".to_owned()),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ];
+            told(&mut daemon, &mut heard, &agents, 1, ends).await;
+            daemon.take_stock(Instant::now());
+
+            let look = keyed(&daemon, look.number);
+            assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
+            assert_eq!(at_work, Some(1), "while it worked");
+            let sent = collector.sent_by(&daemon.telemetry);
+            let here = "sketch=none,where=here,worktree=no";
+            assert_eq!(
+                series_of(&sent, "cox.subagent"),
+                [
+                    (
+                        "cox.subagent.duration{by=agent,project=shop}".to_owned(),
+                        Held::Measurements(1)
+                    ),
+                    (
+                        format!("cox.subagent.opens{{project=shop,result=failed,{here}}}"),
+                        Held::Total(1.0)
+                    ),
+                    (
+                        format!("cox.subagent.opens{{project=shop,result=opened,{here}}}"),
+                        Held::Total(1.0)
+                    ),
+                    (
+                        "cox.subagents.at_work{project=shop}".to_owned(),
+                        Held::Now(0.0)
+                    ),
+                ]
+            );
+        });
+    }
+
+    /// A workflow of `home` with the trigger `name`, whose file says
+    /// `said`, which the settings of `home` name as the human's.
+    fn workflow_with(home: &Path, name: &str, said: &str) -> PathBuf {
+        let workflow = home.join("workflow");
+        let triggers = workflow.join(crate::trigger::TRIGGERS);
+        std::fs::create_dir_all(&triggers).unwrap();
+        std::fs::write(triggers.join(name), said).unwrap();
+        std::fs::create_dir_all(home.join("data")).unwrap();
+        std::fs::write(
+            home.join("data").join(storage::Kept::Settings.place()),
+            serde_json::json!({ "workflow": workflow }).to_string(),
+        )
+        .unwrap();
+        workflow
+    }
+
+    #[test]
+    fn the_telemetry_is_told_the_triggers_that_ran_and_how_their_runs_ended() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            workflow_with(
+                &home,
+                "again.md",
+                "---\non: turn.end\nby: this\n---\nLook at it once more.\n",
+            );
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+            submit(&mut daemon, key);
+            let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+            told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            assert_eq!(
+                series_of(&sent, "cox.trigger."),
+                [
+                    (
+                        "cox.trigger.fires{by=this,on=turn.end,project=shop,scope=global}"
+                            .to_owned(),
+                        Held::Total(1.0)
+                    ),
+                    (
+                        "cox.trigger.run.duration{by=this,result=passed}".to_owned(),
+                        Held::Measurements(1)
+                    ),
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_a_schedule_that_ran_and_once_that_it_waits_for_its_last_run() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let workflow = workflow_with(
+                &home,
+                "sweep.md",
+                "---\non: {schedule: {cron: \"0 * * * *\"}}\nby: new\n---\nSweep.\n",
+            );
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            pump(&mut daemon, &mut heard).await;
+
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("10:00"));
+            daemon.run_schedules(&workflow, &at("11:00"));
+            pump(&mut daemon, &mut heard).await;
+
+            let own = daemon.projects[0].name.clone();
+            let sent = collector.sent_by(&daemon.telemetry);
+            assert_eq!(
+                series_of(&sent, "cox.schedule."),
+                [
+                    (
+                        format!("cox.schedule.runs{{project={own},result=ran}}"),
+                        Held::Total(1.0)
+                    ),
+                    (
+                        format!("cox.schedule.runs{{project={own},result=waited}}"),
+                        Held::Total(1.0)
+                    ),
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_the_wakes_of_the_standing_thread_and_what_its_turns_came_to() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let workflow = hourly_wakes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+
+            daemon.run_schedules(&workflow, &at("08:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, crate::chat::conversation::QUIET);
+            pump(&mut daemon, &mut heard).await;
+            let thread = daemon.standing.as_ref().unwrap().key();
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("09:00"));
+            daemon.run_schedules(&workflow, &at("10:00"));
+            thread_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("10:01"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "#540's CI failed.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.take_stock(Instant::now());
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let total = |times| Held::Total(times);
+            let expected = [
+                ("turns{came=found}", total(1.0)),
+                ("turns{came=quiet}", total(1.0)),
+                ("turns{came=reported}", total(1.0)),
+                ("wakes.booked{}", Held::Now(0.0)),
+                ("wakes{by=schedule,result=waited}", total(1.0)),
+                ("wakes{by=schedule,result=woke}", total(2.0)),
+            ]
+            .map(|(series, held)| (format!("cox.standing.{series}"), held));
+            assert_eq!(series_of(&sent, "cox.standing."), expected);
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_ci_that_ended_how_long_it_ran_and_how_the_calls_of_gh_went() {
+        use crate::github::{CheckState, Problem};
+        on_daemon(async {
+            let collector = Collector::start();
+            let mut chat = Opener::new(&[]).await;
+            chat.daemon.telemetry = collector.telemetry();
+            submit(&mut chat.daemon, chat.key);
+            chat.pump().await;
+            let opens = [
+                opens_423(),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ];
+            tells(&chat.agent(None), opens);
+            chat.pump().await;
+            let own = chat.daemon.projects[0].name.clone();
+
+            let (pull, status) = pull_423();
+            let now = Instant::now();
+            assert_eq!(chat.daemon.due_pulls(now), std::slice::from_ref(&pull));
+            chat.daemon
+                .pulled(&pull, Ok(status(CheckState::Pending)), now);
+            chat.daemon.take_stock(now);
+            let draft = |checks| {
+                chat.daemon
+                    .stock
+                    .told(Gauge::Pulls, &[&own, "draft", checks])
+            };
+            assert_eq!((draft("pending"), draft("failed")), (Some(1), None));
+            chat.daemon.pulled(&pull, Err(Problem::TimedOut), now);
+            chat.daemon
+                .pulled(&pull, Ok(status(CheckState::Failed)), now);
+            chat.pump().await;
+            chat.daemon.take_stock(now);
+
+            let sent = collector.sent_by(&chat.daemon.telemetry);
+            let total = |times| Held::Total(times);
+            assert_eq!(
+                series_of(&sent, "cox.ci."),
+                [
+                    (
+                        "cox.ci.duration{outcome=failed}".to_owned(),
+                        Held::Measurements(1)
+                    ),
+                    (
+                        format!("cox.ci.ends{{outcome=failed,project={own},told=yes}}"),
+                        total(1.0)
+                    ),
+                ]
+            );
+            assert_eq!(
+                series_of(&sent, "cox.gh."),
+                [
+                    (
+                        "cox.gh.calls{operation=view,result=ok}".to_owned(),
+                        total(2.0)
+                    ),
+                    (
+                        "cox.gh.calls{operation=view,result=timeout}".to_owned(),
+                        total(1.0)
+                    ),
+                ]
+            );
+            assert_eq!(
+                series_of(&sent, "cox.pulls"),
+                [
+                    (
+                        format!("cox.pulls{{checks=failed,project={own},state=draft}}"),
+                        Held::Now(1.0)
+                    ),
+                    (
+                        format!("cox.pulls{{checks=pending,project={own},state=draft}}"),
+                        Held::Now(0.0)
+                    ),
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_news_not_pushed_to_a_phone_that_shows_its_chat() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            let _phone = phone_comes(&mut daemon);
+            let (push, mut pushed) = unbounded_channel();
+            daemon.push = Some(push);
+            let news = || FromDaemon::News {
+                key,
+                name: "Chat 1".to_owned(),
+                body: "CI failed".to_owned(),
+            };
+
+            daemon.push(&news());
+            daemon.view_chat(7, Some(key));
+            daemon.push(&news());
+
+            assert!(pushed.try_recv().is_ok(), "the first went");
+            assert!(pushed.try_recv().is_err(), "the second did not");
+            let sent = collector.sent_by(&daemon.telemetry);
+            assert_eq!(
+                series_of(&sent, "cox.push."),
+                [("cox.push.held{why=looked_at}".to_owned(), Held::Total(1.0))]
+            );
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_how_cox_stands_with_the_other_machines_and_what_it_asked_of_them() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Chat 1").unwrap();
+            store
+                .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+                .unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of(&store, &home);
+            daemon.telemetry = collector.telemetry();
+            let me = cox_core::peer::Peer {
+                install: "home-1".to_owned().try_into().unwrap(),
+                speaks: cox_core::peer::SPEAKS,
+                build: "a test".to_owned(),
+            };
+            let sub = crate::settings::Machine {
+                name: "sub".to_owned(),
+                ssh: "sub".to_owned(),
+                cox: crate::settings::MACHINE_COX.to_owned(),
+                data: crate::settings::MACHINE_DATA.to_owned(),
+                permissions: None,
+            };
+            let machines = crate::machines::Machines::new(
+                Rc::clone(&store),
+                me,
+                vec![sub],
+                crate::machines::Dial::ssh(),
+                unbounded_channel().0,
+            )
+            .measured_by(daemon.telemetry.clone());
+            let asked = cox_core::peer::Ask::Tell {
+                handle: cox_core::peer::Handle {
+                    home: "home-1".to_owned().try_into().unwrap(),
+                    chat: 1,
+                },
+                orders: Vec::new(),
+            };
+            machines.ask("not-listed", asked).await.unwrap_err();
+            daemon.machines = Some(Rc::new(machines));
+
+            daemon.take_stock(Instant::now());
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let now = |count| Held::Now(count);
+            let expected = [
+                ("machine.asks{result=not_sent}", Held::Total(1.0)),
+                ("machine.orders.waiting{}", now(1.0)),
+                ("machines{state=no_cox}", now(0.0)),
+                ("machines{state=not_listening}", now(0.0)),
+                ("machines{state=too_far_apart}", now(0.0)),
+                ("machines{state=unreachable}", now(0.0)),
+                ("machines{state=untried}", now(1.0)),
+                ("machines{state=up}", now(0.0)),
+            ]
+            .map(|(series, held)| (format!("cox.{series}"), held));
+            assert_eq!(series_of(&sent, "cox.machine"), expected);
         });
     }
 }

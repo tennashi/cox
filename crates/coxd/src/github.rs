@@ -429,6 +429,8 @@ pub enum Problem {
     LoggedOut,
     /// This one pull request could not be read, as `gh` said.
     Failed(String),
+    /// `gh` did not answer in time.
+    TimedOut,
 }
 
 impl Problem {
@@ -443,7 +445,20 @@ impl Problem {
             Self::LoggedOut => Some(
                 "Cox shows no pull requests: gh is not logged in to GitHub. Run gh auth login in a terminal.",
             ),
-            Self::Failed(_) => None,
+            Self::Failed(_) | Self::TimedOut => None,
+        }
+    }
+
+    /// How a call of `gh` that ended as `read` went, as the telemetry
+    /// names it.
+    #[must_use]
+    pub const fn result<T>(read: &Result<T, Self>) -> &'static str {
+        match read {
+            Ok(_) => "ok",
+            Err(Self::Missing) => "missing",
+            Err(Self::LoggedOut) => "logged_out",
+            Err(Self::Failed(_)) => "failed",
+            Err(Self::TimedOut) => "timeout",
         }
     }
 }
@@ -574,7 +589,7 @@ async fn gh(args: &[&str]) -> Result<String, Problem> {
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = match tokio::time::timeout(PATIENCE, command.output()).await {
-        Err(_) => return Err(Problem::Failed("gh did not answer in time".to_owned())),
+        Err(_) => return Err(Problem::TimedOut),
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(Problem::Missing);
         }

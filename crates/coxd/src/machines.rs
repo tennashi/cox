@@ -43,6 +43,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Notify, oneshot, watch};
 
 use crate::settings::Machine;
+use crate::telemetry::{Counter, Telemetry};
 
 /// How long the coxd of a machine has to greet, from the dial on.
 const GREETING_WAIT: Duration = Duration::from_secs(30);
@@ -207,6 +208,7 @@ impl fmt::Display for NotDone {
 pub struct Machines {
     shared: Rc<Shared>,
     links: RefCell<HashMap<String, MachineLink>>,
+    telemetry: Telemetry,
 }
 
 /// What the connections share.
@@ -299,7 +301,29 @@ impl Machines {
                 said,
             }),
             links: RefCell::new(HashMap::new()),
+            telemetry: Telemetry::off(),
         }
+    }
+
+    /// The machines, with what comes of what is asked of them counted on
+    /// `telemetry`.
+    #[must_use]
+    pub fn measured_by(mut self, telemetry: Telemetry) -> Self {
+        self.telemetry = telemetry;
+        self
+    }
+
+    /// How home stands with each machine of the settings now.
+    #[must_use]
+    pub fn all_reached(&self) -> Vec<Reached> {
+        let listed: Vec<String> = self
+            .shared
+            .listed
+            .borrow()
+            .iter()
+            .map(|machine| machine.name.clone())
+            .collect();
+        listed.iter().map(|name| self.reached(name)).collect()
     }
 
     /// The machine named `name` in the settings, as they were last read.
@@ -398,6 +422,19 @@ impl Machines {
     /// Why it was not done: the machine is not reached, the coxd there
     /// could not do it, or the connection ended before it answered.
     pub async fn ask(&self, name: &str, ask: Ask) -> Result<Answered, NotDone> {
+        let answered = self.ask_uncounted(name, ask).await;
+        let result = match &answered {
+            Ok(_) => "done",
+            Err(NotDone::Refused(_)) => "refused",
+            Err(NotDone::NotSent(_)) => "not_sent",
+            Err(NotDone::Unanswered(_)) => "unanswered",
+        };
+        self.telemetry.count(Counter::MachineAsks, &[result]);
+        answered
+    }
+
+    /// [`Self::ask`], uncounted.
+    async fn ask_uncounted(&self, name: &str, ask: Ask) -> Result<Answered, NotDone> {
         self.reach(name)
             .await
             .map_err(|down| NotDone::NotSent(down.to_string()))?;
