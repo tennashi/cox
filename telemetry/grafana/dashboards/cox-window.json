@@ -277,7 +277,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(((cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum(sum_over_time((((cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1) * (cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} > bool 0))[$__range:1m]))",
           "legendFormat": "seen stuck",
           "instant": true,
           "range": false
@@ -1034,7 +1034,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum by (reached) (sum_over_time(((cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1)[$__range:1m]))",
+              "expr": "sum by (reached) (sum_over_time((((cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1) * (cox_window_started_at_seconds{instance=~\"$machine\", job=\"cox-window\"} > bool 0))[$__range:1m]))",
               "legendFormat": "{{reached}}",
               "instant": true,
               "range": false

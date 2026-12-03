@@ -84,15 +84,18 @@
 //! did not hold before, and is counted by [`changes`]: the steps at which
 //! the gauge holds another value than the last it held at or before the
 //! step before, from as far back as [`LOOK_BACK`], or holds one with none
-//! before it.
+//! before it, and is not zero.
 //!
 //! ```text
-//! sum_over_time(((X != bool last_over_time(X[7d] offset 1m)) or X * 0 + 1)[$__range:1m])
+//! sum_over_time((((X != bool last_over_time(X[7d] offset 1m)) or X * 0 + 1) * (X > bool 0))[$__range:1m])
 //! ```
 //!
-//! A gauge is told with no zero, so a Prometheus with the flag reads it
-//! the same. It keeps one series, or one for each value of its labels,
-//! not one for each run. Two times within one step count once.
+//! The SDK tells a gauge's point with the time its process started, as it
+//! does a counter's, and a Prometheus with the flag reads a zero there.
+//! A time is never zero, so a zero is never something that happened, and
+//! the step from it to the first time counts once. The gauge keeps one
+//! series, or one for each value of its labels, not one for each run. Two
+//! times within one step count once.
 //!
 //! [`cases`] are what a total reads in each of these, written as
 //! `telemetry/totals.test.yml` for `promtool test rules`, which a test
@@ -205,12 +208,12 @@ fn total(counter: &str, window: &str) -> String {
 }
 
 /// How many times the gauge `gauge`, which holds when something last
-/// happened, came to hold another value over `window`, a series for each
-/// of its own, as the module's doc says.
+/// happened, came to hold another value than zero over `window`, a
+/// series for each of its own, as the module's doc says.
 fn changes(gauge: &str, window: &str) -> String {
     format!(
-        "sum_over_time((({gauge} != bool last_over_time({gauge}[{LOOK_BACK}] offset {STEP})) \
-         or {gauge} * 0 + 1)[{window}:{STEP}])"
+        "sum_over_time(((({gauge} != bool last_over_time({gauge}[{LOOK_BACK}] offset {STEP})) \
+         or {gauge} * 0 + 1) * ({gauge} > bool 0))[{window}:{STEP}])"
     )
 }
 
@@ -2321,6 +2324,21 @@ fn cases() -> Vec<Case> {
             "a_night_then_started",
             &[(0, 0, 500.0), (600, 600, 900.0)],
             10,
+            1.0,
+        )),
+        // a Prometheus told the zero of the process's start reads only the
+        // time that follows it, as the first hang of a window
+        of_changes(minutes(
+            "first_after_its_zero",
+            &[(7, 8, 0.0), (8, 15, 500.0)],
+            1.0,
+        )),
+        // a window that never hung is told only the zero of its start
+        of_changes(minutes("only_its_zero", &[(8, 15, 0.0)], 0.0)),
+        // coxd starts again: the zero of its start, then the time
+        of_changes(minutes(
+            "started_again_after_its_zero",
+            &[(0, 7, 100.0), (8, 9, 0.0), (9, 15, 500.0)],
             1.0,
         )),
     ]

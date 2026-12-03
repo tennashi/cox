@@ -774,7 +774,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum(sum_over_time((((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} * 0 + 1) * (cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} > bool 0))[$__range:1m]))",
           "legendFormat": "crashed",
           "instant": true,
           "range": false
@@ -785,7 +785,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum(sum_over_time((((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} * 0 + 1) * (cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} > bool 0))[$__range:1m]))",
           "legendFormat": "socket_gone",
           "instant": true,
           "range": false
@@ -1258,7 +1258,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(((cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum(sum_over_time((((cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} != bool last_over_time(cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"}[7d] offset 1m)) or cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} * 0 + 1) * (cox_window_hung_at_seconds{instance=~\"$machine\", job=\"cox-window\"} > bool 0))[$__range:1m]))",
           "legendFormat": "hangs",
           "instant": true,
           "range": false

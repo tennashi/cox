@@ -44,6 +44,18 @@
         {
           "series": "c{case=\"started_again\"}",
           "values": "100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 _ _ _ _ _ 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500"
+        },
+        {
+          "series": "c{case=\"first_after_its_zero\"}",
+          "values": "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500"
+        },
+        {
+          "series": "c{case=\"only_its_zero\"}",
+          "values": "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+        },
+        {
+          "series": "c{case=\"started_again_after_its_zero\"}",
+          "values": "100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 _ _ 0 0 0 0 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500"
         }
       ],
       "promql_expr_test": [
@@ -118,7 +130,7 @@
           ]
         },
         {
-          "expr": "round(sum_over_time(((c{case=\"started_before\"} != bool last_over_time(c{case=\"started_before\"}[7d] offset 1m)) or c{case=\"started_before\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "expr": "round(sum_over_time((((c{case=\"started_before\"} != bool last_over_time(c{case=\"started_before\"}[7d] offset 1m)) or c{case=\"started_before\"} * 0 + 1) * (c{case=\"started_before\"} > bool 0))[10m:1m]) * 1e6)",
           "eval_time": "900s",
           "exp_samples": [
             {
@@ -128,7 +140,7 @@
           ]
         },
         {
-          "expr": "round(sum_over_time(((c{case=\"first_started\"} != bool last_over_time(c{case=\"first_started\"}[7d] offset 1m)) or c{case=\"first_started\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "expr": "round(sum_over_time((((c{case=\"first_started\"} != bool last_over_time(c{case=\"first_started\"}[7d] offset 1m)) or c{case=\"first_started\"} * 0 + 1) * (c{case=\"first_started\"} > bool 0))[10m:1m]) * 1e6)",
           "eval_time": "900s",
           "exp_samples": [
             {
@@ -138,11 +150,41 @@
           ]
         },
         {
-          "expr": "round(sum_over_time(((c{case=\"started_again\"} != bool last_over_time(c{case=\"started_again\"}[7d] offset 1m)) or c{case=\"started_again\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "expr": "round(sum_over_time((((c{case=\"started_again\"} != bool last_over_time(c{case=\"started_again\"}[7d] offset 1m)) or c{case=\"started_again\"} * 0 + 1) * (c{case=\"started_again\"} > bool 0))[10m:1m]) * 1e6)",
           "eval_time": "900s",
           "exp_samples": [
             {
               "labels": "{case=\"started_again\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time((((c{case=\"first_after_its_zero\"} != bool last_over_time(c{case=\"first_after_its_zero\"}[7d] offset 1m)) or c{case=\"first_after_its_zero\"} * 0 + 1) * (c{case=\"first_after_its_zero\"} > bool 0))[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"first_after_its_zero\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time((((c{case=\"only_its_zero\"} != bool last_over_time(c{case=\"only_its_zero\"}[7d] offset 1m)) or c{case=\"only_its_zero\"} * 0 + 1) * (c{case=\"only_its_zero\"} > bool 0))[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"only_its_zero\"}",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time((((c{case=\"started_again_after_its_zero\"} != bool last_over_time(c{case=\"started_again_after_its_zero\"}[7d] offset 1m)) or c{case=\"started_again_after_its_zero\"} * 0 + 1) * (c{case=\"started_again_after_its_zero\"} > bool 0))[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"started_again_after_its_zero\"}",
               "value": 1000000.0
             }
           ]
@@ -205,7 +247,7 @@
           ]
         },
         {
-          "expr": "round(sum_over_time(((c{case=\"a_night_without_a_start\"} != bool last_over_time(c{case=\"a_night_without_a_start\"}[7d] offset 1m)) or c{case=\"a_night_without_a_start\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "expr": "round(sum_over_time((((c{case=\"a_night_without_a_start\"} != bool last_over_time(c{case=\"a_night_without_a_start\"}[7d] offset 1m)) or c{case=\"a_night_without_a_start\"} * 0 + 1) * (c{case=\"a_night_without_a_start\"} > bool 0))[10m:1m]) * 1e6)",
           "eval_time": "36000s",
           "exp_samples": [
             {
@@ -215,7 +257,7 @@
           ]
         },
         {
-          "expr": "round(sum_over_time(((c{case=\"a_night_then_started\"} != bool last_over_time(c{case=\"a_night_then_started\"}[7d] offset 1m)) or c{case=\"a_night_then_started\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "expr": "round(sum_over_time((((c{case=\"a_night_then_started\"} != bool last_over_time(c{case=\"a_night_then_started\"}[7d] offset 1m)) or c{case=\"a_night_then_started\"} * 0 + 1) * (c{case=\"a_night_then_started\"} > bool 0))[10m:1m]) * 1e6)",
           "eval_time": "36000s",
           "exp_samples": [
             {
