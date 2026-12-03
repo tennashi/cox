@@ -810,7 +810,9 @@ wrap_render_handler! {
                 cef_paint_element_type_t::PET_VIEW => {
                     shared.painted = Some((width, height));
                     let now = Instant::now();
-                    shared.timeline.painted(now);
+                    if let Some(waited) = shared.timeline.painted(now) {
+                        crate::timeline::waited(waited);
+                    }
                     // The page changed: the window asks for its pictures
                     // at each frame for a while (see `frames`).
                     shared.pacing.stirred(now);

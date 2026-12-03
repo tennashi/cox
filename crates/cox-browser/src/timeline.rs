@@ -7,8 +7,12 @@
 //! paints nothing either. A page that does not change paints nothing
 //! while the wheel rests, so it is the wait from a turn of the wheel to
 //! the next picture that tells.
+//!
+//! Each such wait is told as its picture comes, too, to what the window
+//! names with [`tell_waits`], for it to measure them.
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// How long what happened is kept.
@@ -32,9 +36,22 @@ impl Timeline {
         keep(&mut self.wheeled, now);
     }
 
-    /// CEF painted the page at `now`.
-    pub(crate) fn painted(&mut self, now: Instant) {
+    /// CEF painted the page at `now`: answers how long that picture took
+    /// to come since the wheel first turned after the picture before it,
+    /// if it turned.
+    pub(crate) fn painted(&mut self, now: Instant) -> Option<Duration> {
+        let before = self.painted.back().copied();
         keep(&mut self.painted, now);
+        let before = before?;
+        // From the newest back, so that a page long scrolled is not gone
+        // through at each picture.
+        let turned = self
+            .wheeled
+            .iter()
+            .rev()
+            .take_while(|&&at| at >= before)
+            .last()?;
+        Some(now.saturating_duration_since(*turned))
     }
 
     /// How the page kept up over the `over` until `now`.
@@ -66,6 +83,24 @@ impl Timeline {
             painted: within(&self.painted),
             stuck,
         }
+    }
+}
+
+/// What is told each wait from a turn of the wheel to the next picture.
+static WAITS: OnceLock<fn(Duration)> = OnceLock::new();
+
+/// Has `told` told each wait from a turn of the wheel to the next picture
+/// of a page, as the picture comes, on the thread CEF paints on: for the
+/// first that asks, once.
+pub fn tell_waits(told: fn(Duration)) {
+    let _ = WAITS.set(told);
+}
+
+/// Tells what [`tell_waits`] named that a picture came `waited` after
+/// the wheel turned.
+pub(crate) fn waited(waited: Duration) {
+    if let Some(told) = WAITS.get() {
+        told(waited);
     }
 }
 
@@ -132,6 +167,23 @@ mod tests {
         assert_eq!(stuck.ago, ms(1000 - 112));
         assert_eq!(stuck.lasted, ms(417 - 112));
         assert_eq!(stuck.wheeled, 20);
+    }
+
+    #[test]
+    fn a_picture_tells_how_long_it_took_to_come_since_the_wheel_first_turned() {
+        let start = Instant::now();
+        let mut timeline = Timeline::default();
+        timeline.wheeled(start);
+        assert_eq!(timeline.painted(start + ms(5)), None, "no picture before");
+        assert_eq!(timeline.painted(start + ms(20)), None, "the wheel rested");
+        timeline.wheeled(start + ms(30));
+        timeline.wheeled(start + ms(46));
+        timeline.wheeled(start + ms(62));
+        assert_eq!(timeline.painted(start + ms(330)), Some(ms(300)));
+        assert_eq!(timeline.painted(start + ms(340)), None);
+        // A turn at the very time of the picture before waits for the next.
+        timeline.wheeled(start + ms(340));
+        assert_eq!(timeline.painted(start + ms(348)), Some(ms(8)));
     }
 
     #[test]
