@@ -383,51 +383,73 @@ pub enum Internal {
     ChatsGathered,
 }
 
-impl Internal {
-    /// What telemetry names it, a value of
-    /// [`crate::telemetry::instruments::EVENT`].
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Agent { .. } => "agent",
-            Self::Asked { .. } => "asked",
-            Self::Stage { .. } => "stage",
-            Self::Checked { .. } => "checked",
-            Self::LoggedIn { .. } => "logged_in",
-            Self::Judge { .. } => "judge",
-            Self::Trigger { .. } => "trigger",
-            Self::Gathered { .. } => "gathered",
-            Self::GatheredEnough { .. } => "gathered_enough",
-            Self::StopDue { .. } => "stop_due",
-            Self::Settled { .. } => "settled",
-            Self::Cancel { .. } => "cancel",
-            Self::Attach { .. } => "attach",
-            Self::Detach { .. } => "detach",
-            Self::Glanced { .. } => "glanced",
-            Self::View { .. } => "view",
-            Self::ViewChat { .. } => "view_chat",
-            Self::Key { .. } => "key",
-            Self::Standing { .. } => "standing",
-            Self::Pulse { .. } => "pulse",
-            Self::Unview { .. } => "unview",
-            Self::Act { .. } => "act",
-            Self::Folder { .. } => "folder",
-            Self::Map { .. } => "map",
-            Self::Activity { .. } => "activity",
-            Self::Content { .. } => "content",
-            Self::Entries { .. } => "entries",
-            Self::Pages { .. } => "pages",
-            Self::Sketching { .. } => "sketching",
-            Self::Push { .. } => "push",
-            Self::Quit => "quit",
-            Self::Schedules => "schedules",
-            Self::ChatsGathered => "chats_gathered",
-            Self::Pulls => "pulls",
-            Self::Pulled { .. } => "pulled",
-            Self::Listed { .. } => "listed",
-            Self::Tidied { .. } => "tidied",
+/// Names each event the main loop hears, for telemetry, in one place:
+/// what [`Internal::name`] answers, and [`Internal::NAMES`], which a
+/// test holds against the table of instruments.
+macro_rules! named {
+    ($($event:ident $({ $($fields:tt)* })? => $name:literal,)*) => {
+        impl Internal {
+            /// What telemetry names it, a value of
+            /// [`crate::telemetry::instruments::EVENT`].
+            const fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$event $({ $($fields)* })? => $name,)*
+                }
+            }
+
+            /// Every name an event goes by.
+            #[cfg(test)]
+            const NAMES: &'static [&'static str] = &[$($name,)*];
         }
-    }
+    };
 }
+
+named! {
+    Agent { .. } => "agent",
+    Asked { .. } => "asked",
+    Stage { .. } => "stage",
+    Checked { .. } => "checked",
+    LoggedIn { .. } => "logged_in",
+    Judge { .. } => "judge",
+    Trigger { .. } => "trigger",
+    Gathered { .. } => "gathered",
+    GatheredEnough { .. } => "gathered_enough",
+    StopDue { .. } => "stop_due",
+    Settled { .. } => "settled",
+    Cancel { .. } => "cancel",
+    Attach { .. } => "attach",
+    Detach { .. } => "detach",
+    Glanced { .. } => "glanced",
+    View { .. } => "view",
+    ViewChat { .. } => "view_chat",
+    Key { .. } => "key",
+    Standing { .. } => "standing",
+    Pulse { .. } => "pulse",
+    Unview { .. } => "unview",
+    Act { .. } => "act",
+    Folder { .. } => "folder",
+    Map { .. } => "map",
+    Activity { .. } => "activity",
+    Content { .. } => "content",
+    Entries { .. } => "entries",
+    Pages { .. } => "pages",
+    Sketching { .. } => "sketching",
+    Push { .. } => "push",
+    Quit => "quit",
+    Schedules => "schedules",
+    ChatsGathered => "chats_gathered",
+    Pulls => "pulls",
+    Pulled { .. } => "pulled",
+    Listed { .. } => "listed",
+    Tidied { .. } => "tidied",
+}
+
+/// What telemetry names what the main loop hears from elsewhere than its
+/// own tasks, beside [`Internal::name`]: from a window, from a home
+/// elsewhere, and from another machine.
+const FROM_WINDOW: &str = "window";
+const FROM_HOME: &str = "home";
+const FROM_MACHINE: &str = "machine";
 
 /// How many of the project's other chats a chat's agent is told of, at
 /// most, the last the list shows.
@@ -1440,7 +1462,7 @@ impl Daemon {
                     Some(message) => {
                         let since = Instant::now();
                         self.act(message);
-                        self.telemetry.seconds(Histogram::HearDuration, since, &["window"]);
+                        self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_WINDOW]);
                     }
                     None => break,
                 },
@@ -1453,12 +1475,12 @@ impl Daemon {
                 Some(said) = from_homes.recv() => {
                     let since = Instant::now();
                     self.hear_home(said);
-                    self.telemetry.seconds(Histogram::HearDuration, since, &["home"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_HOME]);
                 }
                 Some(said) = from_machines.recv() => {
                     let since = Instant::now();
                     self.hear_machine(said);
-                    self.telemetry.seconds(Histogram::HearDuration, since, &["machine"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_MACHINE]);
                 }
                 Some(said) = away_heard.recv() => self.hear_away(said),
                 _ = &mut stop => break,
@@ -5115,6 +5137,24 @@ mod tests {
 
         fn starts(&self, _: &str) -> Starts {
             Rc::new(|_, _| unreachable!("no judge starts"))
+        }
+    }
+
+    #[test]
+    fn telemetry_lists_every_name_the_main_loop_hears_something_by() {
+        let listed = crate::telemetry::instruments::EVENT.listed();
+        let heard = [FROM_WINDOW, FROM_HOME, FROM_MACHINE];
+        for name in Internal::NAMES.iter().chain(&heard) {
+            assert!(
+                listed.contains(name),
+                "telemetry would tell {name} as other: list it in instruments::EVENT"
+            );
+        }
+        for name in listed {
+            assert!(
+                Internal::NAMES.contains(name) || heard.contains(name),
+                "the main loop hears nothing by {name}"
+            );
         }
     }
 

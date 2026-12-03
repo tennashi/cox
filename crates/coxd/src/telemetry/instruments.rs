@@ -243,8 +243,9 @@ pub const ASK: Label = Label {
     ]),
 };
 
-/// What coxd's main loop heard: `window` for what a window said, else
-/// the kind of what coxd's own tasks told it.
+/// What coxd's main loop heard: `window` for what a window said, `home`
+/// and `machine` for what a Cox elsewhere said, else the kind of what
+/// coxd's own tasks told it.
 pub const EVENT: Label = Label {
     key: "event",
     values: Values::Listed(&[
@@ -263,6 +264,7 @@ pub const EVENT: Label = Label {
         "cancel",
         "attach",
         "detach",
+        "glanced",
         "view",
         "view_chat",
         "key",
@@ -280,10 +282,13 @@ pub const EVENT: Label = Label {
         "push",
         "quit",
         "schedules",
+        "chats_gathered",
         "pulls",
         "pulled",
         "listed",
         "tidied",
+        "home",
+        "machine",
     ]),
 };
 
