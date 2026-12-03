@@ -416,7 +416,10 @@ It holds five dashboards:
 - "Cox: coxd" tells whether `coxd` itself is well: what it logged, its
   starts and stops, the chats cut off as it stopped, what it could not
   keep, what Cox keeps on disk, the programs it runs, and whether its
-  telemetry is taken.
+  telemetry is taken. Its row "Logs" shows the warnings and the errors
+  themselves, from a Loki data source whose uid is `loki`. This Grafana
+  has none, so the row's panels say so here, and the rest is as it is:
+  the row is for a Grafana that has a Loki, as an LGTM stack's.
 - "Cox: the phone's page" tells, in its top row, how long a cold start
   of the page and the opening of a chat take until each phase, what
   `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread
