@@ -808,6 +808,10 @@ impl Workspace {
                     settings.update(cx, |settings, cx| settings.phones_unpaired(failed, cx));
                 }
             }
+            FromDaemon::Pulse(pulse) => {
+                self.float.pulsed(pulse);
+                cx.notify();
+            }
             FromDaemon::Map { id, told } => {
                 if let Some((_, answer)) = self.maps_asked.remove(&id) {
                     let _ = answer.send(told);

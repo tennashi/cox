@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::entry::{Entry, Step, ToolCallResult};
+use crate::entry::{Entry, Step, ToolCallResult, Wake};
 use crate::goal::Goal;
 use crate::moved::Moved;
 use crate::peer::{Handle, Order, Seq, Work};
@@ -28,7 +28,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 37;
+const VERSION: i64 = 38;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -147,6 +147,9 @@ CREATE TABLE shown (
     -- epoch.
     at INTEGER NOT NULL
 );
+-- The wakes of the standing thread by when each woke, which its ruler
+-- reads a span of time of without reading the whole conversation.
+CREATE INDEX woke ON entries (chat, entry ->> '$.wake.at') WHERE entry LIKE '{\"wake\":%';
 -- How each turn of a chat's agent ended, and when: what the Activity
 -- page tells a chat's story by, as the entries keep no end of a turn
 -- that ended as turns do.
@@ -504,6 +507,7 @@ const UPGRADES: &[&str] = &[
          why TEXT NOT NULL,
          booked INTEGER NOT NULL
      );",
+    r#"CREATE INDEX woke ON entries (chat, entry ->> '$.wake.at') WHERE entry LIKE '{"wake":%';"#,
 ];
 
 /// The columns [`kept_chat`] reads a chat from.
@@ -3155,6 +3159,69 @@ impl Store {
         Ok(read)
     }
 
+    /// The wakes among `chat`'s entries that woke from `from` until
+    /// before `to`, in milliseconds since the epoch, the first first,
+    /// each with its place in the conversation: read by when they woke,
+    /// however long the conversation is.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn woke(&self, chat: ChatId, from: i64, to: i64) -> anyhow::Result<Vec<(usize, Wake)>> {
+        // The WHERE is the index's, word for word, as for the milestones.
+        let mut statement = self.connection.prepare_cached(
+            r#"SELECT number, entry FROM entries INDEXED BY woke WHERE chat = ?1
+             AND entry LIKE '{"wake":%'
+             AND entry ->> '$.wake.at' >= ?2 AND entry ->> '$.wake.at' < ?3
+             ORDER BY entry ->> '$.wake.at', number"#,
+        )?;
+        let rows = statement.query_map(params![chat.0, from, to], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut woke = Vec::new();
+        for row in rows {
+            let (number, entry) = row?;
+            // An entry this Cox cannot read tells nothing.
+            if let Ok(Entry::Wake(wake)) = serde_json::from_str::<Entry>(&entry) {
+                woke.push((usize::try_from(number)?, wake));
+            }
+        }
+        Ok(woke)
+    }
+
+    /// The turn of `chat` that the entry `number` started: the entries
+    /// after it, in order, until the next that starts a turn, a line of
+    /// the human's or of Cox's, a wake or the reports of chats; and
+    /// whether one does, so that the turn is over. It reads that turn
+    /// alone.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read, or holds an entry this Cox cannot.
+    pub fn turn_after(&self, chat: ChatId, number: usize) -> anyhow::Result<(Vec<Entry>, bool)> {
+        let number = i64::try_from(number)?;
+        let next: Option<i64> = self
+            .connection
+            .prepare_cached(
+                r#"SELECT min(number) FROM entries WHERE chat = ?1 AND number > ?2
+                 AND (entry LIKE '{"human":%' OR entry LIKE '{"cox":%'
+                 OR entry LIKE '{"wake":%' OR entry LIKE '{"reports":%')"#,
+            )?
+            .query_row(params![chat.0, number], |row| row.get(0))?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT entry FROM entries WHERE chat = ?1 AND number > ?2 AND number < ?3
+             ORDER BY number",
+        )?;
+        let entries = statement
+            .query_map(params![chat.0, number, next.unwrap_or(i64::MAX)], |row| {
+                row.get::<_, String>(0)
+            })?;
+        let turn = entries
+            .map(|entry| Ok(serde_json::from_str(&entry?)?))
+            .collect::<anyhow::Result<Vec<Entry>>>()?;
+        Ok((turn, next.is_some()))
+    }
+
     /// Each step the plans of `chat`'s agent had, in the order they first
     /// came, as the last plan that had it says.
     ///
@@ -3660,7 +3727,7 @@ fn make_private(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::diff::Line;
-    use crate::entry::{Content, Step, StepState, ToolCallResult};
+    use crate::entry::{Content, Step, StepState, ToolCallResult, WokenBy};
     use crate::tabs::KeptTab;
 
     /// A folder of its own for a test, removed once dropped.
@@ -3796,7 +3863,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE wakes;
+                "DROP INDEX woke;
+                 DROP TABLE wakes;
                  DROP TABLE standing;
                  DROP TABLE guests;
                  DROP TABLE outbox;
@@ -6162,6 +6230,81 @@ mod tests {
         assert!(store.unbook_wake(later.id).unwrap());
         let next = store.book_wake(3_000, "look again", 30).unwrap();
         assert!(next.id > later.id, "no number names two wakes");
+    }
+
+    #[test]
+    fn the_wakes_of_a_span_of_time_are_read_by_when_they_woke_each_with_its_turn() {
+        let store = Store::in_memory().unwrap();
+        let thread = store.make_standing("Cox").unwrap().id;
+        let watch = |at: i64| {
+            Entry::Wake(Wake {
+                at,
+                by: WokenBy::Schedule {
+                    name: "watch".to_owned(),
+                },
+                line: "Look.".to_owned(),
+            })
+        };
+        let said = [
+            watch(1_000),
+            Entry::Reply("NOTHING TO TELL".to_owned()),
+            Entry::Human("and the review?".to_owned()),
+            Entry::Reply("None yet.".to_owned()),
+            watch(2_000),
+            Entry::Thought("CI is red.".to_owned()),
+            Entry::Reply("CI failed on #540.".to_owned()),
+            watch(3_000),
+        ];
+        for (number, entry) in said.iter().enumerate() {
+            store.keep_entry(thread, number, entry).unwrap();
+        }
+        // Another chat's entries are none of its.
+        let other = store.add_chat(None, "Chat 1").unwrap();
+        store.keep_entry(other, 0, &watch(1_500)).unwrap();
+
+        let places = |from, to| -> Vec<usize> {
+            let went = store.woke(thread, from, to).unwrap();
+            went.into_iter().map(|(number, _)| number).collect()
+        };
+        assert_eq!(places(0, 10_000), [0, 4, 7]);
+        assert_eq!(
+            places(1_000, 2_000),
+            [0],
+            "from the start, until before the end"
+        );
+        assert_eq!(places(1_001, 3_001), [4, 7]);
+        assert_eq!(places(5_000, 9_000), [0usize; 0]);
+        let (_, second) = store.woke(thread, 2_000, 2_001).unwrap().remove(0);
+        assert_eq!(Entry::Wake(second), said[4]);
+
+        // A turn is what follows its wake until the next line or wake.
+        assert_eq!(
+            store.turn_after(thread, 0).unwrap(),
+            (said[1..2].to_vec(), true)
+        );
+        assert_eq!(
+            store.turn_after(thread, 4).unwrap(),
+            (said[5..7].to_vec(), true)
+        );
+        assert_eq!(store.turn_after(thread, 7).unwrap(), (Vec::new(), false));
+        // It reads the index, not every entry of the chat.
+        let plan: Vec<String> = store
+            .connection
+            .prepare(
+                r#"EXPLAIN QUERY PLAN SELECT number, entry FROM entries INDEXED BY woke
+                 WHERE chat = ?1 AND entry LIKE '{"wake":%'
+                 AND entry ->> '$.wake.at' >= ?2 AND entry ->> '$.wake.at' < ?3"#,
+            )
+            .unwrap()
+            .query_map(params![thread.0, 0, 1], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING INDEX woke (chat=? AND <expr>>? AND <expr><?)")),
+            "{plan:?}"
+        );
     }
 
     #[test]

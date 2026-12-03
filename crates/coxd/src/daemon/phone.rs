@@ -655,6 +655,8 @@ pub async fn serve(
                         page.content(&request).await
                     } else if request.uri().path() == "/entries" {
                         page.entries(&request).await
+                    } else if request.uri().path() == "/pulse" {
+                        page.pulse(&request).await
                     } else if request.uri().path() == "/changes" {
                         page.changes(&request).await
                     } else if request.uri().path() == "/pages" {
@@ -952,6 +954,40 @@ impl Page {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 TEXT,
                 format!("The entries cannot be told: {error}"),
+            ),
+        }
+    }
+
+    /// The wakes of the standing thread in the span of time `request`
+    /// names, `?from=<ms>&to=<ms>`, in milliseconds since the epoch, as
+    /// JSON, as the window's float is told them for its ruler (see
+    /// [`super::wire::Pulse`]).
+    async fn pulse(&self, request: &Request<Incoming>) -> Response<Body> {
+        if !self.paired(request) {
+            return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
+        }
+        let time = |name| text_asked(request, name).and_then(|at| at.parse::<i64>().ok());
+        let (Some(from), Some(to)) = (time("from"), time("to")) else {
+            return answer(StatusCode::BAD_REQUEST, TEXT, "No span");
+        };
+        let (asked, pulse) = tokio::sync::oneshot::channel();
+        let sent = self.internal.send(Internal::Pulse {
+            from,
+            to,
+            answer: asked,
+        });
+        if sent.is_err() {
+            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
+        }
+        let Ok(pulse) = self.telemetry.waited("pulse", pulse).await else {
+            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
+        };
+        match serde_json::to_string(&pulse) {
+            Ok(told) => answer(StatusCode::OK, "application/json", told),
+            Err(error) => answer(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                TEXT,
+                format!("The wakes cannot be told: {error}"),
             ),
         }
     }

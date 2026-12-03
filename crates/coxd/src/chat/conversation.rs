@@ -2300,6 +2300,64 @@ fn told_in(turn: &[Entry]) -> Option<&str> {
     })
 }
 
+/// What the agent told in `turn`, the entries after the one that started
+/// it until the next that starts one, as [`Conversation::turn_told`] says
+/// of the last turn.
+#[must_use]
+pub fn told_in_turn(turn: &[Entry]) -> Option<&str> {
+    told_in(turn)
+}
+
+/// How long the one line of what a turn told is, at most, in characters.
+const GIST_MOST: usize = 120;
+
+/// What `told`, what the agent told in a turn, says, in one line, for a
+/// place that has room for no more, as the hover of a wake's mark: how
+/// it starts, its first line that says something, without the marks of
+/// Markdown, [`GIST_MOST`] characters of it at most. Of a table, the
+/// first row under its head, its cells one after another. Nothing when it
+/// says nothing but [`QUIET`].
+#[must_use]
+pub fn gist(told: &str) -> Option<String> {
+    let lines: Vec<&str> = told.lines().map(str::trim).collect();
+    let rule = |line: &str| {
+        line.len() >= 3
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '*' | '_'))
+    };
+    let line = lines.iter().enumerate().find_map(|(at, line)| {
+        let heads = lines
+            .get(at + 1)
+            .is_some_and(|next| next.starts_with('|') && rule(next));
+        if line.is_empty() || rule(line) || line.starts_with("```") || heads {
+            return None;
+        }
+        let said = if line.starts_with('|') {
+            let cells: Vec<&str> = line
+                .split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            cells.join(" · ")
+        } else {
+            let line = line.trim_start_matches(['#', '>', ' ']);
+            let line = ["- ", "* ", "+ "]
+                .iter()
+                .find_map(|bullet| line.strip_prefix(bullet))
+                .unwrap_or(line);
+            line.to_owned()
+        };
+        let said = said.replace("**", "").replace("__", "").replace('`', "");
+        let said = said.trim();
+        (!said.is_empty() && !said.eq_ignore_ascii_case(QUIET)).then(|| said.to_owned())
+    })?;
+    Some(match line.char_indices().nth(GIST_MOST) {
+        Some((cut, _)) => format!("{}\u{2026}", line[..cut].trim_end()),
+        None => line,
+    })
+}
+
 /// The line a wake's reply ends with when it found nothing for the human.
 /// A wake's line asks for it, [`found_nothing`] reads it, and the phone's
 /// page is told it: nothing else knows it.
@@ -2701,6 +2759,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_turn_told_is_said_in_one_line_by_how_it_starts() {
+        assert_eq!(
+            gist("CI failed on #540.\nSee the log.").as_deref(),
+            Some("CI failed on #540.")
+        );
+        assert_eq!(
+            gist("\n## **Review** of `float.rs`\n- two comments").as_deref(),
+            Some("Review of float.rs")
+        );
+        assert_eq!(
+            gist("- two comments on #561").as_deref(),
+            Some("two comments on #561")
+        );
+        // Of a table, the first row under its head.
+        assert_eq!(
+            gist("| 項目 | 内容 |\n|---|---|\n| cox #556 | CI 7/7 通過 |\n| その他 | 変化なし |")
+                .as_deref(),
+            Some("cox #556 · CI 7/7 通過")
+        );
+        assert_eq!(
+            gist(&"é".repeat(GIST_MOST + 5)),
+            Some(format!("{}…", "é".repeat(GIST_MOST)))
+        );
+        assert_eq!(gist("\n---\n```\n"), None);
+        assert_eq!(gist("Nothing to tell"), None, "the quiet line says nothing");
+    }
+
+    #[test]
     fn the_row_of_a_wake_says_its_schedule_and_when() {
         let wake = Wake {
             at: 1_764_579_600_000,
@@ -2729,7 +2815,11 @@ mod tests {
             "Woke · Booked · look at the review · 12/01 09:00 · Nothing found"
         );
         let chats = Wake {
-            by: WokenBy::Chats { chats: 2, ended: 0 },
+            by: WokenBy::Chats {
+                chats: 2,
+                ended: 0,
+                named: Vec::new(),
+            },
             ..booked
         };
         assert_eq!(

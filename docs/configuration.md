@@ -686,6 +686,31 @@ To turn it off, say so in [`settings.json`](#settingsjson):
 - No trigger asks for it: one that says `by: standing` on `turn.end`,
   `goal.met` or `permission.asked` is refused.
 
+##### The wakes on a ruler
+
+The thread's float, under its head, and the phone's page, under the bar
+of its `Cox` side, show the thread's wakes on a ruler of time: 24 hours
+with now at three quarters, or 6 hours, moved earlier and later by half
+of that, with `Now` to come back.
+
+- A wake is on the lane of what woke the thread: `Schedule`, `Booked`
+  or `Chats`.
+- Its mark says what it came to: a short grey tick for `Nothing found`,
+  a dot for `Found`, a ring for `Due`, a schedule's next times and the
+  wakes booked. A booked wake due after the span shown is counted at the
+  end of its lane, as `1 later`. A stretch in which nothing woke the
+  thread is empty.
+- The mouse resting on a mark says when, what woke the thread, what the
+  wake came to, and one line of it: the chats a wake on chats tells of,
+  or how what a wake that found something told starts.
+- A click on a wake that found something shows its turn in the
+  conversation. On one that found nothing, it opens the wakes that found
+  nothing around it, where they were; `Hide` puts them away. On a booked
+  wake that is due, it marks its row, where `Remove` is. On the phone's
+  page, a tap says the same under the ruler, with `Show` and `Hide`.
+- The wakes that found nothing show on the ruler alone, and in the
+  conversation only while opened from it.
+
 ## `sketch.json`
 
 How sketches end, in your workflow folder. `allow` lists the calls a

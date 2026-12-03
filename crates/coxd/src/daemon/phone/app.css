@@ -397,6 +397,77 @@ button.pill:active { background: var(--hover); }
 }
 .booked-wake .remove:active { background: var(--hover); }
 
+.booked-wake.lit { margin: 0 -8px; padding: 0 8px; border-radius: 8px; background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }
+
+/* The standing thread's ruler, under the top's bar: its wakes on an axis
+   of time, a lane for each of what wakes it. A wake that found nothing
+   is a short grey tick, one that found something a dot in the accent,
+   one that is due a ring. It stays while the conversation scrolls. */
+#pulse { padding: 2px 16px 6px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
+#pulse[hidden] { display: none; }
+.pulse-top { display: flex; align-items: center; gap: 4px; height: 28px; font-size: 11px; color: var(--faint); }
+.pulse-top b { color: var(--foreground); font-weight: 600; }
+.pulse-top .counts { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pulse-top .grow { flex: 1; }
+.pulse-top .step { width: 30px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); }
+.pulse-top .step:active, .pulse-top .now:active { background: var(--hover); }
+.pulse-top .chevron { width: 7px; height: 7px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+.pulse-top .chevron[data-way="later"] { transform: rotate(-135deg); }
+.pulse-top .now { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: none; font: inherit; font-size: 11px; color: var(--dim); }
+.pulse-top .spans { flex-shrink: 0; display: inline-flex; gap: 2px; margin-left: 4px; padding: 1px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border); }
+.pulse-top .spans button { height: 22px; padding: 0 9px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 11px; font-weight: 500; color: var(--faint); }
+.pulse-top .spans button[aria-selected="true"] { background: var(--selected); color: var(--foreground); box-shadow: 0 0 0 1px var(--control-edge); }
+#pulse .lanes { display: flex; margin-top: 3px; }
+#pulse .names { width: 56px; flex-shrink: 0; display: flex; flex-direction: column; font-size: 11px; color: var(--faint); }
+#pulse .names span { height: 14px; line-height: 14px; }
+#pulse .field { position: relative; flex: 1; height: 58px; }
+#pulse .past { position: absolute; left: 0; top: 0; height: 42px; background: var(--ground); border-radius: 5px 0 0 5px; }
+#pulse .lane { position: relative; height: 14px; }
+#pulse .lane + .lane { box-shadow: 0 -1px 0 #ffffff08; }
+#pulse .grid { position: absolute; top: 0; width: 1px; height: 46px; background: #ffffff0a; }
+#pulse .grid.day { background: var(--border-strong); }
+#pulse .hour { position: absolute; top: 45px; transform: translateX(-50%); font-size: 10px; line-height: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+#pulse .hour.day { color: var(--dim); font-weight: 600; }
+#pulse .now-line { position: absolute; top: -2px; width: 1px; height: 48px; background: var(--foreground); opacity: 0.8; }
+#pulse .now-label { position: absolute; top: 45px; transform: translateX(-50%); padding: 0 4px; font-size: 10px; line-height: 12px; font-weight: 600; color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pulse .mark { position: absolute; z-index: 1; top: 0; width: 12px; height: 14px; margin-left: -6px; padding: 0; border: 0; border-radius: 4px; background: none; }
+/* A finger does not aim at a mark: each takes the taps around it. */
+#pulse .mark::after { content: ""; position: absolute; inset: -4px -2px; }
+#pulse .mark.sel { background: var(--selected); box-shadow: 0 0 0 1px var(--control-edge); }
+#pulse .mark i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; }
+#pulse .mark.quiet i { width: 2px; height: 8px; border-radius: 1px; background: var(--disabled); }
+#pulse .mark.found { z-index: 2; }
+#pulse .mark.found i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+#pulse .mark.due i { width: 5px; height: 5px; border-radius: 50%; border: 1px solid var(--disabled); }
+#pulse .mark.due.booked i, #pulse .mark.works i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--accent); }
+#pulse .beyond { position: absolute; right: 0; top: 0; padding: 0 5px; font-size: 10px; line-height: 14px; color: var(--dim); background: var(--surface); border-radius: 7px; box-shadow: inset 0 0 0 1px var(--border); }
+/* What the mark tapped says, under the lanes. */
+.pulse-detail { margin-top: 6px; padding: 7px 10px; border-radius: 10px; background: var(--raised); border: 1px solid var(--border); font-size: 12px; }
+.pulse-detail .says { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.pulse-detail .when { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pulse-detail .source { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--faint); }
+.pulse-detail .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.pulse-detail .came { flex-shrink: 0; margin-left: auto; padding-left: 10px; color: var(--faint); }
+.pulse-detail .came.found { color: var(--accent); }
+.pulse-detail .does { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.pulse-detail .line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulse-chip { flex-shrink: 0; display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 13px; background: none; font: inherit; font-size: 12px; color: var(--dim); }
+button.pulse-chip:active { background: var(--hover); }
+/* A run of quiet wakes the human opened from the ruler: its row, and
+   each wake under it. */
+.quiet-run .wake.quiet .pulse-chip { order: 2; height: 22px; }
+.quiet-run .run-list { padding: 2px 0 4px; font-size: 12px; color: var(--faint); }
+.quiet-run .run-list div { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.quiet-run .run-list .time { flex-shrink: 0; min-width: 36px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.quiet-run .run-list .source { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; }
+.quiet-run .run-list .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Where the ruler went, marked a moment. */
+.flash { animation: flash 1.6s ease-out; border-radius: 8px; }
+@keyframes flash {
+  from { background: var(--accent-tint); box-shadow: 0 0 0 6px var(--accent-tint); }
+  to { background: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+
 .place.starts:not(:first-child) { padding-top: 8px; }
 .tdot {
   position: absolute;

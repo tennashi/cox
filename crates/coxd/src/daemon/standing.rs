@@ -39,6 +39,10 @@
 //!   [`SOONEST`] and [`LATEST`]), which goes as a schedule's does
 //!   ([`Standing::wake_booked`]) unless it, or the human, takes it back
 //!   first ([`Standing::unbook`]);
+//! - what its ruler draws ([`Standing::pulse`]): the wakes that went in
+//!   a span of time, each with what its turn came to and one line of it,
+//!   read from what is kept by when they woke, and when its schedules
+//!   wake it next, within [`PULSE_MOST`] and [`DUE_MOST`];
 //! - what a turn of it came to ([`came`]): a wake that found nothing is
 //!   quiet, and raises nothing; any other turn is counted until the human
 //!   looks ([`Standing::ended`], [`Standing::pill`]);
@@ -56,12 +60,13 @@ use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-use super::wire::{ChatRow, Pill, ProjectPull, StandingRow, ToDaemon};
+use super::wire::{self, ChatRow, Pill, ProjectPull, Pulse, StandingRow, ToDaemon, Woke};
 use super::{Behind, Project, Slot, Whose, asked, pulls};
 use crate::agent::mcp::When;
 use crate::agent::setup::{Policy, Setup};
-use crate::chat::conversation::{QUIET, State, found_nothing};
+use crate::chat::conversation::{QUIET, State, found_nothing, gist, told_in_turn};
 use crate::github::{CheckState, Mergeable, PullState, Review, Status};
+use crate::schedule::Cron;
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
@@ -120,6 +125,15 @@ const WHY_MOST: usize = 500;
 /// keep ending do not put the wake off; what a chat asks rings the human
 /// by itself meanwhile.
 pub(super) const GATHERS: Duration = Duration::from_mins(2);
+
+/// The longest span of time the ruler is told the wakes of at once: twice
+/// the longest it shows.
+const PULSE_MOST: i64 = 48 * 60 * 60 * 1000;
+
+/// How many times at which a schedule wakes the thread the ruler is told
+/// of a span, at most: one each minute of the six hours ahead that the
+/// longest span shows.
+const DUE_MOST: usize = 360;
 
 /// What a wake on what happened in the chats asks of the thread's agent,
 /// before the chats: what the human would otherwise go and look into
@@ -256,6 +270,10 @@ pub(super) struct Standing {
     /// lost and book it again. Not kept: after coxd starts again, its
     /// agent is told only the wakes that stand.
     taken_back: Vec<BookedWake>,
+    /// The human's schedules that wake it, each by its name, as the
+    /// minute's pass last read them: what its ruler tells the next times
+    /// of.
+    schedules: Vec<(String, Cron)>,
 }
 
 /// What happened in a chat that the thread is told of.
@@ -499,6 +517,7 @@ impl Standing {
             booked,
             told_booked: None,
             taken_back: Vec::new(),
+            schedules: Vec::new(),
         }
     }
 
@@ -788,8 +807,9 @@ impl Standing {
     }
 
     /// The wake on what happened in the human's chats since `since`, as
-    /// `told` tells it, a row for each chat (see [`happened_told`]), of
-    /// which `ended` ended a turn, going at `now`: the line its agent is
+    /// `told` tells it, a row for each chat (see [`happened_told`]), each
+    /// `named` as the human knows it, for its ruler, of which `ended`
+    /// ended a turn, going at `now`: the line its agent is
     /// sent says what to make of them ([`LOOK_OVER`]), and the chats,
     /// then what a schedule's wake says (see
     /// [`Self::wake`]). One that tells of a chat that ended does not end
@@ -798,6 +818,7 @@ impl Standing {
     pub(super) fn wake_on_chats(
         &self,
         told: &[String],
+        named: Vec<String>,
         ended: usize,
         since: Timestamp,
         now: &Zoned,
@@ -822,6 +843,7 @@ impl Standing {
             WokenBy::Chats {
                 chats: told.len(),
                 ended,
+                named,
             },
             now,
             self.projects(brief, zone),
@@ -874,9 +896,83 @@ impl Standing {
         }
     }
 
-    /// A schedule wakes it next at `next`, if one does.
-    pub(super) fn plan(&mut self, next: Option<Timestamp>) {
+    /// A schedule wakes it next at `next`, if one does: one of
+    /// `schedules`, those that wake it, each by its name.
+    pub(super) fn plan(&mut self, next: Option<Timestamp>, schedules: Vec<(String, Cron)>) {
         self.next = next;
+        self.schedules = schedules;
+    }
+
+    /// Its wakes from `from` until before `to`, in milliseconds since
+    /// the epoch, [`PULSE_MOST`] of it at most, counted back from `to`,
+    /// for its ruler, at `now`: those that went, as `store` keeps them,
+    /// read by when they woke and each with its turn alone, so that the
+    /// length of the conversation costs nothing; and the times after
+    /// `now` at which its schedules wake it, [`DUE_MOST`] at most.
+    ///
+    /// What a wake came to is read as [`came`] reads it, of its turn once
+    /// it is over: the last turn is not while the thread works or asks.
+    /// Its line is the chats it tells of, for a wake on chats that names
+    /// them, or how what it told starts, for one that found something
+    /// (see [`gist`]).
+    pub(super) fn pulse(&self, store: &Store, from: i64, to: i64, now: &Zoned) -> Pulse {
+        let from = from.max(to.saturating_sub(PULSE_MOST));
+        let mut pulse = Pulse {
+            from,
+            to,
+            ..Pulse::default()
+        };
+        let Some(chat) = self.slot.kept else {
+            return pulse;
+        };
+        let running = !matches!(self.slot.state, State::Idle | State::Closed);
+        let went = store.woke(chat, from, to).unwrap_or_else(|error| {
+            tracing::error!("the wakes of the standing thread cannot be read: {error:#}");
+            Vec::new()
+        });
+        for (entry, wake) in went {
+            let (turn, over) = store.turn_after(chat, entry).unwrap_or_else(|error| {
+                tracing::error!("a wake's turn cannot be read: {error:#}");
+                (Vec::new(), false)
+            });
+            let told = told_in_turn(&turn);
+            let opener = Entry::Wake(wake);
+            let came = (over || !running).then(|| match came(Some(&opener), told) {
+                Came::Quiet => wire::Came::Quiet,
+                Came::Found | Came::Reported => wire::Came::Found,
+            });
+            let Entry::Wake(wake) = opener else {
+                continue;
+            };
+            let line = wake.by.line().or_else(|| {
+                (came == Some(wire::Came::Found))
+                    .then(|| told.and_then(gist))
+                    .flatten()
+            });
+            pulse.woke.push(Woke {
+                at: wake.at,
+                by: wake.by,
+                came,
+                line,
+                entry,
+            });
+        }
+        let ahead = now.timestamp().as_millisecond().max(from - 1);
+        for (name, cron) in &self.schedules {
+            let mut after = Timestamp::from_millisecond(ahead).unwrap_or(now.timestamp());
+            while let Some(next) = cron.after(after, now.time_zone()) {
+                after = next.timestamp();
+                if after.as_millisecond() >= to || pulse.due.len() >= DUE_MOST {
+                    break;
+                }
+                pulse.due.push(wire::Due {
+                    at: after.as_millisecond(),
+                    name: name.clone(),
+                });
+            }
+        }
+        pulse.due.sort_by_key(|due| due.at);
+        pulse
     }
 
     /// How its pill shows it, in the order of what matters to the human:
@@ -957,6 +1053,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Rename { .. }
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
+        | ToDaemon::Pulse { .. }
         // What is done to no chat.
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -1580,6 +1677,7 @@ mod tests {
             },
             ToDaemon::Float { open: true },
             ToDaemon::Unbook { wake: 1 },
+            ToDaemon::Pulse { from: 0, to: 1 },
         ];
 
         for message in taken {

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use cox_core::entry::{Attachment, OnStep};
+use cox_core::entry::{Attachment, OnStep, WokenBy};
 use cox_core::goal::Goal;
 use cox_core::store::{BookedWake, ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines};
@@ -319,6 +319,63 @@ pub struct StandingRow {
     pub wakes: Vec<BookedWake>,
 }
 
+/// The wakes of the standing thread in a span of time, as its ruler
+/// draws them: those that went, read from its conversation by when they
+/// woke, however long it is, and when its schedules wake it next. The
+/// wakes it booked that did not go yet are [`StandingRow::wakes`], told
+/// as they change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pulse {
+    /// The span asked for, from `from` until before `to`, in
+    /// milliseconds since the epoch.
+    pub from: i64,
+    pub to: i64,
+    /// The wakes that went in it, the first first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub woke: Vec<Woke>,
+    /// The times in it, after now, at which a schedule wakes the thread,
+    /// the first first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub due: Vec<Due>,
+}
+
+/// A wake of the standing thread that went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Woke {
+    /// When it woke, in milliseconds since the epoch.
+    pub at: i64,
+    /// What woke it.
+    pub by: WokenBy,
+    /// What its turn came to, once it ended: nothing while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came: Option<Came>,
+    /// What it is of, in one line, when there is one to say: the chats a
+    /// wake on chats tells of, as it names them, or how what a wake that
+    /// found something told starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// The place of its entry in the conversation, which its turn starts
+    /// at: where a click on its mark goes.
+    pub entry: usize,
+}
+
+/// What the turn of a wake came to, as the ruler marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Came {
+    /// It found nothing for the human.
+    Quiet,
+    /// It found something.
+    Found,
+}
+
+/// A time at which the schedule `name` wakes the standing thread.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Due {
+    pub at: i64,
+    pub name: String,
+}
+
 /// How the standing thread stands, as its pill says it: coxd works it
 /// out, and the window and the phones only draw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -625,6 +682,9 @@ pub enum FromDaemon {
     /// The map the window asked for with [`ToDaemon::Map`] with `id`, as
     /// the JSON of [`crate::map::Told`].
     Map { id: u64, told: String },
+    /// The wakes of the standing thread in the span the window asked
+    /// for with [`ToDaemon::Pulse`].
+    Pulse(Pulse),
 }
 
 /// What a window tells the daemon: what the human did.
@@ -779,6 +839,10 @@ pub enum ToDaemon {
     /// Take back the wake the standing thread booked that goes by the
     /// number `wake`: it does not go.
     Unbook { wake: i64 },
+    /// Answer [`FromDaemon::Pulse`]: the wakes of the standing thread
+    /// from `from` until before `to`, in milliseconds since the epoch,
+    /// for the float's ruler.
+    Pulse { from: i64, to: i64 },
 }
 
 #[cfg(test)]

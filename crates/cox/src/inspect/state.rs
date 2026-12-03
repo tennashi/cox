@@ -127,6 +127,37 @@ pub fn describe(
     told
 }
 
+/// The ruler of the standing thread's `float`, at `now`: the span it
+/// shows, how many wakes went in it, and each mark, as the mouse resting
+/// on it says it, with where it is, for a click, in a window whose title
+/// bar is `bar` tall.
+fn ruler(told: &mut String, float: &crate::float::Float, bar: gpui::Pixels, now: &jiff::Zoned) {
+    let marks = float.marks();
+    let (counts, range) = float.ruler().counts(&marks, now);
+    let _ = writeln!(
+        told,
+        "  Ruler, {}, {range}: {counts}",
+        float.ruler().span().label()
+    );
+    for mark in &marks {
+        let says = crate::float::ruler::says(mark, now);
+        let at = float.mark_at(mark).map_or_default(|at| {
+            format!(", at {:.0}, {:.0}", f32::from(at.x), f32::from(at.y + bar))
+        });
+        let line = says
+            .line
+            .map_or_default(|line| format!(": {}", text_of(&line)));
+        let _ = writeln!(
+            told,
+            "    {} {} {}, {}{at}{line}",
+            says.when,
+            says.source,
+            text_of(&says.name),
+            says.came
+        );
+    }
+}
+
 /// The standing thread's float: whether it is open, where the float or
 /// its pill is drawn, for a click, how the thread stands, and, while the
 /// float is open, its input and its conversation.
@@ -183,6 +214,9 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
             crate::float::due(wake, &now),
             text_of(&wake.why)
         );
+    }
+    if float.is_open() {
+        ruler(told, float, bar, &now);
     }
     let Some(view) = float.view().filter(|_| float.is_open()) else {
         return;

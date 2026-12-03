@@ -327,6 +327,14 @@ pub enum Internal {
         to: usize,
         answer: oneshot::Sender<Option<Vec<Entry>>>,
     },
+    /// The wakes of the standing thread from `from` until before `to`,
+    /// in milliseconds since the epoch, for the ruler of a phone's page,
+    /// told on `answer` (see [`standing::Standing::pulse`]).
+    Pulse {
+        from: i64,
+        to: i64,
+        answer: oneshot::Sender<wire::Pulse>,
+    },
     /// Where the chat `key` works, and the pages of the stage there, each
     /// its address and title, for the phone to offer those of the Mac's
     /// own address to try, told on `answer`, or nothing of a chat there is
@@ -399,6 +407,7 @@ impl Internal {
             Self::ViewChat { .. } => "view_chat",
             Self::Key { .. } => "key",
             Self::Standing { .. } => "standing",
+            Self::Pulse { .. } => "pulse",
             Self::Unview { .. } => "unview",
             Self::Act { .. } => "act",
             Self::Folder { .. } => "folder",
@@ -2366,7 +2375,25 @@ impl Daemon {
                     );
                 }
             }
+            ToDaemon::Pulse { from, to } => {
+                let pulse = self.pulse(from, to, &jiff::Zoned::now());
+                self.tell(FromDaemon::Pulse(pulse));
+            }
         }
+    }
+
+    /// The wakes of the standing thread from `from` until before `to`,
+    /// for its ruler, at `now` (see [`Standing::pulse`]): none while
+    /// there is no thread.
+    fn pulse(&self, from: i64, to: i64, now: &jiff::Zoned) -> wire::Pulse {
+        self.standing.as_ref().map_or_else(
+            || wire::Pulse {
+                from,
+                to,
+                ..wire::Pulse::default()
+            },
+            |standing| standing.pulse(&self.store, from, to, now),
+        )
     }
 
     /// Tells the window the `part` it asked for, as `id`, of the map of
@@ -2947,6 +2974,9 @@ impl Daemon {
                 });
                 answer.send(entries).ok();
             }
+            Internal::Pulse { from, to, answer } => {
+                answer.send(self.pulse(from, to, &jiff::Zoned::now())).ok();
+            }
             Internal::Pages { key, answer } => {
                 let pages = self.slot(key).map(|slot| self.cwd(slot)).map(|folder| {
                     let pages = self
@@ -3022,7 +3052,7 @@ impl Daemon {
         let scheduled = crate::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
         if scheduled.is_empty() {
             if let Some(standing) = &mut self.standing {
-                standing.plan(None);
+                standing.plan(None, Vec::new());
             }
             return;
         }
@@ -3031,6 +3061,7 @@ impl Daemon {
             .take()
             .unwrap_or_else(|| crate::schedule::Ran::read(storage::path(storage::Kept::Schedules)));
         let mut wakes = Vec::new();
+        let mut waking = Vec::new();
         for (trigger, works) in scheduled {
             let Some(cron) = trigger.cron() else {
                 continue;
@@ -3043,6 +3074,7 @@ impl Daemon {
                     // minute still, for a wake that waits.
                     let last = ran.last(&trigger.file.display().to_string());
                     wakes.extend(cron.next(last, now).map(|next| next.timestamp()));
+                    waking.push((trigger.name.clone(), cron.clone()));
                     continue;
                 }
                 // No schedule is read as either.
@@ -3092,7 +3124,7 @@ impl Daemon {
             self.scheduled.insert(id, key);
         }
         if let Some(standing) = &mut self.standing {
-            standing.plan(wakes.into_iter().min());
+            standing.plan(wakes.into_iter().min(), waking);
         }
         self.ran = Some(ran);
     }
@@ -3259,7 +3291,7 @@ impl Daemon {
             return;
         }
         let zone = at.time_zone();
-        let told: Vec<(String, &standing::Happened)> = self
+        let told: Vec<(String, String, &standing::Happened)> = self
             .gathered
             .happened()
             .iter()
@@ -3272,25 +3304,29 @@ impl Daemon {
                     .map(|project| project.name.as_str());
                 Some((
                     standing::happened_told(slot, project, happened, zone)?,
+                    cox_core::entry::chat_named(&slot.name, project),
                     happened,
                 ))
             })
             .collect();
-        let Some(since) = told.iter().map(|(_, happened)| happened.at).min() else {
+        let Some(since) = told.iter().map(|(_, _, happened)| happened.at).min() else {
             tracing::debug!("nothing gathered of the chats holds: the standing thread sleeps");
             self.gathered.clear();
             return;
         };
         let ended = told
             .iter()
-            .filter(|(_, happened)| {
+            .filter(|(_, _, happened)| {
                 matches!(
                     happened.what,
                     standing::What::Ended | standing::What::GoalMet
                 )
             })
             .count();
-        let told: Vec<String> = told.into_iter().map(|(told, _)| told).collect();
+        let (told, named): (Vec<String>, Vec<String>) = told
+            .into_iter()
+            .map(|(told, named, _)| (told, named))
+            .unzip();
         let Some(key) = self.standing_made() else {
             return;
         };
@@ -3308,7 +3344,7 @@ impl Daemon {
         let Some(standing) = &self.standing else {
             return;
         };
-        let waking = standing.wake_on_chats(&told, ended, since, at, &brief);
+        let waking = standing.wake_on_chats(&told, named, ended, since, at, &brief);
         let went = self
             .chat(key)
             .is_some_and(|chat| chat.woken(waking.wake.clone()));
@@ -11461,7 +11497,11 @@ mod tests {
             assert!(line.ends_with("This wake does not end quietly."), "{line}");
             assert_eq!(
                 woken_by(&mut daemon),
-                [cox_core::entry::WokenBy::Chats { chats: 1, ended: 1 }]
+                [cox_core::entry::WokenBy::Chats {
+                    chats: 1,
+                    ended: 1,
+                    named: vec!["work (shop)".to_owned()],
+                }]
             );
 
             // Its own turn's end is nothing it is told of, and what it
@@ -11547,7 +11587,11 @@ mod tests {
             );
             assert_eq!(
                 woken_by(&mut daemon),
-                [cox_core::entry::WokenBy::Chats { chats: 2, ended: 2 }]
+                [cox_core::entry::WokenBy::Chats {
+                    chats: 2,
+                    ended: 2,
+                    named: vec!["work (shop)".to_owned(), "work (notes)".to_owned()],
+                }]
             );
         });
     }
@@ -12466,6 +12510,125 @@ mod tests {
                     found: 2,
                     reported: 1
                 }
+            );
+        });
+    }
+
+    #[test]
+    fn the_ruler_is_told_the_wakes_of_a_span_with_what_each_came_to_and_when_a_schedule_wakes_next()
+    {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let workflow = hourly_wakes(&home);
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let ms = |time: &str| at(time).timestamp().as_millisecond();
+            let span = |daemon: &Daemon, from: &str, to: &str, now: &str| {
+                daemon.pulse(ms(from), ms(to), &at(now))
+            };
+            // With no thread, nothing woke and nothing is due.
+            assert_eq!(
+                span(&daemon, "00:00", "12:00", "08:00"),
+                wire::Pulse {
+                    from: ms("00:00"),
+                    to: ms("12:00"),
+                    ..wire::Pulse::default()
+                }
+            );
+
+            // A chat ends, and the thread is woken on it and tells of it.
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Fixed the cart.");
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "08:03");
+            pump(&mut daemon, &mut heard).await;
+            // While its turn runs, the wake came to nothing yet.
+            let chats = wire::Woke {
+                at: ms("08:03"),
+                by: cox_core::entry::WokenBy::Chats {
+                    chats: 1,
+                    ended: 1,
+                    named: vec!["work (shop)".to_owned()],
+                },
+                came: None,
+                line: Some("work (shop)".to_owned()),
+                entry: 0,
+            };
+            assert_eq!(
+                span(&daemon, "00:00", "12:00", "08:03").woke,
+                std::slice::from_ref(&chats)
+            );
+            thread_ends(&agents, "The cart is fixed, in shop.");
+            pump(&mut daemon, &mut heard).await;
+            let chats = wire::Woke {
+                came: Some(wire::Came::Found),
+                ..chats
+            };
+
+            // A schedule wakes it twice: once it finds nothing, once it
+            // tells a table.
+            daemon.run_schedules(&workflow, &at("09:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Checked 2 pull requests.\nNOTHING TO TELL");
+            pump(&mut daemon, &mut heard).await;
+            daemon.run_schedules(&workflow, &at("10:00"));
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(
+                &agents,
+                "| Item | State |\n|---|---|\n| #540 | **CI failed** |\n| #541 | Open |",
+            );
+            pump(&mut daemon, &mut heard).await;
+            let hourly = |time: &str, came, line: Option<&str>, entry| wire::Woke {
+                at: ms(time),
+                by: cox_core::entry::WokenBy::Schedule {
+                    name: "hourly".to_owned(),
+                },
+                came: Some(came),
+                line: line.map(str::to_owned),
+                entry,
+            };
+            let quiet = hourly("09:00", wire::Came::Quiet, None, 2);
+            let found = hourly("10:00", wire::Came::Found, Some("#540 · CI failed"), 4);
+
+            let pulse = span(&daemon, "00:00", "13:00", "10:30");
+            assert_eq!(pulse.woke, [chats, quiet.clone(), found.clone()]);
+            // Its schedule's times after now, until before the span ends.
+            let due = |time: &str| wire::Due {
+                at: ms(time),
+                name: "hourly".to_owned(),
+            };
+            assert_eq!(pulse.due, [due("11:00"), due("12:00")]);
+            // A span is read by when the wakes woke: from its start, until
+            // before its end.
+            let pulse = span(&daemon, "09:00", "10:00", "10:30");
+            assert_eq!(pulse.woke, [quiet]);
+            assert_eq!(pulse.due, []);
+            // No more than two days of it are told, the last.
+            let long = daemon.pulse(0, ms("10:01"), &at("10:30"));
+            assert_eq!(long.from, ms("10:01") - 48 * 60 * 60 * 1000);
+
+            // A phone's page reads the same, as it is written.
+            let (asked, answer) = oneshot::channel();
+            daemon.hear(Internal::Pulse {
+                from: ms("10:00"),
+                to: ms("11:30"),
+                answer: asked,
+            });
+            let told = answer.await.unwrap();
+            assert_eq!(told.woke, [found]);
+            assert_eq!(
+                serde_json::to_value(&told.woke[0]).unwrap(),
+                serde_json::json!({
+                    "at": ms("10:00"),
+                    "by": {"schedule": {"name": "hourly"}},
+                    "came": "found",
+                    "line": "#540 · CI failed",
+                    "entry": 4,
+                })
             );
         });
     }
