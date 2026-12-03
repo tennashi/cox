@@ -40,6 +40,7 @@ mod project;
 mod pulls;
 pub mod push;
 mod resolve;
+mod resume;
 mod sketches;
 mod standing;
 mod tidy;
@@ -1415,7 +1416,9 @@ impl Daemon {
         self.machines = Some(Rc::new(machines));
         let (_, no_away) = unbounded_channel();
         let mut away_heard = self.away_heard.take().unwrap_or(no_away);
-        // The reports left pending as the last coxd went are told first.
+        // The chats whose turn the last coxd went under go on, and the
+        // reports left pending as it went are told first.
+        self.resume_cut_off();
         self.settle();
         loop {
             tokio::select! {
@@ -8107,6 +8110,267 @@ mod tests {
             resolved: true,
         });
         assert_eq!(daemon.slot(key).unwrap().cut_off(), None, "marked done");
+    }
+
+    /// Has coxd start again on what `store` keeps, once the last went: a
+    /// daemon of it, which has the chats that coxd went under go on, as it
+    /// does as it serves (see [`Daemon::resume_cut_off`]).
+    async fn resumed_again(
+        home: &Path,
+        agents: &Rc<PlayedAgents>,
+        store: &Rc<Store>,
+    ) -> (Daemon, UnboundedReceiver<Internal>) {
+        let (mut daemon, mut heard) = played_daemon_of(home, agents, store);
+        daemon.resume_cut_off();
+        pump(&mut daemon, &mut heard).await;
+        (daemon, heard)
+    }
+
+    /// Opens a chat whose agent opens the session `session` and ends its
+    /// first turn, then is sent a second line, and is half-way through
+    /// it; answers what the chat is kept as, and which of the agents
+    /// `agents` plays is its.
+    async fn half_way(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        session: &str,
+    ) -> (ChatId, usize) {
+        daemon.act(ToDaemon::NewChat { folder: None });
+        pump(daemon, heard).await;
+        let key = daemon.chats.last().unwrap().key;
+        submit(daemon, key);
+        pump(daemon, heard).await;
+        let agent = agents.0.borrow().len() - 1;
+        tells(
+            &agents.0.borrow()[agent],
+            [
+                AgentEvent::Opened {
+                    id: session.to_owned(),
+                    how: crate::agent::Opened::New,
+                    steers: false,
+                },
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+        pump(daemon, heard).await;
+        submit(daemon, key);
+        pump(daemon, heard).await;
+        tells(
+            &agents.0.borrow()[agent],
+            [AgentEvent::ReplyText("Half of it.".to_owned())],
+        );
+        pump(daemon, heard).await;
+        (daemon.slot(key).unwrap().kept.unwrap(), agent)
+    }
+
+    /// What the chat kept as `kept` shows, as `daemon` reads it.
+    fn shown(daemon: &mut Daemon, kept: ChatId) -> Vec<Entry> {
+        let key = keyed(daemon, kept.number());
+        daemon.chat(key).unwrap().conversation().entries().to_vec()
+    }
+
+    #[test]
+    fn a_chat_coxd_went_under_goes_on_by_itself_once_as_coxd_starts_again() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let (kept, _) = half_way(&mut daemon, &mut heard, &agents, "s-1").await;
+            drop(daemon);
+
+            let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+            assert_eq!(agents.0.borrow().len(), 2, "its agent started again");
+            assert_eq!(
+                agents.0.borrow()[1].resumes.as_deref(),
+                Some("s-1"),
+                "on its session"
+            );
+            assert_eq!(prompts_of(&agents, 1), [crate::activity::RESUME]);
+            assert!(
+                shown(&mut daemon, kept).ends_with(&[
+                    Entry::Aside(resume::RESUMED.to_owned()),
+                    Entry::Cox(crate::activity::RESUME.to_owned()),
+                ]),
+                "{:?}",
+                shown(&mut daemon, kept)
+            );
+            let key = keyed(&daemon, kept.number());
+            assert_eq!(daemon.slot(key).unwrap().cut_off(), None, "at work");
+            turn_ends(&agents, 1, Some("All of it."));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.slot(key).unwrap().cut_off(), None, "done");
+            drop(daemon);
+
+            let _again = resumed_again(&home, &agents, &store).await;
+            assert_eq!(agents.0.borrow().len(), 2, "nothing to go on with");
+        });
+    }
+
+    #[test]
+    fn a_chat_coxd_went_under_as_it_went_on_by_itself_waits_for_the_human() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let (kept, _) = half_way(&mut daemon, &mut heard, &agents, "s-1").await;
+            drop(daemon);
+            let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+            tells(
+                &agents.0.borrow()[1],
+                [AgentEvent::ReplyText("Half again.".to_owned())],
+            );
+            pump(&mut daemon, &mut heard).await;
+            drop(daemon);
+
+            for _ in 0..2 {
+                let (daemon, _) = resumed_again(&home, &agents, &store).await;
+                assert_eq!(agents.0.borrow().len(), 2, "not resumed again");
+                let key = keyed(&daemon, kept.number());
+                let cut = daemon.slot(key).unwrap().cut_off().expect("cut off");
+                assert_eq!(cut.why.as_deref(), Some(cox_core::store::COXD_WENT));
+            }
+        });
+    }
+
+    #[test]
+    fn a_chat_cut_off_otherwise_or_asking_the_human_waits_for_the_human_as_coxd_starts_again() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let (limited, agent) = half_way(&mut daemon, &mut heard, &agents, "limited").await;
+            tells(
+                &agents.0.borrow()[agent],
+                [AgentEvent::TurnLimited("You've hit your limit".to_owned())],
+            );
+            let (failed, agent) = half_way(&mut daemon, &mut heard, &agents, "failed").await;
+            tells(
+                &agents.0.borrow()[agent],
+                [AgentEvent::Closed(Some("boom".to_owned()))],
+            );
+            let (asking, agent) = half_way(&mut daemon, &mut heard, &agents, "asking").await;
+            tells(
+                &agents.0.borrow()[agent],
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+            half_way(&mut daemon, &mut heard, &agents, "went").await;
+            let (done, _) = half_way(&mut daemon, &mut heard, &agents, "done").await;
+            pump(&mut daemon, &mut heard).await;
+            let done_key = keyed(&daemon, done.number());
+            daemon.act(ToDaemon::Resolve {
+                key: done_key,
+                resolved: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(agents.0.borrow().len(), 5);
+            drop(daemon);
+
+            let (mut daemon, _) = resumed_again(&home, &agents, &store).await;
+            assert_eq!(agents.0.borrow().len(), 6, "one agent started again");
+            assert_eq!(agents.0.borrow()[5].resumes.as_deref(), Some("went"));
+            for (left, how) in [
+                (limited, cox_core::store::Ended::Limited),
+                (failed, cox_core::store::Ended::Closed),
+                (asking, cox_core::store::Ended::Closed),
+            ] {
+                let key = keyed(&daemon, left.number());
+                let cut = daemon.slot(key).unwrap().cut_off().expect("cut off");
+                assert_eq!(cut.how, how, "{left:?}");
+                assert!(
+                    !shown(&mut daemon, left).contains(&Entry::Aside(resume::RESUMED.to_owned())),
+                    "{left:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_subagent_coxd_went_under_goes_on_by_itself_and_reports_to_its_opener() {
+        on_daemon(async {
+            let opener = Opener::new(&["Look"]).await;
+            // A turn ended before the subagent opened, as in a Cox that
+            // has kept how turns end for a while.
+            let opener_kept = opener.daemon.slot(opener.key).unwrap().kept.unwrap();
+            opener
+                .daemon
+                .store
+                .keep_turn_end(
+                    opener_kept,
+                    &TurnEnd {
+                        at: 1,
+                        how: cox_core::store::Ended::Done,
+                        why: None,
+                    },
+                )
+                .unwrap();
+            tells(
+                &opener.agent(None),
+                [AgentEvent::Opened {
+                    id: "opener-1".to_owned(),
+                    how: crate::agent::Opened::New,
+                    steers: false,
+                }],
+            );
+            tells(
+                &opener.agent(Some(0)),
+                [
+                    AgentEvent::Opened {
+                        id: "look-1".to_owned(),
+                        how: crate::agent::Opened::New,
+                        steers: false,
+                    },
+                    AgentEvent::ReplyText("Half of it.".to_owned()),
+                ],
+            );
+            let Opener {
+                mut daemon,
+                mut heard,
+                agents,
+                home,
+                ..
+            } = opener;
+            pump(&mut daemon, &mut heard).await;
+            let store = Rc::clone(&daemon.store);
+            drop(daemon);
+
+            let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+            assert_eq!(
+                agents.0.borrow().len(),
+                3,
+                "only the subagent's agent started"
+            );
+            assert_eq!(agents.0.borrow()[2].resumes.as_deref(), Some("look-1"));
+            assert_eq!(prompts_of(&agents, 2), [crate::activity::RESUME]);
+
+            turn_ends(&agents, 2, Some("All of it."));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                agents.0.borrow().len(),
+                4,
+                "its opener's agent started again"
+            );
+            assert_eq!(agents.0.borrow()[3].resumes.as_deref(), Some("opener-1"));
+            let prompts = prompts_of(&agents, 3);
+            assert_eq!(prompts.len(), 1, "{prompts:?}");
+            assert!(
+                prompts[0].starts_with(
+                    "The subagent \"Look\" ended its turn. It last said:\n\nAll of it."
+                ),
+                "{prompts:?}"
+            );
+        });
     }
 
     #[test]
