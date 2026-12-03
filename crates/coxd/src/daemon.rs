@@ -77,7 +77,7 @@ use crate::chat::sketch::{self, Sketch};
 use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
-use crate::telemetry::{Instrument, Telemetry};
+use crate::telemetry::{Gauge, Histogram, Telemetry};
 use crate::terminal::run_unseen;
 use crate::trigger::By;
 use crate::workflow;
@@ -1440,7 +1440,7 @@ impl Daemon {
                     Some(message) => {
                         let since = Instant::now();
                         self.act(message);
-                        self.telemetry.seconds(Instrument::HearDuration, since, &["window"]);
+                        self.telemetry.seconds(Histogram::HearDuration, since, &["window"]);
                     }
                     None => break,
                 },
@@ -1448,17 +1448,17 @@ impl Daemon {
                     let name = event.name();
                     let since = Instant::now();
                     self.hear(event);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &[name]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[name]);
                 }
                 Some(said) = from_homes.recv() => {
                     let since = Instant::now();
                     self.hear_home(said);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &["home"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &["home"]);
                 }
                 Some(said) = from_machines.recv() => {
                     let since = Instant::now();
                     self.hear_machine(said);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &["machine"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &["machine"]);
                 }
                 Some(said) = away_heard.recv() => self.hear_away(said),
                 _ = &mut stop => break,
@@ -1469,7 +1469,7 @@ impl Daemon {
             let since = Instant::now();
             self.settle();
             self.telemetry
-                .seconds(Instrument::SettleDuration, since, &[]);
+                .seconds(Histogram::SettleDuration, since, &[]);
         }
         // The chats' agents stop with them.
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
@@ -1585,15 +1585,16 @@ impl Daemon {
         let setup = slot.setup.clone();
         let goal = slot.goal.clone();
         let spent = slot.spent.clone();
+        let project = self.projects[slot.project].name.clone();
         let since = Instant::now();
         let entries = self.store.entries(kept).unwrap_or_else(|error| {
             tracing::error!("the chat cannot be read: {error:#}");
             vec![Entry::Note(format!("Cox cannot read this chat: {error:#}"))]
         });
         self.telemetry
-            .seconds(Instrument::ChatReadDuration, since, &[]);
+            .seconds(Histogram::ChatReadDuration, since, &[&project]);
         self.telemetry
-            .count(Instrument::ChatReadEntries, entries.len(), &[]);
+            .amount(Histogram::ChatReadEntries, entries.len(), &[&project]);
         let session = self
             .store
             .session(kept)
@@ -4682,6 +4683,17 @@ impl Daemon {
             self.tell(FromDaemon::Reveal { key });
         }
         self.tell_homes();
+        if self.telemetry.on() {
+            let known = || self.projects.iter().filter(|project| !project.deleted);
+            self.telemetry
+                .know_projects(known().map(|project| project.name.as_str()));
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a number of projects too large to be whole is left out anyway"
+            )]
+            let projects = known().filter(|project| project.id.is_some()).count() as f64;
+            self.telemetry.set(Gauge::Projects, projects, &[]);
+        }
         let now = Instant::now();
         let at_work = self.every().any(|slot| slot.at_work(now));
         self.awake.hold(at_work);

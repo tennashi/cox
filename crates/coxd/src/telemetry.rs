@@ -1,28 +1,33 @@
 //! What coxd and the phone's page measure of themselves, so that the
-//! human sees where the phone's page is slow without being the one who
-//! notices it: sent as OpenTelemetry metrics over OTLP/HTTP to the
-//! endpoint `settings.json` names, as `{"telemetry": {"endpoint":
-//! "http://127.0.0.1:4318"}}`, and to nowhere unless it names one. coxd
-//! reads the setting as it starts.
+//! human sees how Cox does without being the one who notices it: sent as
+//! OpenTelemetry metrics over OTLP/HTTP to the endpoint `settings.json`
+//! names, as `{"telemetry": {"endpoint": "http://127.0.0.1:4318"}}`, and
+//! to nowhere unless it names one. coxd reads the setting as it starts.
 //!
-//! Every instrument is a histogram, and [`instruments`] is the table of
-//! them: coxd records by [`Instrument`] on a [`Telemetry`]. Unless the
+//! [`instruments`] is the table of what is measured. An instrument is a
+//! [`Histogram`], a [`Counter`] or a [`Gauge`], and coxd records on each
+//! through the calls of [`Telemetry`] that take its type. Unless the
 //! settings name an endpoint, that is [`Telemetry::off`], which records
 //! nothing, opens no connection and starts no thread.
+//!
+//! What is sent says which coxd sent it, by the machine's name and the
+//! name its data folder was given, so that the coxd of two machines, or
+//! two on one, that send to one endpoint are told apart.
 //!
 //! The OpenTelemetry SDK's periodic reader collects what was recorded and
 //! sends it on a thread of its own, once a minute, or as often as
 //! `OTEL_METRIC_EXPORT_INTERVAL` says, in milliseconds, and [`Ureq`]
 //! sends from that thread: nothing of it runs on coxd's one thread but
-//! the recording itself.
+//! the recording itself. A gauge is therefore set from coxd's thread,
+//! where what it tells changes, and not read by the reader's.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Histogram, MeterProvider as _};
+use opentelemetry::metrics::MeterProvider as _;
+use opentelemetry::{KeyValue, metrics};
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
 use opentelemetry_otlp::{MetricExporter, WithExportConfig as _, WithHttpConfig as _};
 use opentelemetry_sdk::Resource;
@@ -33,7 +38,8 @@ use serde_json::Value;
 mod dashboard;
 pub mod instruments;
 
-pub use instruments::Instrument;
+pub use instruments::{Counter, Gauge, Histogram, Instrument};
+use instruments::{ProjectNames, Spec};
 
 /// The key of `settings.json` that turns the telemetry on.
 const SETTING: &str = "telemetry";
@@ -56,11 +62,106 @@ pub const MOST_REPORTED: usize = 500;
 pub struct Telemetry(Option<Arc<Sending>>);
 
 /// What sends the measurements: the SDK's provider, whose reader has the
-/// thread, and a histogram for each instrument, in the order of
-/// [`Instrument::ALL`].
+/// thread, and what the SDK records each instrument on, in the order of
+/// its kind's `ALL`.
 struct Sending {
     provider: SdkMeterProvider,
-    histograms: Vec<Histogram<f64>>,
+    histograms: Vec<metrics::Histogram<f64>>,
+    counters: Vec<metrics::Counter<f64>>,
+    gauges: Vec<metrics::Gauge<f64>>,
+    /// Whether a project is told by its name, as the settings say.
+    names: bool,
+    /// The projects coxd knows, which stay none unless `names`.
+    projects: RwLock<ProjectNames>,
+}
+
+impl Sending {
+    /// The labels of a measurement of the instrument of `spec` whose
+    /// values are `said`, as the SDK takes them.
+    fn labels(&self, spec: &Spec, said: &[&str]) -> Vec<KeyValue> {
+        let projects = self.projects.read().unwrap_or_else(PoisonError::into_inner);
+        spec.labelled(said, &projects)
+            .map(|(key, value)| KeyValue::new(key, value))
+            .collect()
+    }
+}
+
+/// What `settings.json` holds as `telemetry`, once it names an endpoint.
+#[derive(Debug, PartialEq, Eq)]
+struct Setting {
+    /// Where to send, without a `/` at its end.
+    endpoint: String,
+    /// Whether a project is told by its name.
+    projects: bool,
+}
+
+impl Setting {
+    /// What `setting`, the value of `telemetry`, says; none when it holds
+    /// nothing, or names no endpoint.
+    fn read(setting: Option<&Value>) -> Result<Option<Self>, String> {
+        let Some(setting) = setting.filter(|setting| !setting.is_null()) else {
+            return Ok(None);
+        };
+        let Some(setting) = setting.as_object() else {
+            return Err(format!("{setting} is not {{\"endpoint\": ...}}"));
+        };
+        let endpoint = match setting.get("endpoint") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(Value::String(endpoint))
+                if endpoint.starts_with("http://") || endpoint.starts_with("https://") =>
+            {
+                endpoint.trim_end_matches('/').to_owned()
+            }
+            Some(endpoint) => {
+                return Err(format!(
+                    "{endpoint} is no endpoint, as \"http://127.0.0.1:4318\""
+                ));
+            }
+        };
+        let projects = match setting.get("projects") {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(projects)) => *projects,
+            Some(projects) => {
+                return Err(format!(
+                    "\"projects\" is {projects}, neither true nor false"
+                ));
+            }
+        };
+        Ok(Some(Self { endpoint, projects }))
+    }
+}
+
+/// What tells this coxd from another that sends to the same endpoint.
+struct Sender {
+    /// The machine's name, if it says one.
+    host: Option<String>,
+    /// The name this data folder was given.
+    install: String,
+}
+
+impl Sender {
+    /// This coxd.
+    fn this() -> Self {
+        Self {
+            host: host(),
+            install: crate::daemon::guests::install().into(),
+        }
+    }
+}
+
+/// The name this machine goes by, as `hostname` says it.
+fn host() -> Option<String> {
+    let mut name = [0_u8; 256];
+    // SAFETY: `name` is writable for the length given, which is all
+    // `gethostname` asks.
+    let failed = unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0;
+    if failed {
+        return None;
+    }
+    let end = name.iter().position(|byte| *byte == 0)?;
+    String::from_utf8(name[..end].to_vec())
+        .ok()
+        .filter(|name| !name.is_empty())
 }
 
 impl Telemetry {
@@ -74,23 +175,26 @@ impl Telemetry {
     /// names no endpoint, or one that cannot be sent to.
     #[must_use]
     pub fn read() -> Self {
-        Self::set_up(crate::settings::kept(SETTING).as_ref())
+        Self::set_up(crate::settings::kept(SETTING).as_ref(), Sender::this)
     }
 
     /// Sends where `setting`, what `settings.json` holds as `telemetry`,
-    /// says, if it says.
-    fn set_up(setting: Option<&Value>) -> Self {
-        let endpoint = match endpoint_in(setting) {
-            Ok(Some(endpoint)) => endpoint,
+    /// says, if it says, as the coxd `sender` tells.
+    fn set_up(setting: Option<&Value>, sender: impl FnOnce() -> Sender) -> Self {
+        let setting = match Setting::read(setting) {
+            Ok(Some(setting)) => setting,
             Ok(None) => return Self::off(),
             Err(why) => {
                 tracing::error!("\"telemetry\" in settings.json cannot be read: {why}");
                 return Self::off();
             }
         };
-        match Self::to(&endpoint) {
+        match Self::to(&setting, &sender()) {
             Ok(telemetry) => {
-                tracing::info!(endpoint, "coxd sends its telemetry over OTLP");
+                tracing::info!(
+                    endpoint = setting.endpoint,
+                    "coxd sends its telemetry over OTLP"
+                );
                 telemetry
             }
             Err(error) => {
@@ -100,8 +204,9 @@ impl Telemetry {
         }
     }
 
-    /// Sends to the OTLP endpoint `endpoint`, as `http://127.0.0.1:4318`.
-    fn to(endpoint: &str) -> anyhow::Result<Self> {
+    /// Sends as `setting` says, as the coxd `sender`.
+    fn to(setting: &Setting, sender: &Sender) -> anyhow::Result<Self> {
+        let endpoint = &setting.endpoint;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(SEND_WITHIN))
@@ -119,16 +224,23 @@ impl Telemetry {
         let resource = Resource::builder()
             .with_service_name("coxd")
             .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")))
+            .with_attribute(KeyValue::new("service.instance.id", sender.install.clone()))
+            .with_attributes(
+                sender
+                    .host
+                    .clone()
+                    .map(|host| KeyValue::new("host.name", host)),
+            )
             .build();
         let provider = SdkMeterProvider::builder()
             .with_resource(resource)
             .with_periodic_exporter(exporter)
             .build();
         let meter = provider.meter("coxd");
-        let histograms = Instrument::ALL
+        let histograms = Histogram::ALL
             .iter()
-            .map(|instrument| {
-                let spec = instrument.spec();
+            .map(|histogram| {
+                let spec = histogram.spec();
                 meter
                     .f64_histogram(spec.name)
                     .with_unit(spec.unit.name())
@@ -136,9 +248,33 @@ impl Telemetry {
                     .build()
             })
             .collect();
+        let counters = Counter::ALL
+            .iter()
+            .map(|counter| {
+                let spec = counter.spec();
+                meter
+                    .f64_counter(spec.name)
+                    .with_unit(spec.unit.name())
+                    .build()
+            })
+            .collect();
+        let gauges = Gauge::ALL
+            .iter()
+            .map(|gauge| {
+                let spec = gauge.spec();
+                meter
+                    .f64_gauge(spec.name)
+                    .with_unit(spec.unit.name())
+                    .build()
+            })
+            .collect();
         Ok(Self(Some(Arc::new(Sending {
             provider,
             histograms,
+            counters,
+            gauges,
+            names: setting.projects,
+            projects: RwLock::default(),
         }))))
     }
 
@@ -148,38 +284,88 @@ impl Telemetry {
         self.0.is_some()
     }
 
-    /// Records `value` on `instrument`, with the values of its labels,
-    /// `labels`, in the order of its spec's. A value the table does not
-    /// list is told as `other`, and a `value` no measurement can be is
-    /// left out.
-    pub fn record(&self, instrument: Instrument, value: f64, labels: &[&str]) {
+    /// Records the measurement `value` on `histogram`, with the values of
+    /// its labels, `labels`, in the order of its spec's. A label's value
+    /// the table does not let through is told as `other`, and a `value`
+    /// no measurement can be is left out.
+    pub fn record(&self, histogram: Histogram, value: f64, labels: &[&str]) {
         let Some(sending) = &self.0 else {
             return;
         };
-        if !instrument.spec().unit.takes(value) {
-            return;
+        let spec = histogram.spec();
+        if spec.unit.takes(value) {
+            sending.histograms[histogram as usize].record(value, &sending.labels(spec, labels));
         }
-        let attributes: Vec<KeyValue> = instrument
-            .labelled(labels)
-            .map(|(key, value)| KeyValue::new(key, value))
-            .collect();
-        sending.histograms[instrument as usize].record(value, &attributes);
     }
 
-    /// Records the time since `since` on `instrument`.
-    pub fn seconds(&self, instrument: Instrument, since: Instant, labels: &[&str]) {
+    /// Records the time since `since` on `histogram`.
+    pub fn seconds(&self, histogram: Histogram, since: Instant, labels: &[&str]) {
         if self.on() {
-            self.record(instrument, since.elapsed().as_secs_f64(), labels);
+            self.record(histogram, since.elapsed().as_secs_f64(), labels);
         }
     }
 
-    /// Records `count` things on `instrument`.
-    pub fn count(&self, instrument: Instrument, count: usize, labels: &[&str]) {
+    /// Records `amount`, a size or a number of things, on `histogram`.
+    pub fn amount(&self, histogram: Histogram, amount: usize, labels: &[&str]) {
         #[expect(
             clippy::cast_precision_loss,
             reason = "a count or a size too large to be whole is left out anyway"
         )]
-        self.record(instrument, count as f64, labels);
+        self.record(histogram, amount as f64, labels);
+    }
+
+    /// Counts on `counter` that what it counts happened once, with the
+    /// values of its labels as [`Self::record`] takes them.
+    pub fn count(&self, counter: Counter, labels: &[&str]) {
+        self.add(counter, 1.0, labels);
+    }
+
+    /// Adds `amount` to `counter`, which counts more than one at a time,
+    /// as tokens. An `amount` that cannot be one is left out.
+    pub fn add(&self, counter: Counter, amount: f64, labels: &[&str]) {
+        let Some(sending) = &self.0 else {
+            return;
+        };
+        let spec = counter.spec();
+        if spec.unit.takes(amount) {
+            sending.counters[counter as usize].add(amount, &sending.labels(spec, labels));
+        }
+    }
+
+    /// Sets `gauge` to `value`, which it tells until it is set again. A
+    /// `value` that cannot be one is left out.
+    pub fn set(&self, gauge: Gauge, value: f64, labels: &[&str]) {
+        let Some(sending) = &self.0 else {
+            return;
+        };
+        let spec = gauge.spec();
+        if spec.unit.takes(value) {
+            sending.gauges[gauge as usize].record(value, &sending.labels(spec, labels));
+        }
+    }
+
+    /// Learns that the projects coxd knows are those named `names`, the
+    /// only names a label tells a project by from then on. Unless the
+    /// settings turn the names off: every project is then told as
+    /// `other`.
+    pub fn know_projects<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) {
+        let Some(sending) = &self.0 else {
+            return;
+        };
+        if !sending.names {
+            return;
+        }
+        let known = sending
+            .projects
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .are(names.clone());
+        if !known {
+            *sending
+                .projects
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = ProjectNames::named(names);
+        }
     }
 
     /// The answer coxd's main loop gives to `ask`, recording how long the
@@ -195,7 +381,7 @@ impl Telemetry {
     ) -> Result<T, tokio::sync::oneshot::error::RecvError> {
         let since = Instant::now();
         let answer = answer.await;
-        self.seconds(Instrument::AskWait, since, &[ask]);
+        self.seconds(Histogram::AskWait, since, &[ask]);
         answer
     }
 
@@ -207,15 +393,15 @@ impl Telemetry {
             let due = Instant::now() + EVERY;
             tokio::time::sleep(EVERY).await;
             let late = Instant::now().saturating_duration_since(due);
-            self.record(Instrument::LoopLag, late.as_secs_f64(), &[]);
+            self.record(Histogram::LoopLag, late.as_secs_f64(), &[]);
         }
     }
 
     /// Records what a phone's page measured, as `body` reports it, from a
     /// phone of the kind `client`. A report is `{"m": [[name, value,
-    /// label], ...]}`: the name the page says an instrument by (see
-    /// [`Instrument::reported`]), its value, and the value of the label
-    /// the instrument has beside `client`, or `""` for one that has none.
+    /// label], ...]}`: the name the page says a histogram by (see
+    /// [`Histogram::reported`]), its value, and the value of the label
+    /// the histogram has beside `client`, or `""` for one that has none.
     /// A measurement of a name the table does not list is left out, as
     /// are those after the first [`MOST_REPORTED`].
     pub fn report(&self, body: &[u8], client: &str) {
@@ -230,8 +416,8 @@ impl Telemetry {
             return;
         };
         for (name, value, label) in report.m.into_iter().take(MOST_REPORTED) {
-            if let Some(instrument) = Instrument::reported(&name) {
-                self.record(instrument, value, &[client, &label]);
+            if let Some(histogram) = Histogram::reported(&name) {
+                self.record(histogram, value, &[client, &label]);
             }
         }
     }
@@ -244,29 +430,6 @@ impl Telemetry {
         {
             tracing::warn!("coxd's last telemetry was not sent: {error}");
         }
-    }
-}
-
-/// The endpoint `setting`, what `settings.json` holds as `telemetry`,
-/// names, without a `/` at its end; none when it holds nothing, or names
-/// none.
-fn endpoint_in(setting: Option<&Value>) -> Result<Option<String>, String> {
-    let Some(setting) = setting.filter(|setting| !setting.is_null()) else {
-        return Ok(None);
-    };
-    let Some(setting) = setting.as_object() else {
-        return Err(format!("{setting} is not {{\"endpoint\": ...}}"));
-    };
-    match setting.get("endpoint") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(endpoint))
-            if endpoint.starts_with("http://") || endpoint.starts_with("https://") =>
-        {
-            Ok(Some(endpoint.trim_end_matches('/').to_owned()))
-        }
-        Some(endpoint) => Err(format!(
-            "{endpoint} is no endpoint, as \"http://127.0.0.1:4318\""
-        )),
     }
 }
 
@@ -320,21 +483,46 @@ pub(crate) mod testing {
     use std::sync::mpsc::{Receiver, channel};
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
-    use opentelemetry_proto::tonic::common::v1::any_value;
+    use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value};
     use opentelemetry_proto::tonic::metrics::v1::metric::Data;
+    use opentelemetry_proto::tonic::metrics::v1::{
+        AggregationTemporality, NumberDataPoint, number_data_point,
+    };
     use prost::Message as _;
     use serde_json::json;
 
-    use super::Telemetry;
+    use super::{Sender, Telemetry};
+
+    /// What a series holds as it was sent, by the kind of its instrument.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) enum Held {
+        /// A histogram, of this many measurements.
+        Measurements(u64),
+        /// A counter that only goes up and tells its total since coxd
+        /// started, which is this.
+        Total(f64),
+        /// A gauge, last set to this.
+        Now(f64),
+    }
 
     /// What one series of an instrument holds as it was sent: its name
-    /// and unit, its labels, and how many measurements it counts.
+    /// and unit, its labels, and what it holds.
     #[derive(Debug, PartialEq)]
     pub(crate) struct Series {
         pub(crate) name: String,
         pub(crate) unit: String,
         pub(crate) labels: BTreeMap<String, String>,
-        pub(crate) count: u64,
+        pub(crate) held: Held,
+    }
+
+    impl Series {
+        /// How many measurements it counts, for a histogram's.
+        pub(crate) fn count(&self) -> u64 {
+            match self.held {
+                Held::Measurements(count) => count,
+                Held::Total(_) | Held::Now(_) => panic!("{} is no histogram", self.name),
+            }
+        }
     }
 
     /// The endpoint: what was posted to it, as the path and the body of
@@ -388,8 +576,17 @@ pub(crate) mod testing {
         /// A telemetry that sends here, set up as `settings.json` would
         /// have it.
         pub(crate) fn telemetry(&self) -> Telemetry {
-            let endpoint = format!("http://127.0.0.1:{}/", self.port);
-            Telemetry::set_up(Some(&json!({ "endpoint": endpoint })))
+            self.telemetry_with(json!({}))
+        }
+
+        /// A telemetry that sends here, set up as a `settings.json` would
+        /// have it that says `more` beside the endpoint.
+        pub(crate) fn telemetry_with(&self, mut more: serde_json::Value) -> Telemetry {
+            more["endpoint"] = json!(format!("http://127.0.0.1:{}/", self.port));
+            Telemetry::set_up(Some(&more), || Sender {
+                host: Some("a-mac.local".to_owned()),
+                install: "an-install".to_owned(),
+            })
         }
 
         /// How many requests came that were not read yet.
@@ -400,39 +597,84 @@ pub(crate) mod testing {
         /// The series `telemetry` sent here by the time it stopped, which
         /// stops it.
         pub(crate) fn sent_by(&self, telemetry: &Telemetry) -> Vec<Series> {
+            self.sent_with_sender_by(telemetry).1
+        }
+
+        /// What `telemetry` said of the coxd that sends, and the series it
+        /// sent here by the time it stopped, which stops it.
+        pub(crate) fn sent_with_sender_by(
+            &self,
+            telemetry: &Telemetry,
+        ) -> (BTreeMap<String, String>, Vec<Series>) {
             telemetry.stop();
+            let mut sender = BTreeMap::new();
             let mut series = Vec::new();
             for (path, body) in self.posted.try_iter() {
                 assert_eq!(path, "/v1/metrics");
                 let request = ExportMetricsServiceRequest::decode(body.as_slice()).unwrap();
-                let metrics = request
-                    .resource_metrics
-                    .into_iter()
-                    .flat_map(|resource| resource.scope_metrics)
-                    .flat_map(|scope| scope.metrics);
-                for metric in metrics {
-                    let Some(Data::Histogram(histogram)) = metric.data else {
-                        panic!("{} is no histogram", metric.name);
-                    };
-                    for point in histogram.data_points {
-                        let labels = point
-                            .attributes
-                            .into_iter()
-                            .map(|label| match label.value.and_then(|value| value.value) {
-                                Some(any_value::Value::StringValue(value)) => (label.key, value),
-                                other => panic!("{} is {other:?}", label.key),
-                            })
-                            .collect();
-                        series.push(Series {
-                            name: metric.name.clone(),
-                            unit: metric.unit.clone(),
-                            labels,
-                            count: point.count,
-                        });
+                for resource in request.resource_metrics {
+                    sender.extend(texts(resource.resource.unwrap_or_default().attributes));
+                    let metrics = resource
+                        .scope_metrics
+                        .into_iter()
+                        .flat_map(|scope| scope.metrics);
+                    for metric in metrics {
+                        let points: Vec<(Vec<KeyValue>, Held)> = match metric.data {
+                            Some(Data::Histogram(histogram)) => histogram
+                                .data_points
+                                .into_iter()
+                                .map(|point| (point.attributes, Held::Measurements(point.count)))
+                                .collect(),
+                            Some(Data::Sum(sum)) => {
+                                assert!(sum.is_monotonic, "{} goes down", metric.name);
+                                assert_eq!(
+                                    sum.aggregation_temporality,
+                                    AggregationTemporality::Cumulative as i32,
+                                    "{}",
+                                    metric.name
+                                );
+                                let total = |point: NumberDataPoint| {
+                                    (point.attributes, Held::Total(number(point.value)))
+                                };
+                                sum.data_points.into_iter().map(total).collect()
+                            }
+                            Some(Data::Gauge(gauge)) => gauge
+                                .data_points
+                                .into_iter()
+                                .map(|point| (point.attributes, Held::Now(number(point.value))))
+                                .collect(),
+                            other => panic!("{} is {other:?}", metric.name),
+                        };
+                        for (labels, held) in points {
+                            series.push(Series {
+                                name: metric.name.clone(),
+                                unit: metric.unit.clone(),
+                                labels: texts(labels),
+                                held,
+                            });
+                        }
                     }
                 }
             }
-            series
+            (sender, series)
+        }
+    }
+
+    /// The attributes `said`, which are all text, by their keys.
+    fn texts(said: Vec<KeyValue>) -> BTreeMap<String, String> {
+        said.into_iter()
+            .map(|label| match label.value.and_then(|value| value.value) {
+                Some(any_value::Value::StringValue(value)) => (label.key, value),
+                other => panic!("{} is {other:?}", label.key),
+            })
+            .collect()
+    }
+
+    /// The number a point of a counter or a gauge holds.
+    fn number(value: Option<number_data_point::Value>) -> f64 {
+        match value {
+            Some(number_data_point::Value::AsDouble(value)) => value,
+            other => panic!("a point holds {other:?}"),
         }
     }
 
@@ -449,7 +691,7 @@ pub(crate) mod testing {
 mod tests {
     use serde_json::json;
 
-    use super::testing::{Collector, Series, labels};
+    use super::testing::{Collector, Held, Series, labels};
     use super::*;
 
     #[test]
@@ -458,13 +700,13 @@ mod tests {
         let telemetry = collector.telemetry();
         assert!(telemetry.on());
 
-        telemetry.record(Instrument::HttpDuration, 0.02, &["/media/*", "200"]);
-        telemetry.record(Instrument::HttpDuration, 0.03, &["/media/*", "200"]);
-        telemetry.record(Instrument::HttpDuration, 0.5, &["/nowhere", "418"]);
-        telemetry.record(Instrument::SettleDuration, f64::NAN, &[]);
+        telemetry.record(Histogram::HttpDuration, 0.02, &["/media/*", "200"]);
+        telemetry.record(Histogram::HttpDuration, 0.03, &["/media/*", "200"]);
+        telemetry.record(Histogram::HttpDuration, 0.5, &["/nowhere", "418"]);
+        telemetry.record(Histogram::SettleDuration, f64::NAN, &[]);
 
         let mut sent = collector.sent_by(&telemetry);
-        sent.sort_by_key(|series| series.count);
+        sent.sort_by_key(Series::count);
         assert_eq!(
             sent,
             [
@@ -472,13 +714,13 @@ mod tests {
                     name: "cox.phone.http.duration".to_owned(),
                     unit: "s".to_owned(),
                     labels: labels(&[("route", "other"), ("status", "other")]),
-                    count: 1,
+                    held: Held::Measurements(1),
                 },
                 Series {
                     name: "cox.phone.http.duration".to_owned(),
                     unit: "s".to_owned(),
                     labels: labels(&[("route", "/media/*"), ("status", "200")]),
-                    count: 2,
+                    held: Held::Measurements(2),
                 },
             ]
         );
@@ -506,7 +748,8 @@ mod tests {
         let mut sent: Vec<_> = collector
             .sent_by(&telemetry)
             .into_iter()
-            .map(|series| (series.name, series.labels, series.count))
+            .map(|series| (series.count(), series))
+            .map(|(count, series)| (series.name, series.labels, count))
             .collect();
         sent.sort();
         assert_eq!(
@@ -548,16 +791,21 @@ mod tests {
 
         let sent = collector.sent_by(&telemetry);
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].count, MOST_REPORTED as u64);
+        assert_eq!(sent[0].count(), MOST_REPORTED as u64);
     }
 
     #[test]
     fn sends_nothing_unless_the_settings_name_an_endpoint() {
         let collector = Collector::start();
         for setting in [None, Some(json!({})), Some(json!({"endpoint": null}))] {
-            let telemetry = Telemetry::set_up(setting.as_ref());
+            let telemetry = Telemetry::set_up(setting.as_ref(), || {
+                panic!("a coxd that sends nothing has no need to say which it is")
+            });
             assert!(!telemetry.on(), "{setting:?}");
-            telemetry.record(Instrument::SettleDuration, 0.01, &[]);
+            telemetry.record(Histogram::SettleDuration, 0.01, &[]);
+            telemetry.count(Counter::Starts, &[]);
+            telemetry.set(Gauge::Projects, 2.0, &[]);
+            telemetry.know_projects(["cox"].into_iter());
             telemetry.report(br#"{"m": [["draw", 0.01, "home"]]}"#, "ios");
             telemetry.stop();
         }
@@ -566,17 +814,141 @@ mod tests {
 
     #[test]
     fn reads_the_endpoint_from_the_settings() {
-        assert_eq!(endpoint_in(None), Ok(None));
+        let endpoint = |setting: Value| {
+            Setting::read(Some(&setting)).map(|setting| setting.map(|setting| setting.endpoint))
+        };
+        assert_eq!(Setting::read(None), Ok(None));
         assert_eq!(
-            endpoint_in(Some(&json!({"endpoint": "http://127.0.0.1:4318/"}))),
+            endpoint(json!({"endpoint": "http://127.0.0.1:4318/"})),
             Ok(Some("http://127.0.0.1:4318".to_owned()))
         );
         assert_eq!(
-            endpoint_in(Some(&json!({"endpoint": "https://otlp.example"}))),
+            endpoint(json!({"endpoint": "https://otlp.example"})),
             Ok(Some("https://otlp.example".to_owned()))
         );
-        assert!(endpoint_in(Some(&json!({"endpoint": "127.0.0.1:4318"}))).is_err());
-        assert!(endpoint_in(Some(&json!({"endpoint": 4318}))).is_err());
-        assert!(endpoint_in(Some(&json!(true))).is_err());
+        assert!(endpoint(json!({"endpoint": "127.0.0.1:4318"})).is_err());
+        assert!(endpoint(json!({"endpoint": 4318})).is_err());
+        assert!(endpoint(json!(true)).is_err());
+    }
+
+    #[test]
+    fn tells_projects_by_name_unless_the_settings_say_not_to() {
+        let projects = |more: Value| {
+            let mut setting = more;
+            setting["endpoint"] = json!("http://127.0.0.1:4318");
+            Setting::read(Some(&setting)).map(|setting| setting.map(|setting| setting.projects))
+        };
+        assert_eq!(projects(json!({})), Ok(Some(true)));
+        assert_eq!(projects(json!({"projects": true})), Ok(Some(true)));
+        assert_eq!(projects(json!({"projects": false})), Ok(Some(false)));
+        assert!(projects(json!({"projects": "no"})).is_err());
+    }
+
+    #[test]
+    fn sends_each_kind_of_instrument_as_what_it_is() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+
+        telemetry.count(Counter::Starts, &[]);
+        telemetry.count(Counter::Starts, &[]);
+        telemetry.add(Counter::Starts, 3.0, &[]);
+        telemetry.add(Counter::Starts, -1.0, &[]);
+        telemetry.set(Gauge::Projects, 7.0, &[]);
+        telemetry.set(Gauge::Projects, 4.0, &[]);
+        telemetry.set(Gauge::Projects, f64::NAN, &[]);
+        telemetry.record(Histogram::RunDuration, 3.0 * 3600.0, &[]);
+
+        let mut sent = collector.sent_by(&telemetry);
+        sent.sort_by(|one, other| one.name.cmp(&other.name));
+        assert_eq!(
+            sent,
+            [
+                Series {
+                    name: "cox.daemon.projects".to_owned(),
+                    unit: "{project}".to_owned(),
+                    labels: labels(&[]),
+                    held: Held::Now(4.0),
+                },
+                Series {
+                    name: "cox.daemon.run.duration".to_owned(),
+                    unit: "s".to_owned(),
+                    labels: labels(&[]),
+                    held: Held::Measurements(1),
+                },
+                Series {
+                    name: "cox.daemon.starts".to_owned(),
+                    unit: "{start}".to_owned(),
+                    labels: labels(&[]),
+                    held: Held::Total(5.0),
+                },
+            ]
+        );
+    }
+
+    /// The projects the series of the closed chats read were told as,
+    /// with how many chats each counts.
+    fn read_by_project(sent: Vec<Series>) -> Vec<(String, u64)> {
+        let mut read: Vec<_> = sent
+            .into_iter()
+            .map(|series| (series.labels["project"].clone(), series.count()))
+            .collect();
+        read.sort();
+        read
+    }
+
+    #[test]
+    fn tells_a_project_by_its_name_only_once_coxd_knows_it() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        let read = |project| telemetry.record(Histogram::ChatReadDuration, 0.01, &[project]);
+
+        read("cox");
+        telemetry.know_projects(["cox", "untitled-1"].into_iter());
+        read("cox");
+        read("untitled-1");
+        read("a chat's title, or anything typed");
+        telemetry.know_projects(["cox"].into_iter());
+        read("untitled-1");
+
+        assert_eq!(
+            read_by_project(collector.sent_by(&telemetry)),
+            [
+                ("cox".to_owned(), 1),
+                ("other".to_owned(), 3),
+                ("untitled-1".to_owned(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn tells_every_project_as_other_when_the_settings_turn_the_names_off() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry_with(json!({"projects": false}));
+
+        telemetry.know_projects(["cox"].into_iter());
+        telemetry.record(Histogram::ChatReadDuration, 0.01, &["cox"]);
+
+        assert_eq!(
+            read_by_project(collector.sent_by(&telemetry)),
+            [("other".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn says_which_coxd_sends_by_its_machine_and_its_install() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        telemetry.count(Counter::Starts, &[]);
+
+        let (sender, _) = collector.sent_with_sender_by(&telemetry);
+
+        assert_eq!(sender["service.name"], "coxd");
+        assert_eq!(sender["host.name"], "a-mac.local");
+        assert_eq!(sender["service.instance.id"], "an-install");
+    }
+
+    #[test]
+    fn this_machine_says_a_name() {
+        assert!(host().is_some_and(|name| !name.contains('\0')));
     }
 }

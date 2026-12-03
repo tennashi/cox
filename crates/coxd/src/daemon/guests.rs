@@ -264,7 +264,7 @@ const INSTALL: &str = "state/install";
 
 /// The name this data folder was given, given now if it has none yet: a
 /// name for this run only when it cannot be kept.
-fn install() -> InstallId {
+pub(crate) fn install() -> InstallId {
     let file = storage::root().map(|root| root.join(INSTALL));
     if let Some(folder) = file.as_deref().and_then(Path::parent) {
         let _ = std::fs::create_dir_all(folder);

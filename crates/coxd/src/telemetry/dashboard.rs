@@ -1,8 +1,9 @@
 //! The Grafana dashboard of the phone's page,
 //! `telemetry/grafana/dashboards/cox-phone.json`, made from the table of
 //! [`instruments`](super::instruments): a panel asks only for an
-//! instrument the table has, by labels and values that instrument has,
-//! under the name Prometheus keeps it by.
+//! instrument the table has, in a way its kind can be asked, by labels
+//! and values that instrument has, under the name Prometheus keeps it
+//! by.
 //!
 //! The file in the repository is what [`dashboard`] makes, and a test
 //! fails when the two differ. To write the file again after a change
@@ -15,8 +16,8 @@
 use serde_json::{Value, json};
 
 use super::instruments::{
-    ASK, CLIENT, COLD_PHASE, EVENT, FILE, HEARD, Instrument, Label, OPEN_PHASE, ROUTE, STATUS,
-    TOLD, Unit, VIEW,
+    ASK, CLIENT, COLD_PHASE, Counter, EVENT, FILE, Gauge, HEARD, Histogram, Instrument, Label,
+    OPEN_PHASE, PROJECT, ROUTE, STATUS, TOLD, Unit, VIEW,
 };
 
 /// The dashboard as the repository holds it.
@@ -48,10 +49,37 @@ enum Measure {
     Events,
 }
 
+/// What a query tells of a counter.
+#[derive(Clone, Copy)]
+enum Counted {
+    /// How much it went up in each second.
+    Rate,
+    /// How much it went up over the window: over the whole of the time
+    /// the dashboard shows, in a panel of bars.
+    Sum,
+}
+
+/// What a query asks, which sets how Prometheus is asked: an instrument
+/// with what to tell of it, which only its kind has.
+#[derive(Clone, Copy)]
+enum Asked {
+    Histogram(Histogram, Measure),
+    Counter(Counter, Counted),
+    /// The value the gauge holds.
+    Gauge(Gauge),
+}
+
+/// The label Prometheus keeps the name of the sender's data folder as,
+/// which the OTLP resource says as `service.instance.id`.
+const INSTANCE: &str = "instance";
+
+/// The label Prometheus's `target_info` keeps the sender's machine as,
+/// which the OTLP resource says as `host.name`.
+const HOST: &str = "host_name";
+
 /// A query of one instrument.
 struct Query {
-    instrument: Instrument,
-    measure: Measure,
+    asked: Asked,
     /// The labels it tells a line for each value of.
     by: Vec<&'static Label>,
     /// The one value of a label it is of.
@@ -61,30 +89,55 @@ struct Query {
 }
 
 impl Query {
-    /// A query of `instrument`, with a line for each value of `by`.
-    fn of(instrument: Instrument, measure: Measure, by: &[&'static Label]) -> Self {
-        for label in by {
-            assert!(
-                instrument.spec().labels.contains(label),
-                "{} has no label {}",
-                instrument.spec().name,
-                label.key
-            );
-        }
-        Self {
-            instrument,
-            measure,
+    /// A query of `histogram`, with a line for each value of `by`.
+    fn of(histogram: Histogram, measure: Measure, by: &[&'static Label]) -> Self {
+        Self::asking(Asked::Histogram(histogram, measure), by)
+    }
+
+    /// A query of how much `counter` went up, with a line for each value
+    /// of `by`.
+    fn counted(counter: Counter, tells: Counted, by: &[&'static Label]) -> Self {
+        Self::asking(Asked::Counter(counter, tells), by)
+    }
+
+    /// A query of what `gauge` holds, with a line for each value of `by`.
+    fn held(gauge: Gauge, by: &[&'static Label]) -> Self {
+        Self::asking(Asked::Gauge(gauge), by)
+    }
+
+    fn asking(asked: Asked, by: &[&'static Label]) -> Self {
+        let query = Self {
+            asked,
             by: by.to_vec(),
             only: None,
             named: None,
+        };
+        let spec = query.instrument().spec();
+        for label in by {
+            assert!(
+                spec.labels.contains(label),
+                "{} has no label {}",
+                spec.name,
+                label.key
+            );
+        }
+        query
+    }
+
+    /// The instrument it is of.
+    fn instrument(&self) -> Instrument {
+        match self.asked {
+            Asked::Histogram(histogram, _) => histogram.into(),
+            Asked::Counter(counter, _) => counter.into(),
+            Asked::Gauge(gauge) => gauge.into(),
         }
     }
 
     /// The query of the measurements whose `label` is `value` alone.
     fn only(mut self, label: &'static Label, value: &'static str) -> Self {
-        let spec = self.instrument.spec();
+        let spec = self.instrument().spec();
         assert!(
-            spec.labels.contains(&label) && label.values.contains(&value),
+            spec.labels.contains(&label) && label.listed().contains(&value),
             "{} has no {}={value}",
             spec.name,
             label.key
@@ -100,33 +153,36 @@ impl Query {
     }
 
     /// The name of the instrument's `part`, as Prometheus names what it
-    /// takes over OTLP: the dots as underscores, then the unit.
+    /// takes over OTLP: the dots as underscores, then the unit, then the
+    /// part, which is `bucket`, `sum` or `count` of a histogram, `total`
+    /// of a counter, and nothing of a gauge.
     fn name(&self, part: &str) -> String {
-        let spec = self.instrument.spec();
+        let spec = self.instrument().spec();
         let unit = match spec.unit {
-            Unit::Seconds => "_seconds",
+            Unit::Seconds | Unit::LongSeconds => "_seconds",
             Unit::Bytes => "_bytes",
-            Unit::Count => "",
+            Unit::Count | Unit::Things(_) => "",
         };
-        format!("{}{unit}_{part}", spec.name.replace('.', "_"))
+        let part = if part.is_empty() {
+            String::new()
+        } else {
+            format!("_{part}")
+        };
+        format!("{}{unit}{part}", spec.name.replace('.', "_"))
     }
 
     /// The series of the instrument's `part` the query is of: those of
-    /// the phones chosen on the dashboard, for what a page measures.
+    /// the machines chosen on the dashboard, and of the phones chosen,
+    /// for what a page measures.
     fn series(&self, part: &str) -> String {
-        let mut matchers = Vec::new();
-        if self.instrument.spec().labels.contains(&&CLIENT) {
+        let mut matchers = vec![format!("{INSTANCE}=~\"$machine\"")];
+        if self.instrument().spec().labels.contains(&&CLIENT) {
             matchers.push(format!("{}=~\"$client\"", CLIENT.key));
         }
         if let Some((label, value)) = self.only {
             matchers.push(format!("{}=\"{value}\"", label.key));
         }
-        let name = self.name(part);
-        if matchers.is_empty() {
-            name
-        } else {
-            format!("{name}{{{}}}", matchers.join(", "))
-        }
+        format!("{}{{{}}}", self.name(part), matchers.join(", "))
     }
 
     /// The query, as Prometheus reads it, over `window`.
@@ -142,16 +198,20 @@ impl Query {
                 format!(" by ({}) ", keys.join(", "))
             }
         };
-        let rate =
-            |part: &str, by: String| format!("sum{by}(rate({}[{window}]))", self.series(part));
-        match self.measure {
-            Measure::Quantile(of_hundred) => format!(
+        let over = |function: &str, part: &str, by: String| {
+            format!("sum{by}({function}({}[{window}]))", self.series(part))
+        };
+        match self.asked {
+            Asked::Histogram(_, Measure::Quantile(of_hundred)) => format!(
                 "histogram_quantile({}, {})",
                 f64::from(of_hundred) / 100.0,
-                rate("bucket", keys(Some("le")))
+                over("rate", "bucket", keys(Some("le")))
             ),
-            Measure::Total => rate("sum", keys(None)),
-            Measure::Events => rate("count", keys(None)),
+            Asked::Histogram(_, Measure::Total) => over("rate", "sum", keys(None)),
+            Asked::Histogram(_, Measure::Events) => over("rate", "count", keys(None)),
+            Asked::Counter(_, Counted::Rate) => over("rate", "total", keys(None)),
+            Asked::Counter(_, Counted::Sum) => over("increase", "total", keys(None)),
+            Asked::Gauge(_) => format!("sum{}({})", keys(None), self.series("")),
         }
     }
 
@@ -161,7 +221,7 @@ impl Query {
         words.extend(self.named.map(str::to_owned));
         words.extend(self.only.map(|(_, value)| value.to_owned()));
         words.extend(self.by.iter().map(|label| format!("{{{{{}}}}}", label.key)));
-        if let Measure::Quantile(of_hundred) = self.measure {
+        if let Asked::Histogram(_, Measure::Quantile(of_hundred)) = self.asked {
             words.push(format!("p{of_hundred}"));
         }
         words.join(" ")
@@ -169,13 +229,28 @@ impl Query {
 
     /// The unit Grafana shows its values in.
     fn unit(&self) -> &'static str {
-        match (self.measure, self.instrument.spec().unit) {
-            (Measure::Quantile(_), Unit::Seconds) => "s",
-            (Measure::Quantile(_), Unit::Bytes) => "bytes",
-            (Measure::Total, Unit::Seconds) => "percentunit",
-            (Measure::Total, Unit::Bytes) => "Bps",
-            (Measure::Quantile(_) | Measure::Total, Unit::Count) => "none",
-            (Measure::Events, _) => "ops",
+        // Of one measurement, or of what a counter or a gauge holds.
+        let itself = |unit| match unit {
+            Unit::Seconds | Unit::LongSeconds => "s",
+            Unit::Bytes => "bytes",
+            Unit::Count | Unit::Things(_) => "none",
+        };
+        // Of how much of it there is in each second.
+        let a_second = |unit| match unit {
+            Unit::Seconds | Unit::LongSeconds => "percentunit",
+            Unit::Bytes => "Bps",
+            Unit::Count => "none",
+            Unit::Things(_) => "ops",
+        };
+        let unit = self.instrument().spec().unit;
+        match self.asked {
+            Asked::Histogram(_, Measure::Quantile(_))
+            | Asked::Counter(_, Counted::Sum)
+            | Asked::Gauge(_) => itself(unit),
+            Asked::Histogram(_, Measure::Total) | Asked::Counter(_, Counted::Rate) => {
+                a_second(unit)
+            }
+            Asked::Histogram(_, Measure::Events) => "ops",
         }
     }
 }
@@ -225,9 +300,9 @@ const P95: Measure = Measure::Quantile(95);
 
 /// The two quantiles of `instrument` for each value of `phase`, in the
 /// order the page reaches them.
-fn by_phase(instrument: Instrument, phase: &'static Label) -> Vec<Query> {
+fn by_phase(instrument: Histogram, phase: &'static Label) -> Vec<Query> {
     phase
-        .values
+        .listed()
         .iter()
         .flat_map(|value| {
             [P50, P95].map(|measure| Query::of(instrument, measure, &[]).only(phase, value))
@@ -236,7 +311,7 @@ fn by_phase(instrument: Instrument, phase: &'static Label) -> Vec<Query> {
 }
 
 /// The two quantiles of `instrument`, for each value of `by`.
-fn spread(instrument: Instrument, by: &[&'static Label]) -> Vec<Query> {
+fn spread(instrument: Histogram, by: &[&'static Label]) -> Vec<Query> {
     vec![
         Query::of(instrument, P50, by),
         Query::of(instrument, P95, by),
@@ -250,7 +325,7 @@ fn spread(instrument: Instrument, by: &[&'static Label]) -> Vec<Query> {
     reason = "it is the table of the panels, a line or two for each"
 )]
 fn rows() -> Vec<Row> {
-    use Instrument as I;
+    use Histogram as I;
     let panel = |title, shape, wide, queries| Panel {
         title,
         shape,
@@ -374,16 +449,40 @@ fn rows() -> Vec<Row> {
                     spread(I::LoopLag, &[]),
                 ),
                 panel(
-                    "Reading a closed chat as it is opened",
+                    "Reading a closed chat as it is opened, by project",
                     Shape::Lines,
                     4,
-                    spread(I::ChatReadDuration, &[]),
+                    vec![Query::of(I::ChatReadDuration, P95, &[&PROJECT])],
                 ),
                 panel(
                     "Entries of a closed chat as it is opened",
                     Shape::Lines,
                     4,
                     spread(I::ChatReadEntries, &[]),
+                ),
+            ],
+        },
+        Row {
+            title: "coxd itself",
+            open: false,
+            panels: vec![
+                panel(
+                    "Starts of coxd",
+                    Shape::Bars,
+                    8,
+                    vec![Query::counted(Counter::Starts, Counted::Sum, &[]).named("starts")],
+                ),
+                panel(
+                    "How long coxd had run as it stopped",
+                    Shape::Bars,
+                    8,
+                    spread(I::RunDuration, &[]),
+                ),
+                panel(
+                    "Projects coxd knows",
+                    Shape::Lines,
+                    8,
+                    vec![Query::held(Gauge::Projects, &[]).named("projects")],
                 ),
             ],
         },
@@ -574,9 +673,19 @@ fn dashboard() -> Value {
     }
     let clients = format!(
         "label_values({}, {})",
-        Query::of(Instrument::PageLag, Measure::Events, &[]).name("count"),
+        Query::of(Histogram::PageLag, Measure::Events, &[]).name("count"),
         CLIENT.key
     );
+    // Each coxd that sends, called by its machine's name and the start of
+    // its data folder's, which tells two on one machine apart. Prometheus
+    // keeps the machine's name on `target_info` alone, unless it is set
+    // up to promote it, so the names are read from there.
+    let machines = format!(
+        "query_result(label_join(label_replace(target_info{{job=\"coxd\"}}, \
+         \"short\", \"$1\", \"{INSTANCE}\", \"(.{{6}}).*\"), \
+         \"machine\", \" \", \"{HOST}\", \"short\"))"
+    );
+    let machine = format!("/{INSTANCE}=\"(?<value>[^\"]+)\".*machine=\"(?<text>[^\"]+)\"/");
     json!({
         "uid": "cox-phone",
         "title": "Cox: the phone's page",
@@ -587,6 +696,18 @@ fn dashboard() -> Value {
         "time": {"from": "now-6h", "to": "now"},
         "refresh": "1m",
         "templating": {"list": [{
+            "name": "machine",
+            "label": "Machine",
+            "type": "query",
+            "datasource": prometheus(),
+            "query": {"qryType": 3, "query": machines, "refId": "machine"},
+            "regex": machine,
+            "refresh": 2,
+            "includeAll": true,
+            "allValue": ".*",
+            "multi": true,
+            "current": {"text": "All", "value": "$__all"},
+        }, {
             "name": "client",
             "label": "Phone",
             "type": "query",
@@ -627,7 +748,7 @@ fn the_dashboard_shows_every_instrument() {
         .iter()
         .flat_map(|row| &row.panels)
         .flat_map(|panel| &panel.queries)
-        .map(|query| query.instrument)
+        .map(Query::instrument)
         .collect();
     for instrument in Instrument::ALL {
         assert!(
@@ -640,23 +761,61 @@ fn the_dashboard_shows_every_instrument() {
 
 #[test]
 fn a_query_asks_prometheus_by_the_names_it_keeps_an_instrument_by() {
-    let phase = Query::of(Instrument::PageColdStart, P95, &[]).only(&COLD_PHASE, "drawn");
+    let phase = Query::of(Histogram::PageColdStart, P95, &[]).only(&COLD_PHASE, "drawn");
     assert_eq!(
         phase.expr("5m"),
         "histogram_quantile(0.95, sum by (le) (rate(\
-         cox_phone_page_cold_start_seconds_bucket{client=~\"$client\", phase=\"drawn\"}[5m])))"
+         cox_phone_page_cold_start_seconds_bucket{instance=~\"$machine\", \
+         client=~\"$client\", phase=\"drawn\"}[5m])))"
     );
     assert_eq!(phase.legend(), "drawn p95");
-    let sent = Query::of(Instrument::SseEventSize, Measure::Total, &[&TOLD]);
+    let sent = Query::of(Histogram::SseEventSize, Measure::Total, &[&TOLD]);
     assert_eq!(
         sent.expr("5m"),
-        "sum by (kind) (rate(cox_phone_sse_event_size_bytes_sum[5m]))"
+        "sum by (kind) (rate(cox_phone_sse_event_size_bytes_sum{instance=~\"$machine\"}[5m]))"
     );
     assert_eq!(sent.legend(), "{{kind}}");
     assert_eq!(sent.unit(), "Bps");
-    let waiting = Query::of(Instrument::SseQueue, P50, &[]);
+    let waiting = Query::of(Histogram::SseQueue, P50, &[]);
     assert_eq!(
         waiting.expr("5m"),
-        "histogram_quantile(0.5, sum by (le) (rate(cox_phone_sse_queue_bucket[5m])))"
+        "histogram_quantile(0.5, sum by (le) (rate(\
+         cox_phone_sse_queue_bucket{instance=~\"$machine\"}[5m])))"
     );
+}
+
+#[test]
+fn a_query_asks_for_a_long_time_a_counter_and_a_gauge_each_in_its_own_way() {
+    let ran = Query::of(Histogram::RunDuration, P50, &[]);
+    assert_eq!(
+        ran.expr("$__range"),
+        "histogram_quantile(0.5, sum by (le) (rate(\
+         cox_daemon_run_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))"
+    );
+    assert_eq!(ran.unit(), "s");
+    let starting = Query::counted(Counter::Starts, Counted::Rate, &[]);
+    assert_eq!(
+        starting.expr("5m"),
+        "sum(rate(cox_daemon_starts_total{instance=~\"$machine\"}[5m]))"
+    );
+    assert_eq!(starting.unit(), "ops");
+    let started = Query::counted(Counter::Starts, Counted::Sum, &[]);
+    assert_eq!(
+        started.expr("$__range"),
+        "sum(increase(cox_daemon_starts_total{instance=~\"$machine\"}[$__range]))"
+    );
+    assert_eq!(started.unit(), "none");
+    let projects = Query::held(Gauge::Projects, &[]);
+    assert_eq!(
+        projects.expr("5m"),
+        "sum(cox_daemon_projects{instance=~\"$machine\"})"
+    );
+    assert_eq!(projects.unit(), "none");
+    let read = Query::of(Histogram::ChatReadDuration, P95, &[&PROJECT]);
+    assert_eq!(
+        read.expr("5m"),
+        "histogram_quantile(0.95, sum by (le, project) (rate(\
+         cox_daemon_chat_read_duration_seconds_bucket{instance=~\"$machine\"}[5m])))"
+    );
+    assert_eq!(read.legend(), "{{project}} p95");
 }

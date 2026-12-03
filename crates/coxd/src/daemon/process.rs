@@ -42,7 +42,7 @@ use tokio::sync::oneshot;
 
 use super::wire::{FromDaemon, Hello, ToDaemon};
 use super::{Daemon, Internal, Spawns};
-use crate::telemetry::Telemetry;
+use crate::telemetry::{Counter, Telemetry};
 
 /// How often coxd looks whether it was asked to stop, and whether its
 /// socket is still where a window finds it.
@@ -94,6 +94,7 @@ pub fn run(
         tokio::task::spawn_local(schedules(internal.clone()));
         tokio::task::spawn_local(super::pulls::look(internal.clone()));
         if telemetry.on() {
+            telemetry.count(Counter::Starts, &[]);
             tokio::task::spawn_local(telemetry.clone().watch_lag());
         }
         let mut phones = None;
