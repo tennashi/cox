@@ -386,6 +386,24 @@ impl Query {
         self
     }
 
+    /// How many bars it can answer: one for each value the table lists
+    /// of each label it is told by, or none known when one of them is the
+    /// project, whose names only coxd knows.
+    fn bars(&self) -> Option<usize> {
+        self.by
+            .iter()
+            .map(|label| {
+                let listed = label.listed().len();
+                match (self.only, self.except) {
+                    _ if listed == 0 => None,
+                    (Some((only, _)), _) if only == *label => Some(1),
+                    (_, Some((except, _))) if except == *label => Some(listed - 1),
+                    _ => Some(listed),
+                }
+            })
+            .product()
+    }
+
     /// The query with its line called `name`.
     fn named(mut self, name: &'static str) -> Self {
         self.named = Some(name);
@@ -601,16 +619,88 @@ struct Panel {
 }
 
 impl Panel {
-    /// How many of the grid's lines it is high: enough for a line of
-    /// its own for each bar.
+    /// How many of the grid's lines it is high: for bars, enough for each
+    /// bar it can hold to be as high as Grafana writes its value at, up to
+    /// [`MOST_HIGH`] (see [`Named`]).
     fn high(&self) -> usize {
         match self.shape {
-            Shape::Bars => HIGH.max(self.queries.len() + 1),
+            Shape::Bars => self.bars().map_or(HIGH, |bars| {
+                let least = bars * (self.named().least() + BETWEEN_BARS) - BETWEEN_BARS;
+                (least + AROUND_BARS)
+                    .div_ceil(GRID_LINE)
+                    .clamp(HIGH, MOST_HIGH)
+            }),
             Shape::Lines | Shape::Stacked => HIGH,
             Shape::Said(_) | Shape::SlowTurns => 2 * HIGH,
         }
     }
+
+    /// How many bars it can hold, when the module knows.
+    fn bars(&self) -> Option<usize> {
+        self.queries.iter().map(Query::bars).sum()
+    }
+
+    /// Where its bars have their names.
+    fn named(&self) -> Named {
+        if self.queries.iter().any(|query| !query.by.is_empty()) {
+            Named::Above
+        } else {
+            Named::Left
+        }
+    }
 }
+
+/// Where a bar has its name. A bar named by the values of labels may have
+/// a long name, which fits whole only above the bar; a bar of a fixed name
+/// has it on the left, which takes less height.
+///
+/// Grafana 13.3 shares a panel's height among its bars, so a panel of
+/// many bars gives each a few pixels, and the name above takes at least
+/// 17 of them: the value has no room left, and reads "–". So a bar is
+/// never made lower than [`Named::least`], and the panel is made as high
+/// as the bars the module knows it can hold need. Bars beyond that, as
+/// those of projects, whose names only coxd knows, scroll.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Named {
+    Above,
+    Left,
+}
+
+impl Named {
+    /// What Grafana calls it.
+    const fn placement(self) -> &'static str {
+        match self {
+            Self::Above => "top",
+            Self::Left => "left",
+        }
+    }
+
+    /// How many pixels high a bar is at the least: with its name above,
+    /// twice the name's least, so that the value is written as large as
+    /// the name's line; with its name on the left, Grafana's own least,
+    /// where the name is written at 12 pixels and the value at 16.
+    const fn least(self) -> usize {
+        match self {
+            Self::Above => 34,
+            Self::Left => 16,
+        }
+    }
+}
+
+/// How many pixels Grafana 13.3 leaves between two bars of the basic
+/// mode.
+const BETWEEN_BARS: usize = 10;
+
+/// How many pixels of a panel's height are not its bars': its title of
+/// 40, its padding of 8 below and its border of 2, and the margin of 8
+/// under its last line, which the grid does not give it.
+const AROUND_BARS: usize = 58;
+
+/// How many pixels one of the grid's lines is high, with its margin.
+const GRID_LINE: usize = 38;
+
+/// How many of the grid's lines a panel of bars is high at the most.
+const MOST_HIGH: usize = 3 * HIGH;
 
 /// A row of panels under a title, which starts open or folded.
 struct Row {
@@ -1809,9 +1899,6 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
         return listed_traces(panel, id, x, y, high);
     }
     let bars = panel.shape == Shape::Bars;
-    // A bar named by the values of labels may have a long name, which
-    // fits only above the bar.
-    let named_by_labels = panel.queries.iter().any(|query| !query.by.is_empty());
     let window = if bars { "$__range" } else { "$__rate_interval" };
     let targets: Vec<_> = ('A'..='Z')
         .zip(&panel.queries)
@@ -1841,7 +1928,10 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
                 "orientation": "horizontal",
                 "displayMode": "basic",
                 "valueMode": "text",
-                "namePlacement": if named_by_labels { "top" } else { "left" },
+                "namePlacement": panel.named().placement(),
+                "sizing": "manual",
+                "minVizHeight": panel.named().least(),
+                "maxVizHeight": 300,
                 // Left to itself, Grafana names no bar that stands alone,
                 // as when only one value of a label was told.
                 "textMode": "value_and_name",
@@ -2319,6 +2409,62 @@ fn every_bar_says_what_it_is_of_even_when_it_stands_alone() {
             assert_ne!(
                 target["legendFormat"], "",
                 "{file}: {title} has a bar with no name"
+            );
+        }
+    }
+}
+
+/// Whether Grafana 13.3 writes the value of a bar `high` pixels high with
+/// its name `named`, as large as the name at the least: as `BarGauge.tsx`
+/// sizes the name, and gives the value what is left beside it or under
+/// it, in a line of the value's own height.
+fn written(named: Named, high: f64) -> bool {
+    let (name, value) = match named {
+        Named::Above => {
+            let line = (high * 0.45).clamp(17.0, 50.0);
+            (line / 1.5, high - line)
+        }
+        Named::Left => ((high * 0.6).max(18.0) / 1.5, high),
+    };
+    value >= name
+}
+
+#[test]
+fn every_bar_is_high_enough_for_grafana_to_write_its_value() {
+    for dashboard in dashboards() {
+        let drawn = drawn_dashboard(&dashboard);
+        let mut panels: Vec<&Value> = Vec::new();
+        for panel in drawn["panels"].as_array().unwrap() {
+            panels.push(panel);
+            panels.extend(panel["panels"].as_array().into_iter().flatten());
+        }
+        let bars = dashboard
+            .rows
+            .iter()
+            .flat_map(|row| &row.panels)
+            .filter(|panel| panel.shape == Shape::Bars);
+        for panel in bars {
+            let mut same = panels.iter().filter(|drawn| drawn["title"] == panel.title);
+            let drawn = same.next().unwrap();
+            assert!(
+                same.next().is_none(),
+                "{}: two panels of one title",
+                panel.title
+            );
+            let title = format!("{}: {}", dashboard.file, panel.title);
+            let named = panel.named();
+            let least = drawn["options"]["minVizHeight"].as_f64().unwrap();
+            assert_eq!(drawn["options"]["sizing"], "manual", "{title}");
+            assert!(written(named, least), "{title}: {least} px");
+            let Some(bars) = panel.bars() else {
+                continue;
+            };
+            let lines = drawn["gridPos"]["h"].as_f64().unwrap();
+            let inside = lines * 30.0 + (lines - 1.0) * 8.0 - 50.0;
+            let each = (inside + 10.0) / f64::from(u32::try_from(bars).unwrap()) - 10.0;
+            assert!(
+                each >= least || drawn["gridPos"]["h"] == MOST_HIGH,
+                "{title}: {bars} bars of {each} px"
             );
         }
     }

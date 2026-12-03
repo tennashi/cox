@@ -84,7 +84,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 23,
         "w": 8,
         "x": 0,
         "y": 1
@@ -140,7 +140,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 23,
         "w": 8,
         "x": 8,
         "y": 1
@@ -162,6 +162,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -195,7 +198,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 23,
         "w": 8,
         "x": 16,
         "y": 1
@@ -217,6 +220,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -250,7 +256,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 24
       },
       "panels": [
         {
@@ -265,7 +271,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 10
+            "y": 25
           },
           "options": {
             "showTime": true,
@@ -299,7 +305,7 @@
             "h": 16,
             "w": 24,
             "x": 0,
-            "y": 26
+            "y": 41
           },
           "options": {
             "showTime": true,
@@ -332,7 +338,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 57
       },
       "panels": []
     },
@@ -348,7 +354,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 43
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -367,6 +373,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 16,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -403,7 +412,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 43
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -422,6 +431,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -458,7 +470,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 43
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -477,6 +489,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 16,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -524,7 +539,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 43
+        "y": 58
       },
       "fieldConfig": {
         "defaults": {
@@ -543,6 +558,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -576,7 +594,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 51
+        "y": 66
       },
       "panels": []
     },
@@ -589,10 +607,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 12,
         "w": 6,
         "x": 0,
-        "y": 52
+        "y": 67
       },
       "fieldConfig": {
         "defaults": {
@@ -611,6 +629,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -644,10 +665,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 12,
         "w": 10,
         "x": 6,
-        "y": 52
+        "y": 67
       },
       "fieldConfig": {
         "defaults": {
@@ -700,10 +721,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 12,
         "w": 8,
         "x": 16,
-        "y": 52
+        "y": 67
       },
       "fieldConfig": {
         "defaults": {
@@ -722,6 +743,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -755,7 +779,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 60
+        "y": 79
       },
       "panels": []
     },
@@ -768,10 +792,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 24,
         "w": 8,
         "x": 0,
-        "y": 61
+        "y": 80
       },
       "fieldConfig": {
         "defaults": {
@@ -790,6 +814,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -823,10 +850,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 24,
         "w": 8,
         "x": 8,
-        "y": 61
+        "y": 80
       },
       "fieldConfig": {
         "defaults": {
@@ -845,6 +872,9 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
         "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
@@ -878,10 +908,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 24,
         "w": 8,
         "x": 16,
-        "y": 61
+        "y": 80
       },
       "fieldConfig": {
         "defaults": {
@@ -934,7 +964,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 104
       },
       "panels": [
         {
@@ -949,7 +979,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 70
+            "y": 105
           },
           "fieldConfig": {
             "defaults": {
@@ -1016,7 +1046,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 70
+            "y": 105
           },
           "fieldConfig": {
             "defaults": {
@@ -1083,7 +1113,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 70
+            "y": 105
           },
           "fieldConfig": {
             "defaults": {
