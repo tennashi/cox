@@ -178,10 +178,12 @@ pub struct Meter {
     /// The turn Cox asked of the agent, while it runs.
     turn: Option<Turn>,
     /// The tool calls that have not ended, by their ids, each with its
-    /// kind, once the agent said it, and when it started.
-    tools: HashMap<String, (Option<ToolKind>, Instant)>,
-    /// What the agent asks the human, and since when, until they answer.
-    asked: Option<(Asked, Instant)>,
+    /// kind, once the agent said it, when it started, and how long it
+    /// waited for the human's permission, which is no part of its length.
+    tools: HashMap<String, (Option<ToolKind>, Instant, Duration)>,
+    /// What the agent asks the human, since when, and the tool call it
+    /// asks permission for, until they answer.
+    asked: Option<(Asked, Instant, Option<String>)>,
     measured: Vec<Measured>,
 }
 
@@ -243,8 +245,10 @@ impl Meter {
                 self.said(now);
                 self.tool_call(id, *kind, *result, now);
             }
-            AgentEvent::PermissionRequest { .. } => self.asks(Asked::Permission, now),
-            AgentEvent::Question { .. } => self.asks(Asked::Question, now),
+            AgentEvent::PermissionRequest { id, .. } => {
+                self.asks(Asked::Permission, Some(id), now);
+            }
+            AgentEvent::Question { .. } => self.asks(Asked::Question, None, now),
             AgentEvent::PermissionDecided { .. } => {
                 self.said(now);
                 self.measured.push(Measured::Asks {
@@ -308,37 +312,45 @@ impl Meter {
         now: Instant,
     ) {
         let Some(result) = result else {
-            let (known, _) = self.tools.entry(id.to_owned()).or_insert((kind, now));
+            let (known, _, _) =
+                self.tools
+                    .entry(id.to_owned())
+                    .or_insert((kind, now, Duration::ZERO));
             *known = kind.or(*known);
             return;
         };
         // A call that ends in the news that starts it took no time.
-        let (known, since) = self.tools.remove(id).unwrap_or((None, now));
+        let (known, since, waited) = self.tools.remove(id).unwrap_or((None, now, Duration::ZERO));
         self.measured.push(Measured::ToolCall {
             kind: kind.or(known),
             result,
-            took: now.saturating_duration_since(since),
+            took: now.saturating_duration_since(since).saturating_sub(waited),
         });
     }
 
-    /// The agent asks the human `asked` at `now`.
-    fn asks(&mut self, asked: Asked, now: Instant) {
+    /// The agent asks the human `asked` at `now`, of the tool call `tool`
+    /// for a permission.
+    fn asks(&mut self, asked: Asked, tool: Option<&str>, now: Instant) {
         self.said(now);
         self.measured.push(Measured::Asks {
             asked,
             by_policy: false,
         });
-        self.asked = Some((asked, now));
+        self.asked = Some((asked, now, tool.map(str::to_owned)));
     }
 
     /// What the agent asks the human, if it does, was `answered` or not
     /// at `now`.
     fn waited(&mut self, answered: bool, now: Instant) {
-        if let Some((asked, since)) = self.asked.take() {
+        if let Some((asked, since, tool)) = self.asked.take() {
+            let waited = now.saturating_duration_since(since);
+            if let Some((_, _, paused)) = tool.and_then(|tool| self.tools.get_mut(&tool)) {
+                *paused += waited;
+            }
             self.measured.push(Measured::Waited {
                 asked,
                 answered,
-                waited: now.saturating_duration_since(since),
+                waited,
             });
         }
     }
@@ -440,6 +452,43 @@ mod tests {
                     took: Duration::ZERO,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_s_length_leaves_out_its_wait_for_the_human_s_permission() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let asks = AgentEvent::PermissionRequest {
+            id: "edit".to_owned(),
+            title: None,
+            content: None,
+            options: Vec::new(),
+        };
+
+        meter.prompted(start);
+        meter.hear(&tool_call("edit", Some(ToolKind::Edit), None), after(1));
+        meter.hear(&asks, after(2));
+        meter.answered(after(16));
+        meter.hear(
+            &tool_call("edit", None, Some(ToolCallResult::Completed)),
+            after(17),
+        );
+
+        let lengths: Vec<_> = meter
+            .take()
+            .into_iter()
+            .filter_map(|measured| match measured {
+                Measured::ToolCall { took, .. } => Some(took),
+                Measured::Waited { waited, .. } => Some(waited),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lengths,
+            [Duration::from_secs(14), Duration::from_secs(2)],
+            "the wait, then the call without it"
         );
     }
 

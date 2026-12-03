@@ -240,7 +240,7 @@ now.
 | `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
 | `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
-| `cox.agent.tool.duration` | histogram | s | `tool` | How long a tool call took. |
+| `cox.agent.tool.duration` | histogram | s | `tool` | How long a tool call took, without the time it waited for you to give it permission. |
 | `cox.agent.asks` | counter | {ask} | `project`, `asked`, `by` | How often an agent asked `permission` for a tool call, or a `question`. `by` says who answers: `policy`, when the chat's setup answered in your place, or `human`. |
 | `cox.agent.ask.wait` | histogram | s | `project`, `asked`, `answered` | How long an agent waited for you to answer what it asked. `answered` is `no` when the turn stopped, or the agent closed, before you did. It counts the time the triggers took to gather what you need to answer. |
 | `cox.agent.tokens` | counter | {token} | `project`, `token` | How many tokens the turns of agents spent, as the agents told: `input`, `output`, `cache_read`, `cache_write`. |
