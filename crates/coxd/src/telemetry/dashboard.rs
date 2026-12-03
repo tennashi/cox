@@ -616,21 +616,33 @@ struct Panel {
     /// gives each panel its whole width.
     wide: u8,
     queries: Vec<Query>,
+    /// Whether its bars are all there at once, by what the instrument is,
+    /// and not only could be (see [`Named`]).
+    all_there: bool,
 }
 
 impl Panel {
-    /// How many of the grid's lines it is high: for bars, enough for each
-    /// bar it can hold to be as high as Grafana writes its value at, up to
-    /// [`MOST_HIGH`] (see [`Named`]).
+    /// The panel with its bars all there at once: as a quantile for each
+    /// kind of what Cox keeps on disk, which are all measured each time,
+    /// or each of a fixed list of phases.
+    fn all_there(mut self) -> Self {
+        self.all_there = true;
+        self
+    }
+
+    /// How many of the grid's lines it is high: for bars all there at
+    /// once, enough for each to be as high as Grafana writes its value
+    /// at, up to [`MOST_HIGH`] (see [`Named`]).
     fn high(&self) -> usize {
         match self.shape {
-            Shape::Bars => self.bars().map_or(HIGH, |bars| {
+            Shape::Bars if self.all_there => {
+                let bars = self.bars().expect("bars all there are listed");
                 let least = bars * (self.named().least() + BETWEEN_BARS) - BETWEEN_BARS;
                 (least + AROUND_BARS)
                     .div_ceil(GRID_LINE)
                     .clamp(HIGH, MOST_HIGH)
-            }),
-            Shape::Lines | Shape::Stacked => HIGH,
+            }
+            Shape::Bars | Shape::Lines | Shape::Stacked => HIGH,
             Shape::Said(_) | Shape::SlowTurns => 2 * HIGH,
         }
     }
@@ -657,9 +669,15 @@ impl Panel {
 /// Grafana 13.3 shares a panel's height among its bars, so a panel of
 /// many bars gives each a few pixels, and the name above takes at least
 /// 17 of them: the value has no room left, and reads "–". So a bar is
-/// never made lower than [`Named::least`], and the panel is made as high
-/// as the bars the module knows it can hold need. Bars beyond that, as
-/// those of projects, whose names only coxd knows, scroll.
+/// never made lower than [`Named::least`], and bars beyond what the
+/// panel holds scroll.
+///
+/// A panel is [`HIGH`] lines high, whatever bars its labels could make:
+/// most of them never come together, and a panel sized for all of them
+/// shows one bar on top of an empty screen. Only a panel marked
+/// [`Panel::all_there`], whose bars come all at once by what the
+/// instrument is, grows to hold them, up to [`MOST_HIGH`]. The module
+/// cannot tell that from the labels, so the mark says it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Named {
     Above,
@@ -700,7 +718,7 @@ const AROUND_BARS: usize = 58;
 const GRID_LINE: usize = 38;
 
 /// How many of the grid's lines a panel of bars is high at the most.
-const MOST_HIGH: usize = 3 * HIGH;
+const MOST_HIGH: usize = 12;
 
 /// A row of panels under a title, which starts open or folded.
 struct Row {
@@ -786,6 +804,7 @@ fn panel(title: &'static str, shape: Shape, wide: u8, queries: Vec<Query>) -> Pa
         shape,
         wide,
         queries,
+        all_there: false,
     }
 }
 
@@ -913,7 +932,8 @@ fn overview() -> Vec<Row> {
                     Shape::Bars,
                     12,
                     by_phase(I::PageColdStart, &COLD_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "How late coxd's one thread comes back to a timer",
                     Shape::Lines,
@@ -1576,7 +1596,8 @@ fn coxd() -> Vec<Row> {
                     Shape::Bars,
                     8,
                     vec![Query::of(I::DiskMeasureDuration, P95, &[&KEPT])],
-                ),
+                )
+                .all_there(),
             ],
         },
         Row {
@@ -1656,13 +1677,15 @@ fn phone() -> Vec<Row> {
                     Shape::Bars,
                     12,
                     by_phase(I::PageColdStart, &COLD_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "Opening a chat: how long after the tap until each phase",
                     Shape::Bars,
                     12,
                     by_phase(I::PageChatOpen, &OPEN_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "What coxd tells the phone, by kind of event",
                     Shape::Stacked,
@@ -2430,7 +2453,7 @@ fn written(named: Named, high: f64) -> bool {
 }
 
 #[test]
-fn every_bar_is_high_enough_for_grafana_to_write_its_value() {
+fn a_bar_has_room_for_its_value_and_only_bars_all_there_grow_a_panel() {
     for dashboard in dashboards() {
         let drawn = drawn_dashboard(&dashboard);
         let mut panels: Vec<&Value> = Vec::new();
@@ -2456,14 +2479,16 @@ fn every_bar_is_high_enough_for_grafana_to_write_its_value() {
             let least = drawn["options"]["minVizHeight"].as_f64().unwrap();
             assert_eq!(drawn["options"]["sizing"], "manual", "{title}");
             assert!(written(named, least), "{title}: {least} px");
-            let Some(bars) = panel.bars() else {
+            if !panel.all_there {
+                assert_eq!(panel.high(), HIGH, "{title}");
                 continue;
-            };
+            }
+            let bars = panel.bars().unwrap();
             let lines = drawn["gridPos"]["h"].as_f64().unwrap();
             let inside = lines * 30.0 + (lines - 1.0) * 8.0 - 50.0;
             let each = (inside + 10.0) / f64::from(u32::try_from(bars).unwrap()) - 10.0;
             assert!(
-                each >= least || drawn["gridPos"]["h"] == MOST_HIGH,
+                each >= least || panel.high() == MOST_HIGH,
                 "{title}: {bars} bars of {each} px"
             );
         }

@@ -84,7 +84,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 16,
+        "h": 8,
         "w": 8,
         "x": 0,
         "y": 1
@@ -142,7 +142,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 16,
+        "h": 8,
         "w": 8,
         "x": 8,
         "y": 1
@@ -200,7 +200,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 16,
+        "h": 8,
         "w": 8,
         "x": 16,
         "y": 1
@@ -259,7 +259,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 17
+        "y": 9
       },
       "fieldConfig": {
         "defaults": {
@@ -328,7 +328,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 17
+        "y": 9
       },
       "fieldConfig": {
         "defaults": {
@@ -383,7 +383,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 17
       },
       "panels": []
     },
@@ -396,10 +396,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 24,
+        "h": 8,
         "w": 8,
         "x": 0,
-        "y": 26
+        "y": 18
       },
       "fieldConfig": {
         "defaults": {
@@ -454,10 +454,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 24,
+        "h": 8,
         "w": 8,
         "x": 8,
-        "y": 26
+        "y": 18
       },
       "fieldConfig": {
         "defaults": {
@@ -510,10 +510,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 24,
+        "h": 8,
         "w": 8,
         "x": 16,
-        "y": 26
+        "y": 18
       },
       "fieldConfig": {
         "defaults": {
@@ -568,10 +568,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 8,
         "x": 0,
-        "y": 50
+        "y": 26
       },
       "fieldConfig": {
         "defaults": {
@@ -626,10 +626,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 8,
         "x": 8,
-        "y": 50
+        "y": 26
       },
       "fieldConfig": {
         "defaults": {
@@ -695,10 +695,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 8,
         "x": 16,
-        "y": 50
+        "y": 26
       },
       "fieldConfig": {
         "defaults": {
@@ -753,7 +753,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 62
+        "y": 34
       },
       "panels": []
     },
@@ -766,10 +766,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 6,
         "x": 0,
-        "y": 63
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -824,10 +824,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 6,
         "x": 6,
-        "y": 63
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -882,10 +882,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 6,
         "x": 12,
-        "y": 63
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -938,10 +938,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 12,
+        "h": 8,
         "w": 6,
         "x": 18,
-        "y": 63
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -994,7 +994,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 75
+        "y": 43
       },
       "panels": []
     },
@@ -1007,10 +1007,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 8,
         "x": 0,
-        "y": 76
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -1065,10 +1065,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 8,
         "x": 8,
-        "y": 76
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -1123,10 +1123,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 8,
         "x": 16,
-        "y": 76
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -1195,7 +1195,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 85
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -1251,7 +1251,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 85
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -1307,7 +1307,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 85
+        "y": 52
       },
       "fieldConfig": {
         "defaults": {
@@ -1360,7 +1360,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 93
+        "y": 60
       },
       "panels": []
     },
@@ -1376,7 +1376,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 94
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1434,7 +1434,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 94
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1492,7 +1492,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 94
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1548,7 +1548,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 94
+        "y": 61
       },
       "fieldConfig": {
         "defaults": {
@@ -1606,7 +1606,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 102
+        "y": 69
       },
       "fieldConfig": {
         "defaults": {
