@@ -5988,7 +5988,7 @@ mod tests {
         AgentEvent::ToolCall {
             id: id.to_owned(),
             title: Some("gh pr checks --watch".to_owned()),
-            command: false,
+            kind: None,
             content: None,
             result,
         }
@@ -7413,7 +7413,7 @@ mod tests {
                 [AgentEvent::ToolCall {
                     id: "create".to_owned(),
                     title: Some("git push -u origin b && gh pr create --draft --fill".to_owned()),
-                    command: true,
+                    kind: Some(cox_acp::ToolKind::Execute),
                     content: Some(vec![cox_core::entry::Content::Text(
                         "https://github.com/tennashi/cox/pull/423\n".to_owned(),
                     )]),
@@ -7502,7 +7502,7 @@ mod tests {
             title: Some(
                 "git push -u origin ship && gh pr create --draft --fill 2>&1 | tail -3".to_owned(),
             ),
-            command: true,
+            kind: Some(cox_acp::ToolKind::Execute),
             content: Some(vec![cox_core::entry::Content::Text(
                 "Warning: 1 uncommitted change\n\n\
                  Creating pull request for ship into main in tennashi/cox\n"
@@ -7759,7 +7759,7 @@ mod tests {
         AgentEvent::ToolCall {
             id: "create".to_owned(),
             title: Some("git push -u origin b && gh pr create --draft --fill".to_owned()),
-            command: true,
+            kind: Some(cox_acp::ToolKind::Execute),
             content: Some(vec![cox_core::entry::Content::Text(
                 "https://github.com/tennashi/cox/pull/423\n".to_owned(),
             )]),

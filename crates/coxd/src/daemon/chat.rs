@@ -3139,7 +3139,7 @@ mod tests {
             talk.hear(AgentEvent::ToolCall {
                 id: "read".to_owned(),
                 title: Some("Read log".to_owned()),
-                command: false,
+                kind: None,
                 content: None,
                 result: None,
             });
@@ -3162,7 +3162,7 @@ mod tests {
             talk.hear(AgentEvent::ToolCall {
                 id: "read".to_owned(),
                 title: None,
-                command: false,
+                kind: None,
                 content: None,
                 result: Some(cox_core::entry::ToolCallResult::Completed),
             });

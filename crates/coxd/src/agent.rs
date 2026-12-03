@@ -85,8 +85,9 @@ pub enum AgentEvent {
         /// The same for every event of one call.
         id: String,
         title: Option<String>,
-        /// Whether the call runs a command, as the agent said of it.
-        command: bool,
+        /// What kind of call it is, as running a command, when the agent
+        /// said with this event.
+        kind: Option<cox_acp::ToolKind>,
         /// What the call shows from now on, or `None` when that stays as it
         /// was.
         content: Option<Vec<Content>>,
@@ -1174,7 +1175,7 @@ fn update_event(update: Update) -> Result<AgentEvent, Ask> {
         Update::ToolCall(call) => AgentEvent::ToolCall {
             id: call.id,
             title: call.title,
-            command: call.kind == Some(cox_acp::ToolKind::Execute),
+            kind: call.kind,
             content: call.content.map(shown),
             result: call.result.map(ended),
         },

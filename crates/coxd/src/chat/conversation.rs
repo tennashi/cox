@@ -2093,10 +2093,13 @@ impl Conversation {
             AgentEvent::ToolCall {
                 id,
                 title,
-                command,
+                kind,
                 content,
                 result,
-            } => self.show_tool_call(id, title, command, content, result),
+            } => {
+                let command = kind == Some(cox_acp::ToolKind::Execute);
+                self.show_tool_call(id, title, command, content, result);
+            }
             AgentEvent::PermissionRequest {
                 id,
                 title,
@@ -3765,7 +3768,7 @@ mod tests {
         let tool_call = |title: Option<&str>, result| AgentEvent::ToolCall {
             id: "call-1".to_owned(),
             title: title.map(str::to_owned),
-            command: false,
+            kind: None,
             content: None,
             result,
         };
@@ -3869,7 +3872,7 @@ mod tests {
         let news = |title: Option<&str>, result| AgentEvent::ToolCall {
             id: "compact".to_owned(),
             title: title.map(str::to_owned),
-            command: false,
+            kind: None,
             content: None,
             result,
         };
@@ -3889,16 +3892,20 @@ mod tests {
     fn a_tool_call_the_agent_said_runs_a_command_stays_one_until_it_ends() {
         let mut conversation = Conversation::new();
         conversation.submit("test");
-        let news = |command, text: &str, result| AgentEvent::ToolCall {
+        let news = |kind, text: &str, result| AgentEvent::ToolCall {
             id: "call-1".to_owned(),
             title: Some("cargo test".to_owned()),
-            command,
+            kind,
             content: Some(vec![Content::Text(text.to_owned())]),
             result,
         };
 
-        conversation.apply(news(true, "Run the tests\n", None));
-        conversation.apply(news(false, "ok", Some(ToolCallResult::Completed)));
+        conversation.apply(news(
+            Some(cox_acp::ToolKind::Execute),
+            "Run the tests\n",
+            None,
+        ));
+        conversation.apply(news(None, "ok", Some(ToolCallResult::Completed)));
 
         let Entry::ToolCall {
             command,
@@ -3925,7 +3932,7 @@ mod tests {
         AgentEvent::ToolCall {
             id: "call-1".to_owned(),
             title: Some("cargo xtask ci".to_owned()),
-            command: false,
+            kind: None,
             content,
             result,
         }
