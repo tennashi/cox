@@ -2105,12 +2105,20 @@ impl Daemon {
         start: Start,
         relay: Option<u16>,
     ) {
-        let span = tracing::info_span!("chat", id = tracing::field::Empty, cwd = %cwd.display());
+        let span = tracing::info_span!(
+            "chat",
+            id = tracing::field::Empty,
+            cwd = %cwd.display(),
+            project = tracing::field::Empty
+        );
         let Some(slot) = self.slot(key) else {
             return;
         };
         if let Some(kept) = slot.kept {
             span.record("id", tracing::field::display(kept));
+        }
+        if let Some(project) = self.projects.get(slot.project) {
+            span.record("project", project.name.as_str());
         }
         let _entered = span.enter();
         let Some(chat) = &slot.chat else {

@@ -72,6 +72,9 @@ tracing.workspace = true
 # What Cox says of itself, and what others say through `log`, on standard
 # error, and as JSON in a file of each run's own: see `src/logs.rs`.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "env-filter", "fmt", "json", "std", "tracing-log"] }
+# Where in a crate that says it through `log` a warning was said, for the
+# telemetry: see `src/telemetry/logs.rs`.
+tracing-log = { version = "0.2.0", default-features = false, features = ["std"] }
 # Fetching the ACP Registry's agents: see `src/agents.rs`.
 ureq = "3.4.2"
 url = "2.5.8"
@@ -85,12 +88,13 @@ flate2 = "1.1.10"
 tar = "0.4.46"
 bzip2 = "0.6.1"
 zip = { version = "9.3.0", default-features = false, features = ["deflate-flate2"] }
-# What coxd measures of itself, sent as OpenTelemetry metrics over
+# What coxd measures of itself, sent as OpenTelemetry metrics, and the
+# warnings and errors Cox says, sent as OpenTelemetry logs, over
 # OTLP/HTTP, with ureq, when `settings.json` names where to: see
 # `src/telemetry.rs`.
-opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics"] }
-opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics"] }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["metrics", "http-proto"] }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics", "logs"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics", "logs"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["metrics", "logs", "http-proto"] }
 opentelemetry-http = { version = "0.33.1", default-features = false }
 async-trait = "0.1.92"
 
@@ -102,7 +106,7 @@ cox-git = { workspace = true, features = ["test-support"] }
 # Tests move the time a chat waits on forward, as for a stop.
 tokio = { workspace = true, features = ["test-util"] }
 # Tests read what coxd's telemetry sent, as an OTLP endpoint would.
-opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "metrics"] }
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "metrics", "logs"] }
 prost = "0.14.4"
 # `tests/build.rs` runs the tests of `build.rs`, with what it is built
 # with.
