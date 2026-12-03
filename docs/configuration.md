@@ -237,6 +237,15 @@ now.
 | `cox.daemon.starts` | counter | {start} | none | How often `coxd` started. |
 | `cox.daemon.projects` | gauge | {project} | none | How many projects `coxd` knows. |
 | `cox.daemon.chats` | gauge | {chat} | `project`, `state` | How many chats have an agent that runs: `at_work`, `asking`, when the agent waits for you to answer what it asks, or `idle`, when it waits for a line. A closed chat is not counted. |
+| `cox.daemon.started_at` | gauge | s | none | When `coxd` last started, in seconds since 1970. Each start sets another value, which is how the dashboards count starts. |
+| `cox.daemon.stopped_at` | gauge | s | `why` | When `coxd` last stopped for each reason, in seconds since 1970. `why` is `signal`, `socket_gone`, when its socket was gone, as when its data folder was taken away, `quit`, when a window asked it to, or `crashed`, when it stopped without saying so, as one that crashed or was killed: the next `coxd` tells that as it starts, at the time it starts. |
+| `cox.daemon.resumes` | counter | {chat} | `project`, `outcome` | How many chats were in a turn as `coxd` stopped, counted as it started again. `outcome` is `went_on`, `not_sent`, when the chat's agent took no line, `asks`, when the chat waits for you to answer it, or `again`, when it was cut off again in the turn that resumed it. |
+| `cox.daemon.logged` | counter | {line} | `level`, `source` | How often `coxd` logged a warning, an error or a panic: `warn`, `error` or `panic`. `source` is the crate of Cox that said it, as `coxd` or `cox_acp`, and `cox` for a panic. Nothing of what was said is told. |
+| `cox.daemon.store.failures` | counter | {failure} | `failed` | How often `coxd` could not keep something in its store. `failed` is `open`, when the store could not be opened and the chats last for the run only, or what of a chat was not kept: `entry`, `turn`, `settings`, `commands`, `plan`, `spent`. |
+| `cox.daemon.disk.size` | gauge | By | `kept` | How much what Cox keeps takes on disk, by kind: `chats`, `logs`, `media`, `stage`, `sketches`, `indexes`, `downloads`, `playgrounds`, in the [data folder](#the-data-folder), and `worktrees`, in the projects. |
+| `cox.daemon.disk.measure.duration` | histogram | s | `kept` | How long `coxd` took to measure a kind. |
+| `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
+| `cox.daemon.telemetry.sends` | counter | {send} | `result` | How often `coxd` sent its telemetry: `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
 | `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
 | `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
@@ -277,9 +286,17 @@ now.
 
 A histogram of seconds sorts into buckets from half a millisecond to 30
 seconds, and leaves out a measurement over ten minutes. Those of
-`cox.daemon.run.duration`, `cox.agent.*`, `cox.subagent.duration`,
+`cox.daemon.run.duration`, `cox.daemon.disk.measure.duration`,
+`cox.daemon.process.duration`, `cox.agent.*`, `cox.subagent.duration`,
 `cox.trigger.run.duration` and `cox.ci.duration` sort into buckets from
 a tenth of a second to eight hours, for what takes that long.
+
+`coxd` measures what Cox keeps on disk two minutes after it starts, and
+every half hour after, on a thread of its own. To measure a kind is to
+walk its folders, so it takes as long as they hold files:
+`cox.daemon.disk.measure.duration` tells how long. What is logged, the
+programs run and the sends of the telemetry are counted where they
+happen and told once a minute.
 
 `coxd` sets the gauges of what Cox does by itself, as
 `cox.subagents.at_work`, `cox.pulls` and `cox.machines`, once a minute,
@@ -317,20 +334,26 @@ docker compose -f telemetry/compose.yaml up -d
 | PromQL, as Prometheus's [HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/) | `http://127.0.0.1:19090/api/v1/query` and `/api/v1/query_range` |
 
 Grafana opens without a sign-in, to look only: it lets no one sign in.
-It holds four dashboards:
+It holds five dashboards:
 
 - "Cox: overview", which opens first, tells whether Cox is well and
   busy: the turns that ended and how, the chats whose agent runs, the
   tokens and the dollars spent, what went wrong, as the subagents that
-  did not open, the CI that failed, the calls of `gh` that did not go
-  and the other machines Cox does not reach, then a cold start of the
-  phone's page, and how late `coxd`'s thread comes back to a timer.
+  did not open, the CI that failed, the calls of `gh` that did not go,
+  the other machines Cox does not reach, the errors and the panics
+  `coxd` logged, its stops nobody asked for and what it could not keep,
+  then a cold start of the phone's page, and how late `coxd`'s thread
+  comes back to a timer.
 - "Cox: agents" tells everything Cox measures of what your agents do, by
   project.
 - "Cox: automation" tells what Cox does by itself while you do not look:
   the subagents, the triggers and the schedules, the standing thread,
   the pull requests and their CI, the pushes to the phones, and the
   other machines.
+- "Cox: coxd" tells whether `coxd` itself is well: what it logged, its
+  starts and stops, the chats cut off as it stopped, what it could not
+  keep, what Cox keeps on disk, the programs it runs, and whether its
+  telemetry is taken.
 - "Cox: the phone's page" tells, in its top row, how long a cold start
   of the page and the opening of a chat take until each phase, what
   `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread
@@ -381,6 +404,19 @@ repository:
 docker run --rm -v "$PWD/telemetry:/t:ro" --entrypoint promtool \
   prom/prometheus:v3.16.0 test rules /t/totals.test.yml
 ```
+
+The compose file runs Prometheus with
+`--enable-feature=created-timestamp-zero-ingestion`, which tells it a
+zero for each counter as `coxd` starts. A Prometheus without it cannot
+tell a counter that `coxd` started again from one that went on, when it
+reads as much as before: a total then counts only what it rose by. That
+bites what is rare enough to count as much in each run, as
+`cox.daemon.starts` and `cox.daemon.resumes`, which count once or a few
+times as `coxd` starts, and `cox.daemon.store.failures` with `open`. To
+count them, run Prometheus with that flag. Starts and stops are told by
+when they last happened too, on `cox.daemon.started_at` and
+`cox.daemon.stopped_at`, which the dashboards count by how often their
+value changed, and which need no flag.
 
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:

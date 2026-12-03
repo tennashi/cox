@@ -74,6 +74,9 @@ pub enum Measured {
         trigger: Option<CompactionTrigger>,
         failed: bool,
     },
+    /// Something of the chat, which this names, could not be kept in the
+    /// store.
+    NotKept(&'static str),
     /// A trigger started to run on what happened in the chat.
     Fired {
         on: &'static str,
@@ -158,6 +161,7 @@ impl Measured {
                 let result = if failed { "failed" } else { "completed" };
                 telemetry.count(Counter::Compactions, &[project, trigger, result]);
             }
+            Self::NotKept(what) => telemetry.count(Counter::StoreFailures, &[what]),
             Self::Fired { on, by, scope } => {
                 let scope = match scope {
                     Scope::Project => "project",
@@ -640,6 +644,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn what_could_not_be_kept_is_counted_by_what_it_is() {
+        use crate::telemetry::testing::{Collector, Held, labels};
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        let mut meter = Meter::default();
+
+        meter.note(Measured::NotKept("entry"));
+        for measured in meter.take() {
+            measured.record(&telemetry, "shop");
+        }
+
+        let sent = collector.sent_by(&telemetry);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].name, "cox.daemon.store.failures");
+        assert_eq!(sent[0].labels, labels(&[("failed", "entry")]));
+        assert_eq!(sent[0].held, Held::Total(1.0));
     }
 
     #[test]

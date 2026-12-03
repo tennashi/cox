@@ -42,7 +42,7 @@ use tokio::sync::oneshot;
 
 use super::wire::{FromDaemon, Hello, ToDaemon};
 use super::{Daemon, Internal, Spawns};
-use crate::telemetry::{Counter, Telemetry};
+use crate::telemetry::{Counter, Gauge, Telemetry};
 
 /// How often coxd looks whether it was asked to stop, and whether its
 /// socket is still where a window finds it.
@@ -90,11 +90,13 @@ pub fn run(
                 None
             }
         };
-        tokio::task::spawn_local(stop_when_asked(socket.to_owned(), bound, stop));
+        let stopping = stop_when_asked(socket.to_owned(), bound, stop, telemetry.clone());
+        tokio::task::spawn_local(stopping);
         tokio::task::spawn_local(schedules(internal.clone()));
         tokio::task::spawn_local(super::pulls::look(internal.clone()));
+        let running = socket.with_file_name(RUNNING);
         if telemetry.on() {
-            telemetry.count(Counter::Starts, &[]);
+            started(telemetry, &running);
             tokio::task::spawn_local(telemetry.clone().watch_lag());
         }
         let mut phones = None;
@@ -145,6 +147,7 @@ pub fn run(
         // gone finds theirs free too, rather than this one's still there.
         let_go(&homes, homes_bound);
         let_go(socket, Some(bound));
+        ran_out(&running);
         tracing::info!("coxd stops");
         Ok(())
     })
@@ -223,9 +226,44 @@ fn listen(socket: &Path) -> anyhow::Result<UnixListener> {
     UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))
 }
 
+/// The file, beside coxd's socket, that says a coxd that measures itself
+/// runs: one left there by a coxd that is no more says that coxd stopped
+/// without saying so, as one that crashed, or was killed.
+const RUNNING: &str = "coxd.running";
+
+/// Tells `telemetry` that coxd started, and, when the coxd before left
+/// `running` there, that it stopped without saying so; then leaves
+/// `running` there as this coxd's.
+fn started(telemetry: &Telemetry, running: &Path) {
+    telemetry.count(Counter::Starts, &[]);
+    telemetry.now(Gauge::StartedAt, &[]);
+    if running.exists() {
+        telemetry.now(Gauge::StoppedAt, &["crashed"]);
+    }
+    if let Err(error) = std::fs::write(running, std::process::id().to_string()) {
+        tracing::warn!("a coxd that stops without saying so is not told: {error}");
+    }
+}
+
+/// Takes `running` away as coxd stops by itself, if it is this coxd's:
+/// one whose data folder was made again leaves the next coxd's be.
+fn ran_out(running: &Path) {
+    let mine =
+        std::fs::read_to_string(running).is_ok_and(|kept| kept == std::process::id().to_string());
+    if mine {
+        let _ = std::fs::remove_file(running);
+    }
+}
+
 /// Stops the daemon once a signal asks it to, or once its socket, which
-/// was the file `bound`, is gone, as when its data folder was taken away.
-async fn stop_when_asked(socket: PathBuf, bound: u64, stop: oneshot::Sender<()>) {
+/// was the file `bound`, is gone, as when its data folder was taken away,
+/// telling `telemetry` which.
+async fn stop_when_asked(
+    socket: PathBuf,
+    bound: u64,
+    stop: oneshot::Sender<()>,
+    telemetry: Telemetry,
+) {
     if let Err(error) = cox_core::quit::on_signals() {
         tracing::error!("signals end coxd without stopping the agents: {error}");
     }
@@ -233,6 +271,7 @@ async fn stop_when_asked(socket: PathBuf, bound: u64, stop: oneshot::Sender<()>)
         tokio::time::sleep(LOOK_EVERY).await;
         if cox_core::quit::take_asked() {
             tracing::info!("coxd was asked to stop");
+            telemetry.now(Gauge::StoppedAt, &["signal"]);
             break;
         }
         if std::fs::metadata(&socket)
@@ -241,6 +280,7 @@ async fn stop_when_asked(socket: PathBuf, bound: u64, stop: oneshot::Sender<()>)
             != Some(bound)
         {
             tracing::info!("coxd's socket is gone");
+            telemetry.now(Gauge::StoppedAt, &["socket_gone"]);
             break;
         }
     }
@@ -379,4 +419,47 @@ async fn write_line(
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     write.write_all(&line).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telemetry::testing::{Collector, Held, labels};
+
+    #[test]
+    fn a_coxd_that_stopped_without_saying_so_is_told_as_the_next_starts() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        let folder = crate::testing::TempDir::new();
+        let running = folder.join(RUNNING);
+
+        started(&telemetry, &running);
+        ran_out(&running);
+        started(&telemetry, &running);
+        started(&telemetry, &running);
+        std::fs::write(&running, "another coxd's").unwrap();
+        ran_out(&running);
+        assert!(running.exists(), "the next coxd's is left be");
+
+        let sent = collector.sent_by(&telemetry);
+        let held = |name: &str| {
+            let mut of = sent.iter().filter(|series| series.name == name);
+            let one = of.next().map(|series| (series.labels.clone(), series.held));
+            assert!(of.next().is_none(), "{name}: {sent:?}");
+            one
+        };
+        let moment = |held: Option<(_, Held)>| match held {
+            Some((labels, Held::Now(at))) if at > 1.7e9 => labels,
+            held => panic!("{held:?}"),
+        };
+        assert_eq!(
+            held("cox.daemon.starts").map(|(_, held)| held),
+            Some(Held::Total(3.0))
+        );
+        assert_eq!(moment(held("cox.daemon.started_at")), labels(&[]));
+        assert_eq!(
+            moment(held("cox.daemon.stopped_at")),
+            labels(&[("why", "crashed")])
+        );
+    }
 }

@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::telemetry::Histogram;
+use crate::telemetry::aside::ASIDE;
+use crate::telemetry::instruments::{OTHER, PROGRAM};
+
 /// How long what a stopped program wrote has to arrive.
 const LINGERS: Duration = Duration::from_secs(1);
 
@@ -180,6 +184,8 @@ fn run(
     mut wrote: impl FnMut(&[u8]),
     stop: Option<&Stop>,
 ) -> io::Result<Output> {
+    let since = Instant::now();
+    let program = program(command);
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -250,7 +256,37 @@ fn run(
     if !late {
         output.status = status;
     }
+    let ended = if late {
+        "deadline"
+    } else if stop.is_some_and(Stop::stopped) {
+        "stopped"
+    } else if output.success() {
+        "ok"
+    } else {
+        "failed"
+    };
+    // Kept aside: this is whichever thread waits for the program, in
+    // coxd or in the window.
+    ASIDE.record(
+        Histogram::ProcessDuration,
+        since.elapsed().as_secs_f64(),
+        &[program, ended],
+    );
     Ok(output)
+}
+
+/// The program `command` runs, as the telemetry names it: the name of
+/// its file, when the table lists it.
+fn program(command: &Command) -> &'static str {
+    let name = std::path::Path::new(command.get_program())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let listed = PROGRAM.listed().iter().copied();
+    listed
+        .into_iter()
+        .find(|listed| *listed == name)
+        .unwrap_or(OTHER)
 }
 
 /// Tells `chunk` each part `from` gives, until it ends.
@@ -276,6 +312,47 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     use super::*;
+
+    #[test]
+    fn how_a_program_ended_and_how_long_it_took_is_kept_for_the_telemetry() {
+        use crate::telemetry::testing::Collector;
+        let fails = run_with_deadline(
+            Command::new("sh").args(["-c", "exit 3"]),
+            None,
+            Duration::from_secs(30),
+            |_| {},
+        );
+        let late = run_with_deadline(
+            Command::new("sh").args(["-c", "sleep 30"]),
+            None,
+            Duration::from_millis(50),
+            |_| {},
+        );
+        assert!(!fails.unwrap().success() && late.unwrap().status.is_none());
+
+        // The one test that takes in what the process keeps aside, which
+        // holds what the other tests ran too.
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        telemetry.take_in(&ASIDE);
+        let sent = collector.sent_by(&telemetry);
+        for ended in ["failed", "deadline"] {
+            let times = sent
+                .iter()
+                .find(|series| {
+                    series.name == "cox.daemon.process.duration"
+                        && series.labels["program"] == "sh"
+                        && series.labels["ended"] == ended
+                })
+                .map(crate::telemetry::testing::Series::count);
+            assert!(times.is_some_and(|times| times >= 1), "{ended}: {sent:?}");
+        }
+        assert_eq!(
+            program(&Command::new("/opt/bin/rust-analyzer")),
+            "rust-analyzer"
+        );
+        assert_eq!(program(&Command::new("/Users/me/secret-tool")), OTHER);
+    }
 
     /// Whether the file at `fd` closes when a program starts.
     fn closes_on_exec(fd: libc::c_int) -> bool {

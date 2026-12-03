@@ -35,6 +35,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use serde_json::Value;
 
+pub mod aside;
 #[cfg(test)]
 mod dashboard;
 pub mod instruments;
@@ -350,6 +351,16 @@ impl Telemetry {
         }
     }
 
+    /// Sets `gauge`, which holds when something last happened, to now.
+    pub fn now(&self, gauge: Gauge, labels: &[&str]) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "milliseconds since the epoch are whole in a float for ages to come"
+        )]
+        let now = jiff::Timestamp::now().as_millisecond() as f64 / 1000.0;
+        self.set(gauge, now, labels);
+    }
+
     /// Learns that the projects coxd knows are those named `names`, the
     /// only names a label tells a project by from then on. Unless the
     /// settings turn the names off: every project is then told as
@@ -460,10 +471,17 @@ impl Telemetry {
 struct Ureq {
     agent: ureq::Agent,
     failing: AtomicBool,
+    /// Where how each send went is counted: this is the reader's thread,
+    /// in the middle of a send.
+    counted: &'static aside::Aside,
 }
 
 impl Ureq {
     fn new() -> Self {
+        Self::counted_in(&aside::ASIDE)
+    }
+
+    fn counted_in(counted: &'static aside::Aside) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(SEND_WITHIN))
@@ -472,6 +490,7 @@ impl Ureq {
         Self {
             agent,
             failing: AtomicBool::new(false),
+            counted,
         }
     }
 
@@ -494,6 +513,12 @@ impl HttpClient for Ureq {
             Ok(response) => Some(format!("it answered {}", response.status())),
             Err(error) => Some(error.to_string()),
         };
+        let result = match &sent {
+            Ok(_) if refused.is_none() => "ok",
+            Ok(_) => "refused",
+            Err(_) => "failed",
+        };
+        self.counted.count(Counter::TelemetrySends, &[result]);
         let failed = self.failing.swap(refused.is_some(), Ordering::Relaxed);
         match refused {
             Some(why) if !failed => {
@@ -1019,6 +1044,33 @@ mod tests {
         assert_eq!(sender["service.name"], "coxd");
         assert_eq!(sender["host.name"], "a-mac.local");
         assert_eq!(sender["service.instance.id"], "an-install");
+    }
+
+    #[test]
+    fn counts_a_send_that_no_endpoint_takes() {
+        let counted: &'static aside::Aside = Box::leak(Box::default());
+        let client = Ureq::counted_in(counted);
+        let request = Request::post("http://127.0.0.1:1/v1/metrics")
+            .body(Bytes::new())
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        assert!(runtime.block_on(client.send_bytes(request)).is_err());
+
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        telemetry.take_in(counted);
+        assert_eq!(
+            collector.sent_by(&telemetry),
+            [Series {
+                name: "cox.daemon.telemetry.sends".to_owned(),
+                unit: "{send}".to_owned(),
+                labels: labels(&[("result", "failed")]),
+                held: Held::Total(1.0),
+            }]
+        );
     }
 
     #[test]

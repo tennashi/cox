@@ -67,6 +67,26 @@
 //!   sends what it counted a minute after it starts, unless
 //!   `OTEL_METRIC_EXPORT_INTERVAL` says sooner.
 //!
+//! # How often something happened that happens once a run
+//!
+//! What coxd does once a run, as starting and stopping, counts 1 in
+//! every run, so a total of its counter sees no rise from one run to the
+//! next unless Prometheus is told a zero as each run starts, as with
+//! `created-timestamp-zero-ingestion`. Such a thing is told on a gauge
+//! of when it last happened instead, which each time holds a value it
+//! did not hold before, and is counted by [`changes`]: the steps at which
+//! the gauge holds another value than the last it held at or before the
+//! step before, from as far back as [`LOOK_BACK`], or holds one with none
+//! before it.
+//!
+//! ```text
+//! sum_over_time(((X != bool last_over_time(X[7d] offset 1m)) or X * 0 + 1)[$__range:1m])
+//! ```
+//!
+//! A gauge is told with no zero, so a Prometheus with the flag reads it
+//! the same. It keeps one series, or one for each value of its labels,
+//! not one for each run. Two times within one step count once.
+//!
 //! [`cases`] are what a total reads in each of these, written as
 //! `telemetry/totals.test.yml` for `promtool test rules`, which a test
 //! keeps as what the module makes.
@@ -75,10 +95,11 @@ use serde_json::{Value, json};
 
 use super::instruments::{
     ANSWERED, ANSWERS, ASK, ASKED, CAME, CHECK, CHECKS, CI, CI_TOLD, CLIENT, COLD_PHASE, Counter,
-    ENDED, EVENT, FILE, GH, GH_RESULT, Gauge, HEARD, HELD_BACK, Histogram, Instrument, Label,
-    MACHINE, MACHINE_ASK, ON, OPEN_PHASE, OPENED, OPENING, PROJECT, PULL, PUSHED, RESOLVED_BY,
-    RESULT, ROUTE, RUN_BY, SCHEDULED, SCOPE, SKETCH, STANDS, STATUS, TOKEN, TOLD, TOOL, TRIGGER,
-    Unit, VIEW, WAKE, WHERE, WOKEN_BY, WORKTREE,
+    ENDED, EVENT, FILE, GH, GH_RESULT, Gauge, HEARD, HELD_BACK, Histogram, Instrument, KEPT,
+    LOGGED, Label, MACHINE, MACHINE_ASK, NOT_KEPT, ON, OPEN_PHASE, OPENED, OPENING, PROCESS_ENDED,
+    PROGRAM, PROJECT, PULL, PUSHED, RESOLVED_BY, RESULT, RESUMED, ROUTE, RUN_BY, SCHEDULED, SCOPE,
+    SENT, SKETCH, SOURCE, STANDS, STATUS, STOPPED, TOKEN, TOLD, TOOL, TRIGGER, Unit, VIEW, WAKE,
+    WHERE, WOKEN_BY, WORKTREE,
 };
 
 /// Where the repository holds the dashboards.
@@ -111,7 +132,8 @@ macro_rules! dashboard {
 }
 
 /// Every dashboard: what tells whether Cox is well and busy, what the
-/// agents do, what Cox does by itself, and the phone's page.
+/// agents do, what Cox does by itself, how coxd itself does, and the
+/// phone's page.
 fn dashboards() -> Vec<Dashboard> {
     vec![
         dashboard!(
@@ -127,6 +149,7 @@ fn dashboards() -> Vec<Dashboard> {
             "Cox: automation",
             automation()
         ),
+        dashboard!("cox-coxd.json", "cox-coxd", "Cox: coxd", coxd()),
         dashboard!(
             "cox-phone.json",
             "cox-phone",
@@ -170,6 +193,16 @@ fn total(counter: &str, window: &str) -> String {
     )
 }
 
+/// How many times the gauge `gauge`, which holds when something last
+/// happened, came to hold another value over `window`, a series for each
+/// of its own, as the module's doc says.
+fn changes(gauge: &str, window: &str) -> String {
+    format!(
+        "sum_over_time((({gauge} != bool last_over_time({gauge}[{LOOK_BACK}] offset {STEP})) \
+         or {gauge} * 0 + 1)[{window}:{STEP}])"
+    )
+}
+
 /// What a query tells of a histogram.
 #[derive(Clone, Copy)]
 enum Measure {
@@ -206,6 +239,9 @@ enum Asked {
     Counter(Counter, Counted),
     /// The value the gauge holds.
     Gauge(Gauge),
+    /// How many times the gauge, which holds when something last
+    /// happened, came to hold another value.
+    Changes(Gauge),
 }
 
 /// The label Prometheus keeps the name of the sender's data folder as,
@@ -241,6 +277,13 @@ impl Query {
         Self::asking(Asked::Counter(counter, tells), by)
     }
 
+    /// A query of how many times `gauge`, which holds when something last
+    /// happened, came to hold another value, with a line for each value
+    /// of `by`.
+    fn changed(gauge: Gauge, by: &[&'static Label]) -> Self {
+        Self::asking(Asked::Changes(gauge), by)
+    }
+
     /// A query of what `gauge` holds, with a line for each value of `by`.
     fn held(gauge: Gauge, by: &[&'static Label]) -> Self {
         Self::asking(Asked::Gauge(gauge), by)
@@ -271,7 +314,7 @@ impl Query {
         match self.asked {
             Asked::Histogram(histogram, _) => histogram.into(),
             Asked::Counter(counter, _) => counter.into(),
-            Asked::Gauge(gauge) => gauge.into(),
+            Asked::Gauge(gauge) | Asked::Changes(gauge) => gauge.into(),
         }
     }
 
@@ -315,8 +358,8 @@ impl Query {
     fn name(&self, part: &str) -> String {
         let spec = self.instrument().spec();
         let unit = match spec.unit {
-            Unit::Seconds | Unit::LongSeconds => "_seconds",
-            Unit::Bytes => "_bytes",
+            Unit::Seconds | Unit::LongSeconds | Unit::Moment => "_seconds",
+            Unit::Bytes | Unit::Stored => "_bytes",
             Unit::Count | Unit::Share | Unit::Dollars | Unit::Things(_) => "",
         };
         let part = if part.is_empty() {
@@ -385,6 +428,9 @@ impl Query {
                 format!("{} * 3600", over("rate", "total", keys(None)))
             }
             Asked::Gauge(_) => format!("sum{}({})", keys(None), self.series("")),
+            Asked::Changes(_) => {
+                format!("sum{}({})", keys(None), changes(&self.series(""), window))
+            }
         }
     }
 
@@ -405,7 +451,8 @@ impl Query {
         // Of one measurement, or of what a counter or a gauge holds.
         let itself = |unit| match unit {
             Unit::Seconds | Unit::LongSeconds => "s",
-            Unit::Bytes => "bytes",
+            Unit::Moment => "dateTimeAsIso",
+            Unit::Bytes | Unit::Stored => "bytes",
             Unit::Share => "percentunit",
             Unit::Dollars => "currencyUSD",
             Unit::Count | Unit::Things(_) => "none",
@@ -413,8 +460,8 @@ impl Query {
         // Of how much of it there is in each second.
         let a_second = |unit| match unit {
             Unit::Seconds | Unit::LongSeconds => "percentunit",
-            Unit::Bytes => "Bps",
-            Unit::Count | Unit::Share => "none",
+            Unit::Bytes | Unit::Stored => "Bps",
+            Unit::Count | Unit::Share | Unit::Moment => "none",
             Unit::Dollars | Unit::Things(_) => "ops",
         };
         let unit = self.instrument().spec().unit;
@@ -422,7 +469,7 @@ impl Query {
             Asked::Histogram(_, Measure::Quantile(_))
             | Asked::Counter(_, Counted::Sum | Counted::Hourly)
             | Asked::Gauge(_) => itself(unit),
-            Asked::Histogram(_, Measure::Number) => "none",
+            Asked::Histogram(_, Measure::Number) | Asked::Changes(_) => "none",
             Asked::Histogram(_, Measure::Total) | Asked::Counter(_, Counted::Rate) => {
                 a_second(unit)
             }
@@ -505,6 +552,10 @@ fn panel(title: &'static str, shape: Shape, wide: u8, queries: Vec<Query>) -> Pa
 
 /// The rows of the overview: the few numbers that say whether Cox is
 /// well and busy.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
 fn overview() -> Vec<Row> {
     use Histogram as I;
     vec![
@@ -583,6 +634,34 @@ fn overview() -> Vec<Row> {
                     Shape::Stacked,
                     6,
                     vec![Query::held(Gauge::Machines, &[&MACHINE]).except(&MACHINE, "up")],
+                ),
+                panel(
+                    "Errors and panics coxd logged, by which",
+                    Shape::Stacked,
+                    8,
+                    vec![
+                        Query::counted(Counter::Logged, Counted::Sum, &[&LOGGED])
+                            .except(&LOGGED, "warn"),
+                    ],
+                ),
+                panel(
+                    "Stops of coxd nobody asked for",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::changed(Gauge::StoppedAt, &[]).only(&STOPPED, "crashed"),
+                        Query::changed(Gauge::StoppedAt, &[]).only(&STOPPED, "socket_gone"),
+                    ],
+                ),
+                panel(
+                    "What coxd could not keep in its store, by what",
+                    Shape::Bars,
+                    8,
+                    vec![Query::counted(
+                        Counter::StoreFailures,
+                        Counted::Sum,
+                        &[&NOT_KEPT],
+                    )],
                 ),
             ],
         },
@@ -973,6 +1052,157 @@ fn automation() -> Vec<Row> {
                     Shape::Lines,
                     6,
                     vec![Query::held(Gauge::MachineOrders, &[]).named("owed")],
+                ),
+            ],
+        },
+    ]
+}
+
+/// The rows of coxd's dashboard: whether coxd itself is well.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
+fn coxd() -> Vec<Row> {
+    use Histogram as I;
+    let sum = |counter, by: &[&'static Label]| vec![Query::counted(counter, Counted::Sum, by)];
+    vec![
+        Row {
+            title: "What coxd logged",
+            open: true,
+            panels: vec![
+                panel(
+                    "Warnings, errors and panics logged, over time",
+                    Shape::Stacked,
+                    8,
+                    sum(Counter::Logged, &[&LOGGED]),
+                ),
+                panel(
+                    "Errors and panics logged, by the crate that said them",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::counted(Counter::Logged, Counted::Sum, &[&LOGGED, &SOURCE])
+                            .except(&LOGGED, "warn"),
+                    ],
+                ),
+                panel(
+                    "Warnings logged, by the crate that said them",
+                    Shape::Bars,
+                    8,
+                    vec![
+                        Query::counted(Counter::Logged, Counted::Sum, &[&SOURCE])
+                            .only(&LOGGED, "warn"),
+                    ],
+                ),
+            ],
+        },
+        Row {
+            title: "Starts and stops",
+            open: true,
+            panels: vec![
+                panel(
+                    "Starts of coxd",
+                    Shape::Bars,
+                    6,
+                    vec![Query::changed(Gauge::StartedAt, &[]).named("starts")],
+                ),
+                panel(
+                    "Stops of coxd, by why",
+                    Shape::Bars,
+                    6,
+                    vec![Query::changed(Gauge::StoppedAt, &[&STOPPED])],
+                ),
+                panel(
+                    "How long coxd had run as it stopped",
+                    Shape::Bars,
+                    6,
+                    spread(I::RunDuration, &[]),
+                ),
+                panel(
+                    "Chats cut off as coxd stopped, by what came of them",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::Resumes, &[&PROJECT, &RESUMED]),
+                ),
+            ],
+        },
+        Row {
+            title: "The store and the disk",
+            open: true,
+            panels: vec![
+                panel(
+                    "What coxd could not keep in its store, by what",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::StoreFailures, &[&NOT_KEPT]),
+                ),
+                panel(
+                    "What Cox keeps on disk, by kind",
+                    Shape::Stacked,
+                    10,
+                    vec![Query::held(Gauge::DiskSize, &[&KEPT])],
+                ),
+                panel(
+                    "How long measuring a kind takes",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::DiskMeasureDuration, P95, &[&KEPT])],
+                ),
+            ],
+        },
+        Row {
+            title: "The programs coxd runs, and the telemetry itself",
+            open: true,
+            panels: vec![
+                panel(
+                    "Programs coxd ran, by program and how they ended",
+                    Shape::Bars,
+                    8,
+                    vec![Query::of(
+                        I::ProcessDuration,
+                        Measure::Number,
+                        &[&PROGRAM, &PROCESS_ENDED],
+                    )],
+                ),
+                panel(
+                    "How long a program coxd runs takes, by program",
+                    Shape::Lines,
+                    8,
+                    vec![Query::of(I::ProcessDuration, P95, &[&PROGRAM])],
+                ),
+                panel(
+                    "Sends of the telemetry, by how they went",
+                    Shape::Stacked,
+                    8,
+                    sum(Counter::TelemetrySends, &[&SENT]),
+                ),
+            ],
+        },
+        Row {
+            title: "coxd's one thread",
+            open: false,
+            panels: vec![
+                panel(
+                    "How busy the thread is",
+                    Shape::Stacked,
+                    8,
+                    vec![
+                        Query::of(I::HearDuration, Measure::Total, &[]).named("hearing"),
+                        Query::of(I::SettleDuration, Measure::Total, &[]).named("settling"),
+                    ],
+                ),
+                panel(
+                    "How late the thread comes back to a timer",
+                    Shape::Lines,
+                    8,
+                    spread(I::LoopLag, &[]),
+                ),
+                panel(
+                    "Projects coxd knows",
+                    Shape::Lines,
+                    8,
+                    vec![Query::held(Gauge::Projects, &[]).named("projects")],
                 ),
             ],
         },
@@ -1577,6 +1807,7 @@ fn a_dashboard_lets_the_human_choose_what_its_panels_are_of() {
     };
     assert_eq!(chosen("cox-agents.json"), ["machine", "project"]);
     assert_eq!(chosen("cox-automation.json"), ["machine", "project"]);
+    assert_eq!(chosen("cox-coxd.json"), ["machine", "project"]);
     assert_eq!(
         chosen("cox-overview.json"),
         ["machine", "project", "client"]
@@ -1655,6 +1886,8 @@ struct Case {
     samples: Vec<Option<f64>>,
     at: u64,
     window: &'static str,
+    /// What reads it: [`total`] of a counter, or [`changes`] of a gauge.
+    of: fn(&str, &str) -> String,
     reads: f64,
 }
 
@@ -1682,6 +1915,7 @@ fn cases() -> Vec<Case> {
         samples: samples(20, 15, held),
         at: 15 * 60,
         window: "10m",
+        of: total,
         reads,
     };
     let hours = |name, held: &[(u64, u64, f64)], hours: u64, reads| Case {
@@ -1690,7 +1924,12 @@ fn cases() -> Vec<Case> {
         samples: samples(3600, hours * 60, held),
         at: hours * 3600,
         window: "10m",
+        of: total,
         reads,
+    };
+    let of_changes = |case: Case| Case {
+        of: changes,
+        ..case
     };
     vec![
         // a series that began in the window counts all it holds
@@ -1744,6 +1983,30 @@ fn cases() -> Vec<Case> {
             192,
             501.0,
         ),
+        // coxd started once before the window, and has not since
+        of_changes(minutes("started_before", &[(0, 15, 100.0)], 0.0)),
+        // the first start there is
+        of_changes(minutes("first_started", &[(8, 15, 500.0)], 1.0)),
+        // coxd started again: its start reads another time
+        of_changes(minutes(
+            "started_again",
+            &[(0, 7, 100.0), (9, 15, 500.0)],
+            1.0,
+        )),
+        // coxd sends nothing for ten hours, and has not started since
+        of_changes(hours(
+            "a_night_without_a_start",
+            &[(0, 0, 500.0), (600, 600, 500.0)],
+            10,
+            0.0,
+        )),
+        // coxd sends nothing for ten hours, then starts again
+        of_changes(hours(
+            "a_night_then_started",
+            &[(0, 0, 500.0), (600, 600, 900.0)],
+            10,
+            1.0,
+        )),
     ]
 }
 
@@ -1753,6 +2016,7 @@ fn cases() -> Vec<Case> {
 fn totals_test() -> Value {
     let cases = cases();
     let mut everies: Vec<u64> = cases.iter().map(|case| case.every).collect();
+    everies.sort_unstable();
     everies.dedup();
     let tests: Vec<Value> = everies
         .iter()
@@ -1770,7 +2034,7 @@ fn totals_test() -> Value {
                     json!({"series": series(case), "values": values.join(" ")})
                 }).collect::<Vec<_>>(),
                 "promql_expr_test": of.iter().map(|case| json!({
-                    "expr": format!("round({} * 1e6)", total(&series(case), case.window)),
+                    "expr": format!("round({} * 1e6)", (case.of)(&series(case), case.window)),
                     "eval_time": format!("{}s", case.at),
                     "exp_samples": [{
                         "labels": format!("{{case=\"{}\"}}", case.name),
@@ -1859,5 +2123,37 @@ fn a_query_asks_for_what_went_wrong_by_leaving_out_what_went_well() {
         ci.expr("$__range"),
         "histogram_quantile(0.95, sum by (le, outcome) (rate(\
          cox_ci_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))"
+    );
+}
+
+#[test]
+fn a_query_asks_what_cox_keeps_on_disk_in_bytes() {
+    let kept = Query::held(Gauge::DiskSize, &[&KEPT]);
+    assert_eq!(
+        kept.expr("5m"),
+        "sum by (kept) (cox_daemon_disk_size_bytes{instance=~\"$machine\"})"
+    );
+    assert_eq!(kept.unit(), "bytes");
+    let panics = Query::counted(Counter::Logged, Counted::Rate, &[&SOURCE]).only(&LOGGED, "panic");
+    assert_eq!(
+        panics.expr("5m"),
+        "sum by (source) (rate(cox_daemon_logged_total{instance=~\"$machine\", \
+         level=\"panic\"}[5m]))"
+    );
+}
+
+#[test]
+fn a_query_counts_what_happens_once_a_run_by_when_it_last_happened() {
+    let stops = Query::changed(Gauge::StoppedAt, &[&STOPPED]).only(&STOPPED, "crashed");
+    let gauge = "cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"}";
+    assert_eq!(
+        stops.expr("$__range"),
+        format!("sum by (why) ({})", changes(gauge, "$__range"))
+    );
+    assert_eq!(stops.unit(), "none");
+    assert!(
+        totals_test()
+            .to_string()
+            .contains(&changes("c{case=\\\"started_again\\\"}", "10m"))
     );
 }

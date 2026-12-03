@@ -2056,26 +2056,32 @@ impl Chat {
             for end in &turns_ended {
                 if let Err(error) = record.turn_ended(end) {
                     tracing::error!("how the chat's turn ended is not kept: {error:#}");
+                    self.meter.note(Measured::NotKept("turn"));
                 }
             }
             if settings_changed && let Err(error) = record.settings(self.conversation.settings()) {
                 tracing::error!("the chat's settings are not kept: {error:#}");
+                self.meter.note(Measured::NotKept("settings"));
             }
             if commands_changed && let Err(error) = record.commands(self.conversation.commands()) {
                 tracing::error!("the chat's commands are not kept: {error:#}");
+                self.meter.note(Measured::NotKept("commands"));
             }
             if baseline_changed && let Err(error) = record.baseline(self.conversation.baseline()) {
                 tracing::error!("the chat's plan is not kept: {error:#}");
+                self.meter.note(Measured::NotKept("plan"));
             }
             if spent_changed
                 && let Some(spent) = self.conversation.spent()
                 && let Err(error) = record.spent(spent)
             {
                 tracing::error!("what the chat's agent spent is not kept: {error:#}");
+                self.meter.note(Measured::NotKept("spent"));
             }
             for &index in &changed {
                 if let Err(error) = record.entry(index, &self.conversation.entries()[index]) {
                     tracing::error!("the chat is not kept as it goes: {error:#}");
+                    self.meter.note(Measured::NotKept("entry"));
                     break;
                 }
             }

@@ -673,6 +673,181 @@
     },
     {
       "id": 13,
+      "type": "timeseries",
+      "title": "Errors and panics coxd logged, by which",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "showPoints": "auto",
+            "lineWidth": 1,
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (level) (sum_over_time(((cox_daemon_logged_total{instance=~\"$machine\", level!=\"warn\"} - last_over_time(cox_daemon_logged_total{instance=~\"$machine\", level!=\"warn\"}[7d] offset 1m)) >= 0 or cox_daemon_logged_total{instance=~\"$machine\", level!=\"warn\"} * 1)[$__rate_interval:1m]))",
+          "legendFormat": "{{level}}",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "bargauge",
+      "title": "Stops of coxd nobody asked for",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(sum_over_time(((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"crashed\"} * 0 + 1)[$__range:1m]))",
+          "legendFormat": "crashed",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(sum_over_time(((cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\", why=\"socket_gone\"} * 0 + 1)[$__range:1m]))",
+          "legendFormat": "socket_gone",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "bargauge",
+      "title": "What coxd could not keep in its store, by what",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {}
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (failed) (sum_over_time(((cox_daemon_store_failures_total{instance=~\"$machine\"} - last_over_time(cox_daemon_store_failures_total{instance=~\"$machine\"}[7d] offset 1m)) >= 0 or cox_daemon_store_failures_total{instance=~\"$machine\"} * 1)[$__range:1m]))",
+          "legendFormat": "{{failed}}",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 16,
       "type": "row",
       "title": "Cox itself",
       "collapsed": false,
@@ -680,12 +855,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 34
       },
       "panels": []
     },
     {
-      "id": 14,
+      "id": 17,
       "type": "bargauge",
       "title": "Cold start of the phone's page: how long until each phase",
       "datasource": {
@@ -696,7 +871,7 @@
         "h": 23,
         "w": 12,
         "x": 0,
-        "y": 27
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -970,7 +1145,7 @@
       ]
     },
     {
-      "id": 15,
+      "id": 18,
       "type": "timeseries",
       "title": "How late coxd's one thread comes back to a timer",
       "datasource": {
@@ -981,7 +1156,7 @@
         "h": 23,
         "w": 12,
         "x": 12,
-        "y": 27
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
