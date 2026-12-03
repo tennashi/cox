@@ -454,11 +454,17 @@ The window looks at its own thread every 50 ms, and a look that comes
 `cox.window.busy.duration`. Work the window times by name is measured
 apart, as `cox.window.work.duration`, since the late look measures the
 same while: add the two and a while counts twice. A hang is first a
-busy while of its length as well. A page that the wheel cannot scroll
-further paints nothing, so its wait lasts until the page next changes
-by itself: `cox.window.page.wheel.wait` and `cox.window.page.stuck`
-count that too. The sends of the window's telemetry are told once a
-minute.
+busy while of its length as well. A turn of the wheel that moved
+nothing, as at a page's end, waits for no picture, and is left out of
+`cox.window.page.wheel.wait` and `cox.window.page.stuck`. The stage
+tells it from what Chromium says of the page's own scrolling: on a page
+seen to scroll that way, a wait counts once the page scrolled. Chromium
+says nothing of a box in a page that scrolls, as the Map's do, so on a
+page not seen to scroll itself, a wait counts only if a picture came
+within a second of the turn. There, a page that stuck longer is not
+counted, and a turn that moved nothing is counted when the page changed
+by itself within the second. The sends of the window's telemetry are
+told once a minute.
 
 `address` is `api/<what>` for what Cox knows at `cox://api/<what>`, by
 the first part of its path alone, as `api/map` or `api/activity`, `page`

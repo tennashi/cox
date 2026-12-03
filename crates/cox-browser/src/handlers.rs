@@ -510,7 +510,10 @@ wrap_load_handler! {
             _transition_type: cef::TransitionType,
         ) {
             if frame.is_some_and(|frame| frame.is_main() == 1) {
-                lock(&self.shared).favicons.loading();
+                let mut shared = lock(&self.shared);
+                shared.favicons.loading();
+                shared.timeline.loading();
+                drop(shared);
                 let _ = self.events.send(Event::EditableFocus { editable: false });
             }
         }
@@ -777,6 +780,12 @@ wrap_render_handler! {
                 info.available_rect = rect;
             }
             1
+        }
+
+        /// The root of the page scrolled, as CEF readies the picture that
+        /// shows it.
+        fn on_scroll_offset_changed(&self, _browser: Option<&mut cef::Browser>, _x: f64, _y: f64) {
+            lock(&self.shared).timeline.scrolled(Instant::now());
         }
 
         /// CEF painted the view or the popup: keep the picture and wake

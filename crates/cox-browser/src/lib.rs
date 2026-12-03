@@ -81,7 +81,7 @@ use crate::events::{
 };
 pub use crate::keyboard::{Hint, How, Kind, Rect, Scroll};
 use crate::profile::Profile;
-pub use crate::timeline::{KeptUp, STUCK_AFTER, Stuck, tell_waits};
+pub use crate::timeline::{ANSWERED_WITHIN, KeptUp, STUCK_AFTER, Stuck, tell_waits};
 use crate::viewport::{Resizing, StageSize, Viewport};
 
 /// One picture CEF painted: the whole view, or the whole popup, in BGRA,

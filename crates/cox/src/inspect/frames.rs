@@ -46,8 +46,9 @@ pub fn tell(over: Duration, busy: &[Busy], pages: &[(String, KeptUp)]) -> String
     let _ = writeln!(
         told,
         "Pages, with the waits of {} or more from a turn of the wheel to the next picture \
-         (a page at its end paints nothing either):",
-        millis(STUCK_AFTER)
+         (a turn that moved nothing is left out, as is a picture over {} after it on a page not seen to scroll its root):",
+        millis(STUCK_AFTER),
+        seconds(cox_browser::ANSWERED_WITHIN)
     );
     if pages.is_empty() {
         told.push_str("  none\n");
@@ -134,7 +135,8 @@ mod tests {
             "Over the last 10.0 s:\n\
              The window's thread was never busy for 100 ms or more.\n\
              Pages, with the waits of 50 ms or more from a turn of the wheel to the next picture \
-             (a page at its end paints nothing either):\n  \
+             (a turn that moved nothing is left out, as is a picture over 1.0 s after it on a \
+             page not seen to scroll its root):\n  \
              https://example.com/: the wheel 400 times, 500 pictures, 1 waits, the longest 310 ms:\n    \
              3.2 s ago, for 310 ms, the wheel 40 times\n  \
              cox://map/: the wheel 0 times, 5 pictures, no waits\n"
