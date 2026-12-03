@@ -57,6 +57,7 @@
 pub mod activity;
 pub mod agent;
 pub mod agents;
+pub mod awake;
 pub mod chat;
 pub mod commands;
 pub mod daemon;

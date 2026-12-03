@@ -136,6 +136,7 @@ pub fn run(
         let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
         daemon.phones = phones;
         daemon.telemetry = telemetry.clone();
+        daemon.awake = crate::awake::Awake::caffeinate();
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
             .await;
