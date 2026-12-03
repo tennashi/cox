@@ -64,6 +64,7 @@ const head = {
   waiting: document.getElementById("waiting"),
   seg: document.getElementById("seg"),
   plan: document.getElementById("plan"),
+  pulse: document.getElementById("pulse"),
   lost: document.getElementById("lost"),
 };
 
@@ -399,6 +400,10 @@ function connect(again = false) {
     };
     contents.clear();
     drawnPlaces = PLACES;
+    shownQuiet.clear();
+    pulse.sel = null;
+    pulse.lit = null;
+    askPulse();
   }
   // Of the entries before those coxd tells first, the page asks for no
   // more of those it read back to already: coxd tells it all from there.
@@ -446,6 +451,8 @@ function hear(told) {
     }
     // A sketch opened as a project, or on its way to an end, ends no more.
     if (sketching) sketching.asked = false;
+    // A wake of the thread went, or was booked or taken back.
+    askPulse();
     showOpened();
   } else if (told.Patch && chat && told.Patch.key === chat.key) {
     const patch = told.Patch.patch;
@@ -472,6 +479,8 @@ function hear(told) {
     if (working(chat.state) && !working(patch.state) && changes) changes.asked = false;
     // And ended a sketch.
     if (working(chat.state) && !working(patch.state) && sketching) sketching.asked = false;
+    // And, in the thread, a wake's turn, which came to something.
+    if (chat.thread && chat.state !== patch.state) askPulse();
     chat.state = patch.state;
     chat.steers = patch.steers;
     chat.title = patch.title;
@@ -678,7 +687,10 @@ function pillWords(row) {
 // first first: a row each, when it is due, what for, and `Remove`, which
 // takes it back, so that it does not go.
 function bookedWakes(wakes) {
-  return el("div", { class: "booked" }, ...wakes.map((wake) => el("div", { class: "booked-wake" },
+  return el("div", { class: "booked" }, ...wakes.map((wake) => el("div", {
+    class: pulse.lit === wake.id ? "booked-wake lit" : "booked-wake",
+    "data-booked": wake.id,
+  },
     el("span", { class: "source" }, "Booked"),
     el("span", { class: "time" }, clock(wake.at)),
     el("span", { class: "name" }, wake.why),
@@ -688,6 +700,220 @@ function bookedWakes(wakes) {
       "aria-label": `Remove the wake booked for ${clock(wake.at)}`,
       onclick: () => act({ Unbook: { wake: wake.id } }),
     }, "Remove"))));
+}
+
+// The standing thread's ruler, under the top's bar while its side
+// shows: its wakes on an axis of time, as the window's float draws them.
+// What woke the thread is the lane a mark is on, and what the wake came
+// to is the mark: a tick for one that found nothing, a dot for one that
+// found something, a ring for one that is due. `span` hours show, now at
+// three quarters, moved by `pan` half spans. coxd tells the wakes of the
+// span shown, `told`, as the page asks, `asked`, read by when they woke,
+// however long the conversation is; the wakes booked are the thread's
+// row's. `sel` is the mark the human tapped, by its key, said in a strip
+// under the lanes; `lit` the wake booked whose row is lit; `jump` the
+// entry the conversation goes to once it is drawn.
+const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, lit: null, jump: null };
+const HOUR = 3600e3;
+const LANES = ["Schedule", "Booked", "Chats"];
+const CAME = { found: "Found", quiet: "Nothing found", due: "Due", works: "At work" };
+// The runs of quiet wakes the human opened from the ruler, each by the
+// place of a wake of it: the conversation shows no other.
+const shownQuiet = new Set();
+
+// The span of time the ruler shows now, in milliseconds since the epoch.
+function pulseShows(now) {
+  const span = pulse.span * HOUR;
+  const from = now - span * 0.75 + pulse.pan * span / 2;
+  return [from, from + span];
+}
+
+// Asks coxd the wakes of the span the ruler shows, out to whole minutes,
+// while the thread's side shows.
+function askPulse() {
+  if (!chat || !chat.thread || !thread()) return;
+  const [from, to] = pulseShows(Date.now());
+  const asked = { from: Math.floor(from / 60000) * 60000, to: Math.ceil(to / 60000) * 60000 };
+  pulse.asked = asked;
+  fetch(`/pulse?from=${asked.from}&to=${asked.to}`)
+    .then((answer) => (answer.ok ? answer.json() : null))
+    .catch(() => null)
+    .then((told) => {
+      if (!told || pulse.asked !== asked) return;
+      pulse.told = told;
+      redraw();
+    });
+}
+// Now moves along the ruler.
+setInterval(() => { if (chat && chat.thread) { askPulse(); redraw(); } }, 60000);
+
+// What a wake on `by` goes by on the ruler: its lane, and its name.
+function wokenBy(by) {
+  if (by && by.booked) return ["Booked", by.booked.why];
+  if (by && by.chats) return ["Chats", `${by.chats.chats} ${by.chats.chats === 1 ? "chat" : "chats"}`];
+  return ["Schedule", by && by.schedule ? by.schedule.name : ""];
+}
+
+// The wakes in the span the ruler shows at `now`, the first first: those
+// that went, as coxd told them, the times its schedules wake it next,
+// and those of the thread's `row` that it booked.
+function pulseMarks(row, now) {
+  const [from, to] = pulseShows(now);
+  const within = (at) => at >= from && at <= to;
+  const marks = [];
+  const told = pulse.told || {};
+  for (const woke of told.woke || []) {
+    if (!within(woke.at)) continue;
+    const [lane, name] = wokenBy(woke.by);
+    marks.push({ key: `e${woke.entry}`, at: woke.at, lane, came: woke.came || "works", name, line: woke.line || null, entry: woke.entry });
+  }
+  for (const due of told.due || []) {
+    if (due.at > now && within(due.at)) marks.push({ key: `s${due.at}`, at: due.at, lane: "Schedule", came: "due", name: due.name, line: null });
+  }
+  for (const wake of (row && row.wakes) || []) {
+    if (within(wake.at)) marks.push({ key: `b${wake.id}`, at: wake.at, lane: "Booked", came: "due", name: wake.why, line: null, booked: wake.id });
+  }
+  return marks.sort((a, b) => a.at - b.at);
+}
+
+// Goes where `mark` goes: the turn of a wake that found something, in
+// the conversation; the run of quiet wakes one that found nothing is of,
+// opened there; the row of a wake booked, lit.
+async function pulseGo(mark) {
+  pulse.lit = null;
+  if (mark.booked !== undefined) {
+    pulse.lit = mark.booked;
+    pulse.jump = { booked: mark.booked };
+  } else if (mark.entry !== undefined) {
+    // Of a long conversation, the page holds the last entries: it reads
+    // back to the wake's.
+    const reading = chat;
+    while (chat === reading && reading.from > mark.entry) {
+      if (!(await readEarlier())) break;
+    }
+    if (chat !== reading) return;
+    if (mark.came === "quiet") shownQuiet.add(mark.entry);
+    pulse.jump = { entry: mark.entry };
+  }
+  draw();
+}
+
+// What the mark tapped says, in a strip under the lanes: when, what woke
+// the thread, by name, what it came to, one line of it, `Show`, which
+// goes to it in the conversation, and `Hide`, which puts the strip away.
+function pulseDetail(mark) {
+  return el("div", { class: "pulse-detail" },
+    el("div", { class: "says" },
+      el("span", { class: "when" }, clock(mark.at)),
+      el("span", { class: "source" }, mark.lane),
+      el("span", { class: "name" }, mark.name),
+      el("span", { class: `came ${mark.came}` }, CAME[mark.came])),
+    el("div", { class: "does" },
+      el("span", { class: "line" }, mark.line || ""),
+      mark.entry !== undefined
+        ? el("button", { type: "button", class: "pulse-chip", onclick: () => pulseGo(mark) }, "Show") : null,
+      el("button", { type: "button", class: "pulse-chip", onclick: () => { pulse.sel = null; pulse.lit = null; draw(); } }, "Hide")));
+}
+
+// `node`, with `value` as the `side` of its style it is placed by: the
+// page's policy lets a style be set so, and not written as an attribute.
+function put(node, side, value) {
+  node.style[side] = value;
+  return node;
+}
+
+// Draws the ruler under the top's bar, of the thread as its `row` lists
+// it, or hides it where another side or a chat shows.
+function drawPulse(row) {
+  head.pulse.hidden = !row;
+  if (!row) return;
+  if (!pulse.asked) askPulse();
+  const now = Date.now();
+  const [from, to] = pulseShows(now);
+  const span = to - from;
+  const along = (at) => `${(((at - from) / span) * 100).toFixed(3)}%`;
+  const marks = pulseMarks(row, now);
+  const went = marks.filter((mark) => mark.came !== "due");
+  const found = went.filter((mark) => mark.came === "found").length;
+  const later = ((row && row.wakes) || []).filter((wake) => wake.at > to).length;
+  const two = (number) => String(number).padStart(2, "0");
+  const step = (by, name, path) => el("button", {
+    type: "button", class: "step", "aria-label": name, title: name,
+    onclick: () => { pulse.pan += by; pulse.sel = null; askPulse(); draw(); },
+  }, el("span", { class: "chevron", "data-way": path }));
+  const top = el("div", { class: "pulse-top" },
+    el("span", { class: "counts" },
+      el("b", {}, String(went.length)), ` ${went.length === 1 ? "wake" : "wakes"} · `, el("b", {}, String(found)), " found"),
+    el("span", { class: "grow" }),
+    pulse.pan ? el("button", {
+      type: "button", class: "now", onclick: () => { pulse.pan = 0; pulse.sel = null; askPulse(); draw(); },
+    }, "Now") : null,
+    step(-1, "Earlier", "earlier"),
+    step(1, "Later", "later"),
+    el("span", { class: "spans", role: "tablist", "aria-label": "The span of time shown" }, [6, 24].map((hours) => el("button", {
+      type: "button", role: "tab", "aria-selected": String(pulse.span === hours),
+      onclick: () => { pulse.span = hours; pulse.pan = 0; pulse.sel = null; askPulse(); draw(); },
+    }, `${hours}h`))));
+  // The whole hours: each third of a day's span, each of a shorter one.
+  const every = pulse.span === 6 ? 1 : 3;
+  const hours = [];
+  const first = new Date(from);
+  first.setMinutes(0, 0, 0);
+  for (let at = first.getTime(); at <= to; at += HOUR) {
+    const hour = new Date(at);
+    if (at < from || hour.getHours() % every) continue;
+    const day = hour.getHours() === 0;
+    const near = Math.abs(at - now) < span * 0.12;
+    hours.push(put(el("i", { class: day ? "grid day" : "grid" }), "left", along(at)));
+    if (!near) {
+      hours.push(put(el("span", { class: day ? "hour day" : "hour" },
+        day ? `${two(hour.getMonth() + 1)}/${two(hour.getDate())}` : String(hour.getHours())), "left", along(at)));
+    }
+  }
+  const lane = (name) => el("div", { class: "lane" },
+    marks.filter((mark) => mark.lane === name).map((mark) => put(el("button", {
+      type: "button",
+      class: `mark ${mark.came}${mark.lane === "Booked" ? " booked" : ""}${pulse.sel === mark.key ? " sel" : ""}`,
+      "aria-label": `${clock(mark.at)} ${mark.lane} ${CAME[mark.came]}`,
+      onclick: () => {
+        pulse.sel = mark.key;
+        pulse.lit = null;
+        // A wake booked lights its row at once: what a tap on it is for.
+        if (mark.booked !== undefined) pulseGo(mark);
+        else draw();
+      },
+    }, el("i", {})), "left", along(mark.at))),
+    name === "Booked" && later ? el("span", { class: "beyond" }, `${later} later`) : null);
+  const nowShows = now >= from && now <= to;
+  const field = el("div", { class: "field" },
+    put(el("div", { class: "past" }), "width", nowShows ? along(now) : now > to ? "100%" : "0"),
+    hours,
+    LANES.map(lane),
+    nowShows ? put(el("i", { class: "now-line" }), "left", along(now)) : null,
+    nowShows ? put(el("span", { class: "now-label" }, `Now ${two(new Date(now).getHours())}:${two(new Date(now).getMinutes())}`), "left", along(now)) : null);
+  const chosen = marks.find((mark) => mark.key === pulse.sel);
+  head.pulse.replaceChildren(top,
+    el("div", { class: "lanes" },
+      el("div", { class: "names" }, LANES.map((name) => el("span", {}, name))),
+      field),
+    ...(chosen ? [pulseDetail(chosen)] : []));
+}
+
+// Once the conversation is drawn, goes where the ruler was asked to: to
+// the row of a wake, or of a run of quiet wakes, by the place of its
+// entry, or to the row of a wake booked, which it marks a moment.
+function pulseJump() {
+  const jump = pulse.jump;
+  if (!jump) return;
+  pulse.jump = null;
+  const to = jump.booked !== undefined
+    ? main.querySelector(`[data-booked="${jump.booked}"]`)
+    : main.querySelector(`[data-wake="${jump.entry}"]`) || main.querySelector(`[data-run~="${jump.entry}"]`);
+  if (!to) return;
+  const under = document.getElementById("head").offsetHeight;
+  window.scrollTo(0, window.scrollY + to.getBoundingClientRect().top - under - 10);
+  to.classList.add("flash");
+  setTimeout(() => to.classList.remove("flash"), 1600);
 }
 
 // The time of day of `at`, in milliseconds since the epoch, as 09:00,
@@ -701,6 +927,7 @@ function clock(at) {
 }
 
 function drawHead(row) {
+  drawPulse(chat && chat.thread ? row : null);
   // The top's head shows over each of its sides, the thread's too.
   const top = !chat || chat.thread;
   const listed = thread();
@@ -981,7 +1208,8 @@ function drawChat() {
   settle(talk, places);
   nodes.push(talk);
   settle(main, nodes);
-  if (atEnd) window.scrollTo(0, document.body.scrollHeight);
+  if (pulse.jump) pulseJump();
+  else if (atEnd) window.scrollTo(0, document.body.scrollHeight);
 }
 
 // The goal over the conversation, as the window's bar: what it is, and,
@@ -1423,10 +1651,6 @@ function speakerOf(kind) {
 // Whether an entry of `kind` starts a turn, as coxd has it.
 const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake" || kind === "reports";
 
-// The wakes whose turns the human opened, by where their entries are: a
-// wake that found nothing shows as one row until they do.
-const openedWakes = new Set();
-
 // Where the turn of the wake at `at` ends among `entries`, when it found
 // nothing for the human: it may end quietly, its turn is over, and its
 // last reply ends with the line coxd names as `quiet`, as its agent is
@@ -1456,51 +1680,46 @@ function quietUntil(entries, at, quiet) {
 
 // The row of the wake `value`, at `at`: when it woke, and what woke it,
 // a schedule by its name, a wake it booked by what for, or what happened
-// in the chats by how many chats, as a rule
-// across the conversation. With `quiet`, the
-// wakes from it on, one after another, that found nothing, it is their
-// row: it says so, muted, with how many times and until when, and opens
-// their turns when tapped.
-function wakeRow(at, value, quiet) {
-  // What woke it: a wake it booked, what happened in the chats, or a
-  // schedule.
-  const source = (wake) => {
-    if (wake.by && wake.by.booked) return "Booked";
-    return wake.by && wake.by.chats ? "Chats" : "Schedule";
-  };
-  const named = (wake) => {
-    if (!wake.by) return "";
-    if (wake.by.booked) return wake.by.booked.why;
-    if (wake.by.chats) {
-      const { chats } = wake.by.chats;
-      return `${chats} ${chats === 1 ? "chat" : "chats"}`;
-    }
-    return wake.by.schedule ? wake.by.schedule.name : "";
-  };
-  const wakes = quiet || [value];
-  const last = wakes[wakes.length - 1];
+// in the chats by how many chats, as a rule across the conversation.
+function wakeRow(at, value) {
+  const [source, name] = wokenBy(value.by);
+  return el("div", { class: "wake", "data-wake": at },
+    el("span", { class: "time" }, clock(value.at)),
+    el("span", { class: "source" }, source),
+    el("span", { class: "name" }, name));
+}
+
+// The run of the wakes `run`, one after another, that found nothing,
+// each at its place of `ats`, which the human opened from the ruler: a
+// row that says so, muted, with how many times and until when, each wake
+// under it, when it woke and what woke it, and `Hide`, which puts the run
+// away again.
+function quietRun(ats, run) {
+  const [first, last] = [run[0], run[run.length - 1]];
+  const [source, name] = wokenBy(first.by);
+  const alike = (wake) => wokenBy(wake.by)[0] === source;
   // Wakes that differ in what woke them say neither.
-  const same = wakes.every((wake) => source(wake) === source(value) && named(wake) === named(value));
-  const row = [
-    el("span", { class: "time" }, wakes.length > 1 ? `${clock(value.at)}–${clock(last.at)}` : clock(value.at)),
-    same || wakes.every((wake) => source(wake) === source(value))
-      ? el("span", { class: "source" }, source(value)) : null,
-    el("span", { class: "name" }, same ? named(value) : ""),
-  ];
-  if (!quiet) return el("div", { class: "wake" }, ...row);
-  const open = openedWakes.has(at);
-  return el("button", {
-    type: "button",
-    class: "wake quiet",
-    "aria-expanded": String(open),
-    onclick: () => {
-      if (open) openedWakes.delete(at);
-      else openedWakes.add(at);
-      draw();
-    },
-  }, ...row,
-  wakes.length > 1 ? el("span", { class: "times" }, `×${wakes.length}`) : null,
-  el("span", { class: "came" }, "Nothing found"));
+  const same = run.every((wake) => alike(wake) && wokenBy(wake.by)[1] === name);
+  const hide = () => {
+    for (const at of ats) shownQuiet.delete(at);
+    draw();
+  };
+  return el("div", { class: "quiet-run", "data-run": ats.join(" ") },
+    el("button", { type: "button", class: "wake quiet", "aria-expanded": "true", onclick: hide },
+      el("span", { class: "time" }, run.length > 1 ? `${clock(first.at)}–${clock(last.at)}` : clock(first.at)),
+      same || run.every(alike) ? el("span", { class: "source" }, source) : null,
+      el("span", { class: "name" }, same ? name : ""),
+      run.length > 1 ? el("span", { class: "times" }, `×${run.length}`) : null,
+      el("span", { class: "came" }, "Nothing found"),
+      el("span", { class: "pulse-chip" }, "Hide")),
+    el("div", { class: "run-list" }, run.map((wake) => {
+      const [by, named] = wokenBy(wake.by);
+      const chats = wake.by && wake.by.chats && wake.by.chats.named;
+      return el("div", {},
+        el("span", { class: "time" }, clock(wake.at)),
+        el("span", { class: "source" }, by),
+        el("span", { class: "name" }, chats && chats.length ? `${named} · ${chats.join(", ")}` : named));
+    })));
 }
 
 // One place of the conversation, on the line down its left: `node`, and
@@ -1525,8 +1744,6 @@ function conversation(entries, current) {
   // Each place, to draw: what it holds is made only for those drawn.
   const found = [];
   let speaking = null;
-  // Where the wakes that found nothing whose row the human opened end.
-  let opened = 0;
   const asked = askedAt(chat);
   if (asked < 0) asking = null;
   for (let at = 0; at < entries.length; at++) {
@@ -1541,28 +1758,32 @@ function conversation(entries, current) {
     // entry after it, is what they said.
     if (kind === "human" && !value.trim()) continue;
     // A wake is a row of its own, after which whoever speaks is named
-    // again. Those that found nothing, one after another, are one row:
-    // what their turns said shows once the human opens it, each wake
-    // after the first on a row of its own.
+    // again. Those that found nothing, one after another, are on the
+    // ruler alone: their run shows here, each wake on a line, only while
+    // the human opened it from there.
     if (kind === "wake") {
-      speaking = null;
       const first = at;
       const marker = thread() && thread().quiet;
-      let end = at < opened ? null : quietUntil(entries, at, marker);
+      let end = quietUntil(entries, at, marker);
       if (end === null) {
-        found.push(() => place(wakeRow(first, value, null), null, null, false));
+        speaking = null;
+        found.push({ at: first, make: () => place(wakeRow(first, value), null, null, false) });
         continue;
       }
       const run = [value];
+      const ats = [at];
       while (end < entries.length && entries[end] && kindOf(entries[end])[0] === "wake") {
         const next = quietUntil(entries, end, marker);
         if (next === null) break;
         run.push(kindOf(entries[end])[1]);
+        ats.push(end);
         end = next;
       }
-      found.push(() => place(wakeRow(first, value, run), null, null, false));
-      if (openedWakes.has(at)) opened = end;
-      else at = end - 1;
+      if (ats.some((one) => shownQuiet.has(one))) {
+        speaking = null;
+        found.push({ at: first, make: () => place(quietRun(ats, run), null, null, false) });
+      }
+      at = end - 1;
       continue;
     }
     // Two entries of work or more in a row fold into one place, and so
@@ -1576,14 +1797,17 @@ function conversation(entries, current) {
     const name = { you: "YOU", cox: "COX", agent: agent.toUpperCase() }[speaker];
     if (folds) {
       const first = at;
-      found.push(() => place(work(first, entries.slice(first, end).map(kindOf), starts ? name : null),
-        starts ? speaker : null, null, starts));
+      found.push({
+        at: first,
+        make: () => place(work(first, entries.slice(first, end).map(kindOf), starts ? name : null),
+          starts ? speaker : null, null, starts),
+      });
       at = end - 1;
       continue;
     }
     const asks = (kind === "permission" || kind === "question") && at === asked;
     const first = at;
-    found.push(() => {
+    found.push({ at: first, make: () => {
       if (asks) {
         const told = JSON.stringify(value);
         if (!asking || asking.key !== chat.key || asking.at !== first || asking.told !== told) {
@@ -1595,10 +1819,15 @@ function conversation(entries, current) {
       const node = entryNode(first, kind, value, false);
       if (!node) return null;
       return place(node, starts ? speaker : null, starts ? name : null, starts);
-    });
+    } });
+  }
+  // Where the ruler goes is drawn, however far back it is.
+  if (pulse.jump && pulse.jump.entry !== undefined) {
+    const to = found.findIndex((one) => one.at >= pulse.jump.entry);
+    if (to >= 0) drawnPlaces = Math.max(drawnPlaces, found.length - to);
   }
   const from = Math.max(0, found.length - drawnPlaces);
-  const places = found.slice(from).map((made) => made()).filter(Boolean);
+  const places = found.slice(from).map((one) => one.make()).filter(Boolean);
   if (from > 0) places.unshift(place(earlier(from), null, null, false));
   else if (chat.from > 0) places.unshift(place(earlier(null), null, null, false));
   return places;

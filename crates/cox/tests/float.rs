@@ -9,10 +9,11 @@ use coxd::testing::scratch;
 use coxd::testing::waits;
 
 use cox::chat::view::ChatView;
+use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::workspace::Workspace;
 use cox_core::store::Unseen;
-use coxd::chat::conversation::{Entry, State};
+use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
 use coxd::daemon::wire::Pill;
 use coxd::storage;
 use fake_daemon::{Agents, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
@@ -447,4 +448,220 @@ async fn the_wakes_the_thread_booked_show_under_the_head_and_the_human_takes_one
         })
     );
     at(cx, &workspace, "float-wake-2");
+}
+
+/// The wake of the schedule `watch`, `ago` minutes before `now`.
+fn watch_woke(now: i64, ago: i64) -> Entry {
+    Entry::Wake(Wake {
+        at: now - ago * 60 * 1000,
+        by: WokenBy::Schedule {
+            name: "watch".to_owned(),
+        },
+        line: "Look.".to_owned(),
+    })
+}
+
+/// Opens the window on a standing thread that was woken before, as the
+/// store at the path answered keeps it: ten hours ago and three hours
+/// ago, when it found nothing; then, when it found CI failed; then on a
+/// chat that ended; and that booked a wake in an hour, and one in two
+/// days. Its float is open.
+fn open_woken(
+    cx: &mut TestAppContext,
+) -> (
+    cox_core::store::Store,
+    [i64; 2],
+    Entity<Workspace>,
+    &mut VisualTestContext,
+) {
+    let path = scratch::made("store-woken").join("chats.sqlite");
+    let store = cox_core::store::Store::open(&path).unwrap();
+    let thread = store.make_standing("Cox").unwrap().id;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let said = [
+        watch_woke(now, 600),
+        Entry::Reply("Checked 2 pull requests.\nNOTHING TO TELL".to_owned()),
+        watch_woke(now, 180),
+        Entry::Reply("NOTHING TO TELL".to_owned()),
+        watch_woke(now, 120),
+        Entry::Reply("CI failed on #540.\nIts log says the cart test.".to_owned()),
+        Entry::Wake(Wake {
+            at: now - 60 * 60 * 1000,
+            by: WokenBy::Chats {
+                chats: 2,
+                ended: 2,
+                named: vec!["Cart total (shop)".to_owned(), "Notes".to_owned()],
+            },
+            line: "Look over the chats.".to_owned(),
+        }),
+        Entry::Reply("Both ended.".to_owned()),
+    ];
+    for (number, entry) in said.iter().enumerate() {
+        store.keep_entry(thread, number, entry).unwrap();
+    }
+    let hour = 60 * 60 * 1000;
+    let review = store.book_wake(now + hour, "Look at the review.", now);
+    let deploy = store.book_wake(now + 48 * hour, "Look at the deploy.", now);
+    let booked = [review.unwrap().id, deploy.unwrap().id];
+    let fakes = Fakes::default();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::At(path), fakes, stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    settled(cx, &workspace);
+    (store, booked, workspace, cx)
+}
+
+/// The marks the float's ruler draws, each by its lane, what its wake
+/// came to and where a click on it goes.
+fn marks(cx: &mut VisualTestContext) -> Vec<(Lane, Kind, Goes)> {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+        let marks = workspace.read(cx).float().marks();
+        marks
+            .iter()
+            .map(|mark| (mark.lane, mark.kind, mark.goes))
+            .collect()
+    })
+}
+
+#[gpui::test]
+async fn the_ruler_marks_the_wakes_of_a_day_by_what_woke_the_thread_and_what_each_came_to(
+    cx: &mut TestAppContext,
+) {
+    let (_store, [review, _deploy], workspace, cx) = open_woken(cx);
+
+    let day = [
+        (Lane::Schedule, Kind::Quiet, Goes::Quiet(0)),
+        (Lane::Schedule, Kind::Quiet, Goes::Quiet(2)),
+        (Lane::Schedule, Kind::Found, Goes::Turn(4)),
+        (Lane::Chats, Kind::Found, Goes::Turn(6)),
+        (Lane::Booked, Kind::Due, Goes::Booked(review)),
+    ];
+    settle_until(cx, |cx| marks(cx) == day).await;
+    // Under the head, over the wakes booked, which stay.
+    let (head, ruler) = (
+        at(cx, &workspace, "float-head"),
+        at(cx, &workspace, "pulse"),
+    );
+    let booked = at(cx, &workspace, "float-wake-1");
+    assert!(head.bottom() <= ruler.top() && ruler.bottom() <= booked.top());
+    at(cx, &workspace, "float-wake-2");
+    // The wake booked for the day after next is counted past its lane's
+    // end.
+    let beyond = at(cx, &workspace, "pulse-beyond");
+    assert!(ruler.contains(&beyond.center()));
+    // Each mark where its time is: the quiet ones before the one that
+    // found something, all before now, the wake booked after it.
+    let quiet = at(cx, &workspace, "pulse-mark-2");
+    let found = at(cx, &workspace, "pulse-mark-4");
+    let chats = at(cx, &workspace, "pulse-mark-6");
+    let due = at(cx, &workspace, "pulse-booked-1");
+    let now = at(cx, &workspace, "pulse-now-line").center().x;
+    assert!(quiet.center().x < found.center().x && found.center().x < chats.center().x);
+    assert!(chats.center().x < now && now < due.center().x);
+    assert!(
+        found.top() < due.top() && due.top() < chats.top(),
+        "a lane each"
+    );
+    workspace.read_with(cx, |workspace, _| {
+        let float = workspace.float();
+        let now = jiff::Zoned::now();
+        let marks = float.marks();
+        let said = cox::float::ruler::says(&marks[2], &now);
+        assert_eq!(
+            (said.source, said.name.as_str(), said.came, said.line),
+            (
+                "Schedule",
+                "watch",
+                "Found",
+                Some("CI failed on #540.".to_owned())
+            )
+        );
+        let said = cox::float::ruler::says(&marks[3], &now);
+        assert_eq!(
+            (said.source, said.name.as_str(), said.line),
+            (
+                "Chats",
+                "2 chats",
+                Some("Cart total (shop) · 1 more".to_owned())
+            )
+        );
+        let (counts, _) = float.ruler().counts(&marks, &now);
+        assert_eq!(counts, "4 wakes · 2 found");
+    });
+
+    // Six hours leave out the wake of ten hours ago.
+    click(cx, &workspace, "pulse-span-6h");
+    settle_until(cx, |cx| marks(cx) == day[1..]).await;
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.float().ruler().span(), Span::Six);
+    });
+    // A step earlier leaves out the last hour and a half and what is
+    // to come, and `Now` comes back.
+    click(cx, &workspace, "pulse-earlier");
+    settle_until(cx, |cx| marks(cx) == day[1..3]).await;
+    click(cx, &workspace, "pulse-now");
+    settle_until(cx, |cx| marks(cx) == day[1..]).await;
+    workspace.read_with(cx, |workspace, _| {
+        assert!(!workspace.float().ruler().is_moved());
+    });
+    click(cx, &workspace, "pulse-later");
+    click(cx, &workspace, "pulse-span-24h");
+    settle_until(cx, |cx| marks(cx) == day).await;
+}
+
+#[gpui::test]
+async fn a_click_on_a_mark_goes_to_its_turn_opens_its_quiet_run_or_lights_its_booked_row(
+    cx: &mut TestAppContext,
+) {
+    let (store, [review, deploy], workspace, cx) = open_woken(cx);
+    settle_until(cx, |cx| marks(cx).len() == 5).await;
+    let thread = thread(cx, &workspace);
+    let quiet = |cx: &mut VisualTestContext| thread.read_with(cx, |view, _| view.quiet_shown());
+    // The wakes that found nothing are on the ruler alone.
+    assert_eq!(quiet(cx), []);
+
+    // One that found something: its turn, marked a moment.
+    click(cx, &workspace, "pulse-mark-4");
+    settled(cx, &workspace);
+    thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(4)));
+    assert_eq!(quiet(cx), []);
+
+    // One that found nothing: its run opens where it was, with all of
+    // its wakes, until the human hides it.
+    click(cx, &workspace, "pulse-mark-2");
+    settled(cx, &workspace);
+    assert_eq!(quiet(cx), [(0..4, true)]);
+    thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(0)));
+    click(cx, &workspace, "quiet-0");
+    settled(cx, &workspace);
+    assert_eq!(quiet(cx), []);
+
+    // A wake booked that is due: its row, where `Remove` is.
+    let lit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+            workspace.read(cx).float().ruler().lit()
+        })
+    };
+    assert_eq!(lit(cx), None);
+    click(cx, &workspace, "pulse-booked-1");
+    settled(cx, &workspace);
+    assert_eq!(lit(cx), Some(review));
+    click(cx, &workspace, "float-unbook-1");
+    settle_until(cx, |cx| marks(cx).len() == 4).await;
+    assert_eq!(store.booked_wakes().unwrap().len(), 1);
+    assert_eq!(store.booked_wakes().unwrap()[0].id, deploy);
+    // Another mark chosen, no row is lit.
+    click(cx, &workspace, "pulse-mark-6");
+    settled(cx, &workspace);
+    assert_eq!(lit(cx), None);
+    thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(6)));
 }

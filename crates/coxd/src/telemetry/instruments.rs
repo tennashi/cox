@@ -100,6 +100,7 @@ pub const ROUTE: Label = Label {
         "/activity/fix",
         "/content",
         "/entries",
+        "/pulse",
         "/changes",
         "/pages",
         "/sketch",
@@ -159,6 +160,7 @@ pub const ASK: Label = Label {
         "sketching",
         "map",
         "activity",
+        "pulse",
     ],
 };
 
@@ -193,6 +195,7 @@ pub const EVENT: Label = Label {
         "activity",
         "content",
         "entries",
+        "pulse",
         "pages",
         "sketching",
         "push",

@@ -259,6 +259,10 @@ pub struct ChatView {
     /// The entry marked a moment, as one the human asked to see, while it
     /// is.
     pub(super) marked: Option<usize>,
+    /// Whether the wakes that found nothing show only while the human
+    /// opened their run, as in the standing thread's float, whose ruler
+    /// marks each (see [`Self::rule_quiet`]).
+    pub(super) ruled: bool,
     /// The line the human is typing.
     input: Entity<LineInput>,
     /// The list over the input of the agent's commands the line can go on
@@ -386,6 +390,7 @@ impl ChatView {
             to_end: true,
             to_entry: None,
             marked: None,
+            ruled: false,
             input,
             completion,
             stage: None,
@@ -1719,6 +1724,52 @@ impl ChatView {
                 offset_in_item: px(0.),
             });
         }
+    }
+
+    /// Leaves the wakes that found nothing out of the conversation, but
+    /// for the runs of them the human opens (see [`Self::show_quiet`]):
+    /// something else shows when each woke, as the ruler of the standing
+    /// thread's float does.
+    pub fn rule_quiet(&mut self) {
+        self.ruled = true;
+    }
+
+    /// The entry marked a moment, as one the human asked to see.
+    #[must_use]
+    pub const fn marked(&self) -> Option<usize> {
+        self.marked
+    }
+
+    /// The runs of wakes that found nothing that the conversation shows,
+    /// each as the entries of its turns, and whether it is open.
+    #[must_use]
+    pub fn quiet_shown(&self) -> Vec<(std::ops::Range<usize>, bool)> {
+        self.places()
+            .iter()
+            .filter_map(entries::Place::quiet)
+            .map(|run| {
+                let open = self.folds.is_open(entries::Fold::Quiet(run.start), false);
+                (run, open)
+            })
+            .collect()
+    }
+
+    /// Opens the run of wakes that found nothing that the entry at
+    /// `index` is of, where it was in the conversation, scrolls to it and
+    /// marks it a moment, as the human asked to see it.
+    pub fn show_quiet(&mut self, index: usize, cx: &mut Context<Self>) {
+        let running = !matches!(self.conversation.state(), State::Idle | State::Closed);
+        let run = entries::shown(self.conversation.entries(), running)
+            .into_iter()
+            .find_map(|shown| match shown {
+                entries::Shown::Quiet(run) if run.contains(&index) => Some(run),
+                _ => None,
+            });
+        let Some(run) = run else {
+            return;
+        };
+        self.folds.open(entries::Fold::Quiet(run.start));
+        self.show_entry(run.start, cx);
     }
 
     /// Scrolls the conversation to the entry at `index`, and marks it a

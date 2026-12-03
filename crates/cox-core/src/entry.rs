@@ -274,12 +274,27 @@ pub enum WokenBy {
     /// something asked of the human, gathered into one wake, which Cox
     /// has it told of by itself; in `ended` of them, a turn that ended.
     /// One kept while a trigger asked for it named the trigger too, which
-    /// is read past.
+    /// is read past. `named` is each of the chats as the human knows it,
+    /// its title and its project (see [`chat_named`]), in the order the
+    /// wake's line tells them: what the thread's ruler says of the wake
+    /// in one line. One kept before the ruler names none.
     Chats {
         chats: usize,
         #[serde(default)]
         ended: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        named: Vec<String>,
     },
+}
+
+/// A chat as a wake on the chats names it to the human: its title, and
+/// its project, if it is of one.
+#[must_use]
+pub fn chat_named(title: &str, project: Option<&str>) -> String {
+    match project {
+        Some(project) => format!("{title} ({project})"),
+        None => title.to_owned(),
+    }
 }
 
 impl WokenBy {
@@ -306,6 +321,21 @@ impl WokenBy {
     #[must_use]
     pub fn may_be_quiet(&self) -> bool {
         !matches!(self, Self::Chats { ended, .. } if *ended > 0)
+    }
+
+    /// What its wake is of, in one line, when what woke it says: for one
+    /// on the chats, the first of them as it names them, and how many
+    /// more, as `Cart total check (shop) · 2 more`.
+    #[must_use]
+    pub fn line(&self) -> Option<String> {
+        let Self::Chats { named, .. } = self else {
+            return None;
+        };
+        let first = named.first()?;
+        Some(match named.len() - 1 {
+            0 => first.clone(),
+            more => format!("{first} · {more} more"),
+        })
     }
 }
 
@@ -1326,7 +1356,11 @@ mod tests {
             why: "é".repeat(WHY_SHOWN + 1),
         };
         assert_eq!(long.label(), format!("Booked · {}…", "é".repeat(WHY_SHOWN)));
-        let chats = WokenBy::Chats { chats: 2, ended: 1 };
+        let chats = WokenBy::Chats {
+            chats: 2,
+            ended: 1,
+            named: Vec::new(),
+        };
         assert_eq!(
             serde_json::to_value(&chats).unwrap(),
             serde_json::json!({"chats": {"chats": 2, "ended": 1}})
@@ -1341,9 +1375,35 @@ mod tests {
         );
         assert_eq!(chats.label(), "Chats · 2 chats");
         assert!(!chats.may_be_quiet(), "a chat that ended is told");
-        let asks = WokenBy::Chats { chats: 1, ended: 0 };
+        let asks = WokenBy::Chats {
+            chats: 1,
+            ended: 0,
+            named: Vec::new(),
+        };
         assert_eq!(asks.label(), "Chats · 1 chat");
         assert!(asks.may_be_quiet());
+        // What the ruler says of a wake on chats: the chats, as it names
+        // them, which one kept before named none of.
+        let named = WokenBy::Chats {
+            chats: 3,
+            ended: 3,
+            named: vec![
+                chat_named("Cart total check", Some("shop")),
+                chat_named("Notes", None),
+                chat_named("Undo history", Some("blocks")),
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&named).unwrap(),
+            serde_json::json!({"chats": {"chats": 3, "ended": 3, "named": [
+                "Cart total check (shop)", "Notes", "Undo history (blocks)",
+            ]}})
+        );
+        assert_eq!(
+            named.line().as_deref(),
+            Some("Cart total check (shop) · 2 more")
+        );
+        assert_eq!(asks.line(), None);
         assert!(booked.may_be_quiet());
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
     }

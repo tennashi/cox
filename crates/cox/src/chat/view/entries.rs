@@ -138,6 +138,15 @@ impl Place {
             Shown::Work(work) | Shown::Quiet(work) => work.start,
         }
     }
+
+    /// The turns of the wakes that found nothing it shows, if it is a
+    /// run of them.
+    pub(super) fn quiet(&self) -> Option<Range<usize>> {
+        match &self.shown {
+            Shown::Quiet(run) => Some(run.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// The name of the agent, along the conversation: the agent the chat
@@ -347,7 +356,7 @@ pub(super) struct Folds(HashSet<Fold>);
 
 impl Folds {
     /// Whether `fold` is open, which it is at first when `at_first` is.
-    fn is_open(&self, fold: Fold, at_first: bool) -> bool {
+    pub(super) fn is_open(&self, fold: Fold, at_first: bool) -> bool {
         at_first != self.0.contains(&fold)
     }
 
@@ -356,6 +365,11 @@ impl Folds {
         if !self.0.remove(&fold) {
             self.0.insert(fold);
         }
+    }
+
+    /// Opens `fold`, which is closed at first.
+    pub(super) fn open(&mut self, fold: Fold) {
+        self.0.insert(fold);
     }
 }
 
@@ -376,6 +390,13 @@ impl ChatView {
                 Shown::Work(work) => work.start,
                 // A row across the conversation, of no speaker, after
                 // which whoever speaks is named again.
+                // Where something else marks each wake, a run shows only
+                // while the human opened it.
+                Shown::Quiet(run)
+                    if self.ruled && !self.folds.is_open(Fold::Quiet(run.start), false) =>
+                {
+                    continue;
+                }
                 Shown::Quiet(_) => {
                     speaking = None;
                     places.push(Place {
@@ -609,6 +630,7 @@ impl ChatView {
             .id(("quiet", start))
             .debug_selector(move || format!("quiet-{start}"))
             .flex()
+            .items_center()
             .gap_2()
             .text_size(px(12.))
             .text_color(rgb(FAINT))
@@ -623,6 +645,9 @@ impl ChatView {
                 view.folds.flip(fold);
                 cx.notify();
             }));
+        if self.ruled {
+            return Self::render_ruled_quiet(row, &wakes);
+        }
         // The row of one wake alone is that wake's.
         let alone = wakes.len() == 1;
         let said = turns
@@ -640,6 +665,75 @@ impl ChatView {
                     .flex_col()
                     .gap_2()
                     .children(said),
+            )
+            .into_any_element()
+    }
+
+    /// The run of `wakes` that found nothing, opened from what marks each
+    /// of them elsewhere, under `row`, which puts it away again and says
+    /// so: each wake on a line, when it woke, what woke it, by name, and
+    /// the chats one on chats tells of.
+    fn render_ruled_quiet(
+        row: gpui::Stateful<gpui::Div>,
+        wakes: &[&conversation::Wake],
+    ) -> AnyElement {
+        let zone = jiff::tz::TimeZone::system();
+        let hide = div()
+            .flex_none()
+            .h(px(20.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .text_size(px(11.))
+            .text_color(rgb(DIM))
+            .child("Hide");
+        let lines = wakes.iter().map(|wake| {
+            let (source, name) = match &wake.by {
+                conversation::WokenBy::Schedule { name } => ("Schedule", name.clone()),
+                conversation::WokenBy::Booked { why } => ("Booked", why.replace('\n', " ")),
+                conversation::WokenBy::Chats { chats: 1, .. } => ("Chats", "1 chat".to_owned()),
+                conversation::WokenBy::Chats { chats, .. } => ("Chats", format!("{chats} chats")),
+            };
+            let name = match wake.by.line() {
+                Some(line) => format!("{name} · {line}"),
+                None => name,
+            };
+            let at = jiff::Timestamp::from_millisecond(wake.at)
+                .map_or_default(|at| at.to_zoned(zone.clone()).strftime("%H:%M").to_string());
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_none().w(px(36.)).text_color(rgb(DIM)).child(at))
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_size(px(11.))
+                        .child(source),
+                )
+                .child(div().flex_1().min_w_0().child(ellipsis(name)))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(row.child(div().flex_1()).child(hide))
+            .child(
+                div()
+                    .pl(px(INDENT + 12.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(12.))
+                    .text_color(rgb(FAINT))
+                    .children(lines),
             )
             .into_any_element()
     }

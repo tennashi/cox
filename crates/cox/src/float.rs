@@ -18,9 +18,14 @@
 //! counts, and as it is put away. A window that closes tells nothing:
 //! coxd takes its connection's end as the float put away.
 //!
+//! Under its head is the thread's ruler (see [`ruler`]): its wakes on an
+//! axis of time, and under that the wakes it booked that did not go yet.
+//!
 //! Whether it is open, and where the human put it, are kept across Cox's
 //! runs (see [`Kept`]). It opens when the human opens it, or when it was
 //! open as the window last closed.
+
+pub mod ruler;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -48,8 +53,8 @@ use coxd::daemon::Link;
 use coxd::daemon::wire::{Pill, StandingRow, ToDaemon};
 use coxd::storage;
 use coxd::theme::{
-    ACCENT, ASKING, BORDER, BORDER_STRONG, CARD_RADIUS, CONTROL, DIM, DISABLED, FAINT, FOREGROUND,
-    GAP, HOVER, OVERLAY, PANE, RAISED, TEXT_BODY, TEXT_SM, TEXT_XS,
+    ACCENT, ACCENT_GROUND, ASKING, BORDER, BORDER_STRONG, CARD_RADIUS, CONTROL, DIM, DISABLED,
+    FAINT, FOREGROUND, GAP, HOVER, OVERLAY, PANE, RAISED, TEXT_BODY, TEXT_SM, TEXT_XS,
 };
 
 gpui::actions!(
@@ -84,6 +89,10 @@ const PILL_BOTTOM: f32 = 6.;
 
 /// How tall the float's head is.
 const HEAD: f32 = 44.;
+
+/// How often the ruler is drawn again, and asks coxd its wakes again,
+/// while the float is open: now moves along it.
+const TICKS: Duration = Duration::from_secs(60);
 
 /// How long the float takes to shrink to its pill.
 const LEAVES_IN: Duration = Duration::from_millis(160);
@@ -305,6 +314,10 @@ pub struct Float {
     card: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Draws the float shrinking to its pill, until it is there.
     leaving: Option<Task<()>>,
+    /// The thread's wakes on an axis of time, under the head.
+    ruler: ruler::Ruler,
+    /// Draws the ruler again as time passes, once the float was open.
+    ticking: Option<Task<()>>,
 }
 
 impl Float {
@@ -329,6 +342,8 @@ impl Float {
             held: None,
             card: Rc::default(),
             leaving: None,
+            ruler: ruler::Ruler::default(),
+            ticking: None,
         }
     }
 
@@ -421,9 +436,16 @@ impl Float {
         if self.key() != row.as_ref().map(|row| row.key) {
             self.view = None;
         }
+        // Its wakes may have changed with how it stands: one went, or
+        // the turn of one ended.
+        let changed = self.row != row;
         self.row = row;
         if self.kept.open {
             self.read(cx);
+            if changed {
+                self.ask_pulse();
+            }
+            self.tick(cx);
         }
         let Some((row, view)) = self.row.as_ref().zip(self.view.as_ref()) else {
             return;
@@ -443,7 +465,12 @@ impl Float {
         };
         let (key, link, agents) = (row.key, self.link.clone(), self.agents.clone());
         let row = row_of(row);
-        let view = cx.new(|cx| ChatView::new(key, link, row, agents, cx));
+        let view = cx.new(|cx| {
+            let mut view = ChatView::new(key, link, row, agents, cx);
+            // The wakes that found nothing are the ruler's to show.
+            view.rule_quiet();
+            view
+        });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
         self.view = Some(view);
         self.link.send(ToDaemon::Watch { key });
@@ -460,6 +487,8 @@ impl Float {
             self.link.send(ToDaemon::Float { open: true });
         }
         self.read(cx);
+        self.ask_pulse();
+        self.tick(cx);
         if let Some(view) = &self.view {
             window.focus(&view.focus_handle(cx));
         } else {
@@ -467,6 +496,28 @@ impl Float {
             window.focus(&self.focus);
         }
         cx.notify();
+    }
+
+    /// Has the ruler drawn again, and its wakes asked again, each
+    /// [`TICKS`] while the float is open, from now on.
+    fn tick(&mut self, cx: &mut Context<Workspace>) {
+        if self.ticking.is_some() {
+            return;
+        }
+        self.ticking = Some(cx.spawn(async move |workspace, cx| {
+            loop {
+                cx.background_executor().timer(TICKS).await;
+                let there = workspace.update(cx, |workspace, cx| {
+                    if workspace.float.kept.open {
+                        workspace.float.ask_pulse();
+                        cx.notify();
+                    }
+                });
+                if there.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Puts the float away to its pill, and tells coxd. The keyboard, if
@@ -817,8 +868,21 @@ impl Float {
                 .on_hint_click(cx.listener(move |workspace, _, _, _| {
                     workspace.float.unbook(id);
                 }));
+            let lit = self.ruler.lit() == Some(id);
             div()
                 .debug_selector(move || format!("float-wake-{id}"))
+                .relative()
+                .when(lit, |row| {
+                    row.bg(rgb(ACCENT_GROUND)).child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(2.))
+                            .bg(rgb(ACCENT)),
+                    )
+                })
                 .h(px(26.))
                 .pl(px(12.))
                 .pr(px(8.))
@@ -857,6 +921,7 @@ impl Float {
     fn render_card(&self, room: Size<Pixels>, cx: &mut Context<Workspace>) -> AnyElement {
         let at = self.kept.place.fitted(room);
         let head = self.render_head(cx);
+        let ruler = self.render_ruler(cx);
         let wakes = self.render_wakes(cx);
         let corner = div()
             .id("float-corner")
@@ -903,6 +968,7 @@ impl Float {
             .stand(OVERLAY)
             .text_color(rgb(FOREGROUND))
             .child(head)
+            .child(ruler)
             .children(wakes)
             .child(
                 div()
