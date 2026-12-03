@@ -693,7 +693,7 @@
     },
     {
       "id": 16,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long measuring a kind takes",
       "datasource": {
         "type": "prometheus",
@@ -710,27 +710,26 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -740,10 +739,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, kept) (rate(cox_daemon_disk_measure_duration_seconds_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, kept) (rate(cox_daemon_disk_measure_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))",
           "legendFormat": "{{kept}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -817,7 +816,7 @@
     },
     {
       "id": 19,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long a program coxd runs takes, by program",
       "datasource": {
         "type": "prometheus",
@@ -834,27 +833,26 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -864,10 +862,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, program) (rate(cox_daemon_process_duration_seconds_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, program) (rate(cox_daemon_process_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))",
           "legendFormat": "{{program}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },

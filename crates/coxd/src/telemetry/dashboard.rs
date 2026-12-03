@@ -19,6 +19,29 @@
 //! traces [`traces`](super::traces) sends, read from Tempo
 //! ([`Shape::Traced`]), likewise.
 //!
+//! # A quantile, over time or over the whole range
+//!
+//! A quantile over time is of the measurements each point's window of
+//! a rate holds, four minutes of them at the least. Where the window
+//! holds none there is no quantile, so what is recorded seldom draws
+//! "No data", or a dot for each time it happened. [`seldom`] says of
+//! each histogram which it is:
+//!
+//! - Recorded again within those minutes for as long as what it
+//!   measures goes on, as each pass of coxd's loop, each draw and each
+//!   tool call of a turn: its quantiles are lines over time
+//!   ([`Shape::Lines`]).
+//! - Recorded once for something the human or Cox starts now and then,
+//!   as a turn, a subagent, CI's run or a cold start of the page, or on
+//!   a timer longer than the window, as the measure of the disk every
+//!   half hour: its quantiles are bars over the whole of the time the
+//!   dashboard shows ([`Shape::Bars`]), and how often it happened is a
+//!   total beside them.
+//!
+//! A test holds every panel of a quantile to it. A sum or a count in
+//! each second is zero where nothing was recorded, and draws either
+//! way.
+//!
 //! # A total over a window
 //!
 //! A panel that tells how often something happened over a window, or
@@ -596,6 +619,54 @@ struct Row {
     panels: Vec<Panel>,
 }
 
+/// Whether `histogram` is recorded too seldom for its quantiles to make
+/// lines over time (see the module's doc).
+fn seldom(histogram: Histogram) -> bool {
+    use Histogram as I;
+    match histogram {
+        // Again and again while coxd runs, a phone's page is open, the
+        // window draws or a turn goes on.
+        I::HttpDuration
+        | I::HttpResponseSize
+        | I::AskWait
+        | I::SseEventSize
+        | I::SseEncodeDuration
+        | I::SseQueue
+        | I::HearDuration
+        | I::SettleDuration
+        | I::LoopLag
+        | I::ToolDuration
+        | I::ContextUsed
+        | I::PageDrawDuration
+        | I::PageDrawToPaint
+        | I::PageSseParseDuration
+        | I::PageLag
+        | I::WindowBusy
+        | I::WindowWork
+        | I::WindowDraw
+        | I::WheelWait
+        | I::AddressDuration => false,
+        // Once for what is started now and then, or by a timer of half
+        // an hour.
+        I::ChatReadDuration
+        | I::ChatReadEntries
+        | I::RunDuration
+        | I::TurnDuration
+        | I::TurnFirstOutput
+        | I::HumanWait
+        | I::StartDuration
+        | I::DiskMeasureDuration
+        | I::ProcessDuration
+        | I::SubagentDuration
+        | I::TriggerRunDuration
+        | I::CiDuration
+        | I::PageColdStart
+        | I::PageResourceDuration
+        | I::PageChatOpen
+        | I::WindowHang => true,
+    }
+}
+
 const P50: Measure = Measure::Quantile(50);
 const P95: Measure = Measure::Quantile(95);
 
@@ -655,7 +726,7 @@ fn overview() -> Vec<Row> {
                 ),
                 panel(
                     "How long a turn takes",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnDuration, &[]),
                 ),
@@ -820,7 +891,7 @@ fn window() -> Vec<Row> {
                 ),
                 panel(
                     "How long the thread stuck each time",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::WindowHang, &[]),
                 ),
@@ -948,13 +1019,13 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long a turn takes, by project",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnDuration, &[&PROJECT]),
                 ),
                 panel(
                     "How long until the agent first says something, by project",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnFirstOutput, &[&PROJECT]),
                 ),
@@ -1018,7 +1089,7 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long the human takes to answer",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![
                         Query::of(I::HumanWait, P50, &[&ASKED]).only(&ANSWERED, "yes"),
@@ -1087,7 +1158,7 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long an agent takes to start, by how the session opened",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::StartDuration, &[&OPENED]),
                 ),
@@ -1180,7 +1251,7 @@ fn automation() -> Vec<Row> {
                 ),
                 panel(
                     "How long a trigger's run takes, by what runs it",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TriggerRunDuration, &[&RUN_BY]),
                 ),
@@ -1412,7 +1483,7 @@ fn coxd() -> Vec<Row> {
                 ),
                 panel(
                     "How long measuring a kind takes",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::DiskMeasureDuration, P95, &[&KEPT])],
                 ),
@@ -1434,7 +1505,7 @@ fn coxd() -> Vec<Row> {
                 ),
                 panel(
                     "How long a program coxd runs takes, by program",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::ProcessDuration, P95, &[&PROGRAM])],
                 ),
@@ -1530,20 +1601,8 @@ fn phone() -> Vec<Row> {
             open: false,
             panels: vec![
                 panel(
-                    "Cold start, over time",
-                    Shape::Lines,
-                    12,
-                    vec![Query::of(I::PageColdStart, P95, &[&COLD_PHASE])],
-                ),
-                panel(
-                    "Opening a chat, over time",
-                    Shape::Lines,
-                    12,
-                    vec![Query::of(I::PageChatOpen, P95, &[&OPEN_PHASE])],
-                ),
-                panel(
                     "Fetching the page's files",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::PageResourceDuration, P95, &[&FILE])],
                 ),
@@ -1592,25 +1651,25 @@ fn phone() -> Vec<Row> {
                 panel(
                     "Settling after what it heard",
                     Shape::Lines,
-                    8,
+                    6,
                     spread(I::SettleDuration, &[]),
                 ),
                 panel(
                     "How late the thread comes back to a timer",
                     Shape::Lines,
-                    8,
+                    6,
                     spread(I::LoopLag, &[]),
                 ),
                 panel(
                     "Reading a closed chat as it is opened, by project",
-                    Shape::Lines,
-                    4,
+                    Shape::Bars,
+                    6,
                     vec![Query::of(I::ChatReadDuration, P95, &[&PROJECT])],
                 ),
                 panel(
                     "Entries of a closed chat as it is opened",
-                    Shape::Lines,
-                    4,
+                    Shape::Bars,
+                    6,
                     spread(I::ChatReadEntries, &[]),
                 ),
             ],
@@ -2203,6 +2262,28 @@ fn a_bar_named_by_the_values_of_labels_has_its_name_above_it() {
         placed("cox-phone.json", "Cold start: how long until each phase"),
         "left"
     );
+}
+
+#[test]
+fn a_quantile_is_a_line_over_time_only_of_what_is_recorded_often() {
+    for dashboard in dashboards() {
+        let panels = dashboard.rows.iter().flat_map(|row| &row.panels);
+        for panel in panels {
+            for query in &panel.queries {
+                let Asked::Histogram(histogram, Measure::Quantile(_)) = query.asked else {
+                    continue;
+                };
+                assert_eq!(
+                    panel.shape == Shape::Bars,
+                    seldom(histogram),
+                    "{}: {} draws a quantile of {} in the wrong shape",
+                    dashboard.file,
+                    panel.title,
+                    histogram.spec().name
+                );
+            }
+        }
+    }
 }
 
 /// Every panel of every dashboard as Grafana reads it, the folded rows'

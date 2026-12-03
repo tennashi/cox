@@ -598,7 +598,7 @@
     },
     {
       "id": 12,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long a trigger's run takes, by what runs it",
       "datasource": {
         "type": "prometheus",
@@ -615,27 +615,26 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -645,10 +644,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, by) (rate(cox_trigger_run_duration_seconds_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, by) (rate(cox_trigger_run_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))",
           "legendFormat": "{{by}} p50",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         },
         {
           "refId": "B",
@@ -656,10 +655,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, by) (rate(cox_trigger_run_duration_seconds_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, by) (rate(cox_trigger_run_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))",
           "legendFormat": "{{by}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
