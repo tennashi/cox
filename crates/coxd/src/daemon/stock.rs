@@ -210,6 +210,16 @@ impl Daemon {
         if let Some(child) = child {
             self.stock.subagents.insert(child, Instant::now());
         }
+        // The subagent's first turn names the turn that asked for it. It
+        // is not under it: the subagent may work on after that turn ends.
+        let asked_in = self
+            .slot(parent)
+            .and_then(|slot| slot.chat.as_ref()?.turn_traced());
+        if let (Some(child), Some(asked_in)) = (child, asked_in)
+            && let Some(chat) = self.slot_mut(child).and_then(|slot| slot.chat.as_mut())
+        {
+            chat.led_by(asked_in);
+        }
         let project = project.map_or_default(|project| self.projects[project].name.clone());
         self.telemetry.count(
             Counter::SubagentOpens,

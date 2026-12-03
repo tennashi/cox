@@ -134,6 +134,10 @@ pub enum AgentEvent {
     /// Cox tells the human what it does on the way to the agent, as when
     /// it downloads the agent's program.
     Note(String),
+    /// Cox found the agent's program, started it and is connected to it:
+    /// what is left of the agent's start is the agent's, as opening the
+    /// session.
+    Connected,
     /// The agent side took a line the window steered into the turn
     /// ([`Command::Steer`]): it is the agent's now, in the turn that runs,
     /// or in one that starts for it, which ends with a
@@ -503,6 +507,7 @@ async fn run<T: Transport + Send + 'static>(
     events: &UnboundedSender<AgentEvent>,
 ) -> anyhow::Result<()> {
     let transport = connected(connect, events).await?;
+    let _ = events.send(AgentEvent::Connected);
     // Heard by the human's logging in before the session opens, then by
     // the session.
     let commands = tokio::sync::Mutex::new(Commands::new(commands));

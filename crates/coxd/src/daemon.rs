@@ -80,6 +80,7 @@ use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
 use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
+use crate::telemetry::traces::Ids;
 use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
 use crate::terminal::run_unseen;
 use crate::trigger::By;
@@ -957,6 +958,9 @@ pub struct Daemon {
     /// How many chats whose agent runs the telemetry was last told, by
     /// what it tells their project as and how they stand.
     chats_told: BTreeMap<(String, &'static str), u32>,
+    /// The turn that runs in each chat, by the chat's number, as what
+    /// coxd logs was last told, for it to point to the turn's trace.
+    turns_told: BTreeMap<i64, Ids>,
     /// What the telemetry was told of what Cox does by itself.
     stock: stock::Stock,
     /// When coxd measures what Cox keeps on disk, for the telemetry.
@@ -1178,6 +1182,7 @@ impl Daemon {
             phones: None,
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
+            turns_told: BTreeMap::new(),
             stock: stock::Stock::default(),
             disk: disk::Measuring::default(),
             awake: crate::awake::Awake::off(),
@@ -4768,14 +4773,21 @@ impl Daemon {
     /// chats there are at `now`.
     fn measure(&mut self, now: Instant) {
         let mut measured = Vec::new();
+        let mut turns = BTreeMap::new();
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             if let Some(chat) = &mut slot.chat {
-                let project = slot.project;
-                measured.extend(chat.take_measured().into_iter().map(|one| (project, one)));
+                let number = slot.kept.map(ChatId::number);
+                let of = (slot.project, number);
+                measured.extend(chat.take_measured().into_iter().map(|one| (of, one)));
+                turns.extend(number.zip(chat.turn_traced()));
             }
         }
         if !self.telemetry.on() {
             return;
+        }
+        if self.telemetry.traces() && turns != self.turns_told {
+            self.turns_told.clone_from(&turns);
+            crate::telemetry::logs::LINES.within(turns);
         }
         let known = || self.projects.iter().filter(|project| !project.deleted);
         // A gauge tells its last value for a project that went away until
@@ -4797,8 +4809,12 @@ impl Daemon {
         )]
         let projects = known().filter(|project| project.id.is_some()).count() as f64;
         self.telemetry.set(Gauge::Projects, projects, &[]);
-        for (project, measured) in measured {
-            measured.record(&self.telemetry, &self.projects[project].name);
+        for ((project, chat), noted) in measured {
+            let project = &self.projects[project].name;
+            noted.measured.record(&self.telemetry, project);
+            for span in noted.spans() {
+                self.telemetry.trace(span, chat, project);
+            }
         }
         let chats = self.chats_standing(now);
         let unnamed = self
@@ -5232,7 +5248,7 @@ mod tests {
     use super::wire::Version;
     use super::*;
     use crate::agent::mcp::{Gives, Relayed};
-    use crate::telemetry::testing::{Collector, Held, Series, labels};
+    use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
     use crate::testing::TempDir;
 
     /// No agents, for a daemon whose chats stay closed.
@@ -13239,6 +13255,319 @@ mod tests {
                 Some(Held::Now(1.0)),
                 "the chat whose agent did not start is closed"
             );
+        });
+    }
+
+    /// What the human typed, and what an agent titled or said, in the
+    /// turns the tests of the traces play: none of it may be in a span.
+    const SAID_IN_A_CHAT: [&str; 6] = ["work", "rm -rf", "build", "notes", "Which", "Hm"];
+
+    /// Has the agent of the chat `key`, the first that started, take a
+    /// turn in which a tool call waits for the human's permission,
+    /// another fails, and it asks a question and compacts its context.
+    async fn a_turn_to_trace(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        key: u64,
+    ) {
+        let tool = |id: &str, title: &str, kind, result| AgentEvent::ToolCall {
+            id: id.to_owned(),
+            title: Some(title.to_owned()),
+            kind,
+            content: None,
+            result,
+        };
+        // allow-sleep: the spans are to have lengths, which are time that passed
+        let pause = || std::thread::sleep(Duration::from_millis(2));
+        told(daemon, heard, agents, 0, [AgentEvent::Connected]).await;
+        pause();
+        told(daemon, heard, agents, 0, [opened_new()]).await;
+        submit(daemon, key);
+        pause();
+        let works = [
+            AgentEvent::ThoughtText("Hm.".to_owned()),
+            tool("rm", "rm -rf build", Some(cox_acp::ToolKind::Execute), None),
+            asks_permission(),
+        ];
+        told(daemon, heard, agents, 0, works).await;
+        pause();
+        daemon.act(ToDaemon::Choose { key, index: 0 });
+        pause();
+        let goes_on = [
+            tool("rm", "rm -rf build", None, Some(ToolCallResult::Completed)),
+            tool(
+                "read",
+                "Read notes.txt",
+                Some(cox_acp::ToolKind::Read),
+                Some(ToolCallResult::Failed),
+            ),
+            AgentEvent::Question {
+                message: "Which?".to_owned(),
+                questions: Vec::new(),
+            },
+        ];
+        told(daemon, heard, agents, 0, goes_on).await;
+        pause();
+        daemon.act(ToDaemon::AnswerQuestion {
+            key,
+            answer: cox_core::entry::QuestionAnswer::Declined,
+        });
+        pause();
+        let ends = [
+            AgentEvent::Compacted(cox_acp::Compaction {
+                trigger: Some(cox_acp::CompactionTrigger::Automatic),
+                before: None,
+                after: None,
+                took: Some(Duration::from_millis(1)),
+                failed: None,
+            }),
+            AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+        ];
+        told(daemon, heard, agents, 0, ends).await;
+    }
+
+    /// Each of `spans` as its name under the name of the span it is
+    /// under, sorted.
+    fn spans_under(spans: &[Spanned]) -> Vec<String> {
+        let mut under: Vec<_> = spans
+            .iter()
+            .map(|span| {
+                let over = spans
+                    .iter()
+                    .find(|over| over.id == span.under && over.trace == span.trace);
+                let Some(over) = over else {
+                    assert!(span.under.is_empty(), "{span:?} is under a span not sent");
+                    return span.name.clone();
+                };
+                format!("{} < {}", span.name, over.name)
+            })
+            .collect();
+        under.sort();
+        under
+    }
+
+    /// The one of `spans` named `name` that carries `value` as `key`.
+    fn span_of<'sent>(spans: &'sent [Spanned], name: &str, with: (&str, &str)) -> &'sent Spanned {
+        let mut of = spans
+            .iter()
+            .filter(|span| span.name == name && span.told(with.0) == Some(with.1));
+        let span = of
+            .next()
+            .unwrap_or_else(|| panic!("no {name} with {with:?}"));
+        assert!(of.next().is_none(), "two {name} with {with:?}");
+        span
+    }
+
+    fn carries(span: &Spanned) -> Vec<(&str, &str)> {
+        let carries = span.carries.iter();
+        carries
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_is_traced_as_where_its_time_went_with_nothing_the_chat_said() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            a_turn_to_trace(&mut daemon, &mut heard, &agents, key).await;
+
+            let spans = collector.spans_by(&daemon.telemetry);
+            assert_eq!(
+                spans_under(&spans),
+                [
+                    "agent_start",
+                    "compaction < turn",
+                    "connect < agent_start",
+                    "first_output < turn",
+                    "open_session < agent_start",
+                    "tool_call < turn",
+                    "tool_call < turn",
+                    "turn",
+                    "wait < tool_call",
+                    "wait < turn",
+                ]
+            );
+            let turn = span_of(&spans, "turn", ("ended", "done"));
+            let start = span_of(&spans, "agent_start", ("opened", "new"));
+            assert_ne!(turn.trace, start.trace);
+            for span in &spans {
+                assert!(span.from <= span.to, "{span:?}");
+                assert_eq!(span.sender["service.name"], "coxd");
+                assert_eq!(span.sender["service.instance.id"], "an-install");
+                assert_eq!(span.told("project"), Some("shop"), "{span:?}");
+                let over = spans.iter().find(|over| over.id == span.under);
+                if let Some(over) = over {
+                    assert_eq!(span.trace, over.trace);
+                    assert!(
+                        over.from <= span.from && span.to <= over.to,
+                        "{span:?} in {over:?}"
+                    );
+                }
+                for said in SAID_IN_A_CHAT {
+                    let told = format!("{} {:?}", span.name, span.carries);
+                    assert!(!told.contains(said), "{told} holds {said:?}");
+                }
+            }
+            assert!(turn.to - turn.from >= 10_000_000, "the pauses of the turn");
+            assert!(!turn.failed);
+            let ran = span_of(&spans, "tool_call", ("tool", "execute"));
+            let asked = span_of(&spans, "wait", ("asked", "permission"));
+            assert_eq!(asked.under, ran.id);
+            assert_eq!(asked.told("answered"), Some("true"));
+            assert!(asked.to - asked.from >= 2_000_000);
+            assert_eq!(ran.told("result"), Some("completed"));
+            let waited: f64 = ran.told("waited").unwrap().parse().unwrap();
+            #[expect(clippy::cast_precision_loss, reason = "a few milliseconds")]
+            let wait = (asked.to - asked.from) as f64 / 1e9;
+            assert!((waited - wait).abs() < 1e-6, "{waited} is not {wait}");
+            let read = span_of(&spans, "tool_call", ("tool", "read"));
+            assert!(read.failed);
+            assert_eq!(
+                carries(read),
+                [
+                    ("chat", "1"),
+                    ("project", "shop"),
+                    ("result", "failed"),
+                    ("tool", "read"),
+                    ("waited", "0"),
+                ]
+            );
+            let question = span_of(&spans, "wait", ("asked", "question"));
+            assert_eq!(question.told("answered"), Some("true"));
+            let compaction = span_of(&spans, "compaction", ("trigger", "automatic"));
+            assert_eq!(compaction.to - compaction.from, 1_000_000);
+            assert_eq!(compaction.told("result"), Some("completed"));
+        });
+    }
+
+    #[test]
+    fn the_traces_tell_no_chat_and_no_project_s_name_the_settings_keep_out_and_none_when_off() {
+        on_daemon(async {
+            for (more, traced) in [
+                (serde_json::json!({"chats": false, "projects": false}), true),
+                (serde_json::json!({"traces": false}), false),
+            ] {
+                let collector = Collector::start();
+                let home = TempDir::new();
+                let agents = Rc::new(PlayedAgents::default());
+                let (mut daemon, mut heard) = metered_daemon(&home, &agents, &collector, more);
+                let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+                a_turn_to_trace(&mut daemon, &mut heard, &agents, key).await;
+
+                let spans = collector.spans_by(&daemon.telemetry);
+                assert_eq!(spans.is_empty(), !traced);
+                for span in &spans {
+                    assert_eq!(span.told("chat"), None);
+                    assert_eq!(span.told("project"), Some("other"));
+                }
+                let sent = collector.sent_by(&daemon.telemetry);
+                assert!(
+                    held(
+                        &sent,
+                        "cox.agent.turn.duration",
+                        &[
+                            ("project", if traced { "other" } else { "shop" }),
+                            ("ended", "done")
+                        ]
+                    )
+                    .is_some(),
+                    "the metrics are sent all the same"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_subagent_s_turn_names_the_turn_that_asked_for_it() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+            submit(&mut daemon, key);
+            pump(&mut daemon, &mut heard).await;
+
+            asks_for_a_subagent(&mut daemon, key, Within::default()).unwrap();
+            pump(&mut daemon, &mut heard).await;
+            let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 1, [opened_new(), ends()]).await;
+            told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+
+            let spans = collector.spans_by(&daemon.telemetry);
+            let turns: Vec<_> = spans.iter().filter(|span| span.name == "turn").collect();
+            let [asked, subagent] = turns[..] else {
+                panic!("{turns:?}");
+            };
+            let (asked, subagent) = if asked.after.is_empty() {
+                (asked, subagent)
+            } else {
+                (subagent, asked)
+            };
+            assert_ne!(asked.trace, subagent.trace);
+            assert!(subagent.under.is_empty(), "a trace of its own");
+            assert_eq!(subagent.after, [(asked.trace.clone(), asked.id.clone())]);
+        });
+    }
+
+    #[test]
+    fn a_trigger_s_run_and_an_agent_that_did_not_start_are_traced() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            workflow_with(
+                &home,
+                "again.md",
+                "---\non: turn.end\nby: this\n---\nLook at it once more.\n",
+            );
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+            submit(&mut daemon, key);
+            let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+            told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+            let failed = AgentEvent::Closed(Some("no such program".to_owned()));
+            told(&mut daemon, &mut heard, &agents, 1, [failed]).await;
+
+            let spans = collector.spans_by(&daemon.telemetry);
+            let ran = span_of(&spans, "trigger_run", ("on", "turn.end"));
+            assert!(ran.under.is_empty() && !ran.failed);
+            assert_eq!(
+                carries(ran),
+                [
+                    ("by", "this"),
+                    ("chat", "1"),
+                    ("on", "turn.end"),
+                    ("project", "shop"),
+                    ("result", "passed"),
+                    ("scope", "global"),
+                ]
+            );
+            let starts: Vec<_> = spans
+                .iter()
+                .filter(|span| span.name == "agent_start")
+                .collect();
+            let not_started: Vec<_> = starts.iter().filter(|span| span.failed).collect();
+            assert_eq!((starts.len(), not_started.len()), (2, 1));
+            assert_eq!(not_started[0].told("opened"), None);
+            for span in &spans {
+                assert!(!format!("{:?}", span.carries).contains("Look"), "{span:?}");
+            }
         });
     }
 

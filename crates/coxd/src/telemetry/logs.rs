@@ -16,7 +16,9 @@
 //! said in a chat's span, or with a field of that name, unless
 //! `settings.json` turns either off. Nothing else of a span is sent: not
 //! the folder a chat works in. And nothing said under a target of
-//! [`NEVER_SENT`] is sent, however grave.
+//! [`NEVER_SENT`] is sent, however grave. A record of a chat whose turn
+//! runs points to that turn's trace (see [`super::traces`]), which
+//! [`Lines::within`] is told.
 //!
 //! [`layer`] takes what is said from the start of the process, before the
 //! settings are read: [`Lines`] keeps the last [`MOST_WAITING`] until
@@ -28,7 +30,7 @@
 //! SDK suppresses the telemetry: what is said there, as that a send
 //! failed, is never taken, so a send that fails makes no record to send.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -47,6 +49,7 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::registry::LookupSpan;
 
+use super::traces::Ids;
 use super::{OF_LOGS, SEND_WITHIN, SETTING, Sender, Setting, Ureq};
 
 /// Where under the endpoint OTLP/HTTP takes logs.
@@ -141,6 +144,8 @@ struct Line {
     fields: Vec<(&'static str, AnyValue)>,
     chat: Option<AnyValue>,
     project: Option<String>,
+    /// The turn of its chat that ran as it was said.
+    turn: Option<Ids>,
 }
 
 impl Line {
@@ -344,13 +349,21 @@ impl Sending {
         {
             record.add_attribute(PROJECT, project);
         }
+        if let Some(turn) = line.turn {
+            record.set_trace_context(turn.trace, turn.span, None);
+        }
         self.logger.emit(record);
     }
 }
 
 /// The warnings and the errors a process says, on their way to where the
 /// settings say.
-pub struct Lines(Mutex<Stands>);
+pub struct Lines {
+    stands: Mutex<Stands>,
+    /// The turn that runs in each chat that has one, by the chat's
+    /// number, as coxd last told.
+    turns: Mutex<BTreeMap<i64, Ids>>,
+}
 
 /// Those of this process. One that never says where they go, as the
 /// `cox` an agent runs for Cox's tools, keeps the last [`MOST_WAITING`]
@@ -367,11 +380,30 @@ impl Lines {
     /// None yet, and nowhere to send them yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self(Mutex::new(Stands::Waiting(VecDeque::new())))
+        Self {
+            stands: Mutex::new(Stands::Waiting(VecDeque::new())),
+            turns: Mutex::new(BTreeMap::new()),
+        }
     }
 
     fn stands(&self) -> MutexGuard<'_, Stands> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.stands.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Learns that the turns that run are `turns`, by their chats'
+    /// numbers: what is said in one of those chats from now on points to
+    /// its turn's trace.
+    pub fn within(&self, turns: BTreeMap<i64, Ids>) {
+        *self.turns.lock().unwrap_or_else(PoisonError::into_inner) = turns;
+    }
+
+    /// The turn that runs in the chat numbered `chat`.
+    fn turn_of(&self, chat: Option<&AnyValue>) -> Option<Ids> {
+        let Some(AnyValue::Int(chat)) = chat else {
+            return None;
+        };
+        let turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.get(chat).copied()
     }
 
     /// Whether a line said now goes anywhere.
@@ -538,6 +570,7 @@ where
             fields: Vec::new(),
             chat: None,
             project: None,
+            turn: None,
         };
         event.record(&mut Each(|name, value| line.hold(name, value)));
         let of_chat = said.event_scope(event).and_then(|mut spans| {
@@ -551,20 +584,18 @@ where
             line.chat = line.chat.or(chat);
             line.project = line.project.or(project);
         }
+        line.turn = self.0.turn_of(line.chat.as_ref());
         self.0.take(line);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::sync::mpsc::{Receiver, channel};
-
-    use opentelemetry_http::{Bytes, HttpError, Request, Response};
     use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value};
     use prost::Message as _;
     use serde_json::{Value, json};
+    use std::collections::BTreeMap;
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::super::testing::Collector;
@@ -578,6 +609,9 @@ mod tests {
         level: String,
         message: String,
         carries: BTreeMap<String, String>,
+        /// The trace and the span it points to, or nothing.
+        trace: Vec<u8>,
+        span: Vec<u8>,
     }
 
     fn texts(said: Vec<KeyValue>) -> BTreeMap<String, String> {
@@ -637,6 +671,8 @@ mod tests {
                         level: record.severity_text,
                         message,
                         carries: texts(record.attributes),
+                        trace: record.trace_id,
+                        span: record.span_id,
                     });
                 }
             }
@@ -781,6 +817,30 @@ mod tests {
     }
 
     #[test]
+    fn a_record_of_a_chat_whose_turn_runs_points_to_the_turn_s_trace() {
+        let collector = Collector::start();
+        let lines = lines_with(json!({"chats": false}), collector.client());
+        let turn = Ids::first();
+
+        lines.within(BTreeMap::from([(7, turn), (8, Ids::first())]));
+        saying(lines, say_in_and_out_of_a_chat);
+        lines.within(BTreeMap::new());
+        saying(lines, say_in_and_out_of_a_chat);
+
+        let told = told(&collector, lines);
+        let points_to: Vec<_> = told
+            .iter()
+            .map(|told| (told.trace.as_slice(), told.span.as_slice()))
+            .collect();
+        let none: (&[u8], &[u8]) = (&[], &[]);
+        let (trace, span) = (turn.trace.to_bytes(), turn.span.to_bytes());
+        assert_eq!(
+            points_to,
+            [(&trace[..], &span[..]), none, none, none, none, none]
+        );
+    }
+
+    #[test]
     fn the_settings_keep_the_chats_and_the_projects_out() {
         for (more, expected) in [
             (json!({"chats": false}), [(None, Some("cox")), (None, None)]),
@@ -853,40 +913,10 @@ mod tests {
         assert_eq!(told[MOST_WAITING].message, "late");
     }
 
-    /// An endpoint that does not answer until `0` is dropped, and says
-    /// whether the telemetry was suppressed where it was asked.
-    #[derive(Debug)]
-    struct Stuck<C> {
-        until: Mutex<Receiver<()>>,
-        then: C,
-        suppressed: std::sync::mpsc::Sender<bool>,
-    }
-
-    #[async_trait::async_trait]
-    impl<C: HttpClient> HttpClient for Stuck<C> {
-        async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
-            let _ = self
-                .suppressed
-                .send(Context::is_current_telemetry_suppressed());
-            let _ = self
-                .until
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .recv();
-            self.then.send_bytes(request).await
-        }
-    }
-
     #[test]
     fn an_endpoint_that_does_not_answer_holds_nobody_and_keeps_no_more_than_the_queue() {
         let collector = Collector::start();
-        let (answers, until) = channel();
-        let (suppressed, was_suppressed) = channel();
-        let stuck = Stuck {
-            until: Mutex::new(until),
-            then: collector.client(),
-            suppressed,
-        };
+        let (stuck, answers, was_suppressed) = collector.stuck();
         let lines = lines_with(json!({}), stuck);
 
         saying(lines, || {

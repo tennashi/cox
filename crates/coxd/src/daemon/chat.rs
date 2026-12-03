@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use cox_core::entry::{Attachment, Committed, OnStep, Reports, Wake};
 use cox_core::goal;
@@ -29,10 +29,11 @@ use crate::chat::conversation::{
     Proposed, QuestionAnswer, State, TerminalLogin,
 };
 use crate::chat::judge::{Heard, Judge, Starts};
-use crate::chat::meter::{self, Measured, Meter};
+use crate::chat::meter::{self, Measured, Meter, Noted};
 use crate::chat::spent::Spent;
 use crate::daemon::Internal;
 use crate::daemon::wire::{Background, BackgroundKind, OnStepLine};
+use crate::telemetry::traces::Ids;
 use crate::trigger::{self, Arranged, By, On, Trigger};
 use cox_acp::{Login, Microdollars, StopReason};
 
@@ -411,9 +412,18 @@ pub struct Chat {
     stop_due: Option<Task>,
     /// What measures the agent for the telemetry.
     meter: Meter,
-    /// The trigger that runs, by its file, and since when, for the
-    /// telemetry.
-    trigger_since: Option<(PathBuf, Instant)>,
+    /// The trigger that runs, for the telemetry.
+    trigger_since: Option<TriggerSince>,
+}
+
+/// A trigger that runs.
+struct TriggerSince {
+    file: PathBuf,
+    since: Instant,
+    /// When that was by the clock.
+    clock: SystemTime,
+    /// What it fired on, as the telemetry names it.
+    on: &'static str,
 }
 
 /// A repository of the folder a chat works in, as a turn started.
@@ -566,8 +576,21 @@ impl Chat {
 
     /// What was measured of the chat's agent since this was last called,
     /// for the telemetry.
-    pub fn take_measured(&mut self) -> Vec<Measured> {
+    pub fn take_measured(&mut self) -> Vec<Noted> {
         self.meter.take()
+    }
+
+    /// The span of the turn that runs, if one does, for the telemetry.
+    #[must_use]
+    pub fn turn_traced(&self) -> Option<Ids> {
+        self.meter.turn()
+    }
+
+    /// The turn `turn` of another chat, whose agent opened this chat, led
+    /// to the turn that runs, or else to the chat's next, for the
+    /// telemetry.
+    pub const fn led_by(&mut self, turn: Ids) {
+        self.meter.led_by(turn);
     }
 
     /// What starts the agent of the closed chat again, if it can, and has
@@ -735,18 +758,19 @@ impl Chat {
     }
 
     /// Notes for the telemetry that the trigger of `file`, which is due,
-    /// starts to run on what `on` names.
-    fn fired(&mut self, file: &Path, on: &str) {
+    /// starts to run on what `on` names, and answers what the telemetry
+    /// names that as.
+    fn fired(&mut self, file: &Path, on: &str) -> &'static str {
         let listed = crate::telemetry::instruments::ON.listed();
         let on = listed.iter().copied().find(|listed| *listed == on);
-        let (Some(trigger), Some(on)) = (self.due.get(file), on) else {
-            return;
-        };
-        self.meter.note(Measured::Fired {
-            on,
-            by: meter::run_by(&trigger.by),
-            scope: trigger.scope,
-        });
+        if let (Some(trigger), Some(on)) = (self.due.get(file), on) {
+            self.meter.note(Measured::Fired {
+                on,
+                by: meter::run_by(&trigger.by),
+                scope: trigger.scope,
+            });
+        }
+        on.unwrap_or(crate::telemetry::instruments::OTHER)
     }
 
     /// What follows from where the conversation got to: the triggers of
@@ -774,7 +798,7 @@ impl Chat {
         }
         self.starting = false;
         self.queued.clear();
-        self.meter.not_started();
+        self.meter.not_started(Instant::now());
         self.conversation.close(why);
     }
 
@@ -1133,7 +1157,7 @@ impl Chat {
         self.conversation
             .gather(due.iter().map(|due| due.name.clone()).collect());
         for due in &due {
-            self.fired(&due.file, On::PermissionAsked.name());
+            let _ = self.fired(&due.file, On::PermissionAsked.name());
         }
         self.gathering = due
             .iter()
@@ -1358,7 +1382,7 @@ impl Chat {
             && self
                 .trigger_since
                 .as_ref()
-                .is_none_or(|(file, _)| *file != due.file)
+                .is_none_or(|runs| runs.file != due.file)
         {
             let file = due.file.clone();
             let on = self
@@ -1366,8 +1390,13 @@ impl Chat {
                 .event()
                 .map_or(On::TurnEnd.name(), |happened| happened.on.as_str())
                 .to_owned();
-            self.fired(&file, &on);
-            self.trigger_since = Some((file, Instant::now()));
+            let on = self.fired(&file, &on);
+            self.trigger_since = Some(TriggerSince {
+                file,
+                since: Instant::now(),
+                clock: SystemTime::now(),
+                on,
+            });
         }
         if let Some(command) = self.conversation.checking() {
             self.check(command.to_owned());
@@ -1691,14 +1720,17 @@ impl Chat {
         if let Err(error) = ran.keep(kept.as_deref(), &cwd, &file) {
             tracing::error!("how the trigger ran is not kept: {error}");
         }
-        if let Some((_, since)) = self.trigger_since.take_if(|(running, _)| *running == file)
+        if let Some(ran) = self.trigger_since.take_if(|runs| runs.file == file)
             && let Some(trigger) = self.due.get(&file)
         {
-            self.meter.note(Measured::TriggerRan {
+            let measured = Measured::TriggerRan {
+                on: ran.on,
                 by: meter::run_by(&trigger.by),
+                scope: trigger.scope,
                 state,
-                took: since.elapsed(),
-            });
+                took: ran.since.elapsed(),
+            };
+            self.meter.note_since(measured, ran.clock);
         }
     }
 

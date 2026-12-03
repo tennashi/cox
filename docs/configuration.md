@@ -104,7 +104,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `phone` | `false` turns off the page for the phone, and `true` turns it on for a Cox that is not installed, such as one `cargo xtask run` runs. | on for an installed Cox, off for any other |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
-| `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, and `coxd` and the window the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
+| `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, with the traces of the agents' turns, and `coxd` and the window the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
 | `telemetry.projects` | `false` keeps the names of your projects out of what is sent: a metric tells every project as `other`, and a log record tells none. See [What is told](#what-is-told). | `true` |
 | `telemetry.chats` | `false` keeps the numbers of your chats out of the log records. No metric tells one. See [What is logged](#what-is-logged). | `true` |
 | `telemetry.logs` | `false` sends no log records, and leaves the metrics on. See [What is logged](#what-is-logged). | `true` |
@@ -170,7 +170,9 @@ reached as `agent` is called, the call fails and nothing is opened.
 measures of itself, as OpenTelemetry metrics, so that you can watch how
 Cox does in a tool such as Grafana. `coxd` and the window can send the
 warnings and the errors they log, as OpenTelemetry logs, so that you
-read what Cox said when a graph shows something. Nothing is sent unless
+read what Cox said when a graph shows something. And `coxd` can send
+where the time of each turn went, as OpenTelemetry traces, so that you
+open a turn that was slow and see what it waited for. Nothing is sent unless
 you turn it on: without `telemetry.endpoint`, `coxd` measures nothing,
 neither it nor the window opens a connection, and the phone's page
 reports nothing.
@@ -182,10 +184,10 @@ To turn it on:
    [Prometheus and Grafana on the Mac](#prometheus-and-grafana-on-the-mac).
    An OpenTelemetry Collector does as well.
 2. Name its endpoint in `settings.json`, without `/v1/metrics`. For the
-   repository's Prometheus, which takes no logs:
+   repository's Prometheus, which takes neither logs nor traces:
 
    ```json
-   {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false}}
+   {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false, "traces": false}}
    ```
 
 `coxd` reads the setting when it starts, as it does `phone`, so it
@@ -197,7 +199,8 @@ as the service `coxd`. Set `OTEL_METRIC_EXPORT_INTERVAL`, in
 milliseconds, to send more often. The phone's page posts what it
 measures of itself to `coxd` every few seconds, and `coxd` sends it with
 its own. The log records go to `<endpoint>/v1/logs`: see
-[What is logged](#what-is-logged).
+[What is logged](#what-is-logged). The traces go to
+`<endpoint>/v1/traces`: see [What is traced](#what-is-traced).
 
 #### What is told
 
@@ -269,10 +272,67 @@ the log file only, so a send that fails makes no record to send.
 The endpoint has to take OTLP logs at `/v1/logs`, as an OpenTelemetry
 Collector, Grafana Alloy or the `grafana/otel-lgtm` image does, with a
 Loki behind it. The repository's Prometheus takes metrics only, so with
-it alone turn the logs off:
+it alone turn the logs off, with `"logs": false`.
+
+#### What is traced
+
+`coxd` sends a trace of each turn of each chat's agent to
+`<endpoint>/v1/traces`, as the service `coxd`, with the `host.name` and
+the `service.instance.id` the metrics have. Every turn is traced: none
+is sampled out. A trace is made of spans, each with a name, when it
+started and how long it took:
+
+| Span | Under | Tells | Carries |
+| --- | --- | --- | --- |
+| `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
+| `first_output` | `turn` | The wait until the agent first said or did something. | |
+| `tool_call` | `turn` | A tool call, with its wait for your permission. | `tool` and `result`, as `cox.agent.tool.calls` has them. `waited`, the seconds of it that waited for your permission. |
+| `wait` | the `tool_call` it asked permission for, or `turn` | The wait for you to answer a permission request or a question. | `asked`, `permission` or `question`. `answered`, whether you did before the turn ended. |
+| `compaction` | `turn` | A compaction of the agent's context in the turn. It has no length when the agent told none. | `trigger` and `result`, as `cox.agent.compactions` has them. |
+| `agent_start` | nothing | An agent's start, from when Cox started it to its session, or to its failure. | `opened`, as `cox.agent.start.duration` has it, unless it failed. |
+| `connect` | `agent_start` | Finding the agent's program, starting it and connecting to it. | |
+| `open_session` | `agent_start` | What the agent does from there to its session, as logging in. | |
+| `trigger_run` | nothing | A trigger's run in a chat, from its start to its result. | `on`, `by` and `scope`, as `cox.trigger.fires` has them. `result`, as `cox.trigger.run.duration` has it. |
+
+A span that tells a failure has the status `error`: a turn that ended
+`failed` or `limited`, a tool call that failed, a compaction that
+failed, an agent that did not start, and a trigger's run that did not
+pass.
+
+Every span also carries `chat`, the number of its chat, and `project`,
+as a label tells it: the name of the chat's project, or `other`.
+`"chats": false` keeps the first out, and `"projects": false` tells
+every project as `other`.
+
+A span carries nothing else. A tool call is told by its kind and how it
+ended. Its title, its arguments, a command's text, a file's name, a
+chat's title, a question's or an answer's words, and anything you or an
+agent typed or said are in no span: an attribute holds a word of a list
+in Cox's code, a number, or whether something is so.
+
+The first turn of a subagent names the turn in which the agent that
+opened it asked for it, as a link. It is not under that turn, since a
+subagent may work on after the turn that asked for it ended.
+
+A warning or an error `coxd` logs with a chat's number while a turn of
+that chat runs carries that turn's trace, so that Grafana goes from the
+record to the trace. `coxd` learns which turn runs each time its main
+loop settles, so a record said in the first instant of a turn may carry
+none.
+
+The spans under a turn are sent as each ends, and the turn's own as it
+ends, so a turn `coxd` did not live to see the end of leaves its spans
+with no `turn` above them. They are sent in batches of 512 at the most,
+every five seconds while there are any, on a thread of their own. When
+the endpoint does not take them, 2048 wait, and the spans that end
+beyond that are not sent: nothing waits for the endpoint.
+
+The endpoint has to take OTLP traces at `/v1/traces`, as an
+OpenTelemetry Collector, Grafana Alloy or the `grafana/otel-lgtm` image
+does, with a Tempo behind it. To send no traces, and the rest as before:
 
 ```json
-{"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false}}
+{"telemetry": {"endpoint": "http://127.0.0.1:4318", "traces": false}}
 ```
 
 #### The instruments
@@ -308,7 +368,7 @@ now.
 | `cox.daemon.disk.size` | gauge | By | `kept` | How much what Cox keeps takes on disk, by kind: `chats`, `logs`, `media`, `stage`, `sketches`, `indexes`, `downloads`, `playgrounds`, in the [data folder](#the-data-folder), and `worktrees`, in the projects. |
 | `cox.daemon.disk.measure.duration` | histogram | s | `kept` | How long `coxd` took to measure a kind. |
 | `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
-| `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics` or `logs`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
+| `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics`, `logs` or `traces`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
 | `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
 | `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
