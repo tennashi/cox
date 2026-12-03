@@ -2900,8 +2900,11 @@ impl Store {
     /// whose agent was sent a line, by the human or by Cox, after their
     /// last turn ended, which coxd went before the turn it started
     /// ended, as at the last entry kept, for [`COXD_WENT`]. A chat with no
-    /// turn's end kept, as one an older Cox kept, is not cut off, nor is a
-    /// copy of a chat that runs elsewhere, whose turns the Cox there ends.
+    /// turn's end kept is cut off so when it was sent a line, as its first
+    /// turn was cut, unless it was opened before the first turn's end
+    /// kept, or none is, as in what an older Cox kept; nor is a copy of a
+    /// chat that runs
+    /// elsewhere, whose turns the Cox there ends.
     ///
     /// # Errors
     ///
@@ -2914,7 +2917,14 @@ impl Store {
                  AND turns.chat NOT IN (SELECT chat FROM away) AND turns.rowid = (
                  SELECT rowid FROM turns AS later WHERE later.chat = turns.chat
                  ORDER BY at DESC, rowid DESC LIMIT 1)
-             ORDER BY turns.chat",
+             UNION ALL
+             -- Those with no turn's end yet, as if one ended as they opened.
+             SELECT chats.id, chats.created - 1, 'done', NULL FROM chats
+             WHERE chats.resolved_at IS NULL
+                 AND chats.id NOT IN (SELECT chat FROM away)
+                 AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.chat = chats.id)
+                 AND chats.created >= (SELECT min(at) FROM turns)
+             ORDER BY 1",
         )?;
         let ends = last
             .query_map([], |row| {
@@ -2935,10 +2945,9 @@ impl Store {
         )?;
         let mut cut = Vec::new();
         for (chat, end) in ends {
-            if end.how.cuts_off() {
-                cut.push((chat, end));
-                continue;
-            }
+            // A line sent since the last turn ended, as after one cut off,
+            // started a turn coxd went under, whatever ended the last.
+            let mut went = None;
             let mut rows = since.query([chat.0])?;
             let mut last_at = None;
             while let Some(row) = rows.next()? {
@@ -2948,16 +2957,18 @@ impl Store {
                 }
                 last_at.get_or_insert(at);
                 if row.get::<_, bool>(1)? {
-                    cut.push((
-                        chat,
-                        TurnEnd {
-                            at: last_at.unwrap_or(at),
-                            how: Ended::Closed,
-                            why: Some(COXD_WENT.to_owned()),
-                        },
-                    ));
+                    went = Some(TurnEnd {
+                        at: last_at.unwrap_or(at),
+                        how: Ended::Closed,
+                        why: Some(COXD_WENT.to_owned()),
+                    });
                     break;
                 }
+            }
+            match went {
+                Some(went) => cut.push((chat, went)),
+                None if end.how.cuts_off() => cut.push((chat, end)),
+                None => {}
             }
         }
         Ok(cut)
@@ -3985,21 +3996,56 @@ mod tests {
                 }),
             )
             .unwrap();
-        // Never a turn kept, as of an older Cox.
+        // Never a turn kept, as of an older Cox, opened before any turn's
+        // end was kept.
         let old = chat("old");
         store
             .keep_entry(old, 0, &Entry::Human("Hi.".to_owned()))
             .unwrap();
+        store
+            .connection
+            .execute("UPDATE chats SET created = 5 WHERE id = ?1", [old.0])
+            .unwrap();
+        // Sent its first line, with no end after it: coxd went as its
+        // first turn ran.
+        let first = chat("first");
+        store
+            .keep_entry(first, 0, &Entry::Human("Look.".to_owned()))
+            .unwrap();
+        // Opened, and sent nothing yet.
+        chat("unsent");
+        // Its turn hit a limit, then it was sent a line, with no end
+        // after it: coxd went as that turn ran.
+        let again_went = chat("again went");
+        store
+            .keep_turn_end(again_went, &end(10, Ended::Limited))
+            .unwrap();
+        store
+            .keep_entry(again_went, 0, &Entry::Human("Go on.".to_owned()))
+            .unwrap();
 
         let cut = store.cut_off().unwrap();
-        assert_eq!(cut.len(), 2, "{cut:?}");
+        assert_eq!(cut.len(), 4, "{cut:?}");
         assert_eq!(cut[0], (limited, hit));
-        assert_eq!(cut[1].0, went);
-        assert_eq!(cut[1].1.how, Ended::Closed);
-        assert_eq!(cut[1].1.why.as_deref(), Some(COXD_WENT));
-        assert!(cut[1].1.at > 10);
+        for (at, chat) in [(1, went), (2, first), (3, again_went)] {
+            assert_eq!(cut[at].0, chat);
+            assert_eq!(cut[at].1.how, Ended::Closed);
+            assert_eq!(cut[at].1.why.as_deref(), Some(COXD_WENT));
+            assert!(cut[at].1.at > 10);
+        }
         assert!(Ended::Limited.cuts_off() && Ended::Closed.cuts_off());
         assert!(!Ended::Done.cuts_off() && !Ended::Stopped.cuts_off());
+    }
+
+    #[test]
+    fn no_chat_is_cut_off_in_what_a_cox_that_kept_no_turn_s_end_kept() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        store
+            .keep_entry(chat, 0, &Entry::Human("hello".to_owned()))
+            .unwrap();
+
+        assert_eq!(store.cut_off().unwrap(), []);
     }
 
     #[test]
