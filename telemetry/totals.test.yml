@@ -1,0 +1,160 @@
+{
+  "rule_files": [],
+  "evaluation_interval": "1m",
+  "tests": [
+    {
+      "interval": "20s",
+      "input_series": [
+        {
+          "series": "c{case=\"began\"}",
+          "values": "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 2 2 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3"
+        },
+        {
+          "series": "c{case=\"before\"}",
+          "values": "5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 6 6 6 6 6 6 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8"
+        },
+        {
+          "series": "c{case=\"reset\"}",
+          "values": "5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 6 6 6 _ _ _ _ _ 1 1 1 1 1 1 1 2 2 2 2 2 2 2 2 2"
+        },
+        {
+          "series": "c{case=\"asleep\"}",
+          "values": "500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 501 501 501 501 501 501 501 501 501 501"
+        },
+        {
+          "series": "c{case=\"asleep_then_restarted\"}",
+          "values": "500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 1 1 1 1 1 1 1 1 1"
+        },
+        {
+          "series": "c{case=\"dollars\"}",
+          "values": "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0.12 0.12 0.12 0.12 0.12 0.12 0.12 0.3 0.3 0.3 0.3 0.3 0.3 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34 0.34"
+        },
+        {
+          "series": "c{case=\"restarted_as_high\"}",
+          "values": "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 _ _ 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "round(sum_over_time(((c{case=\"began\"} - last_over_time(c{case=\"began\"}[7d] offset 1m)) >= 0 or c{case=\"began\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"began\"}",
+              "value": 3000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"before\"} - last_over_time(c{case=\"before\"}[7d] offset 1m)) >= 0 or c{case=\"before\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"before\"}",
+              "value": 3000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"reset\"} - last_over_time(c{case=\"reset\"}[7d] offset 1m)) >= 0 or c{case=\"reset\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"reset\"}",
+              "value": 3000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"asleep\"} - last_over_time(c{case=\"asleep\"}[7d] offset 1m)) >= 0 or c{case=\"asleep\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"asleep\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"asleep_then_restarted\"} - last_over_time(c{case=\"asleep_then_restarted\"}[7d] offset 1m)) >= 0 or c{case=\"asleep_then_restarted\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"asleep_then_restarted\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"dollars\"} - last_over_time(c{case=\"dollars\"}[7d] offset 1m)) >= 0 or c{case=\"dollars\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"dollars\"}",
+              "value": 340000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"restarted_as_high\"} - last_over_time(c{case=\"restarted_as_high\"}[7d] offset 1m)) >= 0 or c{case=\"restarted_as_high\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"restarted_as_high\"}",
+              "value": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "interval": "3600s",
+      "input_series": [
+        {
+          "series": "c{case=\"a_night_asleep\"}",
+          "values": "500 _ _ _ _ _ _ _ _ _ 501"
+        },
+        {
+          "series": "c{case=\"a_night_then_restarted\"}",
+          "values": "500 _ _ _ _ _ _ _ _ _ 1"
+        },
+        {
+          "series": "c{case=\"away_longer_than_the_look_back\"}",
+          "values": "500 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 501"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "round(sum_over_time(((c{case=\"a_night_asleep\"} - last_over_time(c{case=\"a_night_asleep\"}[7d] offset 1m)) >= 0 or c{case=\"a_night_asleep\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "36000s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"a_night_asleep\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"a_night_then_restarted\"} - last_over_time(c{case=\"a_night_then_restarted\"}[7d] offset 1m)) >= 0 or c{case=\"a_night_then_restarted\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "36000s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"a_night_then_restarted\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"away_longer_than_the_look_back\"} - last_over_time(c{case=\"away_longer_than_the_look_back\"}[7d] offset 1m)) >= 0 or c{case=\"away_longer_than_the_look_back\"} * 1)[10m:1m]) * 1e6)",
+          "eval_time": "691200s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"away_longer_than_the_look_back\"}",
+              "value": 501000000.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

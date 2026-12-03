@@ -20,16 +20,18 @@
 //! the window's edges, so three turns read as 3.10, then 3.12 as the
 //! window moves, and a series that began in the window reads as more
 //! than it holds. A total reads the counter `X` at steps of [`STEP`], in
-//! a subquery, and adds up what it rose by from each step to the next:
+//! a subquery, and adds up what it rose by from each step to the next
+//! (see [`total`]):
 //!
 //! ```text
-//! sum_over_time(((X - X offset 1m) >= 0 or X * 1)[$__range:1m])
+//! sum_over_time(((X - last_over_time(X[7d] offset 1m)) >= 0 or X * 1)[$__range:1m])
 //! ```
 //!
-//! At a step where the counter is not below what it was a step before,
-//! it rose by the difference. At a step where it is below, coxd started
-//! again, and the counter counted all it holds since. At a step where it
-//! held nothing a step before, the series began, and it holds all it
+//! At each step, the counter is held against the last value it had at
+//! or before the step before, from as far back as [`LOOK_BACK`]. Where
+//! it is not below that, it rose by the difference. Where it is below,
+//! coxd started again, and the counter counted all it holds since. Where
+//! it had no value that far back, the series began, and it holds all it
 //! counted. `or` takes `X` where the difference has nothing to say, and
 //! `* 1` drops `X`'s name, which the difference has not, so that the two
 //! make one series. The differences add up to what the counter rose by
@@ -37,21 +39,37 @@
 //! at or before its end: a total of whole events is whole, and the
 //! window's edges fall on whole minutes.
 //!
-//! The step is a fixed minute, not Grafana's `$__interval`: a step
-//! longer than Prometheus's five minutes of lookback would find a
-//! counter holding nothing, and count all it holds again. A shorter one
-//! reads the same total with more steps.
+//! The value before a step comes from as far back as a week, not from
+//! Prometheus's five minutes of lookback, because coxd sends nothing
+//! while the Mac sleeps or is away from the endpoint, and sends what it
+//! counted since it started once it is back: held against nothing, the
+//! counter would count all of it again. A week covers a night, a weekend
+//! and a week away. In a subquery, the look-back slides from step to
+//! step, so it holds a week of samples of each series, and does not read
+//! them again at each step.
 //!
-//! What values alone cannot tell: Prometheus answers a counter's last
-//! value for five minutes after its last sample. A coxd that starts
-//! again within them, whose counter's first value is not below the last
-//! value of the coxd before, reads as one that went on, and only the
-//! difference is counted. Prometheus's own detection of a reset reads
-//! values the same way. With `created-timestamp-zero-ingestion`, as
-//! `telemetry/compose.yaml` runs Prometheus, a counter is told as zero
-//! at the time coxd started, and a step falls between that and its first
-//! value, since coxd first sends what it counted a minute after it
-//! starts, unless `OTEL_METRIC_EXPORT_INTERVAL` says sooner.
+//! The step is a fixed minute, not Grafana's `$__interval`: a step
+//! longer than the five minutes of lookback would miss what a counter
+//! held at its end. A shorter one reads the same total with more steps.
+//!
+//! What values alone cannot tell:
+//!
+//! - A counter back after more than [`LOOK_BACK`] with no value, as
+//!   from a Mac away for longer, reads as one that began: it counts all
+//!   coxd counted since it started.
+//! - A coxd that starts again, whose counter's first value is not below
+//!   the last value of the coxd before, reads as one that went on, and
+//!   only the difference is counted. Prometheus's own detection of a
+//!   reset reads values the same way. With
+//!   `created-timestamp-zero-ingestion`, as `telemetry/compose.yaml` runs
+//!   Prometheus, a counter is told as zero at the time coxd started, and
+//!   a step falls between that and its first value, since coxd first
+//!   sends what it counted a minute after it starts, unless
+//!   `OTEL_METRIC_EXPORT_INTERVAL` says sooner.
+//!
+//! [`cases`] are what a total reads in each of these, written as
+//! `telemetry/totals.test.yml` for `promtool test rules`, which a test
+//! keeps as what the module makes.
 
 use serde_json::{Value, json};
 
@@ -110,6 +128,15 @@ fn dashboards() -> Vec<Dashboard> {
     ]
 }
 
+/// Where the repository holds the cases of a total.
+const TOTALS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../telemetry/totals.test.yml"
+);
+
+/// The cases of a total as the repository holds them.
+const TOTALS_KEPT: &str = include_str!("../../../../telemetry/totals.test.yml");
+
 /// The environment variable that has the test write the files.
 const WRITE: &str = "COX_WRITE_DASHBOARD";
 
@@ -121,6 +148,19 @@ fn prometheus() -> Value {
 /// The step at which a total over a window reads a counter (see the
 /// module's doc).
 const STEP: &str = "1m";
+
+/// How far before each step a total looks for the counter's last value
+/// (see the module's doc).
+const LOOK_BACK: &str = "7d";
+
+/// What the counter `counter` rose by over `window`, a series for each of
+/// its own, as the module's doc says.
+fn total(counter: &str, window: &str) -> String {
+    format!(
+        "sum_over_time((({counter} - last_over_time({counter}[{LOOK_BACK}] offset {STEP})) >= 0 \
+         or {counter} * 1)[{window}:{STEP}])"
+    )
+}
 
 /// What a query tells of a histogram.
 #[derive(Clone, Copy)]
@@ -300,13 +340,8 @@ impl Query {
         let over = |function: &str, part: &str, by: String| {
             format!("sum{by}({function}({}[{window}]))", self.series(part))
         };
-        let total = |part: &str, by: String| {
-            let counter = self.series(part);
-            format!(
-                "sum{by}(sum_over_time((({counter} - {counter} offset {STEP}) >= 0 \
-                 or {counter} * 1)[{window}:{STEP}]))"
-            )
-        };
+        let summed =
+            |part: &str, by: String| format!("sum{by}({})", total(&self.series(part), window));
         match self.asked {
             Asked::Histogram(_, Measure::Quantile(of_hundred)) => format!(
                 "histogram_quantile({}, {})",
@@ -315,9 +350,9 @@ impl Query {
             ),
             Asked::Histogram(_, Measure::Total) => over("rate", "sum", keys(None)),
             Asked::Histogram(_, Measure::Events) => over("rate", "count", keys(None)),
-            Asked::Histogram(_, Measure::Number) => total("count", keys(None)),
+            Asked::Histogram(_, Measure::Number) => summed("count", keys(None)),
             Asked::Counter(_, Counted::Rate) => over("rate", "total", keys(None)),
-            Asked::Counter(_, Counted::Sum) => total("total", keys(None)),
+            Asked::Counter(_, Counted::Sum) => summed("total", keys(None)),
             Asked::Counter(_, Counted::Hourly) => {
                 format!("{} * 3600", over("rate", "total", keys(None)))
             }
@@ -1196,7 +1231,7 @@ fn a_query_asks_for_a_long_time_a_counter_and_a_gauge_each_in_its_own_way() {
     assert_eq!(
         started.expr("$__range"),
         "sum(sum_over_time(((cox_daemon_starts_total{instance=~\"$machine\"} - \
-         cox_daemon_starts_total{instance=~\"$machine\"} offset 1m) >= 0 or \
+         last_over_time(cox_daemon_starts_total{instance=~\"$machine\"}[7d] offset 1m)) >= 0 or \
          cox_daemon_starts_total{instance=~\"$machine\"} * 1)[$__range:1m]))"
     );
     assert_eq!(started.unit(), "none");
@@ -1223,8 +1258,9 @@ fn a_query_asks_for_what_the_agents_do_by_the_project_chosen() {
         ended.expr("$__range"),
         "sum by (ended) (sum_over_time(((\
          cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} - \
-         cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} \
-         offset 1m) >= 0 or \
+         last_over_time(\
+         cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"}\
+         [7d] offset 1m)) >= 0 or \
          cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} \
          * 1)[$__range:1m]))"
     );
@@ -1337,5 +1373,188 @@ fn a_bar_named_by_the_values_of_labels_has_its_name_above_it() {
     assert_eq!(
         placed("cox-phone.json", "Cold start: how long until each phase"),
         "left"
+    );
+}
+
+/// A counter's samples, a sample every `every` seconds from none, and
+/// what a total of it over `window` is to read at `at` seconds.
+struct Case {
+    name: &'static str,
+    every: u64,
+    /// The value of each sample, or none where coxd sent none.
+    samples: Vec<Option<f64>>,
+    at: u64,
+    window: &'static str,
+    reads: f64,
+}
+
+/// A counter's samples every `every` seconds up to `until` minutes,
+/// each the value of the first of `held`, as `(from, to, value)` in
+/// minutes, that holds it, or none.
+fn samples(every: u64, until: u64, held: &[(u64, u64, f64)]) -> Vec<Option<f64>> {
+    (0..=until * 60 / every)
+        .map(|at| at * every)
+        .map(|at| {
+            held.iter()
+                .find(|(from, to, _)| from * 60 <= at && at <= to * 60)
+                .map(|(_, _, value)| *value)
+        })
+        .collect()
+}
+
+/// What a total reads of a counter in each case it can be in: those it
+/// reads right, and those values alone cannot tell (see the module's
+/// doc).
+fn cases() -> Vec<Case> {
+    let minutes = |name, held: &[(u64, u64, f64)], reads| Case {
+        name,
+        every: 20,
+        samples: samples(20, 15, held),
+        at: 15 * 60,
+        window: "10m",
+        reads,
+    };
+    let hours = |name, held: &[(u64, u64, f64)], hours: u64, reads| Case {
+        name,
+        every: 3600,
+        samples: samples(3600, hours * 60, held),
+        at: hours * 3600,
+        window: "10m",
+        reads,
+    };
+    vec![
+        // a series that began in the window counts all it holds
+        minutes("began", &[(6, 8, 1.0), (8, 10, 2.0), (10, 15, 3.0)], 3.0),
+        // a series that held 5 before the window counts what it rose by
+        minutes("before", &[(0, 7, 5.0), (7, 9, 6.0), (9, 15, 8.0)], 3.0),
+        // coxd stops at 8m and starts again: 5 to 6, then 1 and 2 afresh
+        minutes(
+            "reset",
+            &[(0, 7, 5.0), (7, 8, 6.0), (10, 12, 1.0), (12, 15, 2.0)],
+            3.0,
+        ),
+        // coxd sends nothing for six minutes, then what it counted since it
+        // started
+        minutes("asleep", &[(0, 6, 500.0), (12, 15, 501.0)], 1.0),
+        // coxd sends nothing for six minutes, then starts again and counts 1
+        minutes(
+            "asleep_then_restarted",
+            &[(0, 6, 500.0), (12, 15, 1.0)],
+            1.0,
+        ),
+        // 0.12, 0.30 and 0.34 dollars spent read as 0.34
+        minutes(
+            "dollars",
+            &[(6, 8, 0.12), (8, 10, 0.3), (10, 15, 0.34)],
+            0.34,
+        ),
+        // values cannot tell: coxd starts again within five minutes and
+        // counts 1, as it had, which reads as nothing more
+        minutes("restarted_as_high", &[(0, 6, 1.0), (7, 15, 1.0)], 0.0),
+        // coxd sends nothing for ten hours, then what it counted since it
+        // started
+        hours(
+            "a_night_asleep",
+            &[(0, 0, 500.0), (600, 600, 501.0)],
+            10,
+            1.0,
+        ),
+        // coxd sends nothing for ten hours, then starts again and counts 1
+        hours(
+            "a_night_then_restarted",
+            &[(0, 0, 500.0), (600, 600, 1.0)],
+            10,
+            1.0,
+        ),
+        // values cannot tell: coxd sends nothing for eight days, longer than
+        // the look-back, and all it counted since it started reads as new
+        hours(
+            "away_longer_than_the_look_back",
+            &[(0, 0, 500.0), (192 * 60, 192 * 60, 501.0)],
+            192,
+            501.0,
+        ),
+    ]
+}
+
+/// The cases as `promtool test rules` reads them: JSON, which YAML reads
+/// as it is. Values are told in millionths, so that a sum of dollars is
+/// whole to compare.
+fn totals_test() -> Value {
+    let cases = cases();
+    let mut everies: Vec<u64> = cases.iter().map(|case| case.every).collect();
+    everies.dedup();
+    let tests: Vec<Value> = everies
+        .iter()
+        .map(|every| {
+            let of: Vec<&Case> = cases.iter().filter(|case| case.every == *every).collect();
+            let series = |case: &Case| format!("c{{case=\"{}\"}}", case.name);
+            json!({
+                "interval": format!("{every}s"),
+                "input_series": of.iter().map(|case| {
+                    let values: Vec<String> = case
+                        .samples
+                        .iter()
+                        .map(|sample| sample.map_or_else(|| "_".to_owned(), |value| value.to_string()))
+                        .collect();
+                    json!({"series": series(case), "values": values.join(" ")})
+                }).collect::<Vec<_>>(),
+                "promql_expr_test": of.iter().map(|case| json!({
+                    "expr": format!("round({} * 1e6)", total(&series(case), case.window)),
+                    "eval_time": format!("{}s", case.at),
+                    "exp_samples": [{
+                        "labels": format!("{{case=\"{}\"}}", case.name),
+                        "value": (case.reads * 1e6).round(),
+                    }],
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({"rule_files": [], "evaluation_interval": "1m", "tests": tests})
+}
+
+#[test]
+fn the_cases_of_a_total_in_the_repository_are_what_the_module_makes() {
+    let made = totals_test();
+    if std::env::var_os(WRITE).is_some() {
+        let mut text = serde_json::to_string_pretty(&made).unwrap();
+        text.push('\n');
+        std::fs::write(TOTALS, text).unwrap();
+        return;
+    }
+    assert!(
+        serde_json::from_str::<Value>(TOTALS_KEPT).ok() == Some(made),
+        "telemetry/totals.test.yml is not what crates/coxd/src/telemetry/dashboard.rs \
+         makes: write it again with `{WRITE}=1 cargo test -p coxd telemetry::dashboard`"
+    );
+}
+
+#[test]
+fn a_total_of_a_panel_reads_as_its_cases_do() {
+    let turns = Query::of(Histogram::TurnDuration, Measure::Number, &[&ENDED]);
+    let counter = turns.series("count");
+    assert_eq!(
+        turns.expr("$__range"),
+        format!("sum by (ended) ({})", total(&counter, "$__range"))
+    );
+    assert!(
+        totals_test()
+            .to_string()
+            .contains(&total("c{case=\\\"asleep\\\"}", "10m"))
+    );
+}
+
+#[test]
+fn the_documentation_checks_the_cases_with_the_prometheus_of_the_compose_file() {
+    let compose = include_str!("../../../../telemetry/compose.yaml");
+    let documentation = include_str!("../../../../docs/configuration.md");
+    let image = compose
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("image: "))
+        .find(|image| image.starts_with("prom/prometheus:"))
+        .unwrap();
+    assert!(
+        documentation.contains(&format!("{image} test rules /t/totals.test.yml")),
+        "docs/configuration.md does not check the cases of a total with {image}"
     );
 }

@@ -339,7 +339,18 @@ at a time, as the dashboards do, and as the doc comment of
 
 ```sh
 curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
-  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - cox_agent_turn_duration_seconds_count offset 1m) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
+  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - last_over_time(cox_agent_turn_duration_seconds_count[7d] offset 1m)) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
+```
+
+[`totals.test.yml`](../telemetry/totals.test.yml) holds what such a
+total reads in each case it can be in, as when the Mac slept or `coxd`
+started again. `dashboard.rs` writes it with the dashboards. To check
+the cases with the Prometheus of the compose file, run this in the
+repository:
+
+```sh
+docker run --rm -v "$PWD/telemetry:/t:ro" --entrypoint promtool \
+  prom/prometheus:v3.16.0 test rules /t/totals.test.yml
 ```
 
 The containers start again by themselves when Docker starts, as after

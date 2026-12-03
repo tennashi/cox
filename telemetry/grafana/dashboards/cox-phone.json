@@ -1551,7 +1551,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(sum_over_time(((cox_daemon_starts_total{instance=~\"$machine\"} - cox_daemon_starts_total{instance=~\"$machine\"} offset 1m) >= 0 or cox_daemon_starts_total{instance=~\"$machine\"} * 1)[$__range:1m]))",
+              "expr": "sum(sum_over_time(((cox_daemon_starts_total{instance=~\"$machine\"} - last_over_time(cox_daemon_starts_total{instance=~\"$machine\"}[7d] offset 1m)) >= 0 or cox_daemon_starts_total{instance=~\"$machine\"} * 1)[$__range:1m]))",
               "legendFormat": "starts",
               "instant": true,
               "range": false

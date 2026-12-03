@@ -144,7 +144,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} - cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} offset 1m) >= 0 or cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
+          "expr": "sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} - last_over_time(cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"}[7d] offset 1m)) >= 0 or cox_agent_turn_duration_seconds_count{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
           "legendFormat": "{{ended}}",
           "instant": true,
           "range": false
@@ -433,7 +433,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (project) (sum_over_time(((cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} - cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} offset 1m) >= 0 or cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
+          "expr": "sum by (project) (sum_over_time(((cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} - last_over_time(cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"}[7d] offset 1m)) >= 0 or cox_agent_cost_total{instance=~\"$machine\", project=~\"$project\"} * 1)[$__range:1m]))",
           "legendFormat": "{{project}}",
           "instant": true,
           "range": false
