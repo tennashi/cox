@@ -118,6 +118,7 @@ impl Awake {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
     use std::time::Duration;
 
     use super::Awake;
