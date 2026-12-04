@@ -277,22 +277,38 @@ pub fn hows(folder: &Path) -> Result<HashMap<PathBuf, How>, String> {
 /// The top of the worktree `folder` is in, what its files changed since,
 /// and the commit or tree that is, for Git to tell what changed from it.
 fn since(folder: &Path) -> Result<(PathBuf, Since, String), String> {
-    let top = PathBuf::from(git::raw(folder, &["rev-parse", "--show-toplevel"])?.trim());
-    let empty = git::raw(&top, &["hash-object", "-t", "tree", "/dev/null"])?;
-    let empty = empty.trim();
-    let (since, from) = if let Some(start) = commit(&top, START) {
-        let since = if start == empty {
+    // The top of the worktree comes with each commit asked for, so that a
+    // page that reads what changed every few seconds starts Git twice, not
+    // four times.
+    let at = |name: &str| {
+        let told = git::raw(
+            folder,
+            &["rev-parse", "--show-toplevel", "--verify", "--quiet", name],
+        )
+        .ok()?;
+        let mut lines = told.lines().map(str::trim);
+        let top = PathBuf::from(lines.next()?);
+        let commit = lines.next().filter(|commit| !commit.is_empty())?.to_owned();
+        Some((top, commit))
+    };
+    let empty = |top: &Path| {
+        git::raw(top, &["hash-object", "-t", "tree", "/dev/null"])
+            .map(|empty| empty.trim().to_owned())
+    };
+    if let Some((top, start)) = at(START) {
+        let since = if start == empty(&top)? {
             Since::Nothing
         } else {
             Since::Start(short(&start))
         };
-        (since, start)
-    } else if let Some(head) = commit(&top, "HEAD") {
-        (Since::Head(short(&head)), head)
-    } else {
-        (Since::Nothing, empty.to_owned())
-    };
-    Ok((top, since, from))
+        return Ok((top, since, start));
+    }
+    if let Some((top, head)) = at("HEAD") {
+        return Ok((top, Since::Head(short(&head)), head));
+    }
+    let top = PathBuf::from(git::raw(folder, &["rev-parse", "--show-toplevel"])?.trim());
+    let empty = empty(&top)?;
+    Ok((top, Since::Nothing, empty))
 }
 
 /// Marks where a sketch starts in the worktree at `folder`: at its last

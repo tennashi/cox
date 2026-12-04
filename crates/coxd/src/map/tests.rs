@@ -911,3 +911,25 @@ fn an_index_that_cannot_be_read_as_the_map_is_drawn_leaves_it_incomplete() {
     // Read now, as it is still kept.
     assert_eq!(fake.settled(&root).state, State::Ready);
 }
+
+#[test]
+fn the_code_checked_out_is_the_commit_and_the_folder_within_its_repository() {
+    let root = TempDir::new();
+    let commit = repository(&root);
+    std::fs::create_dir_all(root.join("app/src")).unwrap();
+
+    let top = index::Code::checked_out(&root).unwrap();
+    let inner = index::Code::checked_out(&root.join("app/src")).unwrap();
+
+    assert_eq!(
+        (top.commit.as_str(), top.within.as_str()),
+        (commit.as_str(), "")
+    );
+    assert_eq!(
+        (inner.commit.as_str(), inner.within.as_str()),
+        (commit.as_str(), "app/src/")
+    );
+    let empty = TempDir::new();
+    run_git(&empty, &["init", "-q"]).unwrap();
+    assert!(index::Code::checked_out(&empty).is_err(), "no commit yet");
+}
