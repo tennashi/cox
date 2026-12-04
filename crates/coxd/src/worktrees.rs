@@ -381,10 +381,10 @@ pub fn make_or_take_over(
         ));
     }
     let standing = standing(&planned.repository, &worktree.path)?;
-    if standing.changed > 0 {
+    if standing.changed + standing.loose > 0 {
         return Err(format!(
             "the worktree at {there} has {} not committed",
-            files_changed(standing.changed)
+            files_changed(standing.changed + standing.loose)
         ));
     }
     git(
