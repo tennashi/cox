@@ -160,17 +160,18 @@ pub async fn connect<T>(
         .on_receive_notification(
             async |notification: UntypedMessage, cx| {
                 // ACP's schema has no async task updates, so they come
-                // ahead of it; the rest goes on to it.
-                match async_task(&notification) {
-                    Some(told) => {
-                        deliver(&updates, Received::Update(Update::Task(told)));
-                        Ok(Handled::Yes)
-                    }
-                    None => Ok(Handled::No {
+                // ahead of it, even one that tells nothing Cox shows; the
+                // rest goes on to it.
+                if !of_async_task(&notification) {
+                    return Ok(Handled::No {
                         message: (notification, cx),
                         retry: false,
-                    }),
+                    });
                 }
+                if let Some(told) = async_task(&notification) {
+                    deliver(&updates, Received::Update(Update::Task(told)));
+                }
+                Ok(Handled::Yes)
             },
             agent_client_protocol::on_receive_notification!(),
         )
@@ -715,6 +716,18 @@ fn async_tasks_capability() -> Meta {
         unreachable!("the capability is an object");
     };
     meta
+}
+
+/// Whether `notification` is a `session/update` of `claude-agent-acp`'s
+/// async tasks, of whatever kind.
+fn of_async_task(notification: &UntypedMessage) -> bool {
+    notification.method == "session/update"
+        && notification
+            .params
+            .get("update")
+            .and_then(|update| update.get("sessionUpdate"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|kind| kind.starts_with("async_task_"))
 }
 
 /// The async task `notification` tells of, when it is a `session/update`
