@@ -105,6 +105,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
 | `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
+| `telemetry.projects` | `false` keeps the names of your projects out of what is sent: every project is told as `other`. See [What is told](#what-is-told). | `true` |
 | `vim` | `true` makes the keys work as in Vim. See [Vim's keys](#vims-keys). | `false` |
 | `search` | The search engine: the address of its results, from `http://` or `https://`, with `%s` where the words go. Cox searches with it for the words typed in a page's address line, as a browser does (a `?` first searches for whatever follows), in the menu of the stage's +, and after Vim's `:open` or `:tabopen`. One without `%s` is not used. | `https://www.google.com/search?q=%s` |
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
@@ -162,11 +163,11 @@ reached as `agent` is called, the call fails and nothing is opened.
 
 ### Telemetry
 
-`coxd` can send how long its work for the phone's page takes as
-OpenTelemetry metrics, so that you can watch the page's speed in a tool
-such as Grafana. Nothing is sent unless you turn it on: without
-`telemetry.endpoint`, `coxd` measures nothing, opens no connection, and
-the phone's page reports nothing.
+`coxd` can send what it measures of itself, and what the phone's page
+measures of itself, as OpenTelemetry metrics, so that you can watch how
+Cox does in a tool such as Grafana. Nothing is sent unless you turn it
+on: without `telemetry.endpoint`, `coxd` measures nothing, opens no
+connection, and the phone's page reports nothing.
 
 To turn it on:
 
@@ -190,30 +191,63 @@ milliseconds, to send more often. The phone's page posts what it
 measures of itself to `coxd` every few seconds, and `coxd` sends it with
 its own.
 
-Every instrument is a histogram. A label takes only the values listed
-here, and `other` for anything else. No label holds a chat's number, a
-file's name or anything typed.
+#### What is told
 
-| Instrument | Unit | Labels | Measures |
-| --- | --- | --- | --- |
-| `cox.phone.http.duration` | s | `route`, `status` | How long `coxd` took to have its answer to a request of the phone. For the stream of events, until the stream opened. |
-| `cox.phone.http.response.size` | By | `route`, `status` | The size of an answer to the phone, as sent. |
-| `cox.phone.ask.wait` | s | `ask` | How long a request of the phone waited for `coxd`'s main loop. |
-| `cox.phone.sse.event.size` | By | `kind` | The size of an event told to the phone. |
-| `cox.phone.sse.encode.duration` | s | `kind` | How long `coxd` took to write an event for the phone as JSON. |
-| `cox.phone.sse.queue` | 1 | none | How many events waited behind the one `coxd` told the phone. |
-| `cox.daemon.hear.duration` | s | `event` | How long `coxd`'s main loop took over one thing it heard. |
-| `cox.daemon.settle.duration` | s | none | How long the main loop took to settle after it, as listing the chats again. |
-| `cox.daemon.loop.lag` | s | none | How late `coxd`'s one thread came back to a timer. |
-| `cox.daemon.chat.read.duration` | s | none | How long `coxd` took to read a closed chat as it was opened. |
-| `cox.daemon.chat.read.entries` | 1 | none | How many entries that chat held. |
-| `cox.phone.page.cold_start` | s | `client`, `phase` | How long after the page was asked for a cold start reached each phase. Before the answer's first byte: `worker` (the service worker started), `fetch` (the browser began to fetch the page), `dns` (the name was looked up), `connect` (the connection opened), `tls` (TLS was agreed on it), `request` (the request was sent). Then `response`, `dom`, `fcp`, `listing`, `drawn`. A phase that did not happen, as `worker` with no service worker and `tls` over plain HTTP, is not told. |
-| `cox.phone.page.resource.duration` | s | `client`, `file` | How long the browser took to fetch a file of the page. |
-| `cox.phone.page.chat_open` | s | `client`, `phase` | How long after the tap the opening of a chat reached each phase: `listing`, `patch`, `drawn`. |
-| `cox.phone.page.draw.duration` | s | `client`, `view` | How long the page's script took over one draw of `home` or `chat`. |
-| `cox.phone.page.draw.to_paint` | s | `client`, `view` | How long from the start of a draw until the browser had painted it. |
-| `cox.phone.page.sse.parse.duration` | s | `client`, `kind` | How long the page took to parse an event. |
-| `cox.phone.page.lag` | s | `client` | How late a timer of the page's thread fired: the most in each report. |
+What is sent says which `coxd` sent it, so that two machines, or two
+Coxes on one machine, that send to the same endpoint are told apart:
+`host.name` is the machine's name, and `service.instance.id` is the name
+Cox gave its data folder when it first ran, a random one, kept in
+`state/install` there.
+
+A label takes only the values listed here, and `other` for anything
+else. `project` is the one label whose values are not a list: it is the
+name of a project of yours, and `other` for any name `coxd` does not
+know a project by. To keep the names of your projects out, set
+`telemetry.projects` to `false`, and every project is told as `other`:
+
+```json
+{"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "projects": false}}
+```
+
+A chat's number is never a label. A chat's title, a file's name and
+anything you or an agent typed are told nowhere.
+
+#### The instruments
+
+An instrument is of one of three kinds. A histogram sorts each
+measurement into buckets, and tells how long or how large something was
+each time. A counter adds up for as long as `coxd` runs, and tells how
+often something happened. A gauge tells how much of something there is
+now.
+
+| Instrument | Kind | Unit | Labels | Measures |
+| --- | --- | --- | --- | --- |
+| `cox.phone.http.duration` | histogram | s | `route`, `status` | How long `coxd` took to have its answer to a request of the phone. For the stream of events, until the stream opened. |
+| `cox.phone.http.response.size` | histogram | By | `route`, `status` | The size of an answer to the phone, as sent. |
+| `cox.phone.ask.wait` | histogram | s | `ask` | How long a request of the phone waited for `coxd`'s main loop. |
+| `cox.phone.sse.event.size` | histogram | By | `kind` | The size of an event told to the phone. |
+| `cox.phone.sse.encode.duration` | histogram | s | `kind` | How long `coxd` took to write an event for the phone as JSON. |
+| `cox.phone.sse.queue` | histogram | 1 | none | How many events waited behind the one `coxd` told the phone. |
+| `cox.daemon.hear.duration` | histogram | s | `event` | How long `coxd`'s main loop took over one thing it heard. |
+| `cox.daemon.settle.duration` | histogram | s | none | How long the main loop took to settle after it, as listing the chats again. |
+| `cox.daemon.loop.lag` | histogram | s | none | How late `coxd`'s one thread came back to a timer. |
+| `cox.daemon.chat.read.duration` | histogram | s | `project` | How long `coxd` took to read a closed chat as it was opened. |
+| `cox.daemon.chat.read.entries` | histogram | 1 | `project` | How many entries that chat held. |
+| `cox.daemon.run.duration` | histogram | s | none | How long `coxd` had run as it stopped. |
+| `cox.daemon.starts` | counter | {start} | none | How often `coxd` started. |
+| `cox.daemon.projects` | gauge | {project} | none | How many projects `coxd` knows. |
+| `cox.phone.page.cold_start` | histogram | s | `client`, `phase` | How long after the page was asked for a cold start reached each phase. Before the answer's first byte: `worker` (the service worker started), `fetch` (the browser began to fetch the page), `dns` (the name was looked up), `connect` (the connection opened), `tls` (TLS was agreed on it), `request` (the request was sent). Then `response`, `dom`, `fcp`, `listing`, `drawn`. A phase that did not happen, as `worker` with no service worker and `tls` over plain HTTP, is not told. |
+| `cox.phone.page.resource.duration` | histogram | s | `client`, `file` | How long the browser took to fetch a file of the page. |
+| `cox.phone.page.chat_open` | histogram | s | `client`, `phase` | How long after the tap the opening of a chat reached each phase: `listing`, `patch`, `drawn`. |
+| `cox.phone.page.draw.duration` | histogram | s | `client`, `view` | How long the page's script took over one draw of `home` or `chat`. |
+| `cox.phone.page.draw.to_paint` | histogram | s | `client`, `view` | How long from the start of a draw until the browser had painted it. |
+| `cox.phone.page.sse.parse.duration` | histogram | s | `client`, `kind` | How long the page took to parse an event. |
+| `cox.phone.page.lag` | histogram | s | `client` | How late a timer of the page's thread fired: the most in each report. |
+
+A histogram of seconds sorts into buckets from half a millisecond to 30
+seconds, and leaves out a measurement over ten minutes. That of
+`cox.daemon.run.duration` sorts into buckets from a second to eight
+hours, for what takes that long.
 
 `route` is the pattern of the path asked for, such as `/events` or
 `/media/*`. `client` is `ios`, `android` or `other`, read from the
@@ -247,12 +281,20 @@ opening of a chat take until each phase, what `coxd` tells the phone in
 bytes a second, how busy `coxd`'s one thread is, and how long the page's
 draws take. The rows under it are folded, and hold every other
 instrument. **Phone** at the top chooses whose measurements the page's
-panels show: `ios`, `android` or `other`.
+panels show: `ios`, `android` or `other`. **Machine** chooses which
+`coxd`'s measurements every panel shows, when more than one sends to the
+Prometheus: each is called by its machine's name and the first letters
+of its data folder's.
 
 Prometheus names what it keeps of an instrument by the instrument's
 name with `_` for each `.`, then `_seconds` for the unit `s`, `_bytes`
-for `By` and nothing for `1`, then `_bucket`, `_sum` or `_count`. To ask
-how long 95 of 100 cold starts of the last hour took to draw:
+for `By` and nothing for `1` or a unit in braces. For a histogram,
+`_bucket`, `_sum` or `_count` follows, for a counter `_total`, and for a
+gauge nothing: `cox_daemon_starts_total`, `cox_daemon_projects`. It
+keeps `service.instance.id` as the label `instance` of every series, and
+the machine's name as the label `host_name` of the series `target_info`
+with the same `instance`. To ask how long 95 of 100 cold starts of the
+last hour took to draw:
 
 ```sh
 curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \

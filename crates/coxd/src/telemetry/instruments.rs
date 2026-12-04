@@ -1,24 +1,42 @@
 //! The table of what coxd and the phone's page measure of themselves:
-//! each instrument's name, its unit, which sets its buckets, and the
-//! labels a measurement carries, each with the few values it may take.
+//! each instrument's kind and name, its unit, which sets a histogram's
+//! buckets, and the labels a measurement carries, each with the values it
+//! may take.
 //!
 //! The table is the one place that says them. coxd records by
-//! [`Instrument`], and what the page reports is read against the same
-//! table, by the name the page says an instrument by (see
-//! [`Instrument::reported`]). A label's value the table does not list is
-//! told as [`OTHER`], so that neither a path, with a chat's number or a
-//! file's name in it, nor anything a page sends makes a series of its own.
+//! [`Histogram`], [`Counter`] or [`Gauge`], each of which [`Telemetry`]
+//! records in its own way, and what the page reports is read against the
+//! same table, by the name the page says a histogram by (see
+//! [`Histogram::reported`]). A label's value the table does not let
+//! through is told as [`OTHER`], so that neither a path, with a chat's
+//! number or a file's name in it, nor anything a page sends makes a series
+//! of its own. The one label whose values are no list is [`PROJECT`],
+//! which lets through the names of the projects coxd knows.
+//!
+//! [`Telemetry`]: super::Telemetry
 
-/// What a label's value is told as when the table does not list it.
+use std::borrow::Cow;
+
+/// What a label's value is told as when the table does not let it through.
 pub const OTHER: &str = "other";
 
 /// What an instrument counts in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
+    /// A time of the length of a request or a draw: up to ten minutes.
     Seconds,
+    /// A time of the length of a turn, a run of CI or an indexing: from a
+    /// second to hours.
+    LongSeconds,
     Bytes,
-    /// A number of things, as the events that wait in a channel.
+    /// A number of things in a histogram, as the events that wait in a
+    /// channel.
     Count,
+    /// A number of the things a counter or a gauge is of, named as
+    /// OpenTelemetry annotates a unit, as `{project}`. Prometheus leaves
+    /// an annotation out of the name it keeps the instrument by, whereas
+    /// it names a gauge in `1` a ratio.
+    Things(&'static str),
 }
 
 impl Unit {
@@ -26,9 +44,10 @@ impl Unit {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Seconds => "s",
+            Self::Seconds | Self::LongSeconds => "s",
             Self::Bytes => "By",
             Self::Count => "1",
+            Self::Things(things) => things,
         }
     }
 
@@ -41,8 +60,12 @@ impl Unit {
                 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.35, 0.5,
                 0.75, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0,
             ],
+            Self::LongSeconds => vec![
+                1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0,
+                7200.0, 14400.0, 28800.0,
+            ],
             Self::Bytes => (8..=24).map(|power| f64::from(1_u32 << power)).collect(),
-            Self::Count => vec![
+            Self::Count | Self::Things(_) => vec![
                 0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 2000.0, 10000.0,
             ],
         }
@@ -55,9 +78,45 @@ impl Unit {
     pub fn takes(self, value: f64) -> bool {
         let most = match self {
             Self::Seconds => 600.0,
-            Self::Bytes | Self::Count => 1e9,
+            // A year: coxd itself runs for weeks.
+            Self::LongSeconds => 366.0 * 86_400.0,
+            Self::Bytes | Self::Count | Self::Things(_) => 1e9,
         };
         value.is_finite() && (0.0..=most).contains(&value)
+    }
+}
+
+/// The values a label may take.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Values {
+    /// The few the table lists.
+    Listed(&'static [&'static str]),
+    /// The names of the projects coxd knows, as [`ProjectNames`] holds them.
+    Projects,
+}
+
+/// The names of the projects coxd knows, which are all a label of
+/// [`Values::Projects`] lets through: none, when the settings turn the
+/// names off.
+#[derive(Debug, Default)]
+pub struct ProjectNames(Vec<String>);
+
+impl ProjectNames {
+    /// The projects named `names`.
+    pub fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(names.into_iter().map(str::to_owned).collect())
+    }
+
+    /// Whether these are the projects named `names`, in their order.
+    pub fn are<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> bool {
+        self.0.iter().map(String::as_str).eq(names)
+    }
+
+    fn name(&self, said: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .map(String::as_str)
+            .find(|name| *name == said && !name.is_empty())
     }
 }
 
@@ -65,27 +124,47 @@ impl Unit {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Label {
     pub key: &'static str,
-    pub values: &'static [&'static str],
+    pub values: Values,
 }
 
 impl Label {
-    /// The value `said` is told as: itself when the table lists it, else
+    /// The values the table lists for it: none for one whose values are
+    /// no list.
+    #[must_use]
+    pub const fn listed(&self) -> &'static [&'static str] {
+        match self.values {
+            Values::Listed(values) => values,
+            Values::Projects => &[],
+        }
+    }
+
+    /// The value `said` is told as: itself when the table lists it, or
+    /// when it names one of `projects` for a label of theirs, else
     /// [`OTHER`].
     #[must_use]
-    pub fn value(&self, said: &str) -> &'static str {
-        self.values
-            .iter()
-            .find(|value| **value == said)
-            .copied()
-            .unwrap_or(OTHER)
+    pub fn value(&self, said: &str, projects: &ProjectNames) -> Cow<'static, str> {
+        match self.values {
+            Values::Listed(values) => values
+                .iter()
+                .find(|value| **value == said)
+                .map(|value| Cow::Borrowed(*value)),
+            Values::Projects => projects.name(said).map(|name| Cow::Owned(name.to_owned())),
+        }
+        .unwrap_or(Cow::Borrowed(OTHER))
     }
 }
+
+/// The project a measurement is of, by its name: see [`Values::Projects`].
+pub const PROJECT: Label = Label {
+    key: "project",
+    values: Values::Projects,
+};
 
 /// What a phone asked for, as the pattern of its path: a value ending in
 /// `/*` stands for every path under it (see [`route`]).
 pub const ROUTE: Label = Label {
     key: "route",
-    values: &[
+    values: Values::Listed(&[
         "/",
         "/app.js",
         "/app.css",
@@ -116,7 +195,7 @@ pub const ROUTE: Label = Label {
         "/project-icon/*",
         "/map/api/*",
         "/map/*",
-    ],
+    ]),
 };
 
 /// The route a request at `path` is counted under: the value of [`ROUTE`]
@@ -124,10 +203,10 @@ pub const ROUTE: Label = Label {
 /// [`OTHER`].
 #[must_use]
 pub fn route(path: &str) -> &'static str {
-    let whole = ROUTE.values.iter().find(|route| **route == path);
+    let whole = ROUTE.listed().iter().find(|route| **route == path);
     let under = || {
         ROUTE
-            .values
+            .listed()
             .iter()
             .filter(|route| {
                 route
@@ -142,15 +221,15 @@ pub fn route(path: &str) -> &'static str {
 /// The status coxd answered a phone with.
 pub const STATUS: Label = Label {
     key: "status",
-    values: &[
+    values: Values::Listed(&[
         "200", "204", "206", "303", "400", "401", "403", "404", "413", "500", "503",
-    ],
+    ]),
 };
 
 /// What a phone's request asked coxd's main loop for.
 pub const ASK: Label = Label {
     key: "ask",
-    values: &[
+    values: Values::Listed(&[
         "key",
         "standing",
         "pages",
@@ -161,14 +240,15 @@ pub const ASK: Label = Label {
         "map",
         "activity",
         "pulse",
-    ],
+    ]),
 };
 
-/// What coxd's main loop heard: `window` for what a window said, else
-/// the kind of what coxd's own tasks told it.
+/// What coxd's main loop heard: `window` for what a window said, `home`
+/// and `machine` for what a Cox elsewhere said, else the kind of what
+/// coxd's own tasks told it.
 pub const EVENT: Label = Label {
     key: "event",
-    values: &[
+    values: Values::Listed(&[
         "window",
         "agent",
         "asked",
@@ -184,6 +264,7 @@ pub const EVENT: Label = Label {
         "cancel",
         "attach",
         "detach",
+        "glanced",
         "view",
         "view_chat",
         "key",
@@ -201,25 +282,28 @@ pub const EVENT: Label = Label {
         "push",
         "quit",
         "schedules",
+        "chats_gathered",
         "pulls",
         "pulled",
         "listed",
         "tidied",
-    ],
+        "home",
+        "machine",
+    ]),
 };
 
 /// The kind of an event coxd tells a phone: `patch_first` is the patch
 /// that tells a conversation whole, as a phone opens it.
 pub const TOLD: Label = Label {
     key: "kind",
-    values: &["listing", "patch_first", "patch", "news"],
+    values: Values::Listed(&["listing", "patch_first", "patch", "news"]),
 };
 
 /// The kind of phone a page's report came from, which coxd reads from
 /// the request and the page does not say.
 pub const CLIENT: Label = Label {
     key: "client",
-    values: &["ios", "android"],
+    values: Values::Listed(&["ios", "android"]),
 };
 
 /// What a cold start of the page had reached, in the order a start
@@ -230,16 +314,16 @@ pub const CLIENT: Label = Label {
 /// list drawn on the screen, and the browser's first contentful paint.
 pub const COLD_PHASE: Label = Label {
     key: "phase",
-    values: &[
+    values: Values::Listed(&[
         "worker", "fetch", "dns", "connect", "tls", "request", "response", "dom", "listing",
         "drawn", "fcp",
-    ],
+    ]),
 };
 
 /// A file of the page, as the browser timed its fetch.
 pub const FILE: Label = Label {
     key: "file",
-    values: &["document", "app.js", "app.css", "theme.css"],
+    values: Values::Listed(&["document", "app.js", "app.css", "theme.css"]),
 };
 
 /// What the opening of a chat had reached: the list of chats that came
@@ -247,53 +331,102 @@ pub const FILE: Label = Label {
 /// drawn on the screen.
 pub const OPEN_PHASE: Label = Label {
     key: "phase",
-    values: &["listing", "patch", "drawn"],
+    values: Values::Listed(&["listing", "patch", "drawn"]),
 };
 
 /// The view the page drew: its top, or a chat.
 pub const VIEW: Label = Label {
     key: "view",
-    values: &["home", "chat"],
+    values: Values::Listed(&["home", "chat"]),
 };
 
 /// The kind of an event the page was told.
 pub const HEARD: Label = Label {
     key: "kind",
-    values: &["listing", "patch", "news"],
+    values: Values::Listed(&["listing", "patch", "news"]),
 };
+
+/// How an instrument keeps what is recorded on it, which is also how it
+/// is recorded and how it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Sorts each measurement into buckets: how long, or how large,
+    /// something was each time.
+    Histogram,
+    /// Adds up, and never goes down while coxd runs: how often something
+    /// happened, or how much of something there was in all.
+    Counter,
+    /// Holds the last value it was set to: how much of something there is
+    /// now.
+    Gauge,
+}
+
+impl Kind {
+    /// The kind as the documentation's table writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Histogram => "histogram",
+            Self::Counter => "counter",
+            Self::Gauge => "gauge",
+        }
+    }
+}
 
 /// What the table says of an instrument.
 #[derive(Debug)]
 pub struct Spec {
+    pub kind: Kind,
     /// Its name, as OpenTelemetry is told it.
     pub name: &'static str,
     pub unit: Unit,
     /// The labels a measurement of it carries, in the order their values
     /// are given in.
     pub labels: &'static [&'static Label],
-    /// The name the phone's page reports it by, for an instrument the
-    /// page measures. Its first label is then [`CLIENT`], which coxd
-    /// gives, and the page says the rest.
+    /// The name the phone's page reports it by, for a histogram the page
+    /// measures. Its first label is then [`CLIENT`], which coxd gives,
+    /// and the page says the rest.
     pub page: Option<&'static str>,
 }
 
-/// Declares [`Instrument`], one variant for each line, with what the
-/// table says of each, so that the instruments and the table cannot
-/// differ.
-macro_rules! instruments {
-    ($(
-        $(#[$doc:meta])*
-        $instrument:ident = $name:literal, $unit:ident, [$($label:ident),*], $page:expr;
-    )*) => {
-        /// An instrument: a histogram of what coxd, or the phone's page,
-        /// measured.
+impl Spec {
+    /// The labels of a measurement of it whose values are `said`, in the
+    /// order of its labels: each key with the value it is told as (see
+    /// [`Label::value`]), which is [`OTHER`] for one that is not said.
+    pub fn labelled<'a>(
+        &self,
+        said: &'a [&'a str],
+        projects: &'a ProjectNames,
+    ) -> impl Iterator<Item = (&'static str, Cow<'static, str>)> + 'a {
+        self.labels.iter().enumerate().map(move |(at, label)| {
+            (
+                label.key,
+                said.get(at)
+                    .map_or(Cow::Borrowed(OTHER), |said| label.value(said, projects)),
+            )
+        })
+    }
+}
+
+/// Declares the instruments of one kind as an enum, one variant for each
+/// line, with what the table says of each.
+macro_rules! kind {
+    (
+        $(#[$of:meta])*
+        $kind:ident {$(
+            $(#[$doc:meta])*
+            $instrument:ident =
+                $name:literal, $unit:ident $(($things:literal))?, [$($label:ident),*], $page:expr;
+        )*}
+    ) => {
+        $(#[$of])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Instrument {
+        pub enum $kind {
             $($(#[$doc])* $instrument,)*
         }
 
-        impl Instrument {
-            /// Every instrument, in the order of their numbers.
+        impl $kind {
+            /// Every one of them, in the order of their numbers.
             pub const ALL: &'static [Self] = &[$(Self::$instrument,)*];
 
             /// What the table says of it.
@@ -301,8 +434,9 @@ macro_rules! instruments {
             pub const fn spec(self) -> &'static Spec {
                 match self {
                     $(Self::$instrument => &Spec {
+                        kind: Kind::$kind,
                         name: $name,
-                        unit: Unit::$unit,
+                        unit: Unit::$unit $(($things))?,
                         labels: &[$(&$label,)*],
                         page: $page,
                     },)*
@@ -312,78 +446,183 @@ macro_rules! instruments {
     };
 }
 
-instruments! {
-    /// How long coxd took to have its answer to a phone's request: for
-    /// the stream of events, until the stream opened.
-    HttpDuration = "cox.phone.http.duration", Seconds, [ROUTE, STATUS], None;
-    /// The size of an answer to a phone, as sent, packed if it was.
-    HttpResponseSize = "cox.phone.http.response.size", Bytes, [ROUTE, STATUS], None;
-    /// How long a phone's request waited for coxd's main loop to answer
-    /// what it asked.
-    AskWait = "cox.phone.ask.wait", Seconds, [ASK], None;
-    /// The size of an event told to a phone.
-    SseEventSize = "cox.phone.sse.event.size", Bytes, [TOLD], None;
-    /// How long coxd took to write an event for a phone as JSON.
-    SseEncodeDuration = "cox.phone.sse.encode.duration", Seconds, [TOLD], None;
-    /// How many events waited behind the one coxd told a phone.
-    SseQueue = "cox.phone.sse.queue", Count, [], None;
-    /// How long coxd's main loop took over one thing it heard.
-    HearDuration = "cox.daemon.hear.duration", Seconds, [EVENT], None;
-    /// How long coxd's main loop took to settle after what it heard, as
-    /// listing the chats again for the windows and the phones.
-    SettleDuration = "cox.daemon.settle.duration", Seconds, [], None;
-    /// How late coxd's one thread came back to a timer.
-    LoopLag = "cox.daemon.loop.lag", Seconds, [], None;
-    /// How long coxd took to read a closed chat as it was opened.
-    ChatReadDuration = "cox.daemon.chat.read.duration", Seconds, [], None;
-    /// How many entries a closed chat held as it was opened.
-    ChatReadEntries = "cox.daemon.chat.read.entries", Count, [], None;
-    /// How long after the page was asked for a cold start reached each
-    /// phase.
-    PageColdStart = "cox.phone.page.cold_start", Seconds, [CLIENT, COLD_PHASE], Some("cold");
-    /// How long the browser took to fetch a file of the page.
-    PageResourceDuration =
-        "cox.phone.page.resource.duration", Seconds, [CLIENT, FILE], Some("resource");
-    /// How long after the tap the opening of a chat reached each phase.
-    PageChatOpen = "cox.phone.page.chat_open", Seconds, [CLIENT, OPEN_PHASE], Some("open");
-    /// How long the page's script took over one draw.
-    PageDrawDuration = "cox.phone.page.draw.duration", Seconds, [CLIENT, VIEW], Some("draw");
-    /// How long from the start of a draw until the browser had painted
-    /// it.
-    PageDrawToPaint = "cox.phone.page.draw.to_paint", Seconds, [CLIENT, VIEW], Some("paint");
-    /// How long the page took to parse an event.
-    PageSseParseDuration =
-        "cox.phone.page.sse.parse.duration", Seconds, [CLIENT, HEARD], Some("sse_parse");
-    /// How late a timer of the page's thread fired: the most in each
-    /// report.
-    PageLag = "cox.phone.page.lag", Seconds, [CLIENT], Some("lag");
+/// Declares [`Histogram`], [`Counter`] and [`Gauge`], and [`Instrument`],
+/// which is any of them, so that the instruments and the table cannot
+/// differ. Only a histogram has a name the page reports it by.
+macro_rules! instruments {
+    (
+        histograms {$(
+            $(#[$histogram_doc:meta])*
+            $histogram:ident = $histogram_name:literal, $histogram_unit:ident,
+                [$($histogram_label:ident),*], $page:expr;
+        )*}
+        counters {$(
+            $(#[$counter_doc:meta])*
+            $counter:ident = $counter_name:literal, $counter_unit:ident $(($counted:literal))?,
+                [$($counter_label:ident),*];
+        )*}
+        gauges {$(
+            $(#[$gauge_doc:meta])*
+            $gauge:ident = $gauge_name:literal, $gauge_unit:ident $(($held:literal))?,
+                [$($gauge_label:ident),*];
+        )*}
+    ) => {
+        kind! {
+            /// A histogram of what coxd, or the phone's page, measured:
+            /// recorded with [`Telemetry::record`], [`Telemetry::seconds`]
+            /// or [`Telemetry::amount`].
+            ///
+            /// [`Telemetry::record`]: super::Telemetry::record
+            /// [`Telemetry::seconds`]: super::Telemetry::seconds
+            /// [`Telemetry::amount`]: super::Telemetry::amount
+            Histogram {$(
+                $(#[$histogram_doc])*
+                $histogram = $histogram_name, $histogram_unit, [$($histogram_label),*], $page;
+            )*}
+        }
+        kind! {
+            /// A counter of what happened in coxd: counted with
+            /// [`Telemetry::count`], or added to with [`Telemetry::add`].
+            ///
+            /// [`Telemetry::count`]: super::Telemetry::count
+            /// [`Telemetry::add`]: super::Telemetry::add
+            Counter {$(
+                $(#[$counter_doc])*
+                $counter = $counter_name, $counter_unit $(($counted))?, [$($counter_label),*], None;
+            )*}
+        }
+        kind! {
+            /// A gauge of how much of something coxd has now: set with
+            /// [`Telemetry::set`], where what it tells changes.
+            ///
+            /// [`Telemetry::set`]: super::Telemetry::set
+            Gauge {$(
+                $(#[$gauge_doc])*
+                $gauge = $gauge_name, $gauge_unit $(($held))?, [$($gauge_label),*], None;
+            )*}
+        }
+
+        impl Instrument {
+            /// Every instrument: the histograms, then the counters, then
+            /// the gauges.
+            pub const ALL: &'static [Self] = &[
+                $(Self::Histogram(Histogram::$histogram),)*
+                $(Self::Counter(Counter::$counter),)*
+                $(Self::Gauge(Gauge::$gauge),)*
+            ];
+        }
+    };
+}
+
+/// An instrument of any kind, as the documentation and the dashboard go
+/// through them all. coxd records by the kind's own type, so that it
+/// cannot record on an instrument in another kind's way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instrument {
+    Histogram(Histogram),
+    Counter(Counter),
+    Gauge(Gauge),
 }
 
 impl Instrument {
-    /// The instrument the phone's page reports as `said`, if it reports
+    /// What the table says of it.
+    #[must_use]
+    pub const fn spec(self) -> &'static Spec {
+        match self {
+            Self::Histogram(histogram) => histogram.spec(),
+            Self::Counter(counter) => counter.spec(),
+            Self::Gauge(gauge) => gauge.spec(),
+        }
+    }
+}
+
+impl From<Histogram> for Instrument {
+    fn from(histogram: Histogram) -> Self {
+        Self::Histogram(histogram)
+    }
+}
+
+impl From<Counter> for Instrument {
+    fn from(counter: Counter) -> Self {
+        Self::Counter(counter)
+    }
+}
+
+impl From<Gauge> for Instrument {
+    fn from(gauge: Gauge) -> Self {
+        Self::Gauge(gauge)
+    }
+}
+
+instruments! {
+    histograms {
+        /// How long coxd took to have its answer to a phone's request:
+        /// for the stream of events, until the stream opened.
+        HttpDuration = "cox.phone.http.duration", Seconds, [ROUTE, STATUS], None;
+        /// The size of an answer to a phone, as sent, packed if it was.
+        HttpResponseSize = "cox.phone.http.response.size", Bytes, [ROUTE, STATUS], None;
+        /// How long a phone's request waited for coxd's main loop to
+        /// answer what it asked.
+        AskWait = "cox.phone.ask.wait", Seconds, [ASK], None;
+        /// The size of an event told to a phone.
+        SseEventSize = "cox.phone.sse.event.size", Bytes, [TOLD], None;
+        /// How long coxd took to write an event for a phone as JSON.
+        SseEncodeDuration = "cox.phone.sse.encode.duration", Seconds, [TOLD], None;
+        /// How many events waited behind the one coxd told a phone.
+        SseQueue = "cox.phone.sse.queue", Count, [], None;
+        /// How long coxd's main loop took over one thing it heard.
+        HearDuration = "cox.daemon.hear.duration", Seconds, [EVENT], None;
+        /// How long coxd's main loop took to settle after what it heard,
+        /// as listing the chats again for the windows and the phones.
+        SettleDuration = "cox.daemon.settle.duration", Seconds, [], None;
+        /// How late coxd's one thread came back to a timer.
+        LoopLag = "cox.daemon.loop.lag", Seconds, [], None;
+        /// How long coxd took to read a closed chat as it was opened.
+        ChatReadDuration = "cox.daemon.chat.read.duration", Seconds, [PROJECT], None;
+        /// How many entries a closed chat held as it was opened.
+        ChatReadEntries = "cox.daemon.chat.read.entries", Count, [PROJECT], None;
+        /// How long coxd had run as it stopped.
+        RunDuration = "cox.daemon.run.duration", LongSeconds, [], None;
+        /// How long after the page was asked for a cold start reached
+        /// each phase.
+        PageColdStart = "cox.phone.page.cold_start", Seconds, [CLIENT, COLD_PHASE], Some("cold");
+        /// How long the browser took to fetch a file of the page.
+        PageResourceDuration = "cox.phone.page.resource.duration", Seconds,
+            [CLIENT, FILE], Some("resource");
+        /// How long after the tap the opening of a chat reached each
+        /// phase.
+        PageChatOpen = "cox.phone.page.chat_open", Seconds, [CLIENT, OPEN_PHASE], Some("open");
+        /// How long the page's script took over one draw.
+        PageDrawDuration = "cox.phone.page.draw.duration", Seconds, [CLIENT, VIEW], Some("draw");
+        /// How long from the start of a draw until the browser had
+        /// painted it.
+        PageDrawToPaint = "cox.phone.page.draw.to_paint", Seconds, [CLIENT, VIEW], Some("paint");
+        /// How long the page took to parse an event.
+        PageSseParseDuration = "cox.phone.page.sse.parse.duration", Seconds,
+            [CLIENT, HEARD], Some("sse_parse");
+        /// How late a timer of the page's thread fired: the most in each
+        /// report.
+        PageLag = "cox.phone.page.lag", Seconds, [CLIENT], Some("lag");
+    }
+    counters {
+        /// How often coxd started.
+        Starts = "cox.daemon.starts", Things("{start}"), [];
+    }
+    gauges {
+        /// How many projects coxd knows.
+        Projects = "cox.daemon.projects", Things("{project}"), [];
+    }
+}
+
+impl Histogram {
+    /// The histogram the phone's page reports as `said`, if it reports
     /// one so.
     #[must_use]
     pub fn reported(said: &str) -> Option<Self> {
         Self::ALL
             .iter()
             .copied()
-            .find(|instrument| instrument.spec().page == Some(said))
-    }
-
-    /// The labels of a measurement of it whose values are `said`, in the
-    /// order of its spec's: each key with the value it is told as, which
-    /// is [`OTHER`] for one the table does not list, or that is not
-    /// said.
-    pub fn labelled<'a>(
-        self,
-        said: &'a [&'a str],
-    ) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
-        self.spec().labels.iter().enumerate().map(|(at, label)| {
-            (
-                label.key,
-                said.get(at).map_or(OTHER, |said| label.value(said)),
-            )
-        })
+            .find(|histogram| histogram.spec().page == Some(said))
     }
 }
 
@@ -392,6 +631,12 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+
+    fn told(spec: &Spec, said: &[&str], projects: &ProjectNames) -> Vec<(&'static str, String)> {
+        spec.labelled(said, projects)
+            .map(|(key, value)| (key, value.into_owned()))
+            .collect()
+    }
 
     #[test]
     fn a_route_is_its_pattern_whatever_the_path_names() {
@@ -407,26 +652,48 @@ mod tests {
 
     #[test]
     fn a_label_tells_a_value_it_does_not_list_as_other() {
-        let labels: Vec<_> = Instrument::HttpDuration
-            .labelled(&["/media/*", "418"])
-            .collect();
-        assert_eq!(labels, [("route", "/media/*"), ("status", OTHER)]);
-        let unsaid: Vec<_> = Instrument::AskWait.labelled(&[]).collect();
-        assert_eq!(unsaid, [("ask", OTHER)]);
+        let none = ProjectNames::default();
+        assert_eq!(
+            told(Histogram::HttpDuration.spec(), &["/media/*", "418"], &none),
+            [
+                ("route", "/media/*".to_owned()),
+                ("status", OTHER.to_owned())
+            ]
+        );
+        assert_eq!(
+            told(Histogram::AskWait.spec(), &[], &none),
+            [("ask", OTHER.to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_project_is_told_by_its_name_only_when_coxd_knows_it() {
+        let spec = Histogram::ChatReadDuration.spec();
+        let known = ProjectNames::named(["cox", "untitled-1", ""]);
+        let project = |said, projects| told(spec, &[said], projects)[0].1.clone();
+        assert_eq!(project("cox", &known), "cox");
+        assert_eq!(project("untitled-1", &known), "untitled-1");
+        assert_eq!(project("Cox", &known), OTHER);
+        assert_eq!(project("/Users/me/cox", &known), OTHER);
+        assert_eq!(project("", &known), OTHER);
+        assert_eq!(project("cox", &ProjectNames::default()), OTHER);
+        assert!(known.are(["cox", "untitled-1", ""]));
+        assert!(!known.are(["cox"]));
     }
 
     #[test]
     fn the_page_reports_only_the_instruments_it_measures() {
-        assert_eq!(
-            Instrument::reported("cold"),
-            Some(Instrument::PageColdStart)
-        );
-        assert_eq!(Instrument::reported("cox.phone.http.duration"), None);
-        assert_eq!(Instrument::reported("nothing"), None);
+        assert_eq!(Histogram::reported("cold"), Some(Histogram::PageColdStart));
+        assert_eq!(Histogram::reported("cox.phone.http.duration"), None);
+        assert_eq!(Histogram::reported("nothing"), None);
     }
 
     #[test]
     fn every_instrument_has_a_name_of_its_own_and_the_page_says_its_own_by_client() {
+        assert_eq!(
+            Instrument::ALL.len(),
+            Histogram::ALL.len() + Counter::ALL.len() + Gauge::ALL.len()
+        );
         let names: BTreeSet<_> = Instrument::ALL
             .iter()
             .map(|instrument| instrument.spec().name)
@@ -451,7 +718,26 @@ mod tests {
     }
 
     #[test]
-    fn the_documentation_lists_every_instrument_with_its_unit_and_labels() {
+    fn an_instrument_is_of_the_kind_its_type_says() {
+        assert_eq!(Histogram::RunDuration.spec().kind, Kind::Histogram);
+        assert_eq!(Counter::Starts.spec().kind, Kind::Counter);
+        assert_eq!(Gauge::Projects.spec().kind, Kind::Gauge);
+        assert_eq!(
+            Instrument::from(Counter::Starts).spec().name,
+            "cox.daemon.starts"
+        );
+    }
+
+    #[test]
+    fn no_gauge_is_in_the_unit_prometheus_names_a_ratio_by() {
+        for gauge in Gauge::ALL {
+            let spec = gauge.spec();
+            assert_ne!(spec.unit, Unit::Count, "{}", spec.name);
+        }
+    }
+
+    #[test]
+    fn the_documentation_lists_every_instrument_with_its_kind_its_unit_and_labels() {
         let documentation = include_str!("../../../../docs/configuration.md");
         let listed: Vec<_> = documentation
             .lines()
@@ -470,7 +756,12 @@ mod tests {
             } else {
                 labels.join(", ")
             };
-            let row = format!("| `{}` | {} | {labels} |", spec.name, spec.unit.name());
+            let row = format!(
+                "| `{}` | {} | {} | {labels} |",
+                spec.name,
+                spec.kind.name(),
+                spec.unit.name()
+            );
             assert!(
                 listed.iter().any(|line| line.starts_with(&row)),
                 "docs/configuration.md does not list {row}"
@@ -487,5 +778,18 @@ mod tests {
         assert!(!Unit::Seconds.takes(f64::INFINITY));
         assert!(!Unit::Seconds.takes(86_400.0));
         assert!(Unit::Bytes.takes(400_000.0));
+    }
+
+    #[test]
+    fn a_long_time_fits_where_a_short_one_is_left_out() {
+        let hours = 3.0 * 3600.0;
+        assert!(!Unit::Seconds.takes(hours));
+        assert!(Unit::LongSeconds.takes(hours));
+        assert!(!Unit::LongSeconds.takes(f64::INFINITY));
+        let buckets = Unit::LongSeconds.buckets();
+        assert!(buckets.first().is_some_and(|least| *least <= 1.0));
+        assert!(buckets.last().is_some_and(|most| *most > hours));
+        assert!(buckets.is_sorted());
+        assert_eq!(Unit::LongSeconds.name(), Unit::Seconds.name());
     }
 }

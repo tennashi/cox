@@ -77,7 +77,7 @@ use crate::chat::sketch::{self, Sketch};
 use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
-use crate::telemetry::{Instrument, Telemetry};
+use crate::telemetry::{Gauge, Histogram, Telemetry};
 use crate::terminal::run_unseen;
 use crate::trigger::By;
 use crate::workflow;
@@ -383,51 +383,73 @@ pub enum Internal {
     ChatsGathered,
 }
 
-impl Internal {
-    /// What telemetry names it, a value of
-    /// [`crate::telemetry::instruments::EVENT`].
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Agent { .. } => "agent",
-            Self::Asked { .. } => "asked",
-            Self::Stage { .. } => "stage",
-            Self::Checked { .. } => "checked",
-            Self::LoggedIn { .. } => "logged_in",
-            Self::Judge { .. } => "judge",
-            Self::Trigger { .. } => "trigger",
-            Self::Gathered { .. } => "gathered",
-            Self::GatheredEnough { .. } => "gathered_enough",
-            Self::StopDue { .. } => "stop_due",
-            Self::Settled { .. } => "settled",
-            Self::Cancel { .. } => "cancel",
-            Self::Attach { .. } => "attach",
-            Self::Detach { .. } => "detach",
-            Self::Glanced { .. } => "glanced",
-            Self::View { .. } => "view",
-            Self::ViewChat { .. } => "view_chat",
-            Self::Key { .. } => "key",
-            Self::Standing { .. } => "standing",
-            Self::Pulse { .. } => "pulse",
-            Self::Unview { .. } => "unview",
-            Self::Act { .. } => "act",
-            Self::Folder { .. } => "folder",
-            Self::Map { .. } => "map",
-            Self::Activity { .. } => "activity",
-            Self::Content { .. } => "content",
-            Self::Entries { .. } => "entries",
-            Self::Pages { .. } => "pages",
-            Self::Sketching { .. } => "sketching",
-            Self::Push { .. } => "push",
-            Self::Quit => "quit",
-            Self::Schedules => "schedules",
-            Self::ChatsGathered => "chats_gathered",
-            Self::Pulls => "pulls",
-            Self::Pulled { .. } => "pulled",
-            Self::Listed { .. } => "listed",
-            Self::Tidied { .. } => "tidied",
+/// Names each event the main loop hears, for telemetry, in one place:
+/// what [`Internal::name`] answers, and [`Internal::NAMES`], which a
+/// test holds against the table of instruments.
+macro_rules! named {
+    ($($event:ident $({ $($fields:tt)* })? => $name:literal,)*) => {
+        impl Internal {
+            /// What telemetry names it, a value of
+            /// [`crate::telemetry::instruments::EVENT`].
+            const fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$event $({ $($fields)* })? => $name,)*
+                }
+            }
+
+            /// Every name an event goes by.
+            #[cfg(test)]
+            const NAMES: &'static [&'static str] = &[$($name,)*];
         }
-    }
+    };
 }
+
+named! {
+    Agent { .. } => "agent",
+    Asked { .. } => "asked",
+    Stage { .. } => "stage",
+    Checked { .. } => "checked",
+    LoggedIn { .. } => "logged_in",
+    Judge { .. } => "judge",
+    Trigger { .. } => "trigger",
+    Gathered { .. } => "gathered",
+    GatheredEnough { .. } => "gathered_enough",
+    StopDue { .. } => "stop_due",
+    Settled { .. } => "settled",
+    Cancel { .. } => "cancel",
+    Attach { .. } => "attach",
+    Detach { .. } => "detach",
+    Glanced { .. } => "glanced",
+    View { .. } => "view",
+    ViewChat { .. } => "view_chat",
+    Key { .. } => "key",
+    Standing { .. } => "standing",
+    Pulse { .. } => "pulse",
+    Unview { .. } => "unview",
+    Act { .. } => "act",
+    Folder { .. } => "folder",
+    Map { .. } => "map",
+    Activity { .. } => "activity",
+    Content { .. } => "content",
+    Entries { .. } => "entries",
+    Pages { .. } => "pages",
+    Sketching { .. } => "sketching",
+    Push { .. } => "push",
+    Quit => "quit",
+    Schedules => "schedules",
+    ChatsGathered => "chats_gathered",
+    Pulls => "pulls",
+    Pulled { .. } => "pulled",
+    Listed { .. } => "listed",
+    Tidied { .. } => "tidied",
+}
+
+/// What telemetry names what the main loop hears from elsewhere than its
+/// own tasks, beside [`Internal::name`]: from a window, from a home
+/// elsewhere, and from another machine.
+const FROM_WINDOW: &str = "window";
+const FROM_HOME: &str = "home";
+const FROM_MACHINE: &str = "machine";
 
 /// How many of the project's other chats a chat's agent is told of, at
 /// most, the last the list shows.
@@ -1440,7 +1462,7 @@ impl Daemon {
                     Some(message) => {
                         let since = Instant::now();
                         self.act(message);
-                        self.telemetry.seconds(Instrument::HearDuration, since, &["window"]);
+                        self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_WINDOW]);
                     }
                     None => break,
                 },
@@ -1448,17 +1470,17 @@ impl Daemon {
                     let name = event.name();
                     let since = Instant::now();
                     self.hear(event);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &[name]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[name]);
                 }
                 Some(said) = from_homes.recv() => {
                     let since = Instant::now();
                     self.hear_home(said);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &["home"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_HOME]);
                 }
                 Some(said) = from_machines.recv() => {
                     let since = Instant::now();
                     self.hear_machine(said);
-                    self.telemetry.seconds(Instrument::HearDuration, since, &["machine"]);
+                    self.telemetry.seconds(Histogram::HearDuration, since, &[FROM_MACHINE]);
                 }
                 Some(said) = away_heard.recv() => self.hear_away(said),
                 _ = &mut stop => break,
@@ -1469,7 +1491,7 @@ impl Daemon {
             let since = Instant::now();
             self.settle();
             self.telemetry
-                .seconds(Instrument::SettleDuration, since, &[]);
+                .seconds(Histogram::SettleDuration, since, &[]);
         }
         // The chats' agents stop with them.
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
@@ -1585,15 +1607,16 @@ impl Daemon {
         let setup = slot.setup.clone();
         let goal = slot.goal.clone();
         let spent = slot.spent.clone();
+        let project = self.projects[slot.project].name.clone();
         let since = Instant::now();
         let entries = self.store.entries(kept).unwrap_or_else(|error| {
             tracing::error!("the chat cannot be read: {error:#}");
             vec![Entry::Note(format!("Cox cannot read this chat: {error:#}"))]
         });
         self.telemetry
-            .seconds(Instrument::ChatReadDuration, since, &[]);
+            .seconds(Histogram::ChatReadDuration, since, &[&project]);
         self.telemetry
-            .count(Instrument::ChatReadEntries, entries.len(), &[]);
+            .amount(Histogram::ChatReadEntries, entries.len(), &[&project]);
         let session = self
             .store
             .session(kept)
@@ -4682,6 +4705,17 @@ impl Daemon {
             self.tell(FromDaemon::Reveal { key });
         }
         self.tell_homes();
+        if self.telemetry.on() {
+            let known = || self.projects.iter().filter(|project| !project.deleted);
+            self.telemetry
+                .know_projects(known().map(|project| project.name.as_str()));
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a number of projects too large to be whole is left out anyway"
+            )]
+            let projects = known().filter(|project| project.id.is_some()).count() as f64;
+            self.telemetry.set(Gauge::Projects, projects, &[]);
+        }
         let now = Instant::now();
         let at_work = self.every().any(|slot| slot.at_work(now));
         self.awake.hold(at_work);
@@ -5103,6 +5137,24 @@ mod tests {
 
         fn starts(&self, _: &str) -> Starts {
             Rc::new(|_, _| unreachable!("no judge starts"))
+        }
+    }
+
+    #[test]
+    fn telemetry_lists_every_name_the_main_loop_hears_something_by() {
+        let listed = crate::telemetry::instruments::EVENT.listed();
+        let heard = [FROM_WINDOW, FROM_HOME, FROM_MACHINE];
+        for name in Internal::NAMES.iter().chain(&heard) {
+            assert!(
+                listed.contains(name),
+                "telemetry would tell {name} as other: list it in instruments::EVENT"
+            );
+        }
+        for name in listed {
+            assert!(
+                Internal::NAMES.contains(name) || heard.contains(name),
+                "the main loop hears nothing by {name}"
+            );
         }
     }
 

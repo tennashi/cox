@@ -55,6 +55,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
         dial: None,
     };
     let telemetry = crate::telemetry::Telemetry::read();
+    let started = std::time::Instant::now();
     let ran = crate::daemon::process::run(
         &socket,
         home,
@@ -64,6 +65,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     );
     // As the indexers of the maps, which would run on for minutes.
     crate::process::stop_all();
+    telemetry.seconds(crate::telemetry::Histogram::RunDuration, started, &[]);
     telemetry.stop();
     crate::scratch::take_away();
     match ran {

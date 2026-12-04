@@ -130,7 +130,7 @@ use crate::activity;
 use crate::chat::conversation::{Content, Entry};
 use crate::media::Unfit;
 use crate::storage::{self, Kept};
-use crate::telemetry::{Instrument, Telemetry, instruments};
+use crate::telemetry::{Histogram, Telemetry, instruments};
 use crate::theme;
 
 /// The cookie that holds the secret, once the phone is paired.
@@ -718,10 +718,10 @@ impl Page {
         }
         let status = answer.status().as_u16().to_string();
         self.telemetry
-            .seconds(Instrument::HttpDuration, since, &[route, &status]);
+            .seconds(Histogram::HttpDuration, since, &[route, &status]);
         if let Body::Whole(Some(bytes)) = answer.body() {
             self.telemetry
-                .count(Instrument::HttpResponseSize, bytes.len(), &[route, &status]);
+                .amount(Histogram::HttpResponseSize, bytes.len(), &[route, &status]);
         }
     }
 
@@ -2139,11 +2139,11 @@ impl Events {
             "null".to_owned()
         });
         let bytes = Bytes::from(format!("data: {json}\n\n"));
-        self.telemetry.count(Instrument::SseQueue, waiting, &[]);
+        self.telemetry.amount(Histogram::SseQueue, waiting, &[]);
         self.telemetry
-            .seconds(Instrument::SseEncodeDuration, since, &[kind]);
+            .seconds(Histogram::SseEncodeDuration, since, &[kind]);
         self.telemetry
-            .count(Instrument::SseEventSize, bytes.len(), &[kind]);
+            .amount(Histogram::SseEventSize, bytes.len(), &[kind]);
         Some(bytes)
     }
 }
@@ -2692,7 +2692,8 @@ mod tests {
             .sent_by(&telemetry)
             .into_iter()
             .filter(|series| series.name == "cox.phone.http.duration")
-            .map(|series| (series.labels, series.count))
+            .map(|series| (series.count(), series))
+            .map(|(count, series)| (series.labels, count))
             .collect();
         counted.sort();
         assert_eq!(
@@ -2757,7 +2758,8 @@ mod tests {
             .sent_by(&telemetry)
             .into_iter()
             .filter(|series| series.name.starts_with("cox.phone.page."))
-            .map(|series| (series.name, series.labels, series.count))
+            .map(|series| (series.count(), series))
+            .map(|(count, series)| (series.name, series.labels, count))
             .collect();
         opened.sort();
         assert_eq!(
