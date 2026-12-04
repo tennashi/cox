@@ -158,6 +158,19 @@ wrap_task! {
 }
 
 wrap_task! {
+    pub(super) struct TellSight {
+        shared: SharedRef,
+    }
+
+    impl Task {
+        /// Tells CEF whether the page is hidden (see [`crate::sight`]).
+        fn execute(&self) {
+            crate::sight::tell(&self.shared);
+        }
+    }
+}
+
+wrap_task! {
     struct CloseBrowser {
         host: BrowserHost,
     }
@@ -256,15 +269,18 @@ wrap_dev_tools_message_observer! {
 }
 
 /// What learns the page's target from the answer to
-/// `Target.getTargetInfo`, and tells `target`.
+/// `Target.getTargetInfo`, and tells `target`, and `shared`, which the
+/// relays name the page an agent drives by (see [`crate::sight`]).
 fn learn_target(
     target: Arc<watch::Sender<Option<String>>>,
+    shared: SharedRef,
 ) -> impl FnOnce(Option<serde_json::Value>) + Send + 'static {
     move |result| {
         let named = result
             .as_ref()
             .and_then(|result| result["targetInfo"]["targetId"].as_str());
         if let Some(named) = named {
+            lock(&shared).target = Some(named.to_owned());
             target.send_replace(Some(named.to_owned()));
         } else {
             tracing::error!("CEF did not name the page's target, so its agent cannot reach it");
@@ -720,11 +736,13 @@ wrap_life_span_handler! {
                 let mut shared = lock(&self.shared);
                 shared.devtools = devtools;
                 drop(shared);
+                // Its stage may have said already that no one sees it.
+                crate::sight::tell(&self.shared);
                 crate::keyboard::call(
                     &self.shared,
                     "Target.getTargetInfo",
                     &serde_json::json!({}),
-                    learn_target(Arc::clone(&self.target)),
+                    learn_target(Arc::clone(&self.target), Arc::clone(&self.shared)),
                 );
                 let _ = self.events.send(Event::Created);
             }
@@ -893,7 +911,11 @@ mod tests {
     fn a_page_learns_its_target_from_the_answer_under_its_call_s_id() {
         let (target, learned) = watch::channel(None);
         let mut calls = crate::keyboard::Calls::default();
-        let id = calls.add(Box::new(learn_target(Arc::new(target))));
+        let shared = Arc::new(Mutex::new(Shared::new("about:blank", None)));
+        let id = calls.add(Box::new(learn_target(
+            Arc::new(target),
+            Arc::clone(&shared),
+        )));
         // CEF answers a call of id 0 under a number of its own.
         assert_ne!(id, 0);
         let reply = calls.take(id).expect("the call waits under its id");
@@ -901,5 +923,7 @@ mod tests {
             serde_json::json!({"targetInfo": {"targetId": "T1", "type": "page"}}),
         ));
         assert_eq!(learned.borrow().as_deref(), Some("T1"));
+        // The relays name the page an agent drives by it.
+        assert_eq!(lock(&shared).target.as_deref(), Some("T1"));
     }
 }

@@ -140,6 +140,11 @@ impl Browser {
             return;
         };
         let now = Instant::now();
+        if !shared.sight.is_seen(now) {
+            // A page no one sees paints nothing to wait for: the resize
+            // moves along once it is seen again.
+            return;
+        }
         let was = shared.reported;
         let ask = match shared.resizing {
             None if shared.wanted != shared.reported => {

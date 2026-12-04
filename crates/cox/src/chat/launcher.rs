@@ -85,12 +85,7 @@ impl Stages for CefStages {
     /// clicks and types, and opens and closes its tabs for the agent.
     /// Answers `None` when it did not start.
     fn relay(&self) -> Option<Relay> {
-        match self
-            .cef
-            .devtools_port()
-            .ok_or_else(|| anyhow::anyhow!("the browser has no DevTools port"))
-            .and_then(cox_browser::relay::start)
-        {
+        match self.cef.relay() {
             Ok(relay) => Some(relay),
             Err(error) => {
                 tracing::error!(

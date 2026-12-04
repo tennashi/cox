@@ -64,14 +64,25 @@ pub(crate) fn tick(browsers: &BrowsersRef) {
         }
         let now = Instant::now();
         for shared in browsers.all.iter().filter_map(std::sync::Weak::upgrade) {
-            let host = {
+            let (host, news) = {
                 let mut shared = lock(&shared);
-                if shared.closed || !shared.pacing.is_due(now) {
+                if shared.closed {
                     continue;
                 }
-                shared.pacing.asked(now);
-                shared.host.clone()
+                // An agent left the page a while ago, which no one says:
+                // the tick sees it (see `crate::sight`).
+                let news = shared.host.is_some() && shared.sight.has_news(now);
+                // A page no one sees is asked too: `DevTools` takes no
+                // picture of it otherwise.
+                let due = shared.pacing.is_due(now);
+                if due {
+                    shared.pacing.asked(now);
+                }
+                (shared.host.clone().filter(|_| due), news)
             };
+            if news {
+                crate::sight::tell_later(&shared);
+            }
             // Held under the lock of the browsers, so that CEF does not
             // shut down meanwhile (see `Cef::shutdown`).
             if let Some(host) = host {

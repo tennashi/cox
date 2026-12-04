@@ -17,6 +17,8 @@
 //!   browser, keeps the agent to its chat's pages, opens and closes tabs
 //!   for it, and tells the stage where the agent points, clicks and
 //!   types, which [`pointer`] turns into what the tab draws over the page.
+//! - [`sight`] tells CEF which pages no one sees, neither the human in
+//!   the window nor an agent at work on them, so that they rest.
 //! - [`profile`] is where the browser keeps logins and the like.
 //! - [`handlers`] is what CEF calls into on its threads, [`viewport`]
 //!   fits the page to the stage's size, [`events`] makes CEF's mouse
@@ -42,6 +44,7 @@ pub mod pointer;
 pub mod profile;
 pub mod relay;
 pub mod scheme;
+mod sight;
 mod timeline;
 mod viewport;
 
@@ -236,6 +239,11 @@ struct Shared {
     host: Option<BrowserHost>,
     /// Whether the stage closed the browser, which may be before CEF made it.
     closed: bool,
+    /// The id `DevTools` knows the page by, once CEF has told it.
+    target: Option<String>,
+    /// Who sees the page, and whether CEF was told that no one does (see
+    /// [`sight`]).
+    sight: sight::Sight,
     /// Keeps CEF telling the browser's `DevTools` answers to the observer
     /// that learns the page's target id.
     devtools: Option<Registration>,
@@ -277,6 +285,8 @@ impl Shared {
             popup_frame: None,
             host: None,
             closed: false,
+            target: None,
+            sight: sight::Sight::default(),
             devtools: None,
             caret: None,
             cursor: Cursor::Arrow,
@@ -567,6 +577,26 @@ impl Cef {
     #[must_use]
     pub fn devtools_port(&self) -> Option<u16> {
         self.devtools_port
+    }
+
+    /// Starts the relay of one chat, between its agent's browser tools
+    /// and the browser (see [`relay`]). The pages its agent asks something
+    /// of are seen while it does, though the window draws others (see
+    /// [`sight`]).
+    ///
+    /// # Errors
+    ///
+    /// When the browser has no `DevTools` port, or no port is free for
+    /// the relay to listen on.
+    pub fn relay(&self) -> anyhow::Result<relay::Relay> {
+        let port = self
+            .devtools_port
+            .ok_or_else(|| anyhow::anyhow!("the browser has no DevTools port"))?;
+        let browsers = Arc::clone(&self.browsers);
+        relay::start(
+            port,
+            Arc::new(move |page: &str| sight::driven(&browsers, page)),
+        )
     }
 
     /// How the pictures of each page that is open kept up with the wheel
