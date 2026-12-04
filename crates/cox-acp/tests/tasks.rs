@@ -3,8 +3,34 @@
 //! does anew, and its end, as the agent tells them, while no turn runs
 //! too.
 
+use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
+
+/// Notes what each warning said, every field of it.
+struct Warned(Arc<Mutex<Vec<String>>>);
+
+impl<S: Subscriber> Layer<S> for Warned {
+    fn on_event(&self, event: &Event<'_>, _cx: Context<'_, S>) {
+        struct Fields(String);
+        impl Visit for Fields {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                let _ = write!(self.0, "{}={value:?} ", field.name());
+            }
+        }
+        if *event.metadata().level() <= Level::WARN {
+            let mut fields = Fields(String::new());
+            event.record(&mut fields);
+            self.0.lock().unwrap().push(fields.0);
+        }
+    }
+}
 
 /// An agent that writes each request it gets to `log`, opens a session,
 /// and then, with no prompt to answer, tells of a task, says something,
@@ -68,6 +94,13 @@ fn told(update: cox_acp::Update) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tasks_the_agent_runs_by_itself_start_and_end() {
+    let warned = Arc::new(Mutex::new(Vec::new()));
+    // The agent's side runs on other threads, so this is for all of them,
+    // which is why it is the only test of its binary.
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(Warned(Arc::clone(&warned))),
+    )
+    .unwrap();
     let folder = tempfile::TempDir::new().unwrap();
     let log = folder.path().join("requests");
     let opening = cox_acp::Opening {
@@ -107,6 +140,11 @@ async fn the_tasks_the_agent_runs_by_itself_start_and_end() {
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .find(|request| request["method"] == "initialize")
         .expect("an initialize request");
+    let warned = warned.lock().unwrap();
+    assert!(
+        warned.iter().all(|said| !said.contains("async_task")),
+        "an async task's update that tells nothing Cox shows is no warning: {warned:?}"
+    );
     assert_eq!(
         initialize["params"]["clientCapabilities"]["_meta"]["jetbrains"]["air"],
         serde_json::json!({ "version": 1, "capabilities": ["asyncTasks"] })
