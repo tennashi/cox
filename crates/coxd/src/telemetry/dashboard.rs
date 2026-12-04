@@ -19,6 +19,29 @@
 //! traces [`traces`](super::traces) sends, read from Tempo
 //! ([`Shape::Traced`]), likewise.
 //!
+//! # A quantile, over time or over the whole range
+//!
+//! A quantile over time is of the measurements each point's window of
+//! a rate holds, four minutes of them at the least. Where the window
+//! holds none there is no quantile, so what is recorded seldom draws
+//! "No data", or a dot for each time it happened. [`seldom`] says of
+//! each histogram which it is:
+//!
+//! - Recorded again within those minutes for as long as what it
+//!   measures goes on, as each pass of coxd's loop, each draw and each
+//!   tool call of a turn: its quantiles are lines over time
+//!   ([`Shape::Lines`]).
+//! - Recorded once for something the human or Cox starts now and then,
+//!   as a turn, a subagent, CI's run or a cold start of the page, or on
+//!   a timer longer than the window, as the measure of the disk every
+//!   half hour: its quantiles are bars over the whole of the time the
+//!   dashboard shows ([`Shape::Bars`]), and how often it happened is a
+//!   total beside them.
+//!
+//! A test holds every panel of a quantile to it. A sum or a count in
+//! each second is zero where nothing was recorded, and draws either
+//! way.
+//!
 //! # A total over a window
 //!
 //! A panel that tells how often something happened over a window, or
@@ -363,6 +386,24 @@ impl Query {
         self
     }
 
+    /// How many bars it can answer: one for each value the table lists
+    /// of each label it is told by, or none known when one of them is the
+    /// project, whose names only coxd knows.
+    fn bars(&self) -> Option<usize> {
+        self.by
+            .iter()
+            .map(|label| {
+                let listed = label.listed().len();
+                match (self.only, self.except) {
+                    _ if listed == 0 => None,
+                    (Some((only, _)), _) if only == *label => Some(1),
+                    (_, Some((except, _))) if except == *label => Some(listed - 1),
+                    _ => Some(listed),
+                }
+            })
+            .product()
+    }
+
     /// The query with its line called `name`.
     fn named(mut self, name: &'static str) -> Self {
         self.named = Some(name);
@@ -575,25 +616,163 @@ struct Panel {
     /// gives each panel its whole width.
     wide: u8,
     queries: Vec<Query>,
+    /// Whether its bars are all there at once, by what the instrument is,
+    /// and not only could be (see [`Named`]).
+    all_there: bool,
 }
 
 impl Panel {
-    /// How many of the grid's lines it is high: enough for a line of
-    /// its own for each bar.
+    /// The panel with its bars all there at once: as a quantile for each
+    /// kind of what Cox keeps on disk, which are all measured each time,
+    /// or each of a fixed list of phases.
+    fn all_there(mut self) -> Self {
+        self.all_there = true;
+        self
+    }
+
+    /// How many of the grid's lines it is high: for bars all there at
+    /// once, enough for each to be as high as Grafana writes its value
+    /// at, up to [`MOST_HIGH`] (see [`Named`]).
     fn high(&self) -> usize {
         match self.shape {
-            Shape::Bars => HIGH.max(self.queries.len() + 1),
-            Shape::Lines | Shape::Stacked => HIGH,
+            Shape::Bars if self.all_there => {
+                let bars = self.bars().expect("bars all there are listed");
+                let least = bars * (self.named().least() + BETWEEN_BARS) - BETWEEN_BARS;
+                (least + AROUND_BARS)
+                    .div_ceil(GRID_LINE)
+                    .clamp(HIGH, MOST_HIGH)
+            }
+            Shape::Bars | Shape::Lines | Shape::Stacked => HIGH,
             Shape::Said(_) | Shape::SlowTurns => 2 * HIGH,
         }
     }
+
+    /// How many bars it can hold, when the module knows.
+    fn bars(&self) -> Option<usize> {
+        self.queries.iter().map(Query::bars).sum()
+    }
+
+    /// Where its bars have their names.
+    fn named(&self) -> Named {
+        if self.queries.iter().any(|query| !query.by.is_empty()) {
+            Named::Above
+        } else {
+            Named::Left
+        }
+    }
 }
+
+/// Where a bar has its name. A bar named by the values of labels may have
+/// a long name, which fits whole only above the bar; a bar of a fixed name
+/// has it on the left, which takes less height.
+///
+/// Grafana 13.3 shares a panel's height among its bars, so a panel of
+/// many bars gives each a few pixels, and the name above takes at least
+/// 17 of them: the value has no room left, and reads "–". So a bar is
+/// never made lower than [`Named::least`], and bars beyond what the
+/// panel holds scroll.
+///
+/// A panel is [`HIGH`] lines high, whatever bars its labels could make:
+/// most of them never come together, and a panel sized for all of them
+/// shows one bar on top of an empty screen. Only a panel marked
+/// [`Panel::all_there`], whose bars come all at once by what the
+/// instrument is, grows to hold them, up to [`MOST_HIGH`]. The module
+/// cannot tell that from the labels, so the mark says it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Named {
+    Above,
+    Left,
+}
+
+impl Named {
+    /// What Grafana calls it.
+    const fn placement(self) -> &'static str {
+        match self {
+            Self::Above => "top",
+            Self::Left => "left",
+        }
+    }
+
+    /// How many pixels high a bar is at the least: with its name above,
+    /// twice the name's least, so that the value is written as large as
+    /// the name's line; with its name on the left, Grafana's own least,
+    /// where the name is written at 12 pixels and the value at 16.
+    const fn least(self) -> usize {
+        match self {
+            Self::Above => 34,
+            Self::Left => 16,
+        }
+    }
+}
+
+/// How many pixels Grafana 13.3 leaves between two bars of the basic
+/// mode.
+const BETWEEN_BARS: usize = 10;
+
+/// How many pixels of a panel's height are not its bars': its title of
+/// 40, its padding of 8 below and its border of 2, and the margin of 8
+/// under its last line, which the grid does not give it.
+const AROUND_BARS: usize = 58;
+
+/// How many pixels one of the grid's lines is high, with its margin.
+const GRID_LINE: usize = 38;
+
+/// How many of the grid's lines a panel of bars is high at the most.
+const MOST_HIGH: usize = 12;
 
 /// A row of panels under a title, which starts open or folded.
 struct Row {
     title: &'static str,
     open: bool,
     panels: Vec<Panel>,
+}
+
+/// Whether `histogram` is recorded too seldom for its quantiles to make
+/// lines over time (see the module's doc).
+fn seldom(histogram: Histogram) -> bool {
+    use Histogram as I;
+    match histogram {
+        // Again and again while coxd runs, a phone's page is open, the
+        // window draws or a turn goes on.
+        I::HttpDuration
+        | I::HttpResponseSize
+        | I::AskWait
+        | I::SseEventSize
+        | I::SseEncodeDuration
+        | I::SseQueue
+        | I::HearDuration
+        | I::SettleDuration
+        | I::LoopLag
+        | I::ToolDuration
+        | I::ContextUsed
+        | I::PageDrawDuration
+        | I::PageDrawToPaint
+        | I::PageSseParseDuration
+        | I::PageLag
+        | I::WindowBusy
+        | I::WindowWork
+        | I::WindowDraw
+        | I::WheelWait
+        | I::AddressDuration => false,
+        // Once for what is started now and then, or by a timer of half
+        // an hour.
+        I::ChatReadDuration
+        | I::ChatReadEntries
+        | I::RunDuration
+        | I::TurnDuration
+        | I::TurnFirstOutput
+        | I::HumanWait
+        | I::StartDuration
+        | I::DiskMeasureDuration
+        | I::ProcessDuration
+        | I::SubagentDuration
+        | I::TriggerRunDuration
+        | I::CiDuration
+        | I::PageColdStart
+        | I::PageResourceDuration
+        | I::PageChatOpen
+        | I::WindowHang => true,
+    }
 }
 
 const P50: Measure = Measure::Quantile(50);
@@ -625,6 +804,7 @@ fn panel(title: &'static str, shape: Shape, wide: u8, queries: Vec<Query>) -> Pa
         shape,
         wide,
         queries,
+        all_there: false,
     }
 }
 
@@ -655,7 +835,7 @@ fn overview() -> Vec<Row> {
                 ),
                 panel(
                     "How long a turn takes",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnDuration, &[]),
                 ),
@@ -752,7 +932,8 @@ fn overview() -> Vec<Row> {
                     Shape::Bars,
                     12,
                     by_phase(I::PageColdStart, &COLD_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "How late coxd's one thread comes back to a timer",
                     Shape::Lines,
@@ -820,7 +1001,7 @@ fn window() -> Vec<Row> {
                 ),
                 panel(
                     "How long the thread stuck each time",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::WindowHang, &[]),
                 ),
@@ -948,13 +1129,13 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long a turn takes, by project",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnDuration, &[&PROJECT]),
                 ),
                 panel(
                     "How long until the agent first says something, by project",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TurnFirstOutput, &[&PROJECT]),
                 ),
@@ -1018,7 +1199,7 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long the human takes to answer",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![
                         Query::of(I::HumanWait, P50, &[&ASKED]).only(&ANSWERED, "yes"),
@@ -1087,7 +1268,7 @@ fn agents() -> Vec<Row> {
                 ),
                 panel(
                     "How long an agent takes to start, by how the session opened",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::StartDuration, &[&OPENED]),
                 ),
@@ -1180,7 +1361,7 @@ fn automation() -> Vec<Row> {
                 ),
                 panel(
                     "How long a trigger's run takes, by what runs it",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     spread(I::TriggerRunDuration, &[&RUN_BY]),
                 ),
@@ -1412,10 +1593,11 @@ fn coxd() -> Vec<Row> {
                 ),
                 panel(
                     "How long measuring a kind takes",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::DiskMeasureDuration, P95, &[&KEPT])],
-                ),
+                )
+                .all_there(),
             ],
         },
         Row {
@@ -1434,7 +1616,7 @@ fn coxd() -> Vec<Row> {
                 ),
                 panel(
                     "How long a program coxd runs takes, by program",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::ProcessDuration, P95, &[&PROGRAM])],
                 ),
@@ -1495,13 +1677,15 @@ fn phone() -> Vec<Row> {
                     Shape::Bars,
                     12,
                     by_phase(I::PageColdStart, &COLD_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "Opening a chat: how long after the tap until each phase",
                     Shape::Bars,
                     12,
                     by_phase(I::PageChatOpen, &OPEN_PHASE),
-                ),
+                )
+                .all_there(),
                 panel(
                     "What coxd tells the phone, by kind of event",
                     Shape::Stacked,
@@ -1530,20 +1714,8 @@ fn phone() -> Vec<Row> {
             open: false,
             panels: vec![
                 panel(
-                    "Cold start, over time",
-                    Shape::Lines,
-                    12,
-                    vec![Query::of(I::PageColdStart, P95, &[&COLD_PHASE])],
-                ),
-                panel(
-                    "Opening a chat, over time",
-                    Shape::Lines,
-                    12,
-                    vec![Query::of(I::PageChatOpen, P95, &[&OPEN_PHASE])],
-                ),
-                panel(
                     "Fetching the page's files",
-                    Shape::Lines,
+                    Shape::Bars,
                     8,
                     vec![Query::of(I::PageResourceDuration, P95, &[&FILE])],
                 ),
@@ -1592,25 +1764,25 @@ fn phone() -> Vec<Row> {
                 panel(
                     "Settling after what it heard",
                     Shape::Lines,
-                    8,
+                    6,
                     spread(I::SettleDuration, &[]),
                 ),
                 panel(
                     "How late the thread comes back to a timer",
                     Shape::Lines,
-                    8,
+                    6,
                     spread(I::LoopLag, &[]),
                 ),
                 panel(
                     "Reading a closed chat as it is opened, by project",
-                    Shape::Lines,
-                    4,
+                    Shape::Bars,
+                    6,
                     vec![Query::of(I::ChatReadDuration, P95, &[&PROJECT])],
                 ),
                 panel(
                     "Entries of a closed chat as it is opened",
-                    Shape::Lines,
-                    4,
+                    Shape::Bars,
+                    6,
                     spread(I::ChatReadEntries, &[]),
                 ),
             ],
@@ -1714,39 +1886,42 @@ fn listed_traces(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Valu
     })
 }
 
+/// A panel of what Cox said as Grafana reads it, placed as [`drawn`]
+/// places one.
+fn listed_lines(panel: &Panel, said: Said, id: usize, x: u8, y: usize, high: usize) -> Value {
+    json!({
+        "id": id,
+        "type": "logs",
+        "title": panel.title,
+        "datasource": loki(),
+        "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
+        "options": {
+            "showTime": true,
+            "wrapLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending",
+            "dedupStrategy": "none",
+        },
+        "targets": [{
+            "refId": "A",
+            "datasource": loki(),
+            "expr": said.expr(),
+            "queryType": "range",
+            "maxLines": 500,
+        }],
+    })
+}
+
 /// A panel as Grafana reads it, with the number `id`, at `x` and `y` of
 /// the grid, `high` of its lines high.
 fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
     if let Shape::Said(said) = panel.shape {
-        return json!({
-            "id": id,
-            "type": "logs",
-            "title": panel.title,
-            "datasource": loki(),
-            "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
-            "options": {
-                "showTime": true,
-                "wrapLogMessage": true,
-                "enableLogDetails": true,
-                "sortOrder": "Descending",
-                "dedupStrategy": "none",
-            },
-            "targets": [{
-                "refId": "A",
-                "datasource": loki(),
-                "expr": said.expr(),
-                "queryType": "range",
-                "maxLines": 500,
-            }],
-        });
+        return listed_lines(panel, said, id, x, y, high);
     }
     if panel.shape == Shape::SlowTurns {
         return listed_traces(panel, id, x, y, high);
     }
     let bars = panel.shape == Shape::Bars;
-    // A bar named by the values of labels may have a long name, which
-    // fits only above the bar.
-    let named_by_labels = panel.queries.iter().any(|query| !query.by.is_empty());
     let window = if bars { "$__range" } else { "$__rate_interval" };
     let targets: Vec<_> = ('A'..='Z')
         .zip(&panel.queries)
@@ -1776,7 +1951,13 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
                 "orientation": "horizontal",
                 "displayMode": "basic",
                 "valueMode": "text",
-                "namePlacement": if named_by_labels { "top" } else { "left" },
+                "namePlacement": panel.named().placement(),
+                "sizing": "manual",
+                "minVizHeight": panel.named().least(),
+                "maxVizHeight": 300,
+                // Left to itself, Grafana names no bar that stands alone,
+                // as when only one value of a label was told.
+                "textMode": "value_and_name",
                 "showUnfilled": true,
                 "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
             }),
@@ -2194,6 +2375,124 @@ fn a_bar_named_by_the_values_of_labels_has_its_name_above_it() {
         placed("cox-phone.json", "Cold start: how long until each phase"),
         "left"
     );
+}
+
+#[test]
+fn a_quantile_is_a_line_over_time_only_of_what_is_recorded_often() {
+    for dashboard in dashboards() {
+        let panels = dashboard.rows.iter().flat_map(|row| &row.panels);
+        for panel in panels {
+            for query in &panel.queries {
+                let Asked::Histogram(histogram, Measure::Quantile(_)) = query.asked else {
+                    continue;
+                };
+                assert_eq!(
+                    panel.shape == Shape::Bars,
+                    seldom(histogram),
+                    "{}: {} draws a quantile of {} in the wrong shape",
+                    dashboard.file,
+                    panel.title,
+                    histogram.spec().name
+                );
+            }
+        }
+    }
+}
+
+/// Every panel of every dashboard as Grafana reads it, the folded rows'
+/// too, with the file it is in.
+fn every_drawn() -> Vec<(&'static str, Value)> {
+    let mut panels = Vec::new();
+    for dashboard in dashboards() {
+        let drawn = drawn_dashboard(&dashboard);
+        for panel in drawn["panels"].as_array().unwrap() {
+            let folded = panel["panels"].as_array().cloned().unwrap_or_default();
+            for panel in folded.into_iter().chain([panel.clone()]) {
+                if panel["type"] != "row" {
+                    panels.push((dashboard.file, panel));
+                }
+            }
+        }
+    }
+    panels
+}
+
+#[test]
+fn every_bar_says_what_it_is_of_even_when_it_stands_alone() {
+    let bars = every_drawn()
+        .into_iter()
+        .filter(|(_, panel)| panel["type"] == "bargauge");
+    for (file, panel) in bars {
+        let title = &panel["title"];
+        assert_eq!(
+            panel["options"]["textMode"], "value_and_name",
+            "{file}: {title}"
+        );
+        for target in panel["targets"].as_array().unwrap() {
+            assert_ne!(
+                target["legendFormat"], "",
+                "{file}: {title} has a bar with no name"
+            );
+        }
+    }
+}
+
+/// Whether Grafana 13.3 writes the value of a bar `high` pixels high with
+/// its name `named`, as large as the name at the least: as `BarGauge.tsx`
+/// sizes the name, and gives the value what is left beside it or under
+/// it, in a line of the value's own height.
+fn written(named: Named, high: f64) -> bool {
+    let (name, value) = match named {
+        Named::Above => {
+            let line = (high * 0.45).clamp(17.0, 50.0);
+            (line / 1.5, high - line)
+        }
+        Named::Left => ((high * 0.6).max(18.0) / 1.5, high),
+    };
+    value >= name
+}
+
+#[test]
+fn a_bar_has_room_for_its_value_and_only_bars_all_there_grow_a_panel() {
+    for dashboard in dashboards() {
+        let drawn = drawn_dashboard(&dashboard);
+        let mut panels: Vec<&Value> = Vec::new();
+        for panel in drawn["panels"].as_array().unwrap() {
+            panels.push(panel);
+            panels.extend(panel["panels"].as_array().into_iter().flatten());
+        }
+        let bars = dashboard
+            .rows
+            .iter()
+            .flat_map(|row| &row.panels)
+            .filter(|panel| panel.shape == Shape::Bars);
+        for panel in bars {
+            let mut same = panels.iter().filter(|drawn| drawn["title"] == panel.title);
+            let drawn = same.next().unwrap();
+            assert!(
+                same.next().is_none(),
+                "{}: two panels of one title",
+                panel.title
+            );
+            let title = format!("{}: {}", dashboard.file, panel.title);
+            let named = panel.named();
+            let least = drawn["options"]["minVizHeight"].as_f64().unwrap();
+            assert_eq!(drawn["options"]["sizing"], "manual", "{title}");
+            assert!(written(named, least), "{title}: {least} px");
+            if !panel.all_there {
+                assert_eq!(panel.high(), HIGH, "{title}");
+                continue;
+            }
+            let bars = panel.bars().unwrap();
+            let lines = drawn["gridPos"]["h"].as_f64().unwrap();
+            let inside = lines * 30.0 + (lines - 1.0) * 8.0 - 50.0;
+            let each = (inside + 10.0) / f64::from(u32::try_from(bars).unwrap()) - 10.0;
+            assert!(
+                each >= least || panel.high() == MOST_HIGH,
+                "{title}: {bars} bars of {each} px"
+            );
+        }
+    }
 }
 
 /// A counter's samples, a sample every `every` seconds from none, and

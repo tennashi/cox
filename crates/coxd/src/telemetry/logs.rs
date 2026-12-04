@@ -11,7 +11,10 @@
 //! A record carries how grave what was said is, the target it was said
 //! under, the file and the line of Cox's code that said it, the message,
 //! and the fields, as the run's file has them. So a message can name a
-//! file or a folder. It carries the number of the chat it was said in
+//! file or a folder. What another crate said, as gpui, carries its
+//! target and no file: the compiler knows a dependency's file by its
+//! whole path, which holds the home folder of whoever built Cox (see
+//! [`of_cox`]). It carries the number of the chat it was said in
 //! (`chat`) and the name of that chat's project (`project`) when it was
 //! said in a chat's span, or with a field of that name, unless
 //! `settings.json` turns either off. Nothing else of a span is sent: not
@@ -130,6 +133,13 @@ enum Grave {
     Error,
 }
 
+/// Whether `file`, as the compiler names the file of what was said, is
+/// of Cox's own source: the compiler names a crate of the workspace from
+/// the workspace's folder, and any other by its whole path.
+fn of_cox(file: &str) -> bool {
+    file.starts_with("crates/")
+}
+
 /// One thing Cox said, as it is sent.
 #[derive(Debug)]
 struct Line {
@@ -137,7 +147,7 @@ struct Line {
     grave: Grave,
     target: String,
     /// The file of Cox's code that said it, and the number of its line
-    /// there.
+    /// there: neither for what another crate's code said.
     file: Option<String>,
     number: Option<u32>,
     message: String,
@@ -546,12 +556,13 @@ where
             Level::WARN => Grave::Warning,
             _ => return,
         };
+        let file = metadata.file().filter(|file| of_cox(file));
         let mut line = Line {
             at: SystemTime::now(),
             grave,
             target: metadata.target().to_owned(),
-            file: metadata.file().map(str::to_owned),
-            number: metadata.line(),
+            file: file.map(str::to_owned),
+            number: file.and(metadata.line()),
             message: String::new(),
             fields: Vec::new(),
             chat: None,
@@ -707,6 +718,52 @@ mod tests {
         assert_eq!(told[0].sender["service.name"], "coxd");
         assert_eq!(told[0].sender["host.name"], "a-mac.local");
         assert_eq!(told[0].sender["service.instance.id"], "an-install");
+    }
+
+    #[test]
+    fn what_another_crate_said_is_sent_with_its_target_and_no_file() {
+        let collector = Collector::start();
+        let lines = lines(&collector);
+
+        let said = |file: &str| {
+            let record = tracing_log::log::Record::builder()
+                .args(format_args!("the window is gone"))
+                .level(tracing_log::log::Level::Warn)
+                .target("gpui::window")
+                .file(Some(file))
+                .line(Some(7))
+                .build();
+            tracing_log::format_trace(&record).unwrap();
+        };
+        saying(lines, || {
+            said("/Users/someone/.cargo/registry/src/index.crates.io-0/gpui-0.2.2/src/window.rs");
+            said("src/window.rs");
+            said("crates/cox/src/busy.rs");
+        });
+
+        let told = told(&collector, lines);
+        let carried: Vec<Vec<_>> = told
+            .iter()
+            .map(|told| {
+                told.carries
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect()
+            })
+            .collect();
+        let of_another = vec![("target", "gpui::window")];
+        assert_eq!(
+            carried,
+            [
+                of_another.clone(),
+                of_another,
+                vec![
+                    ("code.file.path", "crates/cox/src/busy.rs"),
+                    ("code.line.number", "7"),
+                    ("target", "gpui::window"),
+                ],
+            ]
+        );
     }
 
     #[test]

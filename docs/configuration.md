@@ -184,7 +184,9 @@ To turn it on:
 1. Run something that takes OTLP over HTTP on the Mac. The repository
    holds a Prometheus and a Grafana for it: see
    [Prometheus and Grafana on the Mac](#prometheus-and-grafana-on-the-mac).
-   An OpenTelemetry Collector does as well.
+   An OpenTelemetry Collector does as well: see
+   [A stack of your own](#a-stack-of-your-own) for what it needs behind
+   it.
 2. Name its endpoint in `settings.json`, without `/v1/metrics`. For the
    repository's Prometheus, which takes neither logs nor traces:
 
@@ -242,7 +244,9 @@ A log record carries:
 - `target`, the part of Cox that said it, as `coxd::daemon`, or
   `cox::panic` for a panic;
 - `code.file.path` and `code.line.number`, the file and the line of
-  Cox's code that said it;
+  Cox's code that said it, as `crates/cox/src/busy.rs`. What another
+  crate said, as `gpui`, has its `target` and neither of these: its
+  file is known by a whole path on the machine that built Cox;
 - its message, and its fields, as the log file has them. So a message
   can name a file or a folder of yours, or hold what a program Cox ran
   answered. A message is cut to 16 KiB, and a field to 8 KiB, as a
@@ -476,6 +480,48 @@ plugin of the project's. Neither a plugin's name nor a file's is told.
 browser's name. [`instruments.rs`](../crates/coxd/src/telemetry/instruments.rs)
 lists every label's values.
 
+#### A stack of your own
+
+To send to a Prometheus, a Loki, a Tempo and a Grafana of your own, as
+an LGTM stack, in place of the repository's two containers, they need
+this of each signal:
+
+- Metrics. Run Prometheus with
+  `--enable-feature=created-timestamp-zero-ingestion`, which tells it a
+  zero for each counter as `coxd` starts. A Prometheus without it cannot
+  tell a counter that `coxd` started again from one that went on, when
+  it reads as much as before: a total then counts only what it rose by.
+  That bites what is rare enough to count as much in each run, as
+  `cox.daemon.starts` and `cox.daemon.resumes`, which count once or a
+  few times as `coxd` starts, and `cox.daemon.store.failures` with
+  `open`: their totals read too few, or nothing. Without the flag, the
+  first measurement of a histogram's series is likewise in no
+  percentile, which is every run's one measurement of
+  `cox.daemon.run.duration`.
+- Starts, stops and hangs need no flag. They are told by when they last
+  happened, on `cox.daemon.started_at`, `cox.daemon.stopped_at`,
+  `cox.window.started_at` and `cox.window.hung_at`, which the dashboards
+  count by how often their value changed: a window starts again more
+  often than `coxd`.
+- A total on a dashboard reads its counter at whole minutes. What
+  happened since the last whole minute is counted once the next one
+  begins, so a new count shows up to a minute late, and is not lost.
+- Logs and traces go to the same endpoint as the metrics, at `/v1/logs`
+  and `/v1/traces`. It needs a Loki and a Tempo behind it, as
+  [What is logged](#what-is-logged) and
+  [What is traced](#what-is-traced) say, or `"logs": false` and
+  `"traces": false` in `settings.json`. With neither, an endpoint that
+  takes metrics only refuses each batch of them, which
+  `cox.daemon.telemetry.sends` counts as `refused`, and the metrics
+  arrive all the same.
+- Grafana. The dashboards ask data sources by their uid: `prometheus`,
+  `loki` and `tempo`. Set the Prometheus data source's scrape interval
+  to `60s`, as
+  [`datasource.yaml`](../telemetry/grafana/datasource.yaml) does: `coxd`
+  sends once a minute, and the window of a rate has to hold two of what
+  it sent. The dashboards are made for Grafana 13.3: an older one
+  leaves out the name of a bar that stands alone.
+
 #### Prometheus and Grafana on the Mac
 
 [`telemetry/compose.yaml`](../telemetry/compose.yaml) runs two
@@ -586,19 +632,9 @@ docker run --rm -v "$PWD/telemetry:/t:ro" --entrypoint promtool \
 ```
 
 The compose file runs Prometheus with
-`--enable-feature=created-timestamp-zero-ingestion`, which tells it a
-zero for each counter as `coxd` starts. A Prometheus without it cannot
-tell a counter that `coxd` started again from one that went on, when it
-reads as much as before: a total then counts only what it rose by. That
-bites what is rare enough to count as much in each run, as
-`cox.daemon.starts` and `cox.daemon.resumes`, which count once or a few
-times as `coxd` starts, and `cox.daemon.store.failures` with `open`. To
-count them, run Prometheus with that flag. Starts and stops are told by
-when they last happened too, on `cox.daemon.started_at` and
-`cox.daemon.stopped_at`, which the dashboards count by how often their
-value changed, and which need no flag. So are the window's starts and
-the hangs of its thread, on `cox.window.started_at` and
-`cox.window.hung_at`: a window starts again more often than `coxd`.
+`--enable-feature=created-timestamp-zero-ingestion`, and sets Grafana
+up with the data source the dashboards ask:
+[A stack of your own](#a-stack-of-your-own) says what each is for.
 
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:

@@ -106,6 +106,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -131,7 +135,7 @@
     },
     {
       "id": 3,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long a turn takes, by project",
       "datasource": {
         "type": "prometheus",
@@ -148,27 +152,29 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -178,10 +184,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, project) (rate(cox_agent_turn_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, project) (rate(cox_agent_turn_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{project}} p50",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         },
         {
           "refId": "B",
@@ -189,16 +195,16 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_agent_turn_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_agent_turn_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{project}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
     {
       "id": 4,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long until the agent first says something, by project",
       "datasource": {
         "type": "prometheus",
@@ -215,27 +221,29 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -245,10 +253,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, project) (rate(cox_agent_turn_first_output_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, project) (rate(cox_agent_turn_first_output_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{project}} p50",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         },
         {
           "refId": "B",
@@ -256,10 +264,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_agent_turn_first_output_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_agent_turn_first_output_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{project}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -461,6 +469,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -640,6 +652,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -665,7 +681,7 @@
     },
     {
       "id": 15,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long the human takes to answer",
       "datasource": {
         "type": "prometheus",
@@ -682,27 +698,29 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -712,10 +730,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, asked) (rate(cox_agent_ask_wait_seconds_bucket{instance=~\"$machine\", project=~\"$project\", answered=\"yes\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, asked) (rate(cox_agent_ask_wait_seconds_bucket{instance=~\"$machine\", project=~\"$project\", answered=\"yes\"}[$__range])))",
           "legendFormat": "yes {{asked}} p50",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         },
         {
           "refId": "B",
@@ -723,10 +741,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, asked) (rate(cox_agent_ask_wait_seconds_bucket{instance=~\"$machine\", project=~\"$project\", answered=\"yes\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, asked) (rate(cox_agent_ask_wait_seconds_bucket{instance=~\"$machine\", project=~\"$project\", answered=\"yes\"}[$__range])))",
           "legendFormat": "yes {{asked}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -761,6 +779,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -884,6 +906,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -938,6 +964,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1115,6 +1145,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1182,6 +1216,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
@@ -1207,7 +1245,7 @@
     },
     {
       "id": 26,
-      "type": "timeseries",
+      "type": "bargauge",
       "title": "How long an agent takes to start, by how the session opened",
       "datasource": {
         "type": "prometheus",
@@ -1224,27 +1262,29 @@
           "unit": "s",
           "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "blue"
           },
-          "custom": {
-            "showPoints": "auto",
-            "lineWidth": 1,
-            "fillOpacity": 5,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "custom": {}
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         }
       },
       "targets": [
@@ -1254,10 +1294,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le, opened) (rate(cox_agent_start_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le, opened) (rate(cox_agent_start_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{opened}} p50",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         },
         {
           "refId": "B",
@@ -1265,10 +1305,10 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, opened) (rate(cox_agent_start_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, opened) (rate(cox_agent_start_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__range])))",
           "legendFormat": "{{opened}} p95",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -1303,6 +1343,10 @@
         "displayMode": "basic",
         "valueMode": "text",
         "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 34,
+        "maxVizHeight": 300,
+        "textMode": "value_and_name",
         "showUnfilled": true,
         "reduceOptions": {
           "calcs": [
