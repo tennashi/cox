@@ -43,8 +43,6 @@ use opentelemetry_sdk::metrics::SdkMeterProvider;
 use serde_json::Value;
 
 pub mod aside;
-#[cfg(test)]
-mod dashboard;
 pub mod instruments;
 pub mod logs;
 pub mod traces;

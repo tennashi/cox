@@ -982,7 +982,7 @@ macro_rules! instruments {
     };
 }
 
-/// An instrument of any kind, as the documentation and the dashboard go
+/// An instrument of any kind, as the documentation goes
 /// through them all. coxd records by the kind's own type, so that it
 /// cannot record on an instrument in another kind's way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
