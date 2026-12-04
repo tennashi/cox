@@ -474,6 +474,7 @@
     "cox-browser/frames",
     "cox-browser/timeline",
     "cox-browser/viewport",
+    "cox-browser/sight",
     "cox-browser/favicon",
     "cox-browser/links"
    ],

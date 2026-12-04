@@ -579,16 +579,23 @@ impl Stage {
         cx.notify();
     }
 
-    /// Tells each tab of what changed whether it is in the human's sight:
-    /// the tab shown, while the stage is in sight, for it to look at what
-    /// changed only then (see [`changes::Changes::set_in_sight`]).
+    /// Tells each tab of what changed, and each page, whether it is in
+    /// the human's sight: the tab shown, while the stage is in sight. What
+    /// changed is looked at only then (see
+    /// [`changes::Changes::set_in_sight`]), and a page out of sight is
+    /// hidden, as a browser's tab behind another is (see
+    /// [`page::Page::set_in_sight`]).
     fn tell_sight(&self, cx: &mut App) {
         let open = self.panel.read(cx).is_open();
         let shown = self.tabs.shown_index();
         for (index, tab) in self.tabs.iter().enumerate() {
-            if let TabContent::Changes(changes) = &tab.content {
-                let in_sight = open && shown == Some(index);
-                changes.update(cx, |changes, cx| changes.set_in_sight(in_sight, cx));
+            let in_sight = open && shown == Some(index);
+            match &tab.content {
+                TabContent::Changes(changes) => {
+                    changes.update(cx, |changes, cx| changes.set_in_sight(in_sight, cx));
+                }
+                TabContent::Page { page, .. } => page.read(cx).set_in_sight(in_sight),
+                _ => {}
             }
         }
     }

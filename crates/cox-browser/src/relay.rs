@@ -23,21 +23,28 @@
 //! relay asks the page itself which element has the focus, and keeps the
 //! answer from the agent.
 //!
+//! The agent works on pages the window does not draw, which the browser
+//! would hide: the relay says which pages the agent drives, as it asks
+//! something of them and while it waits for their answers, for the
+//! browser to keep them shown meanwhile (see [`crate::sight`]).
+//!
 //! - [`scope`] decides, message by message, what the agent sees and what
 //!   is refused.
+//! - [`driven`] keeps which pages the agent drives.
 //! - [`seen`] sees the agent's input to a page in its messages, and
 //!   asks the page where the agent types.
 //! - [`devtools`] talks to the browser's `DevTools` port on the relay's
 //!   own: its endpoint, and the tab that holds a page.
 
 mod devtools;
+mod driven;
 mod scope;
 mod seen;
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -53,6 +60,8 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use self::devtools::{browser_endpoint, config, find_tab};
+pub use self::driven::Drives;
+use self::driven::{Driven, STILL_EVERY};
 use self::scope::{Ask, Reply, Request, Said, Scope, let_go};
 use self::seen::{Answer, OWN_IDS, answer, ask_focused, observe};
 use crate::TargetId;
@@ -274,12 +283,12 @@ const OPENING_TIMEOUT: Duration = PAGE_TIMEOUT.saturating_add(TAB_TIMEOUT);
 
 /// Starts the relay of one chat on a port of its own, in front of the
 /// `DevTools` port `devtools_port`. The chat's stage tells it of the pages
-/// it opens.
+/// it opens, and it tells `drives` each page the agent drives.
 ///
 /// # Errors
 ///
 /// Returns an error if no port is free to listen on.
-pub fn start(devtools_port: u16) -> anyhow::Result<Relay> {
+pub fn start(devtools_port: u16, drives: Drives) -> anyhow::Result<Relay> {
     let listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -303,6 +312,7 @@ pub fn start(devtools_port: u16) -> anyhow::Result<Relay> {
                     known,
                     to_find,
                     seen,
+                    drives,
                     stopped,
                 ))
             });
@@ -329,6 +339,7 @@ async fn serve(
     known: Arc<watch::Sender<Known>>,
     mut to_find: UnboundedReceiver<Find>,
     seen: UnboundedSender<FromAgent>,
+    drives: Drives,
     mut stopped: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::from_std(listener)?;
@@ -339,8 +350,9 @@ async fn serve(
                 let (stream, _) = accepted?;
                 let known = known.subscribe();
                 let seen = seen.clone();
+                let drives = Arc::clone(&drives);
                 tokio::spawn(async move {
-                    if let Err(error) = relay(stream, devtools_port, known, seen).await {
+                    if let Err(error) = relay(stream, devtools_port, known, seen, drives).await {
                         tracing::warn!("a connection to the stage ended: {error:#}");
                     }
                 });
@@ -445,9 +457,26 @@ struct Ends {
     /// The stage, which may be gone while the agent carries on.
     stage: UnboundedSender<FromAgent>,
     next_id: AtomicU64,
+    /// The pages the agent drives on this connection.
+    driven: Mutex<Driven>,
 }
 
 impl Ends {
+    fn new(
+        client: UnboundedSender<Message>,
+        browser: UnboundedSender<Message>,
+        stage: UnboundedSender<FromAgent>,
+        drives: Drives,
+    ) -> Self {
+        Self {
+            client,
+            browser,
+            stage,
+            next_id: AtomicU64::new(OWN_IDS),
+            driven: Mutex::new(Driven::new(drives)),
+        }
+    }
+
     fn own_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
@@ -464,6 +493,31 @@ impl Ends {
     fn to_stage(&self, heard: FromAgent) {
         let _ = self.stage.send(heard);
     }
+
+    fn driven(&self) -> MutexGuard<'_, Driven> {
+        self.driven.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The agent asks `request`: if it goes to a page, as `scope` has
+    /// its session, the agent drives that page.
+    fn drives(&self, request: &Value, scope: &Scope) {
+        let page = request["sessionId"]
+            .as_str()
+            .and_then(|session| scope.page_of(session));
+        if let Some(page) = page {
+            self.driven()
+                .asked(request["id"].as_u64(), page, Instant::now());
+        }
+    }
+
+    /// Says the pages the agent waits for an answer from, now and then,
+    /// for as long as the connection lasts.
+    async fn waits(&self) {
+        loop {
+            tokio::time::sleep(STILL_EVERY).await;
+            self.driven().still(Instant::now());
+        }
+    }
 }
 
 /// Relays one connection of the agent's to the browser, whatever path it
@@ -473,6 +527,7 @@ async fn relay(
     devtools_port: u16,
     mut known: watch::Receiver<Known>,
     stage: UnboundedSender<FromAgent>,
+    drives: Drives,
 ) -> anyhow::Result<()> {
     let client = accept_hdr_async_with_config(client, from_no_page, Some(config())).await?;
     let endpoint = browser_endpoint(devtools_port).await?;
@@ -494,12 +549,7 @@ async fn relay(
     let (for_browser, mut browser_queue) = unbounded_channel::<Message>();
     // What the agent asks of the stage, with the ids of its requests.
     let (for_stage, stage_queue) = unbounded_channel::<(Value, Ask)>();
-    let ends = Ends {
-        client: for_client,
-        browser: for_browser,
-        stage,
-        next_id: AtomicU64::new(OWN_IDS),
-    };
+    let ends = Ends::new(for_client, for_browser, stage, drives);
     let followed = known.clone();
     let scope = Mutex::new(Learning::new(known.clone(), &ends));
     let scope = || {
@@ -533,6 +583,9 @@ async fn relay(
                     continue;
                 }
             }
+            // The page hears that the agent drives it before it hears
+            // what the agent asks.
+            ends.drives(&request, &scope());
             let typed_in = if let Some((input, session)) = observe(&request) {
                 let page = session
                     .as_deref()
@@ -574,6 +627,7 @@ async fn relay(
         ended = to_client => ended,
         ended = to_browser => ended,
         ended = follow(followed, || drop(scope())) => ended,
+        () = ends.waits() => Ok(()),
     }
 }
 
@@ -630,6 +684,7 @@ fn deliver(message: Message, scope: &mut Scope, ends: &Ends) {
         }
         return;
     };
+    ends.driven().heard(text.as_str());
     if let Answer::ToRelay { field, session } = answer(text.as_str()) {
         if let Some(field) = field {
             let page = session
@@ -767,10 +822,16 @@ mod tests {
     /// The relay of a chat whose stage opened the page `PAGE`, in front of
     /// the fake browser, with the agent connected to it.
     async fn connect() -> (Agent, Relay, watch::Sender<Option<String>>) {
+        connect_telling(Arc::new(|_: &str| {})).await
+    }
+
+    /// The same, with the relay telling `drives` the pages the agent
+    /// drives.
+    async fn connect_telling(drives: Drives) -> (Agent, Relay, watch::Sender<Option<String>>) {
         let browser = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let devtools_port = browser.local_addr().unwrap().port();
         tokio::spawn(fake_browser(browser));
-        let relay = start(devtools_port).unwrap();
+        let relay = start(devtools_port, drives).unwrap();
         let (named, page) = watch::channel(Some("PAGE".to_owned()));
         relay.pages.opening().is(page);
         let (agent, _) = tokio_tungstenite::connect_async(format!(
@@ -819,6 +880,30 @@ mod tests {
             Some(FromAgent::Worked { page, input }) => (page, input),
             other => panic!("the agent worked on a page, not {other:?}"),
         }
+    }
+
+    /// What the agent asks of a page, a screenshot of it among it, has the
+    /// relay say that the agent drives the page, by the time the browser
+    /// answers; what it asks of the browser itself drives no page.
+    #[tokio::test]
+    async fn the_relay_says_which_page_the_agent_drives_as_it_asks_something_of_it() {
+        let driven = Arc::new(Mutex::new(Vec::new()));
+        let telling = Arc::clone(&driven);
+        let (mut agent, _relay, _named) = connect_telling(Arc::new(move |page: &str| {
+            telling.lock().unwrap().push(page.to_owned());
+        }))
+        .await;
+        let driven = || std::mem::take(&mut *driven.lock().unwrap());
+
+        ask(&mut agent, r#"{"id":1,"method":"Target.attachToTarget","params":{"targetId":"PAGE","flatten":true}}"#, 2).await;
+        assert_eq!(driven(), [] as [&str; 0]);
+        let screenshot =
+            r#"{"id":2,"sessionId":"s-PAGE","method":"Page.captureScreenshot","params":{}}"#;
+        assert_eq!(ask(&mut agent, screenshot, 1).await, json(&[screenshot]));
+        assert_eq!(driven(), ["PAGE"]);
+        let waits = r#"{"id":3,"sessionId":"s-PAGE","method":"Runtime.evaluate","params":{"expression":"1"}}"#;
+        assert_eq!(ask(&mut agent, waits, 1).await, json(&[waits]));
+        assert_eq!(driven(), ["PAGE"]);
     }
 
     /// A browser with two tabs, each holding a page, and the relay in

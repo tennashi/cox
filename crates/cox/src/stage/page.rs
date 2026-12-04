@@ -214,6 +214,13 @@ impl Page {
         self.browser.target_id()
     }
 
+    /// Says whether the page is in the human's sight: the window draws
+    /// it now. Out of sight, the browser hides it, so that it does not
+    /// work for no one (see [`Browser::set_drawn`]).
+    pub fn set_in_sight(&self, in_sight: bool) {
+        self.browser.set_drawn(in_sight);
+    }
+
     /// Where the browser is, and what the page is called.
     #[must_use]
     pub fn navigation(&self) -> &Navigation {
