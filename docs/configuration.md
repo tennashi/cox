@@ -104,8 +104,10 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `phone` | `false` turns off the page for the phone, and `true` turns it on for a Cox that is not installed, such as one `cargo xtask run` runs. | on for an installed Cox, off for any other |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
-| `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
-| `telemetry.projects` | `false` keeps the names of your projects out of what is sent: every project is told as `other`. See [What is told](#what-is-told). | `true` |
+| `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, and `coxd` and the window the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
+| `telemetry.projects` | `false` keeps the names of your projects out of what is sent: a metric tells every project as `other`, and a log record tells none. See [What is told](#what-is-told). | `true` |
+| `telemetry.chats` | `false` keeps the numbers of your chats out of the log records. No metric tells one. See [What is logged](#what-is-logged). | `true` |
+| `telemetry.logs` | `false` sends no log records, and leaves the metrics on. See [What is logged](#what-is-logged). | `true` |
 | `vim` | `true` makes the keys work as in Vim. See [Vim's keys](#vims-keys). | `false` |
 | `search` | The search engine: the address of its results, from `http://` or `https://`, with `%s` where the words go. Cox searches with it for the words typed in a page's address line, as a browser does (a `?` first searches for whatever follows), in the menu of the stage's +, and after Vim's `:open` or `:tabopen`. One without `%s` is not used. | `https://www.google.com/search?q=%s` |
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
@@ -114,7 +116,8 @@ Every key is optional. Paths may be absolute or start with `~`.
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
 `wiki`, `translation`, `vim` and `search` for you, and leaves the rest of the file
-as it is. `coxd` reads `phone` and `telemetry` only when it starts.
+as it is. `coxd` reads `phone` and `telemetry` only when it starts, and
+the window reads `telemetry` only when it starts.
 
 ### Other machines
 
@@ -165,9 +168,12 @@ reached as `agent` is called, the call fails and nothing is opened.
 
 `coxd` can send what it measures of itself, and what the phone's page
 measures of itself, as OpenTelemetry metrics, so that you can watch how
-Cox does in a tool such as Grafana. Nothing is sent unless you turn it
-on: without `telemetry.endpoint`, `coxd` measures nothing, opens no
-connection, and the phone's page reports nothing.
+Cox does in a tool such as Grafana. `coxd` and the window can send the
+warnings and the errors they log, as OpenTelemetry logs, so that you
+read what Cox said when a graph shows something. Nothing is sent unless
+you turn it on: without `telemetry.endpoint`, `coxd` measures nothing,
+neither it nor the window opens a connection, and the phone's page
+reports nothing.
 
 To turn it on:
 
@@ -176,20 +182,22 @@ To turn it on:
    [Prometheus and Grafana on the Mac](#prometheus-and-grafana-on-the-mac).
    An OpenTelemetry Collector does as well.
 2. Name its endpoint in `settings.json`, without `/v1/metrics`. For the
-   repository's Prometheus:
+   repository's Prometheus, which takes no logs:
 
    ```json
-   {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp"}}
+   {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false}}
    ```
 
 `coxd` reads the setting when it starts, as it does `phone`, so it
-takes effect the next time `coxd` starts.
+takes effect the next time `coxd` starts. The window reads it when it
+starts too, for what it logs.
 
 `coxd` then posts its metrics to `<endpoint>/v1/metrics` once a minute,
 as the service `coxd`. Set `OTEL_METRIC_EXPORT_INTERVAL`, in
 milliseconds, to send more often. The phone's page posts what it
 measures of itself to `coxd` every few seconds, and `coxd` sends it with
-its own.
+its own. The log records go to `<endpoint>/v1/logs`: see
+[What is logged](#what-is-logged).
 
 #### What is told
 
@@ -210,7 +218,62 @@ know a project by. To keep the names of your projects out, set
 ```
 
 A chat's number is never a label. A chat's title, a file's name and
-anything you or an agent typed are told nowhere.
+anything you or an agent typed are told by no metric.
+
+#### What is logged
+
+`coxd` and the window each send the warnings and the errors they log,
+and nothing below a warning, to `<endpoint>/v1/logs`: `coxd` as the
+service `coxd`, the window as the service `cox-window`, both with the
+`host.name` and the `service.instance.id` the metrics have. A panic is
+logged as an error, and is sent as one. The [log files](../CONTRIBUTING.md#logs)
+are kept as before, and hold everything.
+
+A log record carries:
+
+- its level, `WARN` or `ERROR`;
+- `target`, the part of Cox that said it, as `coxd::daemon`, or
+  `cox::panic` for a panic;
+- `code.file.path` and `code.line.number`, the file and the line of
+  Cox's code that said it;
+- its message, and its fields, as the log file has them. So a message
+  can name a file or a folder of yours, or hold what a program Cox ran
+  answered. A message is cut to 16 KiB, and a field to 8 KiB, as a
+  panic's `backtrace`;
+- `chat`, the number of the chat it was said in, and `project`, the name
+  of that chat's project, when it was said in a chat's agent, or says
+  them itself. `"chats": false` keeps the first out, and
+  `"projects": false` the second. The folder a chat works in is not
+  sent.
+
+Nothing of these targets is ever sent, however grave, because they hold
+what you typed, what an agent said, and what a page or a program showed:
+
+| Target | Holds |
+| --- | --- |
+| `cox_acp::wire` | Every message between Cox and an agent. |
+| `cox_acp::stderr` | What an agent writes to standard error. |
+| `cox::agent::mcp::wire` | Every message between an agent and Cox's tools: pages, commands' output, screenshots. |
+| `cox::agent::mcp::asks` | What a tool asks of the stage, as the text to type into a page. |
+| `cox::stage::asked` | The same, as the stage carries it out. |
+
+All of them are below a warning today, and so would not be sent anyway.
+[`logs.rs`](../crates/coxd/src/telemetry/logs.rs) holds the list.
+
+The records are sent in batches of 512 at the most, about once a second
+while there are any, on a thread of their own. When the endpoint
+does not take them, 2048 wait, and what is logged beyond that is not
+sent: logging never waits for the endpoint. What fails to be sent is in
+the log file only, so a send that fails makes no record to send.
+
+The endpoint has to take OTLP logs at `/v1/logs`, as an OpenTelemetry
+Collector, Grafana Alloy or the `grafana/otel-lgtm` image does, with a
+Loki behind it. The repository's Prometheus takes metrics only, so with
+it alone turn the logs off:
+
+```json
+{"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false}}
+```
 
 #### The instruments
 
@@ -245,7 +308,7 @@ now.
 | `cox.daemon.disk.size` | gauge | By | `kept` | How much what Cox keeps takes on disk, by kind: `chats`, `logs`, `media`, `stage`, `sketches`, `indexes`, `downloads`, `playgrounds`, in the [data folder](#the-data-folder), and `worktrees`, in the projects. |
 | `cox.daemon.disk.measure.duration` | histogram | s | `kept` | How long `coxd` took to measure a kind. |
 | `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
-| `cox.daemon.telemetry.sends` | counter | {send} | `result` | How often `coxd` sent its telemetry: `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
+| `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics` or `logs`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
 | `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
 | `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
@@ -353,7 +416,10 @@ It holds five dashboards:
 - "Cox: coxd" tells whether `coxd` itself is well: what it logged, its
   starts and stops, the chats cut off as it stopped, what it could not
   keep, what Cox keeps on disk, the programs it runs, and whether its
-  telemetry is taken.
+  telemetry is taken. Its row "Logs" shows the warnings and the errors
+  themselves, from a Loki data source whose uid is `loki`. This Grafana
+  has none, so the row's panels say so here, and the rest is as it is:
+  the row is for a Grafana that has a Loki, as an LGTM stack's.
 - "Cox: the phone's page" tells, in its top row, how long a cold start
   of the page and the opening of a chat take until each phase, what
   `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread

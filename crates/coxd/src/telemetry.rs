@@ -3,6 +3,8 @@
 //! OpenTelemetry metrics over OTLP/HTTP to the endpoint `settings.json`
 //! names, as `{"telemetry": {"endpoint": "http://127.0.0.1:4318"}}`, and
 //! to nowhere unless it names one. coxd reads the setting as it starts.
+//! The warnings and the errors Cox says go there too, as OpenTelemetry
+//! logs: see [`logs`].
 //!
 //! [`instruments`] is the table of what is measured. An instrument is a
 //! [`Histogram`], a [`Counter`] or a [`Gauge`], and coxd records on each
@@ -39,6 +41,7 @@ pub mod aside;
 #[cfg(test)]
 mod dashboard;
 pub mod instruments;
+pub mod logs;
 
 pub use instruments::{Counter, Gauge, Histogram, Instrument};
 use instruments::{ProjectNames, Spec};
@@ -48,6 +51,9 @@ const SETTING: &str = "telemetry";
 
 /// Where under the endpoint OTLP/HTTP takes metrics.
 const METRICS: &str = "/v1/metrics";
+
+/// The service coxd sends as.
+const COXD: &str = "coxd";
 
 /// How long a send may take before it is given up, so that an endpoint
 /// that does not answer holds neither the reader's thread nor coxd's
@@ -95,9 +101,34 @@ struct Setting {
     endpoint: String,
     /// Whether a project is told by its name.
     projects: bool,
+    /// Whether a log record tells the number of the chat it was said in.
+    chats: bool,
+    /// Whether the warnings and the errors are sent.
+    logs: bool,
 }
 
 impl Setting {
+    /// What `setting` says, as [`Self::read`] reads it, saying so in the
+    /// log when it cannot be read.
+    fn said(setting: Option<&Value>) -> Option<Self> {
+        Self::read(setting)
+            .inspect_err(|why| {
+                tracing::error!("\"telemetry\" in settings.json cannot be read: {why}");
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Whether `setting` turns on what its key `key` names, which is on
+    /// unless it says `false`.
+    fn on(setting: &serde_json::Map<String, Value>, key: &str) -> Result<bool, String> {
+        match setting.get(key) {
+            None | Some(Value::Null) => Ok(true),
+            Some(Value::Bool(on)) => Ok(*on),
+            Some(other) => Err(format!("\"{key}\" is {other}, neither true nor false")),
+        }
+    }
+
     /// What `setting`, the value of `telemetry`, says; none when it holds
     /// nothing, or names no endpoint.
     fn read(setting: Option<&Value>) -> Result<Option<Self>, String> {
@@ -120,20 +151,16 @@ impl Setting {
                 ));
             }
         };
-        let projects = match setting.get("projects") {
-            None | Some(Value::Null) => true,
-            Some(Value::Bool(projects)) => *projects,
-            Some(projects) => {
-                return Err(format!(
-                    "\"projects\" is {projects}, neither true nor false"
-                ));
-            }
-        };
-        Ok(Some(Self { endpoint, projects }))
+        Ok(Some(Self {
+            endpoint,
+            projects: Self::on(setting, "projects")?,
+            chats: Self::on(setting, "chats")?,
+            logs: Self::on(setting, "logs")?,
+        }))
     }
 }
 
-/// What tells this coxd from another that sends to the same endpoint.
+/// What tells this Cox from another that sends to the same endpoint.
 struct Sender {
     /// The machine's name, if it says one.
     host: Option<String>,
@@ -142,12 +169,27 @@ struct Sender {
 }
 
 impl Sender {
-    /// This coxd.
+    /// This Cox.
     fn this() -> Self {
         Self {
             host: host(),
             install: crate::daemon::guests::install().into(),
         }
+    }
+
+    /// What everything this Cox sends as `service`, coxd or the window,
+    /// says of who sends it.
+    fn resource(&self, service: &'static str) -> Resource {
+        Resource::builder()
+            .with_service_name(service)
+            .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")))
+            .with_attribute(KeyValue::new("service.instance.id", self.install.clone()))
+            .with_attributes(
+                self.host
+                    .clone()
+                    .map(|host| KeyValue::new("host.name", host)),
+            )
+            .build()
     }
 }
 
@@ -174,33 +216,39 @@ impl Telemetry {
     }
 
     /// Sends where this Cox's `settings.json` says, or is off when it
-    /// names no endpoint, or one that cannot be sent to.
+    /// names no endpoint, or one that cannot be sent to. The warnings and
+    /// the errors coxd says go there too from then on, with those it
+    /// said so far (see [`logs`]).
     #[must_use]
     pub fn read() -> Self {
-        Self::set_up(
-            crate::settings::kept(SETTING).as_ref(),
-            Sender::this,
-            Ureq::new,
-        )
+        let setting = Setting::said(crate::settings::kept(SETTING).as_ref());
+        logs::LINES.send(setting.as_ref(), Sender::this, || Ureq::new(OF_LOGS), COXD);
+        Self::as_set(setting.as_ref(), Sender::this, || Ureq::new(OF_METRICS))
     }
 
     /// Sends where `setting`, what `settings.json` holds as `telemetry`,
     /// says, if it says, as the coxd `sender` tells, with the client
     /// `client` makes.
+    #[cfg(test)]
     fn set_up<C: HttpClient + 'static>(
         setting: Option<&Value>,
         sender: impl FnOnce() -> Sender,
         client: impl FnOnce() -> C,
     ) -> Self {
-        let setting = match Setting::read(setting) {
-            Ok(Some(setting)) => setting,
-            Ok(None) => return Self::off(),
-            Err(why) => {
-                tracing::error!("\"telemetry\" in settings.json cannot be read: {why}");
-                return Self::off();
-            }
+        Self::as_set(Setting::said(setting).as_ref(), sender, client)
+    }
+
+    /// Sends as `setting` says, if it names an endpoint, as the coxd
+    /// `sender` tells, with the client `client` makes.
+    fn as_set<C: HttpClient + 'static>(
+        setting: Option<&Setting>,
+        sender: impl FnOnce() -> Sender,
+        client: impl FnOnce() -> C,
+    ) -> Self {
+        let Some(setting) = setting else {
+            return Self::off();
         };
-        match Self::to(&setting, &sender(), client()) {
+        match Self::to(setting, &sender(), client()) {
             Ok(telemetry) => {
                 tracing::info!(
                     endpoint = setting.endpoint,
@@ -228,22 +276,11 @@ impl Telemetry {
             .with_endpoint(format!("{endpoint}{METRICS}"))
             .build()
             .with_context(|| format!("{endpoint} is no endpoint to send to"))?;
-        let resource = Resource::builder()
-            .with_service_name("coxd")
-            .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")))
-            .with_attribute(KeyValue::new("service.instance.id", sender.install.clone()))
-            .with_attributes(
-                sender
-                    .host
-                    .clone()
-                    .map(|host| KeyValue::new("host.name", host)),
-            )
-            .build();
         let provider = SdkMeterProvider::builder()
-            .with_resource(resource)
+            .with_resource(sender.resource(COXD))
             .with_periodic_exporter(exporter)
             .build();
-        let meter = provider.meter("coxd");
+        let meter = provider.meter(COXD);
         let histograms = Histogram::ALL
             .iter()
             .map(|histogram| {
@@ -464,12 +501,20 @@ impl Telemetry {
     }
 }
 
-/// Sends the exporter's requests with ureq, waiting on the thread that
-/// asks, which is the periodic reader's own. It says in the log when the
+/// What of the telemetry a send carries, as the counter of the sends
+/// tells it.
+const OF_METRICS: &str = "metrics";
+const OF_LOGS: &str = "logs";
+
+/// Sends an exporter's requests with ureq, waiting on the thread that
+/// asks, which is the exporter's own: the periodic reader's, or the one
+/// that sends the log records in batches. It says in the log when the
 /// endpoint stops taking them, and when it takes them again, once each.
 #[derive(Debug)]
 struct Ureq {
     agent: ureq::Agent,
+    /// What it sends: [`OF_METRICS`] or [`OF_LOGS`].
+    signal: &'static str,
     failing: AtomicBool,
     /// Where how each send went is counted: this is the reader's thread,
     /// in the middle of a send.
@@ -477,11 +522,11 @@ struct Ureq {
 }
 
 impl Ureq {
-    fn new() -> Self {
-        Self::counted_in(&aside::ASIDE)
+    fn new(signal: &'static str) -> Self {
+        Self::counted_in(signal, &aside::ASIDE)
     }
 
-    fn counted_in(counted: &'static aside::Aside) -> Self {
+    fn counted_in(signal: &'static str, counted: &'static aside::Aside) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(SEND_WITHIN))
@@ -489,6 +534,7 @@ impl Ureq {
             .into();
         Self {
             agent,
+            signal,
             failing: AtomicBool::new(false),
             counted,
         }
@@ -518,13 +564,17 @@ impl HttpClient for Ureq {
             Ok(_) => "refused",
             Err(_) => "failed",
         };
-        self.counted.count(Counter::TelemetrySends, &[result]);
+        self.counted
+            .count(Counter::TelemetrySends, &[self.signal, result]);
         let failed = self.failing.swap(refused.is_some(), Ordering::Relaxed);
+        // Said on the exporter's thread, where the SDK suppresses the
+        // telemetry, so this goes to the run's file and never into what
+        // is sent: a send that fails makes no record to send.
         match refused {
             Some(why) if !failed => {
-                tracing::warn!("coxd's telemetry is not taken at {endpoint}: {why}");
+                tracing::warn!("Cox's telemetry is not taken at {endpoint}: {why}");
             }
-            None if failed => tracing::info!("coxd's telemetry is taken at {endpoint} again"),
+            None if failed => tracing::info!("Cox's telemetry is taken at {endpoint} again"),
             _ => {}
         }
         sent
@@ -550,7 +600,7 @@ pub(crate) mod testing {
     use prost::Message as _;
     use serde_json::json;
 
-    use super::{Sender, Telemetry, Ureq};
+    use super::{OF_METRICS, Sender, Telemetry, Ureq};
 
     /// What a series holds as it was sent, by the kind of its instrument.
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -673,17 +723,34 @@ pub(crate) mod testing {
         /// A telemetry that sends here, set up as a `settings.json` would
         /// have it that says `more` beside the endpoint.
         pub(crate) fn telemetry_with(&self, mut more: serde_json::Value) -> Telemetry {
-            let sender = || Sender {
-                host: Some("a-mac.local".to_owned()),
-                install: "an-install".to_owned(),
-            };
+            let sender = Self::sender;
             let Some(port) = self.port else {
                 more["endpoint"] = json!("http://collector.invalid/");
                 let handed = || Handed(self.keeps.clone());
                 return Telemetry::set_up(Some(&more), sender, handed);
             };
             more["endpoint"] = json!(format!("http://127.0.0.1:{port}/"));
-            Telemetry::set_up(Some(&more), sender, Ureq::new)
+            Telemetry::set_up(Some(&more), sender, || Ureq::new(OF_METRICS))
+        }
+
+        /// The Cox that a test's telemetry sends as.
+        pub(super) fn sender() -> Sender {
+            Sender {
+                host: Some("a-mac.local".to_owned()),
+                install: "an-install".to_owned(),
+            }
+        }
+
+        /// A client that hands what it is given to send to this, which
+        /// listens on no port.
+        pub(crate) fn client(&self) -> impl HttpClient + 'static {
+            Handed(self.keeps.clone())
+        }
+
+        /// The path and the body of each request that came and was not
+        /// read yet.
+        pub(crate) fn posted(&self) -> Vec<(String, Vec<u8>)> {
+            self.posted.try_iter().collect()
         }
 
         /// How many requests came that were not read yet.
@@ -898,7 +965,7 @@ mod tests {
             let telemetry = Telemetry::set_up(
                 setting.as_ref(),
                 || panic!("a coxd that sends nothing has no need to say which it is"),
-                Ureq::new,
+                || Ureq::new(OF_METRICS),
             );
             assert!(!telemetry.on(), "{setting:?}");
             telemetry.record(Histogram::SettleDuration, 0.01, &[]);
@@ -941,6 +1008,21 @@ mod tests {
         assert_eq!(projects(json!({"projects": true})), Ok(Some(true)));
         assert_eq!(projects(json!({"projects": false})), Ok(Some(false)));
         assert!(projects(json!({"projects": "no"})).is_err());
+    }
+
+    #[test]
+    fn sends_the_logs_and_the_chats_numbers_unless_the_settings_say_not_to() {
+        let read = |more: Value| {
+            let mut setting = more;
+            setting["endpoint"] = json!("http://127.0.0.1:4318");
+            Setting::read(Some(&setting))
+                .map(|setting| setting.map(|setting| (setting.logs, setting.chats)))
+        };
+        assert_eq!(read(json!({})), Ok(Some((true, true))));
+        assert_eq!(read(json!({"logs": false})), Ok(Some((false, true))));
+        assert_eq!(read(json!({"chats": false})), Ok(Some((true, false))));
+        assert!(read(json!({"logs": "no"})).is_err());
+        assert!(read(json!({"chats": 0})).is_err());
     }
 
     #[test]
@@ -1049,7 +1131,7 @@ mod tests {
     #[test]
     fn counts_a_send_that_no_endpoint_takes() {
         let counted: &'static aside::Aside = Box::leak(Box::default());
-        let client = Ureq::counted_in(counted);
+        let client = Ureq::counted_in(OF_METRICS, counted);
         let request = Request::post("http://127.0.0.1:1/v1/metrics")
             .body(Bytes::new())
             .unwrap();
@@ -1067,7 +1149,7 @@ mod tests {
             [Series {
                 name: "cox.daemon.telemetry.sends".to_owned(),
                 unit: "{send}".to_owned(),
-                labels: labels(&[("result", "failed")]),
+                labels: labels(&[("signal", "metrics"), ("result", "failed")]),
                 held: Held::Total(1.0),
             }]
         );

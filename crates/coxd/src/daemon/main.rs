@@ -70,6 +70,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     telemetry.seconds(crate::telemetry::Histogram::RunDuration, started, &[]);
     telemetry.take_in(&crate::telemetry::aside::ASIDE);
     telemetry.stop();
+    crate::telemetry::logs::LINES.stop();
     crate::scratch::take_away();
     match ran {
         Ok(()) => ExitCode::SUCCESS,

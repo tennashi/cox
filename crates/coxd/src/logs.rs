@@ -10,7 +10,9 @@
 //! keeps what lasts (see [`crate::storage`]). The stage's Chromium keeps
 //! its errors beside it, in `<time>-<process id>.chromium.log` (see
 //! [`chromium`]). It keeps the files of the last [`RUNS_KEPT`] runs. A
-//! panic goes there too, with its backtrace.
+//! panic goes there too, with its backtrace. The warnings and the errors
+//! of coxd and of the window are also sent with the telemetry, when the
+//! settings turn it on (see [`crate::telemetry::logs`]).
 //! Each line says where in Cox's code it was said, so that what Cox did
 //! can be followed back to the code, as [`flow`] does for a tool call.
 //!
@@ -47,6 +49,7 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use crate::telemetry::Counter;
 use crate::telemetry::aside::{ASIDE, Aside};
 use crate::telemetry::instruments::{OTHER, SOURCE};
+use crate::telemetry::logs::LINES;
 
 pub mod flow;
 
@@ -127,6 +130,7 @@ pub fn init(directory: Option<&Path>) -> Option<PathBuf> {
         .with(stderr)
         .with(kept)
         .with(Counted(&ASIDE).with_filter(LevelFilter::WARN))
+        .with(crate::telemetry::logs::layer(&LINES))
         .init();
     if path.is_some() {
         keep_panics();
@@ -246,6 +250,8 @@ fn keep_panics() {
             "{info}"
         );
         rust(info);
+        // The process may not live to send it by itself.
+        LINES.flush();
     }));
 }
 

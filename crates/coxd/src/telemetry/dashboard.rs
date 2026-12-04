@@ -12,6 +12,11 @@
 //! COX_WRITE_DASHBOARD=1 cargo test -p coxd telemetry::dashboard
 //! ```
 //!
+//! One row is not of the instruments: the warnings and the errors
+//! themselves, which [`logs`](super::logs) sends, read from Loki
+//! ([`Shape::Said`]). A Grafana with no Loki shows that row's panels as
+//! having no data source, and the rest as it is.
+//!
 //! # A total over a window
 //!
 //! A panel that tells how often something happened over a window, or
@@ -92,6 +97,9 @@
 //! keeps as what the module makes.
 
 use serde_json::{Value, json};
+
+use super::COXD;
+use super::logs::WINDOW;
 
 use super::instruments::{
     ANSWERED, ANSWERS, ASK, ASKED, CAME, CHECK, CHECKS, CI, CI_TOLD, CLIENT, COLD_PHASE, Counter,
@@ -488,6 +496,37 @@ enum Shape {
     Lines,
     /// The lines one upon the other, so that their top is their sum.
     Stacked,
+    /// No queries of instruments: what Cox said, the newest first.
+    Said(Said),
+}
+
+/// Which of the warnings and the errors a panel shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// All that coxd and the window of the machines chosen said.
+    All,
+    /// Those said in a chat, of the projects chosen.
+    InChats,
+}
+
+impl Said {
+    /// What asks Loki for them. Loki keeps `service.name` as a label of
+    /// the stream, and what else a record carries beside each line, with
+    /// `_` for each `.`: a filter after the stream finds either.
+    fn expr(self) -> String {
+        let services = format!("{COXD}|{WINDOW}");
+        let said = format!("{{service_name=~\"{services}\"}} | service_instance_id=~\"$machine\"");
+        match self {
+            Self::All => said,
+            Self::InChats => format!("{said} | chat!=\"\" | project=~\"$project\""),
+        }
+    }
+}
+
+/// The data source of the logs: the uid a Loki goes by in the Grafana
+/// that has one.
+fn loki() -> Value {
+    json!({"type": "loki", "uid": "loki"})
 }
 
 /// A panel: its queries are in one unit, the first's.
@@ -507,6 +546,7 @@ impl Panel {
         match self.shape {
             Shape::Bars => HIGH.max(self.queries.len() + 1),
             Shape::Lines | Shape::Stacked => HIGH,
+            Shape::Said(_) => 2 * HIGH,
         }
     }
 }
@@ -1098,6 +1138,24 @@ fn coxd() -> Vec<Row> {
             ],
         },
         Row {
+            title: "Logs",
+            open: false,
+            panels: vec![
+                panel(
+                    "Warnings and errors coxd and the window said",
+                    Shape::Said(Said::All),
+                    24,
+                    vec![],
+                ),
+                panel(
+                    "Warnings and errors said in a chat, of the project chosen",
+                    Shape::Said(Said::InChats),
+                    24,
+                    vec![],
+                ),
+            ],
+        },
+        Row {
             title: "Starts and stops",
             open: true,
             panels: vec![
@@ -1430,6 +1488,29 @@ fn phone() -> Vec<Row> {
 /// A panel as Grafana reads it, with the number `id`, at `x` and `y` of
 /// the grid, `high` of its lines high.
 fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
+    if let Shape::Said(said) = panel.shape {
+        return json!({
+            "id": id,
+            "type": "logs",
+            "title": panel.title,
+            "datasource": loki(),
+            "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
+            "options": {
+                "showTime": true,
+                "wrapLogMessage": true,
+                "enableLogDetails": true,
+                "sortOrder": "Descending",
+                "dedupStrategy": "none",
+            },
+            "targets": [{
+                "refId": "A",
+                "datasource": loki(),
+                "expr": said.expr(),
+                "queryType": "range",
+                "maxLines": 500,
+            }],
+        });
+    }
     let bars = panel.shape == Shape::Bars;
     // A bar named by the values of labels may have a long name, which
     // fits only above the bar.
@@ -1582,7 +1663,10 @@ fn drawn_dashboard(dashboard: &Dashboard) -> Value {
     };
     let shows = |label: &Label| {
         let mut queries = dashboard.rows.iter().flat_map(|row| &row.panels);
-        queries.any(|panel| panel.queries.iter().any(|query| query.has(label)))
+        queries.any(|panel| {
+            let said_by = panel.shape == Shape::Said(Said::InChats) && *label == PROJECT;
+            said_by || panel.queries.iter().any(|query| query.has(label))
+        })
     };
     // Each coxd that sends, called by its machine's name and the start of
     // its data folder's, which tells two on one machine apart. Prometheus
@@ -2156,4 +2240,38 @@ fn a_query_counts_what_happens_once_a_run_by_when_it_last_happened() {
             .to_string()
             .contains(&changes("c{case=\\\"started_again\\\"}", "10m"))
     );
+}
+
+#[test]
+fn the_logs_are_asked_of_loki_by_the_machine_and_the_project_chosen() {
+    assert_eq!(
+        Said::All.expr(),
+        r#"{service_name=~"coxd|cox-window"} | service_instance_id=~"$machine""#
+    );
+    assert_eq!(
+        Said::InChats.expr(),
+        r#"{service_name=~"coxd|cox-window"} | service_instance_id=~"$machine" | chat!="" | project=~"$project""#
+    );
+    for dashboard in dashboards() {
+        let made = drawn_dashboard(&dashboard);
+        let variables: Vec<_> = made["templating"]["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variable| variable["name"].as_str().unwrap())
+            .collect();
+        let rows = made["panels"].as_array().unwrap();
+        let panels = rows
+            .iter()
+            .flat_map(|row| row["panels"].as_array().into_iter().flatten().chain([row]));
+        for panel in panels.filter(|panel| panel["type"] != "row") {
+            let of_loki = panel["datasource"]["uid"] == "loki";
+            assert_eq!(of_loki, panel["type"] == "logs", "{}", panel["title"]);
+            if of_loki {
+                assert_eq!(dashboard.uid, "cox-coxd");
+                assert_eq!(panel["targets"][0]["datasource"]["uid"], "loki");
+                assert!(variables.contains(&"machine") && variables.contains(&"project"));
+            }
+        }
+    }
 }

@@ -709,6 +709,12 @@ pub const PROCESS_ENDED: Label = Label {
     values: Values::Listed(&["ok", "failed", "deadline", "stopped"]),
 };
 
+/// What of the telemetry a send carried.
+pub const SIGNAL: Label = Label {
+    key: "signal",
+    values: Values::Listed(&["metrics", "logs"]),
+};
+
 /// How a send of the telemetry went: taken, answered with an error, or
 /// not answered.
 pub const SENT: Label = Label {
@@ -1014,7 +1020,7 @@ instruments! {
         /// How often coxd could not keep something in its store.
         StoreFailures = "cox.daemon.store.failures", Things("{failure}"), [NOT_KEPT];
         /// How often coxd sent its telemetry.
-        TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SENT];
+        TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SIGNAL, SENT];
         /// How many tool calls of agents ended.
         ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT];
         /// How often an agent asked permission, or questions.

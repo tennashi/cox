@@ -416,13 +416,15 @@ fn quit_when_asked(cx: &mut App) {
 }
 
 /// Shuts the browser down when the app quits, then takes away what this
-/// run kept only while it ran (see [`coxd::scratch`]). Quitting ends the
-/// app's run loop, or on macOS the whole process, so the browsers go
-/// before either. coxd, and the chats' agents, go on.
+/// run kept only while it ran (see [`coxd::scratch`]), and sends the
+/// warnings and the errors the window said that were not sent yet.
+/// Quitting ends the app's run loop, or on macOS the whole process, so
+/// the browsers go before either. coxd, and the chats' agents, go on.
 fn shut_down_on_quit(cef: Cef, cx: &mut App) {
     cx.on_app_quit(move |_| {
         cef.clone().shutdown();
         coxd::scratch::take_away();
+        coxd::telemetry::logs::LINES.stop();
         async {}
     })
     .detach();
