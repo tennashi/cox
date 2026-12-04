@@ -369,7 +369,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.daemon.starts` | counter | {start} | none | How often `coxd` started. |
 | `cox.daemon.projects` | gauge | {project} | none | How many projects `coxd` knows. |
 | `cox.daemon.chats` | gauge | {chat} | `project`, `state` | How many chats have an agent that runs: `at_work`, `asking`, when the agent waits for you to answer what it asks, or `idle`, when it waits for a line. A closed chat is not counted. |
-| `cox.daemon.started_at` | gauge | s | none | When `coxd` last started, in seconds since 1970. Each start sets another value, which is how the dashboards count starts. |
+| `cox.daemon.started_at` | gauge | s | none | When `coxd` last started, in seconds since 1970. Each start sets another value, so that how often it changed counts the starts. |
 | `cox.daemon.stopped_at` | gauge | s | `why` | When `coxd` last stopped for each reason, in seconds since 1970. `why` is `signal`, `socket_gone`, when its socket was gone, as when its data folder was taken away, `quit`, when a window asked it to, or `crashed`, when it stopped without saying so, as one that crashed or was killed: the next `coxd` tells that as it starts, at the time it starts. |
 | `cox.daemon.resumes` | counter | {chat} | `project`, `outcome` | How many chats were in a turn as `coxd` stopped, counted as it started again. `outcome` is `went_on`, `not_sent`, when the chat's agent took no line, `asks`, when the chat waits for you to answer it, or `again`, when it was cut off again in the turn that resumed it. |
 | `cox.daemon.logged` | counter | {line} | `level`, `source` | How often `coxd` logged a warning, an error or a panic: `warn`, `error` or `panic`. `source` is the crate of Cox that said it, as `coxd` or `cox_acp`, and `cox` for a panic. Nothing of what was said is told. |
@@ -418,12 +418,12 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.window.busy.duration` | histogram | s | none | How long the window's thread was busy, each time it was for 100 ms or more: nothing on the window moves meanwhile, the pages of the stage neither. Its count is how often, and its sum over a while the share of that while. |
 | `cox.window.work.duration` | histogram | s | `work` | How long work that Cox times by name kept the window's thread, each time it did for 100 ms or more. `work` is `cef`, a turn the window gave Chromium. |
 | `cox.window.hang.duration` | histogram | s | none | How long the window's thread stuck, each time it did for 3 s or more, told once it was free again. |
-| `cox.window.hung_at` | gauge | s | none | When the window's thread was last seen stuck for 3 s or more, in seconds since 1970, set while it is stuck, so that a hang you end by quitting Cox is told too. Each hang sets another value, which is how the dashboards count hangs. |
+| `cox.window.hung_at` | gauge | s | none | When the window's thread was last seen stuck for 3 s or more, in seconds since 1970, set while it is stuck, so that a hang you end by quitting Cox is told too. Each hang sets another value, so that how often it changed counts the hangs. |
 | `cox.window.draw.duration` | histogram | s | none | How long the window took to draw itself, from when it started to lay itself out until it had painted, before the picture went to the screen. Its count is how many draws there were. |
 | `cox.window.page.wheel.wait` | histogram | s | none | How long a page of the stage took to paint after the wheel first turned on it since its last picture. |
 | `cox.window.page.stuck` | counter | {wait} | none | How often that wait was 50 ms or more, which you see as the page stuck. |
 | `cox.window.address.duration` | histogram | s | `address`, `served` | How long the window took to answer a page of the stage that asked for a `cox:` address. `address` is the pattern of the address. `served` is `yes`, or `no` when nothing was there. |
-| `cox.window.started_at` | gauge | s | `reached` | When the window last started, in seconds since 1970, told once it came to `coxd`. `reached` says how it came to it: `joined`, when one ran, `started`, when none did, `replaced`, when the one that ran stopped for the window, which started its own, or `waited`, when the one that ran was at work and the window waited for it first. Each start sets another value, which is how the dashboards count the window's starts. |
+| `cox.window.started_at` | gauge | s | `reached` | When the window last started, in seconds since 1970, told once it came to `coxd`. `reached` says how it came to it: `joined`, when one ran, `started`, when none did, `replaced`, when the one that ran stopped for the window, which started its own, or `waited`, when the one that ran was at work and the window waited for it first. Each start sets another value, so that how often it changed counts the window's starts. |
 | `cox.window.daemon.wait` | gauge | s | `reached` | How long the window that runs took to come to `coxd` as it started. |
 | `cox.window.telemetry.sends` | counter | {send} | `signal`, `result` | How often the window sent its telemetry, as `cox.daemon.telemetry.sends` tells for `coxd`. `signal` is `metrics` or `logs`. |
 
@@ -482,6 +482,12 @@ lists every label's values.
 
 #### A stack of your own
 
+Cox ships no dashboard: what you look at, and how, is yours to make.
+Grafana's Drilldown finds Cox's instruments by name and label with no
+query to write, and its Explore asks what you write; save what you
+want to see again as a dashboard of your own. The tables above say
+what each instrument, record and span tells.
+
 To send to a Prometheus, a Loki, a Tempo and a Grafana of your own, as
 an LGTM stack, in place of the repository's two containers, they need
 this of each signal:
@@ -500,12 +506,8 @@ this of each signal:
   `cox.daemon.run.duration`.
 - Starts, stops and hangs need no flag. They are told by when they last
   happened, on `cox.daemon.started_at`, `cox.daemon.stopped_at`,
-  `cox.window.started_at` and `cox.window.hung_at`, which the dashboards
-  count by how often their value changed: a window starts again more
-  often than `coxd`.
-- A total on a dashboard reads its counter at whole minutes. What
-  happened since the last whole minute is counted once the next one
-  begins, so a new count shows up to a minute late, and is not lost.
+  `cox.window.started_at` and `cox.window.hung_at`: count how often
+  their value changed. A window starts again more often than `coxd`.
 - Logs and traces go to the same endpoint as the metrics, at `/v1/logs`
   and `/v1/traces`. It needs a Loki and a Tempo behind it, as
   [What is logged](#what-is-logged) and
@@ -514,21 +516,57 @@ this of each signal:
   takes metrics only refuses each batch of them, which
   `cox.daemon.telemetry.sends` counts as `refused`, and the metrics
   arrive all the same.
-- Grafana. The dashboards ask data sources by their uid: `prometheus`,
-  `loki` and `tempo`. Set the Prometheus data source's scrape interval
-  to `60s`, as
-  [`datasource.yaml`](../telemetry/grafana/datasource.yaml) does: `coxd`
-  sends once a minute, and the window of a rate has to hold two of what
-  it sent. The dashboards are made for Grafana 13.3: an older one
-  leaves out the name of a bar that stands alone.
+- Grafana. Set the Prometheus data source's scrape interval to `60s`,
+  as [`datasource.yaml`](../telemetry/grafana/datasource.yaml) does:
+  `coxd` sends once a minute, and the window of a rate has to hold two
+  of what it sent.
+
+#### Asking Prometheus
+
+Prometheus names what it keeps of an instrument by the instrument's
+name with `_` for each `.`, then `_seconds` for the unit `s`, `_bytes`
+for `By` and nothing for `1` or a unit in braces. For a histogram,
+`_bucket`, `_sum` or `_count` follows, for a counter `_total`, and for a
+gauge nothing: `cox_daemon_starts_total`, `cox_daemon_projects`. It
+keeps `service.instance.id` as the label `instance` of every series,
+which tells one `coxd` from another when more than one sends: the
+machine's name and the first letters of its data folder's. The window
+sends as the machine its `coxd` does. It keeps the service's name,
+`coxd` or `cox-window`, as the label `job`, and the machine's name as
+the label `host_name` of the series `target_info` with the same
+`instance`. To ask how long 95 of 100 cold starts of the phone's page
+of the last hour took to draw:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=histogram_quantile(0.95, sum by (le) (rate(cox_phone_page_cold_start_seconds_bucket{phase="drawn"}[1h])))'
+```
+
+`increase()` does not tell how often something happened: it
+extrapolates to the edges of its window, so three turns read as 3.1.
+To ask how many turns ended in the last hour, read the counter a
+minute at a time, and count what it rose by each minute, or all it
+holds when it fell, as `coxd` started again. Looking back seven days
+for the last reading counts a counter that went on after the Mac
+slept only by what it rose:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - last_over_time(cox_agent_turn_duration_seconds_count[7d] offset 1m)) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
+```
+
+What happened since the last whole minute is counted once the next one
+begins, so a count read this way shows up to a minute late, and is not
+lost.
 
 #### Prometheus and Grafana on the Mac
 
 [`telemetry/compose.yaml`](../telemetry/compose.yaml) runs two
 containers that you can leave running: a Prometheus, which takes
-`coxd`'s metrics and keeps them, and a Grafana, which draws them. Both
-listen on `127.0.0.1` only. You need Docker, or a runtime that reads a
-compose file, such as [colima](https://github.com/abiosoft/colima).
+`coxd`'s metrics and keeps them, and a Grafana, where you draw them.
+Both listen on `127.0.0.1` only. You need Docker, or a runtime that
+reads a compose file, such as
+[colima](https://github.com/abiosoft/colima).
 
 To start them, run this in the repository, then set
 `telemetry.endpoint` as above and start `coxd` again:
@@ -539,102 +577,19 @@ docker compose -f telemetry/compose.yaml up -d
 
 | What | Address |
 | --- | --- |
-| The dashboards | `http://127.0.0.1:13000` |
+| Grafana | `http://127.0.0.1:13000` |
 | Where `coxd` sends, for `telemetry.endpoint` | `http://127.0.0.1:19090/api/v1/otlp` |
 | PromQL, as Prometheus's [HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/) | `http://127.0.0.1:19090/api/v1/query` and `/api/v1/query_range` |
 
-Grafana opens without a sign-in, to look only: it lets no one sign in.
-It holds five dashboards:
-
-- "Cox: overview", which opens first, tells whether Cox is well and
-  busy: the turns that ended and how, the chats whose agent runs, the
-  tokens and the dollars spent, what went wrong, as the subagents that
-  did not open, the CI that failed, the calls of `gh` that did not go,
-  the other machines Cox does not reach, the errors and the panics
-  `coxd` logged, its stops nobody asked for and what it could not keep,
-  then a cold start of the phone's page, how late `coxd`'s thread
-  comes back to a timer, how often the window's thread stuck, and the
-  share of the time it was too busy to draw.
-- "Cox: agents" tells everything Cox measures of what your agents do, by
-  project. Its row "Slow turns" lists the traces of the turns that took
-  a minute or longer, from a Tempo data source whose uid is `tempo`, each
-  a link to where the turn's time went. This Grafana has none, so the
-  row is folded and says so when opened: it is for a Grafana that has a
-  Tempo, as an LGTM stack's.
-- "Cox: automation" tells what Cox does by itself while you do not look:
-  the subagents, the triggers and the schedules, the standing thread,
-  the pull requests and their CI, the pushes to the phones, and the
-  other machines.
-- "Cox: coxd" tells whether `coxd` itself is well: what it logged, its
-  starts and stops, the chats cut off as it stopped, what it could not
-  keep, what Cox keeps on disk, the programs it runs, and whether its
-  telemetry is taken. Its row "Logs" shows the warnings and the errors
-  themselves, from a Loki data source whose uid is `loki`. This Grafana
-  has none, so the row's panels say so here, and the rest is as it is:
-  the row is for a Grafana that has a Loki, as an LGTM stack's.
-- "Cox: window" tells what you feel at the Mac: the share of the time
-  the window's thread was too busy to draw, how often and how long it
-  was busy or stuck, how long the window takes to draw itself, whether
-  the pages of the stage keep up with the wheel, how long the answers to
-  `cox:` addresses take, how long the window waits for `coxd` as it
-  starts, and whether its telemetry is taken.
-- "Cox: the phone's page" tells, in its top row, how long a cold start
-  of the page and the opening of a chat take until each phase, what
-  `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread
-  is, and how long the page's draws take. The rows under it are folded,
-  and hold every other instrument of the phone's page and of `coxd`
-  itself.
-
-At the top of a dashboard, **Machine** chooses which `coxd`'s
-measurements every panel shows, when more than one sends to the
-Prometheus: each is called by its machine's name and the first letters
-of its data folder's. The window sends as the machine its `coxd` does.
-**Project** chooses which projects' measurements the panels show, for
-what is told by project. **Phone** chooses whose measurements the page's
-panels show: `ios`, `android` or `other`.
-
-Prometheus names what it keeps of an instrument by the instrument's
-name with `_` for each `.`, then `_seconds` for the unit `s`, `_bytes`
-for `By` and nothing for `1` or a unit in braces. For a histogram,
-`_bucket`, `_sum` or `_count` follows, for a counter `_total`, and for a
-gauge nothing: `cox_daemon_starts_total`, `cox_daemon_projects`. It
-keeps `service.instance.id` as the label `instance` of every series,
-the service's name, `coxd` or `cox-window`, as the label `job`, and
-the machine's name as the label `host_name` of the series `target_info`
-with the same `instance`. To ask how long 95 of 100 cold starts of the
-last hour took to draw:
-
-```sh
-curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
-  'query=histogram_quantile(0.95, sum by (le) (rate(cox_phone_page_cold_start_seconds_bucket{phase="drawn"}[1h])))'
-```
-
-`increase()` does not tell how often something happened: it
-extrapolates to the edges of its window, so three turns read as 3.1. To
-ask how many turns ended in the last hour, read the counter a minute
-at a time, as the dashboards do, and as the doc comment of
-[`dashboard.rs`](../crates/coxd/src/telemetry/dashboard.rs) explains:
-
-```sh
-curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
-  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - last_over_time(cox_agent_turn_duration_seconds_count[7d] offset 1m)) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
-```
-
-[`totals.test.yml`](../telemetry/totals.test.yml) holds what such a
-total reads in each case it can be in, as when the Mac slept or `coxd`
-started again. `dashboard.rs` writes it with the dashboards. To check
-the cases with the Prometheus of the compose file, run this in the
-repository:
-
-```sh
-docker run --rm -v "$PWD/telemetry:/t:ro" --entrypoint promtool \
-  prom/prometheus:v3.16.0 test rules /t/totals.test.yml
-```
+Grafana opens without a sign-in, and whoever opens it can make and
+keep dashboards: it lets no one sign in, and listens on this machine
+only. It has the Prometheus as its data source, and fetches its
+Drilldown apps from grafana.com as it first starts. Under
+**Drilldown**, **Metrics** lists Cox's instruments to choose from.
 
 The compose file runs Prometheus with
-`--enable-feature=created-timestamp-zero-ingestion`, and sets Grafana
-up with the data source the dashboards ask:
-[A stack of your own](#a-stack-of-your-own) says what each is for.
+`--enable-feature=created-timestamp-zero-ingestion`:
+[A stack of your own](#a-stack-of-your-own) says what it is for.
 
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:
@@ -643,23 +598,11 @@ the Mac starts again, until you stop them:
 docker compose -f telemetry/compose.yaml down
 ```
 
-That keeps what Prometheus holds, in the Docker volume
-`cox-telemetry_data`, which is all the two keep. Add `-v` to delete it
-too. Prometheus keeps a measurement for 30 days, and deletes the oldest
-sooner if what it holds would pass 512 MiB.
-
-The dashboards' files, in
-[`telemetry/grafana/dashboards`](../telemetry/grafana/dashboards), are
-made from the table of instruments by
-[`dashboard.rs`](../crates/coxd/src/telemetry/dashboard.rs), and a test
-fails when a file differs from what it makes. To change a dashboard,
-change `dashboard.rs`, write the files again, and start Grafana again,
-which reads the files as it starts:
-
-```sh
-COX_WRITE_DASHBOARD=1 cargo test -p coxd telemetry::dashboard
-docker compose -f telemetry/compose.yaml restart grafana
-```
+That keeps what Prometheus holds and the dashboards you made, in the
+Docker volumes `cox-telemetry_data` and `cox-telemetry_grafana`, which
+are all the two keep. Add `-v` to delete them too. Prometheus keeps a
+measurement for 30 days, and deletes the oldest sooner if what it holds
+would pass 512 MiB.
 
 ### Vim's keys
 
