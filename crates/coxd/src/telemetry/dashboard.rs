@@ -74,9 +74,11 @@
 use serde_json::{Value, json};
 
 use super::instruments::{
-    ANSWERED, ANSWERS, ASK, ASKED, CLIENT, COLD_PHASE, Counter, ENDED, EVENT, FILE, Gauge, HEARD,
-    Histogram, Instrument, Label, OPEN_PHASE, OPENED, PROJECT, RESULT, ROUTE, STANDS, STATUS,
-    TOKEN, TOLD, TOOL, TRIGGER, Unit, VIEW,
+    ANSWERED, ANSWERS, ASK, ASKED, CAME, CHECK, CHECKS, CI, CI_TOLD, CLIENT, COLD_PHASE, Counter,
+    ENDED, EVENT, FILE, GH, GH_RESULT, Gauge, HEARD, HELD_BACK, Histogram, Instrument, Label,
+    MACHINE, MACHINE_ASK, ON, OPEN_PHASE, OPENED, OPENING, PROJECT, PULL, PUSHED, RESOLVED_BY,
+    RESULT, ROUTE, RUN_BY, SCHEDULED, SCOPE, SKETCH, STANDS, STATUS, TOKEN, TOLD, TOOL, TRIGGER,
+    Unit, VIEW, WAKE, WHERE, WOKEN_BY, WORKTREE,
 };
 
 /// Where the repository holds the dashboards.
@@ -109,7 +111,7 @@ macro_rules! dashboard {
 }
 
 /// Every dashboard: what tells whether Cox is well and busy, what the
-/// agents do, and the phone's page.
+/// agents do, what Cox does by itself, and the phone's page.
 fn dashboards() -> Vec<Dashboard> {
     vec![
         dashboard!(
@@ -119,6 +121,12 @@ fn dashboards() -> Vec<Dashboard> {
             overview()
         ),
         dashboard!("cox-agents.json", "cox-agents", "Cox: agents", agents()),
+        dashboard!(
+            "cox-automation.json",
+            "cox-automation",
+            "Cox: automation",
+            automation()
+        ),
         dashboard!(
             "cox-phone.json",
             "cox-phone",
@@ -215,6 +223,8 @@ struct Query {
     by: Vec<&'static Label>,
     /// The one value of a label it is of.
     only: Option<(&'static Label, &'static str)>,
+    /// The one value of a label it leaves out.
+    except: Option<(&'static Label, &'static str)>,
     /// What its line is called, when no label names it.
     named: Option<&'static str>,
 }
@@ -241,6 +251,7 @@ impl Query {
             asked,
             by: by.to_vec(),
             only: None,
+            except: None,
             named: None,
         };
         let spec = query.instrument().spec();
@@ -274,6 +285,20 @@ impl Query {
             label.key
         );
         self.only = Some((label, value));
+        self
+    }
+
+    /// The query of the measurements whose `label` is anything but
+    /// `value`.
+    fn except(mut self, label: &'static Label, value: &'static str) -> Self {
+        let spec = self.instrument().spec();
+        assert!(
+            spec.labels.contains(&label) && label.listed().contains(&value),
+            "{} has no {}={value}",
+            spec.name,
+            label.key
+        );
+        self.except = Some((label, value));
         self
     }
 
@@ -320,6 +345,9 @@ impl Query {
         }
         if let Some((label, value)) = self.only {
             matchers.push(format!("{}=\"{value}\"", label.key));
+        }
+        if let Some((label, value)) = self.except {
+            matchers.push(format!("{}!=\"{value}\"", label.key));
         }
         format!("{}{{{}}}", self.name(part), matchers.join(", "))
     }
@@ -523,6 +551,42 @@ fn overview() -> Vec<Row> {
             ],
         },
         Row {
+            title: "What went wrong",
+            open: true,
+            panels: vec![
+                panel(
+                    "Subagents that did not open, by project",
+                    Shape::Bars,
+                    6,
+                    vec![
+                        Query::counted(Counter::SubagentOpens, Counted::Sum, &[&PROJECT])
+                            .only(&OPENING, "failed"),
+                    ],
+                ),
+                panel(
+                    "CI that ended, by outcome",
+                    Shape::Bars,
+                    6,
+                    vec![Query::counted(Counter::CiEnds, Counted::Sum, &[&CI])],
+                ),
+                panel(
+                    "Calls of gh that did not go, by how",
+                    Shape::Bars,
+                    6,
+                    vec![
+                        Query::counted(Counter::GhCalls, Counted::Sum, &[&GH_RESULT])
+                            .except(&GH_RESULT, "ok"),
+                    ],
+                ),
+                panel(
+                    "Other machines Cox does not reach, by why",
+                    Shape::Stacked,
+                    6,
+                    vec![Query::held(Gauge::Machines, &[&MACHINE]).except(&MACHINE, "up")],
+                ),
+            ],
+        },
+        Row {
             title: "Cox itself",
             open: true,
             panels: vec![
@@ -704,6 +768,211 @@ fn agents() -> Vec<Row> {
                     Shape::Bars,
                     8,
                     sum(Counter::StartFailures, &[&PROJECT]),
+                ),
+            ],
+        },
+    ]
+}
+
+/// The rows of the automation's dashboard: what Cox does by itself, while
+/// the human does not look.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it is the table of the panels, a line or two for each"
+)]
+fn automation() -> Vec<Row> {
+    use Histogram as I;
+    let sum = |counter, by: &[&'static Label]| vec![Query::counted(counter, Counted::Sum, by)];
+    let number = |histogram, by: &[&'static Label]| vec![Query::of(histogram, Measure::Number, by)];
+    let held = |gauge, by: &[&'static Label]| vec![Query::held(gauge, by)];
+    vec![
+        Row {
+            title: "Subagents",
+            open: true,
+            panels: vec![
+                panel(
+                    "Subagents asked for, by project and whether they opened",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::SubagentOpens, &[&PROJECT, &OPENING]),
+                ),
+                panel(
+                    "Subagents asked for, by where they run, sketch and worktree",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::SubagentOpens, &[&WHERE, &SKETCH, &WORKTREE]),
+                ),
+                panel(
+                    "Subagents at work, by project",
+                    Shape::Stacked,
+                    8,
+                    held(Gauge::SubagentsAtWork, &[&PROJECT]),
+                ),
+                panel(
+                    "How long a subagent lasts until it is marked done, by project",
+                    Shape::Bars,
+                    12,
+                    spread(I::SubagentDuration, &[&PROJECT]),
+                ),
+                panel(
+                    "Subagents marked done, by who marked them",
+                    Shape::Bars,
+                    12,
+                    number(I::SubagentDuration, &[&RESOLVED_BY]),
+                ),
+            ],
+        },
+        Row {
+            title: "Triggers and schedules",
+            open: true,
+            panels: vec![
+                panel(
+                    "Triggers that ran, by what they ran on and what ran them",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::TriggerFires, &[&ON, &RUN_BY]),
+                ),
+                panel(
+                    "Triggers that ran, over time, by project",
+                    Shape::Stacked,
+                    8,
+                    sum(Counter::TriggerFires, &[&PROJECT]),
+                ),
+                panel(
+                    "Triggers that ran, by whose they are",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::TriggerFires, &[&SCOPE]),
+                ),
+                panel(
+                    "Triggers' runs, by what runs them and how they ended",
+                    Shape::Bars,
+                    8,
+                    number(I::TriggerRunDuration, &[&RUN_BY, &CHECK]),
+                ),
+                panel(
+                    "How long a trigger's run takes, by what runs it",
+                    Shape::Lines,
+                    8,
+                    spread(I::TriggerRunDuration, &[&RUN_BY]),
+                ),
+                panel(
+                    "Schedules that were due, by project and what came of them",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::ScheduleRuns, &[&PROJECT, &SCHEDULED]),
+                ),
+            ],
+        },
+        Row {
+            title: "The standing thread",
+            open: true,
+            panels: vec![
+                panel(
+                    "Wakes that were due, by what woke it and what came of them",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::StandingWakes, &[&WOKEN_BY, &WAKE]),
+                ),
+                panel(
+                    "Its turns that ended, by what they came to",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::StandingTurns, &[&CAME]),
+                ),
+                panel(
+                    "Its turns that ended, over time",
+                    Shape::Stacked,
+                    6,
+                    sum(Counter::StandingTurns, &[&CAME]),
+                ),
+                panel(
+                    "Wakes it booked that have not gone",
+                    Shape::Lines,
+                    6,
+                    vec![Query::held(Gauge::BookedWakes, &[]).named("booked")],
+                ),
+            ],
+        },
+        Row {
+            title: "Pull requests and CI",
+            open: true,
+            panels: vec![
+                panel(
+                    "CI that ended, by project and outcome",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::CiEnds, &[&PROJECT, &CI]),
+                ),
+                panel(
+                    "CI that ended, by whether a chat was told",
+                    Shape::Bars,
+                    8,
+                    sum(Counter::CiEnds, &[&CI_TOLD]),
+                ),
+                panel(
+                    "How long CI runs, by outcome",
+                    Shape::Bars,
+                    8,
+                    spread(I::CiDuration, &[&CI]),
+                ),
+                panel(
+                    "Pull requests Cox reads, by how their checks stand",
+                    Shape::Stacked,
+                    8,
+                    held(Gauge::Pulls, &[&CHECKS]),
+                ),
+                panel(
+                    "Pull requests Cox reads, by project and state",
+                    Shape::Stacked,
+                    8,
+                    held(Gauge::Pulls, &[&PROJECT, &PULL]),
+                ),
+                panel(
+                    "Calls of gh in a second, by what for and how they went",
+                    Shape::Lines,
+                    8,
+                    vec![Query::counted(
+                        Counter::GhCalls,
+                        Counted::Rate,
+                        &[&GH, &GH_RESULT],
+                    )],
+                ),
+            ],
+        },
+        Row {
+            title: "The phones' notifications, and other machines",
+            open: true,
+            panels: vec![
+                panel(
+                    "Pushes sent to the phones, by how they went",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::PushSends, &[&PUSHED]),
+                ),
+                panel(
+                    "News not pushed, by why",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::PushHeld, &[&HELD_BACK]),
+                ),
+                panel(
+                    "Other machines, by how Cox stands with them",
+                    Shape::Stacked,
+                    6,
+                    held(Gauge::Machines, &[&MACHINE]),
+                ),
+                panel(
+                    "What Cox asked of other machines, by what came of it",
+                    Shape::Bars,
+                    6,
+                    sum(Counter::MachineAsks, &[&MACHINE_ASK]),
+                ),
+                panel(
+                    "Chats on other machines owed an order",
+                    Shape::Lines,
+                    6,
+                    vec![Query::held(Gauge::MachineOrders, &[]).named("owed")],
                 ),
             ],
         },
@@ -1307,6 +1576,7 @@ fn a_dashboard_lets_the_human_choose_what_its_panels_are_of() {
             .collect::<Vec<_>>()
     };
     assert_eq!(chosen("cox-agents.json"), ["machine", "project"]);
+    assert_eq!(chosen("cox-automation.json"), ["machine", "project"]);
     assert_eq!(
         chosen("cox-overview.json"),
         ["machine", "project", "client"]
@@ -1556,5 +1826,38 @@ fn the_documentation_checks_the_cases_with_the_prometheus_of_the_compose_file() 
     assert!(
         documentation.contains(&format!("{image} test rules /t/totals.test.yml")),
         "docs/configuration.md does not check the cases of a total with {image}"
+    );
+}
+
+#[test]
+fn a_query_asks_for_what_went_wrong_by_leaving_out_what_went_well() {
+    let failed =
+        Query::counted(Counter::GhCalls, Counted::Sum, &[&GH_RESULT]).except(&GH_RESULT, "ok");
+    assert_eq!(
+        failed.expr("$__range"),
+        format!(
+            "sum by (result) ({})",
+            total(
+                "cox_gh_calls_total{instance=~\"$machine\", result!=\"ok\"}",
+                "$__range"
+            )
+        )
+    );
+    assert_eq!(failed.legend(), "{{result}}");
+    let down = Query::held(Gauge::Machines, &[&MACHINE]).except(&MACHINE, "up");
+    assert_eq!(
+        down.expr("5m"),
+        "sum by (state) (cox_machines{instance=~\"$machine\", state!=\"up\"})"
+    );
+    let waiting = Query::held(Gauge::MachineOrders, &[]);
+    assert_eq!(
+        waiting.expr("5m"),
+        "sum(cox_machine_orders_waiting{instance=~\"$machine\"})"
+    );
+    let ci = Query::of(Histogram::CiDuration, P95, &[&CI]);
+    assert_eq!(
+        ci.expr("$__range"),
+        "histogram_quantile(0.95, sum by (le, outcome) (rate(\
+         cox_ci_duration_seconds_bucket{instance=~\"$machine\"}[$__range])))"
     );
 }

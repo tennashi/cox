@@ -12,11 +12,12 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use cox_acp::{CompactionTrigger, Microdollars, StopReason, Tokens, ToolKind};
-use cox_core::entry::ToolCallResult;
+use cox_core::entry::{CheckState, ToolCallResult};
 use cox_core::store::Ended;
 
 use crate::agent::{AgentEvent, Opened};
 use crate::telemetry::{Counter, Histogram, Telemetry};
+use crate::trigger::{By, Scope};
 
 /// What an agent asks that waits for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,18 @@ pub enum Measured {
     Compacted {
         trigger: Option<CompactionTrigger>,
         failed: bool,
+    },
+    /// A trigger started to run on what happened in the chat.
+    Fired {
+        on: &'static str,
+        by: &'static str,
+        scope: Scope,
+    },
+    /// A trigger's run ended as `state` says, `took` after it started.
+    TriggerRan {
+        by: &'static str,
+        state: CheckState,
+        took: Duration,
     },
 }
 
@@ -145,7 +158,39 @@ impl Measured {
                 let result = if failed { "failed" } else { "completed" };
                 telemetry.count(Counter::Compactions, &[project, trigger, result]);
             }
+            Self::Fired { on, by, scope } => {
+                let scope = match scope {
+                    Scope::Project => "project",
+                    Scope::Global => "global",
+                };
+                telemetry.count(Counter::TriggerFires, &[project, on, by, scope]);
+            }
+            Self::TriggerRan { by, state, took } => {
+                let result = match state {
+                    CheckState::Passed => "passed",
+                    CheckState::Failed => "failed",
+                    CheckState::Broken => "broken",
+                    // A run that has not ended is not measured.
+                    CheckState::Waiting | CheckState::Running => return,
+                };
+                telemetry.record(
+                    Histogram::TriggerRunDuration,
+                    took.as_secs_f64(),
+                    &[by, result],
+                );
+            }
         }
+    }
+}
+
+/// What runs a trigger, as the telemetry names it.
+#[must_use]
+pub const fn run_by(by: &By) -> &'static str {
+    match by {
+        By::Shell => "shell",
+        By::This => "this",
+        By::New { .. } => "new",
+        By::Standing => "standing",
     }
 }
 
@@ -220,6 +265,12 @@ impl Meter {
         if more > Microdollars::default() {
             self.measured.push(Measured::Cost(more));
         }
+    }
+
+    /// Keeps `measured`, which the chat measured of what Cox runs around
+    /// its agent, as its triggers.
+    pub fn note(&mut self, measured: Measured) {
+        self.measured.push(measured);
     }
 
     /// Takes in `event`, which the agent sent at `now`.

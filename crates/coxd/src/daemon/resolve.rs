@@ -76,6 +76,7 @@ impl Daemon {
             }
         }
         self.close_away(key);
+        self.subagent_done(key, by);
         let now = Instant::now();
         let children: Vec<u64> = self
             .chats

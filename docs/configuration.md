@@ -249,6 +249,24 @@ now.
 | `cox.agent.compactions` | counter | {compaction} | `project`, `trigger`, `result` | How often an agent compacted its context. `trigger` is `idle`, `automatic` or `manual`. `result` is `completed` or `failed`. |
 | `cox.agent.start.duration` | histogram | s | `project`, `opened` | How long an agent took to start, from when Cox started it until its session opened. `opened` is `new`, `resumed`, or `retold`, for a new session that was told the conversation so far. Its count is how many agents started. |
 | `cox.agent.start.failures` | counter | {failure} | `project` | How often an agent closed with an error before its session opened. |
+| `cox.subagent.opens` | counter | {subagent} | `project`, `where`, `sketch`, `worktree`, `result` | How often an agent asked for a subagent. `where` is `here` or `machine`, for one that runs on another machine. `sketch` is `none`, `project` or `empty`. `worktree` is `yes` when Cox made a worktree for it. `result` is `opened` or `failed`. |
+| `cox.subagent.duration` | histogram | s | `project`, `by` | How long a subagent lasted, from when an agent opened it until it was marked done. `by` says who marked it: `human` or `agent`, for Cox, once its report reached the agent that opened it. Only a subagent opened since `coxd` started is measured. Its count is how many were marked done. |
+| `cox.subagents.at_work` | gauge | {subagent} | `project` | How many chats an agent opened are at work. |
+| `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `sketch.end`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
+| `cox.trigger.run.duration` | histogram | s | `by`, `result` | How long a trigger's run took. `result` is `passed`, `failed`, as when it found something, or `broken`, when it could not run. Its count is how many runs ended. |
+| `cox.schedule.runs` | counter | {run} | `project`, `result` | How often a schedule that opens a chat was due. `result` is `ran`, or `waited`, when the chat of its last run was at work still: counted once for as long as it waits. |
+| `cox.standing.wakes` | counter | {wake} | `by`, `result` | How often a wake of the standing thread was due. `by` is `schedule`, `booked`, for a wake it booked, or `chats`, for what happened in the chats. `result` is `woke`, `waited`, when the thread was at work or asking you, or `failed`, when its agent took no line: each counted once for as long as it lasts. |
+| `cox.standing.turns` | counter | {turn} | `came` | How many turns of the standing thread ended. `came` is `quiet`, for a wake that found nothing, `found`, for a wake that found something, or `reported`, for any other turn. |
+| `cox.standing.wakes.booked` | gauge | {wake} | none | How many wakes the standing thread booked that have not gone. |
+| `cox.ci.ends` | counter | {run} | `project`, `outcome`, `told` | How often the CI of a pull request Cox reads ended. `outcome` is `passed`, `failed`, or `ended` when no check passed or failed. `told` is `no` for a pull request no chat opened, so that no chat was told. |
+| `cox.ci.duration` | histogram | s | `outcome` | How long the CI of a pull request ran, as `coxd` saw it: from when it first read the checks running until the last of them ended. `coxd` reads a pull request every two minutes, so a run it did not open the pull request for can be told up to two minutes short. |
+| `cox.pulls` | gauge | {pull} | `project`, `state`, `checks` | How many pull requests Cox reads: those not merged or closed. `state` is `open` or `draft`. `checks` is `pending`, `passed`, `failed`, `skipped` or `none`. |
+| `cox.gh.calls` | counter | {call} | `operation`, `result` | How often Cox ran `gh`. `operation` is `view`, to read a pull request, or `list`, to list yours. `result` is `ok`, `missing`, when `gh` is not found, `logged_out`, `failed` or `timeout`. |
+| `cox.push.sends` | counter | {push} | `result` | How many pushes Cox sent to the phones. `result` is `done`, `gone`, when the phone takes pushes there no more, or `failed`. |
+| `cox.push.held` | counter | {push} | `why` | How often news was not pushed to the phones: `at_the_mac`, when you are at the Mac, or `looked_at`, when you look at the chat on a phone. |
+| `cox.machines` | gauge | {machine} | `state` | How many [other machines](#other-machines) the settings list, by how Cox stands with each: `untried`, `up`, `unreachable`, `no_cox`, `not_listening` or `too_far_apart`. A machine's name is not told. |
+| `cox.machine.asks` | counter | {ask} | `result` | How often Cox asked something of the `coxd` of another machine, as to open a chat there. `result` is `done`, `refused`, `not_sent` or `unanswered`. |
+| `cox.machine.orders.waiting` | gauge | {chat} | none | How many chats on other machines are owed a line, a stop or their opening that their machine has not taken. |
 | `cox.phone.page.cold_start` | histogram | s | `client`, `phase` | How long after the page was asked for a cold start reached each phase. Before the answer's first byte: `worker` (the service worker started), `fetch` (the browser began to fetch the page), `dns` (the name was looked up), `connect` (the connection opened), `tls` (TLS was agreed on it), `request` (the request was sent). Then `response`, `dom`, `fcp`, `listing`, `drawn`. A phase that did not happen, as `worker` with no service worker and `tls` over plain HTTP, is not told. |
 | `cox.phone.page.resource.duration` | histogram | s | `client`, `file` | How long the browser took to fetch a file of the page. |
 | `cox.phone.page.chat_open` | histogram | s | `client`, `phase` | How long after the tap the opening of a chat reached each phase: `listing`, `patch`, `drawn`. |
@@ -259,8 +277,13 @@ now.
 
 A histogram of seconds sorts into buckets from half a millisecond to 30
 seconds, and leaves out a measurement over ten minutes. Those of
-`cox.daemon.run.duration` and of `cox.agent.*` sort into buckets from a
-tenth of a second to eight hours, for what takes that long.
+`cox.daemon.run.duration`, `cox.agent.*`, `cox.subagent.duration`,
+`cox.trigger.run.duration` and `cox.ci.duration` sort into buckets from
+a tenth of a second to eight hours, for what takes that long.
+
+`coxd` sets the gauges of what Cox does by itself, as
+`cox.subagents.at_work`, `cox.pulls` and `cox.machines`, once a minute,
+as it looks which schedules are due.
 
 What an agent does is told by its chat's project, and never by the
 agent's name, which comes from `agents.json` and the registry.
@@ -294,14 +317,20 @@ docker compose -f telemetry/compose.yaml up -d
 | PromQL, as Prometheus's [HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/) | `http://127.0.0.1:19090/api/v1/query` and `/api/v1/query_range` |
 
 Grafana opens without a sign-in, to look only: it lets no one sign in.
-It holds three dashboards:
+It holds four dashboards:
 
 - "Cox: overview", which opens first, tells whether Cox is well and
   busy: the turns that ended and how, the chats whose agent runs, the
-  tokens and the dollars spent, a cold start of the phone's page, and
-  how late `coxd`'s thread comes back to a timer.
+  tokens and the dollars spent, what went wrong, as the subagents that
+  did not open, the CI that failed, the calls of `gh` that did not go
+  and the other machines Cox does not reach, then a cold start of the
+  phone's page, and how late `coxd`'s thread comes back to a timer.
 - "Cox: agents" tells everything Cox measures of what your agents do, by
   project.
+- "Cox: automation" tells what Cox does by itself while you do not look:
+  the subagents, the triggers and the schedules, the standing thread,
+  the pull requests and their CI, the pushes to the phones, and the
+  other machines.
 - "Cox: the phone's page" tells, in its top row, how long a cold start
   of the page and the opening of a chat take until each phase, what
   `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread

@@ -22,6 +22,7 @@ use cox_core::peer::{Answered, Ask, Handle, Order, Phase, Seq, Speaker, Spec, St
 use cox_core::store::{Away, KeptAway, Named, Seen};
 use tokio::sync::oneshot;
 
+use super::stock::Asked;
 use super::{Behind, Daemon, NAME_LENGTH, Slot, State, Whose};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, StageUse, Withheld};
@@ -442,6 +443,7 @@ impl Daemon {
                 });
             }
             Err(why) => {
+                self.subagent_asked(key, Asked::AWAY, None);
                 answer.send(Err(why)).ok();
             }
         }
@@ -537,6 +539,7 @@ impl Daemon {
         let repository = match ready {
             Ok(repository) => repository,
             Err(why) => {
+                self.subagent_asked(parent, Asked::AWAY, None);
                 answer
                     .send(Err(format!(
                         "`{machine}` cannot take the subagent: {why}. Nothing was opened: run \
@@ -674,6 +677,9 @@ impl Daemon {
         opened: OpenedChat,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     ) {
+        let asker = self.slot(key).and_then(|slot| slot.parent).unwrap_or(key);
+        let went = matches!(told, Opened::Taken | Opened::Owed(_));
+        self.subagent_asked(asker, Asked::AWAY, went.then_some(opened.number));
         match told {
             Opened::Taken => {
                 answer.send(Ok(opened)).ok();

@@ -1,6 +1,42 @@
 {
   "turns": [
     {
+      "when": "Run a subagent",
+      "steps": [
+        {
+          "call": {
+            "tool": "agent",
+            "arguments": {
+              "description": "Count the stock",
+              "prompt": "Count the stock, then report."
+            }
+          }
+        },
+        {
+          "call": {
+            "tool": "agent_report",
+            "arguments": {
+              "chat": "{result:number after chat }"
+            }
+          }
+        },
+        {
+          "say": "The subagent said: {result}"
+        }
+      ]
+    },
+    {
+      "when": "Count the stock",
+      "steps": [
+        {
+          "sleep": 2000
+        },
+        {
+          "say": "There are 12 tins of tea."
+        }
+      ]
+    },
+    {
       "steps": [
         {
           "think": "A read, a command, then an edit that needs a yes."

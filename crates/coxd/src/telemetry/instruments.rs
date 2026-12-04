@@ -441,6 +441,178 @@ pub const STANDS: Label = Label {
     values: Values::Listed(&["at_work", "asking", "idle"]),
 };
 
+/// Where a subagent runs: on this machine, or on another of the settings.
+pub const WHERE: Label = Label {
+    key: "where",
+    values: Values::Listed(&["here", "machine"]),
+};
+
+/// What a subagent that is a sketch starts from: `none` for one that is
+/// no sketch.
+pub const SKETCH: Label = Label {
+    key: "sketch",
+    values: Values::Listed(&["none", "project", "empty"]),
+};
+
+/// Whether Cox made a worktree for a subagent to work in.
+pub const WORKTREE: Label = Label {
+    key: "worktree",
+    values: Values::Listed(&["yes", "no"]),
+};
+
+/// Whether a subagent an agent asked for opened.
+pub const OPENING: Label = Label {
+    key: "result",
+    values: Values::Listed(&["opened", "failed"]),
+};
+
+/// Who marked a chat done: the human, or Cox, for an agent's work that
+/// came to its end.
+pub const RESOLVED_BY: Label = Label {
+    key: "by",
+    values: Values::Listed(&["human", "agent"]),
+};
+
+/// What a trigger ran on, as its file says it.
+pub const ON: Label = Label {
+    key: "on",
+    values: Values::Listed(&[
+        "turn.end",
+        "goal.met",
+        "wiki.written",
+        "sketch.end",
+        "chat.open",
+        "plan.changed",
+        "permission.asked",
+        "schedule",
+    ]),
+};
+
+/// What runs a trigger: a shell, the chat's own agent, or an agent Cox
+/// starts for it.
+pub const RUN_BY: Label = Label {
+    key: "by",
+    values: Values::Listed(&["shell", "this", "new"]),
+};
+
+/// Whose a trigger is: the project's own, or the human's, which runs in
+/// every project.
+pub const SCOPE: Label = Label {
+    key: "scope",
+    values: Values::Listed(&["project", "global"]),
+};
+
+/// How a trigger's run ended: it passed, it failed, as when it found
+/// something, or it could not run.
+pub const CHECK: Label = Label {
+    key: "result",
+    values: Values::Listed(&["passed", "failed", "broken"]),
+};
+
+/// What came of a schedule that was due: its chat opened, or it waited,
+/// the chat of its last run being at work still.
+pub const SCHEDULED: Label = Label {
+    key: "result",
+    values: Values::Listed(&["ran", "waited"]),
+};
+
+/// What woke the standing thread: a schedule of the human's, a wake it
+/// booked, or what happened in the chats.
+pub const WOKEN_BY: Label = Label {
+    key: "by",
+    values: Values::Listed(&["schedule", "booked", "chats"]),
+};
+
+/// What came of a wake of the standing thread that was due: it went, it
+/// waited for the thread to be free, or the thread's agent took no line.
+pub const WAKE: Label = Label {
+    key: "result",
+    values: Values::Listed(&["woke", "waited", "failed"]),
+};
+
+/// What a turn of the standing thread came to: a wake that found nothing,
+/// a wake that found something, or any other turn.
+pub const CAME: Label = Label {
+    key: "came",
+    values: Values::Listed(&["quiet", "found", "reported"]),
+};
+
+/// How the CI of a pull request ended: `ended` when no check passed or
+/// failed.
+pub const CI: Label = Label {
+    key: "outcome",
+    values: Values::Listed(&["passed", "failed", "ended"]),
+};
+
+/// Whether a chat was told that CI ended: `no` for a pull request no chat
+/// opened.
+pub const CI_TOLD: Label = Label {
+    key: "told",
+    values: Values::Listed(&["yes", "no"]),
+};
+
+/// How a pull request Cox reads stands.
+pub const PULL: Label = Label {
+    key: "state",
+    values: Values::Listed(&["open", "draft"]),
+};
+
+/// How the checks of a pull request stand: `none` for one with no check.
+pub const CHECKS: Label = Label {
+    key: "checks",
+    values: Values::Listed(&["pending", "passed", "failed", "skipped", "none"]),
+};
+
+/// What Cox ran `gh` for: to read a pull request, or to list the
+/// human's.
+pub const GH: Label = Label {
+    key: "operation",
+    values: Values::Listed(&["view", "list"]),
+};
+
+/// How a call of `gh` went: `missing` when `gh` is not found,
+/// `logged_out` when it is not logged in, `timeout` when it did not
+/// answer in time.
+pub const GH_RESULT: Label = Label {
+    key: "result",
+    values: Values::Listed(&["ok", "missing", "logged_out", "failed", "timeout"]),
+};
+
+/// How a push to a phone went: `gone` when the phone takes pushes there
+/// no more.
+pub const PUSHED: Label = Label {
+    key: "result",
+    values: Values::Listed(&["done", "gone", "failed"]),
+};
+
+/// Why news was not pushed to the phones: the human is at the Mac, or
+/// looks at the chat on a phone.
+pub const HELD_BACK: Label = Label {
+    key: "why",
+    values: Values::Listed(&["at_the_mac", "looked_at"]),
+};
+
+/// How Cox stands with another machine of the settings: not dialed yet,
+/// up, or why it is not reached.
+pub const MACHINE: Label = Label {
+    key: "state",
+    values: Values::Listed(&[
+        "untried",
+        "up",
+        "unreachable",
+        "no_cox",
+        "not_listening",
+        "too_far_apart",
+    ]),
+};
+
+/// What came of something Cox asked the coxd of another machine: done,
+/// refused there, not sent, or sent with no answer back.
+pub const MACHINE_ASK: Label = Label {
+    key: "result",
+    values: Values::Listed(&["done", "refused", "not_sent", "unanswered"]),
+};
+
 /// How an instrument keeps what is recorded on it, which is also how it
 /// is recorded and how it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -694,6 +866,14 @@ instruments! {
         /// How long an agent took to start, from when Cox started it
         /// until its session opened.
         StartDuration = "cox.agent.start.duration", LongSeconds, [PROJECT, OPENED], None;
+        /// How long a subagent lasted, from when an agent opened it until
+        /// it was marked done.
+        SubagentDuration = "cox.subagent.duration", LongSeconds, [PROJECT, RESOLVED_BY], None;
+        /// How long a trigger's run took, from when it started until its
+        /// result was known.
+        TriggerRunDuration = "cox.trigger.run.duration", LongSeconds, [RUN_BY, CHECK], None;
+        /// How long the CI of a pull request ran, as coxd saw it.
+        CiDuration = "cox.ci.duration", LongSeconds, [CI], None;
         /// How long after the page was asked for a cold start reached
         /// each phase.
         PageColdStart = "cox.phone.page.cold_start", Seconds, [CLIENT, COLD_PHASE], Some("cold");
@@ -730,12 +910,43 @@ instruments! {
         Compactions = "cox.agent.compactions", Things("{compaction}"), [PROJECT, TRIGGER, RESULT];
         /// How often an agent did not start.
         StartFailures = "cox.agent.start.failures", Things("{failure}"), [PROJECT];
+        /// How often an agent asked for a subagent.
+        SubagentOpens = "cox.subagent.opens", Things("{subagent}"),
+            [PROJECT, WHERE, SKETCH, WORKTREE, OPENING];
+        /// How often a trigger started to run on what happened in a chat.
+        TriggerFires = "cox.trigger.fires", Things("{fire}"), [PROJECT, ON, RUN_BY, SCOPE];
+        /// How often a schedule that opens a chat was due.
+        ScheduleRuns = "cox.schedule.runs", Things("{run}"), [PROJECT, SCHEDULED];
+        /// How often a wake of the standing thread was due.
+        StandingWakes = "cox.standing.wakes", Things("{wake}"), [WOKEN_BY, WAKE];
+        /// How many turns of the standing thread ended.
+        StandingTurns = "cox.standing.turns", Things("{turn}"), [CAME];
+        /// How often the CI of a pull request ended.
+        CiEnds = "cox.ci.ends", Things("{run}"), [PROJECT, CI, CI_TOLD];
+        /// How often Cox ran `gh`.
+        GhCalls = "cox.gh.calls", Things("{call}"), [GH, GH_RESULT];
+        /// How many pushes Cox sent to the phones.
+        PushSends = "cox.push.sends", Things("{push}"), [PUSHED];
+        /// How often news was not pushed to the phones.
+        PushHeld = "cox.push.held", Things("{push}"), [HELD_BACK];
+        /// How often Cox asked something of the coxd of another machine.
+        MachineAsks = "cox.machine.asks", Things("{ask}"), [MACHINE_ASK];
     }
     gauges {
         /// How many projects coxd knows.
         Projects = "cox.daemon.projects", Things("{project}"), [];
         /// How many chats have an agent that runs.
         Chats = "cox.daemon.chats", Things("{chat}"), [PROJECT, STANDS];
+        /// How many subagents are at work.
+        SubagentsAtWork = "cox.subagents.at_work", Things("{subagent}"), [PROJECT];
+        /// How many wakes the standing thread booked that have not gone.
+        BookedWakes = "cox.standing.wakes.booked", Things("{wake}"), [];
+        /// How many pull requests Cox reads.
+        Pulls = "cox.pulls", Things("{pull}"), [PROJECT, PULL, CHECKS];
+        /// How many other machines the settings list.
+        Machines = "cox.machines", Things("{machine}"), [MACHINE];
+        /// How many chats on other machines are owed an order not taken.
+        MachineOrders = "cox.machine.orders.waiting", Things("{chat}"), [];
     }
 }
 

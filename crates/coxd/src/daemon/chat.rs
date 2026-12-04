@@ -29,7 +29,7 @@ use crate::chat::conversation::{
     Proposed, QuestionAnswer, State, TerminalLogin,
 };
 use crate::chat::judge::{Heard, Judge, Starts};
-use crate::chat::meter::{Measured, Meter};
+use crate::chat::meter::{self, Measured, Meter};
 use crate::chat::spent::Spent;
 use crate::daemon::Internal;
 use crate::daemon::wire::{Background, BackgroundKind, OnStepLine};
@@ -411,6 +411,9 @@ pub struct Chat {
     stop_due: Option<Task>,
     /// What measures the agent for the telemetry.
     meter: Meter,
+    /// The trigger that runs, by its file, and since when, for the
+    /// telemetry.
+    trigger_since: Option<(PathBuf, Instant)>,
 }
 
 /// A repository of the folder a chat works in, as a turn started.
@@ -473,6 +476,7 @@ impl Chat {
             settles: None,
             stop_due: None,
             meter: Meter::default(),
+            trigger_since: None,
         }
     }
 
@@ -728,6 +732,21 @@ impl Chat {
                 Some(due)
             })
             .collect()
+    }
+
+    /// Notes for the telemetry that the trigger of `file`, which is due,
+    /// starts to run on what `on` names.
+    fn fired(&mut self, file: &Path, on: &str) {
+        let listed = crate::telemetry::instruments::ON.listed();
+        let on = listed.iter().copied().find(|listed| *listed == on);
+        let (Some(trigger), Some(on)) = (self.due.get(file), on) else {
+            return;
+        };
+        self.meter.note(Measured::Fired {
+            on,
+            by: meter::run_by(&trigger.by),
+            scope: trigger.scope,
+        });
     }
 
     /// What follows from where the conversation got to: the triggers of
@@ -1113,6 +1132,9 @@ impl Chat {
         }
         self.conversation
             .gather(due.iter().map(|due| due.name.clone()).collect());
+        for due in &due {
+            self.fired(&due.file, On::PermissionAsked.name());
+        }
         self.gathering = due
             .iter()
             .map(|due| (due.file.clone(), true, None))
@@ -1331,6 +1353,21 @@ impl Chat {
     fn check_next(&mut self) {
         if let (Some(due), Some(tree)) = (self.conversation.trigger(), &self.ended_at) {
             self.trees.insert(due.file.clone(), tree.clone());
+        }
+        if let Some(due) = self.conversation.trigger()
+            && self
+                .trigger_since
+                .as_ref()
+                .is_none_or(|(file, _)| *file != due.file)
+        {
+            let file = due.file.clone();
+            let on = self
+                .conversation
+                .event()
+                .map_or(On::TurnEnd.name(), |happened| happened.on.as_str())
+                .to_owned();
+            self.fired(&file, &on);
+            self.trigger_since = Some((file, Instant::now()));
         }
         if let Some(command) = self.conversation.checking() {
             self.check(command.to_owned());
@@ -1620,11 +1657,11 @@ impl Chat {
     /// Keeps how the trigger that ran, as [`Self::running_trigger`] said,
     /// went, as its chip shows it, for the Triggers tab to show, once it
     /// went one way or another.
-    fn keep_ran(&self, ran: Option<(PathBuf, (usize, usize))>) {
+    fn keep_ran(&mut self, ran: Option<(PathBuf, (usize, usize))>) {
         let Some((file, (entry, at))) = ran else {
             return;
         };
-        let Some(cwd) = self.running.as_ref().map(|running| &running.cwd) else {
+        let Some(cwd) = self.running.as_ref().map(|running| running.cwd.clone()) else {
             return;
         };
         let Some(checks) = self
@@ -1644,14 +1681,24 @@ impl Chat {
         ) {
             return;
         }
+        let state = check.state;
         let ran = trigger::Ran {
-            state: check.state,
+            state,
             at: jiff::Timestamp::now().as_second(),
             said: check.said.clone(),
         };
         let kept = self.places.kept(crate::storage::Kept::TriggerRuns);
-        if let Err(error) = ran.keep(kept.as_deref(), cwd, &file) {
+        if let Err(error) = ran.keep(kept.as_deref(), &cwd, &file) {
             tracing::error!("how the trigger ran is not kept: {error}");
+        }
+        if let Some((_, since)) = self.trigger_since.take_if(|(running, _)| *running == file)
+            && let Some(trigger) = self.due.get(&file)
+        {
+            self.meter.note(Measured::TriggerRan {
+                by: meter::run_by(&trigger.by),
+                state,
+                took: since.elapsed(),
+            });
         }
     }
 
