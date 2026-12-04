@@ -1021,7 +1021,7 @@ mod tests {
             conversation.apply(AgentEvent::ToolCall {
                 id,
                 title: Some("Edit x.txt".to_owned()),
-                command: false,
+                kind: None,
                 content: None,
                 result: Some(ToolCallResult::Completed),
             });

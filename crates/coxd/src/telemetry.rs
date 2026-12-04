@@ -21,6 +21,7 @@
 //! the recording itself. A gauge is therefore set from coxd's thread,
 //! where what it tells changes, and not read by the reader's.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -175,12 +176,21 @@ impl Telemetry {
     /// names no endpoint, or one that cannot be sent to.
     #[must_use]
     pub fn read() -> Self {
-        Self::set_up(crate::settings::kept(SETTING).as_ref(), Sender::this)
+        Self::set_up(
+            crate::settings::kept(SETTING).as_ref(),
+            Sender::this,
+            Ureq::new,
+        )
     }
 
     /// Sends where `setting`, what `settings.json` holds as `telemetry`,
-    /// says, if it says, as the coxd `sender` tells.
-    fn set_up(setting: Option<&Value>, sender: impl FnOnce() -> Sender) -> Self {
+    /// says, if it says, as the coxd `sender` tells, with the client
+    /// `client` makes.
+    fn set_up<C: HttpClient + 'static>(
+        setting: Option<&Value>,
+        sender: impl FnOnce() -> Sender,
+        client: impl FnOnce() -> C,
+    ) -> Self {
         let setting = match Setting::read(setting) {
             Ok(Some(setting)) => setting,
             Ok(None) => return Self::off(),
@@ -189,7 +199,7 @@ impl Telemetry {
                 return Self::off();
             }
         };
-        match Self::to(&setting, &sender()) {
+        match Self::to(&setting, &sender(), client()) {
             Ok(telemetry) => {
                 tracing::info!(
                     endpoint = setting.endpoint,
@@ -204,20 +214,16 @@ impl Telemetry {
         }
     }
 
-    /// Sends as `setting` says, as the coxd `sender`.
-    fn to(setting: &Setting, sender: &Sender) -> anyhow::Result<Self> {
+    /// Sends as `setting` says, as the coxd `sender`, with `client`.
+    fn to(
+        setting: &Setting,
+        sender: &Sender,
+        client: impl HttpClient + 'static,
+    ) -> anyhow::Result<Self> {
         let endpoint = &setting.endpoint;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(SEND_WITHIN))
-            .build()
-            .into();
         let exporter = MetricExporter::builder()
             .with_http()
-            .with_http_client(Ureq {
-                agent,
-                failing: AtomicBool::new(false),
-            })
+            .with_http_client(client)
             .with_endpoint(format!("{endpoint}{METRICS}"))
             .build()
             .with_context(|| format!("{endpoint} is no endpoint to send to"))?;
@@ -368,6 +374,20 @@ impl Telemetry {
         }
     }
 
+    /// What a label tells the project named `name` as: its name, once
+    /// coxd knows it, or `other`.
+    #[must_use]
+    pub fn project(&self, name: &str) -> Cow<'static, str> {
+        let Some(sending) = &self.0 else {
+            return Cow::Borrowed(instruments::OTHER);
+        };
+        let projects = sending
+            .projects
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        instruments::PROJECT.value(name, &projects)
+    }
+
     /// The answer coxd's main loop gives to `ask`, recording how long the
     /// phone's request waited for it.
     ///
@@ -443,6 +463,18 @@ struct Ureq {
 }
 
 impl Ureq {
+    fn new() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(SEND_WITHIN))
+            .build()
+            .into();
+        Self {
+            agent,
+            failing: AtomicBool::new(false),
+        }
+    }
+
     fn send(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
         let (parts, body) = request.into_parts();
         let response = self.agent.run(Request::from_parts(parts, body.to_vec()))?;
@@ -480,7 +512,9 @@ pub(crate) mod testing {
     use std::collections::BTreeMap;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
     use std::net::TcpListener;
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, Sender as Keeps, channel};
+
+    use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value};
@@ -491,7 +525,7 @@ pub(crate) mod testing {
     use prost::Message as _;
     use serde_json::json;
 
-    use super::{Sender, Telemetry};
+    use super::{Sender, Telemetry, Ureq};
 
     /// What a series holds as it was sent, by the kind of its instrument.
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -528,17 +562,45 @@ pub(crate) mod testing {
     /// The endpoint: what was posted to it, as the path and the body of
     /// each request.
     pub(crate) struct Collector {
-        port: u16,
+        /// The port it listens on, when it does.
+        port: Option<u16>,
+        keeps: Keeps<(String, Vec<u8>)>,
         posted: Receiver<(String, Vec<u8>)>,
     }
 
+    /// What sends a telemetry's requests to a [`Collector`] that listens
+    /// on no port, in the place of [`Ureq`].
+    #[derive(Debug)]
+    struct Handed(Keeps<(String, Vec<u8>)>);
+
+    #[async_trait::async_trait]
+    impl HttpClient for Handed {
+        async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+            let path = request.uri().path().to_owned();
+            self.0.send((path, request.into_body().to_vec()))?;
+            Ok(Response::new(Bytes::new()))
+        }
+    }
+
     impl Collector {
-        /// Listens on a port of its own, on a thread that ends with the
-        /// test.
+        /// Keeps what a telemetry of its own hands it, with no port, so
+        /// that a test runs where none can be listened on.
         pub(crate) fn start() -> Self {
+            let (keeps, posted) = channel();
+            Self {
+                port: None,
+                keeps,
+                posted,
+            }
+        }
+
+        /// Listens on a port of its own, on a thread that ends with the
+        /// test: what its telemetry sends goes over HTTP, as coxd's does.
+        pub(crate) fn listening() -> Self {
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();
             let (to, posted) = channel();
+            let keeps = to.clone();
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { break };
@@ -570,7 +632,11 @@ pub(crate) mod testing {
                     );
                 }
             });
-            Self { port, posted }
+            Self {
+                port: Some(port),
+                keeps,
+                posted,
+            }
         }
 
         /// A telemetry that sends here, set up as `settings.json` would
@@ -582,11 +648,17 @@ pub(crate) mod testing {
         /// A telemetry that sends here, set up as a `settings.json` would
         /// have it that says `more` beside the endpoint.
         pub(crate) fn telemetry_with(&self, mut more: serde_json::Value) -> Telemetry {
-            more["endpoint"] = json!(format!("http://127.0.0.1:{}/", self.port));
-            Telemetry::set_up(Some(&more), || Sender {
+            let sender = || Sender {
                 host: Some("a-mac.local".to_owned()),
                 install: "an-install".to_owned(),
-            })
+            };
+            let Some(port) = self.port else {
+                more["endpoint"] = json!("http://collector.invalid/");
+                let handed = || Handed(self.keeps.clone());
+                return Telemetry::set_up(Some(&more), sender, handed);
+            };
+            more["endpoint"] = json!(format!("http://127.0.0.1:{port}/"));
+            Telemetry::set_up(Some(&more), sender, Ureq::new)
         }
 
         /// How many requests came that were not read yet.
@@ -696,7 +768,7 @@ mod tests {
 
     #[test]
     fn sends_what_is_recorded_to_the_endpoint_the_settings_name() {
-        let collector = Collector::start();
+        let collector = Collector::listening();
         let telemetry = collector.telemetry();
         assert!(telemetry.on());
 
@@ -798,9 +870,11 @@ mod tests {
     fn sends_nothing_unless_the_settings_name_an_endpoint() {
         let collector = Collector::start();
         for setting in [None, Some(json!({})), Some(json!({"endpoint": null}))] {
-            let telemetry = Telemetry::set_up(setting.as_ref(), || {
-                panic!("a coxd that sends nothing has no need to say which it is")
-            });
+            let telemetry = Telemetry::set_up(
+                setting.as_ref(),
+                || panic!("a coxd that sends nothing has no need to say which it is"),
+                Ureq::new,
+            );
             assert!(!telemetry.on(), "{setting:?}");
             telemetry.record(Histogram::SettleDuration, 0.01, &[]);
             telemetry.count(Counter::Starts, &[]);

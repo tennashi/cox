@@ -27,7 +27,29 @@
           "query": "query_result(label_join(label_replace(target_info{job=\"coxd\"}, \"short\", \"$1\", \"instance\", \"(.{6}).*\"), \"machine\", \" \", \"host_name\", \"short\"))",
           "refId": "machine"
         },
-        "regex": "/instance=\"(?<value>[^\"]+)\".*machine=\"(?<text>[^\"]+)\"/",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "regex": "/instance=\"(?<value>[^\"]+)\".*machine=\"(?<text>[^\"]+)\"/"
+      },
+      {
+        "name": "project",
+        "label": "Project",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "qryType": 1,
+          "query": "label_values(cox_daemon_chats, project)",
+          "refId": "project"
+        },
         "refresh": 2,
         "includeAll": true,
         "allValue": ".*",
@@ -1394,7 +1416,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_daemon_chat_read_duration_seconds_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le, project) (rate(cox_daemon_chat_read_duration_seconds_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
               "legendFormat": "{{project}} p95",
               "instant": false,
               "range": true
@@ -1450,7 +1472,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "histogram_quantile(0.5, sum by (le) (rate(cox_daemon_chat_read_entries_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(cox_daemon_chat_read_entries_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
               "legendFormat": "p50",
               "instant": false,
               "range": true
@@ -1461,7 +1483,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(cox_daemon_chat_read_entries_bucket{instance=~\"$machine\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(cox_daemon_chat_read_entries_bucket{instance=~\"$machine\", project=~\"$project\"}[$__rate_interval])))",
               "legendFormat": "p95",
               "instant": false,
               "range": true
@@ -1529,7 +1551,7 @@
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(increase(cox_daemon_starts_total{instance=~\"$machine\"}[$__range]))",
+              "expr": "sum(sum_over_time(((cox_daemon_starts_total{instance=~\"$machine\"} - last_over_time(cox_daemon_starts_total{instance=~\"$machine\"}[7d] offset 1m)) >= 0 or cox_daemon_starts_total{instance=~\"$machine\"} * 1)[$__range:1m]))",
               "legendFormat": "starts",
               "instant": true,
               "range": false

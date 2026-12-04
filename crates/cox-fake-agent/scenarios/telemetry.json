@@ -1,0 +1,232 @@
+{
+  "turns": [
+    {
+      "steps": [
+        {
+          "think": "A read, a command, then an edit that needs a yes."
+        },
+        {
+          "tool": {
+            "id": "read-1",
+            "title": "Read README.md",
+            "kind": "read",
+            "status": "completed"
+          }
+        },
+        {
+          "tool": {
+            "id": "test-1",
+            "title": "cargo test",
+            "kind": "execute",
+            "status": "in_progress"
+          }
+        },
+        {
+          "sleep": 1500
+        },
+        {
+          "tool_update": {
+            "id": "test-1",
+            "status": "completed"
+          }
+        },
+        {
+          "tool": {
+            "id": "edit-1",
+            "title": "Edit src/main.rs",
+            "kind": "edit",
+            "status": "pending"
+          }
+        },
+        {
+          "ask": {
+            "toolCall": {
+              "toolCallId": "edit-1",
+              "title": "Edit src/main.rs"
+            },
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Yes",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "reject",
+                "name": "No",
+                "kind": "reject_once"
+              }
+            ],
+            "then": {
+              "allow": [
+                {
+                  "tool_update": {
+                    "id": "edit-1",
+                    "status": "completed"
+                  }
+                },
+                {
+                  "say": "Edited."
+                }
+              ],
+              "reject": [
+                {
+                  "tool_update": {
+                    "id": "edit-1",
+                    "status": "failed"
+                  }
+                },
+                {
+                  "say": "Left as it was."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 50000,
+            "size": 200000,
+            "cost": {
+              "amount": 0.12,
+              "currency": "USD"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "One question."
+        },
+        {
+          "question": {
+            "message": "Please answer the following question.",
+            "requestedSchema": {
+              "type": "object",
+              "properties": {
+                "question_0": {
+                  "type": "string",
+                  "title": "Language",
+                  "description": "Which language?",
+                  "oneOf": [
+                    {
+                      "const": "Rust",
+                      "title": "Rust"
+                    },
+                    {
+                      "const": "Go",
+                      "title": "Go"
+                    }
+                  ]
+                }
+              }
+            },
+            "then": {
+              "accept": [
+                {
+                  "say": "Answered: {result}"
+                }
+              ],
+              "decline": [
+                {
+                  "say": "You declined."
+                }
+              ],
+              "cancel": [
+                {
+                  "say": "Withdrawn."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 120000,
+            "size": 200000,
+            "cost": {
+              "amount": 0.3,
+              "currency": "USD"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "tool": {
+            "id": "compact-1",
+            "title": "Compact conversation",
+            "kind": "think",
+            "status": "in_progress",
+            "_meta": {
+              "jetbrains": {
+                "air": {
+                  "version": 1,
+                  "contextCompaction": {
+                    "version": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "sleep": 1000
+        },
+        {
+          "tool_update": {
+            "id": "compact-1",
+            "status": "completed"
+          }
+        },
+        {
+          "tool_update": {
+            "id": "compact-1",
+            "_meta": {
+              "jetbrains": {
+                "air": {
+                  "contextCompaction": {
+                    "version": 1,
+                    "trigger": "automatic",
+                    "preTokens": 190000,
+                    "postTokens": 20000,
+                    "durationMs": 1000
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 20000,
+            "size": 200000,
+            "cost": {
+              "amount": 0.34,
+              "currency": "USD"
+            }
+          }
+        },
+        {
+          "say": "The context is compacted. The next line fails."
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "This turn fails."
+        },
+        {
+          "fail": "The scenario ends its last turn with an error."
+        }
+      ]
+    }
+  ]
+}

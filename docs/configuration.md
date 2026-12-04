@@ -236,6 +236,19 @@ now.
 | `cox.daemon.run.duration` | histogram | s | none | How long `coxd` had run as it stopped. |
 | `cox.daemon.starts` | counter | {start} | none | How often `coxd` started. |
 | `cox.daemon.projects` | gauge | {project} | none | How many projects `coxd` knows. |
+| `cox.daemon.chats` | gauge | {chat} | `project`, `state` | How many chats have an agent that runs: `at_work`, `asking`, when the agent waits for you to answer what it asks, or `idle`, when it waits for a line. A closed chat is not counted. |
+| `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
+| `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
+| `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
+| `cox.agent.tool.duration` | histogram | s | `tool` | How long a tool call took, without the time it waited for you to give it permission. |
+| `cox.agent.asks` | counter | {ask} | `project`, `asked`, `by` | How often an agent asked `permission` for a tool call, or a `question`. `by` says who answers: `policy`, when the chat's setup answered in your place, or `human`. |
+| `cox.agent.ask.wait` | histogram | s | `project`, `asked`, `answered` | How long an agent waited for you to answer what it asked. `answered` is `no` when the turn stopped, or the agent closed, before you did. It counts the time the triggers took to gather what you need to answer. |
+| `cox.agent.tokens` | counter | {token} | `project`, `token` | How many tokens the turns of agents spent, as the agents told: `input`, `output`, `cache_read`, `cache_write`. |
+| `cox.agent.cost` | counter | {USD} | `project` | What the sessions of agents cost, in US dollars, as the agents told. |
+| `cox.agent.context.used` | histogram | 1 | `project` | How full an agent's context was, from 0 to 1, each time the agent told it. |
+| `cox.agent.compactions` | counter | {compaction} | `project`, `trigger`, `result` | How often an agent compacted its context. `trigger` is `idle`, `automatic` or `manual`. `result` is `completed` or `failed`. |
+| `cox.agent.start.duration` | histogram | s | `project`, `opened` | How long an agent took to start, from when Cox started it until its session opened. `opened` is `new`, `resumed`, or `retold`, for a new session that was told the conversation so far. Its count is how many agents started. |
+| `cox.agent.start.failures` | counter | {failure} | `project` | How often an agent closed with an error before its session opened. |
 | `cox.phone.page.cold_start` | histogram | s | `client`, `phase` | How long after the page was asked for a cold start reached each phase. Before the answer's first byte: `worker` (the service worker started), `fetch` (the browser began to fetch the page), `dns` (the name was looked up), `connect` (the connection opened), `tls` (TLS was agreed on it), `request` (the request was sent). Then `response`, `dom`, `fcp`, `listing`, `drawn`. A phase that did not happen, as `worker` with no service worker and `tls` over plain HTTP, is not told. |
 | `cox.phone.page.resource.duration` | histogram | s | `client`, `file` | How long the browser took to fetch a file of the page. |
 | `cox.phone.page.chat_open` | histogram | s | `client`, `phase` | How long after the tap the opening of a chat reached each phase: `listing`, `patch`, `drawn`. |
@@ -245,9 +258,14 @@ now.
 | `cox.phone.page.lag` | histogram | s | `client` | How late a timer of the page's thread fired: the most in each report. |
 
 A histogram of seconds sorts into buckets from half a millisecond to 30
-seconds, and leaves out a measurement over ten minutes. That of
-`cox.daemon.run.duration` sorts into buckets from a second to eight
-hours, for what takes that long.
+seconds, and leaves out a measurement over ten minutes. Those of
+`cox.daemon.run.duration` and of `cox.agent.*` sort into buckets from a
+tenth of a second to eight hours, for what takes that long.
+
+What an agent does is told by its chat's project, and never by the
+agent's name, which comes from `agents.json` and the registry.
+`cox.agent.tool.duration` is not told by project, to keep the series
+few: `cox.agent.tool.calls` is.
 
 `route` is the pattern of the path asked for, such as `/events` or
 `/media/*`. `client` is `ios`, `android` or `other`, read from the
@@ -271,20 +289,32 @@ docker compose -f telemetry/compose.yaml up -d
 
 | What | Address |
 | --- | --- |
-| The dashboard, "Cox: the phone's page" | `http://127.0.0.1:13000` |
+| The dashboards | `http://127.0.0.1:13000` |
 | Where `coxd` sends, for `telemetry.endpoint` | `http://127.0.0.1:19090/api/v1/otlp` |
 | PromQL, as Prometheus's [HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/) | `http://127.0.0.1:19090/api/v1/query` and `/api/v1/query_range` |
 
-The dashboard opens without a sign-in, to look only: Grafana lets no one
-sign in. Its top row tells how long a cold start of the page and the
-opening of a chat take until each phase, what `coxd` tells the phone in
-bytes a second, how busy `coxd`'s one thread is, and how long the page's
-draws take. The rows under it are folded, and hold every other
-instrument. **Phone** at the top chooses whose measurements the page's
-panels show: `ios`, `android` or `other`. **Machine** chooses which
-`coxd`'s measurements every panel shows, when more than one sends to the
+Grafana opens without a sign-in, to look only: it lets no one sign in.
+It holds three dashboards:
+
+- "Cox: overview", which opens first, tells whether Cox is well and
+  busy: the turns that ended and how, the chats whose agent runs, the
+  tokens and the dollars spent, a cold start of the phone's page, and
+  how late `coxd`'s thread comes back to a timer.
+- "Cox: agents" tells everything Cox measures of what your agents do, by
+  project.
+- "Cox: the phone's page" tells, in its top row, how long a cold start
+  of the page and the opening of a chat take until each phase, what
+  `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread
+  is, and how long the page's draws take. The rows under it are folded,
+  and hold every other instrument of the phone's page and of `coxd`
+  itself.
+
+At the top of a dashboard, **Machine** chooses which `coxd`'s
+measurements every panel shows, when more than one sends to the
 Prometheus: each is called by its machine's name and the first letters
-of its data folder's.
+of its data folder's. **Project** chooses which projects' measurements
+the panels show, for what is told by project. **Phone** chooses whose
+measurements the page's panels show: `ios`, `android` or `other`.
 
 Prometheus names what it keeps of an instrument by the instrument's
 name with `_` for each `.`, then `_seconds` for the unit `s`, `_bytes`
@@ -301,6 +331,28 @@ curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
   'query=histogram_quantile(0.95, sum by (le) (rate(cox_phone_page_cold_start_seconds_bucket{phase="drawn"}[1h])))'
 ```
 
+`increase()` does not tell how often something happened: it
+extrapolates to the edges of its window, so three turns read as 3.1. To
+ask how many turns ended in the last hour, read the counter a minute
+at a time, as the dashboards do, and as the doc comment of
+[`dashboard.rs`](../crates/coxd/src/telemetry/dashboard.rs) explains:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (ended) (sum_over_time(((cox_agent_turn_duration_seconds_count - last_over_time(cox_agent_turn_duration_seconds_count[7d] offset 1m)) >= 0 or cox_agent_turn_duration_seconds_count * 1)[1h:1m]))'
+```
+
+[`totals.test.yml`](../telemetry/totals.test.yml) holds what such a
+total reads in each case it can be in, as when the Mac slept or `coxd`
+started again. `dashboard.rs` writes it with the dashboards. To check
+the cases with the Prometheus of the compose file, run this in the
+repository:
+
+```sh
+docker run --rm -v "$PWD/telemetry:/t:ro" --entrypoint promtool \
+  prom/prometheus:v3.16.0 test rules /t/totals.test.yml
+```
+
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:
 
@@ -313,13 +365,13 @@ That keeps what Prometheus holds, in the Docker volume
 too. Prometheus keeps a measurement for 30 days, and deletes the oldest
 sooner if what it holds would pass 512 MiB.
 
-The dashboard's file,
-[`cox-phone.json`](../telemetry/grafana/dashboards/cox-phone.json), is
+The dashboards' files, in
+[`telemetry/grafana/dashboards`](../telemetry/grafana/dashboards), are
 made from the table of instruments by
 [`dashboard.rs`](../crates/coxd/src/telemetry/dashboard.rs), and a test
-fails when the two differ. To change the dashboard, change
-`dashboard.rs`, write the file again, and start Grafana again, which
-reads the file as it starts:
+fails when a file differs from what it makes. To change a dashboard,
+change `dashboard.rs`, write the files again, and start Grafana again,
+which reads the files as it starts:
 
 ```sh
 COX_WRITE_DASHBOARD=1 cargo test -p coxd telemetry::dashboard
