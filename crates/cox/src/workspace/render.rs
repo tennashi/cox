@@ -153,6 +153,16 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = std::time::Instant::now();
+        // Last, so that it is painted once the rest is.
+        self.render_parts(window, cx)
+            .children(crate::telemetry::drawn(started))
+    }
+}
+
+impl Workspace {
+    /// The window's parts, and what lies over them.
+    fn render_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         // The parts mark again where they are drawn, for a region dragged.
         region::forget_marks();
         hints::forget_marks(window);

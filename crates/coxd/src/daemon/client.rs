@@ -37,13 +37,41 @@ const AGAIN_EVERY: Duration = Duration::from_secs(2);
 /// agents with it.
 const STOPS_WITHIN: Duration = Duration::from_secs(30);
 
-/// The daemon a window reached: what to tell it, and what it tells, and
-/// its version. Once all of `link` is dropped, the daemon lets the window
-/// go.
+/// The daemon a window reached: what to tell it, and what it tells, its
+/// version, and how the window came to it. Once all of `link` is dropped,
+/// the daemon lets the window go.
 pub struct Connected {
     pub link: Link,
     pub from_daemon: UnboundedReceiver<FromDaemon>,
     pub coxd: Version,
+    pub reached: Reached,
+}
+
+/// How a window came to the coxd it joined, the later the more it took:
+/// what the telemetry tells the wait by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reached {
+    /// It joined the one that ran.
+    Joined,
+    /// None ran: it started one.
+    Started,
+    /// The one that ran stopped for it, and it started its own.
+    Replaced,
+    /// The one that ran was at work, and the window waited for it first.
+    Waited,
+}
+
+impl Reached {
+    /// The value of the telemetry's label `reached` for it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Joined => "joined",
+            Self::Started => "started",
+            Self::Replaced => "replaced",
+            Self::Waited => "waited",
+        }
+    }
 }
 
 /// What the human chose, while the window waited for coxd.
@@ -115,18 +143,22 @@ fn reach(
     let mut hello = hello.clone();
     let mut restarted = false;
     let mut started = None;
+    let mut reached = Reached::Joined;
     loop {
-        let stream = match started.take() {
-            Some(stream) => stream,
-            None => match UnixStream::connect(socket) {
-                Ok(stream) => stream,
-                Err(_) => start_once(socket, start)?,
-            },
+        let stream = if let Some(stream) = started.take() {
+            stream
+        } else if let Ok(stream) = UnixStream::connect(socket) {
+            stream
+        } else {
+            reached = reached.max(Reached::Started);
+            start_once(socket, start)?
         };
         // Before it answers: once it has, it may have closed its end.
         let coxd = peer(&stream);
         match greet(&stream, &hello)? {
-            (FromDaemon::Joined(coxd), reader) => return Ok(carry(stream, reader, coxd, gone)),
+            (FromDaemon::Joined(coxd), reader) => {
+                return Ok(carry(stream, reader, coxd, reached, gone));
+            }
             (FromDaemon::Taken, _) => bail!("another Cox window has the chats already"),
             (FromDaemon::Outdated, mut reader) => {
                 tracing::info!("coxd stops for the window, which starts its own");
@@ -138,6 +170,7 @@ fn reach(
                     bail!("coxd stays outdated");
                 }
                 restarted = true;
+                reached = reached.max(Reached::Replaced);
                 hello.asks = Asks::Join;
             }
             (answer @ (FromDaemon::Busy | FromDaemon::Welcome | FromDaemon::AtWork(_)), _) => {
@@ -152,10 +185,12 @@ fn reach(
                     drop(stream);
                     started = Some(take_away(socket, coxd, start, alive)?);
                     restarted = true;
+                    reached = reached.max(Reached::Replaced);
                     hello.asks = Asks::Join;
                     continue;
                 }
                 tracing::warn!("coxd is to stop for the window, but at work: the window waits");
+                reached = Reached::Waited;
                 let chats = match answer {
                     FromDaemon::AtWork(chats) => Some(chats),
                     _ => None,
@@ -357,12 +392,14 @@ fn greet(
 }
 
 /// Carries what the window tells the daemon of `coxd`'s version on
-/// `stream`, and what the daemon tells it, read with `reader`, each on a
-/// thread of its own, calling `gone` once the daemon has gone.
+/// `stream`, which it came to as `reached` says, and what the daemon
+/// tells it, read with `reader`, each on a thread of its own, calling
+/// `gone` once the daemon has gone.
 fn carry(
     stream: UnixStream,
     reader: BufReader<UnixStream>,
     coxd: Version,
+    reached: Reached,
     gone: impl FnOnce() + Send + 'static,
 ) -> Connected {
     let (to, mut told) = unbounded_channel::<ToDaemon>();
@@ -408,6 +445,7 @@ fn carry(
         link: Link { to },
         from_daemon,
         coxd,
+        reached,
     }
 }
 
@@ -520,6 +558,7 @@ mod tests {
             [None, None],
             "the human sees the window wait, on chats neither coxd names"
         );
+        assert_eq!(connected.unwrap().reached, Reached::Waited);
     }
 
     #[test]
@@ -560,11 +599,9 @@ mod tests {
             ..VERSION
         };
         assert_eq!(answer, FromDaemon::Joined(coxd));
-        assert_eq!(
-            connected.unwrap().coxd,
-            coxd,
-            "the window knows coxd's version"
-        );
+        let connected = connected.unwrap();
+        assert_eq!(connected.coxd, coxd, "the window knows coxd's version");
+        assert_eq!(connected.reached, Reached::Joined);
     }
 
     /// Serves one window on `socket`, as coxd of this build with a
@@ -617,6 +654,7 @@ mod tests {
             [Asks::RestartNow, Asks::Join],
             "the coxd the window started is not asked to stop too"
         );
+        assert_eq!(connected.unwrap().reached, Reached::Replaced);
     }
 
     /// A coxd on `socket` that answers each hello it hears, kept in
@@ -746,6 +784,11 @@ mod tests {
             asked(&started),
             [Asks::Join],
             "the coxd the window started is not asked to stop too"
+        );
+        assert_eq!(
+            connected.unwrap().reached,
+            Reached::Waited,
+            "the window waited for coxd before it took it away"
         );
         assert_eq!(seen.stopping, 1, "the human sees coxd stopping");
         assert_eq!(

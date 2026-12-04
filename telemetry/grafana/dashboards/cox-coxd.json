@@ -381,7 +381,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(sum_over_time(((cox_daemon_started_at_seconds{instance=~\"$machine\"} != bool last_over_time(cox_daemon_started_at_seconds{instance=~\"$machine\"}[7d] offset 1m)) or cox_daemon_started_at_seconds{instance=~\"$machine\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum(sum_over_time((((cox_daemon_started_at_seconds{instance=~\"$machine\"} != bool last_over_time(cox_daemon_started_at_seconds{instance=~\"$machine\"}[7d] offset 1m)) or cox_daemon_started_at_seconds{instance=~\"$machine\"} * 0 + 1) * (cox_daemon_started_at_seconds{instance=~\"$machine\"} > bool 0))[$__range:1m]))",
           "legendFormat": "starts",
           "instant": true,
           "range": false
@@ -435,7 +435,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (why) (sum_over_time(((cox_daemon_stopped_at_seconds{instance=~\"$machine\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\"} * 0 + 1)[$__range:1m]))",
+          "expr": "sum by (why) (sum_over_time((((cox_daemon_stopped_at_seconds{instance=~\"$machine\"} != bool last_over_time(cox_daemon_stopped_at_seconds{instance=~\"$machine\"}[7d] offset 1m)) or cox_daemon_stopped_at_seconds{instance=~\"$machine\"} * 0 + 1) * (cox_daemon_stopped_at_seconds{instance=~\"$machine\"} > bool 0))[$__range:1m]))",
           "legendFormat": "{{why}}",
           "instant": true,
           "range": false

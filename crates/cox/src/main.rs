@@ -49,7 +49,7 @@ fn main() -> ExitCode {
                 .flatten();
             coxd::logs::init(logs.as_deref());
             if !helper {
-                coxd::telemetry::logs::send_as(coxd::telemetry::logs::WINDOW);
+                cox::telemetry::start();
                 coxd::scratch::sweep();
             }
             match environment {

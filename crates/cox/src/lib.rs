@@ -48,6 +48,7 @@ pub mod notices;
 pub mod restart;
 pub mod settings;
 pub mod stage;
+pub mod telemetry;
 pub mod ui;
 pub mod vim;
 pub mod waiting;

@@ -50,7 +50,7 @@ use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::registry::LookupSpan;
 
 use super::traces::Ids;
-use super::{OF_LOGS, SEND_WITHIN, SETTING, Sender, Setting, Ureq};
+use super::{SEND_WITHIN, Sender, Setting};
 
 /// Where under the endpoint OTLP/HTTP takes logs.
 const LOGS: &str = "/v1/logs";
@@ -477,20 +477,6 @@ impl Lines {
             tracing::warn!("the last of what Cox said was not sent: {error}");
         }
     }
-}
-
-/// Has the warnings and the errors this process says sent where this
-/// Cox's `settings.json` says, as the service `service`: for the window,
-/// which sends nothing else. coxd's are sent by
-/// [`Telemetry::read`](super::Telemetry::read).
-pub fn send_as(service: &'static str) {
-    let setting = Setting::said(crate::settings::kept(SETTING).as_ref());
-    LINES.send(
-        setting.as_ref(),
-        Sender::this,
-        || Ureq::new(OF_LOGS),
-        service,
-    );
 }
 
 /// What takes the warnings and the errors Cox says for `lines`, with the

@@ -90,9 +90,12 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use cox_browser::scheme::{Asker, Resource, Serve};
 use cox_core::address::percent_decoded;
+use coxd::telemetry::instruments::ADDRESS;
+use coxd::telemetry::{Histogram, Telemetry};
 
 use crate::stage::map;
 use coxd::translate;
@@ -235,12 +238,23 @@ impl Plugins {
     /// [`Asker`]).
     #[must_use]
     pub fn serve(&self) -> Serve {
+        self.serve_measured(crate::telemetry::window().clone())
+    }
+
+    /// [`Self::serve`], measuring on `telemetry` how long each answer
+    /// took, by the pattern of its address (see [`pattern`]).
+    fn serve_measured(&self, telemetry: Telemetry) -> Serve {
         let plugins = self.clone();
         Arc::new(move |url, asker| {
-            if asker == Asker::Anyone && acts(url) {
-                return None;
-            }
-            plugins.resource(url)
+            let asked = Instant::now();
+            let resource = if asker == Asker::Anyone && acts(url) {
+                None
+            } else {
+                plugins.resource(url)
+            };
+            let served = if resource.is_some() { "yes" } else { "no" };
+            telemetry.seconds(Histogram::AddressDuration, asked, &[pattern(url), served]);
+            resource
         })
     }
 
@@ -566,6 +580,27 @@ fn split(url: &str) -> Option<(&str, &str)> {
     Some((host, path))
 }
 
+/// What the telemetry tells the `cox:` address `url` as, a value of its
+/// label `address`: `api/<what>` for what Cox knows there, by the first
+/// part of its path alone, so that neither a file's name nor what a page
+/// asked with is told, `page` for a file of a page Cox has built in, and
+/// `plugin` for anything else, as a file of a plugin of the project's.
+fn pattern(url: &str) -> &'static str {
+    let listed = ADDRESS.listed().iter().copied();
+    match split(url) {
+        Some(("api", path)) => {
+            let what = path.split('/').next().unwrap_or(path);
+            listed
+                .filter_map(|listed| Some((listed, listed.strip_prefix("api/")?)))
+                .find_map(|(listed, known)| (known == what).then_some(listed))
+                .unwrap_or(coxd::telemetry::instruments::OTHER)
+        }
+        Some((host, _)) if BUILT_IN.iter().any(|(built, _)| *built == host) => "page",
+        Some(_) => "plugin",
+        None => coxd::telemetry::instruments::OTHER,
+    }
+}
+
 /// The query of a `cox:` address, without its fragment, or nothing:
 /// `cox://api/map?seen=1f#top` has `seen=1f`.
 fn query(url: &str) -> &str {
@@ -613,6 +648,67 @@ fn mime(path: &str) -> &'static str {
 mod tests {
     use super::*;
     use coxd::testing::TempDir;
+
+    #[test]
+    fn an_answer_is_measured_by_the_pattern_of_its_address_and_never_by_what_it_names() {
+        use coxd::telemetry::testing::Collector;
+        let root = TempDir::new();
+        let collector = Collector::start();
+        let telemetry = collector.window();
+        let serve = Plugins::new(root.path().to_path_buf()).serve_measured(telemetry.clone());
+
+        assert!(serve("cox://api/theme.css", Asker::Anyone).is_some());
+        assert!(serve("cox://map/", Asker::Anyone).is_some());
+        assert!(serve("cox://map/app.js?seen=1f", Asker::Anyone).is_some());
+        assert!(serve("cox://a-plugin-of-mine/notes.html", Asker::Anyone).is_none());
+        assert!(serve("cox://api/media/12/a-file-of-mine.png", Asker::Anyone).is_none());
+        assert!(serve("cox://api/what-i-typed", Asker::Plugin).is_none());
+        // What only a plugin has done is not served to anyone else.
+        assert!(serve("cox://api/map/again/use", Asker::Anyone).is_none());
+
+        assert_eq!(
+            crate::telemetry::testing::sent(&collector, &telemetry),
+            [
+                (
+                    "cox.window.address.duration{address=api/map,served=no}",
+                    1.0
+                ),
+                (
+                    "cox.window.address.duration{address=api/media,served=no}",
+                    1.0
+                ),
+                (
+                    "cox.window.address.duration{address=api/theme.css,served=yes}",
+                    1.0
+                ),
+                ("cox.window.address.duration{address=other,served=no}", 1.0),
+                ("cox.window.address.duration{address=page,served=yes}", 2.0),
+                ("cox.window.address.duration{address=plugin,served=no}", 1.0),
+            ]
+            .map(|(series, held)| (series.to_owned(), held))
+        );
+    }
+
+    #[test]
+    fn every_address_of_what_cox_knows_has_a_pattern_the_telemetry_lists() {
+        for what in [
+            "theme.css",
+            "media",
+            "map",
+            "wiki",
+            "triggers",
+            "activity",
+            "project-wiki",
+            "raw",
+            "project-raw",
+        ] {
+            let told = pattern(&format!("cox://api/{what}/a-name?asked=this#there"));
+            assert_eq!(told, format!("api/{what}"));
+        }
+        assert_eq!(pattern("cox://activity/app.js"), "page");
+        assert_eq!(pattern("cox://a-plugin-of-mine/"), "plugin");
+        assert_eq!(pattern("https://example.com/"), "other");
+    }
 
     #[test]
     fn addresses_split_into_host_and_path() {

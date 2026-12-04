@@ -104,7 +104,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `phone` | `false` turns off the page for the phone, and `true` turns it on for a Cox that is not installed, such as one `cargo xtask run` runs. | on for an installed Cox, off for any other |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
-| `telemetry.endpoint` | The OTLP endpoint `coxd` sends what it measures of itself to, with the traces of the agents' turns, and `coxd` and the window the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
+| `telemetry.endpoint` | The OTLP endpoint `coxd` and the window send what they measure of themselves to, `coxd` with the traces of the agents' turns, and both with the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
 | `telemetry.projects` | `false` keeps the names of your projects out of what is sent: a metric tells every project as `other`, and a log record tells none. See [What is told](#what-is-told). | `true` |
 | `telemetry.chats` | `false` keeps the numbers of your chats out of the log records. No metric tells one. See [What is logged](#what-is-logged). | `true` |
 | `telemetry.logs` | `false` sends no log records, and leaves the metrics on. See [What is logged](#what-is-logged). | `true` |
@@ -168,13 +168,15 @@ reached as `agent` is called, the call fails and nothing is opened.
 
 `coxd` can send what it measures of itself, and what the phone's page
 measures of itself, as OpenTelemetry metrics, so that you can watch how
-Cox does in a tool such as Grafana. `coxd` and the window can send the
-warnings and the errors they log, as OpenTelemetry logs, so that you
-read what Cox said when a graph shows something. And `coxd` can send
+Cox does in a tool such as Grafana. The window on the Mac can send what
+it measures of itself too: when it stuck, for how long, and whether the
+pages of the stage kept up with the wheel. `coxd` and the window can
+send the warnings and the errors they log, as OpenTelemetry logs, so
+that you read what Cox said when a graph shows something. And `coxd` can send
 where the time of each turn went, as OpenTelemetry traces, so that you
 open a turn that was slow and see what it waited for. Nothing is sent unless
-you turn it on: without `telemetry.endpoint`, `coxd` measures nothing,
-neither it nor the window opens a connection, and the phone's page
+you turn it on: without `telemetry.endpoint`, neither `coxd` nor the
+window measures anything or opens a connection, and the phone's page
 reports nothing.
 
 To turn it on:
@@ -192,13 +194,15 @@ To turn it on:
 
 `coxd` reads the setting when it starts, as it does `phone`, so it
 takes effect the next time `coxd` starts. The window reads it when it
-starts too, for what it logs.
+starts too, for what it measures and logs.
 
 `coxd` then posts its metrics to `<endpoint>/v1/metrics` once a minute,
 as the service `coxd`. Set `OTEL_METRIC_EXPORT_INTERVAL`, in
 milliseconds, to send more often. The phone's page posts what it
 measures of itself to `coxd` every few seconds, and `coxd` sends it with
-its own. The log records go to `<endpoint>/v1/logs`: see
+its own. The window posts what it measures to the same place, by
+itself, as the service `cox-window`, and no trace. The log records go to
+`<endpoint>/v1/logs`: see
 [What is logged](#what-is-logged). The traces go to
 `<endpoint>/v1/traces`: see [What is traced](#what-is-traced).
 
@@ -341,7 +345,8 @@ An instrument is of one of three kinds. A histogram sorts each
 measurement into buckets, and tells how long or how large something was
 each time. A counter adds up for as long as `coxd` runs, and tells how
 often something happened. A gauge tells how much of something there is
-now.
+now. The window records the instruments named `cox.window.*`, and sends
+them as the service `cox-window`. `coxd` records every other.
 
 | Instrument | Kind | Unit | Labels | Measures |
 | --- | --- | --- | --- | --- |
@@ -406,13 +411,27 @@ now.
 | `cox.phone.page.draw.to_paint` | histogram | s | `client`, `view` | How long from the start of a draw until the browser had painted it. |
 | `cox.phone.page.sse.parse.duration` | histogram | s | `client`, `kind` | How long the page took to parse an event. |
 | `cox.phone.page.lag` | histogram | s | `client` | How late a timer of the page's thread fired: the most in each report. |
+| `cox.window.busy.duration` | histogram | s | none | How long the window's thread was busy, each time it was for 100 ms or more: nothing on the window moves meanwhile, the pages of the stage neither. Its count is how often, and its sum over a while the share of that while. |
+| `cox.window.work.duration` | histogram | s | `work` | How long work that Cox times by name kept the window's thread, each time it did for 100 ms or more. `work` is `cef`, a turn the window gave Chromium. |
+| `cox.window.hang.duration` | histogram | s | none | How long the window's thread stuck, each time it did for 3 s or more, told once it was free again. |
+| `cox.window.hung_at` | gauge | s | none | When the window's thread was last seen stuck for 3 s or more, in seconds since 1970, set while it is stuck, so that a hang you end by quitting Cox is told too. Each hang sets another value, which is how the dashboards count hangs. |
+| `cox.window.draw.duration` | histogram | s | none | How long the window took to draw itself, from when it started to lay itself out until it had painted, before the picture went to the screen. Its count is how many draws there were. |
+| `cox.window.page.wheel.wait` | histogram | s | none | How long a page of the stage took to paint after the wheel first turned on it since its last picture. |
+| `cox.window.page.stuck` | counter | {wait} | none | How often that wait was 50 ms or more, which you see as the page stuck. |
+| `cox.window.address.duration` | histogram | s | `address`, `served` | How long the window took to answer a page of the stage that asked for a `cox:` address. `address` is the pattern of the address. `served` is `yes`, or `no` when nothing was there. |
+| `cox.window.started_at` | gauge | s | `reached` | When the window last started, in seconds since 1970, told once it came to `coxd`. `reached` says how it came to it: `joined`, when one ran, `started`, when none did, `replaced`, when the one that ran stopped for the window, which started its own, or `waited`, when the one that ran was at work and the window waited for it first. Each start sets another value, which is how the dashboards count the window's starts. |
+| `cox.window.daemon.wait` | gauge | s | `reached` | How long the window that runs took to come to `coxd` as it started. |
+| `cox.window.telemetry.sends` | counter | {send} | `signal`, `result` | How often the window sent its telemetry, as `cox.daemon.telemetry.sends` tells for `coxd`. `signal` is `metrics` or `logs`. |
 
 A histogram of seconds sorts into buckets from half a millisecond to 30
 seconds, and leaves out a measurement over ten minutes. Those of
 `cox.daemon.run.duration`, `cox.daemon.disk.measure.duration`,
 `cox.daemon.process.duration`, `cox.agent.*`, `cox.subagent.duration`,
 `cox.trigger.run.duration` and `cox.ci.duration` sort into buckets from
-a tenth of a second to eight hours, for what takes that long.
+a tenth of a second to eight hours, for what takes that long. Those of
+`cox.window.hang.duration` go from 3 seconds to 5 minutes, half a
+second apart up to 6 seconds and a second apart up to 10, as a hang is
+3 seconds or more and rarely longer than a minute.
 
 `coxd` measures what Cox keeps on disk two minutes after it starts, and
 every half hour after, on a thread of its own. To measure a kind is to
@@ -429,6 +448,28 @@ What an agent does is told by its chat's project, and never by the
 agent's name, which comes from `agents.json` and the registry.
 `cox.agent.tool.duration` is not told by project, to keep the series
 few: `cox.agent.tool.calls` is.
+
+The window looks at its own thread every 50 ms, and a look that comes
+100 ms late or more is a while the thread was busy:
+`cox.window.busy.duration`. Work the window times by name is measured
+apart, as `cox.window.work.duration`, since the late look measures the
+same while: add the two and a while counts twice. A hang is first a
+busy while of its length as well. A turn of the wheel that moved
+nothing, as at a page's end, waits for no picture, and is left out of
+`cox.window.page.wheel.wait` and `cox.window.page.stuck`. The stage
+tells it from what Chromium says of the page's own scrolling: on a page
+seen to scroll that way, a wait counts once the page scrolled. Chromium
+says nothing of a box in a page that scrolls, as the Map's do, so on a
+page not seen to scroll itself, a wait counts only if a picture came
+within a second of the turn. There, a page that stuck longer is not
+counted, and a turn that moved nothing is counted when the page changed
+by itself within the second. The sends of the window's telemetry are
+told once a minute.
+
+`address` is `api/<what>` for what Cox knows at `cox://api/<what>`, by
+the first part of its path alone, as `api/map` or `api/activity`, `page`
+for a file of a page Cox has built in, and `plugin` for a file of a
+plugin of the project's. Neither a plugin's name nor a file's is told.
 
 `route` is the pattern of the path asked for, such as `/events` or
 `/media/*`. `client` is `ios`, `android` or `other`, read from the
@@ -465,8 +506,9 @@ It holds five dashboards:
   did not open, the CI that failed, the calls of `gh` that did not go,
   the other machines Cox does not reach, the errors and the panics
   `coxd` logged, its stops nobody asked for and what it could not keep,
-  then a cold start of the phone's page, and how late `coxd`'s thread
-  comes back to a timer.
+  then a cold start of the phone's page, how late `coxd`'s thread
+  comes back to a timer, how often the window's thread stuck, and the
+  share of the time it was too busy to draw.
 - "Cox: agents" tells everything Cox measures of what your agents do, by
   project. Its row "Slow turns" lists the traces of the turns that took
   a minute or longer, from a Tempo data source whose uid is `tempo`, each
@@ -484,6 +526,12 @@ It holds five dashboards:
   themselves, from a Loki data source whose uid is `loki`. This Grafana
   has none, so the row's panels say so here, and the rest is as it is:
   the row is for a Grafana that has a Loki, as an LGTM stack's.
+- "Cox: window" tells what you feel at the Mac: the share of the time
+  the window's thread was too busy to draw, how often and how long it
+  was busy or stuck, how long the window takes to draw itself, whether
+  the pages of the stage keep up with the wheel, how long the answers to
+  `cox:` addresses take, how long the window waits for `coxd` as it
+  starts, and whether its telemetry is taken.
 - "Cox: the phone's page" tells, in its top row, how long a cold start
   of the page and the opening of a chat take until each phase, what
   `coxd` tells the phone in bytes a second, how busy `coxd`'s one thread
@@ -494,16 +542,18 @@ It holds five dashboards:
 At the top of a dashboard, **Machine** chooses which `coxd`'s
 measurements every panel shows, when more than one sends to the
 Prometheus: each is called by its machine's name and the first letters
-of its data folder's. **Project** chooses which projects' measurements
-the panels show, for what is told by project. **Phone** chooses whose
-measurements the page's panels show: `ios`, `android` or `other`.
+of its data folder's. The window sends as the machine its `coxd` does.
+**Project** chooses which projects' measurements the panels show, for
+what is told by project. **Phone** chooses whose measurements the page's
+panels show: `ios`, `android` or `other`.
 
 Prometheus names what it keeps of an instrument by the instrument's
 name with `_` for each `.`, then `_seconds` for the unit `s`, `_bytes`
 for `By` and nothing for `1` or a unit in braces. For a histogram,
 `_bucket`, `_sum` or `_count` follows, for a counter `_total`, and for a
 gauge nothing: `cox_daemon_starts_total`, `cox_daemon_projects`. It
-keeps `service.instance.id` as the label `instance` of every series, and
+keeps `service.instance.id` as the label `instance` of every series,
+the service's name, `coxd` or `cox-window`, as the label `job`, and
 the machine's name as the label `host_name` of the series `target_info`
 with the same `instance`. To ask how long 95 of 100 cold starts of the
 last hour took to draw:
@@ -546,7 +596,9 @@ times as `coxd` starts, and `cox.daemon.store.failures` with `open`. To
 count them, run Prometheus with that flag. Starts and stops are told by
 when they last happened too, on `cox.daemon.started_at` and
 `cox.daemon.stopped_at`, which the dashboards count by how often their
-value changed, and which need no flag.
+value changed, and which need no flag. So are the window's starts and
+the hangs of its thread, on `cox.window.started_at` and
+`cox.window.hung_at`: a window starts again more often than `coxd`.
 
 The containers start again by themselves when Docker starts, as after
 the Mac starts again, until you stop them:
@@ -1299,7 +1351,7 @@ file of that name. Cox's own plugins, in
 | `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. Down to `debug` by default. |
 | `COX_CHROMIUM_LOG` | What the stage's Chromium keeps in `logs/<run>.chromium.log` in the data folder, besides its errors: Chromium's `--vmodule`, as `device_event_log_impl=1` for passkeys, Bluetooth and USB devices. Only the errors by default. |
 | `COX_REGISTRY` | Another ACP Registry to fetch, such as a mirror. |
-| `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` sends its [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator Cox runs. |
 | `ANDROID_AVD_HOME`, `ANDROID_EMULATOR_HOME`, `ANDROID_USER_HOME` | Where Cox finds the Android virtual devices. |
