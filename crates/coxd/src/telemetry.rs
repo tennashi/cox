@@ -4,7 +4,8 @@
 //! names, as `{"telemetry": {"endpoint": "http://127.0.0.1:4318"}}`, and
 //! to nowhere unless it names one. coxd reads the setting as it starts.
 //! The warnings and the errors Cox says go there too, as OpenTelemetry
-//! logs: see [`logs`].
+//! logs: see [`logs`]. And where the time of each turn went, as
+//! OpenTelemetry traces: see [`traces`].
 //!
 //! [`instruments`] is the table of what is measured. An instrument is a
 //! [`Histogram`], a [`Counter`] or a [`Gauge`], and coxd records on each
@@ -42,6 +43,7 @@ pub mod aside;
 mod dashboard;
 pub mod instruments;
 pub mod logs;
+pub mod traces;
 
 pub use instruments::{Counter, Gauge, Histogram, Instrument};
 use instruments::{ProjectNames, Spec};
@@ -81,6 +83,8 @@ struct Sending {
     names: bool,
     /// The projects coxd knows, which stay none unless `names`.
     projects: RwLock<ProjectNames>,
+    /// What sends the traces, unless the settings turn them off.
+    traces: Option<traces::Traces>,
 }
 
 impl Sending {
@@ -96,6 +100,10 @@ impl Sending {
 
 /// What `settings.json` holds as `telemetry`, once it names an endpoint.
 #[derive(Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a key of settings.json that says true or false"
+)]
 struct Setting {
     /// Where to send, without a `/` at its end.
     endpoint: String,
@@ -105,6 +113,8 @@ struct Setting {
     chats: bool,
     /// Whether the warnings and the errors are sent.
     logs: bool,
+    /// Whether the traces are sent.
+    traces: bool,
 }
 
 impl Setting {
@@ -156,6 +166,7 @@ impl Setting {
             projects: Self::on(setting, "projects")?,
             chats: Self::on(setting, "chats")?,
             logs: Self::on(setting, "logs")?,
+            traces: Self::on(setting, "traces")?,
         }))
     }
 }
@@ -223,32 +234,33 @@ impl Telemetry {
     pub fn read() -> Self {
         let setting = Setting::said(crate::settings::kept(SETTING).as_ref());
         logs::LINES.send(setting.as_ref(), Sender::this, || Ureq::new(OF_LOGS), COXD);
-        Self::as_set(setting.as_ref(), Sender::this, || Ureq::new(OF_METRICS))
+        Self::as_set(setting.as_ref(), Sender::this, Ureq::new)
     }
 
     /// Sends where `setting`, what `settings.json` holds as `telemetry`,
     /// says, if it says, as the coxd `sender` tells, with the client
-    /// `client` makes.
+    /// `client` makes for each of what it sends.
     #[cfg(test)]
     fn set_up<C: HttpClient + 'static>(
         setting: Option<&Value>,
         sender: impl FnOnce() -> Sender,
-        client: impl FnOnce() -> C,
+        client: impl Fn(&'static str) -> C,
     ) -> Self {
         Self::as_set(Setting::said(setting).as_ref(), sender, client)
     }
 
     /// Sends as `setting` says, if it names an endpoint, as the coxd
-    /// `sender` tells, with the client `client` makes.
+    /// `sender` tells, with the client `client` makes for each of what it
+    /// sends: [`OF_METRICS`], and [`OF_TRACES`].
     fn as_set<C: HttpClient + 'static>(
         setting: Option<&Setting>,
         sender: impl FnOnce() -> Sender,
-        client: impl FnOnce() -> C,
+        client: impl Fn(&'static str) -> C,
     ) -> Self {
         let Some(setting) = setting else {
             return Self::off();
         };
-        match Self::to(setting, &sender(), client()) {
+        match Self::to(setting, &sender(), client) {
             Ok(telemetry) => {
                 tracing::info!(
                     endpoint = setting.endpoint,
@@ -263,16 +275,17 @@ impl Telemetry {
         }
     }
 
-    /// Sends as `setting` says, as the coxd `sender`, with `client`.
-    fn to(
+    /// Sends as `setting` says, as the coxd `sender`, with the clients
+    /// `client` makes.
+    fn to<C: HttpClient + 'static>(
         setting: &Setting,
         sender: &Sender,
-        client: impl HttpClient + 'static,
+        client: impl Fn(&'static str) -> C,
     ) -> anyhow::Result<Self> {
         let endpoint = &setting.endpoint;
         let exporter = MetricExporter::builder()
             .with_http()
-            .with_http_client(client)
+            .with_http_client(client(OF_METRICS))
             .with_endpoint(format!("{endpoint}{METRICS}"))
             .build()
             .with_context(|| format!("{endpoint} is no endpoint to send to"))?;
@@ -312,6 +325,10 @@ impl Telemetry {
                     .build()
             })
             .collect();
+        let traces = setting
+            .traces
+            .then(|| traces::Traces::to(setting, sender, client(OF_TRACES)))
+            .transpose()?;
         Ok(Self(Some(Arc::new(Sending {
             provider,
             histograms,
@@ -319,6 +336,7 @@ impl Telemetry {
             gauges,
             names: setting.projects,
             projects: RwLock::default(),
+            traces,
         }))))
     }
 
@@ -436,6 +454,24 @@ impl Telemetry {
         instruments::PROJECT.value(name, &projects)
     }
 
+    /// Sends `span`, which ended, as of the chat numbered `chat` in the
+    /// project named `project`, which it tells as a label does: by its
+    /// name once coxd knows it, unless the settings turn the names off,
+    /// or as `other`. Nothing waits for the send.
+    pub fn trace(&self, span: traces::Span, chat: Option<i64>, project: &str) {
+        if let Some(traces) = self.0.as_ref().and_then(|sending| sending.traces.as_ref()) {
+            traces.send(span, chat, &self.project(project));
+        }
+    }
+
+    /// Whether a span given to [`Self::trace`] is sent anywhere.
+    #[must_use]
+    pub fn traces(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|sending| sending.traces.is_some())
+    }
+
     /// The answer coxd's main loop gives to `ask`, recording how long the
     /// phone's request waited for it.
     ///
@@ -490,13 +526,17 @@ impl Telemetry {
         }
     }
 
-    /// Sends what is left and stops the reader's thread. It waits for the
-    /// send, so it is not for a thread that others wait on.
+    /// Sends what is left and stops the threads that send. It waits for
+    /// the sends, so it is not for a thread that others wait on.
     pub fn stop(&self) {
-        if let Some(sending) = &self.0
-            && let Err(error) = sending.provider.shutdown()
-        {
+        let Some(sending) = &self.0 else {
+            return;
+        };
+        if let Err(error) = sending.provider.shutdown() {
             tracing::warn!("coxd's last telemetry was not sent: {error}");
+        }
+        if let Some(traces) = &sending.traces {
+            traces.stop();
         }
     }
 }
@@ -505,15 +545,16 @@ impl Telemetry {
 /// tells it.
 const OF_METRICS: &str = "metrics";
 const OF_LOGS: &str = "logs";
+const OF_TRACES: &str = "traces";
 
 /// Sends an exporter's requests with ureq, waiting on the thread that
 /// asks, which is the exporter's own: the periodic reader's, or the one
-/// that sends the log records in batches. It says in the log when the
+/// that sends the log records, or the spans, in batches. It says in the log when the
 /// endpoint stops taking them, and when it takes them again, once each.
 #[derive(Debug)]
 struct Ureq {
     agent: ureq::Agent,
-    /// What it sends: [`OF_METRICS`] or [`OF_LOGS`].
+    /// What it sends: [`OF_METRICS`], [`OF_LOGS`] or [`OF_TRACES`].
     signal: &'static str,
     failing: AtomicBool,
     /// Where how each send went is counted: this is the reader's thread,
@@ -584,23 +625,27 @@ impl HttpClient for Ureq {
 /// An OTLP endpoint of a test's own, which keeps what is sent to it.
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
     use std::net::TcpListener;
     use std::sync::mpsc::{Receiver, Sender as Keeps, channel};
+    use std::sync::{Mutex, PoisonError};
 
     use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+    use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
     use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value};
     use opentelemetry_proto::tonic::metrics::v1::metric::Data;
     use opentelemetry_proto::tonic::metrics::v1::{
         AggregationTemporality, NumberDataPoint, number_data_point,
     };
+    use opentelemetry_proto::tonic::trace::v1::Span;
     use prost::Message as _;
     use serde_json::json;
 
-    use super::{OF_METRICS, Sender, Telemetry, Ureq};
+    use super::{Sender, Telemetry, Ureq};
 
     /// What a series holds as it was sent, by the kind of its instrument.
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -641,6 +686,8 @@ pub(crate) mod testing {
         port: Option<u16>,
         keeps: Keeps<(String, Vec<u8>)>,
         posted: Receiver<(String, Vec<u8>)>,
+        /// What came for another signal than the one that was read.
+        aside: RefCell<Vec<(String, Vec<u8>)>>,
     }
 
     /// What sends a telemetry's requests to a [`Collector`] that listens
@@ -657,6 +704,30 @@ pub(crate) mod testing {
         }
     }
 
+    /// An endpoint that does not answer until what `until` hears from is
+    /// dropped.
+    #[derive(Debug)]
+    struct Stuck {
+        until: Mutex<Receiver<()>>,
+        then: Handed,
+        suppressed: Keeps<bool>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for Stuck {
+        async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+            let _ = self
+                .suppressed
+                .send(opentelemetry::Context::is_current_telemetry_suppressed());
+            let _ = self
+                .until
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            self.then.send_bytes(request).await
+        }
+    }
+
     impl Collector {
         /// Keeps what a telemetry of its own hands it, with no port, so
         /// that a test runs where none can be listened on.
@@ -666,6 +737,7 @@ pub(crate) mod testing {
                 port: None,
                 keeps,
                 posted,
+                aside: RefCell::default(),
             }
         }
 
@@ -711,6 +783,7 @@ pub(crate) mod testing {
                 port: Some(port),
                 keeps,
                 posted,
+                aside: RefCell::default(),
             }
         }
 
@@ -726,11 +799,11 @@ pub(crate) mod testing {
             let sender = Self::sender;
             let Some(port) = self.port else {
                 more["endpoint"] = json!("http://collector.invalid/");
-                let handed = || Handed(self.keeps.clone());
+                let handed = |_| Handed(self.keeps.clone());
                 return Telemetry::set_up(Some(&more), sender, handed);
             };
             more["endpoint"] = json!(format!("http://127.0.0.1:{port}/"));
-            Telemetry::set_up(Some(&more), sender, || Ureq::new(OF_METRICS))
+            Telemetry::set_up(Some(&more), sender, Ureq::new)
         }
 
         /// The Cox that a test's telemetry sends as.
@@ -747,15 +820,63 @@ pub(crate) mod testing {
             Handed(self.keeps.clone())
         }
 
+        /// A client that does not answer until what is answered second
+        /// is dropped, then hands what it is given to send to this. What
+        /// is answered third tells, for each request, whether the
+        /// telemetry was suppressed where the client was asked.
+        pub(crate) fn stuck(&self) -> (impl HttpClient + 'static, Keeps<()>, Receiver<bool>) {
+            let (answers, until) = channel();
+            let (suppressed, was_suppressed) = channel();
+            let stuck = Stuck {
+                until: Mutex::new(until),
+                then: Handed(self.keeps.clone()),
+                suppressed,
+            };
+            (stuck, answers, was_suppressed)
+        }
+
         /// The path and the body of each request that came and was not
         /// read yet.
         pub(crate) fn posted(&self) -> Vec<(String, Vec<u8>)> {
-            self.posted.try_iter().collect()
+            let mut posted = self.aside.take();
+            posted.extend(self.posted.try_iter());
+            posted
         }
 
         /// How many requests came that were not read yet.
         pub(crate) fn requests(&self) -> usize {
-            self.posted.try_iter().count()
+            self.posted().len()
+        }
+
+        /// The body of each request that came at `path` and was not read
+        /// yet. What came elsewhere stays to be read.
+        fn posted_at(&self, path: &str) -> Vec<Vec<u8>> {
+            let (at, elsewhere) = self
+                .posted()
+                .into_iter()
+                .partition::<Vec<_>, _>(|(posted, _)| posted == path);
+            *self.aside.borrow_mut() = elsewhere;
+            at.into_iter().map(|(_, body)| body).collect()
+        }
+
+        /// The spans `telemetry` sent here by the time it stopped, which
+        /// stops it, in the order they started.
+        pub(crate) fn spans_by(&self, telemetry: &Telemetry) -> Vec<Spanned> {
+            telemetry.stop();
+            let mut spans = Vec::new();
+            for body in self.posted_at("/v1/traces") {
+                let request = ExportTraceServiceRequest::decode(body.as_slice()).unwrap();
+                for resource in request.resource_spans {
+                    let sender = texts(resource.resource.unwrap_or_default().attributes);
+                    let sent = resource
+                        .scope_spans
+                        .into_iter()
+                        .flat_map(|scope| scope.spans);
+                    spans.extend(sent.map(|span| Spanned::of(span, sender.clone())));
+                }
+            }
+            spans.sort_by_key(|span| (span.from, std::cmp::Reverse(span.to)));
+            spans
         }
 
         /// The series `telemetry` sent here by the time it stopped, which
@@ -773,8 +894,7 @@ pub(crate) mod testing {
             telemetry.stop();
             let mut sender = BTreeMap::new();
             let mut series = Vec::new();
-            for (path, body) in self.posted.try_iter() {
-                assert_eq!(path, "/v1/metrics");
+            for body in self.posted_at("/v1/metrics") {
                 let request = ExportMetricsServiceRequest::decode(body.as_slice()).unwrap();
                 for resource in request.resource_metrics {
                     sender.extend(texts(resource.resource.unwrap_or_default().attributes));
@@ -821,6 +941,62 @@ pub(crate) mod testing {
                 }
             }
             (sender, series)
+        }
+    }
+
+    /// A span as it arrived.
+    #[derive(Clone, Debug)]
+    pub(crate) struct Spanned {
+        pub(crate) sender: BTreeMap<String, String>,
+        pub(crate) trace: Vec<u8>,
+        pub(crate) id: Vec<u8>,
+        /// The span it is under, or nothing for the first of its trace.
+        pub(crate) under: Vec<u8>,
+        pub(crate) name: String,
+        /// When it started and ended, in nanoseconds.
+        pub(crate) from: u64,
+        pub(crate) to: u64,
+        pub(crate) failed: bool,
+        /// What it carries, each as text.
+        pub(crate) carries: BTreeMap<String, String>,
+        /// The spans of other traces it names, each by its trace and
+        /// its own id.
+        pub(crate) after: Vec<(Vec<u8>, Vec<u8>)>,
+    }
+
+    impl Spanned {
+        fn of(span: Span, sender: BTreeMap<String, String>) -> Self {
+            let carries = span.attributes.into_iter().map(|one| {
+                let value = match one.value.and_then(|value| value.value) {
+                    Some(any_value::Value::StringValue(text)) => text,
+                    Some(any_value::Value::IntValue(number)) => number.to_string(),
+                    Some(any_value::Value::BoolValue(whether)) => whether.to_string(),
+                    Some(any_value::Value::DoubleValue(number)) => number.to_string(),
+                    other => panic!("{} is {other:?}", one.key),
+                };
+                (one.key, value)
+            });
+            Self {
+                sender,
+                trace: span.trace_id,
+                id: span.span_id,
+                under: span.parent_span_id,
+                name: span.name,
+                from: span.start_time_unix_nano,
+                to: span.end_time_unix_nano,
+                failed: span.status.is_some_and(|status| status.code == 2),
+                carries: carries.collect(),
+                after: span
+                    .links
+                    .into_iter()
+                    .map(|link| (link.trace_id, link.span_id))
+                    .collect(),
+            }
+        }
+
+        /// What it carries as `key`.
+        pub(crate) fn told(&self, key: &str) -> Option<&str> {
+            self.carries.get(key).map(String::as_str)
         }
     }
 
@@ -965,7 +1141,7 @@ mod tests {
             let telemetry = Telemetry::set_up(
                 setting.as_ref(),
                 || panic!("a coxd that sends nothing has no need to say which it is"),
-                || Ureq::new(OF_METRICS),
+                Ureq::new,
             );
             assert!(!telemetry.on(), "{setting:?}");
             telemetry.record(Histogram::SettleDuration, 0.01, &[]);
@@ -1023,6 +1199,18 @@ mod tests {
         assert_eq!(read(json!({"chats": false})), Ok(Some((true, false))));
         assert!(read(json!({"logs": "no"})).is_err());
         assert!(read(json!({"chats": 0})).is_err());
+    }
+
+    #[test]
+    fn sends_the_traces_unless_the_settings_say_not_to() {
+        let traces = |more: Value| {
+            let mut setting = more;
+            setting["endpoint"] = json!("http://127.0.0.1:4318");
+            Setting::read(Some(&setting)).map(|setting| setting.map(|setting| setting.traces))
+        };
+        assert_eq!(traces(json!({})), Ok(Some(true)));
+        assert_eq!(traces(json!({"traces": false})), Ok(Some(false)));
+        assert!(traces(json!({"traces": "no"})).is_err());
     }
 
     #[test]

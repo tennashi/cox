@@ -15,7 +15,9 @@
 //! One row is not of the instruments: the warnings and the errors
 //! themselves, which [`logs`](super::logs) sends, read from Loki
 //! ([`Shape::Said`]). A Grafana with no Loki shows that row's panels as
-//! having no data source, and the rest as it is.
+//! having no data source, and the rest as it is. Another is of the
+//! traces [`traces`](super::traces) sends, read from Tempo
+//! ([`Shape::Traced`]), likewise.
 //!
 //! # A total over a window
 //!
@@ -498,6 +500,28 @@ enum Shape {
     Stacked,
     /// No queries of instruments: what Cox said, the newest first.
     Said(Said),
+    /// No queries of instruments: the traces of the turns that took
+    /// [`SLOW`] or longer, each a link to where its time went.
+    SlowTurns,
+}
+
+/// How long a turn takes for the dashboard to list its trace.
+const SLOW: &str = "1m";
+
+/// What asks Tempo for the turns that took [`SLOW`] or longer, of the
+/// machines and the projects chosen.
+fn slow_turns() -> String {
+    format!(
+        "{{resource.service.name=\"{COXD}\" && \
+         resource.service.instance.id=~\"${{machine:regex}}\" && name=\"turn\" && \
+         span.project=~\"${{project:regex}}\" && duration>={SLOW}}}"
+    )
+}
+
+/// The data source of the traces: the uid a Tempo goes by in the Grafana
+/// that has one.
+fn tempo() -> Value {
+    json!({"type": "tempo", "uid": "tempo"})
 }
 
 /// Which of the warnings and the errors a panel shows.
@@ -546,7 +570,7 @@ impl Panel {
         match self.shape {
             Shape::Bars => HIGH.max(self.queries.len() + 1),
             Shape::Lines | Shape::Stacked => HIGH,
-            Shape::Said(_) => 2 * HIGH,
+            Shape::Said(_) | Shape::SlowTurns => 2 * HIGH,
         }
     }
 }
@@ -772,6 +796,16 @@ fn agents() -> Vec<Row> {
                     vec![Query::held(Gauge::Chats, &[&PROJECT, &STANDS])],
                 ),
             ],
+        },
+        Row {
+            title: "Slow turns",
+            open: false,
+            panels: vec![panel(
+                "Turns that took a minute or longer: open one to see where its time went",
+                Shape::SlowTurns,
+                24,
+                vec![],
+            )],
         },
         Row {
             title: "Tool calls",
@@ -1485,6 +1519,26 @@ fn phone() -> Vec<Row> {
     ]
 }
 
+/// A panel of the slow turns' traces as Grafana reads it, placed as
+/// [`drawn`] places one.
+fn listed_traces(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
+    json!({
+        "id": id,
+        "type": "table",
+        "title": panel.title,
+        "datasource": tempo(),
+        "gridPos": {"h": high, "w": panel.wide, "x": x, "y": y},
+        "targets": [{
+            "refId": "A",
+            "datasource": tempo(),
+            "queryType": "traceql",
+            "query": slow_turns(),
+            "tableType": "traces",
+            "limit": 50,
+        }],
+    })
+}
+
 /// A panel as Grafana reads it, with the number `id`, at `x` and `y` of
 /// the grid, `high` of its lines high.
 fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
@@ -1510,6 +1564,9 @@ fn drawn(panel: &Panel, id: usize, x: u8, y: usize, high: usize) -> Value {
                 "maxLines": 500,
             }],
         });
+    }
+    if panel.shape == Shape::SlowTurns {
+        return listed_traces(panel, id, x, y, high);
     }
     let bars = panel.shape == Shape::Bars;
     // A bar named by the values of labels may have a long name, which
@@ -1665,7 +1722,9 @@ fn drawn_dashboard(dashboard: &Dashboard) -> Value {
         let mut queries = dashboard.rows.iter().flat_map(|row| &row.panels);
         queries.any(|panel| {
             let said_by = panel.shape == Shape::Said(Said::InChats) && *label == PROJECT;
-            said_by || panel.queries.iter().any(|query| query.has(label))
+            said_by
+                || panel.shape == Shape::SlowTurns && *label == PROJECT
+                || panel.queries.iter().any(|query| query.has(label))
         })
     };
     // Each coxd that sends, called by its machine's name and the start of
@@ -2243,6 +2302,14 @@ fn a_query_counts_what_happens_once_a_run_by_when_it_last_happened() {
 }
 
 #[test]
+fn the_slow_turns_are_asked_of_tempo_by_the_machine_and_the_project_chosen() {
+    assert_eq!(
+        slow_turns(),
+        r#"{resource.service.name="coxd" && resource.service.instance.id=~"${machine:regex}" && name="turn" && span.project=~"${project:regex}" && duration>=1m}"#
+    );
+}
+
+#[test]
 fn the_logs_are_asked_of_loki_by_the_machine_and_the_project_chosen() {
     assert_eq!(
         Said::All.expr(),
@@ -2267,6 +2334,19 @@ fn the_logs_are_asked_of_loki_by_the_machine_and_the_project_chosen() {
         for panel in panels.filter(|panel| panel["type"] != "row") {
             let of_loki = panel["datasource"]["uid"] == "loki";
             assert_eq!(of_loki, panel["type"] == "logs", "{}", panel["title"]);
+            if panel["datasource"]["uid"] == "tempo" {
+                assert_eq!(dashboard.uid, "cox-agents");
+                assert_eq!(panel["targets"][0]["query"], slow_turns());
+                assert!(variables.contains(&"machine") && variables.contains(&"project"));
+                let row = rows
+                    .iter()
+                    .find(|row| row["title"] == "Slow turns")
+                    .unwrap();
+                assert_eq!(
+                    row["collapsed"], true,
+                    "nothing asks Tempo until it is opened"
+                );
+            }
             if of_loki {
                 assert_eq!(dashboard.uid, "cox-coxd");
                 assert_eq!(panel["targets"][0]["datasource"]["uid"], "loki");

@@ -712,7 +712,7 @@ pub const PROCESS_ENDED: Label = Label {
 /// What of the telemetry a send carried.
 pub const SIGNAL: Label = Label {
     key: "signal",
-    values: Values::Listed(&["metrics", "logs"]),
+    values: Values::Listed(&["metrics", "logs", "traces"]),
 };
 
 /// How a send of the telemetry went: taken, answered with an error, or

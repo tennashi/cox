@@ -2057,8 +2057,12 @@ impl Conversation {
             }
             // The chat keeps which tasks run, for coxd's updates, and
             // shows what the agent spent apart from the conversation,
-            // which shows neither.
-            AgentEvent::Task(_) | AgentEvent::Usage(_) | AgentEvent::TurnTokens(_) => {}
+            // which shows neither. That Cox is connected to the agent is
+            // for the telemetry.
+            AgentEvent::Task(_)
+            | AgentEvent::Usage(_)
+            | AgentEvent::TurnTokens(_)
+            | AgentEvent::Connected => {}
             AgentEvent::Opened { how, steers, .. } => {
                 self.steers = steers;
                 self.opened(how);

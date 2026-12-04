@@ -4,18 +4,26 @@
 //! what it spends, and whether it starts.
 //!
 //! A [`Meter`] hears what the chat hears of its agent, and what the chat
-//! sends it, and keeps what it [`Measured`]. It knows neither the chat's
+//! sends it, and keeps what it [`Noted`]. It knows neither the chat's
 //! project nor where the telemetry goes: the daemon, which knows both,
-//! takes what was measured as it settles and records it.
+//! takes what was noted as it settles and records it.
+//!
+//! What is [`Noted`] is the one record of what happened, read twice: as
+//! metrics ([`Measured::record`]), and as the spans of a trace
+//! ([`Noted::spans`]). Both read the same lengths and the same words, so
+//! a turn's histogram and its trace cannot tell two things. A span needs
+//! what a metric does not, where it falls in time and in its trace, and
+//! that is the [`Place`] beside what was measured.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use cox_acp::{CompactionTrigger, Microdollars, StopReason, Tokens, ToolKind};
 use cox_core::entry::{CheckState, ToolCallResult};
 use cox_core::store::Ended;
 
 use crate::agent::{AgentEvent, Opened};
+use crate::telemetry::traces::{Ids, Place, Span, Told};
 use crate::telemetry::{Counter, Histogram, Telemetry};
 use crate::trigger::{By, Scope};
 
@@ -35,23 +43,40 @@ impl Asked {
     }
 }
 
+/// The most spans under one turn's: a turn of thousands of tool calls
+/// would make a trace nothing draws. The turn's own span says how many
+/// were left out.
+pub const MOST_SPANS: u32 = 512;
+
 /// One thing a [`Meter`] measured.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Measured {
-    /// The agent's session opened, `took` after Cox started the agent.
-    Started { how: &'static str, took: Duration },
-    /// The agent did not start.
-    NotStarted,
+    /// The agent's session opened, `took` after Cox started the agent,
+    /// whose program was found, started and connected to after
+    /// `connected`.
+    Started {
+        how: &'static str,
+        took: Duration,
+        connected: Option<Duration>,
+    },
+    /// The agent did not start, which it told `took` after Cox started
+    /// it.
+    NotStarted {
+        took: Duration,
+        connected: Option<Duration>,
+    },
     /// A turn ended as `ended` says, `took` after its line was sent.
     Turn { ended: Ended, took: Duration },
     /// The agent first said or did something this long after a turn's
     /// line was sent.
     FirstOutput(Duration),
-    /// A tool call ended.
+    /// A tool call ended. It `took` this long, without what it `waited`
+    /// for the human's permission.
     ToolCall {
         kind: Option<ToolKind>,
         result: ToolCallResult,
         took: Duration,
+        waited: Duration,
     },
     /// The agent asked, and the human is to answer, or, with `by_policy`,
     /// the chat's setup answered in their place.
@@ -69,10 +94,12 @@ pub enum Measured {
     Cost(Microdollars),
     /// The agent told how full its context is, as a share of the whole.
     Context(f64),
-    /// The agent compacted its context.
+    /// The agent compacted its context, which `took` this long when it
+    /// told.
     Compacted {
         trigger: Option<CompactionTrigger>,
         failed: bool,
+        took: Option<Duration>,
     },
     /// Something of the chat, which this names, could not be kept in the
     /// store.
@@ -83,12 +110,57 @@ pub enum Measured {
         by: &'static str,
         scope: Scope,
     },
-    /// A trigger's run ended as `state` says, `took` after it started.
+    /// The run of a trigger that fired on `on` ended as `state` says,
+    /// `took` after it started.
     TriggerRan {
+        on: &'static str,
         by: &'static str,
+        scope: Scope,
         state: CheckState,
         took: Duration,
     },
+}
+
+/// How a tool call ended, as the telemetry names it.
+const fn ended_as(result: ToolCallResult) -> &'static str {
+    match result {
+        ToolCallResult::Completed => "completed",
+        ToolCallResult::Failed => "failed",
+        ToolCallResult::Cancelled => "cancelled",
+    }
+}
+
+/// What started a compaction, as the telemetry names it.
+const fn started_by(trigger: Option<CompactionTrigger>) -> &'static str {
+    match trigger {
+        Some(CompactionTrigger::Idle) => "idle",
+        Some(CompactionTrigger::Automatic) => "automatic",
+        Some(CompactionTrigger::Manual) => "manual",
+        None => "",
+    }
+}
+
+const fn completed_or(failed: bool) -> &'static str {
+    if failed { "failed" } else { "completed" }
+}
+
+/// Whose triggers a trigger is among, as the telemetry names it.
+const fn among(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Project => "project",
+        Scope::Global => "global",
+    }
+}
+
+/// How a trigger's run ended, as the telemetry names it, or none for one
+/// that has not ended.
+const fn ran_as(state: CheckState) -> Option<&'static str> {
+    match state {
+        CheckState::Passed => Some("passed"),
+        CheckState::Failed => Some("failed"),
+        CheckState::Broken => Some("broken"),
+        CheckState::Waiting | CheckState::Running => None,
+    }
 }
 
 impl Measured {
@@ -96,14 +168,14 @@ impl Measured {
     pub fn record(&self, telemetry: &Telemetry, project: &str) {
         let yes_no = |yes| if yes { "yes" } else { "no" };
         match *self {
-            Self::Started { how, took } => {
+            Self::Started { how, took, .. } => {
                 telemetry.record(
                     Histogram::StartDuration,
                     took.as_secs_f64(),
                     &[project, how],
                 );
             }
-            Self::NotStarted => telemetry.count(Counter::StartFailures, &[project]),
+            Self::NotStarted { .. } => telemetry.count(Counter::StartFailures, &[project]),
             Self::Turn { ended, took } => telemetry.record(
                 Histogram::TurnDuration,
                 took.as_secs_f64(),
@@ -112,14 +184,11 @@ impl Measured {
             Self::FirstOutput(took) => {
                 telemetry.record(Histogram::TurnFirstOutput, took.as_secs_f64(), &[project]);
             }
-            Self::ToolCall { kind, result, took } => {
+            Self::ToolCall {
+                kind, result, took, ..
+            } => {
                 let tool = kind.map_or("", ToolKind::name);
-                let result = match result {
-                    ToolCallResult::Completed => "completed",
-                    ToolCallResult::Failed => "failed",
-                    ToolCallResult::Cancelled => "cancelled",
-                };
-                telemetry.count(Counter::ToolCalls, &[project, tool, result]);
+                telemetry.count(Counter::ToolCalls, &[project, tool, ended_as(result)]);
                 telemetry.record(Histogram::ToolDuration, took.as_secs_f64(), &[tool]);
             }
             Self::Asks { asked, by_policy } => {
@@ -151,38 +220,144 @@ impl Measured {
             }
             Self::Cost(cost) => telemetry.add(Counter::Cost, cost.dollars(), &[project]),
             Self::Context(share) => telemetry.record(Histogram::ContextUsed, share, &[project]),
-            Self::Compacted { trigger, failed } => {
-                let trigger = match trigger {
-                    Some(CompactionTrigger::Idle) => "idle",
-                    Some(CompactionTrigger::Automatic) => "automatic",
-                    Some(CompactionTrigger::Manual) => "manual",
-                    None => "",
-                };
-                let result = if failed { "failed" } else { "completed" };
-                telemetry.count(Counter::Compactions, &[project, trigger, result]);
-            }
+            Self::Compacted {
+                trigger, failed, ..
+            } => telemetry.count(
+                Counter::Compactions,
+                &[project, started_by(trigger), completed_or(failed)],
+            ),
             Self::NotKept(what) => telemetry.count(Counter::StoreFailures, &[what]),
             Self::Fired { on, by, scope } => {
-                let scope = match scope {
-                    Scope::Project => "project",
-                    Scope::Global => "global",
-                };
-                telemetry.count(Counter::TriggerFires, &[project, on, by, scope]);
+                telemetry.count(Counter::TriggerFires, &[project, on, by, among(scope)]);
             }
-            Self::TriggerRan { by, state, took } => {
-                let result = match state {
-                    CheckState::Passed => "passed",
-                    CheckState::Failed => "failed",
-                    CheckState::Broken => "broken",
-                    // A run that has not ended is not measured.
-                    CheckState::Waiting | CheckState::Running => return,
-                };
-                telemetry.record(
-                    Histogram::TriggerRunDuration,
-                    took.as_secs_f64(),
-                    &[by, result],
-                );
+            Self::TriggerRan {
+                by, state, took, ..
+            } => {
+                if let Some(result) = ran_as(state) {
+                    telemetry.record(
+                        Histogram::TriggerRunDuration,
+                        took.as_secs_f64(),
+                        &[by, result],
+                    );
+                }
             }
+        }
+    }
+}
+
+/// One thing a [`Meter`] kept: what it measured, and, for what took time
+/// in a turn, for an agent's start and for a trigger's run, where that
+/// falls in a trace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Noted {
+    pub measured: Measured,
+    pub place: Option<Place>,
+}
+
+impl Noted {
+    /// It as the spans of a trace: none for what has no place in one. A
+    /// span tells what happened by the words the metrics label it with,
+    /// and never by a title or by anything typed.
+    #[must_use]
+    pub fn spans(&self) -> Vec<Span> {
+        let Some(place) = self.place else {
+            return Vec::new();
+        };
+        let word = |key, word| (key, Told::Word(word));
+        let span = |name, took, attributes: &[(&'static str, Told)]| Span {
+            place,
+            name,
+            took,
+            failed: false,
+            attributes: attributes.to_vec(),
+        };
+        let start = |took, connected: Option<Duration>, how: Option<&'static str>| {
+            let told: Vec<_> = how.map(|how| word("opened", how)).into_iter().collect();
+            let failed = how.is_none();
+            let whole = span("agent_start", took, &told).failed_if(failed);
+            // Told in two parts when Cox knows when it was connected to
+            // the agent's program.
+            let parts = connected.into_iter().flat_map(|connected| {
+                let opening = took.saturating_sub(connected);
+                [
+                    Span::new(place.under(Duration::ZERO), "connect", connected),
+                    Span::new(place.under(connected), "open_session", opening).failed_if(failed),
+                ]
+            });
+            std::iter::once(whole).chain(parts).collect()
+        };
+        match self.measured {
+            Measured::Turn { ended, took } => {
+                let failed = matches!(ended, Ended::Failed | Ended::Limited);
+                vec![span("turn", took, &[word("ended", ended.word())]).failed_if(failed)]
+            }
+            Measured::FirstOutput(took) => vec![span("first_output", took, &[])],
+            Measured::ToolCall {
+                kind,
+                result,
+                took,
+                waited,
+            } => {
+                let told = [
+                    word("tool", kind.map_or("", ToolKind::name)),
+                    word("result", ended_as(result)),
+                    ("waited", Told::Seconds(waited.as_secs_f64())),
+                ];
+                let failed = result == ToolCallResult::Failed;
+                vec![span("tool_call", took + waited, &told).failed_if(failed)]
+            }
+            Measured::Waited {
+                asked,
+                answered,
+                waited,
+            } => {
+                let told = [
+                    word("asked", asked.word()),
+                    ("answered", Told::Whether(answered)),
+                ];
+                vec![span("wait", waited, &told)]
+            }
+            Measured::Compacted {
+                trigger,
+                failed,
+                took,
+            } => {
+                let told = [
+                    word("trigger", started_by(trigger)),
+                    word("result", completed_or(failed)),
+                ];
+                vec![span("compaction", took.unwrap_or_default(), &told).failed_if(failed)]
+            }
+            Measured::Started {
+                how,
+                took,
+                connected,
+            } => start(took, connected, Some(how)),
+            Measured::NotStarted { took, connected } => start(took, connected, None),
+            Measured::TriggerRan {
+                on,
+                by,
+                scope,
+                state,
+                took,
+            } => {
+                let Some(result) = ran_as(state) else {
+                    return Vec::new();
+                };
+                let told = [
+                    word("on", on),
+                    word("by", by),
+                    word("scope", among(scope)),
+                    word("result", result),
+                ];
+                vec![span("trigger_run", took, &told).failed_if(state != CheckState::Passed)]
+            }
+            Measured::Asks { .. }
+            | Measured::Tokens(_)
+            | Measured::Cost(_)
+            | Measured::Context(_)
+            | Measured::NotKept(_)
+            | Measured::Fired { .. } => Vec::new(),
         }
     }
 }
@@ -217,23 +392,77 @@ struct Turn {
     since: Instant,
     /// Whether the agent said or did anything in it yet.
     said: bool,
+    /// Where the turn's own span falls, decided as it starts: the spans
+    /// under it are sent before it ends, and what coxd logs meanwhile
+    /// points to it. It started by the clock when `since` was, and what
+    /// is under it is placed by how long after `since` it started, so
+    /// that it falls inside the turn whatever the clock did since.
+    place: Place,
+    /// How many spans under it have a place.
+    spans: u32,
+}
+
+impl Turn {
+    /// A place under the turn's span for what started at `since`, or
+    /// none once [`MOST_SPANS`] have one.
+    fn under(&mut self, since: Instant) -> Option<Place> {
+        self.room().then(|| {
+            self.place
+                .under(since.saturating_duration_since(self.since))
+        })
+    }
+
+    /// Whether one more span may be under the turn's, which counts it,
+    /// or as left out.
+    const fn room(&mut self) -> bool {
+        if self.spans == MOST_SPANS {
+            self.place.left_out += 1;
+            return false;
+        }
+        self.spans += 1;
+        true
+    }
+}
+
+/// An agent on its way to a session.
+#[derive(Debug)]
+struct Starting {
+    since: Instant,
+    /// When that was by the clock.
+    clock: SystemTime,
+    /// How long after it Cox was connected to the agent's program.
+    connected: Option<Duration>,
+}
+
+/// A tool call that has not ended.
+#[derive(Debug)]
+struct Tool {
+    /// Its kind, once the agent said it.
+    kind: Option<ToolKind>,
+    since: Instant,
+    /// How long it waited for the human's permission, which is no part
+    /// of its length.
+    waited: Duration,
+    /// Where its span falls, for one that started in the turn that runs.
+    place: Option<Place>,
 }
 
 /// What measures one chat's agent.
 #[derive(Debug, Default)]
 pub struct Meter {
-    /// When Cox started the agent, until its session opens.
-    starting: Option<Instant>,
+    /// The agent Cox started, until its session opens.
+    starting: Option<Starting>,
     /// The turn Cox asked of the agent, while it runs.
     turn: Option<Turn>,
-    /// The tool calls that have not ended, by their ids, each with its
-    /// kind, once the agent said it, when it started, and how long it
-    /// waited for the human's permission, which is no part of its length.
-    tools: HashMap<String, (Option<ToolKind>, Instant, Duration)>,
+    /// The turn of another chat in which its agent opened this chat,
+    /// until this chat's next turn starts.
+    led_by: Option<Ids>,
+    /// The tool calls that have not ended, by their ids.
+    tools: HashMap<String, Tool>,
     /// What the agent asks the human, since when, and the tool call it
     /// asks permission for, until they answer.
     asked: Option<(Asked, Instant, Option<String>)>,
-    measured: Vec<Measured>,
+    noted: Vec<Noted>,
 }
 
 impl Meter {
@@ -241,22 +470,53 @@ impl Meter {
     /// a turn of that one ends with it.
     pub fn starts(&mut self, now: Instant) {
         self.closed(now);
-        self.starting = Some(now);
+        self.starting = Some(Starting {
+            since: now,
+            clock: SystemTime::now(),
+            connected: None,
+        });
     }
 
-    /// The agent Cox started did not start.
-    pub fn not_started(&mut self) {
-        if self.starting.take().is_some() {
-            self.measured.push(Measured::NotStarted);
+    /// The agent Cox started did not start, as Cox knew at `now`.
+    pub fn not_started(&mut self, now: Instant) {
+        if let Some(starting) = self.starting.take() {
+            let took = now.saturating_duration_since(starting.since);
+            let connected = starting.connected;
+            self.keep(
+                Measured::NotStarted { took, connected },
+                Some(Place::first(starting.clock)),
+            );
         }
     }
 
     /// The chat sent its agent a line at `now`, which starts a turn.
     pub fn prompted(&mut self, now: Instant) {
-        self.turn.get_or_insert(Turn {
-            since: now,
-            said: false,
-        });
+        if self.turn.is_none() {
+            self.turn = Some(Turn {
+                since: now,
+                said: false,
+                place: Place {
+                    after: self.led_by.take(),
+                    ..Place::first(SystemTime::now())
+                },
+                spans: 0,
+            });
+        }
+    }
+
+    /// The span of the turn that runs, if one does.
+    #[must_use]
+    pub fn turn(&self) -> Option<Ids> {
+        self.turn.as_ref().map(|turn| turn.place.ids)
+    }
+
+    /// The turn `turn` of another chat, whose agent opened this chat, led
+    /// to the turn that runs, or else to the chat's next.
+    pub const fn led_by(&mut self, turn: Ids) {
+        match &mut self.turn {
+            Some(runs) => runs.place.after = Some(turn),
+            None => self.led_by = Some(turn),
+        }
     }
 
     /// The human answered what the agent asks at `now`.
@@ -267,28 +527,47 @@ impl Meter {
     /// The chat's sessions cost `more` than they did.
     pub fn cost(&mut self, more: Microdollars) {
         if more > Microdollars::default() {
-            self.measured.push(Measured::Cost(more));
+            self.note(Measured::Cost(more));
         }
     }
 
     /// Keeps `measured`, which the chat measured of what Cox runs around
     /// its agent, as its triggers.
     pub fn note(&mut self, measured: Measured) {
-        self.measured.push(measured);
+        self.keep(measured, None);
+    }
+
+    /// Keeps `measured` likewise, which started at `since` by the clock
+    /// and is a trace of its own.
+    pub fn note_since(&mut self, measured: Measured, since: SystemTime) {
+        self.keep(measured, Some(Place::first(since)));
+    }
+
+    fn keep(&mut self, measured: Measured, place: Option<Place>) {
+        self.noted.push(Noted { measured, place });
     }
 
     /// Takes in `event`, which the agent sent at `now`.
     pub fn hear(&mut self, event: &AgentEvent, now: Instant) {
         match event {
             AgentEvent::Opened { how, .. } => {
-                if let Some(since) = self.starting.take() {
+                if let Some(starting) = self.starting.take() {
                     let how = match how {
                         Opened::New => "new",
                         Opened::Resumed => "resumed",
                         Opened::Retold { .. } => "retold",
                     };
-                    let took = now.saturating_duration_since(since);
-                    self.measured.push(Measured::Started { how, took });
+                    let started = Measured::Started {
+                        how,
+                        took: now.saturating_duration_since(starting.since),
+                        connected: starting.connected,
+                    };
+                    self.keep(started, Some(Place::first(starting.clock)));
+                }
+            }
+            AgentEvent::Connected => {
+                if let Some(starting) = &mut self.starting {
+                    starting.connected = Some(now.saturating_duration_since(starting.since));
                 }
             }
             AgentEvent::ReplyText(_) | AgentEvent::ThoughtText(_) | AgentEvent::Plan(_) => {
@@ -306,7 +585,7 @@ impl Meter {
             AgentEvent::Question { .. } => self.asks(Asked::Question, None, now),
             AgentEvent::PermissionDecided { .. } => {
                 self.said(now);
-                self.measured.push(Measured::Asks {
+                self.note(Measured::Asks {
                     asked: Asked::Permission,
                     by_policy: true,
                 });
@@ -314,37 +593,54 @@ impl Meter {
             // A line steered in once the turn had ended starts a turn of
             // its own on the agent's side, with no prompt of the chat's.
             AgentEvent::Steered => self.prompted(now),
-            AgentEvent::TurnTokens(tokens) => self.measured.push(Measured::Tokens(*tokens)),
+            AgentEvent::TurnTokens(tokens) => self.note(Measured::Tokens(*tokens)),
             AgentEvent::Usage(usage) if usage.size > 0 => {
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "a context holds far fewer tokens than a float holds whole"
                 )]
                 let share = usage.used as f64 / usage.size as f64;
-                self.measured.push(Measured::Context(share.min(1.0)));
+                self.note(Measured::Context(share.min(1.0)));
             }
-            AgentEvent::Compacted(compaction) => self.measured.push(Measured::Compacted {
-                trigger: compaction.trigger,
-                failed: compaction.failed.is_some(),
-            }),
+            AgentEvent::Compacted(compaction) => {
+                // What it took is the agent's word, and may reach back
+                // before the turn: its span starts no sooner than the
+                // turn's.
+                let turn = self.turn.as_mut();
+                let within = turn
+                    .as_ref()
+                    .map(|turn| now.saturating_duration_since(turn.since));
+                let took = compaction
+                    .took
+                    .map(|took| within.map_or(took, |within| took.min(within)));
+                let since = now.checked_sub(took.unwrap_or_default()).unwrap_or(now);
+                let place = turn.and_then(|turn| turn.under(since));
+                let compacted = Measured::Compacted {
+                    trigger: compaction.trigger,
+                    failed: compaction.failed.is_some(),
+                    took,
+                };
+                self.keep(compacted, place);
+            }
             AgentEvent::TurnEnded(reason) => self.turn_over(ended_for(*reason), now),
             AgentEvent::TurnFailed(_) => self.turn_over(Ended::Failed, now),
             AgentEvent::TurnLimited(_) => self.turn_over(Ended::Limited, now),
             AgentEvent::Closed(error) => {
                 // An agent stopped as it started, as with its chat, did
                 // not fail to.
-                if self.starting.take().is_some() && error.is_some() {
-                    self.measured.push(Measured::NotStarted);
+                if error.is_some() {
+                    self.not_started(now);
                 }
+                self.starting = None;
                 self.closed(now);
             }
             _ => {}
         }
     }
 
-    /// What was measured since this was last called.
-    pub fn take(&mut self) -> Vec<Measured> {
-        std::mem::take(&mut self.measured)
+    /// What was noted since this was last called.
+    pub fn take(&mut self) -> Vec<Noted> {
+        std::mem::take(&mut self.noted)
     }
 
     /// The agent said or did something at `now`: the first of the turn
@@ -354,7 +650,8 @@ impl Meter {
             && !std::mem::replace(&mut turn.said, true)
         {
             let took = now.saturating_duration_since(turn.since);
-            self.measured.push(Measured::FirstOutput(took));
+            let place = turn.under(turn.since);
+            self.keep(Measured::FirstOutput(took), place);
         }
     }
 
@@ -366,28 +663,37 @@ impl Meter {
         result: Option<ToolCallResult>,
         now: Instant,
     ) {
+        let turn = &mut self.turn;
+        let started = || Tool {
+            kind,
+            since: now,
+            waited: Duration::ZERO,
+            place: turn.as_mut().and_then(|turn| turn.under(now)),
+        };
         let Some(result) = result else {
-            let (known, _, _) =
-                self.tools
-                    .entry(id.to_owned())
-                    .or_insert((kind, now, Duration::ZERO));
-            *known = kind.or(*known);
+            let tool = self.tools.entry(id.to_owned()).or_insert_with(started);
+            tool.kind = kind.or(tool.kind);
             return;
         };
         // A call that ends in the news that starts it took no time.
-        let (known, since, waited) = self.tools.remove(id).unwrap_or((None, now, Duration::ZERO));
-        self.measured.push(Measured::ToolCall {
-            kind: kind.or(known),
+        let tool = self.tools.remove(id).unwrap_or_else(started);
+        let waited = tool.waited;
+        let call = Measured::ToolCall {
+            kind: kind.or(tool.kind),
             result,
-            took: now.saturating_duration_since(since).saturating_sub(waited),
-        });
+            took: now
+                .saturating_duration_since(tool.since)
+                .saturating_sub(waited),
+            waited,
+        };
+        self.keep(call, tool.place);
     }
 
     /// The agent asks the human `asked` at `now`, of the tool call `tool`
     /// for a permission.
     fn asks(&mut self, asked: Asked, tool: Option<&str>, now: Instant) {
         self.said(now);
-        self.measured.push(Measured::Asks {
+        self.note(Measured::Asks {
             asked,
             by_policy: false,
         });
@@ -399,14 +705,27 @@ impl Meter {
     fn waited(&mut self, answered: bool, now: Instant) {
         if let Some((asked, since, tool)) = self.asked.take() {
             let waited = now.saturating_duration_since(since);
-            if let Some((_, _, paused)) = tool.and_then(|tool| self.tools.get_mut(&tool)) {
-                *paused += waited;
+            let tool = tool.and_then(|tool| self.tools.get_mut(&tool));
+            // Under the tool call it asked permission for, when that has
+            // a span, or else under the turn.
+            let under_tool = tool
+                .as_ref()
+                .and_then(|tool| Some((tool.place?, tool.since)));
+            if let Some(tool) = tool {
+                tool.waited += waited;
             }
-            self.measured.push(Measured::Waited {
+            let place = self.turn.as_mut().and_then(|turn| match under_tool {
+                Some((tool, started)) => turn
+                    .room()
+                    .then(|| tool.under(since.saturating_duration_since(started))),
+                None => turn.under(since),
+            });
+            let waited = Measured::Waited {
                 asked,
                 answered,
                 waited,
-            });
+            };
+            self.keep(waited, place);
         }
     }
 
@@ -417,7 +736,7 @@ impl Meter {
         self.tools.clear();
         if let Some(turn) = self.turn.take() {
             let took = now.saturating_duration_since(turn.since);
-            self.measured.push(Measured::Turn { ended, took });
+            self.keep(Measured::Turn { ended, took }, Some(turn.place));
         }
     }
 
@@ -430,6 +749,13 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `meter` measured since it was last asked, without where it
+    /// falls in a trace.
+    fn measured(meter: &mut Meter) -> Vec<Measured> {
+        let noted = meter.take().into_iter();
+        noted.map(|noted| noted.measured).collect()
+    }
 
     fn tool_call(id: &str, kind: Option<ToolKind>, result: Option<ToolCallResult>) -> AgentEvent {
         AgentEvent::ToolCall {
@@ -455,7 +781,7 @@ mod tests {
         meter.hear(&AgentEvent::TurnEnded(StopReason::Cancelled), after(6));
 
         assert_eq!(
-            meter.take(),
+            measured(&mut meter),
             [
                 Measured::Context(0.25),
                 Measured::FirstOutput(Duration::from_secs(2)),
@@ -466,7 +792,7 @@ mod tests {
             ],
             "what the agent stops of what it does by itself is no turn"
         );
-        assert_eq!(meter.take(), []);
+        assert_eq!(measured(&mut meter), []);
     }
 
     fn usage(used: u64, size: u64) -> cox_acp::Usage {
@@ -494,17 +820,19 @@ mod tests {
         );
 
         assert_eq!(
-            meter.take(),
+            measured(&mut meter),
             [
                 Measured::ToolCall {
                     kind: Some(ToolKind::Execute),
                     result: ToolCallResult::Failed,
                     took: Duration::from_secs(90),
+                    waited: Duration::ZERO,
                 },
                 Measured::ToolCall {
                     kind: Some(ToolKind::Read),
                     result: ToolCallResult::Completed,
                     took: Duration::ZERO,
+                    waited: Duration::ZERO,
                 },
             ]
         );
@@ -531,8 +859,7 @@ mod tests {
             after(17),
         );
 
-        let lengths: Vec<_> = meter
-            .take()
+        let lengths: Vec<_> = measured(&mut meter)
             .into_iter()
             .filter_map(|measured| match measured {
                 Measured::ToolCall { took, .. } => Some(took),
@@ -569,7 +896,7 @@ mod tests {
             by_policy: false,
         };
         assert_eq!(
-            meter.take(),
+            measured(&mut meter),
             [
                 Measured::FirstOutput(Duration::from_secs(1)),
                 asks.clone(),
@@ -598,11 +925,16 @@ mod tests {
         let closed = |error: Option<&str>| {
             let mut meter = Meter::default();
             meter.starts(start);
-            meter.hear(&AgentEvent::Closed(error.map(str::to_owned)), start);
-            meter.take()
+            let at = start + Duration::from_secs(3);
+            meter.hear(&AgentEvent::Closed(error.map(str::to_owned)), at);
+            measured(&mut meter)
         };
 
-        assert_eq!(closed(Some("no such program")), [Measured::NotStarted]);
+        let not_started = Measured::NotStarted {
+            took: Duration::from_secs(3),
+            connected: None,
+        };
+        assert_eq!(closed(Some("no such program")), [not_started]);
         assert_eq!(closed(None), [], "stopped as it started");
     }
 
@@ -628,11 +960,12 @@ mod tests {
         );
 
         assert_eq!(
-            meter.take(),
+            measured(&mut meter),
             [
                 Measured::Started {
                     how: "resumed",
                     took: Duration::from_secs(2),
+                    connected: None,
                 },
                 Measured::Turn {
                     ended: Ended::Closed,
@@ -654,8 +987,8 @@ mod tests {
         let mut meter = Meter::default();
 
         meter.note(Measured::NotKept("entry"));
-        for measured in meter.take() {
-            measured.record(&telemetry, "shop");
+        for noted in meter.take() {
+            noted.measured.record(&telemetry, "shop");
         }
 
         let sent = collector.sent_by(&telemetry);
@@ -663,6 +996,35 @@ mod tests {
         assert_eq!(sent[0].name, "cox.daemon.store.failures");
         assert_eq!(sent[0].labels, labels(&[("failed", "entry")]));
         assert_eq!(sent[0].held, Held::Total(1.0));
+    }
+
+    #[test]
+    fn a_turn_of_too_many_tool_calls_says_how_many_spans_it_left_out() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let done = Some(ToolCallResult::Completed);
+
+        meter.hear(&tool_call("before", None, done), start);
+        meter.prompted(start);
+        for call in 0..MOST_SPANS + 2 {
+            meter.hear(&tool_call(&call.to_string(), None, done), start);
+        }
+        meter.hear(&AgentEvent::TurnEnded(StopReason::EndTurn), start);
+
+        let noted = meter.take();
+        let placed = |noted: &&Noted| noted.place.is_some();
+        assert_eq!(
+            noted.len(),
+            MOST_SPANS as usize + 5,
+            "all of it is measured"
+        );
+        assert_eq!(noted[0].place, None, "a tool call of no turn");
+        let turn = noted.last().unwrap().place.unwrap();
+        assert_eq!(noted.iter().filter(placed).count(), MOST_SPANS as usize + 1);
+        assert_eq!(turn.left_out, 3, "after the first output");
+        for under in noted.iter().filter_map(|noted| noted.place) {
+            assert_eq!(under.ids.trace, turn.ids.trace);
+        }
     }
 
     #[test]
@@ -681,6 +1043,6 @@ mod tests {
             ended: Ended::Done,
             took: Duration::from_secs(took),
         };
-        assert_eq!(meter.take(), [turn(4), turn(2)]);
+        assert_eq!(measured(&mut meter), [turn(4), turn(2)]);
     }
 }
