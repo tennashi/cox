@@ -3,6 +3,7 @@
 //! does anew, and its end, as the agent tells them, while no turn runs
 //! too.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,7 +21,7 @@ impl<S: Subscriber> Layer<S> for Warned {
         struct Fields(String);
         impl Visit for Fields {
             fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-                self.0 += &format!("{}={value:?} ", field.name());
+                let _ = write!(self.0, "{}={value:?} ", field.name());
             }
         }
         if *event.metadata().level() <= Level::WARN {
