@@ -30,6 +30,7 @@
 pub mod asked;
 pub mod chat;
 pub mod client;
+mod disk;
 pub mod guests;
 mod launcher;
 pub mod main;
@@ -958,6 +959,8 @@ pub struct Daemon {
     chats_told: BTreeMap<(String, &'static str), u32>,
     /// What the telemetry was told of what Cox does by itself.
     stock: stock::Stock,
+    /// When coxd measures what Cox keeps on disk, for the telemetry.
+    disk: disk::Measuring,
     /// What keeps the Mac from idle sleep while a chat is at work (see
     /// [`crate::awake`]): nothing, unless coxd runs as a process of its
     /// own.
@@ -1176,6 +1179,7 @@ impl Daemon {
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             stock: stock::Stock::default(),
+            disk: disk::Measuring::default(),
             awake: crate::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
@@ -3037,7 +3041,10 @@ impl Daemon {
                     tracing::info!(phone = id, "a phone went");
                 }
             }
-            Internal::Quit => self.done = true,
+            Internal::Quit => {
+                self.telemetry.now(Gauge::StoppedAt, &["quit"]);
+                self.done = true;
+            }
             Internal::Settled { key } => {
                 if let Some(chat) = self.chat(key) {
                     chat.background_settles();
@@ -3054,6 +3061,8 @@ impl Daemon {
                 // thread to be free.
                 self.wake_on_chats(Instant::now(), &now);
                 self.take_stock(Instant::now());
+                self.telemetry.take_in(&crate::telemetry::aside::ASIDE);
+                self.measure_disk(Instant::now());
             }
             Internal::ChatsGathered => self.wake_on_chats(Instant::now(), &jiff::Zoned::now()),
             Internal::Pulls => {
@@ -13700,6 +13709,54 @@ mod tests {
             ]
             .map(|(series, held)| (format!("cox.{series}"), held));
             assert_eq!(series_of(&sent, "cox.machine"), expected);
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_what_came_of_the_chats_cut_off_as_coxd_went() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let store = Rc::new(Store::in_memory().unwrap());
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            half_way(&mut daemon, &mut heard, &agents, "s-1").await;
+            let (asks, agent) = half_way(&mut daemon, &mut heard, &agents, "s-2").await;
+            tells(&agents.0.borrow()[agent], [asks_permission()]);
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                daemon.slot(keyed(&daemon, asks.number())).unwrap().state,
+                State::Asking
+            );
+            let own = daemon.projects[0].name.clone();
+            drop(daemon);
+
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            daemon.telemetry = collector.telemetry();
+            daemon.resume_cut_off();
+            pump(&mut daemon, &mut heard).await;
+            daemon.hear(Internal::Quit);
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            assert_eq!(
+                series_of(&sent, "cox.daemon.resumes"),
+                [
+                    (
+                        format!("cox.daemon.resumes{{outcome=asks,project={own}}}"),
+                        Held::Total(1.0)
+                    ),
+                    (
+                        format!("cox.daemon.resumes{{outcome=went_on,project={own}}}"),
+                        Held::Total(1.0)
+                    ),
+                ]
+            );
+            let stopped = held(&sent, "cox.daemon.stopped_at", &[("why", "quit")]);
+            assert!(
+                matches!(stopped, Some(Held::Now(at)) if at > 1.7e9),
+                "{stopped:?}"
+            );
         });
     }
 }

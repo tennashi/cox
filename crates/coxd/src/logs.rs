@@ -44,6 +44,10 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
+use crate::telemetry::Counter;
+use crate::telemetry::aside::{ASIDE, Aside};
+use crate::telemetry::instruments::{OTHER, SOURCE};
+
 pub mod flow;
 
 /// How many runs' files Cox keeps, this one's with them.
@@ -122,6 +126,7 @@ pub fn init(directory: Option<&Path>) -> Option<PathBuf> {
     tracing_subscriber::registry()
         .with(stderr)
         .with(kept)
+        .with(Counted(&ASIDE).with_filter(LevelFilter::WARN))
         .init();
     if path.is_some() {
         keep_panics();
@@ -152,6 +157,40 @@ where
         // Each line is written whole, so what is kept stays readable
         // however the run ends.
         .with_writer(Mutex::new(file))
+}
+
+/// What counts the warnings, the errors and the panics Cox says, for the
+/// telemetry, in `0`: each by how grave it is and the crate that said it,
+/// and nothing of what it says.
+struct Counted(&'static Aside);
+
+impl<S: Subscriber> Layer<S> for Counted {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let metadata = event.metadata();
+        let level = if metadata.target() == PANIC {
+            "panic"
+        } else if *metadata.level() == tracing::Level::ERROR {
+            "error"
+        } else if *metadata.level() == tracing::Level::WARN {
+            "warn"
+        } else {
+            return;
+        };
+        self.0
+            .count(Counter::Logged, &[level, source(metadata.target())]);
+    }
+}
+
+/// The crate of Cox that says what is said under `target`, as the
+/// telemetry names it: the target up to its first `::`, when it is one of
+/// Cox's.
+fn source(target: &str) -> &'static str {
+    let said = target.split("::").next().unwrap_or_default();
+    let listed = SOURCE.listed().iter().copied();
+    listed
+        .into_iter()
+        .find(|listed| *listed == said)
+        .unwrap_or(OTHER)
 }
 
 /// Opens a new file for this run in `directory`, making it if need be,
@@ -232,6 +271,53 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn warnings_errors_and_panics_are_counted_by_the_crate_that_said_them() {
+        use crate::telemetry::testing::{Collector, Held};
+        let counted: &'static Aside = Box::leak(Box::default());
+        let subscriber =
+            tracing_subscriber::registry().with(Counted(counted).with_filter(LevelFilter::WARN));
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("the phone is not served");
+            tracing::error!(target: "cox_acp::wire", secret = "typed by the human", "no");
+            tracing::error!(target: "cox_acp::stderr", "no");
+            tracing::error!(target: PANIC, "index out of bounds");
+            tracing::warn!(target: "hyper::proto", "a crate that is not Cox's");
+            tracing::info!("coxd runs");
+        });
+
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        telemetry.take_in(counted);
+        let mut sent: Vec<_> = collector
+            .sent_by(&telemetry)
+            .into_iter()
+            .map(|series| {
+                assert_eq!(series.name, "cox.daemon.logged");
+                let labels = &series.labels;
+                (
+                    labels["level"].clone(),
+                    labels["source"].clone(),
+                    series.held,
+                )
+            })
+            .collect();
+        sent.sort_by(|one, other| (&one.0, &one.1).cmp(&(&other.0, &other.1)));
+        let told = |level: &str, source: &str, times| {
+            (level.to_owned(), source.to_owned(), Held::Total(times))
+        };
+        assert_eq!(
+            sent,
+            [
+                told("error", "cox_acp", 2.0),
+                told("panic", "cox", 1.0),
+                told("warn", "coxd", 1.0),
+                told("warn", "other", 1.0),
+            ]
+        );
     }
 
     #[test]

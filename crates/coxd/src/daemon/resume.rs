@@ -21,6 +21,7 @@ use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
 use super::Daemon;
 use crate::chat::conversation::Entry;
+use crate::telemetry::Counter;
 
 /// What Cox notes in a chat it resumed.
 pub const RESUMED: &str = "Resumed by Cox: Cox stopped while the turn ran.";
@@ -76,6 +77,11 @@ impl Daemon {
     /// stopped, go on, unless it is left for the human (see [`left`]):
     /// those put away, or marked done, wait too.
     pub(super) fn resume_cut_off(&mut self) {
+        // Before coxd first settles, which tells the telemetry the
+        // projects' names.
+        let known = self.projects.iter().filter(|project| !project.deleted);
+        self.telemetry
+            .know_projects(known.map(|project| project.name.as_str()));
         let cut: Vec<u64> = self
             .chats
             .iter()
@@ -97,14 +103,30 @@ impl Daemon {
                     ?left,
                     "a chat cut off as coxd went waits for the human"
                 );
+                let outcome = match left {
+                    Left::Asks => "asks",
+                    Left::Again => "again",
+                };
+                self.count_cut_off(key, outcome);
                 continue;
             }
             chat.note(RESUMED.to_owned());
             if self.go_on(key, GO_ON) {
                 tracing::info!(chat = number, "a chat cut off as coxd went goes on");
+                self.count_cut_off(key, "went_on");
             } else {
                 tracing::warn!(chat = number, "a chat cut off as coxd went does not go on");
+                self.count_cut_off(key, "not_sent");
             }
+        }
+    }
+
+    /// Counts for the telemetry that the chat `key`, cut off as coxd
+    /// went, came to `outcome` as coxd started again.
+    fn count_cut_off(&self, key: u64, outcome: &str) {
+        if let Some(slot) = self.slot(key) {
+            let project = &self.projects[slot.project].name;
+            self.telemetry.count(Counter::Resumes, &[project, outcome]);
         }
     }
 }

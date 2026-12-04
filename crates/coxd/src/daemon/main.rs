@@ -56,16 +56,19 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     };
     let telemetry = crate::telemetry::Telemetry::read();
     let started = std::time::Instant::now();
+    let chats = crate::storage::path(crate::storage::Kept::Chats);
+    let measured = telemetry.clone();
     let ran = crate::daemon::process::run(
         &socket,
         home,
-        move || Rc::new(open_store()),
+        move || Rc::new(open_store(chats.as_deref(), &measured)),
         move || Rc::new(launcher),
         &telemetry,
     );
     // As the indexers of the maps, which would run on for minutes.
     crate::process::stop_all();
     telemetry.seconds(crate::telemetry::Histogram::RunDuration, started, &[]);
+    telemetry.take_in(&crate::telemetry::aside::ASIDE);
     telemetry.stop();
     crate::scratch::take_away();
     match ran {
@@ -113,15 +116,39 @@ fn follow_agents(agents: Agents) {
     }
 }
 
-/// The store of the chats this Cox keeps, or one for this run only when
-/// that cannot be opened.
-fn open_store() -> Store {
-    let kept = crate::storage::path(crate::storage::Kept::Chats)
+/// The store of the chats this Cox keeps, at `path`, or one for this run
+/// only when that cannot be opened, which `telemetry` is told.
+fn open_store(path: Option<&Path>, telemetry: &crate::telemetry::Telemetry) -> Store {
+    let kept = path
         .ok_or_else(|| anyhow::anyhow!("there is no place to keep them"))
-        .and_then(|path| Store::open(&path));
+        .and_then(Store::open);
     kept.or_else(|error| {
         tracing::error!("the chats last for this run only: {error:#}");
+        telemetry.count(crate::telemetry::Counter::StoreFailures, &["open"]);
         Store::in_memory()
     })
     .expect("SQLite opens a database in memory")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::telemetry::testing::{Collector, Held, labels};
+
+    #[test]
+    fn a_store_that_cannot_be_opened_is_told_and_lasts_for_the_run() {
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        let folder = crate::testing::TempDir::new();
+
+        open_store(Some(&folder.join("chats.sqlite")), &telemetry);
+        let store = open_store(Some(&folder), &telemetry);
+        store.add_chat(None, "Chat 1").unwrap();
+
+        let sent = collector.sent_by(&telemetry);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].name, "cox.daemon.store.failures");
+        assert_eq!(sent[0].labels, labels(&[("failed", "open")]));
+        assert_eq!(sent[0].held, Held::Total(1.0));
+    }
 }

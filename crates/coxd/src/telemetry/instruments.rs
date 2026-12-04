@@ -29,6 +29,11 @@ pub enum Unit {
     /// tenth of a second to hours.
     LongSeconds,
     Bytes,
+    /// A size on disk, of all the files of a kind: up to a petabyte.
+    Stored,
+    /// A moment, as seconds since the epoch: when something last
+    /// happened, on a gauge.
+    Moment,
     /// How much of a whole something is, from none of it to all: as how
     /// full a context is.
     Share,
@@ -49,8 +54,8 @@ impl Unit {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Seconds | Self::LongSeconds => "s",
-            Self::Bytes => "By",
+            Self::Seconds | Self::LongSeconds | Self::Moment => "s",
+            Self::Bytes | Self::Stored => "By",
             Self::Count | Self::Share => "1",
             Self::Dollars => "{USD}",
             Self::Things(things) => things,
@@ -66,11 +71,11 @@ impl Unit {
                 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.35, 0.5,
                 0.75, 1.0, 1.5, 2.5, 5.0, 10.0, 30.0,
             ],
-            Self::LongSeconds => vec![
+            Self::LongSeconds | Self::Moment => vec![
                 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0,
                 1800.0, 3600.0, 7200.0, 14400.0, 28800.0,
             ],
-            Self::Bytes => (8..=24).map(|power| f64::from(1_u32 << power)).collect(),
+            Self::Bytes | Self::Stored => (8..=24).map(|power| f64::from(1_u32 << power)).collect(),
             Self::Share => (1..=10).map(|tenth| f64::from(tenth) / 10.0).collect(),
             Self::Count | Self::Dollars | Self::Things(_) => vec![
                 0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 2000.0, 10000.0,
@@ -88,6 +93,8 @@ impl Unit {
             // A year: coxd itself runs for weeks.
             Self::LongSeconds => 366.0 * 86_400.0,
             Self::Share => 1.0,
+            Self::Stored => 1e15,
+            Self::Moment => 1e11,
             Self::Bytes | Self::Count | Self::Dollars | Self::Things(_) => 1e9,
         };
         value.is_finite() && (0.0..=most).contains(&value)
@@ -613,6 +620,102 @@ pub const MACHINE_ASK: Label = Label {
     values: Values::Listed(&["done", "refused", "not_sent", "unanswered"]),
 };
 
+/// Why coxd stopped: a signal asked it to, its socket was gone, as when
+/// its data folder was taken away, a window asked it to, or, told as the
+/// next coxd starts, it stopped without saying so, as one that crashed
+/// or was killed.
+pub const STOPPED: Label = Label {
+    key: "why",
+    values: Values::Listed(&["signal", "socket_gone", "quit", "crashed"]),
+};
+
+/// What came of a chat whose turn coxd went under, as coxd started
+/// again: it went on, its agent took no line, or it waits for the human,
+/// as it asked them something, or was cut off again in the turn that
+/// resumed it.
+pub const RESUMED: Label = Label {
+    key: "outcome",
+    values: Values::Listed(&["went_on", "not_sent", "asks", "again"]),
+};
+
+/// How grave what coxd logged is.
+pub const LOGGED: Label = Label {
+    key: "level",
+    values: Values::Listed(&["warn", "error", "panic"]),
+};
+
+/// The crate of Cox that logged something, as the start of its target.
+pub const SOURCE: Label = Label {
+    key: "source",
+    values: Values::Listed(&[
+        "cox",
+        "coxd",
+        "cox_acp",
+        "cox_android",
+        "cox_browser",
+        "cox_core",
+        "cox_editor",
+        "cox_git",
+        "cox_mac",
+    ]),
+};
+
+/// What coxd could not keep in its store: `open` for the store itself,
+/// which then lasts for the run only, else what of a chat.
+pub const NOT_KEPT: Label = Label {
+    key: "failed",
+    values: Values::Listed(&[
+        "open", "entry", "turn", "settings", "commands", "plan", "spent",
+    ]),
+};
+
+/// A kind of what Cox keeps on disk.
+pub const KEPT: Label = Label {
+    key: "kept",
+    values: Values::Listed(&[
+        "chats",
+        "logs",
+        "media",
+        "stage",
+        "sketches",
+        "indexes",
+        "downloads",
+        "playgrounds",
+        "worktrees",
+    ]),
+};
+
+/// A program coxd runs and waits for, by the name of its file.
+pub const PROGRAM: Label = Label {
+    key: "program",
+    values: Values::Listed(&[
+        "rust-analyzer",
+        "scip-typescript",
+        "scip-python",
+        "scip-go",
+        "mise",
+        "go",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+    ]),
+};
+
+/// How a program coxd ran ended: it exited well, it exited otherwise, it
+/// took longer than its deadline, or coxd stopped it.
+pub const PROCESS_ENDED: Label = Label {
+    key: "ended",
+    values: Values::Listed(&["ok", "failed", "deadline", "stopped"]),
+};
+
+/// How a send of the telemetry went: taken, answered with an error, or
+/// not answered.
+pub const SENT: Label = Label {
+    key: "result",
+    values: Values::Listed(&["ok", "refused", "failed"]),
+};
+
 /// How an instrument keeps what is recorded on it, which is also how it
 /// is recorded and how it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -866,6 +969,12 @@ instruments! {
         /// How long an agent took to start, from when Cox started it
         /// until its session opened.
         StartDuration = "cox.agent.start.duration", LongSeconds, [PROJECT, OPENED], None;
+        /// How long coxd took to measure what a kind of what Cox keeps
+        /// holds on disk.
+        DiskMeasureDuration = "cox.daemon.disk.measure.duration", LongSeconds, [KEPT], None;
+        /// How long a program coxd ran and waited for took.
+        ProcessDuration = "cox.daemon.process.duration", LongSeconds,
+            [PROGRAM, PROCESS_ENDED], None;
         /// How long a subagent lasted, from when an agent opened it until
         /// it was marked done.
         SubagentDuration = "cox.subagent.duration", LongSeconds, [PROJECT, RESOLVED_BY], None;
@@ -898,6 +1007,14 @@ instruments! {
     counters {
         /// How often coxd started.
         Starts = "cox.daemon.starts", Things("{start}"), [];
+        /// How many chats were cut off as coxd stopped.
+        Resumes = "cox.daemon.resumes", Things("{chat}"), [PROJECT, RESUMED];
+        /// How often coxd logged a warning, an error or a panic.
+        Logged = "cox.daemon.logged", Things("{line}"), [LOGGED, SOURCE];
+        /// How often coxd could not keep something in its store.
+        StoreFailures = "cox.daemon.store.failures", Things("{failure}"), [NOT_KEPT];
+        /// How often coxd sent its telemetry.
+        TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SENT];
         /// How many tool calls of agents ended.
         ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT];
         /// How often an agent asked permission, or questions.
@@ -937,6 +1054,14 @@ instruments! {
         Projects = "cox.daemon.projects", Things("{project}"), [];
         /// How many chats have an agent that runs.
         Chats = "cox.daemon.chats", Things("{chat}"), [PROJECT, STANDS];
+        /// When coxd last started. Each start sets another value, which is
+        /// how starts are counted with no zero told at a restart.
+        StartedAt = "cox.daemon.started_at", Moment, [];
+        /// When coxd last stopped for each reason, as it stopped, or, for
+        /// one that stopped without saying so, as the next started.
+        StoppedAt = "cox.daemon.stopped_at", Moment, [STOPPED];
+        /// How much what Cox keeps holds on disk.
+        DiskSize = "cox.daemon.disk.size", Stored, [KEPT];
         /// How many subagents are at work.
         SubagentsAtWork = "cox.subagents.at_work", Things("{subagent}"), [PROJECT];
         /// How many wakes the standing thread booked that have not gone.

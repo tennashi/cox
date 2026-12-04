@@ -32,6 +32,18 @@
         {
           "series": "c{case=\"restarted_as_high\"}",
           "values": "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 _ _ 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
+        },
+        {
+          "series": "c{case=\"started_before\"}",
+          "values": "100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100"
+        },
+        {
+          "series": "c{case=\"first_started\"}",
+          "values": "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500"
+        },
+        {
+          "series": "c{case=\"started_again\"}",
+          "values": "100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 _ _ _ _ _ 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500 500"
         }
       ],
       "promql_expr_test": [
@@ -104,6 +116,36 @@
               "value": 0.0
             }
           ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"started_before\"} != bool last_over_time(c{case=\"started_before\"}[7d] offset 1m)) or c{case=\"started_before\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"started_before\"}",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"first_started\"} != bool last_over_time(c{case=\"first_started\"}[7d] offset 1m)) or c{case=\"first_started\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"first_started\"}",
+              "value": 1000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"started_again\"} != bool last_over_time(c{case=\"started_again\"}[7d] offset 1m)) or c{case=\"started_again\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "eval_time": "900s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"started_again\"}",
+              "value": 1000000.0
+            }
+          ]
         }
       ]
     },
@@ -121,6 +163,14 @@
         {
           "series": "c{case=\"away_longer_than_the_look_back\"}",
           "values": "500 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 501"
+        },
+        {
+          "series": "c{case=\"a_night_without_a_start\"}",
+          "values": "500 _ _ _ _ _ _ _ _ _ 500"
+        },
+        {
+          "series": "c{case=\"a_night_then_started\"}",
+          "values": "500 _ _ _ _ _ _ _ _ _ 900"
         }
       ],
       "promql_expr_test": [
@@ -151,6 +201,26 @@
             {
               "labels": "{case=\"away_longer_than_the_look_back\"}",
               "value": 501000000.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"a_night_without_a_start\"} != bool last_over_time(c{case=\"a_night_without_a_start\"}[7d] offset 1m)) or c{case=\"a_night_without_a_start\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "eval_time": "36000s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"a_night_without_a_start\"}",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "expr": "round(sum_over_time(((c{case=\"a_night_then_started\"} != bool last_over_time(c{case=\"a_night_then_started\"}[7d] offset 1m)) or c{case=\"a_night_then_started\"} * 0 + 1)[10m:1m]) * 1e6)",
+          "eval_time": "36000s",
+          "exp_samples": [
+            {
+              "labels": "{case=\"a_night_then_started\"}",
+              "value": 1000000.0
             }
           ]
         }
