@@ -42,8 +42,20 @@ impl Code {
     ///
     /// When `folder` is in no repository, or its head is no commit yet.
     pub fn checked_out(folder: &Path) -> Result<Self, String> {
-        let commit = cox_git::git::run(folder, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let within = cox_git::git::run(folder, &["rev-parse", "--show-prefix"])?;
+        // One Git for both, as a page that follows the map asks every
+        // few seconds: the folder's prefix, which may be empty, then the
+        // commit.
+        let told = cox_git::git::raw(
+            folder,
+            &["rev-parse", "--show-prefix", "--verify", "HEAD^{commit}"],
+        )?;
+        let mut lines = told.lines().map(str::trim);
+        let within = lines.next().unwrap_or_default().to_owned();
+        let commit = lines
+            .next()
+            .filter(|commit| !commit.is_empty())
+            .ok_or("Git told no commit of HEAD")?
+            .to_owned();
         Ok(Self {
             checkout: folder.to_owned(),
             commit,
