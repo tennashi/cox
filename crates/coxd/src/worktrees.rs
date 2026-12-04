@@ -107,9 +107,13 @@ pub enum Kept {
 /// where its commits are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Standing {
-    /// How many files it changed, or holds that Git does not track and
-    /// does not ignore.
+    /// How many files Git tracks that it changed.
     pub changed: usize,
+    /// How many files, or folders of them, it holds that Git does not
+    /// track and does not ignore, as a pull request's body an agent wrote
+    /// there: Cox keeps them aside as it takes the worktree away by
+    /// itself, and puts them back as it makes it again (see [`remake`]).
+    pub loose: usize,
     /// Where its commits are.
     pub kept: Kept,
 }
@@ -118,10 +122,11 @@ impl Standing {
     /// What it says of the worktree, in a few words.
     #[must_use]
     pub fn said(self) -> String {
-        let changed = match self.changed {
-            0 => "clean".to_owned(),
-            1 => "1 file changed".to_owned(),
-            changed => format!("{changed} files changed"),
+        let changed = match (self.changed, self.loose) {
+            (0, 0) => "clean".to_owned(),
+            (changed, 0) => files_changed(changed),
+            (0, loose) => files_untracked(loose),
+            (changed, loose) => format!("{}, {}", files_changed(changed), files_untracked(loose)),
         };
         let kept = match self.kept {
             Kept::Merged => "merged".to_owned(),
@@ -232,7 +237,9 @@ fn own_folder(common: &Path, path: &Path) -> Option<PathBuf> {
 /// When Git cannot tell, as when the worktree's folder is gone, with what
 /// Git said.
 pub fn standing(repository: &Path, path: &Path) -> Result<Standing, String> {
-    let changed = git(path, &["status", "--porcelain"])?.lines().count();
+    let status = git(path, &["status", "--porcelain"])?;
+    let loose = status.lines().filter(|line| line.starts_with("??")).count();
+    let changed = status.lines().count() - loose;
     let base = base_of(repository);
     let head = git(path, &["rev-parse", "HEAD"])?;
     let merged = base
@@ -250,7 +257,11 @@ pub fn standing(repository: &Path, path: &Path) -> Result<Standing, String> {
             Kept::Only(only)
         }
     };
-    Ok(Standing { changed, kept })
+    Ok(Standing {
+        changed,
+        loose,
+        kept,
+    })
 }
 
 /// The commit the work of the repository whose main worktree is at
@@ -370,10 +381,10 @@ pub fn make_or_take_over(
         ));
     }
     let standing = standing(&planned.repository, &worktree.path)?;
-    if standing.changed > 0 {
+    if standing.changed + standing.loose > 0 {
         return Err(format!(
             "the worktree at {there} has {} not committed",
-            files_changed(standing.changed)
+            files_changed(standing.changed + standing.loose)
         ));
     }
     git(
@@ -499,6 +510,14 @@ fn files_changed(changed: usize) -> String {
     match changed {
         1 => "1 file changed".to_owned(),
         changed => format!("{changed} files changed"),
+    }
+}
+
+/// `loose` files Git does not track, in words.
+fn files_untracked(loose: usize) -> String {
+    match loose {
+        1 => "1 file Git does not track".to_owned(),
+        loose => format!("{loose} files Git does not track"),
     }
 }
 
@@ -636,6 +655,12 @@ pub fn why_left(
 /// When it has changes not committed, or its detached head commits that
 /// are nowhere else, or Git cannot take it away, with why.
 pub fn remove(repository: &Path, worktree: &Worktree) -> Result<String, String> {
+    remove_as(repository, worktree, false)
+}
+
+/// Takes away the worktree as [`remove`] does, and, when its files Git
+/// does not track are `put_aside`, with what Git ignores too.
+fn remove_as(repository: &Path, worktree: &Worktree, put_aside: bool) -> Result<String, String> {
     if worktree.gone {
         git(repository, &["worktree", "prune"])?;
         return Ok(format!(
@@ -644,13 +669,15 @@ pub fn remove(repository: &Path, worktree: &Worktree) -> Result<String, String> 
         ));
     }
     let standing = standing(repository, &worktree.path)?;
-    if standing.changed > 0 {
+    if standing.changed > 0 || (standing.loose > 0 && !put_aside) {
         return Err(format!(
             "The worktree at {} has {} not committed: commit or drop them first.",
             worktree.path.display(),
-            match standing.changed {
-                1 => "1 file changed".to_owned(),
-                changed => format!("{changed} files changed"),
+            match (standing.changed, standing.loose) {
+                (changed, 0) => files_changed(changed),
+                (0, loose) => files_untracked(loose),
+                (changed, loose) =>
+                    format!("{} and {}", files_changed(changed), files_untracked(loose)),
             }
         ));
     }
@@ -662,7 +689,13 @@ pub fn remove(repository: &Path, worktree: &Worktree) -> Result<String, String> 
         ));
     }
     let path = worktree.path.to_string_lossy();
-    git(repository, &["worktree", "remove", &path])?;
+    // Once the files Git does not track are aside, what is left that Git
+    // does not track was ignored by a `.gitignore` among them.
+    let force: &[&str] = if put_aside { &["--force"] } else { &[] };
+    git(
+        repository,
+        &[&["worktree", "remove"], force, &[&path]].concat(),
+    )?;
     let mut said = format!("Took away the worktree at {}", worktree.path.display());
     match (&worktree.branch, standing.kept) {
         (Some(branch), Kept::Merged) => match git(repository, &["branch", "-d", branch]) {
@@ -719,16 +752,8 @@ pub fn tidy(project: &Path, busy: &Busy) -> Vec<Removed> {
             {
                 continue;
             }
-            match remove(&repository, &worktree) {
-                Ok(said) => {
-                    if let Err(why) = keep_taken(&repository, &worktree, chat) {
-                        tracing::warn!(
-                            path = %worktree.path.display(),
-                            "what the worktree held is not kept, to make it again from: {why}"
-                        );
-                    }
-                    removed.push(Removed { chat, said });
-                }
+            match take_away(&repository, &worktree, chat) {
+                Ok(said) => removed.push(Removed { chat, said }),
                 Err(why) => tracing::warn!(
                     path = %worktree.path.display(),
                     "the worktree is not taken away: {why}"
@@ -769,14 +794,90 @@ pub fn take_away_held(folder: &Path, have: &str) -> Result<Option<String>, Strin
         &["merge-base", "--is-ancestor", "HEAD", have],
     )
     .map_err(|_| format!("it has commits past {have}"))?;
-    let said = remove(&repository, &worktree)?;
-    if let Err(why) = keep_taken(&repository, &worktree, chat) {
+    take_away(&repository, &worktree, chat).map(Some)
+}
+
+/// Takes away `worktree`, of the repository whose main worktree is at
+/// `repository`, which Cox made for the chat kept as `chat`, as Cox does
+/// by itself: the files it holds that Git does not track go aside first,
+/// to come back as it is made again, and back into it at once if it is
+/// not taken away; and Cox keeps what it held (see [`remake`]).
+fn take_away(repository: &Path, worktree: &Worktree, chat: i64) -> Result<String, String> {
+    let name = worktree
+        .path
+        .file_name()
+        .ok_or("the worktree's folder has no name")?;
+    let aside = loose_aside(&common_of(repository)?, name);
+    let loose = git(
+        &worktree.path,
+        &["ls-files", "-z", "--others", "--exclude-standard"],
+    )?;
+    let loose: Vec<&str> = loose.split('\0').filter(|file| !file.is_empty()).collect();
+    for file in &loose {
+        let to = aside.join(file);
+        if let Some(folder) = to.parent() {
+            std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        }
+        if let Err(error) = std::fs::rename(worktree.path.join(file), &to) {
+            put_back(&aside, &worktree.path);
+            return Err(format!("{file} is not put aside: {error}"));
+        }
+    }
+    let mut said = match remove_as(repository, worktree, true) {
+        Ok(said) => said,
+        Err(why) => {
+            put_back(&aside, &worktree.path);
+            return Err(why);
+        }
+    };
+    if !loose.is_empty() {
+        said.pop();
+        let _ = write!(
+            said,
+            "; its {} come back with it.",
+            files_untracked(loose.len())
+        );
+    }
+    if let Err(why) = keep_taken(repository, worktree, chat) {
         tracing::warn!(
             path = %worktree.path.display(),
             "what the worktree held is not kept, to make it again from: {why}"
         );
     }
-    Ok(Some(said))
+    Ok(said)
+}
+
+/// Where Cox keeps aside the files Git does not track of the worktree
+/// whose folder is named `name`, of the repository whose worktrees share
+/// the Git folder `common`, from when it takes it away by itself to when
+/// it makes it again.
+fn loose_aside(common: &Path, name: &OsStr) -> PathBuf {
+    let mut folder = name.to_owned();
+    folder.push(".loose");
+    common.join(TAKEN).join(folder)
+}
+
+/// Moves each file in `aside`, wherever it is in it, to the same place in
+/// `folder`, unless one is there already, and takes `aside` away once
+/// empty.
+fn put_back(aside: &Path, folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(aside) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (from, to) = (entry.path(), folder.join(entry.file_name()));
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && to.is_dir() {
+            put_back(&from, &to);
+        } else if to.symlink_metadata().is_err()
+            && let Err(error) = std::fs::rename(&from, &to)
+        {
+            tracing::warn!(
+                file = %to.display(),
+                "a file Git does not track is not put back: {error}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir(aside);
 }
 
 /// Keeps what `worktree`, of the repository whose main worktree is at
@@ -981,6 +1082,7 @@ pub fn remake(folder: &Path) -> Result<Option<String>, String> {
     if let Err(error) = mark(&repository, folder, taken.chat) {
         tracing::error!("the worktree made again is not marked as Cox's: {error}");
     }
+    put_back(&loose_aside(&common_of(&repository)?, name), folder);
     let _ = std::fs::remove_file(&file);
     Ok(Some(format!(
         "Cox made the worktree this chat works in again, at {}, {how}: it took it away once \
@@ -1090,26 +1192,31 @@ mod tests {
             standing(&main, &side),
             Ok(Standing {
                 changed: 0,
+                loose: 0,
                 kept: Kept::Merged
             })
         );
 
         commit(&side, "b.txt");
+        std::fs::write(side.join("a.txt"), "changed\n").unwrap();
         std::fs::write(side.join("c.txt"), "c\n").unwrap();
         assert_eq!(
             standing(&main, &side),
             Ok(Standing {
                 changed: 1,
+                loose: 1,
                 kept: Kept::Only(1)
             })
         );
 
         run_git(&main, &["merge", "--quiet", "side"]).unwrap();
+        run_git(&side, &["checkout", "--quiet", "a.txt"]).unwrap();
         std::fs::remove_file(side.join("c.txt")).unwrap();
         assert_eq!(
             standing(&main, &side),
             Ok(Standing {
                 changed: 0,
+                loose: 0,
                 kept: Kept::Merged
             })
         );
@@ -1250,7 +1357,7 @@ mod tests {
         let busy_one = made(&project, "busy", 2);
         // Changes left, and commits only there.
         let dirty = made(&project, "dirty", 3);
-        std::fs::write(dirty.join("d.txt"), "d\n").unwrap();
+        std::fs::write(dirty.join("a.txt"), "changed\n").unwrap();
         let ahead = made(&project, "ahead", 4);
         commit(&ahead, "a.txt");
         // Made by hand.
@@ -1392,6 +1499,48 @@ mod tests {
         of(main, project)
             .into_iter()
             .find(|worktree| canonical(&worktree.path) == canonical(folder))
+    }
+
+    #[test]
+    fn the_files_git_does_not_track_go_aside_with_the_worktree_and_come_back_with_it() {
+        let project = TempDir::new();
+        let remote = TempDir::new();
+        let main = with_origin(&project, &remote);
+        let fix = made(&project, "fix/login", 3);
+        commit(&fix, "b.txt");
+        run_git(&fix, &["push", "--quiet", "origin", "fix/login"]).unwrap();
+        std::fs::write(fix.join("PR_BODY.md"), "## Why\n").unwrap();
+        std::fs::create_dir_all(fix.join("shots/before")).unwrap();
+        std::fs::write(fix.join("shots/before/page.png"), "png").unwrap();
+        std::fs::write(fix.join(".gitignore"), "target/\n").unwrap();
+        std::fs::create_dir_all(fix.join("target")).unwrap();
+        std::fs::write(fix.join("target/built"), "built").unwrap();
+
+        let removed = tidy(&project, &Busy::default());
+
+        assert_eq!(
+            removed,
+            [Removed {
+                chat: 3,
+                said: format!(
+                    "Took away the worktree at {}; its branch fix/login is kept, not merged \
+                     yet; its 3 files Git does not track come back with it.",
+                    fix.display()
+                ),
+            }]
+        );
+        assert!(!fix.exists());
+
+        remake(&fix).unwrap().unwrap();
+
+        let read = |file: &str| std::fs::read_to_string(fix.join(file)).unwrap();
+        assert_eq!(read("PR_BODY.md"), "## Why\n");
+        assert_eq!(read("shots/before/page.png"), "png");
+        assert_eq!(read(".gitignore"), "target/\n");
+        assert!(!fix.join("target").exists(), "what Git ignores is not kept");
+        assert_eq!(listed_at(&main, &project, &fix).unwrap().made_for, Some(3));
+        let aside = loose_aside(&common_of(&main).unwrap(), OsStr::new("login"));
+        assert!(!aside.exists(), "nothing is left aside");
     }
 
     #[test]
