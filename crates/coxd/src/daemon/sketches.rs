@@ -1,5 +1,6 @@
 //! The sketches of the daemon's chats: starting one beside a chat, and
-//! ending it, summed up, kept as a source, or opened as a project.
+//! ending it, summed up, kept as a source, or opened as a project. One an
+//! agent ran ends once its chat is done (see [`super::tidy`]).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -254,6 +255,7 @@ impl Daemon {
             Err(error) => (Err(error.clone()), None),
         };
         let note = ended.as_ref().ok().cloned();
+        self.reveals.push(key);
         let ended = self.end_sketch(key, &folder, ended);
         if !ended {
             return;
@@ -335,7 +337,6 @@ impl Daemon {
         folder: &Path,
         ended: Result<String, String>,
     ) -> bool {
-        self.reveals.push(key);
         let note = match ended {
             Ok(note) => note,
             Err(error) => {
@@ -410,6 +411,35 @@ impl Daemon {
             self.read_again(ended);
         }
         true
+    }
+
+    /// Ends the sketch `key`, which an agent ran and is done, whose folder
+    /// `folder` Cox discarded, keeping of it what `discarded` says: what
+    /// was said in it is kept as a source, its report with it, without
+    /// asking its agent to sum it up, and its chat, and the chat it was
+    /// opened from, note how it ended. Nothing is sent to an agent, so
+    /// the chats stay done.
+    pub(super) fn sketch_discarded(
+        &mut self,
+        key: u64,
+        folder: &Path,
+        discarded: &sketch::Discarded,
+    ) {
+        let Some(slot) = self.slot(key) else {
+            return;
+        };
+        let (title, project, parent) = (slot.name.clone(), slot.project, slot.parent);
+        let (sources, of) = self.sources_of(project);
+        let (note, _) = self.with_sketch_kept(key, &sources, of.as_deref(), &discarded.note());
+        if !self.end_sketch(key, folder, Ok(note.clone())) {
+            return;
+        }
+        let number = self
+            .number_of(key)
+            .map_or_default(|number| format!(" (chat {number})"));
+        if let Some(chat) = parent.and_then(|parent| self.chat(parent)) {
+            chat.note(format!("The sketch \"{title}\"{number} ended: {note}"));
+        }
     }
 
     /// The sources of the project at `index`, in its folder, and its name;
@@ -544,6 +574,7 @@ impl Daemon {
             )
             .0
         });
+        self.reveals.push(key);
         if self.end_sketch(key, folder, ended) {
             self.open(Some(project));
         }

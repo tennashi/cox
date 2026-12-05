@@ -1927,8 +1927,9 @@ mod tests {
                      the human ends. Once the human has seen what it made, as with \
                      show_changes, what it goes on to is agreed, and you have what you need of \
                      it, mark it done with resolve_chat, giving 12, the number the project \
-                     keeps its chat by: its folder stays as it is, and a line sent to it \
-                     reopens it.";
+                     keeps its chat by: Cox then discards the sketch, keeping what it changed \
+                     apart from the project's branches, and what was said in it as a source, \
+                     and takes its folder away.";
         assert_eq!(
             told,
             format!(

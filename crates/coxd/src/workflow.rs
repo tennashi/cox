@@ -527,7 +527,9 @@ mod tests {
         assert!(
             told.ends_with(
                 "mark it done with resolve_chat, giving 12, the number the project keeps its \
-                 chat by: its folder stays as it is, and a line sent to it reopens it."
+                 chat by: Cox then discards the sketch, keeping what it changed apart from the \
+                 project's branches, and what was said in it as a source, and takes its folder \
+                 away."
             ),
             "{told}"
         );
