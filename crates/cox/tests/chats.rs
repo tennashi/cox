@@ -21,7 +21,7 @@ use cox::notices::{AppNotices, Notices};
 use cox::stage::playground::Playground;
 use cox::stage::terminal::Terminal;
 use cox::ui::input::LineInput;
-use cox::workspace::{Chat, Workspace};
+use cox::workspace::{Chat, Fold, ListRow, Workspace};
 use cox_core::entry::{Answer, Proposal, Proposed, Report, Stands};
 use cox_core::goal::Goal as KeptGoal;
 use cox_core::settings::{Choice, Setting};
@@ -4522,10 +4522,10 @@ async fn a_chat_an_agent_opens_is_the_humans_once_they_send_it_a_line(cx: &mut T
     wait_for_turn(cx, &view).await;
     assert!(!unread(cx, &workspace, child));
 
-    // Its report heard, it is done, under "Resolved". The human sends it
-    // a line, which reopens it and starts its agent again, and looks at
-    // another chat while the turn runs.
-    click(cx, "resolved");
+    // Its report heard, it is done, in "1 done" under the chat that
+    // opened it. The human sends it a line, which reopens it and starts
+    // its agent again, and looks at another chat while the turn runs.
+    click(cx, "chat-1-done");
     click(cx, "chat-2");
     assert_eq!(shown(cx, &workspace), view);
     cx.simulate_input("slowly");
@@ -5381,8 +5381,22 @@ async fn open_child(
     text: &str,
     count: usize,
 ) {
+    open_child_of(cx, workspace, asks, 0, text, count).await;
+}
+
+/// Opens a chat on `text`, set up with nothing, as the agent started
+/// `opener`th would, from 0, and waits for the list to hold `count`
+/// chats.
+async fn open_child_of(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    asks: &Asks,
+    opener: usize,
+    text: &str,
+    count: usize,
+) {
     let (answer, _opened) = tokio::sync::oneshot::channel();
-    asks.borrow()[0]
+    asks.borrow()[opener]
         .send(ChatRequest::OpenChat {
             text: text.to_owned(),
             title: None,
@@ -6054,4 +6068,357 @@ async fn a_script_of_a_reply_opens_in_a_playground_to_edit_run_again_and_send(
         "{}",
         sent.text
     );
+}
+
+/// Where the left edge of what `selector` names is drawn, in the list of
+/// chats.
+fn left(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
+    assert!(drawn(cx, selector), "{selector} is drawn");
+    f32::from(cx.debug_bounds(selector).unwrap().left())
+}
+
+/// The rows of the list of chats of Cox's own, the first drawn first:
+/// a chat by its name, after two spaces for each chat it is under, and,
+/// with chats under it, "▾", or folded, "▸" and how many they are;
+/// "n done", so indented, with "▴" while it is open; and "Resolved (n)",
+/// likewise. A frame's bounds keep what earlier frames drew, so the rows
+/// are read from what the list draws them from.
+fn rows(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> Vec<String> {
+    settled(cx, workspace);
+    workspace.read_with(cx, |workspace, _| {
+        let names: Vec<&str> = workspace.chats(0).map(Chat::name).collect();
+        let listed = workspace.list_rows();
+        let mut rows: Vec<String> = listed
+            .rows
+            .iter()
+            .map(|row| match row {
+                ListRow::Chat { index, depth, fold } => {
+                    let indent = "  ".repeat(usize::from(*depth));
+                    let name = names[*index];
+                    match fold {
+                        None => format!("{indent}{name}"),
+                        Some(Fold::Open) => format!("{indent}▾ {name}"),
+                        Some(Fold::Folded { below }) => {
+                            format!("{indent}▸ {name} ({})", below.len())
+                        }
+                    }
+                }
+                ListRow::Done {
+                    depth, count, open, ..
+                } => {
+                    let indent = "  ".repeat(usize::from(*depth));
+                    format!("{indent}{count} done {}", if *open { "▴" } else { "▾" })
+                }
+            })
+            .collect();
+        if listed.settled > 0 {
+            let open = if rows.len() > listed.live {
+                "▴"
+            } else {
+                "▾"
+            };
+            rows.insert(listed.live, format!("Resolved ({}) {open}", listed.settled));
+        }
+        rows
+    })
+}
+
+/// Two chats of Cox's own, "hello" and "second", the second shown, where
+/// the agent of "hello" opened "slowly one" and a chat on `two`, and the
+/// agent of "slowly one" opened a chat on `three`. A chat opened on a
+/// line that mentions "slowly" is held at work, and one on a line that
+/// mentions "permission" asks the human.
+async fn family<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    [two, three]: [&'static str; 2],
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let home = scratch::folder(&format!("{name}-home"));
+    let store = kept_store(&format!("{name}-kept"));
+    let (_agents, asks, workspace, cx) = open_window_asking(cx, home, store, Resumes::Resume);
+    cx.simulate_keystrokes("secondary-n");
+    say(cx, &workspace, "hello").await;
+    cx.simulate_keystrokes("secondary-n");
+    say(cx, &workspace, "second").await;
+    open_child_of(cx, &workspace, &asks, 0, "slowly one", 3).await;
+    open_child_of(cx, &workspace, &asks, 0, two, 4).await;
+    open_child_of(cx, &workspace, &asks, 2, three, 5).await;
+    for opened in [two, three] {
+        let stands = if opened.contains("permission") {
+            State::Asking
+        } else {
+            State::Busy
+        };
+        cx.condition(&workspace, move |workspace, _| {
+            let mut chats = workspace.chats(0);
+            chats.find(|chat| chat.name() == opened).unwrap().state() == stands
+        })
+        .await;
+    }
+    settle_on(cx, &workspace).await;
+    (workspace, cx)
+}
+
+/// The lines of the chats a [`family`] opens last that ask the human.
+const ASKING: [&str; 2] = ["two permission", "three permission"];
+
+/// The rows of the list of a [`family`] of [`ASKING`], with nothing
+/// folded.
+const FAMILY: [&str; 5] = [
+    "▾ hello",
+    "  ▾ slowly one",
+    "    three permission",
+    "  two permission",
+    "second",
+];
+
+/// The lines of the chats a [`family`] opens last that are held at work,
+/// for a test that marks them done from their menus: a chat that asks
+/// the human does not stay done so.
+const AT_WORK: [&str; 2] = ["slowly two", "slowly three"];
+
+#[gpui::test]
+async fn the_list_draws_a_chat_under_the_chat_that_opened_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = family(cx, "tree-indent", ASKING).await;
+
+    assert_eq!(rows(cx, &workspace), FAMILY);
+    let top = left(cx, "chat-1-fold");
+    assert!(
+        left(cx, "chat-2-fold") > top,
+        "a chat stands in under the chat that opened it"
+    );
+    assert_eq!(
+        left(cx, "chat-3-asking"),
+        left(cx, "chat-4-asking") + (left(cx, "chat-2-fold") - top),
+        "and a chat under that one as far again"
+    );
+    for leaf in ["chat-3-fold", "chat-4-fold", "chat-5-fold"] {
+        assert!(!drawn(cx, leaf), "{leaf}: nothing is under it to fold");
+    }
+    assert!(
+        !drawn(cx, "chat-2-opened"),
+        "where it stands tells who opened it"
+    );
+
+    // The head of the panel has no chat above to stand in under.
+    assert!(!drawn(cx, "shown-opened"));
+    click(cx, "chat-2");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly one"));
+    assert!(drawn(cx, "shown-opened"));
+}
+
+#[gpui::test]
+async fn a_folded_chat_hides_the_chats_under_it_and_tells_how_they_stand(cx: &mut TestAppContext) {
+    let (workspace, cx) = family(cx, "tree-fold", ASKING).await;
+
+    click(cx, "chat-1-fold");
+    assert_eq!(
+        shown_name(cx, &workspace).as_deref(),
+        Some("second"),
+        "folding shows no other chat"
+    );
+    assert!(workspace.read_with(cx, |workspace, _| workspace.is_switching()));
+    assert_eq!(rows(cx, &workspace), ["▸ hello (3)", "second"]);
+    // Of the three chats under it, the two that ask come before the one
+    // at work, though that one was opened first.
+    for dot in [
+        "chat-1-below-1-asking",
+        "chat-1-below-2-asking",
+        "chat-1-below-3-working",
+    ] {
+        assert!(drawn(cx, dot), "{dot}");
+    }
+    assert!(left(cx, "chat-1-below-1-asking") < left(cx, "chat-1-below-2-asking"));
+    assert!(left(cx, "chat-1-below-2-asking") < left(cx, "chat-1-below-3-working"));
+
+    click(cx, "chat-1-fold");
+    assert_eq!(rows(cx, &workspace), FAMILY);
+
+    // A chat folded under one that is open stays folded.
+    click(cx, "chat-2-fold");
+    assert_eq!(
+        rows(cx, &workspace),
+        [
+            "▾ hello",
+            "  ▸ slowly one (1)",
+            "  two permission",
+            "second"
+        ]
+    );
+    assert!(drawn(cx, "chat-2-below-1-asking"));
+}
+
+/// Marks the chat whose row `selector` names done, from its menu.
+fn resolve(cx: &mut VisualTestContext, selector: &'static str) {
+    right_click(cx, selector);
+    click(cx, "resolve-chat");
+}
+
+#[gpui::test]
+async fn the_chats_done_under_a_chat_fold_into_one_line_until_all_its_tree_is_done(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, cx) = family(cx, "tree-done", AT_WORK).await;
+
+    // "slowly two" is done: it stays under "hello", in "1 done".
+    resolve(cx, "chat-4");
+    let folded = [
+        "▾ hello",
+        "  ▾ slowly one",
+        "    slowly three",
+        "  1 done ▾",
+        "second",
+    ];
+    assert_eq!(rows(cx, &workspace), folded);
+    click(cx, "chat-1-done");
+    assert!(workspace.read_with(cx, |workspace, _| workspace.is_switching()));
+    assert_eq!(
+        rows(cx, &workspace),
+        [
+            "▾ hello",
+            "  ▾ slowly one",
+            "    slowly three",
+            "  1 done ▴",
+            "  slowly two",
+            "second",
+        ]
+    );
+    click(cx, "chat-1-done");
+    assert_eq!(rows(cx, &workspace), folded);
+
+    // "slowly one" is done, but not the chat under it, and so is "hello":
+    // each stays a row where it was.
+    resolve(cx, "chat-2");
+    resolve(cx, "chat-1");
+    assert_eq!(rows(cx, &workspace), folded);
+
+    // Once the last chat under them is done, the whole tree is settled,
+    // and goes under "Resolved", which counts it as one.
+    resolve(cx, "chat-3");
+    assert_eq!(rows(cx, &workspace), ["second", "Resolved (1) ▾"]);
+    click(cx, "resolved");
+    assert_eq!(
+        rows(cx, &workspace),
+        ["second", "Resolved (1) ▴", "▾ hello", "  2 done ▾"]
+    );
+    click(cx, "chat-1-done");
+    assert_eq!(
+        rows(cx, &workspace),
+        [
+            "second",
+            "Resolved (1) ▴",
+            "▾ hello",
+            "  2 done ▴",
+            "  ▾ slowly one",
+            "    1 done ▾",
+            "  slowly two",
+        ]
+    );
+
+    // Reopened, a chat brings the chats over it back among the others.
+    click(cx, "chat-2-done");
+    right_click(cx, "chat-3");
+    click(cx, "reopen-chat");
+    assert_eq!(
+        rows(cx, &workspace),
+        [
+            "▾ hello",
+            "  ▾ slowly one",
+            "    slowly three",
+            "  1 done ▴",
+            "  slowly two",
+            "second",
+        ]
+    );
+}
+
+#[gpui::test]
+async fn the_keys_pick_the_rows_of_the_list_as_it_draws_them(cx: &mut TestAppContext) {
+    let (workspace, cx) = family(cx, "tree-keys", AT_WORK).await;
+    resolve(cx, "chat-4");
+    cx.update(|_, cx| {
+        cox::app::bind_keys(cx);
+        cox::vim::turn(true, cx);
+    });
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            settled(cx, &workspace);
+        }
+    };
+    // To the list from the chat's input, by way of its conversation.
+    let list = "escape ctrl-w k ctrl-w k";
+
+    // The fourth row is "1 done": it opens where it is, the list open
+    // still, and the chat it hid is the row after it.
+    press(cx, &format!("{list} g g 3 j enter"));
+    assert!(workspace.read_with(cx, |workspace, _| workspace.is_switching()));
+    assert_eq!(
+        rows(cx, &workspace),
+        [
+            "▾ hello",
+            "  ▾ slowly one",
+            "    slowly three",
+            "  1 done ▴",
+            "  slowly two",
+            "second",
+        ]
+    );
+    press(cx, "j enter");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly two"));
+    press(cx, &format!("{list} k k enter"));
+    assert_eq!(
+        shown_name(cx, &workspace).as_deref(),
+        Some("slowly three"),
+        "up past \"1 done\""
+    );
+
+    // The rows a folded chat hides are passed over.
+    click(cx, "chat-1-fold");
+    press(cx, &format!("{list} g g j enter"));
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("second"));
+    press(cx, &format!("{list} g g enter"));
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("hello"));
+}
+
+#[gpui::test]
+async fn colon_chat_finds_a_chat_hidden_under_a_fold_but_not_in_a_closed_resolved(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, cx) = family(cx, "tree-colon", AT_WORK).await;
+    cx.update(|_, cx| {
+        cox::app::bind_keys(cx);
+        cox::vim::turn(true, cx);
+    });
+    let chat = |cx: &mut VisualTestContext, name: &str| {
+        for key in ["escape", ":"] {
+            cx.simulate_keystrokes(key);
+            settled(cx, &workspace);
+        }
+        cx.simulate_input(&format!("chat {name}"));
+        cx.simulate_keystrokes("enter");
+        settled(cx, &workspace);
+    };
+    // "slowly two" is in a closed "1 done", and "slowly three" under the
+    // folded "slowly one".
+    resolve(cx, "chat-4");
+    click(cx, "chat-2-fold");
+    let folded = ["▾ hello", "  ▸ slowly one (1)", "  1 done ▾", "second"];
+    assert_eq!(rows(cx, &workspace), folded);
+
+    chat(cx, "slowly three");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly three"));
+    chat(cx, "slowly two");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly two"));
+    assert_eq!(rows(cx, &workspace), folded, "the folds stay as they were");
+
+    // Once the tree is settled, under a closed "Resolved", it is not found.
+    chat(cx, "second");
+    click(cx, "chat-2-fold");
+    for done in ["chat-3", "chat-2", "chat-1"] {
+        resolve(cx, done);
+    }
+    assert_eq!(rows(cx, &workspace), ["second", "Resolved (1) ▾"]);
+    chat(cx, "slowly three");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("second"));
 }

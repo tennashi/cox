@@ -74,6 +74,7 @@ use coxd::daemon::wire::{
 };
 
 mod at_work;
+mod list_rows;
 mod opens;
 pub(crate) mod project_card;
 mod render;
@@ -85,6 +86,7 @@ mod stages;
 mod vim;
 mod waits;
 
+pub use list_rows::{Fold, ListRow, ListRows};
 use sheet::Sheet;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
@@ -483,6 +485,8 @@ pub struct Workspace {
     /// Whether the chats marked done are open, at the end of the list of
     /// chats, before "Archived".
     resolved_open: bool,
+    /// What is folded and opened in the list of chats.
+    folds: list_rows::Folds,
     /// Whether the list of chats is open, at the head of the panel.
     switching: bool,
     /// Whether the panel of the chat is folded to the window's right
@@ -667,6 +671,7 @@ impl Workspace {
             archived: Vec::new(),
             archived_open: false,
             resolved_open: false,
+            folds: list_rows::Folds::default(),
             switching: false,
             folded: false,
             chosen: 0,
@@ -1113,8 +1118,8 @@ impl Workspace {
         self.tell(ToDaemon::Watch { key });
     }
 
-    /// How many chats `chat` is under, in the list: none for a chat the
-    /// human opened, one for a chat opened from such a chat, and so on.
+    /// How many chats `chat` is under: none for a chat the human opened,
+    /// one for a chat opened from such a chat, and so on.
     fn depth(&self, chat: &Chat) -> u8 {
         let mut depth = 0_u8;
         let mut parent = chat.parent;
