@@ -87,6 +87,7 @@ use crate::trigger::By;
 use crate::workflow;
 use crate::worktrees;
 use chat::{Again, Chat, Task, spawn};
+use resolve::Reopens;
 use standing::Standing;
 use wire::{AtWork, ChatRow, FromDaemon, Hello, Listing, ProjectRow, StageAsk, ToDaemon};
 
@@ -2321,7 +2322,7 @@ impl Daemon {
                 } else {
                     // Reopened by the human, it is theirs: Cox does not
                     // mark it done again on the report its opener heard.
-                    self.reopen(key);
+                    self.reopen(key, Reopens::Human);
                     if let Some(slot) = self.slot_mut(key) {
                         slot.whose = Whose::Human;
                     }
@@ -2756,7 +2757,7 @@ impl Daemon {
         if !entry::says_something(text, &attached) {
             return;
         }
-        self.reopen(key);
+        self.reopen(key, Reopens::Submitted);
         if let Some(slot) = self.slot_mut(key) {
             slot.whose = Whose::Human;
         }
@@ -2783,21 +2784,30 @@ impl Daemon {
     }
 
     /// Sends `text` to the agent of the chat `key` in the human's place,
-    /// starting it again first if it is closed and can be. Answers whether
-    /// the line went: not when its agent does not wait for one, as one
-    /// that did not start again.
-    fn go_on(&mut self, key: u64, text: &str) -> bool {
-        self.reopen(key);
+    /// starting it again first if it is closed and can be, and reopening
+    /// it, for `why`, if it was marked done. Answers whether the line
+    /// went: not when its agent does not wait for one, as one that did
+    /// not start again.
+    fn go_on(&mut self, key: u64, text: &str, why: Reopens) -> bool {
+        let reopened = self.reopen(key, why);
         let _ = self.start_again(key);
-        self.chat(key).is_some_and(|chat| chat.told(text))
+        let went = self.chat(key).is_some_and(|chat| chat.told(text));
+        if reopened && !went {
+            self.reopened_untold(key, why);
+        }
+        went
     }
 
     /// Sends `reports`, of the chats the agent of the chat `key` opened,
     /// to that agent, as [`Self::go_on`] sends a line.
     fn go_on_reports(&mut self, key: u64, reports: entry::Reports) -> bool {
-        self.reopen(key);
+        let reopened = self.reopen(key, Reopens::Reports);
         let _ = self.start_again(key);
-        self.chat(key).is_some_and(|chat| chat.reported(reports))
+        let went = self.chat(key).is_some_and(|chat| chat.reported(reports));
+        if reopened && !went {
+            self.reopened_untold(key, Reopens::Reports);
+        }
+        went
     }
 
     /// Starts the agent of the chat `key` again, if it is closed and can
@@ -3934,7 +3944,7 @@ impl Daemon {
             return false;
         }
         let line = workflow::WIKI_SAVE.say(&[]);
-        self.go_on(key, &line);
+        self.go_on(key, &line, Reopens::WikiSave);
         true
     }
 
@@ -4042,7 +4052,7 @@ impl Daemon {
             // is, without taking the human's eye.
             self.reveals.retain(|key| *key != child);
         }
-        self.reopen(child);
+        self.reopen(child, Reopens::Continued);
         let line = cox_core::peer::Order::Line {
             text: text.to_owned(),
             attached: Vec::new(),
@@ -4119,7 +4129,7 @@ impl Daemon {
         if self.archived.iter().any(|slot| slot.key == to) {
             self.archive(to, false);
         }
-        self.reopen(to);
+        self.reopen(to, Reopens::Word);
         // A chat with no line yet is named after its first: after the
         // word itself, not the mark the line starts with.
         let store = Rc::clone(&self.store);
@@ -6900,7 +6910,7 @@ mod tests {
             opener.pump().await;
             assert_eq!(resolved(&opener.daemon, look), Some(ResolvedBy::Agent));
 
-            assert!(opener.daemon.go_on(look, "Look again."));
+            assert!(opener.daemon.go_on(look, "Look again.", Reopens::Resumed));
             opener.daemon.rest_heard(Instant::now() + QUIET);
 
             assert_eq!(resolved(&opener.daemon, look), None, "its turn runs");
@@ -8856,6 +8866,133 @@ mod tests {
             assert_eq!(kept_chat(&store, chat).resolved, None);
             assert_eq!(resolved(&daemon, key), None);
         }
+    }
+
+    /// What `does` said, as the file of a run keeps it: each line's
+    /// fields, with its level as `level`.
+    fn said(does: impl FnOnce()) -> Vec<serde_json::Value> {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let directory = TempDir::new();
+        let path = directory.join("run.jsonl");
+        let file = std::fs::File::create(&path).unwrap();
+        let subscriber = tracing_subscriber::registry().with(crate::logs::kept(file));
+        tracing::subscriber::with_default(subscriber, does);
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+                let level = line["level"].take();
+                let mut fields = line["fields"].take();
+                fields["level"] = level;
+                fields
+            })
+            .collect()
+    }
+
+    /// Those of `said` that say `message`.
+    fn saying<'said>(
+        said: &'said [serde_json::Value],
+        message: &str,
+    ) -> Vec<&'said serde_json::Value> {
+        said.iter()
+            .filter(|line| line["message"] == message)
+            .collect()
+    }
+
+    #[test]
+    fn the_log_says_who_marked_a_chat_done_and_why_it_is_reopened() {
+        let home = TempDir::new();
+        let (store, chat) = one_chat(&home);
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+
+        let said = said(|| {
+            daemon.act(ToDaemon::Resolve {
+                key,
+                resolved: true,
+            });
+            daemon.slot_mut(key).unwrap().resolved.as_mut().unwrap().at = 0;
+            for _ in 0..2 {
+                daemon.act(ToDaemon::Resolve {
+                    key,
+                    resolved: false,
+                });
+            }
+        });
+
+        let done = saying(&said, "a chat is marked done");
+        assert_eq!(done.len(), 1, "{said:?}");
+        assert_eq!(done[0]["level"], "INFO");
+        assert_eq!(done[0]["chat"], chat.number());
+        assert_eq!(done[0]["name"], "Chat");
+        assert_eq!(done[0]["by"], "human");
+        assert_eq!(done[0]["state"], "Closed");
+        let reopened = saying(&said, "a chat marked done is reopened");
+        assert_eq!(reopened.len(), 1, "one not done is not reopened: {said:?}");
+        assert_eq!(reopened[0]["level"], "INFO");
+        assert_eq!(reopened[0]["chat"], chat.number());
+        assert_eq!(reopened[0]["name"], "Chat");
+        assert_eq!(reopened[0]["cause"], "human");
+        assert_eq!(reopened[0]["by"], "human");
+        assert_eq!(reopened[0]["done_at"], "1970-01-01T00:00:00Z");
+        assert!(reopened[0].get("was").is_none(), "{said:?}");
+    }
+
+    #[test]
+    fn the_log_says_a_chat_reopened_for_a_line_that_did_not_take_it() {
+        on_daemon(async {
+            let mut chat = Opener::new(&[]).await;
+            submit(&mut chat.daemon, chat.key);
+            chat.pump().await;
+            chat.daemon.act(ToDaemon::Resolve {
+                key: chat.key,
+                resolved: true,
+            });
+            chat.pump().await;
+            let number = chat.daemon.number_of(chat.key).unwrap();
+            let name = chat.daemon.slot(chat.key).unwrap().name.clone();
+
+            let mut went = true;
+            let said = said(|| went = chat.daemon.go_on(chat.key, "CI ended.", Reopens::CiEnded));
+
+            assert!(!went, "its turn stops still, so it takes no line");
+            assert_eq!(resolved(&chat.daemon, chat.key), None);
+            let reopened = saying(&said, "a chat marked done is reopened");
+            assert_eq!(reopened.len(), 1, "{said:?}");
+            assert_eq!(reopened[0]["cause"], "ci_ended");
+            assert_eq!(reopened[0]["by"], "human");
+            let untold = saying(&said, "a chat reopened for a line did not take it");
+            assert_eq!(untold.len(), 1, "{said:?}");
+            assert_eq!(untold[0]["level"], "WARN");
+            assert_eq!(untold[0]["chat"], number);
+            assert_eq!(untold[0]["name"], name.as_str());
+            assert_eq!(untold[0]["cause"], "ci_ended");
+        });
+    }
+
+    #[test]
+    fn the_log_says_how_a_chat_reopened_by_its_agent_going_back_to_work_stood() {
+        on_daemon(async {
+            let mut chat = Opener::new(&[]).await;
+            chat.daemon.act(ToDaemon::Resolve {
+                key: chat.key,
+                resolved: true,
+            });
+            chat.pump().await;
+
+            let turned = resolve::Turned::Back {
+                was: State::Idle,
+                now: State::Busy,
+            };
+            let said = said(|| chat.daemon.turned(vec![(chat.key, turned)]));
+
+            let reopened = saying(&said, "a chat marked done is reopened");
+            assert_eq!(reopened.len(), 1, "{said:?}");
+            assert_eq!(reopened[0]["cause"], "turned_back");
+            assert_eq!(reopened[0]["was"], "Idle");
+            assert_eq!(reopened[0]["now"], "Busy");
+        });
     }
 
     #[test]
