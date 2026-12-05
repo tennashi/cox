@@ -1,0 +1,57 @@
+{
+  "turns": [
+    {
+      "when": "Ship the release",
+      "steps": [
+        { "say": "I hand the release to four subagents." },
+        { "call": { "tool": "agent", "arguments": { "description": "Build the release", "prompt": "BUILD the release, then report.", "run_in_background": true } } },
+        { "call": { "tool": "agent", "arguments": { "description": "Write the release notes", "prompt": "Write the NOTES, then report.", "run_in_background": true } } },
+        { "call": { "tool": "agent", "arguments": { "description": "Update the changelog", "prompt": "Update the CHANGELOG, then report.", "run_in_background": true } } },
+        { "call": { "tool": "agent", "arguments": { "description": "Run the tests", "prompt": "Run the TESTS, then report.", "run_in_background": true } } },
+        { "say": "They are at work: I go on as each reports." }
+      ]
+    },
+    {
+      "when": "BUILD the release",
+      "steps": [
+        { "call": { "tool": "agent", "arguments": { "description": "Sign the binary", "prompt": "SIGN the binary, then report.", "run_in_background": true } } },
+        { "say": "The binary is being signed." },
+        { "sleep": 3600000 }
+      ]
+    },
+    {
+      "when": "SIGN the binary",
+      "steps": [
+        {
+          "ask": {
+            "toolCall": { "toolCallId": "sign-1", "title": "Run codesign --sign Release target/release/shop" },
+            "options": [
+              { "optionId": "allow", "name": "Yes", "kind": "allow_once" },
+              { "optionId": "reject", "name": "No", "kind": "reject_once" }
+            ],
+            "then": {
+              "allow": [{ "say": "The binary is signed." }],
+              "reject": [{ "say": "The binary is not signed." }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "when": "Write the NOTES",
+      "steps": [{ "say": "The release notes are written." }]
+    },
+    {
+      "when": "Update the CHANGELOG",
+      "steps": [{ "say": "The changelog is updated." }]
+    },
+    {
+      "when": "Run the TESTS",
+      "steps": [{ "say": "The tests run." }, { "sleep": 3600000 }]
+    },
+    { "steps": [{ "say": "Noted." }] },
+    { "steps": [{ "say": "Noted." }] },
+    { "steps": [{ "say": "Noted." }] },
+    { "steps": [{ "say": "Noted." }] }
+  ]
+}
