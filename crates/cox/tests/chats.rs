@@ -4336,6 +4336,41 @@ async fn a_chat_an_agent_opens_goes_under_its_chat_which_stays_shown(cx: &mut Te
     );
 }
 
+/// The left edge of what `selector` names.
+fn left(cx: &mut VisualTestContext, selector: &'static str) -> Pixels {
+    assert!(drawn(cx, selector), "{selector} is drawn");
+    cx.debug_bounds(selector).expect("it is drawn").left()
+}
+
+#[gpui::test]
+async fn a_chat_an_agent_opens_is_listed_set_in_from_its_chat(cx: &mut TestAppContext) {
+    let home = scratch::folder("child-set-in");
+    let store = kept_store("child-set-in-kept");
+    let (_agents, asks, workspace, cx) = open_window_asking(cx, home, store, Resumes::Resume);
+    cx.simulate_keystrokes("secondary-n");
+    say(cx, &workspace, "hello").await;
+    cx.simulate_keystrokes("secondary-n");
+    say(cx, &workspace, "second").await;
+    let child = opened_on(cx, &workspace, &asks, "hello").await;
+    let view = workspace.update(cx, |workspace, cx| workspace.watch(child, cx).unwrap());
+    wait_for_turn(cx, &view).await;
+
+    // Its report heard, it is done, under "Resolved", where its chat is not.
+    click(cx, "resolved");
+    let alone = left(cx, "chat-2-opened");
+    right_click(cx, "chat-1");
+    click(cx, "resolve-chat");
+    let under = left(cx, "chat-2-opened");
+    assert!(under > alone, "{under} is right of {alone}, under its chat");
+
+    for row in ["chat-1", "chat-2"] {
+        right_click(cx, row);
+        click(cx, "reopen-chat");
+    }
+    let (opened, other) = (left(cx, "chat-2-opened"), left(cx, "chat-3-idle"));
+    assert!(opened > other, "{opened} is right of {other}, neither done");
+}
+
 #[gpui::test]
 async fn a_chat_an_agent_opens_shows_its_context_and_opener_then_the_line_sent_for_the_human(
     cx: &mut TestAppContext,

@@ -9,7 +9,7 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
-use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
+use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_INDENT, ROW_RADIUS, Workspace};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{card, keys_edge, tip};
@@ -269,7 +269,7 @@ impl Workspace {
                     row.relative().child(crate::ui::picked(ROW_RADIUS))
                 });
             if chat.is_resolved() {
-                done.push(drawn.pl(px(24.)));
+                done.push(drawn);
             } else {
                 rows.push(drawn);
             }
@@ -376,18 +376,21 @@ impl Workspace {
     }
 
     /// The row of the chat at `index` in the list, which numbers its chats
-    /// from 1, marked when it is the chat shown: a click shows it, and the
-    /// right button opens its menu.
+    /// from 1, marked when it is the chat shown, and set in by each chat
+    /// it is listed under, those marked done further than the others: a
+    /// click shows it, and the right button opens its menu.
     fn render_row(&self, index: usize, chat: &Chat, cx: &mut Context<Self>) -> Stateful<Div> {
         let number = index + 1;
         let shown = self.chats.shown_index() == Some(index);
         let name = self.render_name(index, chat, false, cx);
+        let edge = if chat.is_resolved() { 24. } else { 12. };
         div()
             .id(("chat", number))
             .debug_selector(move || format!("chat-{number}"))
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
-            .px(px(12.))
+            .pl(px(edge + ROW_INDENT * f32::from(self.listed_under(chat))))
+            .pr(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))

@@ -123,6 +123,9 @@ const PROJECT_RADIUS: f32 = 13.;
 const ROW_HEIGHT: f32 = 34.;
 const ROW_RADIUS: f32 = 11.;
 
+/// How far a row of the list is set in for each chat it is listed under.
+const ROW_INDENT: f32 = 16.;
+
 /// The ground over the window while the settings are open: the window's
 /// own, mostly opaque.
 const BACKDROP: u32 = 0x0e0e_0fb8;
@@ -1126,6 +1129,26 @@ impl Workspace {
             parent = found.parent;
         }
         depth
+    }
+
+    /// How many chats the row of `chat` is under, in the list: the chats
+    /// it was opened under, one after another, as far as they are listed
+    /// where it is, among those marked done or among the others.
+    fn listed_under(&self, chat: &Chat) -> u8 {
+        let mut under = 0_u8;
+        let mut parent = chat.parent;
+        while let Some(key) = parent {
+            let Some(found) = self
+                .chats
+                .iter()
+                .find(|other| other.key == key && other.is_resolved() == chat.is_resolved())
+            else {
+                break;
+            };
+            under = under.saturating_add(1);
+            parent = found.parent;
+        }
+        under
     }
 
     /// The projects, Cox's own first.
