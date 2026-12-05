@@ -3,8 +3,12 @@
 //! the list draws them and Vim's keys pick among them.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use cox_core::list::List;
+use cox_core::store::ChatId;
+use coxd::storage;
+use serde::{Deserialize, Serialize};
 
 use super::{Chat, Workspace};
 
@@ -61,28 +65,93 @@ impl ListRows {
     }
 }
 
-/// What the human folded and opened in the list of chats, by the keys of
-/// the chats, kept while the window runs.
-#[derive(Debug, Default)]
+/// What the human folded and opened in the list of chats, by the numbers
+/// the chats are kept by, kept across Cox's runs in `state/list.json`
+/// (see [`storage::Kept::ListFolds`]): this is the one writer of the
+/// file.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct Folds {
     /// The chats whose trees are folded.
-    folded: HashSet<u64>,
+    folded: HashSet<ChatId>,
     /// The chats whose "n done" is open.
-    done_open: HashSet<u64>,
+    done_open: HashSet<ChatId>,
+    /// Whether "Resolved" is open, at the end of the list.
+    pub resolved_open: bool,
+    /// Where they are kept, if anywhere.
+    #[serde(skip)]
+    file: Option<PathBuf>,
 }
 
 impl Folds {
-    /// Folds the tree of the chat `key`, or opens it if it is folded.
-    pub fn toggle(&mut self, key: u64) {
-        if !self.folded.remove(&key) {
-            self.folded.insert(key);
+    /// The folds kept at `file`, or none.
+    pub fn read(file: Option<PathBuf>) -> Self {
+        let read = file.as_deref().and_then(|file| {
+            let text = std::fs::read_to_string(file).ok()?;
+            serde_json::from_str(&text)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        "cannot read the list's folds at {}: {error}",
+                        file.display()
+                    );
+                })
+                .ok()
+        });
+        Self {
+            file,
+            ..read.unwrap_or_default()
         }
     }
 
-    /// Opens the "n done" of the chat `key`, or closes it if it is open.
-    pub fn toggle_done(&mut self, key: u64) {
-        if !self.done_open.remove(&key) {
-            self.done_open.insert(key);
+    /// Folds the tree of the chat `id`, or opens it if it is folded.
+    pub fn toggle(&mut self, id: ChatId) {
+        if !self.folded.remove(&id) {
+            self.folded.insert(id);
+        }
+        self.write();
+    }
+
+    /// Opens the "n done" of the chat `id`, or closes it if it is open.
+    pub fn toggle_done(&mut self, id: ChatId) {
+        if !self.done_open.remove(&id) {
+            self.done_open.insert(id);
+        }
+        self.write();
+    }
+
+    /// Opens "Resolved", or closes it if it is open.
+    pub fn toggle_resolved(&mut self) {
+        self.resolved_open = !self.resolved_open;
+        self.write();
+    }
+
+    /// Forgets the chats `kept` does not hold, which are gone.
+    pub fn keep_only(&mut self, kept: &HashSet<ChatId>) {
+        let (folded, done_open) = (self.folded.len(), self.done_open.len());
+        self.folded.retain(|id| kept.contains(id));
+        self.done_open.retain(|id| kept.contains(id));
+        if (folded, done_open) != (self.folded.len(), self.done_open.len()) {
+            self.write();
+        }
+    }
+
+    fn folded(&self, chat: &Chat) -> bool {
+        chat.kept().is_some_and(|id| self.folded.contains(&id))
+    }
+
+    fn done_open(&self, chat: &Chat) -> bool {
+        chat.kept().is_some_and(|id| self.done_open.contains(&id))
+    }
+
+    fn write(&self) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let written = serde_json::to_string(self)
+            .map_err(std::io::Error::other)
+            .and_then(|text| storage::write_whole(file, text));
+        if let Err(error) = written {
+            tracing::error!("the list's folds are not kept: {error}");
         }
     }
 }
@@ -125,9 +194,9 @@ impl Trees<'_> {
     /// that are not settled, and "n done" for those that are, with their
     /// trees while it is open.
     fn rows(&self, index: usize, depth: u8, rows: &mut Vec<ListRow>) {
-        let key = self.chats[index].key;
+        let chat = &self.chats[index];
         let kids = self.kids(index);
-        let folded = !self.unfolded && self.folds.folded.contains(&key);
+        let folded = !self.unfolded && self.folds.folded(chat);
         let fold = match kids {
             [] => None,
             _ if folded => {
@@ -150,7 +219,7 @@ impl Trees<'_> {
         if done.is_empty() {
             return;
         }
-        let open = self.unfolded || self.folds.done_open.contains(&key);
+        let open = self.unfolded || self.folds.done_open(chat);
         rows.push(ListRow::Done {
             under: index,
             depth,
@@ -210,7 +279,7 @@ impl Workspace {
             trees.rows(top, 0, &mut rows);
         }
         let live = rows.len();
-        for &top in settled.iter().filter(|_| self.resolved_open) {
+        for &top in settled.iter().filter(|_| self.folds.resolved_open) {
             trees.rows(top, 0, &mut rows);
         }
         ListRows {
@@ -218,5 +287,38 @@ impl Workspace {
             live,
             settled: settled.len(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use coxd::testing::TempDir;
+
+    use super::Folds;
+
+    #[test]
+    fn the_folds_of_chats_gone_are_dropped_from_the_file() {
+        let folder = TempDir::new();
+        let file = folder.path().join("state").join("list.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"folded": [1, 2], "done_open": [2, 3]}"#).unwrap();
+        let mut folds = Folds::read(Some(file.clone()));
+        let kept = serde_json::from_str::<HashSet<_>>("[2]").unwrap();
+
+        folds.keep_only(&kept);
+
+        let read = Folds::read(Some(file.clone()));
+        assert_eq!(read, folds);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            serde_json::json!({"folded": [2], "done_open": [2], "resolved_open": false})
+        );
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(
+            serde_json::to_value(Folds::read(Some(file))).unwrap(),
+            serde_json::json!({"folded": [], "done_open": [], "resolved_open": false})
+        );
     }
 }

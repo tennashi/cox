@@ -6131,11 +6131,30 @@ fn rows(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> Vec<String
 async fn family<'a>(
     cx: &'a mut TestAppContext,
     name: &str,
-    [two, three]: [&'static str; 2],
+    lines: [&'static str; 2],
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (family, cx) = kept_family(cx, name, lines).await;
+    (family.workspace, cx)
+}
+
+/// A [`family`], with where its chats are kept and work, and its agents,
+/// for Cox to start again over them.
+struct Family {
+    home: PathBuf,
+    store: KeptStore,
+    agents: Agents,
+    workspace: Entity<Workspace>,
+}
+
+async fn kept_family<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+    [two, three]: [&'static str; 2],
+) -> (Family, &'a mut VisualTestContext) {
     let home = scratch::folder(&format!("{name}-home"));
     let store = kept_store(&format!("{name}-kept"));
-    let (_agents, asks, workspace, cx) = open_window_asking(cx, home, store, Resumes::Resume);
+    let (agents, asks, workspace, cx) =
+        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
     cx.simulate_keystrokes("secondary-n");
     say(cx, &workspace, "hello").await;
     cx.simulate_keystrokes("secondary-n");
@@ -6156,7 +6175,13 @@ async fn family<'a>(
         .await;
     }
     settle_on(cx, &workspace).await;
-    (workspace, cx)
+    let family = Family {
+        home,
+        store,
+        agents,
+        workspace,
+    };
+    (family, cx)
 }
 
 /// The lines of the chats a [`family`] opens last that ask the human.
@@ -6421,4 +6446,27 @@ async fn colon_chat_finds_a_chat_hidden_under_a_fold_but_not_in_a_closed_resolve
     assert_eq!(rows(cx, &workspace), ["second", "Resolved (1) ▾"]);
     chat(cx, "slowly three");
     assert_eq!(shown_name(cx, &workspace).as_deref(), Some("second"));
+}
+
+#[gpui::test]
+async fn what_is_folded_and_opened_in_the_list_is_kept_across_a_restart(cx: &mut TestAppContext) {
+    let (family, cx) = kept_family(cx, "tree-kept", AT_WORK).await;
+    let workspace = &family.workspace;
+    resolve(cx, "chat-4");
+    resolve(cx, "chat-5");
+    click(cx, "chat-2-fold");
+    click(cx, "chat-1-done");
+    click(cx, "resolved");
+    let folded = [
+        "▾ hello",
+        "  ▸ slowly one (1)",
+        "  1 done ▴",
+        "  slowly two",
+        "Resolved (1) ▴",
+        "second",
+    ];
+    assert_eq!(rows(cx, workspace), folded);
+
+    let again = start_again(cx, family.home.clone(), &family.store, &family.agents);
+    assert_eq!(rows(cx, &again), folded);
 }

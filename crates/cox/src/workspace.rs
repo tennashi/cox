@@ -482,10 +482,8 @@ pub struct Workspace {
     /// Whether the archived chats are open, at the foot of the list of
     /// chats.
     archived_open: bool,
-    /// Whether the chats marked done are open, at the end of the list of
-    /// chats, before "Archived".
-    resolved_open: bool,
-    /// What is folded and opened in the list of chats.
+    /// What is folded and opened in the list of chats, "Resolved" at its
+    /// end among it.
     folds: list_rows::Folds,
     /// Whether the list of chats is open, at the head of the panel.
     switching: bool,
@@ -670,8 +668,7 @@ impl Workspace {
             chats: List::new(),
             archived: Vec::new(),
             archived_open: false,
-            resolved_open: false,
-            folds: list_rows::Folds::default(),
+            folds: list_rows::Folds::read(coxd::storage::path(coxd::storage::Kept::ListFolds)),
             switching: false,
             folded: false,
             chosen: 0,
@@ -832,6 +829,18 @@ impl Workspace {
         }
     }
 
+    /// Forgets what is folded of the chats no longer kept, listed or
+    /// archived.
+    fn forget_folds_of_chats_gone(&mut self) {
+        let kept: HashSet<ChatId> = self
+            .chats
+            .iter()
+            .chain(&self.archived)
+            .filter_map(Chat::kept)
+            .collect();
+        self.folds.keep_only(&kept);
+    }
+
     /// Shows the projects and chats as the daemon lists them now, each
     /// chat with the view it had, and the chat shown still shown, or, once
     /// it is out of the list, the one in its place.
@@ -883,6 +892,7 @@ impl Workspace {
                 Chat::listed(row, view)
             })
             .collect();
+        self.forget_folds_of_chats_gone();
         self.menu = menu.and_then(|(at, key)| Some((at, self.index_of(key)?)));
         self.renaming = renaming.and_then(|(key, input, subscription)| {
             Some((self.index_of(key)?, input, subscription))
