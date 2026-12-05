@@ -19,7 +19,7 @@
 
 use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
-use super::Daemon;
+use super::{Daemon, Reopens};
 use crate::chat::conversation::Entry;
 use crate::telemetry::Counter;
 
@@ -111,7 +111,7 @@ impl Daemon {
                 continue;
             }
             chat.note(RESUMED.to_owned());
-            if self.go_on(key, GO_ON) {
+            if self.go_on(key, GO_ON, Reopens::Resumed) {
                 tracing::info!(chat = number, "a chat cut off as coxd went goes on");
                 self.count_cut_off(key, "went_on");
             } else {

@@ -23,7 +23,7 @@ use cox_core::store::{Away, KeptAway, Named, Seen};
 use tokio::sync::oneshot;
 
 use super::stock::Asked;
-use super::{Behind, Daemon, NAME_LENGTH, Slot, State, Whose};
+use super::{Behind, Daemon, NAME_LENGTH, Reopens, Slot, State, Whose};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, StageUse, Withheld};
 use crate::daemon::wire::ToDaemon;
@@ -1038,7 +1038,7 @@ impl Daemon {
         };
         let order = match message {
             ToDaemon::Submit { text, attached, .. } => {
-                self.reopen(key);
+                self.reopen(key, Reopens::SubmittedAway);
                 if let Some(slot) = self.slot_mut(key) {
                     slot.whose = Whose::Human;
                 }

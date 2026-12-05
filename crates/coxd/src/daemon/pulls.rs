@@ -41,7 +41,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use cox_core::store::{ChatId, ProjectId};
 
-use super::{Daemon, FromDaemon, Hears, Internal, Slot, Whose};
+use super::{Daemon, FromDaemon, Hears, Internal, Reopens, Slot, Whose};
 use crate::daemon::wire::{ProjectPull, PullRow};
 use crate::github::{self, CheckState, Problem, Pull, Status};
 use crate::telemetry::{Counter, Histogram};
@@ -727,7 +727,7 @@ impl Daemon {
                 slot.pulls.told.clear();
             }
             if let Some(line) = line {
-                self.go_on(key, &line);
+                self.go_on(key, &line, Reopens::CiEnded);
                 told = true;
             }
         }

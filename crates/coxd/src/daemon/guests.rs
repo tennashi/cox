@@ -40,7 +40,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use super::{Daemon, NAME_LENGTH, OpenedBy, State};
+use super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
 use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::storage;
 use crate::worktrees;
@@ -816,7 +816,7 @@ impl Daemon {
             if let Err(error) = self.store.keep_held(&handle, &held) {
                 tracing::error!("a line a home sent may go twice: {error:#}");
             }
-            self.reopen(key);
+            self.reopen(key, Reopens::HomeLine);
             let _ = self.start_again(key);
             let Some(chat) = self.chat(key) else {
                 continue;
