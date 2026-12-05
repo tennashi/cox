@@ -6380,3 +6380,45 @@ async fn the_keys_pick_the_rows_of_the_list_as_it_draws_them(cx: &mut TestAppCon
     press(cx, &format!("{list} g g enter"));
     assert_eq!(shown_name(cx, &workspace).as_deref(), Some("hello"));
 }
+
+#[gpui::test]
+async fn colon_chat_finds_a_chat_hidden_under_a_fold_but_not_in_a_closed_resolved(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, cx) = family(cx, "tree-colon", AT_WORK).await;
+    cx.update(|_, cx| {
+        cox::app::bind_keys(cx);
+        cox::vim::turn(true, cx);
+    });
+    let chat = |cx: &mut VisualTestContext, name: &str| {
+        for key in ["escape", ":"] {
+            cx.simulate_keystrokes(key);
+            settled(cx, &workspace);
+        }
+        cx.simulate_input(&format!("chat {name}"));
+        cx.simulate_keystrokes("enter");
+        settled(cx, &workspace);
+    };
+    // "slowly two" is in a closed "1 done", and "slowly three" under the
+    // folded "slowly one".
+    resolve(cx, "chat-4");
+    click(cx, "chat-2-fold");
+    let folded = ["▾ hello", "  ▸ slowly one (1)", "  1 done ▾", "second"];
+    assert_eq!(rows(cx, &workspace), folded);
+
+    chat(cx, "slowly three");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly three"));
+    chat(cx, "slowly two");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("slowly two"));
+    assert_eq!(rows(cx, &workspace), folded, "the folds stay as they were");
+
+    // Once the tree is settled, under a closed "Resolved", it is not found.
+    chat(cx, "second");
+    click(cx, "chat-2-fold");
+    for done in ["chat-3", "chat-2", "chat-1"] {
+        resolve(cx, done);
+    }
+    assert_eq!(rows(cx, &workspace), ["second", "Resolved (1) ▾"]);
+    chat(cx, "slowly three");
+    assert_eq!(shown_name(cx, &workspace).as_deref(), Some("second"));
+}

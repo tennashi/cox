@@ -94,6 +94,9 @@ struct Trees<'a> {
     /// among the chats.
     kids: HashMap<u64, Vec<usize>>,
     folds: &'a Folds,
+    /// Whether the trees are drawn as if nothing were folded, and every
+    /// "n done" open.
+    unfolded: bool,
 }
 
 impl Trees<'_> {
@@ -124,7 +127,7 @@ impl Trees<'_> {
     fn rows(&self, index: usize, depth: u8, rows: &mut Vec<ListRow>) {
         let key = self.chats[index].key;
         let kids = self.kids(index);
-        let folded = self.folds.folded.contains(&key);
+        let folded = !self.unfolded && self.folds.folded.contains(&key);
         let fold = match kids {
             [] => None,
             _ if folded => {
@@ -147,7 +150,7 @@ impl Trees<'_> {
         if done.is_empty() {
             return;
         }
-        let open = self.folds.done_open.contains(&key);
+        let open = self.unfolded || self.folds.done_open.contains(&key);
         rows.push(ListRow::Done {
             under: index,
             depth,
@@ -166,6 +169,19 @@ impl Workspace {
     /// chats under one chat keep the order of the chats.
     #[must_use]
     pub fn list_rows(&self) -> ListRows {
+        self.trees_rows(false)
+    }
+
+    /// The chats `:chat` finds, by their indices among the chats, in the
+    /// order of the list: those the list draws and those its folds and
+    /// closed "n done" lines hide, but not those of a closed "Resolved".
+    pub(super) fn findable_chats(&self) -> Vec<usize> {
+        self.trees_rows(true).chats().collect()
+    }
+
+    /// The rows of the list of chats, as [`Self::list_rows`] says, or,
+    /// `unfolded`, as they would be with nothing folded.
+    fn trees_rows(&self, unfolded: bool) -> ListRows {
         let listed = || {
             self.chats
                 .iter()
@@ -185,6 +201,7 @@ impl Workspace {
             chats: &self.chats,
             kids,
             folds: &self.folds,
+            unfolded,
         };
         let (settled, live): (Vec<usize>, Vec<usize>) =
             tops.into_iter().partition(|top| trees.settled(*top));

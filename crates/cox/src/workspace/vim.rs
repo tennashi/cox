@@ -199,8 +199,8 @@ impl Workspace {
         let line = self.line.clone();
         let names = Names {
             chats: self
-                .list_rows()
-                .chats()
+                .findable_chats()
+                .into_iter()
                 .map(|index| self.chats[index].name().to_owned())
                 .collect(),
             projects: self
@@ -266,11 +266,9 @@ impl Workspace {
                 }
                 None => self.say("No chat is shown", cx),
             },
-            Does::Chat => match self.fitting(
-                &self.list_rows().chats().collect::<Vec<_>>(),
-                args,
-                |index, workspace| workspace.chats[index].name(),
-            ) {
+            Does::Chat => match self.fitting(&self.findable_chats(), args, |index, workspace| {
+                workspace.chats[index].name()
+            }) {
                 Some(index) => self.show(index, window, cx),
                 None => self.say(format!("No chat fits {args}"), cx),
             },
