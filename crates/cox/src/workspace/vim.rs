@@ -7,6 +7,7 @@ use cox_editor::fuzzy;
 use gpui::{Context, Entity, Focusable as _, Window};
 
 use super::Workspace;
+use super::list_rows::ListRow;
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
 use crate::vim::keymap::{Act, Toward, Width};
@@ -126,7 +127,11 @@ impl Workspace {
                 self.tabs(Tabs::Pick(pick, times), window, cx);
             }
             Act::Pick(pick) => {
-                let rows = self.rows(region).len();
+                let rows = match region {
+                    Region::Rail => self.rail_rows().len(),
+                    Region::List => self.list_rows().rows.len(),
+                    _ => return,
+                };
                 if let Some(picker) = self.picker(region) {
                     picker.pick(pick, times, rows);
                     cx.notify();
@@ -136,7 +141,7 @@ impl Workspace {
             Act::Open => self.open_picked(region, window, cx),
             Act::New => {
                 let project = match region {
-                    Region::Rail => self.picked_row(region),
+                    Region::Rail => self.picked_project(),
                     _ => None,
                 }
                 .unwrap_or(self.chosen);
@@ -194,12 +199,12 @@ impl Workspace {
         let line = self.line.clone();
         let names = Names {
             chats: self
-                .rows(Region::List)
-                .into_iter()
+                .list_rows()
+                .chats()
                 .map(|index| self.chats[index].name().to_owned())
                 .collect(),
             projects: self
-                .rows(Region::Rail)
+                .rail_rows()
                 .into_iter()
                 .map(|index| self.projects[index].name().to_owned())
                 .collect(),
@@ -261,13 +266,15 @@ impl Workspace {
                 }
                 None => self.say("No chat is shown", cx),
             },
-            Does::Chat => match self.fitting(Region::List, args, |index, workspace| {
-                workspace.chats[index].name()
-            }) {
+            Does::Chat => match self.fitting(
+                &self.list_rows().chats().collect::<Vec<_>>(),
+                args,
+                |index, workspace| workspace.chats[index].name(),
+            ) {
                 Some(index) => self.show(index, window, cx),
                 None => self.say(format!("No chat fits {args}"), cx),
             },
-            Does::Project => match self.fitting(Region::Rail, args, |index, workspace| {
+            Does::Project => match self.fitting(&self.rail_rows(), args, |index, workspace| {
                 workspace.projects[index].name()
             }) {
                 Some(index) => self.choose(index, window, cx),
@@ -278,15 +285,14 @@ impl Workspace {
         }
     }
 
-    /// The row of `region` whose name, as `name` tells it, `args` fits
+    /// The one of `rows` whose name, as `name` tells it, `args` fits
     /// best.
     fn fitting<'a>(
         &'a self,
-        region: Region,
+        rows: &[usize],
         args: &str,
         name: impl Fn(usize, &'a Self) -> &'a str,
     ) -> Option<usize> {
-        let rows = self.rows(region);
         let names: Vec<String> = rows
             .iter()
             .map(|index| name(*index, self).to_owned())
@@ -301,34 +307,14 @@ impl Workspace {
         self.line.update(cx, |line, cx| line.say(said, cx));
     }
 
-    /// The rows of the part `region` says, by their indices among the
-    /// projects or the chats: the projects on the rail, or the chats of
-    /// the project chosen, those marked done after the others, while
-    /// "Resolved" is open.
-    pub(super) fn rows(&self, region: Region) -> Vec<usize> {
-        match region {
-            Region::Rail => self
-                .projects
-                .iter()
-                .enumerate()
-                .filter(|(_, project)| !project.archived && !project.deleted)
-                .map(|(index, _)| index)
-                .collect(),
-            Region::List => {
-                let (done, open): (Vec<(usize, &super::Chat)>, Vec<_>) = self
-                    .chats
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, chat)| chat.project == self.chosen)
-                    .partition(|(_, chat)| chat.is_resolved());
-                let done = done.into_iter().filter(|_| self.resolved_open);
-                open.into_iter()
-                    .chain(done)
-                    .map(|(index, _)| index)
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
+    /// The rows of the rail, by their indices among the projects.
+    pub(super) fn rail_rows(&self) -> Vec<usize> {
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, project)| !project.archived && !project.deleted)
+            .map(|(index, _)| index)
+            .collect()
     }
 
     fn picker(&mut self, region: Region) -> Option<&mut Picker> {
@@ -339,26 +325,37 @@ impl Workspace {
         }
     }
 
-    /// The index of the project or chat selected in `region`.
-    fn picked_row(&self, region: Region) -> Option<usize> {
-        let rows = self.rows(region);
-        let picker = match region {
-            Region::Rail => &self.rail,
-            Region::List => &self.list,
-            _ => return None,
-        };
-        rows.get(picker.at.min(rows.len().checked_sub(1)?)).copied()
+    /// The index of the project selected on the rail.
+    fn picked_project(&self) -> Option<usize> {
+        let rows = self.rail_rows();
+        rows.get(self.rail.at.min(rows.len().checked_sub(1)?))
+            .copied()
     }
 
     /// Opens what is selected: the project on the rail, which shows its
-    /// chat, or the chat in the list, with the keyboard in its input.
+    /// chat, the chat in the list, with the keyboard in its input, or
+    /// the chats "n done" stands for, which it closes if they are open.
     fn open_picked(&mut self, region: Region, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.picked_row(region) else {
-            return;
-        };
         match region {
-            Region::Rail => self.choose(index, window, cx),
-            _ => self.show(index, window, cx),
+            Region::Rail => {
+                if let Some(index) = self.picked_project() {
+                    self.choose(index, window, cx);
+                }
+            }
+            Region::List => {
+                let rows = self.list_rows().rows;
+                let Some(last) = rows.len().checked_sub(1) else {
+                    return;
+                };
+                match rows[self.list.at.min(last)] {
+                    ListRow::Chat { index, .. } => self.show(index, window, cx),
+                    ListRow::Done { under, .. } => {
+                        self.folds.toggle_done(self.chats[under].key);
+                        cx.notify();
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -367,7 +364,7 @@ impl Workspace {
     fn go(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         match part {
             Part::Rail => {
-                let rows = self.rows(Region::Rail);
+                let rows = self.rail_rows();
                 self.rail.at = rows
                     .iter()
                     .position(|index| *index == self.chosen)
@@ -403,9 +400,12 @@ impl Workspace {
             Part::List => {
                 let shown = self.chats.shown_index();
                 self.list.at = self
-                    .rows(Region::List)
+                    .list_rows()
+                    .rows
                     .iter()
-                    .position(|index| Some(*index) == shown)
+                    .position(
+                        |row| matches!(row, ListRow::Chat { index, .. } if Some(*index) == shown),
+                    )
                     .unwrap_or(0);
                 self.switching = true;
                 self.folded = false;

@@ -9,11 +9,11 @@ use gpui::{
     Stateful, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
 };
 
+use super::list_rows::{Fold, ListRow};
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{card, keys_edge, tip};
-use crate::vim::Region;
 use crate::vim::hints::{self, Hinted as _, Part};
 use coxd::chat::conversation::State;
 use coxd::daemon::wire::Background;
@@ -21,6 +21,17 @@ use coxd::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAINT, FOREGROUND, GAP, GROUND, HOVER,
     LINK, RAISED, SELECTED, chat_color,
 };
+
+/// How far a row of the list of chats stands in for each chat its chat
+/// is under.
+const INDENT: f32 = 18.;
+
+/// The width of the mark that folds a chat's tree, kept free on the row
+/// of a chat with none under it, so that the dots line up.
+const FOLD_WIDTH: f32 = 14.;
+
+/// How many dots the row of a folded chat shows of the chats under it.
+const ROLLED_UP: usize = 6;
 
 impl Workspace {
     /// The panel of the chat shown, at the window's right: at its head,
@@ -213,7 +224,13 @@ impl Workspace {
                 |button| match shown.and_then(|index| Some((index, self.chats.get(index)?))) {
                     Some((index, chat)) => {
                         let name = self.render_name(index, chat, true, cx);
-                        button.children(self.render_marks(chat, "shown", name))
+                        // A chat an agent opened: the list shows it under
+                        // the chat that opened it, which the head cannot.
+                        let opened =
+                            (self.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
+                        button
+                            .children(opened)
+                            .children(render_marks(chat, "shown", name))
                     }
                     None => button.child(
                         div()
@@ -251,29 +268,37 @@ impl Workspace {
     }
 
     /// The list of the chats of the project chosen, over the conversation
-    /// while it is open, with the row that opens another chat in the
-    /// project, then "Resolved", if a chat of it is marked done, and
-    /// "Archived" at its foot, if the human archived a chat.
+    /// while it is open, each under the chat that opened it, with the row
+    /// that opens another chat in the project, then "Resolved", if a chat
+    /// of it is settled, and "Archived" at its foot, if the human
+    /// archived a chat.
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let chosen = self.chosen;
         let folder = self.projects[chosen].folder.clone();
-        let listed = self.rows(Region::List);
-        let picked = self.list.picked(listed.len(), window);
-        let mut rows = Vec::new();
-        let mut done = Vec::new();
-        for (row, index) in listed.into_iter().enumerate() {
-            let chat = &self.chats[index];
-            let drawn = self
-                .render_row(index, chat, cx)
-                .when(picked == Some(row), |row| {
+        let listed = self.list_rows();
+        let picked = self.list.picked(listed.rows.len(), window);
+        let mut rows: Vec<Stateful<Div>> = listed
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, row)| {
+                match row {
+                    ListRow::Chat { index, depth, fold } => {
+                        self.render_row(*index, *depth, fold.as_ref(), cx)
+                    }
+                    ListRow::Done {
+                        under,
+                        depth,
+                        count,
+                        open,
+                    } => self.render_done(*under, *depth, *count, *open, cx),
+                }
+                .when(picked == Some(at), |row| {
                     row.relative().child(crate::ui::picked(ROW_RADIUS))
-                });
-            if chat.is_resolved() {
-                done.push(drawn.pl(px(24.)));
-            } else {
-                rows.push(drawn);
-            }
-        }
+                })
+            })
+            .collect();
+        let settled = rows.split_off(listed.live);
         div()
             .id("chats")
             .when(crate::vim::mode(cx).is_some(), |list| {
@@ -319,22 +344,19 @@ impl Workspace {
                         workspace.open(Some(folder.clone()), window, cx);
                     })),
             )
-            .children(self.render_resolved(done, cx))
+            .children(self.render_resolved(listed.settled, settled, cx))
             .children(self.render_archived(cx))
     }
 
-    /// "Resolved", after the chats of the project chosen, if any of them
-    /// is marked done, and under it, while it is open, their `rows`.
+    /// "Resolved", after the chats of the project chosen, if any top
+    /// chat of them is settled, counting those, `count`, and under it,
+    /// while it is open, the `rows` of their trees.
     fn render_resolved(
         &self,
+        count: usize,
         rows: Vec<Stateful<Div>>,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let count = self
-            .chats
-            .iter()
-            .filter(|chat| chat.project == self.chosen && chat.is_resolved())
-            .count();
         if count == 0 {
             return None;
         }
@@ -376,18 +398,33 @@ impl Workspace {
     }
 
     /// The row of the chat at `index` in the list, which numbers its chats
-    /// from 1, marked when it is the chat shown: a click shows it, and the
-    /// right button opens its menu.
-    fn render_row(&self, index: usize, chat: &Chat, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// from 1, marked when it is the chat shown, standing in by `depth`,
+    /// the chats it is under: a click shows it, and the right button
+    /// opens its menu. With chats under it, it starts with the mark that
+    /// folds them, as `fold` says, and folded, it ends with what it
+    /// hides.
+    fn render_row(
+        &self,
+        index: usize,
+        depth: u8,
+        fold: Option<&Fold>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let chat = &self.chats[index];
         let number = index + 1;
         let shown = self.chats.shown_index() == Some(index);
         let name = self.render_name(index, chat, false, cx);
+        let below = match fold {
+            Some(Fold::Folded { below }) => Some(self.render_rollup(number, below)),
+            Some(Fold::Open) | None => None,
+        };
         div()
             .id(("chat", number))
             .debug_selector(move || format!("chat-{number}"))
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
-            .px(px(12.))
+            .pl(px(8. + INDENT * f32::from(depth)))
+            .pr(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -413,55 +450,128 @@ impl Workspace {
                     cx.notify();
                 }),
             )
-            .children(self.render_marks(chat, &format!("chat-{number}"), name))
+            .child(match fold {
+                Some(fold) => self.render_fold(index, matches!(fold, Fold::Open), cx),
+                None => div().flex_shrink_0().w(px(FOLD_WIDTH)).into_any_element(),
+            })
+            // A chat with no dot keeps its place, its name under the
+            // names of the rows beside it.
+            .children(
+                dot(chat)
+                    .is_none()
+                    .then(|| div().flex_shrink_0().size(px(8.))),
+            )
+            .children(render_marks(chat, &format!("chat-{number}"), name))
+            .children(below)
     }
 
-    /// What tells of `chat`, on its row or at the head of the panel: a dot
-    /// of how it stands, whether an agent opened it, its `name`, and
-    /// whether it is a sketch and has a goal, each named after `at`.
-    fn render_marks(&self, chat: &Chat, at: &str, name: Div) -> Vec<AnyElement> {
-        // A chat an agent opened comes after the chat that opened it.
-        let opened = chat.parent.is_some() && self.depth(chat) > 0;
-        let small = |text: &'static str, selector: String| {
-            div()
-                .flex_shrink_0()
-                .text_size(px(12.))
-                .text_color(rgb(DIM))
-                .debug_selector(move || selector.clone())
-                .child(text)
-                .into_any_element()
-        };
-        let mut marks = Vec::new();
-        if opened {
-            marks.push(small("↳", format!("{at}-opened")));
-        }
-        if let Some((color, filled, mark)) = dot(chat) {
-            let selector = format!("{at}-{mark}");
-            let circle = div()
-                .debug_selector(move || selector.clone())
-                .flex_shrink_0()
-                .size(px(8.))
-                .rounded_full();
-            marks.push(
-                if filled {
-                    circle.bg(rgb(color))
-                } else {
-                    circle.border_1().border_color(rgb(color))
-                }
-                .into_any_element(),
-            );
-        }
-        marks.push(name.into_any_element());
-        if chat.in_background() {
-            marks.push(render_background(chat, at));
-        }
-        if chat.is_sketch() {
-            marks.push(small("sketch", format!("{at}-sketch")));
-        }
-        if chat.goal.is_some() {
-            marks.push(small("◎", format!("{at}-goal")));
-        }
-        marks
+    /// The mark at the start of the row of the chat at `index` that
+    /// folds the chats under it, or shows them again, as `open` says:
+    /// its click is not the row's, which shows the chat.
+    fn render_fold(&self, index: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let number = index + 1;
+        let key = self.chats[index].key;
+        div()
+            .id(("chat-fold", number))
+            .debug_selector(move || format!("chat-{number}-fold"))
+            .flex_shrink_0()
+            .w(px(FOLD_WIDTH))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.))
+            .text_color(rgb(FAINT))
+            .hover(|style| style.text_color(rgb(FOREGROUND)))
+            .child(if open { "▾" } else { "▸" })
+            .on_hint_click(cx.listener(move |workspace, _, window, cx| {
+                cx.stop_propagation();
+                workspace.folds.toggle(key);
+                window.focus(&workspace.focus_handle(cx));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// What the row of a folded chat, numbered `number`, tells of the
+    /// chats `below` it, at its right: the dots of those not marked
+    /// done, the ones that want the human the soonest first, a few of
+    /// them, and how many chats they all are.
+    fn render_rollup(&self, number: usize, below: &[usize]) -> Div {
+        let mut dots: Vec<(u32, bool, &'static str)> = below
+            .iter()
+            .map(|index| &self.chats[*index])
+            .filter(|chat| !chat.is_resolved())
+            .filter_map(dot)
+            .collect();
+        dots.sort_by_key(|(_, _, mark)| urgency(mark));
+        let dots =
+            dots.into_iter()
+                .take(ROLLED_UP)
+                .enumerate()
+                .map(|(at, (color, filled, mark))| {
+                    let circle = div()
+                        .debug_selector(move || format!("chat-{number}-below-{}-{mark}", at + 1))
+                        .flex_shrink_0()
+                        .size(px(6.))
+                        .rounded_full();
+                    if filled {
+                        circle.bg(rgb(color))
+                    } else {
+                        circle.border_1().border_color(rgb(color))
+                    }
+                });
+        div()
+            .debug_selector(move || format!("chat-{number}-below"))
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(5.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(rgb(FAINT))
+            .child(div().flex().items_center().gap(px(3.)).children(dots))
+            .child(below.len().to_string())
+    }
+
+    /// "n done", under the row of the chat at `under`, standing in by
+    /// `depth` as the chats under it do: the `count` chats right under
+    /// it that are settled, which a click shows after it, or hides
+    /// again, as `open` says.
+    fn render_done(
+        &self,
+        under: usize,
+        depth: u8,
+        count: usize,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let number = under + 1;
+        let key = self.chats[under].key;
+        div()
+            .id(("chat-done", number))
+            .debug_selector(move || format!("chat-{number}-done"))
+            .flex_shrink_0()
+            .h(px(26.))
+            // Under the dots of the chats beside it.
+            .pl(px(8. + FOLD_WIDTH + 8. + INDENT * f32::from(depth)))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(9.))
+            .text_size(px(12.))
+            .text_color(rgb(FAINT))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(FOREGROUND)))
+            .child(format!("{count} done"))
+            .child(if open { "▴" } else { "▾" })
+            .on_hint_click(cx.listener(move |workspace, _, window, cx| {
+                workspace.folds.toggle_done(key);
+                window.focus(&workspace.focus_handle(cx));
+                cx.notify();
+            }))
     }
 
     /// The panel folded to the window's right edge: the button that
@@ -727,6 +837,63 @@ impl Workspace {
                 cx.listener(move |workspace, _, window, cx| workspace.archive(index, window, cx)),
             ));
         Some(deferred(anchored().position(at).child(menu)).with_priority(2))
+    }
+}
+
+/// A small mark on a chat's row or at the head of the panel, named
+/// `selector`.
+fn small(text: &'static str, selector: String) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .text_size(px(12.))
+        .text_color(rgb(DIM))
+        .debug_selector(move || selector.clone())
+        .child(text)
+        .into_any_element()
+}
+
+/// What tells of `chat`, on its row or at the head of the panel: a dot
+/// of how it stands, its `name`, and whether it is a sketch and has a
+/// goal, each named after `at`.
+fn render_marks(chat: &Chat, at: &str, name: Div) -> Vec<AnyElement> {
+    let mut marks = Vec::new();
+    if let Some((color, filled, mark)) = dot(chat) {
+        let selector = format!("{at}-{mark}");
+        let circle = div()
+            .debug_selector(move || selector.clone())
+            .flex_shrink_0()
+            .size(px(8.))
+            .rounded_full();
+        marks.push(
+            if filled {
+                circle.bg(rgb(color))
+            } else {
+                circle.border_1().border_color(rgb(color))
+            }
+            .into_any_element(),
+        );
+    }
+    marks.push(name.into_any_element());
+    if chat.in_background() {
+        marks.push(render_background(chat, at));
+    }
+    if chat.is_sketch() {
+        marks.push(small("sketch", format!("{at}-sketch")));
+    }
+    if chat.goal.is_some() {
+        marks.push(small("◎", format!("{at}-goal")));
+    }
+    marks
+}
+
+/// How soon the dot called `mark` (see [`dot`]) wants the human, the
+/// soonest the least.
+fn urgency(mark: &str) -> u8 {
+    match mark {
+        "asking" => 0,
+        "unread" => 1,
+        "working" | "background" => 2,
+        _ => 3,
     }
 }
 
