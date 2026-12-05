@@ -128,11 +128,14 @@ pub enum Kept {
     /// Whether the standing thread's float is open in the window, and
     /// where the human put it (see `cox::float`).
     Float,
+    /// What the human folded and opened in the window's list of chats
+    /// (see `cox::workspace`).
+    ListFolds,
 }
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Settings,
         Self::Agents,
         Self::Servers,
@@ -163,6 +166,7 @@ impl Kept {
         Self::IndexBuilds,
         Self::Window,
         Self::Float,
+        Self::ListFolds,
     ];
 
     /// Where it is kept, from the folder Cox keeps what lasts in.
@@ -199,6 +203,7 @@ impl Kept {
             Self::IndexBuilds => "cache/index-builds",
             Self::Window => "state/window.json",
             Self::Float => "state/float.json",
+            Self::ListFolds => "state/list.json",
         }
     }
 }

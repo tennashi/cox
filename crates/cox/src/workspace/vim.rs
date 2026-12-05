@@ -348,7 +348,9 @@ impl Workspace {
                 match rows[self.list.at.min(last)] {
                     ListRow::Chat { index, .. } => self.show(index, window, cx),
                     ListRow::Done { under, .. } => {
-                        self.folds.toggle_done(self.chats[under].key);
+                        if let Some(id) = self.chats[under].kept() {
+                            self.folds.toggle_done(id);
+                        }
                         cx.notify();
                     }
                 }

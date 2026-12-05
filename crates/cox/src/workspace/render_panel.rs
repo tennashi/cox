@@ -360,7 +360,7 @@ impl Workspace {
         if count == 0 {
             return None;
         }
-        let open = self.resolved_open;
+        let open = self.folds.resolved_open;
         let button = div()
             .id("resolved")
             .debug_selector(|| "resolved".to_owned())
@@ -378,7 +378,7 @@ impl Workspace {
             .child(format!("Resolved ({count})"))
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                workspace.resolved_open = !workspace.resolved_open;
+                workspace.folds.toggle_resolved();
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
             }));
@@ -470,7 +470,7 @@ impl Workspace {
     /// its click is not the row's, which shows the chat.
     fn render_fold(&self, index: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let number = index + 1;
-        let key = self.chats[index].key;
+        let kept = self.chats[index].kept();
         div()
             .id(("chat-fold", number))
             .debug_selector(move || format!("chat-{number}-fold"))
@@ -486,7 +486,9 @@ impl Workspace {
             .child(if open { "▾" } else { "▸" })
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
                 cx.stop_propagation();
-                workspace.folds.toggle(key);
+                if let Some(id) = kept {
+                    workspace.folds.toggle(id);
+                }
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
             }))
@@ -548,7 +550,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let number = under + 1;
-        let key = self.chats[under].key;
+        let kept = self.chats[under].kept();
         div()
             .id(("chat-done", number))
             .debug_selector(move || format!("chat-{number}-done"))
@@ -568,7 +570,9 @@ impl Workspace {
             .child(format!("{count} done"))
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                workspace.folds.toggle_done(key);
+                if let Some(id) = kept {
+                    workspace.folds.toggle_done(id);
+                }
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
             }))
