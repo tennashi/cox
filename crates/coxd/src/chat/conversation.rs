@@ -925,30 +925,6 @@ impl Conversation {
         self.start_turn(&line, Entry::Reports(reports))
     }
 
-    /// Starts a turn on `text`, Cox's in the human's place, asking the
-    /// agent to merge what it made, when it waits for a line: the work the
-    /// human's last line left it closes there.
-    pub fn merge(&mut self, text: &str) -> Option<Command> {
-        if self.state != State::Idle || text.trim().is_empty() {
-            return None;
-        }
-        self.push(Entry::Merge);
-        self.start_turn(text, Entry::Cox(text.to_owned()))
-    }
-
-    /// Whether the last line the agent was sent asks it to merge what it
-    /// made (see [`Self::merge`]).
-    #[must_use]
-    pub fn merging(&self) -> bool {
-        let mut before = self
-            .entries
-            .iter()
-            .rev()
-            .skip_while(|entry| !is_turn_start(entry))
-            .skip(1);
-        matches!(before.next(), Some(Entry::Merge))
-    }
-
     /// Starts a turn on `text`, shown as `entry`, when the agent waits for
     /// a line: whether the line says anything is its caller's to tell, as
     /// a line of the human's may be what they handed alone.
@@ -2905,7 +2881,6 @@ mod tests {
         let mut conversation = Conversation::new();
 
         assert_eq!(conversation.told(" \n"), None);
-        assert_eq!(conversation.merge(""), None);
 
         assert_eq!(conversation.state(), State::Idle);
         assert_eq!(conversation.entries(), []);
@@ -3256,25 +3231,6 @@ mod tests {
         conversation.apply(AgentEvent::Plan(vec![step("Push", StepState::Pending)]));
         assert_eq!(conversation.baseline(), Some(&["Push".to_owned()][..]));
         assert_eq!(conversation.take_plan_changed(), None);
-    }
-
-    #[test]
-    fn asks_to_merge_once_the_turn_ends() {
-        let mut conversation = Conversation::new();
-        conversation.submit("fix it");
-        assert!(!conversation.merging());
-        assert_eq!(conversation.merge("Merge it."), None);
-        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
-
-        assert!(conversation.merge("Merge it.").is_some());
-
-        let entries = conversation.entries();
-        assert_eq!(
-            entries[entries.len() - 2..],
-            [Entry::Merge, Entry::Cox("Merge it.".to_owned())]
-        );
-        assert_eq!(conversation.state(), State::Busy);
-        assert!(conversation.merging());
     }
 
     #[test]

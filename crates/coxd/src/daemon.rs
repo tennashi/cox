@@ -2324,7 +2324,6 @@ impl Daemon {
                     self.reveals.push(key);
                 }
             }
-            ToDaemon::Merge { key } => self.merge(key),
             ToDaemon::EndSketch { key, ending } => {
                 self.end_sketch_as(key, ending);
             }
@@ -3931,25 +3930,6 @@ impl Daemon {
         true
     }
 
-    /// Asks the agent of the chat `key`, in the human's place, to merge
-    /// what it made, as the human's workflow says, unless it is at work,
-    /// or is a sketch, which ends its own ways.
-    fn merge(&mut self, key: u64) {
-        let merges = self
-            .chats
-            .iter()
-            .find(|slot| slot.key == key)
-            .is_some_and(|slot| !slot.at_work(Instant::now()) && merges(slot.setup.as_ref()));
-        if merges {
-            let line = workflow::CLOSE_MERGE.say(&[]);
-            self.reopen(key);
-            let _ = self.start_again(key);
-            if let Some(chat) = self.chat(key) {
-                chat.merge(&line);
-            }
-        }
-    }
-
     /// Answers `answer` with how the chat kept as `number`, of the
     /// project of the chat `asking`, stands once it is not at work, or at
     /// once when it is not. Asking sends the chat nothing, so one marked
@@ -4995,9 +4975,7 @@ impl Daemon {
                     conversation.turn_told(),
                 ));
             }
-            let quiet = slot.resolved.is_some()
-                || turned == Some(resolve::Turned::Merged)
-                || (mine && came == Some(standing::Came::Quiet));
+            let quiet = slot.resolved.is_some() || (mine && came == Some(standing::Came::Quiet));
             if let Some((_, report)) = slot.whose.reports() {
                 let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
@@ -5175,11 +5153,12 @@ fn make_sketch(sketch: Sketch, from: &Path, directory: Option<&str>) -> Result<P
     sketch::make(sketch, &from, &sketches)
 }
 
-/// Whether a chat set up as `setup` merges what it made when the human
-/// asks: one that works in the project, and not in a sketch's folder, as
-/// a sketch, which ends its own ways, or a chat a sketch opened.
+/// Whether a chat set up as `setup` works in the project, and not in a
+/// sketch's folder, as a sketch, which ends its own ways, or a chat a
+/// sketch opened: the human is shown what its work came to as its turn
+/// ends.
 #[must_use]
-pub fn merges(setup: Option<&Setup>) -> bool {
+pub fn works_in_project(setup: Option<&Setup>) -> bool {
     setup.is_none_or(|setup| setup.folder.is_none() && setup.sketch.is_none())
 }
 
@@ -5751,7 +5730,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_chat_that_works_in_its_project_merges_what_it_made() {
+    fn a_chat_in_a_folder_of_its_own_or_a_sketch_does_not_work_in_the_project() {
         let in_folder = Setup {
             folder: Some(PathBuf::from("/elsewhere")),
             ..Setup::default()
@@ -5761,10 +5740,10 @@ mod tests {
             ..Setup::default()
         };
 
-        assert!(merges(None));
-        assert!(merges(Some(&Setup::default())));
-        assert!(!merges(Some(&in_folder)));
-        assert!(!merges(Some(&in_sketch)));
+        assert!(works_in_project(None));
+        assert!(works_in_project(Some(&Setup::default())));
+        assert!(!works_in_project(Some(&in_folder)));
+        assert!(!works_in_project(Some(&in_sketch)));
     }
 
     #[test]
@@ -9345,39 +9324,6 @@ mod tests {
                 ci_ends_after_the_report(crate::github::CheckState::Failed).await,
                 [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
             );
-        });
-    }
-
-    #[test]
-    fn a_chat_whose_merge_ended_is_done() {
-        on_daemon(async {
-            let mut chat = Opener::new(&[]).await;
-            submit(&mut chat.daemon, chat.key);
-            chat.pump().await;
-            tells(
-                &chat.agent(None),
-                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
-            );
-            chat.pump().await;
-            assert_eq!(
-                resolved(&chat.daemon, chat.key),
-                None,
-                "a turn alone is not"
-            );
-
-            chat.daemon.act(ToDaemon::Merge { key: chat.key });
-            chat.pump().await;
-            tells(
-                &chat.agent(None),
-                [
-                    AgentEvent::ReplyText("Merged.".to_owned()),
-                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
-                ],
-            );
-            chat.pump().await;
-
-            assert_eq!(resolved(&chat.daemon, chat.key), Some(ResolvedBy::Agent));
-            assert!(!chat.daemon.slot(chat.key).unwrap().unread);
         });
     }
 

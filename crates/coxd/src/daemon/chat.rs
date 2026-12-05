@@ -918,14 +918,6 @@ impl Chat {
         went
     }
 
-    /// Asks the agent, in the human's place, to merge what it made, with
-    /// `text`, closing the work the human's last line left it.
-    pub fn merge(&mut self, text: &str) {
-        if let Some(command) = self.conversation.merge(text) {
-            self.send(command);
-        }
-    }
-
     /// The human sent `text`, on the step of the plan `step` names, if it
     /// does. Answers whether it went: not while a turn runs, unless the
     /// agent takes it into the turn; but a line on a step waits for the

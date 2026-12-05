@@ -1094,7 +1094,6 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         ToDaemon::Shown { key, .. } => *key != Some(standing),
         ToDaemon::Archive { key, .. }
         | ToDaemon::Resolve { key, .. }
-        | ToDaemon::Merge { key }
         | ToDaemon::SetGoal { key, .. }
         | ToDaemon::AnswerProposal { key, .. }
         | ToDaemon::ChangeProposal { key, .. }
@@ -1662,7 +1661,6 @@ mod tests {
                     key,
                     resolved: true,
                 },
-                ToDaemon::Merge { key },
                 ToDaemon::SetGoal { key, goal: None },
                 ToDaemon::SaveToWiki { key },
             ]

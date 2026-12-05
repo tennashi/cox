@@ -671,7 +671,6 @@ impl Workspace {
         let endings = self.endings(index);
         let starts_sketch = self.starts_sketch(index);
         let saves_to_wiki = self.saves_to_wiki(index);
-        let merges = self.merges(index);
         let resolved = self.chats.get(index).is_some_and(super::Chat::is_resolved);
         let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
         let menu = crate::ui::menu::menu()
@@ -706,11 +705,6 @@ impl Workspace {
                         move |workspace, _, window, cx| workspace.save_to_wiki(index, window, cx),
                     )),
                 )
-            })
-            .when(merges, |menu| {
-                menu.child(item("merge", "Merge").on_hint_click(
-                    cx.listener(move |workspace, _, window, cx| workspace.merge(index, window, cx)),
-                ))
             })
             .children(endings.into_iter().enumerate().map(|(at, ending)| {
                 crate::ui::menu::item(("sketch-ending", at), ending.name.clone(), "").on_hint_click(

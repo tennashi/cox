@@ -1,8 +1,7 @@
 //! What Cox tells a chat's agent in the human's place at the turns of a
 //! sketch: as it starts, as a sketch an agent opened is open, and before
 //! it is discarded; and as the human asks it to keep what the chat
-//! learned in their wiki (see [`crate::wiki`]), and to merge what it made,
-//! and as it asks an agent to draw a project's icon (see
+//! learned in their wiki (see [`crate::wiki`]), and as it asks an agent to draw a project's icon (see
 //! [`crate::project_icon`]), and as it tells an agent the reports of the
 //! subagents it ran and did not wait for, and that CI ended on a pull
 //! request it opened. Each is the human's to say,
@@ -59,13 +58,6 @@ pub const SKETCH_DISCARD: Text = Text {
 pub const WIKI_SAVE: Text = Text {
     name: "wiki/save.md",
     own: include_str!("workflow/wiki/save.md"),
-};
-
-/// What a chat's agent is asked when the human, done looking at what it
-/// made, asks it to merge it.
-pub const CLOSE_MERGE: Text = Text {
-    name: "close/merge.md",
-    own: include_str!("workflow/close/merge.md"),
 };
 
 /// What the agent that draws a project's icon is asked (see
@@ -147,12 +139,11 @@ pub const SUBAGENT_SKETCH: Text = Text {
 pub const REPORT_LENGTH: usize = 2000;
 
 /// The texts Cox has of its own, by where the human keeps theirs.
-const OWN: [&Text; 14] = [
+const OWN: [&Text; 13] = [
     &SKETCH_START,
     &SKETCH_OPENED,
     &SKETCH_DISCARD,
     &WIKI_SAVE,
-    &CLOSE_MERGE,
     &ICON_GENERATE,
     &SUBAGENT_REPORTS,
     &SUBAGENT_ENDED,

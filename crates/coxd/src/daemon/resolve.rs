@@ -1,6 +1,6 @@
 //! Chats marked done: the human marks one from its menu, and Cox marks
 //! one whose work came to its end, as a subagent whose report reached the
-//! agent that opened it, or a chat whose merge ended. A chat marked done
+//! agent that opened it. A chat marked done
 //! stays in the list, folded away at its end; it is not unread, nor
 //! counted among what waits for the human, and its agent closes, its
 //! turn stopped first if one runs. A line sent to it reopens it, and
@@ -21,8 +21,6 @@ use crate::chat::conversation::Conversation;
 /// stands now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Turned {
-    /// A turn that merged what its agent made ended: its work is done.
-    Merged,
     /// Its agent went back to work by itself, while it was done.
     Back,
 }
@@ -33,9 +31,6 @@ impl Turned {
     pub(super) fn of(slot: &Slot, conversation: &Conversation) -> Option<Self> {
         let state = conversation.state();
         match slot.resolved {
-            None if working(slot.state) && state == State::Idle && conversation.merging() => {
-                Some(Self::Merged)
-            }
             Some(_) if !at_work(slot.state) && at_work(state) => Some(Self::Back),
             _ => None,
         }
@@ -169,14 +164,13 @@ impl Daemon {
         }
     }
 
-    /// Marks done each chat of `turns` whose merge ended, reopens each
-    /// whose agent went back to work by itself, and closes the agents of
-    /// those done whose turn stopped since (see [`Self::rest_resolved`]).
+    /// Reopens each chat of `turns` whose agent went back to work by
+    /// itself, and closes the agents of those done whose turn stopped
+    /// since (see [`Self::rest_resolved`]).
     pub(super) fn turned(&mut self, turns: Vec<(u64, Turned)>) {
         self.rest_resolved();
         for (key, turned) in turns {
             match turned {
-                Turned::Merged => self.resolve(key, ResolvedBy::Agent),
                 Turned::Back => self.reopen(key),
             }
         }

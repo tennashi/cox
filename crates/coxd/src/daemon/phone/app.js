@@ -1260,23 +1260,21 @@ function progress(steps) {
   return `${steps.filter((step) => step.state === "completed").length}/${steps.length}`;
 }
 
-// Whether the agent of the chat `row` merges what it made when asked:
-// one that works in the project, not a sketch's, which ends its own ways.
-function merges(row) {
+// Whether the agent of the chat `row` works in the project, and not in
+// a sketch's folder: a sketch ends its own ways.
+function worksInProject(row) {
   return !(row.setup && (row.setup.folder || row.setup.sketch));
 }
 
 // When the chat waits for the human after the work their last line left
 // it, what they close the work on, in one place: what the agent showed,
 // what it decided on its own, against the plan it started with, and how
-// the checks went as its turn ended, with Merge, which asks the agent,
-// in the human's place, to merge it.
+// the checks went as its turn ended.
 function closing(entries, row) {
   if (!row || !chat.came || working(chat.state) || chat.state === "Asking" || (chat.state === "Closed" && !row.again)) return null;
-  if (!merges(row)) return null;
+  if (!worksInProject(row)) return null;
   const from = lastIndexOf(entries, "human");
-  // Once merged, until the human's next line.
-  if (from < 0 || lastIndexOf(entries, "merge") > from) return null;
+  if (from < 0) return null;
   const shown = [];
   let drift = null;
   let ended = null;
@@ -1324,37 +1322,9 @@ function closing(entries, row) {
     parts.push(el("div", { class: "part" }, el("h3", {}, passed ? "Checks passed" : "Checks"),
       el("div", { class: "chips" }, all.map(checkChip))));
   }
-  const answers = el("div", { class: "answers" });
-  const button = el("button", { type: "button", class: "first merge" }, "Merge");
-  answers.append(button);
-  let armed = null;
-  button.addEventListener("click", async () => {
-    // A second tap merges, so that a tap by mistake does not.
-    if (!armed) {
-      button.textContent = "Tap again to merge";
-      button.classList.add("armed");
-      armed = setTimeout(() => {
-        armed = null;
-        button.textContent = "Merge";
-        button.classList.remove("armed");
-      }, 4000);
-      return;
-    }
-    clearTimeout(armed);
-    button.disabled = true;
-    button.textContent = "Asking to merge…";
-    if (!(await act({ Merge: { key: chat.key } }))) {
-      armed = null;
-      button.disabled = false;
-      button.textContent = "Merge";
-      button.classList.remove("armed");
-    }
-  });
   return el("div", { class: "card-offer closing" },
-    cardHead("✓", "Close the work", "for you to merge"),
-    parts,
-    answers,
-    el("p", { class: "hint" }, "Asks the agent to merge it, as the project merges its work."));
+    cardHead("✓", "Summary", "since your last line"),
+    parts);
 }
 
 // Asks coxd what changed where the chat `row` works, unless it was asked
@@ -1642,7 +1612,7 @@ const WORK = new Set(["tool_call", "thought", "plan"]);
 function speakerOf(kind) {
   if (kind === "human" || kind === "attached" || kind === "on_step") return "you";
   if (kind === "cox" || kind === "reports" || kind === "keep" || kind === "checks" || kind === "event") return "cox";
-  if (kind === "note" || kind === "compacted" || kind === "aside" || kind === "switched" || kind === "merge") return null;
+  if (kind === "note" || kind === "compacted" || kind === "aside" || kind === "switched") return null;
   // A wake is a row across the conversation, of no speaker.
   if (kind === "wake") return null;
   return "agent";
@@ -1891,8 +1861,6 @@ function entryNode(at, kind, value, asks) {
   switch (kind) {
     case "human":
       return el("div", { class: "human" }, value);
-    case "merge":
-      return el("p", { class: "note" }, "You asked the agent to merge what it made.");
     case "cox":
       return el("div", { class: "cox-line" }, value);
     case "reports":
