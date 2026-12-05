@@ -526,6 +526,21 @@ const KEEP_ENTRY: &str = "INSERT INTO entries (chat, number, at, entry, rev)
      VALUES (?1, ?2, ?3, ?4, ?5)
      ON CONFLICT (chat, number) DO UPDATE SET entry = excluded.entry, rev = excluded.rev";
 
+/// What an earlier Cox kept as the human asked the agent, with its Merge
+/// button, to merge what it made.
+const MERGE: &str = r#""merge""#;
+
+/// The entry kept as `kept`: one an earlier Cox kept of its Merge button,
+/// which this Cox has not, reads as a note of what it said.
+fn kept_entry(kept: &str) -> serde_json::Result<Entry> {
+    if kept == MERGE {
+        return Ok(Entry::Note(
+            "You asked the agent to merge what it made.".to_owned(),
+        ));
+    }
+    serde_json::from_str(kept)
+}
+
 /// How long a write waits for another Cox writing the same database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -2406,9 +2421,7 @@ impl Store {
             .connection
             .prepare("SELECT entry FROM entries WHERE chat = ?1 ORDER BY number")?;
         let entries = statement.query_map([chat.0], |row| row.get::<_, String>(0))?;
-        entries
-            .map(|entry| Ok(serde_json::from_str(&entry?)?))
-            .collect()
+        entries.map(|entry| Ok(kept_entry(&entry?)?)).collect()
     }
 
     /// Keeps `entry` as the `number`th of `chat`, from 0, in place of what
@@ -3217,7 +3230,7 @@ impl Store {
                 row.get::<_, String>(0)
             })?;
         let turn = entries
-            .map(|entry| Ok(serde_json::from_str(&entry?)?))
+            .map(|entry| Ok(kept_entry(&entry?)?))
             .collect::<anyhow::Result<Vec<Entry>>>()?;
         Ok((turn, next.is_some()))
     }
@@ -4550,6 +4563,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_an_earlier_cox_kept_of_its_merge_button_as_a_note() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let human = Entry::Human("fix it".to_owned());
+        let asked = Entry::Cox("Merge it.".to_owned());
+        store.keep_entry(chat, 0, &human).unwrap();
+        store
+            .connection
+            .execute(
+                r#"INSERT INTO entries (chat, number, at, entry) VALUES (?1, 1, 0, '"merge"')"#,
+                params![chat.0],
+            )
+            .unwrap();
+        store.keep_entry(chat, 2, &asked).unwrap();
+        let note = Entry::Note("You asked the agent to merge what it made.".to_owned());
+
+        assert_eq!(
+            store.entries(chat).unwrap(),
+            [human, note.clone(), asked.clone()]
+        );
+        assert_eq!(store.turn_after(chat, 0).unwrap(), (vec![note], true));
+    }
+
+    #[test]
     fn reads_the_last_plan_of_each_chat_as_it_was_kept_with_it() {
         let store = Store::in_memory().unwrap();
         let planned = store.add_chat(None, "Chat 1").unwrap();
@@ -4726,7 +4763,7 @@ mod tests {
         store
             .connection
             .execute(
-                "INSERT INTO entries (chat, number, at, entry) VALUES (?1, 0, ?2, '\"merge\"')",
+                r#"INSERT INTO entries (chat, number, at, entry) VALUES (?1, 0, ?2, '{"note":"old"}')"#,
                 params![quiet.0, since - 60_000],
             )
             .unwrap();

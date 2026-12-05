@@ -1728,7 +1728,6 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::AnswerProposal { key, .. }
         | ToDaemon::ChangeProposal { key, .. }
         | ToDaemon::AnswerKeep { key, .. }
-        | ToDaemon::Merge { key }
         | ToDaemon::Set { key, .. }
         | ToDaemon::StartSketch { key, .. }
         | ToDaemon::EndSketch { key, .. } => Some(Done::In(key)),
@@ -2224,7 +2223,6 @@ fn opened(entries: Vec<(usize, Entry)>, len: usize, holds: usize) -> (usize, Vec
     let human = last(|entry| matches!(entry, Entry::Human(_)));
     let mut read: BTreeSet<usize> = [
         human,
-        last(|entry| matches!(entry, Entry::Merge)),
         last(|entry| matches!(entry, Entry::Plan(_))),
         last(|entry| matches!(entry, Entry::Permission { .. })),
         last(|entry| matches!(entry, Entry::Question { .. })),
@@ -4212,7 +4210,6 @@ mod tests {
         assert_eq!(done(line(Vec::new())), May::InChat(1));
         assert_eq!(done(ToDaemon::Choose { key: 1, index: 0 }), May::InChat(1));
         assert_eq!(done(ToDaemon::Stop { key: 1 }), May::InChat(1));
-        assert_eq!(done(ToDaemon::Merge { key: 1 }), May::InChat(1));
         assert_eq!(
             done(ToDaemon::Set {
                 key: 1,

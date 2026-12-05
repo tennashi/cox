@@ -293,9 +293,8 @@ pub(super) struct Closing<'a> {
 }
 
 /// What the human closes the work on, from what `entries` holds since
-/// the human's last line: none before they sent one, once they asked the
-/// agent to merge it, until their next line, or when the work has nothing
-/// to close on.
+/// the human's last line: none before they sent one, or when the work
+/// has nothing to close on.
 pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
     let from = entries
         .iter()
@@ -309,7 +308,6 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
     let mut met = Vec::new();
     for (index, entry) in entries.iter().enumerate().skip(from + 1) {
         match entry {
-            Entry::Merge => return None,
             Entry::Media { .. } | Entry::Shown { .. } | Entry::MapShown { .. } => {
                 closing.shown.push(index);
             }
@@ -458,9 +456,9 @@ impl ChatView {
     }
 
     /// Whether the chat shows what the human closes the work on: it waits
-    /// for them after the work their last line left it, its agent merges
-    /// what it made, as one that works in the project does and a sketch's
-    /// does not, and the work has something to close on.
+    /// for them after the work their last line left it, its agent works
+    /// in the project, and not in a sketch's folder, and the work has
+    /// something to close on.
     fn closes(&self) -> bool {
         let waits = match self.conversation.state() {
             State::Idle => true,
@@ -468,7 +466,7 @@ impl ChatView {
             _ => false,
         };
         waits
-            && coxd::daemon::merges(self.row.setup.as_ref())
+            && coxd::daemon::works_in_project(self.row.setup.as_ref())
             && closing(self.conversation.entries()).is_some()
     }
 
@@ -949,8 +947,7 @@ impl ChatView {
     /// What the human closes the work on, as [`closing`] gathers it, on a
     /// card after the conversation, whose entries number `entries`: what
     /// the agent showed, which a click opens on the stage, what it decided
-    /// on its own, and how the checks went, with Merge, which asks the
-    /// agent, in the human's place, to merge what it made.
+    /// on its own, and how the checks went.
     fn render_closing(&self, entries: usize, cx: &mut Context<Self>) -> AnyElement {
         let all = self.conversation.entries();
         let Some(closing) = closing(all) else {
@@ -1021,27 +1018,12 @@ impl ChatView {
                     .into_any_element(),
             );
         }
-        shows.push(
-            div()
-                .text_size(px(12.))
-                .text_color(rgb(DIM))
-                .child(writer.plain(
-                    "Merge asks the agent to merge it, as the project merges its work.",
-                    "\n",
-                ))
-                .into_any_element(),
-        );
-        let merge = answer_button("merge", "merge".to_owned(), "Merge", true, OFFERING_TONE)
-            .on_hint_click(cx.listener(|view, _, _, cx| {
-                view.merge();
-                cx.notify();
-            }));
         answer_card(
             OFFERING_TONE,
-            card_head("✓", OFFERING_TONE, "Close the work"),
-            "for you to merge",
+            card_head("✓", OFFERING_TONE, "Summary"),
+            "since your last line",
             shows,
-            [merge],
+            std::iter::empty(),
         )
         .debug_selector(|| "closing".to_owned())
         .into_any_element()
@@ -1228,11 +1210,6 @@ impl ChatView {
                 .text_size(px(12.))
                 .text_color(rgb(DIM))
                 .child(writer.plain(&conversation::switched_note(from, to), "\n\n"))
-                .into_any_element(),
-            Entry::Merge => div()
-                .text_size(px(12.))
-                .text_color(rgb(DIM))
-                .child(writer.plain("You asked the agent to merge what it made.", "\n\n"))
                 .into_any_element(),
             Entry::Login {
                 options,
@@ -1796,7 +1773,8 @@ const OFFERING_TONE: Tone = Tone {
 };
 
 /// A card in `tone` that waits for the human: `head` at its top, with
-/// `tag` at its right, what it shows, and `buttons` along its foot.
+/// `tag` at its right, what it shows, and `buttons` along its foot, if it
+/// has any.
 fn answer_card(
     tone: Tone,
     head: impl IntoElement,
@@ -1829,7 +1807,11 @@ fn answer_card(
                 ),
         )
         .children(shows)
-        .child(div().flex().gap(px(6.)).children(buttons))
+        .children(
+            Some(buttons.into_iter().collect::<Vec<_>>())
+                .filter(|buttons| !buttons.is_empty())
+                .map(|buttons| div().flex().gap(px(6.)).children(buttons)),
+        )
 }
 
 /// A button of a card in `tone`, which a test finds as `selector`: the
@@ -3403,17 +3385,8 @@ mod tests {
     }
 
     #[test]
-    fn closes_nothing_before_a_line_after_a_merge_or_with_nothing_to_close_on() {
+    fn closes_nothing_before_a_line_or_with_nothing_to_close_on() {
         assert_eq!(closing(&[shown_media("before")]), None);
-        assert_eq!(
-            closing(&[
-                Entry::Human("fix it".to_owned()),
-                shown_media("shot"),
-                Entry::Merge,
-                Entry::Cox("Merge it.".to_owned()),
-            ]),
-            None
-        );
         assert_eq!(
             closing(&[
                 Entry::Human("what is this?".to_owned()),

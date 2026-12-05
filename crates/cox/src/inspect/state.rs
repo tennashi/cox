@@ -707,7 +707,6 @@ fn describe_entry(entry: &Entry) -> String {
             });
             format!("reports: {}", of.collect::<Vec<_>>().join("; "))
         }
-        Entry::Merge => "merge: the human asked the agent to merge what it made".to_owned(),
         Entry::Reply(text) => format!("reply: {}", text_of(text)),
         Entry::Thought(text) => format!("thought: {}", text_of(text)),
         Entry::Note(text) | Entry::Compacted(text) | Entry::Aside(text) => {

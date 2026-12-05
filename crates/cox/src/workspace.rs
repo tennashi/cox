@@ -1828,28 +1828,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Asks the agent of the chat at `index`, in the human's place, to
-    /// merge what it made, the human being done looking at it.
-    pub fn merge(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        if !self.merges(index) {
-            return;
-        }
-        self.show(index, window, cx);
-        if let Some(chat) = self.chats.get(index) {
-            self.tell(ToDaemon::Merge { key: chat.key });
-        }
-        cx.notify();
-    }
-
-    /// Whether the human can ask the agent of the chat at `index` to
-    /// merge what it made: it is not at work, nor a sketch's.
-    fn merges(&self, index: usize) -> bool {
-        self.chats.get(index).is_some_and(|chat| {
-            !coxd::daemon::working(chat.state) && coxd::daemon::merges(chat.setup.as_ref())
-        })
-    }
-
     /// Whether the human can ask the agent of the chat at `index` to keep
     /// what it learned in the wiki: it is not at work, and has the tool.
     fn saves_to_wiki(&self, index: usize) -> bool {
