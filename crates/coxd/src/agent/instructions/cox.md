@@ -23,7 +23,9 @@ open, as a subagent in a sketch, whose report says so, mark done
 yourself with resolve_chat, giving the number that report gives, once
 its work is over and you have what you need of it: a sketch only once
 the human has seen what it made, with show_changes, and what it goes on
-to is agreed, since its folder is what the human looks at. Claude Code's TaskStop, SendMessage
+to is agreed, since its folder is what the human looks at, and Cox
+discards a sketch marked done, keeping what it changed and what was said
+in it. Claude Code's TaskStop, SendMessage
 and ListAgents do not reach Cox subagents: do not use them, or message
 other sessions, about one.
 

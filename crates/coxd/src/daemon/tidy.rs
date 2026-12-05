@@ -1,14 +1,20 @@
-//! The worktrees Cox made for its chats (see [`crate::worktrees`]), taken
-//! away once the chat each was made for is done, and it holds nothing
-//! that is not elsewhere: Cox looks as a chat is marked done, and now and
-//! then, as a pull request merges after its chat was done, and tells the
-//! chat of each it took away. A chat that worked in one, sent a line
-//! again, has it made again before its agent starts.
+//! What Cox takes away once the chat it was made for is done. The
+//! worktrees Cox made for its chats (see [`crate::worktrees`]) go once
+//! each holds nothing that is not elsewhere, and a chat that worked in
+//! one, sent a line again, has it made again before its agent starts. The
+//! sketches agents ran with `agent` are discarded, as the human discards
+//! one: what each changed is kept apart, what was said in it is kept as a
+//! source, and its folder goes. Cox looks as a chat is marked done, and
+//! now and then, as a pull request merges after its chat was done, and
+//! tells the chat of each what it took away.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{Daemon, Internal};
+use super::{Daemon, Internal, Whose, ends_sketch, sketch_of};
+use crate::chat::sketch::{self, Sketch};
+use crate::storage;
 use crate::worktrees::{self, Busy, Removed};
 
 /// How long after Cox last looked which worktrees it may take away it
@@ -26,11 +32,32 @@ pub(super) struct Tidying {
     again: bool,
     /// When it last started to.
     last: Option<Instant>,
+    /// The sketches, by their chats' keys, that Cox could not discard in
+    /// this run, which it does not try again.
+    kept: HashSet<u64>,
+}
+
+/// A sketch an agent ran, whose chat `key` is done, for Cox to discard:
+/// what it started from, the folder it works in, and its chat's name.
+struct Done {
+    key: u64,
+    started: Sketch,
+    folder: PathBuf,
+    title: String,
+}
+
+/// What came of discarding the sketch of the chat `key`, which worked in
+/// `folder`: what is kept of it, or why it stays.
+pub struct Discarded {
+    key: u64,
+    folder: PathBuf,
+    came: Result<sketch::Discarded, String>,
 }
 
 impl Daemon {
-    /// Looks which worktrees Cox may take away, in the background, if it
-    /// is time to, at `now`, or `soon`, as a chat was marked done.
+    /// Looks which worktrees Cox may take away, and discards the sketches
+    /// that are done, in the background, if it is time to, at `now`, or
+    /// `soon`, as a chat was marked done.
     pub(super) fn tidy_worktrees(&mut self, now: Instant, soon: bool) {
         let tidying = &mut self.tidying;
         if tidying.now {
@@ -50,6 +77,9 @@ impl Daemon {
             .filter(|folder| folder.is_dir())
             .collect();
         let busy = self.busy();
+        // Where the sketches are is this thread's to tell.
+        let sketches = storage::path(storage::Kept::Sketches);
+        let done = sketches.map(|sketches| (sketches, self.done_sketches(now)));
         let internal = self.internal.clone();
         // Git takes a while over a big repository: on a thread of its own.
         std::thread::spawn(move || {
@@ -57,8 +87,59 @@ impl Daemon {
                 .iter()
                 .flat_map(|project| worktrees::tidy(project, &busy))
                 .collect();
-            let _ = internal.send(Internal::Tidied { removed });
+            let discarded = done.map_or_default(|(sketches, done)| {
+                done.into_iter()
+                    .map(|sketch| Discarded {
+                        key: sketch.key,
+                        came: sketch::discard(
+                            sketch.started,
+                            &sketch.folder,
+                            &sketch.title,
+                            &sketches,
+                            true,
+                        ),
+                        folder: sketch.folder,
+                    })
+                    .collect()
+            });
+            let _ = internal.send(Internal::Tidied { removed, discarded });
         });
+    }
+
+    /// The sketches agents ran with `agent` that are done, each while it
+    /// is that agent's, and not the human's, as one they sent a line or
+    /// started themselves is, which they end: those whose folder is there
+    /// and where nothing is at work at `now`.
+    fn done_sketches(&self, now: Instant) -> Vec<Done> {
+        let every = || self.chats.iter().chain(&self.archived);
+        every()
+            .filter(|slot| {
+                matches!(slot.whose, Whose::Sketch { .. })
+                    && slot.resolved.is_some()
+                    && !self.tidying.kept.contains(&slot.key)
+                    && ends_sketch(slot.setup.as_ref(), slot.ending.is_some(), |folder| {
+                        self.project_at(folder).is_some()
+                    })
+            })
+            .filter_map(|slot| {
+                let (started, folder) = sketch_of(slot.setup.as_ref())?;
+                // The chats it opened work in its folder too.
+                let at_work = every().any(|other| {
+                    other.at_work(now)
+                        && other
+                            .setup
+                            .as_ref()
+                            .and_then(|setup| setup.folder.as_ref())
+                            .is_some_and(|works| works.starts_with(&folder))
+                });
+                (!at_work).then(|| Done {
+                    key: slot.key,
+                    started,
+                    folder,
+                    title: slot.name.clone(),
+                })
+            })
+            .collect()
     }
 
     /// Whether Cox looks which worktrees it may take away now.
@@ -81,9 +162,22 @@ impl Daemon {
     }
 
     /// Tells each chat of the worktrees made for it that Cox took away,
-    /// as `removed` says, and looks again if a chat was marked done since
-    /// it looked.
-    pub(super) fn tidied(&mut self, removed: Vec<Removed>) {
+    /// as `removed` says, ends each sketch Cox discarded, as `discarded`
+    /// says (see [`Self::sketch_discarded`]), and looks again if a chat
+    /// was marked done since it looked.
+    pub(super) fn tidied(&mut self, removed: Vec<Removed>, discarded: Vec<Discarded>) {
+        for Discarded { key, folder, came } in discarded {
+            match came {
+                Ok(discarded) => self.sketch_discarded(key, &folder, &discarded),
+                Err(why) => {
+                    tracing::warn!(
+                        path = %folder.display(),
+                        "the sketch, which is done, is not discarded: {why}"
+                    );
+                    self.tidying.kept.insert(key);
+                }
+            }
+        }
         for Removed { chat, said } in removed {
             tracing::info!(chat, "{said}");
             let key = self

@@ -377,10 +377,12 @@ pub enum Internal {
         project: ProjectId,
         read: Vec<(String, Result<Vec<pulls::Found>, crate::github::Problem>)>,
     },
-    /// Cox took away the worktrees `removed`, of chats that were done
-    /// (see [`tidy`]).
+    /// Cox took away the worktrees `removed`, of chats that were done,
+    /// and discarded the sketches `discarded`, which agents ran and are
+    /// done (see [`tidy`]).
     Tidied {
         removed: Vec<crate::worktrees::Removed>,
+        discarded: Vec<tidy::Discarded>,
     },
     /// What happened in the chats was gathered for long enough, for the
     /// standing thread to be woken on it (see [`standing::Gathered`]).
@@ -503,7 +505,8 @@ enum Whose {
     /// The human's, as a sketch the agent of the chat `parent` ran with
     /// `agent` is, which the human ends: a turn that ends waits for them,
     /// and that agent hears its report too, as `report` says, though Cox
-    /// does not mark it done on it.
+    /// does not mark it done on it. Marked done while it is so, Cox
+    /// discards it (see [`tidy`]).
     Sketch { parent: u64, report: Report },
 }
 
@@ -2316,7 +2319,12 @@ impl Daemon {
                 if resolved {
                     self.resolve(key, ResolvedBy::Human);
                 } else {
+                    // Reopened by the human, it is theirs: Cox does not
+                    // mark it done again on the report its opener heard.
                     self.reopen(key);
+                    if let Some(slot) = self.slot_mut(key) {
+                        slot.whose = Whose::Human;
+                    }
                 }
             }
             ToDaemon::SaveToWiki { key } => {
@@ -3085,7 +3093,7 @@ impl Daemon {
             }
             Internal::Pulled { pull, read } => self.pulled(&pull, read, Instant::now()),
             Internal::Listed { project, read } => self.listed(project, read, Instant::now()),
-            Internal::Tidied { removed } => self.tidied(removed),
+            Internal::Tidied { removed, discarded } => self.tidied(removed, discarded),
         }
     }
 
@@ -4313,11 +4321,8 @@ impl Daemon {
     }
 
     /// Marks the report of the chat `key` heard by the agent that opened
-    /// it, so that Cox does not tell it again, and the chat done, unless
-    /// it is a sketch, once its report reached that agent and nothing of
-    /// it runs: the pull
-    /// requests it opened do not hold it open, as its project holds them
-    /// (see [`pulls`]).
+    /// it, so that Cox does not tell it again; the chat is done once it
+    /// rests (see [`Self::rest_heard`]).
     /// What it heard of what the chat runs in the background, it hears
     /// again once that ended (see [`Behind`]).
     fn heard(&mut self, key: u64) {
@@ -4329,34 +4334,56 @@ impl Daemon {
         } else {
             Behind::Untold
         };
-        let mut done = false;
         if let Some(slot) = self.slot_mut(key) {
-            // A sketch is the human's to end: its report heard, it is not
-            // done.
-            let sketch = matches!(slot.whose, Whose::Sketch { .. });
             if let Some((_, report)) = slot.whose.reports() {
                 if *report == Report::Pending {
                     *report = Report::Heard;
-                    done = behind == Behind::Untold && !sketch;
                 }
                 slot.behind = behind;
             }
+            if let Whose::Agent { .. } = slot.whose {
+                slot.pulls.told.clear();
+            }
         }
-        if done
-            && self
-                .slot(key)
-                .is_some_and(|slot| !slot.at_work(Instant::now()))
-        {
+    }
+
+    /// Marks done each chat an agent opened, unless it is a sketch, which
+    /// the human ends, whose report reached that agent and nothing of
+    /// which runs at `now`: the pull requests it opened do not hold it
+    /// open, as its project holds them (see [`pulls`]). Cox looks each
+    /// time it settles, as a report may be heard while its
+    /// chat still counts as at work, which only time ends (see
+    /// [`Chat::goes_on`]). One the human reopens is theirs, and one sent
+    /// a line is at work, so neither is marked again.
+    fn rest_heard(&mut self, now: Instant) {
+        let rest: Vec<u64> = self
+            .chats
+            .iter()
+            .chain(&self.archived)
+            .filter(|slot| {
+                let heard = matches!(
+                    slot.whose,
+                    Whose::Agent {
+                        report: Report::Heard,
+                        ..
+                    }
+                );
+                // A line sent since Cox last looked started a turn its
+                // slot does not say yet.
+                let turn = slot
+                    .chat
+                    .as_ref()
+                    .is_some_and(|chat| working(chat.conversation().state()));
+                heard
+                    && slot.behind == Behind::Untold
+                    && slot.resolved.is_none()
+                    && !turn
+                    && !slot.at_work(now)
+            })
+            .map(|slot| slot.key)
+            .collect();
+        for key in rest {
             self.resolve(key, ResolvedBy::Agent);
-        }
-        if let Some(
-            slot @ Slot {
-                whose: Whose::Agent { .. },
-                ..
-            },
-        ) = self.slot_mut(key)
-        {
-            slot.pulls.told.clear();
         }
     }
 
@@ -4738,6 +4765,7 @@ impl Daemon {
                 break;
             }
         }
+        self.rest_heard(Instant::now());
         self.keep_reports();
         self.keep_mirrors();
         if let Some(standing) = &mut self.standing {
@@ -6831,6 +6859,208 @@ mod tests {
                 Some(None),
                 "done, it is not said again"
             );
+        });
+    }
+
+    #[test]
+    fn a_subagent_whose_report_was_heard_as_it_went_on_by_itself_is_done_once_it_rests() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            let look = opener.subagents[0];
+            opener.prompts();
+            tells(
+                &opener.agent(Some(0)),
+                [
+                    AgentEvent::ReplyText("Found it.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                    AgentEvent::WentOn,
+                    AgentEvent::ReplyText("And the tests passed.".to_owned()),
+                ],
+            );
+            opener.pump().await;
+
+            assert_eq!(opener.prompts().len(), 1, "its report is told");
+            assert_eq!(
+                resolved(&opener.daemon, look),
+                None,
+                "it may go on by itself yet"
+            );
+
+            opener.daemon.rest_heard(Instant::now() + QUIET);
+
+            assert_eq!(resolved(&opener.daemon, look), Some(ResolvedBy::Agent));
+        });
+    }
+
+    #[test]
+    fn a_subagent_done_that_the_human_reopens_stays_open() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            let look = opener.subagents[0];
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            assert_eq!(resolved(&opener.daemon, look), Some(ResolvedBy::Agent));
+
+            opener.daemon.act(ToDaemon::Resolve {
+                key: look,
+                resolved: false,
+            });
+            opener.pump().await;
+            opener.daemon.rest_heard(Instant::now() + QUIET);
+
+            assert_eq!(resolved(&opener.daemon, look), None, "it is the human's");
+        });
+    }
+
+    #[test]
+    fn a_subagent_done_that_is_sent_a_line_is_not_marked_done_under_its_turn() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            let look = opener.subagents[0];
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            assert_eq!(resolved(&opener.daemon, look), Some(ResolvedBy::Agent));
+
+            assert!(opener.daemon.go_on(look, "Look again."));
+            opener.daemon.rest_heard(Instant::now() + QUIET);
+
+            assert_eq!(resolved(&opener.daemon, look), None, "its turn runs");
+            opener.pump().await;
+            assert_eq!(resolved(&opener.daemon, look), None, "at work");
+        });
+    }
+
+    /// Has the daemon hear its events until Cox has looked what it may
+    /// take away of the chats done.
+    async fn tidied(daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>) {
+        tokio::time::timeout(crate::testing::waits::GIVEN_UP, async {
+            while daemon.tidying_now() {
+                match heard.recv().await {
+                    Some(event) => daemon.hear(event),
+                    None => panic!("the daemon's events ended"),
+                }
+            }
+        })
+        .await
+        .expect("Cox looked what it may take away");
+        daemon.settle();
+    }
+
+    #[test]
+    fn a_sketch_an_agent_ran_is_discarded_once_done_and_what_it_left_uncommitted_is_kept() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let app = home
+                .join("shop")
+                .join(crate::settings::DIRECTORIES)
+                .join("app");
+            std::fs::write(app.join("list.txt"), "one\n").unwrap();
+            crate::testing::run_git(&app, &["add", "list.txt"]).unwrap();
+            crate::testing::run_git(&app, &["commit", "--quiet", "-m", "list"]).unwrap();
+            let (answer, mut opened) = oneshot::channel();
+            daemon.asked(
+                key,
+                ChatRequest::OpenChat {
+                    text: "try".to_owned(),
+                    title: Some("Try".to_owned()),
+                    setup: Setup::default(),
+                    model: None,
+                    goal: None,
+                    sketch: Some(Sketch::Project),
+                    within: Box::default(),
+                    answer,
+                },
+            );
+            let opened = opened.try_recv().unwrap().unwrap();
+            let (sketch, folder) = (keyed(&daemon, opened.number), opened.folder.unwrap());
+            pump(&mut daemon, &mut heard).await;
+            // Neither committed: a file changed, and one made.
+            std::fs::write(folder.join("list.txt"), "one\ntwo\n").unwrap();
+            std::fs::write(folder.join("notes.txt"), "what it found\n").unwrap();
+            turn_ends(&agents, 1, Some("Tried it: two fits."));
+            pump(&mut daemon, &mut heard).await;
+            tidied(&mut daemon, &mut heard).await;
+            assert!(folder.is_dir(), "open, its folder stays for the human");
+            prompts_of(&agents, 0);
+
+            let (answer, mut marked) = oneshot::channel();
+            daemon.asked(
+                key,
+                ChatRequest::ResolveChat {
+                    chat: opened.number,
+                    answer,
+                },
+            );
+            marked.try_recv().unwrap().unwrap();
+            tidied(&mut daemon, &mut heard).await;
+
+            assert!(!folder.exists(), "its folder is gone");
+            assert!(!daemon.ends_sketch(sketch), "it ended");
+            let kept = crate::testing::run_git(
+                &app,
+                &["for-each-ref", "--format=%(refname)", "refs/cox/discarded"],
+            )
+            .unwrap();
+            let kept = kept.trim();
+            assert!(!kept.is_empty(), "what it changed is kept as a ref");
+            let shows =
+                |file: &str| crate::testing::run_git(&app, &["show", &format!("{kept}:{file}")]);
+            assert_eq!(shows("list.txt").unwrap(), "one\ntwo\n");
+            assert_eq!(shows("notes.txt").unwrap(), "what it found\n");
+            let sources = home
+                .join("shop")
+                .join(crate::raw::PROJECT_RAW)
+                .join(sketch::SOURCES);
+            let source: Vec<String> = std::fs::read_dir(&sources)
+                .unwrap()
+                .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
+                .collect();
+            assert_eq!(source.len(), 1, "{source:?}");
+            assert!(source[0].contains("Tried it: two fits."), "{source:?}");
+            assert!(source[0].contains(kept), "{source:?}");
+            let ended = format!("The sketch \"Try\" (chat {}) ended: ", opened.number);
+            assert!(
+                notes_of(&mut daemon, key)
+                    .iter()
+                    .any(|note| note.starts_with(&ended) && note.contains(kept)),
+                "the chat that ran it is told where it is kept"
+            );
+            assert_eq!(resolved(&daemon, sketch), Some(ResolvedBy::Agent));
+            assert_eq!(
+                prompts_of(&agents, 0),
+                Vec::<String>::new(),
+                "no agent is asked anything"
+            );
+
+            // Looked at again, there is nothing left to end.
+            daemon.tidy_worktrees(Instant::now(), true);
+            tidied(&mut daemon, &mut heard).await;
+            assert_eq!(std::fs::read_dir(&sources).unwrap().count(), 1);
+        });
+    }
+
+    #[test]
+    fn a_sketch_started_beside_a_chat_stays_once_done_for_the_human_to_end() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let sketch = daemon
+                .start_sketch(key, Sketch::Empty, None, "try")
+                .unwrap()
+                .0;
+            pump(&mut daemon, &mut heard).await;
+            let folder = daemon.sketch_of(sketch).unwrap().1;
+            turn_ends(&agents, 1, Some("Tried it."));
+            pump(&mut daemon, &mut heard).await;
+
+            daemon.resolve(sketch, ResolvedBy::Human);
+            tidied(&mut daemon, &mut heard).await;
+
+            assert!(folder.is_dir(), "its folder stays");
+            assert!(daemon.ends_sketch(sketch), "for the human to end");
         });
     }
 
