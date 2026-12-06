@@ -12,7 +12,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use cox_core::store::{Resolved, ResolvedBy};
+use cox_core::store::{ChatId, Resolved, ResolvedBy};
 
 use super::{Daemon, Slot, State, at_work, working};
 use crate::chat::conversation::Conversation;
@@ -21,8 +21,9 @@ use crate::chat::conversation::Conversation;
 /// stands now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Turned {
-    /// Its agent went back to work by itself, while it was done.
-    Back,
+    /// Its agent went back to work by itself, while it was done: it stood
+    /// as `was` as the daemon last looked, and stands as `now`.
+    Back { was: State, now: State },
 }
 
 impl Turned {
@@ -31,9 +32,82 @@ impl Turned {
     pub(super) fn of(slot: &Slot, conversation: &Conversation) -> Option<Self> {
         let state = conversation.state();
         match slot.resolved {
-            Some(_) if !at_work(slot.state) && at_work(state) => Some(Self::Back),
+            Some(_) if !at_work(slot.state) && at_work(state) => Some(Self::Back {
+                was: slot.state,
+                now: state,
+            }),
             _ => None,
         }
+    }
+}
+
+/// Why a chat marked done is reopened, as Cox's log says it, so that a
+/// chat found open again can be followed back to what opened it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reopens {
+    /// The human reopened it from its menu.
+    Human,
+    /// The human sent a line in it.
+    Submitted,
+    /// The human sent a line in it, and it runs on another machine.
+    SubmittedAway,
+    /// A line its home sent arrives in it, as it runs here for another
+    /// machine.
+    HomeLine,
+    /// The agent that opened it sent it a line, with `agent_continue`.
+    Continued,
+    /// The standing thread passed word to it.
+    Word,
+    /// The reports of the chats its agent opened reach it.
+    Reports,
+    /// CI ended on a pull request it opened, which its agent is told.
+    CiEnded,
+    /// Its agent is asked to sum up the sketch that ends.
+    SketchSummed,
+    /// A sketch ended, and it goes on with what the sketch came to.
+    SketchEnded,
+    /// It was cut off as coxd went, and goes on.
+    Resumed,
+    /// Its agent is asked to keep what it learned in the wiki.
+    WikiSave,
+    /// Its agent went back to work by itself (see [`Turned::Back`]).
+    TurnedBack { was: State, now: State },
+}
+
+impl Reopens {
+    /// How the log names it, as its `cause`.
+    pub(super) const fn word(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Submitted => "submitted",
+            Self::SubmittedAway => "submitted_away",
+            Self::HomeLine => "home_line",
+            Self::Continued => "continued",
+            Self::Word => "word",
+            Self::Reports => "reports",
+            Self::CiEnded => "ci_ended",
+            Self::SketchSummed => "sketch_summed",
+            Self::SketchEnded => "sketch_ended",
+            Self::Resumed => "resumed",
+            Self::WikiSave => "wiki_save",
+            Self::TurnedBack { .. } => "turned_back",
+        }
+    }
+
+    /// How the chat stood and stands, when it is reopened for that alone.
+    const fn states(self) -> Option<(State, State)> {
+        match self {
+            Self::TurnedBack { was, now } => Some((was, now)),
+            _ => None,
+        }
+    }
+}
+
+/// Who marked a chat done, as the log names them.
+const fn by_word(by: ResolvedBy) -> &'static str {
+    match by {
+        ResolvedBy::Human => "human",
+        ResolvedBy::Agent => "agent",
     }
 }
 
@@ -52,6 +126,14 @@ impl Daemon {
         }
         let resolved = Resolved::now(by);
         slot.resolved = Some(resolved);
+        tracing::info!(
+            chat = slot.kept.map(ChatId::number),
+            key,
+            name = %slot.name,
+            by = by_word(by),
+            state = ?slot.state,
+            "a chat is marked done"
+        );
         slot.unread = false;
         slot.pulls.seen();
         // Its agent no longer hears of CI that ended in a line of its own.
@@ -148,20 +230,47 @@ impl Daemon {
         Ok(done)
     }
 
-    /// Reopens the chat `key`, if it was marked done.
-    pub(super) fn reopen(&mut self, key: u64) {
+    /// Reopens the chat `key`, if it was marked done, for `why`, which the
+    /// log keeps; answers whether it was.
+    pub(super) fn reopen(&mut self, key: u64, why: Reopens) -> bool {
         let store = Rc::clone(&self.store);
         let Some(slot) = self.slot_mut(key) else {
-            return;
+            return false;
         };
-        if slot.resolved.take().is_none() {
-            return;
-        }
+        let Some(resolved) = slot.resolved.take() else {
+            return false;
+        };
+        let states = why.states();
+        tracing::info!(
+            chat = slot.kept.map(ChatId::number),
+            key,
+            name = %slot.name,
+            cause = why.word(),
+            by = by_word(resolved.by),
+            done_at = %marked_at(resolved),
+            was = states.map(|(was, _)| tracing::field::debug(was)),
+            now = states.map(|(_, now)| tracing::field::debug(now)),
+            "a chat marked done is reopened"
+        );
         if let Some(kept) = slot.kept
             && let Err(error) = store.resolve_chat(kept, None)
         {
             tracing::error!("that the chat is reopened is not kept: {error:#}");
         }
+        true
+    }
+
+    /// Says in the log that the chat `key`, reopened for `why` to take a
+    /// line, did not take it: it is open with no turn of that line.
+    pub(super) fn reopened_untold(&self, key: u64, why: Reopens) {
+        let slot = self.slot(key);
+        tracing::warn!(
+            chat = slot.and_then(|slot| slot.kept).map(ChatId::number),
+            key,
+            name = slot.map(|slot| slot.name.as_str()),
+            cause = why.word(),
+            "a chat reopened for a line did not take it"
+        );
     }
 
     /// Reopens each chat of `turns` whose agent went back to work by
@@ -171,7 +280,9 @@ impl Daemon {
         self.rest_resolved();
         for (key, turned) in turns {
             match turned {
-                Turned::Back => self.reopen(key),
+                Turned::Back { was, now } => {
+                    self.reopen(key, Reopens::TurnedBack { was, now });
+                }
             }
         }
     }
@@ -191,4 +302,11 @@ impl Daemon {
             }
         }
     }
+}
+
+/// When `resolved` was marked, as the log says it: the time, or the
+/// milliseconds kept, when they are no time.
+fn marked_at(resolved: Resolved) -> String {
+    jiff::Timestamp::from_millisecond(resolved.at)
+        .map_or_else(|_| resolved.at.to_string(), |at| at.to_string())
 }

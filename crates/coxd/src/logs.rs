@@ -147,7 +147,7 @@ pub fn init(directory: Option<&Path>) -> Option<PathBuf> {
 /// What keeps what Cox says in `file`: one JSON object a line, with the
 /// spans it was said in, such as its chat's, and the file and line of
 /// Cox's code it was said at.
-fn kept<S>(file: File) -> impl Layer<S>
+pub(crate) fn kept<S>(file: File) -> impl Layer<S>
 where
     S: Subscriber + for<'span> LookupSpan<'span>,
 {

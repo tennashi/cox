@@ -9,7 +9,7 @@ use std::rc::Rc;
 use cox_core::goal::Goal;
 use cox_core::store::Named;
 
-use super::{Daemon, Ends, NAME_LENGTH, Sketching, Whose, make_sketch, working};
+use super::{Daemon, Ends, NAME_LENGTH, Reopens, Sketching, Whose, make_sketch, working};
 use crate::agent;
 use crate::agent::mcp::{OpenedChat, Waited};
 use crate::agent::setup::{Policy, Setup, keeps_in_wiki};
@@ -197,7 +197,7 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(key) {
             slot.ending = Some((Ends::Summing, ending));
         }
-        self.go_on(key, &line);
+        self.go_on(key, &line, Reopens::SketchSummed);
         let asked = self
             .chat(key)
             .is_some_and(|chat| working(chat.conversation().state()));
@@ -311,7 +311,7 @@ impl Daemon {
             ];
             match workflow::say(text, &values) {
                 Some(line) => {
-                    self.go_on(goes_on, &line);
+                    self.go_on(goes_on, &line, Reopens::SketchEnded);
                 }
                 None => {
                     if let Some(chat) = self.chat(goes_on) {
