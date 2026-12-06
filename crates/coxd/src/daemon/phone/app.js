@@ -1079,8 +1079,10 @@ function openSettings(agent) {
 // A row is `{ kind: "chat", row, depth, fold }`, `fold` being `null` with
 // no chat under it, `"open"`, or `{ below }`, every chat under it, which
 // the fold hides; or `{ kind: "done", under, depth, count, open }`.
-// `folds.folded` and `folds.doneOpen` hold the numbers the chats folded,
-// and those whose "n done" is open, are kept by. `settled` is how many
+// A chat with chats under it is folded until the human opens it:
+// `folds.opened` and `folds.doneOpen` hold the numbers the chats opened,
+// and those whose "n done" is open, are kept by. One coxd does not keep
+// yet has no number to open it by, and stays open. `settled` is how many
 // top chats are settled, and `trees` whether any chat is under another.
 function listRows(chats, folds) {
   const keys = new Set(chats.map((row) => row.key));
@@ -1097,7 +1099,7 @@ function listRows(chats, folds) {
   const rows = [];
   const tree = (row, depth) => {
     const mine = under(row);
-    const folded = mine.length > 0 && folds.folded.has(row.kept);
+    const folded = mine.length > 0 && row.kept !== null && !folds.opened.has(row.kept);
     rows.push({ kind: "chat", row, depth, fold: mine.length === 0 ? null : folded ? { below: below(row) } : "open" });
     if (folded) return;
     for (const kid of mine) if (!settled(kid)) tree(kid, depth + 1);
@@ -1114,26 +1116,29 @@ function listRows(chats, folds) {
   return { rows, live, settled: done.length, trees: kids.size > 0 };
 }
 
-// What the human folded in the lists of chats, by the numbers the chats
+// What the human opened in the lists of chats, by the numbers the chats
 // are kept by, as a chat's key names it for one run of coxd only: the
-// chats whose trees are folded, and those whose "n done" is open. The
+// chats whose trees are open, and those whose "n done" is open. The
 // phone keeps them itself, across the page's loads, apart from the
 // window's.
-const FOLDS = "chats.folds";
+const FOLDS = "chats.opened";
 const folds = (() => {
   let kept = {};
   try {
     kept = JSON.parse(localStorage.getItem(FOLDS)) || {};
+    // What the page kept when a chat stood open until the human folded
+    // it, which says nothing of what they opened.
+    localStorage.removeItem("chats.folds");
   } catch (_) {
-    // Nothing kept, or nothing this page can read: nothing is folded.
+    // Nothing kept, or nothing this page can read: nothing is open.
   }
   const numbers = (list) => new Set(Array.isArray(list) ? list.filter(Number.isInteger) : []);
-  return { folded: numbers(kept.folded), doneOpen: numbers(kept.doneOpen) };
+  return { opened: numbers(kept.opened), doneOpen: numbers(kept.doneOpen) };
 })();
 
 function keepFolds() {
   try {
-    localStorage.setItem(FOLDS, JSON.stringify({ folded: [...folds.folded], doneOpen: [...folds.doneOpen] }));
+    localStorage.setItem(FOLDS, JSON.stringify({ opened: [...folds.opened], doneOpen: [...folds.doneOpen] }));
   } catch (_) {
     // They hold for this load of the page all the same.
   }
@@ -1148,11 +1153,11 @@ function toggleFold(set, row) {
   draw();
 }
 
-// Forgets the folds of the chats `kept` does not hold the numbers of,
+// Forgets what was opened of the chats `kept` does not hold the numbers of,
 // which are gone.
 function forgetFolds(kept) {
   let forgot = false;
-  for (const set of [folds.folded, folds.doneOpen]) {
+  for (const set of [folds.opened, folds.doneOpen]) {
     for (const id of [...set]) if (!kept.has(id)) forgot = set.delete(id) || forgot;
   }
   if (forgot) keepFolds();
@@ -1176,7 +1181,7 @@ function foldMark(row, fold) {
   return el("button", {
     type: "button", class: "fold-mark", "aria-expanded": String(open),
     "aria-label": `The chats ${row.name} opened`,
-    onclick: () => toggleFold(folds.folded, row),
+    onclick: () => toggleFold(folds.opened, row),
   }, open ? "▾" : "▸");
 }
 
@@ -1278,7 +1283,7 @@ function drawHome() {
       const project = listing.projects[index];
       const id = project.id === null ? "home" : String(project.id);
       const list = listRows(listing.chats.filter((row) => row.project === index),
-        { folded: folds.folded, doneOpen: folds.doneOpen, resolvedOpen: resolvedOpen.has(id) });
+        { opened: folds.opened, doneOpen: folds.doneOpen, resolvedOpen: resolvedOpen.has(id) });
       // Only a list with a chat under another keeps room for the marks
       // that fold them.
       const chats = list.trees ? "chats trees" : "chats";
