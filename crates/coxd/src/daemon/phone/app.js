@@ -439,6 +439,7 @@ function hear(told) {
   if (told === null || typeof told !== "object") return;
   if (told.Listing) {
     listing = told.Listing;
+    forgetFolds(new Set(listing.chats.concat(listing.archived).map((row) => row.kept)));
     // What goes on changed with the list, and who waits for the human.
     readActivity();
     if (toThread()) return;
@@ -1115,15 +1116,46 @@ function listRows(chats, folds) {
 
 // What the human folded in the lists of chats, by the numbers the chats
 // are kept by, as a chat's key names it for one run of coxd only: the
-// chats whose trees are folded, and those whose "n done" is open.
-const folds = { folded: new Set(), doneOpen: new Set() };
+// chats whose trees are folded, and those whose "n done" is open. The
+// phone keeps them itself, across the page's loads, apart from the
+// window's.
+const FOLDS = "chats.folds";
+const folds = (() => {
+  let kept = {};
+  try {
+    kept = JSON.parse(localStorage.getItem(FOLDS)) || {};
+  } catch (_) {
+    // Nothing kept, or nothing this page can read: nothing is folded.
+  }
+  const numbers = (list) => new Set(Array.isArray(list) ? list.filter(Number.isInteger) : []);
+  return { folded: numbers(kept.folded), doneOpen: numbers(kept.doneOpen) };
+})();
+
+function keepFolds() {
+  try {
+    localStorage.setItem(FOLDS, JSON.stringify({ folded: [...folds.folded], doneOpen: [...folds.doneOpen] }));
+  } catch (_) {
+    // They hold for this load of the page all the same.
+  }
+}
 
 // Puts the chat `row` in `set`, of `folds`, or takes it out if it is
 // there. One coxd does not keep yet has no number to keep it by.
 function toggleFold(set, row) {
   if (row.kept === null) return;
   if (!set.delete(row.kept)) set.add(row.kept);
+  keepFolds();
   draw();
+}
+
+// Forgets the folds of the chats `kept` does not hold the numbers of,
+// which are gone.
+function forgetFolds(kept) {
+  let forgot = false;
+  for (const set of [folds.folded, folds.doneOpen]) {
+    for (const id of [...set]) if (!kept.has(id)) forgot = set.delete(id) || forgot;
+  }
+  if (forgot) keepFolds();
 }
 
 // How far a row stands in for each chat it is under, in pixels, and the
