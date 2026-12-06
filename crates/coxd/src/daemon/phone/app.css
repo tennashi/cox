@@ -295,7 +295,47 @@ button.pill:active { background: var(--hover); }
 .chats .new .plus { width: 8px; text-align: center; }
 .chats.resolved { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--border); }
 .chats.resolved .new button { font-size: 13px; gap: 4px; }
-.chats.resolved li:not(.new) a { padding-left: 24px; }
+.chats.resolved:not(.trees) li:not(.new) a { padding-left: 24px; }
+/* A list with a chat under another, as the window's list draws the
+   trees: a row stands in by how many chats it is under, after the mark
+   that folds the chats under it, as wide as a finger, or its room. */
+.chats .fold-mark { display: none; }
+.chats.trees li:not(.new) { display: flex; align-items: center; padding-left: var(--indent, 0); }
+.chats.trees .fold-mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  font-size: 16px;
+  color: var(--faint);
+}
+.chats.trees button.fold-mark:active { background: var(--hover); color: var(--foreground); }
+.chats.trees a { flex: 1; min-width: 0; padding-left: 0; }
+/* What a folded row tells of the chats under it: their dots, smaller
+   than its own, and how many they are. */
+.chats .below { flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 400; color: var(--faint); }
+.chats .below .dots { display: flex; align-items: center; gap: 3px; }
+.chats .below .dot { width: 6px; height: 6px; }
+/* "n done", under the dots of the chats beside it. */
+.chats .done button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-left: 32px;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  font-size: 13px;
+  color: var(--faint);
+}
+.chats .done button:active { background: var(--hover); color: var(--foreground); }
 .small { flex-shrink: 0; font-size: 12px; color: var(--dim); }
 .empty { color: var(--faint); font-size: 14px; padding: 12px 4px; }
 
