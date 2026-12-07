@@ -115,8 +115,13 @@ impl Daemon {
     /// Marks the chat `key` done, by `by`, unless it is: its agent stops,
     /// and closes once its turn is not running (see
     /// [`Self::rest_resolved`]). The chats its agent opened that are
-    /// neither at work nor asking the human are marked done with it.
+    /// neither at work nor asking the human are marked done with it. The
+    /// standing thread, which is no piece of work, is never marked done,
+    /// whoever asks, as a phone's page could.
     pub(super) fn resolve(&mut self, key: u64, by: ResolvedBy) {
+        if self.standing_is(key) {
+            return;
+        }
         let store = Rc::clone(&self.store);
         let Some(slot) = self.slot_mut(key) else {
             return;

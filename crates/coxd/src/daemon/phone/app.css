@@ -84,6 +84,40 @@ main {
 .icon-button:active { background: var(--hover); color: var(--foreground); }
 #push-button.on { color: var(--accent); background: var(--accent-ground); }
 
+/* The menu under the head's "⋯", as the window's menu of a chat: what
+   to do with the chat, each on a row as tall as a finger. */
+#more-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 50px);
+  right: 8px;
+  z-index: 3;
+  min-width: 180px;
+  max-width: calc(100vw - 16px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+#more-menu button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  white-space: nowrap;
+}
+#more-menu button:active { background: var(--hover); }
+#more-menu button:disabled { opacity: 0.6; }
+#more-menu button.armed { color: var(--asking); }
+#more-button[aria-expanded="true"] { background: var(--hover); color: var(--foreground); }
+
 /* The chat shown, as the head of the window's panel names it. */
 #switcher {
   flex: 1;
@@ -296,6 +330,8 @@ button.pill:active { background: var(--hover); }
 .chats.resolved { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--border); }
 .chats.resolved .new button { font-size: 13px; gap: 4px; }
 .chats.resolved:not(.trees) li:not(.new) a { padding-left: 24px; }
+/* "Archived", at the foot of the list, past the projects. */
+.chats.archived { margin: 20px 0 0; padding: 8px 0 0; }
 /* A list with a chat under another, as the window's list draws the
    trees: a row stands in by how many chats it is under, after the mark
    that folds the chats under it, as wide as a finger, or its room. */
