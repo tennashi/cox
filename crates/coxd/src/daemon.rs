@@ -5653,6 +5653,47 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_put_away_is_found_by_the_number_it_is_kept_by_to_bring_it_back() {
+        let home = TempDir::new();
+        let (store, chat) = one_chat(&home);
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+        daemon.act(ToDaemon::Archive {
+            key,
+            archived: true,
+        });
+
+        // As a phone's page names it, which holds no key of its own.
+        let found = key_of(&mut daemon, chat);
+        daemon.act(ToDaemon::Archive {
+            key: found,
+            archived: false,
+        });
+
+        assert_eq!(found, key);
+        assert!(!kept_chat(&store, chat).archived);
+        assert!(daemon.chats.iter().any(|slot| slot.key == key));
+    }
+
+    #[test]
+    fn the_standing_thread_is_not_marked_done() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, _heard) = played_daemon(&home, &agents);
+            let key = daemon.standing_made().unwrap();
+
+            daemon.act(ToDaemon::Resolve {
+                key,
+                resolved: true,
+            });
+
+            assert_eq!(daemon.slot(key).unwrap().resolved, None);
+        });
+    }
+
+    #[test]
     fn no_chat_opens_in_a_project_whose_folder_is_gone() {
         let home = TempDir::new();
         let gone = home.join("gone");

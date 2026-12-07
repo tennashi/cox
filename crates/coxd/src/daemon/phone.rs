@@ -1730,7 +1730,9 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::AnswerKeep { key, .. }
         | ToDaemon::Set { key, .. }
         | ToDaemon::StartSketch { key, .. }
-        | ToDaemon::EndSketch { key, .. } => Some(Done::In(key)),
+        | ToDaemon::EndSketch { key, .. }
+        | ToDaemon::Resolve { key, .. }
+        | ToDaemon::Archive { key, .. } => Some(Done::In(key)),
         ToDaemon::NewChat { .. } | ToDaemon::NewProjectAside | ToDaemon::Unbook { .. } => {
             Some(Done::Apart)
         }
@@ -3559,6 +3561,56 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn does_what_the_menu_of_a_chat_does_in_the_chat_kept_as_named() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let posted = |path: &str, said: &str| {
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     Origin: http://x\r\nX-Cox: phone\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{said}",
+                    said.len()
+                )
+            };
+            for (said, does) in [
+                (
+                    r#"{"Resolve":{"key":7,"resolved":true}}"#,
+                    ToDaemon::Resolve {
+                        key: 3,
+                        resolved: true,
+                    },
+                ),
+                (
+                    r#"{"Archive":{"key":7,"archived":false}}"#,
+                    ToDaemon::Archive {
+                        key: 3,
+                        archived: false,
+                    },
+                ),
+            ] {
+                let unnamed = ask(port, &posted("/act", said), "").await;
+                assert!(unnamed.starts_with("HTTP/1.1 400"), "{unnamed}");
+                let request = posted("/act?kept=12", said);
+                let done = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+                let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+                    panic!("coxd is not asked the key of the chat kept as 12");
+                };
+                answer.send(Some(3)).unwrap();
+                let done = done.await.unwrap();
+                assert!(done.starts_with("HTTP/1.1 204"), "{done}");
+                let Some(Internal::Act { message }) = heard.recv().await else {
+                    panic!("coxd is not told what the page did");
+                };
+                assert_eq!(message, does, "in the chat kept as 12, not the page's key");
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(10), test)
+            .await
+            .expect("the page answers");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn reaches_a_chat_by_the_number_it_is_kept_by_alone() {
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
@@ -4232,10 +4284,26 @@ mod tests {
         assert_eq!(done(ToDaemon::Unbook { wake: 1 }), May::Apart);
         assert_eq!(done(ToDaemon::NewProject), May::Not);
         assert_eq!(done(ToDaemon::Open { folder: None }), May::Not);
+        // A chat is marked done and reopened, put away and brought back,
+        // as from the window's menu of it.
+        assert_eq!(
+            done(ToDaemon::Resolve {
+                key: 1,
+                resolved: true
+            }),
+            May::InChat(1)
+        );
         assert_eq!(
             done(ToDaemon::Archive {
                 key: 1,
-                archived: true
+                archived: false
+            }),
+            May::InChat(1)
+        );
+        assert_eq!(
+            done(ToDaemon::Rename {
+                key: 1,
+                name: "Renamed".to_owned()
             }),
             May::Not
         );

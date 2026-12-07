@@ -66,6 +66,8 @@ const head = {
   plan: document.getElementById("plan"),
   pulse: document.getElementById("pulse"),
   lost: document.getElementById("lost"),
+  more: document.getElementById("more-button"),
+  moreMenu: document.getElementById("more-menu"),
 };
 
 let listing = null;
@@ -1239,6 +1241,27 @@ function resolvedGroup(id, chats, list) {
     list.rows.slice(list.live).map(treeRow));
 }
 
+// Whether the human unfolded "Archived", folded until they tap it, as
+// the window's.
+let archivedOpen = false;
+
+// "Archived", at the foot of the list of chats, if the human archived a
+// chat, as the window's list has it: a tap unfolds the archived chats,
+// each with its project's name, and another folds them again. A row
+// opens the chat, whose menu brings it back.
+function archivedGroup() {
+  if (!listing.archived.length) return null;
+  const toggle = () => {
+    archivedOpen = !archivedOpen;
+    draw();
+  };
+  return el("ul", { class: "chats resolved archived" },
+    el("li", { class: "new" },
+      el("button", { type: "button", "aria-expanded": String(archivedOpen), onclick: toggle },
+        `Archived (${listing.archived.length})`, el("span", { class: "fold" }, archivedOpen ? "▴" : "▾"))),
+    archivedOpen ? listing.archived.map((row) => chatRow(row, { project: true })) : null);
+}
+
 // The map of the project at `index`, on its shelf: a button that opens it
 // over the list. It is asked by the project, not by one of its chats,
 // as a chat may work in a folder of its own, a sketch's or a worktree's,
@@ -1260,6 +1283,7 @@ function drawHome() {
   compose.mapButton.hidden = true;
   compose.sketchButton.hidden = true;
   compose.sketch.hidden = true;
+  drawMore(null);
   drawHead(null);
   document.title = APP;
   if (side === "activity") {
@@ -1311,6 +1335,8 @@ function drawHome() {
     shelves.push(el("ul", { class: "chats new-project" }, el("li", { class: "new" },
       el("button", { type: "button", onclick: (event) => newProject(event.currentTarget) },
         el("span", { class: "plus" }, "+"), "New project"))));
+    const archived = archivedGroup();
+    if (archived) shelves.push(archived);
   }
   main.replaceChildren(...shelves);
 }
@@ -1330,6 +1356,7 @@ function drawChat() {
   drawChangesButton();
   if (work) findSketching(work);
   drawSketchButton();
+  drawMore(work);
   if (row) drawCompose(row);
   if (listing && !row) {
     main.replaceChildren(chat.thread
@@ -1373,6 +1400,90 @@ function drawChat() {
   if (pulse.jump) pulseJump();
   else if (atEnd) window.scrollTo(0, document.body.scrollHeight);
 }
+
+// What the human does with the chat of `row` besides talking in it, as
+// the window's menu of a chat offers it: marking it done, "Resolve", or
+// reopening one marked done; and putting it away, "Archive". A chat put
+// away is brought back, as a click on it under the window's "Archived"
+// does. Each is `{ name, message, twice, leaves }`: what coxd is told;
+// whether it takes a second tap, as marking done a chat at work, which
+// stops its turn; and whether the chat leaves the list the human reads,
+// so that the page goes back to it.
+function chatActions(row) {
+  const key = row.key;
+  if (listing.archived.includes(row)) {
+    return [{ name: "Bring back", message: { Archive: { key, archived: false } } }];
+  }
+  return [
+    row.resolved
+      ? { name: "Reopen", message: { Resolve: { key, resolved: false } } }
+      : { name: "Resolve", message: { Resolve: { key, resolved: true } }, twice: working(chat.state || row.state), leaves: true },
+    { name: "Archive", message: { Archive: { key, archived: true } }, leaves: true },
+  ];
+}
+
+// The head's "⋯" and the menu under it, for the chat of `row`, one coxd
+// keeps, or neither for none, as on the top and in the standing thread.
+// An open menu is drawn again only as what it offers changes, so that a
+// tap half done on it holds.
+function drawMore(row) {
+  const actions = row && row.kept !== null ? chatActions(row) : [];
+  head.more.hidden = !actions.length;
+  if (!actions.length) head.moreMenu.hidden = true;
+  head.more.setAttribute("aria-expanded", String(!head.moreMenu.hidden));
+  if (head.moreMenu.hidden) return;
+  const offers = JSON.stringify(actions);
+  if (head.moreMenu.dataset.offers === offers) return;
+  head.moreMenu.dataset.offers = offers;
+  head.moreMenu.replaceChildren(...actions.map(actionButton));
+}
+
+// What the menu offers, as `chatActions` tells it: a tap does it, or,
+// of one that takes two, the second within a few seconds, as a sketch's
+// ending.
+function actionButton(action) {
+  const button = el("button", { type: "button", role: "menuitem" }, action.name);
+  let armed = null;
+  button.addEventListener("click", async () => {
+    if (action.twice && !armed) {
+      button.textContent = `Tap again: ${action.name}`;
+      button.classList.add("armed");
+      armed = setTimeout(() => {
+        armed = null;
+        button.textContent = action.name;
+        button.classList.remove("armed");
+      }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    button.disabled = true;
+    const done = await act(action.message);
+    closeMore();
+    // The chat is under "Resolved" or "Archived" from now on: back to
+    // the list of chats, where the human goes on.
+    if (done && action.leaves) location.hash = SIDES.chats;
+  });
+  return button;
+}
+
+function closeMore() {
+  head.moreMenu.hidden = true;
+  delete head.moreMenu.dataset.offers;
+  head.more.setAttribute("aria-expanded", "false");
+}
+head.more.addEventListener("click", () => {
+  if (!head.moreMenu.hidden) {
+    closeMore();
+    return;
+  }
+  head.moreMenu.hidden = false;
+  draw();
+});
+// A tap anywhere else closes the menu.
+document.addEventListener("click", (event) => {
+  if (head.moreMenu.hidden || head.more.contains(event.target) || head.moreMenu.contains(event.target)) return;
+  closeMore();
+});
 
 // The goal over the conversation, as the window's bar: what it is, and,
 // while the agent works toward it, a mark for each turn a line gets.
@@ -3977,6 +4088,7 @@ function leave() {
   compose.goal.hidden = true;
   compose.sketch.hidden = true;
   compose.failed.hidden = true;
+  closeMore();
   say("");
 }
 window.addEventListener("hashchange", () => {
