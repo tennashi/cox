@@ -252,6 +252,23 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_of_the_waiting_picture_leaves_it_for_the_stage() {
+        let stage = Viewport {
+            width: 682,
+            height: 786,
+            scale: 2.0,
+        };
+        let mut shared = Shared::new("cox://wiki/", Some(stage));
+        shared.told = true;
+        shared.frame = Some(frame(1364, 1572));
+        let copy = shared.frame.clone().unwrap();
+        assert_eq!((copy.width, copy.height), (1364, 1572));
+        assert!(shared.take_frame().is_some());
+        // Taken, it waits no more.
+        assert!(shared.frame.is_none());
+    }
+
+    #[test]
     fn a_page_is_made_at_the_size_the_stage_last_told() {
         let stage = Viewport {
             width: 682,

@@ -89,6 +89,7 @@ use crate::viewport::{Resizing, StageSize, Viewport};
 
 /// One picture CEF painted: the whole view, or the whole popup, in BGRA,
 /// in device pixels.
+#[derive(Clone)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -755,6 +756,14 @@ impl Browser {
     #[must_use]
     pub fn take_frame(&self) -> Option<Frame> {
         self.shared().take_frame()
+    }
+
+    /// A copy of the newest picture CEF painted that the stage has not
+    /// taken, if there is one, for a look at the page from away from the
+    /// window: the picture stays for the stage to take.
+    #[must_use]
+    pub fn waiting_frame(&self) -> Option<Frame> {
+        self.shared().frame.clone()
     }
 
     /// The cursor the page asks for where the mouse is, which the stage
