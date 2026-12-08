@@ -28,7 +28,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 38;
+const VERSION: i64 = 39;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -327,6 +327,24 @@ CREATE TABLE wakes (
     why TEXT NOT NULL,
     booked INTEGER NOT NULL
 );
+-- The human's habits, which Cox tells the standing thread: how they would
+-- have it work, said once. One the human or the thread took back is
+-- deleted. A number is never given twice, so that one the thread still
+-- holds names no later habit. No chat is named: the habits are the
+-- human's, and outlive the chat under the thread.
+CREATE TABLE habits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- The habit, in one rule, as whoever wrote it last wrote it.
+    text TEXT NOT NULL,
+    -- Who wrote `text`: the human, in the window or on a phone, or the
+    -- thread's agent, with keep_habit.
+    by TEXT NOT NULL CHECK (by IN ('human', 'thread')),
+    -- The human's words the thread wrote it from, as they wrote them in
+    -- the thread; none when the human wrote it.
+    said TEXT CHECK ((by = 'thread') = (said IS NOT NULL)),
+    -- When `text` was written, in milliseconds since the epoch.
+    kept INTEGER NOT NULL
+);
 ";
 
 /// What makes the tables of each earlier version into those of the next:
@@ -508,6 +526,13 @@ const UPGRADES: &[&str] = &[
          booked INTEGER NOT NULL
      );",
     r#"CREATE INDEX woke ON entries (chat, entry ->> '$.wake.at') WHERE entry LIKE '{"wake":%';"#,
+    "CREATE TABLE habits (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         text TEXT NOT NULL,
+         by TEXT NOT NULL CHECK (by IN ('human', 'thread')),
+         said TEXT CHECK ((by = 'thread') = (said IS NOT NULL)),
+         kept INTEGER NOT NULL
+     );",
 ];
 
 /// The columns [`kept_chat`] reads a chat from.
@@ -660,6 +685,44 @@ pub struct BookedWake {
     pub why: String,
     /// When it was booked, in milliseconds since the epoch.
     pub booked: i64,
+}
+
+/// A habit of the human's: how they would have the standing thread work,
+/// said once, told to the thread with its lines and shown in the human's
+/// list.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Habit {
+    /// The number it is kept by, as the thread and the human name it to
+    /// change or remove it: never given twice.
+    pub id: i64,
+    /// The habit, in one rule.
+    pub text: String,
+    /// Who wrote `text`.
+    pub by: Wrote,
+    /// When `text` was written, in milliseconds since the epoch.
+    pub kept: i64,
+}
+
+/// Who wrote a habit's text, kept as the columns `by` and `said`. A
+/// habit the thread wrote always carries the human's words it came from,
+/// and one the human wrote never does. On the wire as `"Human"` or
+/// `{"Thread":{"said":"…"}}`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Wrote {
+    /// The human, in the window or on a phone.
+    Human,
+    /// The standing thread's agent, from the human's words `said`.
+    Thread { said: String },
+}
+
+impl Wrote {
+    /// The columns `by` and `said` it is kept as.
+    fn columns(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::Human => ("human", None),
+            Self::Thread { said } => ("thread", Some(said)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1378,6 +1441,75 @@ impl Store {
         Ok(self
             .connection
             .execute("DELETE FROM wakes WHERE id = ?1", [id])?
+            == 1)
+    }
+
+    /// The human's habits, the first kept first.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn habits(&self) -> anyhow::Result<Vec<Habit>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, text, said, kept FROM habits ORDER BY id")?;
+        let habits = statement.query_map([], |row| {
+            Ok(Habit {
+                id: row.get(0)?,
+                text: row.get(1)?,
+                by: row
+                    .get::<_, Option<String>>(2)?
+                    .map_or(Wrote::Human, |said| Wrote::Thread { said }),
+                kept: row.get(3)?,
+            })
+        })?;
+        Ok(habits.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps a new habit, `text`, which `by` wrote at `at`, in
+    /// milliseconds since the epoch.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn keep_habit(&self, text: &str, by: &Wrote, at: i64) -> anyhow::Result<Habit> {
+        let (who, said) = by.columns();
+        self.connection.execute(
+            "INSERT INTO habits (text, by, said, kept) VALUES (?1, ?2, ?3, ?4)",
+            params![text, who, said, at],
+        )?;
+        Ok(Habit {
+            id: self.connection.last_insert_rowid(),
+            text: text.to_owned(),
+            by: by.clone(),
+            kept: at,
+        })
+    }
+
+    /// Changes the habit `id` to `text`, which `by` wrote at `at`.
+    /// Answers whether there was such a habit.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn change_habit(&self, id: i64, text: &str, by: &Wrote, at: i64) -> anyhow::Result<bool> {
+        let (who, said) = by.columns();
+        Ok(self.connection.execute(
+            "UPDATE habits SET text = ?1, by = ?2, said = ?3, kept = ?4 WHERE id = ?5",
+            params![text, who, said, at, id],
+        )? == 1)
+    }
+
+    /// Forgets the habit `id`, as the human or the thread took it back.
+    /// Answers whether it was kept.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn remove_habit(&self, id: i64) -> anyhow::Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM habits WHERE id = ?1", [id])?
             == 1)
     }
 
@@ -3933,7 +4065,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP INDEX woke;
+                "DROP TABLE habits;
+                 DROP INDEX woke;
                  DROP TABLE wakes;
                  DROP TABLE standing;
                  DROP TABLE guests;
@@ -6330,6 +6463,76 @@ mod tests {
         assert!(store.unbook_wake(later.id).unwrap());
         let next = store.book_wake(3_000, "look again", 30).unwrap();
         assert!(next.id > later.id, "no number names two wakes");
+    }
+
+    #[test]
+    fn a_habit_is_kept_until_it_is_removed_and_its_number_is_given_once() {
+        let store = Store::in_memory().unwrap();
+        assert_eq!(store.habits().unwrap(), []);
+        let learned = Wrote::Thread {
+            said: "always in Japanese".to_owned(),
+        };
+
+        let first = store
+            .keep_habit("Confirm before a merge.", &Wrote::Human, 10)
+            .unwrap();
+        let second = store
+            .keep_habit("Report in Japanese.", &learned, 20)
+            .unwrap();
+
+        assert_eq!(second.by, learned);
+        assert_eq!(
+            store.habits().unwrap(),
+            [first.clone(), second.clone()],
+            "the first kept first, each with who wrote it"
+        );
+        assert!(
+            store
+                .change_habit(second.id, "報告は日本語で書く。", &Wrote::Human, 30)
+                .unwrap()
+        );
+        assert_eq!(
+            store.habits().unwrap()[1],
+            Habit {
+                id: second.id,
+                text: "報告は日本語で書く。".to_owned(),
+                by: Wrote::Human,
+                kept: 30,
+            },
+            "whoever wrote it last, and when"
+        );
+        assert!(store.remove_habit(first.id).unwrap());
+        assert!(!store.remove_habit(first.id).unwrap(), "it is gone");
+        assert!(
+            !store
+                .change_habit(first.id, "Again.", &Wrote::Human, 40)
+                .unwrap()
+        );
+        assert!(store.remove_habit(second.id).unwrap());
+        let next = store
+            .keep_habit("Read Slack, never post.", &Wrote::Human, 50)
+            .unwrap();
+        assert!(next.id > second.id, "no number names two habits");
+    }
+
+    #[test]
+    fn a_habit_is_kept_with_the_human_s_words_only_when_the_thread_wrote_it() {
+        let store = Store::in_memory().unwrap();
+        let keep = |by: &str, said: Option<&str>| {
+            store.connection.execute(
+                "INSERT INTO habits (text, by, said, kept) VALUES ('A rule.', ?1, ?2, 0)",
+                params![by, said],
+            )
+        };
+
+        assert!(keep("thread", None).is_err(), "the thread's, from no words");
+        assert!(
+            keep("human", Some("words")).is_err(),
+            "the human's, from words"
+        );
+        assert!(keep("agent", None).is_err(), "written by no one Cox knows");
+        assert!(keep("thread", Some("words")).is_ok());
+        assert!(keep("human", None).is_ok());
     }
 
     #[test]
