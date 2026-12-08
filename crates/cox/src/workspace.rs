@@ -787,6 +787,17 @@ impl Workspace {
                 cx.notify();
             }
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
+            FromDaemon::ThreadShows { key } => {
+                let held = self
+                    .float
+                    .has_keyboard(window, cx)
+                    .then(|| window.focused(cx))
+                    .flatten();
+                self.reveal(key, window, cx);
+                if let Some(held) = held {
+                    window.focus(&held);
+                }
+            }
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
                 let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);

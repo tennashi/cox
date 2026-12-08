@@ -13,10 +13,11 @@ use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::workspace::Workspace;
 use cox_core::store::Unseen;
+use coxd::agent::mcp::ChatRequest;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
 use coxd::daemon::wire::Pill;
 use coxd::storage;
-use fake_daemon::{Agents, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
+use fake_daemon::{Agents, Asks, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
     point, px,
@@ -26,8 +27,18 @@ use waits::given_up;
 /// Opens the window on a chat of Cox's own, with a stand-in for its
 /// stage, its input holding the keyboard.
 fn open(cx: &mut TestAppContext) -> (Agents, Entity<Workspace>, &mut VisualTestContext) {
+    let (agents, _asks, workspace, cx) = open_asking(cx);
+    (agents, workspace, cx)
+}
+
+/// As [`open`], with where each chat's agent asks coxd, as Cox's tools
+/// do, in the order the agents start.
+fn open_asking(
+    cx: &mut TestAppContext,
+) -> (Agents, Asks, Entity<Workspace>, &mut VisualTestContext) {
     let fakes = Fakes::default();
     let agents = fakes.agents.clone();
+    let asks = fakes.asks.clone();
     let stages = FakeStages {
         made: Some(Made::default()),
         ..FakeStages::default()
@@ -37,7 +48,7 @@ fn open(cx: &mut TestAppContext) -> (Agents, Entity<Workspace>, &mut VisualTestC
     settled(cx, &workspace);
     cx.simulate_keystrokes("secondary-n");
     settled(cx, &workspace);
-    (agents, workspace, cx)
+    (agents, asks, workspace, cx)
 }
 
 /// The view of the chat shown.
@@ -224,6 +235,54 @@ async fn the_key_opens_the_float_on_the_standing_thread_and_hide_puts_it_away(
     click(cx, &workspace, "float-pill");
     assert!(has_keyboard(cx, &workspace));
     assert_eq!(humans_lines(cx, &thread), ["hello Cox"]);
+}
+
+#[gpui::test]
+async fn a_chat_the_thread_shows_is_shown_and_the_keyboard_stays_in_the_float(
+    cx: &mut TestAppContext,
+) {
+    let (_agents, asks, workspace, cx) = open_asking(cx);
+    let first = shown(cx, &workspace);
+    let (key, number) = workspace.read_with(cx, |workspace, _| {
+        let chat = workspace.shown().unwrap();
+        (chat.key(), chat.kept().expect("the chat is kept").number())
+    });
+    cx.simulate_keystrokes("secondary-n");
+    let other = shown(cx, &workspace);
+    assert_ne!(other.read_with(cx, |view, _| view.key()), key);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("show me the first chat");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    assert!(has_keyboard(cx, &workspace));
+
+    // The thread's agent, the last started, shows the first chat.
+    let (answer, shown_now) = tokio::sync::oneshot::channel();
+    asks.borrow()
+        .last()
+        .expect("the thread's agent asks")
+        .send(ChatRequest::ShowChat {
+            chat: number,
+            answer,
+        })
+        .unwrap();
+    settled(cx, &workspace);
+    let answered = shown_now.await.unwrap();
+    assert!(answered.is_ok(), "{answered:?}");
+    settled(cx, &workspace);
+
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.shown().map(cox::workspace::Chat::key), Some(key));
+        assert!(workspace.float().is_open());
+    });
+    assert!(has_keyboard(cx, &workspace), "the float keeps the keys");
+    cx.simulate_input("and then");
+    let typed = |cx: &mut VisualTestContext, view: &Entity<ChatView>| {
+        view.read_with(cx, |view, cx| view.input().read(cx).text().to_owned())
+    };
+    assert_eq!(typed(cx, &thread), "and then");
+    assert_eq!(typed(cx, &first), "", "the chat shown took none of it");
 }
 
 #[gpui::test]

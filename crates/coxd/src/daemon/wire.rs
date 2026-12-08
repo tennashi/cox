@@ -692,6 +692,10 @@ pub enum FromDaemon {
     },
     /// Show the chat `key`, which the human asked for, as when it opens.
     Reveal { key: u64 },
+    /// Show the chat `key`, with its project, which the standing thread
+    /// showed the human as they talk to it in the float: the keyboard,
+    /// if the float has it, stays there.
+    ThreadShows { key: u64 },
     /// The project kept as `project` has another icon, as the human set
     /// one an agent proposed: the window draws it as it is now.
     Icon { project: ProjectId },

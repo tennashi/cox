@@ -205,6 +205,13 @@ pub enum ChatRequest {
         chat: i64,
         answer: oneshot::Sender<Result<String, String>>,
     },
+    /// Show the human the chat kept as `chat`, in their window, as the
+    /// standing thread does of a chat it handed their line to; answer
+    /// what was shown, or why nothing was.
+    ShowChat {
+        chat: i64,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
     /// Pass the human's answer, `answer`, to what the chat it names asks
     /// them, as the standing thread does; answer what went, or why it
     /// did not.
@@ -1316,7 +1323,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 29 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 30 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();
