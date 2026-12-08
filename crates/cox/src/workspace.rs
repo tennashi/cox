@@ -787,6 +787,17 @@ impl Workspace {
                 cx.notify();
             }
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
+            FromDaemon::ThreadShows { key } => {
+                let held = self
+                    .float
+                    .has_keyboard(window, cx)
+                    .then(|| window.focused(cx))
+                    .flatten();
+                self.reveal(key, window, cx);
+                if let Some(held) = held {
+                    window.focus(&held);
+                }
+            }
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
                 let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);
@@ -806,7 +817,8 @@ impl Workspace {
                 folder,
                 tab,
                 after,
-            } => self.look(id, &folder, tab, after, cx),
+                width,
+            } => self.look(id, &folder, tab, after, width, cx),
             FromDaemon::Settled { id } => {
                 if let Some(settled) = self.syncs.remove(&id) {
                     let _ = settled.send(());
@@ -826,13 +838,15 @@ impl Workspace {
                     let _ = answer.send(told);
                 }
             }
-            // The greeting is over before the window hears the daemon.
+            // The greeting is over before the window hears the daemon,
+            // and that a stage changed is for the phones.
             FromDaemon::Joined(_)
             | FromDaemon::Welcome
             | FromDaemon::Taken
             | FromDaemon::Outdated
             | FromDaemon::Busy
-            | FromDaemon::AtWork(_) => {}
+            | FromDaemon::AtWork(_)
+            | FromDaemon::Staged {} => {}
         }
     }
 

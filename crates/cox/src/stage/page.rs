@@ -44,6 +44,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use self::address::{AddressLine, Asked};
 use self::picture::Picture;
 use crate::chat::region::{self, Described};
+use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::pointer;
 use crate::stage::tab::Shows;
 use crate::vim::hints::Hinted as _;
@@ -94,6 +95,8 @@ pub struct Page {
     hinting: Option<hints::Hinting>,
     /// What Vim's `/` looks for in the page, and what the page found.
     finding: Option<vim::Finding>,
+    /// The looks at the page from away from the window.
+    pictures: Pictures,
     _events: Task<()>,
     /// Checks now and then that the browser answered the last resize.
     _ticks: Task<()>,
@@ -139,6 +142,7 @@ impl Page {
             while let Some(event) = events.recv().await {
                 let shown = this.update_in(cx, |page, window, cx| {
                     match event {
+                        Event::Painted => page.pictured(cx),
                         Event::Navigated => page.navigated(window, cx),
                         Event::EditableFocus { editable } => {
                             page.editable_focus(editable, window, cx);
@@ -195,6 +199,7 @@ impl Page {
             editable: false,
             hinting: None,
             finding: None,
+            pictures: Pictures::starting(),
             _events: task,
             _ticks: ticks,
             _asked: asked,
@@ -348,6 +353,32 @@ impl Page {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(BUTTON)))
             .on_hint_click(cx.listener(move |stage, _, _, _| action(&stage.browser)))
+    }
+}
+
+impl Pictured for Page {
+    fn pictures(&mut self) -> &mut Pictures {
+        &mut self.pictures
+    }
+
+    /// The picture CEF painted last: the one that waits for the window
+    /// to draw it, or else the one the window drew last. Neither is
+    /// taken from the window.
+    fn picture_now(&self) -> Option<Bgra> {
+        if let Some(frame) = self.browser.waiting_frame() {
+            return Some((frame.width, frame.height, frame.bgra));
+        }
+        let image = self.image.as_ref()?;
+        let size = image.size(0);
+        let width = u32::try_from(size.width.0).ok()?;
+        let height = u32::try_from(size.height.0).ok()?;
+        Some((width, height, image.as_bytes(0)?.to_vec()))
+    }
+
+    /// A page the window does not draw paints nothing: the look keeps it
+    /// seen (see [`Browser::looked`]).
+    fn looked_at(&mut self) {
+        self.browser.looked();
     }
 }
 

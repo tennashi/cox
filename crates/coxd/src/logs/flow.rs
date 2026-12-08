@@ -22,6 +22,10 @@ use crate::agent::mcp::{self, ASKED};
 /// still counts as this call's.
 const CARRIED_WITHIN: Duration = Duration::from_secs(10);
 
+/// Why the flow of a call cannot be read where Cox keeps no log of its
+/// runs.
+pub const NO_LOGS: &str = "Cox keeps no log of this run, so the flow of the call cannot be read";
+
 /// How many characters of what was said a step shows at most.
 const SAID: usize = 120;
 
@@ -525,7 +529,7 @@ fn cut(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
@@ -579,7 +583,9 @@ mod tests {
         })
     }
 
-    fn a_run() -> Vec<String> {
+    /// The lines of a run in which the agent calls a tool, `call-1`,
+    /// that asks the stage to show the map.
+    pub(crate) fn a_run() -> Vec<String> {
         vec![
             acp(
                 1.0,

@@ -4,6 +4,9 @@
 //! (see [`crate::stage::mac_window`]), or brings to the front, to use the
 //! window itself. Over them, the tab asks the human to allow Cox to record
 //! the screen, which macOS asks of it for the pictures and the titles.
+//!
+//! A look from away from the window, as from the human's phone, is told
+//! the windows as lines (see [`crate::stage::look::Tells`]).
 
 use std::time::Duration;
 
@@ -15,6 +18,7 @@ use gpui::{
 };
 
 use crate::stage::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
+use crate::stage::look::{Tellings, Tells};
 use crate::stage::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
@@ -35,8 +39,16 @@ struct Read {
     may_record: bool,
 }
 
+/// What the tab says where it lists no window.
+const NONE: &str = "No other app's window is on screen.";
+
+/// What the tab says while Cox may not record the screen.
+const MAY_NOT_RECORD: &str = "Cox shows other apps' windows once it may record the screen.";
+
 pub struct Windows {
     read: Option<Read>,
+    /// Who looks at the list from away from the window.
+    tellings: Tellings,
     focus_handle: FocusHandle,
     _reading: Task<()>,
 }
@@ -62,6 +74,7 @@ impl Windows {
                 let kept = this.update(cx, |windows, cx| {
                     if windows.read.as_ref() != Some(&read) {
                         windows.read = Some(read);
+                        windows.read_anew(cx);
                         cx.notify();
                     }
                 });
@@ -73,6 +86,7 @@ impl Windows {
         });
         Self {
             read: None,
+            tellings: Tellings::starting(),
             focus_handle: cx.focus_handle(),
             _reading: reading,
         }
@@ -114,6 +128,40 @@ impl Windows {
                     .on_hint_click(move |_, _, _| cox_mac::bring_to_front(pid)),
             )
     }
+}
+
+impl Tells for Windows {
+    fn tellings(&mut self) -> &mut Tellings {
+        &mut self.tellings
+    }
+
+    fn lines_now(&self) -> Option<Vec<String>> {
+        self.read.as_ref().map(lines)
+    }
+}
+
+/// What the tab shows of `read`, a line each, for a look from away from
+/// the window: that Cox may not record the screen, if it may not, then
+/// the windows, each by its app and its title, or why there are none.
+fn lines(read: &Read) -> Vec<String> {
+    let asks = (!read.may_record).then(|| MAY_NOT_RECORD.to_owned());
+    let windows = match &read.windows {
+        // The line above says what the system would not.
+        Err(_) if !read.may_record => Vec::new(),
+        Err(why) => vec![why.clone()],
+        Ok(windows) if windows.is_empty() => vec![NONE.to_owned()],
+        Ok(windows) => windows
+            .iter()
+            .map(|window| {
+                if window.title.is_empty() {
+                    window.app.clone()
+                } else {
+                    format!("{} · {}", window.app, window.title)
+                }
+            })
+            .collect(),
+    };
+    asks.into_iter().chain(windows).collect()
 }
 
 /// What the line under a window's app says of it: its title, and its size.
@@ -187,7 +235,7 @@ impl Render for Windows {
         if !read.may_record {
             list = list.child(asking(
                 "mac-may-record",
-                "Cox shows other apps' windows once it may record the screen.",
+                MAY_NOT_RECORD,
                 cox_mac::ask_to_record,
             ));
         }
@@ -196,9 +244,7 @@ impl Render for Windows {
             // The row above asks for what the system would not say.
             Err(_) if !read.may_record => list,
             Err(why) => list.child(note(why.into(), FAILED)),
-            Ok(windows) if windows.is_empty() => {
-                list.child(note("No other app's window is on screen.".into(), DIM))
-            }
+            Ok(windows) if windows.is_empty() => list.child(note(NONE.into(), DIM)),
             Ok(windows) => {
                 let rows: Vec<_> = windows
                     .iter()
@@ -216,5 +262,50 @@ impl Render for Windows {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(app: &str, title: &str) -> AppWindow {
+        AppWindow {
+            id: 1,
+            pid: 1,
+            app: app.to_owned(),
+            title: title.to_owned(),
+            frame: cox_mac::Rect::default(),
+        }
+    }
+
+    #[test]
+    fn a_look_is_told_each_window_by_its_app_and_its_title() {
+        let read = |windows: Result<Vec<AppWindow>, String>, may_record: bool| Read {
+            windows,
+            may_record,
+        };
+        assert_eq!(
+            lines(&read(
+                Ok(vec![window("Notes", "List"), window("Finder", "")]),
+                true
+            )),
+            ["Notes · List", "Finder"]
+        );
+        assert_eq!(lines(&read(Ok(Vec::new()), true)), [NONE]);
+        assert_eq!(
+            lines(&read(Err("the system said no".to_owned()), true)),
+            ["the system said no"]
+        );
+        // What the system would not say for want of the permission is
+        // said by what asks for it.
+        assert_eq!(
+            lines(&read(Err("not allowed".to_owned()), false)),
+            [MAY_NOT_RECORD]
+        );
+        assert_eq!(
+            lines(&read(Ok(vec![window("Finder", "")]), false)),
+            [MAY_NOT_RECORD, "Finder"]
+        );
     }
 }

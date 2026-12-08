@@ -6,6 +6,9 @@
 //! or starts from nothing (Cold boot) or with its data taken away (Wipe
 //! data, which asks first). Making, changing and deleting a device are
 //! Android Studio's: one it makes shows here as it is made.
+//!
+//! A look from away from the window, as from the human's phone, is told
+//! the devices as lines (see [`crate::stage::look::Tells`]).
 
 use std::time::Duration;
 
@@ -19,6 +22,7 @@ use gpui::{
 };
 
 use crate::stage::heading::{INSET, body, card, heading, note, parted};
+use crate::stage::look::{Tellings, Tells};
 use crate::stage::tab::Shows;
 use crate::ui::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
@@ -34,11 +38,19 @@ const READ_EVERY: Duration = Duration::from_secs(2);
 /// The title the tab goes by.
 pub const TITLE: &str = "Android devices";
 
+/// What the tab says where no SDK's emulator is found.
+const NO_EMULATOR: &str = "No Android SDK's emulator is found: install it from Android Studio, \
+                           or name the SDK with ANDROID_HOME.";
+
 pub struct Devices {
     avds: Vec<Avd>,
     running: Vec<Running>,
     /// Whether the SDK's emulator was found.
     emulator: bool,
+    /// Whether the tab read the devices yet.
+    read: bool,
+    /// Who looks at the list from away from the window.
+    tellings: Tellings,
     /// The device whose data the human asked to wipe, until they say yes
     /// or no.
     wiping: Option<String>,
@@ -70,13 +82,16 @@ impl Devices {
                     })
                     .await;
                 let read = this.update(cx, |devices, cx| {
-                    if devices.avds != avds
+                    if !devices.read
+                        || devices.avds != avds
                         || devices.running != running
                         || devices.emulator != emulator
                     {
                         devices.avds = avds;
                         devices.running = running;
                         devices.emulator = emulator;
+                        devices.read = true;
+                        devices.read_anew(cx);
                         cx.notify();
                     }
                 });
@@ -90,6 +105,8 @@ impl Devices {
             avds: Vec::new(),
             running: Vec::new(),
             emulator: true,
+            read: false,
+            tellings: Tellings::starting(),
             wiping: None,
             focus_handle: cx.focus_handle(),
             _reading: reading,
@@ -206,6 +223,40 @@ impl Devices {
     }
 }
 
+impl Tells for Devices {
+    fn tellings(&mut self) -> &mut Tellings {
+        &mut self.tellings
+    }
+
+    fn lines_now(&self) -> Option<Vec<String>> {
+        self.read
+            .then(|| lines(&self.avds, &self.running, self.emulator))
+    }
+}
+
+/// What the tab shows, a line each, for a look from away from the
+/// window: that no emulator is found, if none is, then the devices
+/// `avds`, each by the name the human gave it and whether it runs, as
+/// `running` has it, or that there are none.
+fn lines(avds: &[Avd], running: &[Running], emulator: bool) -> Vec<String> {
+    let no_emulator = (!emulator).then(|| NO_EMULATOR.to_owned());
+    let devices: Vec<String> = if avds.is_empty() {
+        vec!["No virtual devices.".to_owned()]
+    } else {
+        avds.iter()
+            .map(|avd| {
+                let runs = running.iter().any(|running| running.device == avd.name);
+                format!(
+                    "{} · {}",
+                    avd.title,
+                    if runs { "running" } else { "not running" }
+                )
+            })
+            .collect()
+    };
+    no_emulator.into_iter().chain(devices).collect()
+}
+
 /// The dot that says whether a device runs: filled in the accent while it
 /// does, and a ring otherwise.
 fn dot(runs: bool) -> impl IntoElement {
@@ -282,14 +333,8 @@ impl Render for Devices {
                 DIM,
             )
         });
-        let no_emulator = (!self.emulator).then(|| {
-            note(
-                "android-no-emulator",
-                "No Android SDK's emulator is found: install it from Android Studio, \
-                 or name the SDK with ANDROID_HOME.",
-                FAILED,
-            )
-        });
+        let no_emulator =
+            (!self.emulator).then(|| note("android-no-emulator", NO_EMULATOR, FAILED));
         let devices = (!rows.is_empty()).then(|| {
             div()
                 .px(px(INSET))
@@ -308,5 +353,42 @@ impl Render for Devices {
             .children(no_emulator)
             .children(devices)
             .children(empty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn avd(name: &str, title: &str) -> Avd {
+        Avd {
+            name: name.to_owned(),
+            title: title.to_owned(),
+            model: None,
+            api: None,
+            display: None,
+            folder: std::path::PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn a_look_is_told_each_device_by_its_name_and_whether_it_runs() {
+        let avds = [avd("Pixel_9", "Pixel 9"), avd("Tablet", "Tablet")];
+        let running = [Running {
+            pid: 1,
+            device: "Tablet".to_owned(),
+            port: 8554,
+            token: None,
+            serial: None,
+        }];
+        assert_eq!(
+            lines(&avds, &running, true),
+            ["Pixel 9 · not running", "Tablet · running"]
+        );
+        assert_eq!(lines(&[], &[], true), ["No virtual devices."]);
+        assert_eq!(
+            lines(&avds[..1], &[], false),
+            [NO_EMULATOR, "Pixel 9 · not running"]
+        );
     }
 }

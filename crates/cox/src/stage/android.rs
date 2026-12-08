@@ -25,6 +25,7 @@ use gpui::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::region::{self, Described};
+use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Press, Screen, Touched, pass_on, scaled};
 use crate::stage::pointer;
 use crate::stage::tab::Shows;
@@ -55,6 +56,8 @@ pub struct Android {
     status: Status,
     /// The display, as it came last.
     screen: Screen,
+    /// The looks at the display from away from the window.
+    pictures: Pictures,
     focus_handle: FocusHandle,
     /// Tells Vim's keys when the tab gets the keyboard, once drawn.
     focused: Option<Subscription>,
@@ -86,6 +89,7 @@ impl Android {
             device: None,
             status: Status::Ended("Not running".to_owned()),
             screen: Screen::default(),
+            pictures: Pictures::starting(),
             focus_handle: cx.focus_handle(),
             focused: None,
             hearing: None,
@@ -236,6 +240,7 @@ impl Android {
         self.device = None;
         self.hearing = None;
         self.status = Status::Ended("Stopped".to_owned());
+        self.pictures.nothing_shown();
         cx.notify();
     }
 
@@ -244,12 +249,18 @@ impl Android {
             while let Some(event) = events.recv().await {
                 let heard = this.update(cx, |android, cx| {
                     match event {
-                        Event::Status(status) => android.status = status,
+                        Event::Status(status) => {
+                            android.status = status;
+                            if !android.is_running() {
+                                android.pictures.nothing_shown();
+                            }
+                        }
                         Event::Frame => {
                             if let Some(frame) =
                                 android.device.as_ref().and_then(Device::take_frame)
                             {
                                 android.screen.put(frame.width, frame.height, frame.bgra);
+                                android.pictured(cx);
                             }
                         }
                     }
@@ -347,6 +358,22 @@ impl Android {
                     cx.listener(|android, _, _, cx| android.open(Boot::default(), cx)),
                 ))
             })
+    }
+}
+
+impl Pictured for Android {
+    fn pictures(&mut self) -> &mut Pictures {
+        &mut self.pictures
+    }
+
+    fn picture_now(&self) -> Option<Bgra> {
+        self.screen.picture()
+    }
+
+    /// While the tab talks to the device's emulator, which hands its
+    /// display over whether the window draws the tab or not.
+    fn shows(&self) -> bool {
+        self.is_running()
     }
 }
 
