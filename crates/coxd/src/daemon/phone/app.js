@@ -1404,6 +1404,7 @@ function drawChat() {
   // The wakes the thread booked that did not go yet, each with what takes
   // it back.
   if (chat.thread && row && row.wakes && row.wakes.length) nodes.push(bookedWakes(row.wakes));
+  if (chat.thread && row) nodes.push(habits(row));
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));

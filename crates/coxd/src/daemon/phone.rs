@@ -192,6 +192,16 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("phone/app.css"),
     ),
     (
+        "/habits.js",
+        "text/javascript; charset=utf-8",
+        include_str!("phone/habits.js"),
+    ),
+    (
+        "/habits.css",
+        "text/css; charset=utf-8",
+        include_str!("phone/habits.css"),
+    ),
+    (
         "/sw.js",
         "text/javascript; charset=utf-8",
         include_str!("phone/sw.js"),
@@ -2612,6 +2622,84 @@ mod tests {
                 let unsaid = ask(port, &posted(""), "").await;
                 assert!(unsaid.starts_with("HTTP/1.1 403"), "{unsaid}");
             });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serves_the_list_of_habits_to_a_paired_phone_and_takes_what_it_posts() {
+        use super::super::wire::HabitEdit;
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let get = |path: &str, cookie: &str| {
+                format!("GET {path} HTTP/1.1\r\nHost: x\r\n{cookie}Connection: close\r\n\r\n")
+            };
+            let cookie = "Cookie: cox_phone=secret\r\n";
+
+            for (path, kind, holds) in [
+                (
+                    "/habits.js",
+                    "content-type: text/javascript; charset=utf-8",
+                    include_str!("phone/habits.js"),
+                ),
+                (
+                    "/habits.css",
+                    "content-type: text/css; charset=utf-8",
+                    include_str!("phone/habits.css"),
+                ),
+            ] {
+                let unpaired = ask(port, &get(path, ""), "").await;
+                assert!(unpaired.starts_with("HTTP/1.1 401"), "{path}: {unpaired}");
+                let served = ask(port, &get(path, cookie), "").await;
+                assert!(served.starts_with("HTTP/1.1 200"), "{path}: {served}");
+                assert!(served.contains(kind), "{path}: {served}");
+                assert!(served.ends_with(holds), "{path} is served as it is");
+            }
+
+            let page = ask(port, &get("/", cookie), "").await;
+            assert!(
+                page.contains(r#"<link rel="stylesheet" href="/habits.css">"#),
+                "{page}"
+            );
+            let list = page.find(r#"<script src="/habits.js" defer>"#);
+            let app = page.find(r#"<script src="/app.js" defer>"#);
+            assert!(list.is_some() && list < app, "{page}");
+
+            for (said, does) in [
+                (
+                    r#"{"Habit":{"Keep":{"text":"報告は日本語で書く。"}}}"#,
+                    HabitEdit::Keep {
+                        text: "報告は日本語で書く。".to_owned(),
+                    },
+                ),
+                (
+                    r#"{"Habit":{"Change":{"habit":3,"text":"Confirm before a merge."}}}"#,
+                    HabitEdit::Change {
+                        habit: 3,
+                        text: "Confirm before a merge.".to_owned(),
+                    },
+                ),
+                (
+                    r#"{"Habit":{"Remove":{"habit":3}}}"#,
+                    HabitEdit::Remove { habit: 3 },
+                ),
+            ] {
+                let request = format!(
+                    "POST /act?kept=9 HTTP/1.1\r\nHost: x\r\n{cookie}X-Cox: phone\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{said}",
+                    said.len()
+                );
+                let done = ask(port, &request, "").await;
+                assert!(done.starts_with("HTTP/1.1 204"), "{said}: {done}");
+                let Some(Internal::Act { message }) = heard.recv().await else {
+                    panic!("coxd is not told what the page did: {said}");
+                };
+                assert_eq!(message, ToDaemon::Habit(does));
+            }
+        });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
