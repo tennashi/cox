@@ -12,10 +12,10 @@ use cox::chat::view::ChatView;
 use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::workspace::Workspace;
-use cox_core::store::Unseen;
+use cox_core::store::{Habit, Store, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
-use coxd::daemon::wire::Pill;
+use coxd::daemon::wire::{HabitEdit, Pill};
 use coxd::storage;
 use fake_daemon::{Agents, Asks, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
 use gpui::{
@@ -837,4 +837,352 @@ async fn a_link_to_a_chat_the_window_has_not_does_nothing(cx: &mut TestAppContex
         assert_eq!(workspace.shown().map(cox::workspace::Chat::key), Some(key));
         assert!(!workspace.float().is_open());
     });
+}
+
+const CONFIRM: &str = "Confirm before a merge.";
+const JAPANESE: &str = "Report in Japanese.";
+const SLACK: &str = "Read Slack, never post.";
+
+/// What the human said in the thread that it learned [`JAPANESE`] from.
+const SAID: &str = "日本語で報告して";
+
+/// Opens the window, its float open on the standing thread, whose store,
+/// at the path answered, keeps two habits: [`CONFIRM`], which the human
+/// wrote, and [`JAPANESE`], which the thread wrote from [`SAID`].
+fn open_with_habits(
+    cx: &mut TestAppContext,
+) -> (Store, Asks, Entity<Workspace>, &mut VisualTestContext) {
+    let path = scratch::made("store-habits").join("chats.sqlite");
+    let store = Store::open(&path).unwrap();
+    store.make_standing("Cox").unwrap();
+    store.keep_habit(CONFIRM, &Wrote::Human, 10).unwrap();
+    let learned = Wrote::Thread {
+        said: SAID.to_owned(),
+    };
+    store.keep_habit(JAPANESE, &learned, 20).unwrap();
+    let fakes = Fakes::default();
+    let asks = fakes.asks.clone();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::At(path), fakes, stages);
+    // An input tells of the keyboard leaving it only in a window that
+    // has the screen's.
+    cx.update(|window, _| window.activate_window());
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    settled(cx, &workspace);
+    (store, asks, workspace, cx)
+}
+
+/// The habits the float lists, each by its number and its text.
+fn habits(cx: &mut VisualTestContext) -> Vec<(i64, String)> {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+        let habits = workspace.read(cx).float().habits().to_vec();
+        habits
+            .into_iter()
+            .map(|habit| (habit.id, habit.text))
+            .collect()
+    })
+}
+
+/// What the store keeps of the habits, each by its number, its text and
+/// who wrote it.
+fn kept_habits(store: &Store) -> Vec<(i64, String, Wrote)> {
+    let habits = store.habits().unwrap();
+    habits
+        .into_iter()
+        .map(|Habit { id, text, by, .. }| (id, text, by))
+        .collect()
+}
+
+/// The habit whose text the human changes in the float, and what its
+/// input holds; and what the input of a new habit holds, while the
+/// habits are folded out.
+fn typed(cx: &mut VisualTestContext) -> (Option<(i64, String)>, Option<String>) {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+        let float = workspace.read(cx).float();
+        (float.habit_edited(cx), float.habit_typed(cx))
+    })
+}
+
+/// What the toggle in the float's head says.
+fn toggle_says(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| {
+        let workspace = window.root::<Workspace>().flatten().expect("a workspace");
+        workspace.read(cx).float().habits_label()
+    })
+}
+
+#[gpui::test]
+async fn the_human_s_habits_fold_out_under_the_head_with_what_the_thread_learned(
+    cx: &mut TestAppContext,
+) {
+    let (_store, _asks, workspace, cx) = open_with_habits(cx);
+    settle_until(cx, |cx| habits(cx).len() == 2).await;
+
+    // Folded away, they cost the toggle alone, which counts them.
+    let (head, toggle) = (
+        at(cx, &workspace, "float-head"),
+        at(cx, &workspace, "float-habits"),
+    );
+    assert!(head.contains(&toggle.origin) && head.contains(&toggle.bottom_right()));
+    assert_eq!(toggle_says(cx), "Habits 2");
+    assert_eq!(cx.debug_bounds("float-habits-panel"), None);
+    assert_eq!(typed(cx), (None, None));
+
+    click(cx, &workspace, "float-habits");
+
+    // Between the ruler and the conversation, the first kept first.
+    let (ruler, panel) = (
+        at(cx, &workspace, "pulse"),
+        at(cx, &workspace, "float-habits-panel"),
+    );
+    let float = at(cx, &workspace, "float");
+    assert!(ruler.bottom() <= panel.top() && panel.bottom() < float.bottom());
+    assert!(panel.size.height <= px(220.));
+    let (first, second) = (
+        at(cx, &workspace, "float-habit-1"),
+        at(cx, &workspace, "float-habit-2"),
+    );
+    assert!(first.bottom() <= second.top());
+    let new = at(cx, &workspace, "float-habit-new");
+    assert!(second.bottom() <= new.top() && new.bottom() <= panel.bottom());
+    workspace.read_with(cx, |workspace, _| {
+        let says: Vec<_> = workspace
+            .float()
+            .habits()
+            .iter()
+            .map(cox::float::habits::says)
+            .map(|says| (says.text.to_owned(), says.learned.map(str::to_owned)))
+            .collect();
+        assert_eq!(
+            says,
+            [
+                (CONFIRM.to_owned(), None),
+                (JAPANESE.to_owned(), Some(SAID.to_owned()))
+            ]
+        );
+    });
+    // Only the one the thread wrote says so, and from which words.
+    assert_eq!(cx.debug_bounds("float-habit-learned-1"), None);
+    assert_eq!(cx.debug_bounds("float-habit-from-1"), None);
+    let learned = at(cx, &workspace, "float-habit-learned-2");
+    let from = at(cx, &workspace, "float-habit-from-2");
+    assert!(second.contains(&learned.center()) && second.contains(&from.center()));
+    for button in [
+        "float-habit-edit-1",
+        "float-habit-remove-1",
+        "float-habit-edit-2",
+        "float-habit-remove-2",
+    ] {
+        assert!(panel.contains(&at(cx, &workspace, button).center()));
+    }
+
+    click(cx, &workspace, "float-habits");
+
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().habits_open()));
+    assert_eq!(toggle_says(cx), "Habits 2");
+}
+
+#[gpui::test]
+async fn the_human_keeps_changes_and_removes_a_habit_in_the_float(cx: &mut TestAppContext) {
+    let (store, _asks, workspace, cx) = open_with_habits(cx);
+    let learned = Wrote::Thread {
+        said: SAID.to_owned(),
+    };
+    click(cx, &workspace, "float-habits");
+
+    // A new one, kept with Enter, on one line, as the human's.
+    click(cx, &workspace, "float-habit-new");
+    cx.simulate_input("  Read Slack,  never post. ");
+    cx.simulate_keystrokes("enter");
+
+    settle_until(cx, |cx| habits(cx).len() == 3).await;
+    assert_eq!(
+        kept_habits(&store),
+        [
+            (1, CONFIRM.to_owned(), Wrote::Human),
+            (2, JAPANESE.to_owned(), learned),
+            (3, SLACK.to_owned(), Wrote::Human),
+        ]
+    );
+    assert_eq!(typed(cx), (None, Some(String::new())), "its input is empty");
+    at(cx, &workspace, "float-habit-3");
+    // One that holds already, or none, keeps nothing.
+    cx.simulate_input(CONFIRM);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("secondary-a backspace enter");
+    settled(cx, &workspace);
+    assert_eq!(kept_habits(&store).len(), 3);
+
+    // `Edit` puts the text in an input in the row, and Enter keeps what
+    // the human made of it: the one the thread learned is theirs now.
+    click(cx, &workspace, "float-habit-edit-2");
+    assert_eq!(typed(cx).0, Some((2, JAPANESE.to_owned())));
+    at(cx, &workspace, "float-habit-input-2");
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("報告は日本語で書く。");
+    cx.simulate_keystrokes("enter");
+
+    settle_until(cx, |cx| habits(cx)[1].1 == "報告は日本語で書く。").await;
+    assert_eq!(
+        kept_habits(&store)[1],
+        (2, "報告は日本語で書く。".to_owned(), Wrote::Human)
+    );
+    assert_eq!(typed(cx).0, None);
+    assert!(has_keyboard(cx, &workspace), "the composer has the keys");
+
+    // The keyboard leaving the input keeps what it holds, too.
+    click(cx, &workspace, "float-habit-edit-1");
+    cx.simulate_input(" Always.");
+    click(cx, &workspace, "float-habit-new");
+
+    settle_until(cx, |cx| {
+        habits(cx)[0].1 == "Confirm before a merge. Always."
+    })
+    .await;
+    assert_eq!(typed(cx).0, None);
+
+    click(cx, &workspace, "float-habit-remove-1");
+
+    settle_until(cx, |cx| habits(cx).len() == 2).await;
+    assert_eq!(
+        kept_habits(&store),
+        [
+            (2, "報告は日本語で書く。".to_owned(), Wrote::Human),
+            (3, SLACK.to_owned(), Wrote::Human),
+        ]
+    );
+    assert_eq!(toggle_says(cx), "Habits 2");
+}
+
+#[gpui::test]
+async fn what_the_human_types_of_a_habit_stays_as_the_habits_change_under_them(
+    cx: &mut TestAppContext,
+) {
+    let (store, asks, workspace, cx) = open_with_habits(cx);
+    // The human said so in the thread, which changes the habits from
+    // those words, as its agent would with its tools.
+    let thread = thread(cx, &workspace);
+    cx.simulate_input(SAID);
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    let thread_edits = |edit: HabitEdit| {
+        let (answer, _) = tokio::sync::oneshot::channel();
+        let thread = asks.borrow().last().expect("the thread's agent").clone();
+        let said = SAID.to_owned();
+        thread
+            .send(ChatRequest::Habit { edit, said, answer })
+            .unwrap();
+    };
+    let change = |text: &str| HabitEdit::Change {
+        habit: 1,
+        text: text.to_owned(),
+    };
+    click(cx, &workspace, "float-habits");
+    click(cx, &workspace, "float-habit-new");
+    cx.simulate_input("Read Slack");
+    click(cx, &workspace, "float-habit-edit-1");
+
+    // An input the human did not type in follows its habit.
+    thread_edits(change("Confirm before each merge."));
+    settle_until(cx, |cx| habits(cx)[0].1 == "Confirm before each merge.").await;
+    assert_eq!(
+        typed(cx),
+        (
+            Some((1, "Confirm before each merge.".to_owned())),
+            Some("Read Slack".to_owned())
+        )
+    );
+
+    // One they typed in keeps what they typed, as another habit comes
+    // and as its own changes.
+    cx.simulate_input(" Always.");
+    let mine = "Confirm before each merge. Always.";
+    let text = SLACK.to_owned();
+    thread_edits(HabitEdit::Keep { text });
+    settle_until(cx, |cx| habits(cx).len() == 3).await;
+    thread_edits(change("Confirm before a release."));
+    settle_until(cx, |cx| habits(cx)[0].1 == "Confirm before a release.").await;
+    assert_eq!(
+        typed(cx),
+        (Some((1, mine.to_owned())), Some("Read Slack".to_owned()))
+    );
+
+    // Escape gives it up: the habit keeps the text it has, and the
+    // float its keyboard.
+    cx.simulate_keystrokes("escape");
+
+    settled(cx, &workspace);
+    assert_eq!(typed(cx), (None, Some("Read Slack".to_owned())));
+    assert_eq!(kept_habits(&store)[0].1, "Confirm before a release.");
+    assert!(has_keyboard(cx, &workspace));
+    workspace.read_with(cx, |workspace, _| assert!(workspace.float().is_open()));
+
+    // The change of a habit that is taken back ends.
+    click(cx, &workspace, "float-habit-edit-2");
+    cx.simulate_input(" Always.");
+    thread_edits(HabitEdit::Remove { habit: 2 });
+    settle_until(cx, |cx| habits(cx).len() == 2).await;
+    assert_eq!(typed(cx), (None, Some("Read Slack".to_owned())));
+    assert_eq!(kept_habits(&store).len(), 2);
+    assert!(has_keyboard(cx, &workspace));
+}
+
+#[gpui::test]
+async fn the_key_puts_the_float_away_from_an_input_of_the_habits_and_keeps_what_it_holds(
+    cx: &mut TestAppContext,
+) {
+    let (store, _asks, workspace, cx) = open_with_habits(cx);
+    click(cx, &workspace, "float-habits");
+    click(cx, &workspace, "float-habit-edit-1");
+    cx.simulate_input(" Always.");
+    assert!(has_keyboard(cx, &workspace), "the float has the keys still");
+
+    cx.simulate_keystrokes("secondary-j");
+
+    settle_until(cx, |cx| {
+        habits(cx)[0].1 == "Confirm before a merge. Always."
+    })
+    .await;
+    assert_eq!(kept_habits(&store)[0].1, "Confirm before a merge. Always.");
+    workspace.read_with(cx, |workspace, _| {
+        assert!(!workspace.float().is_open());
+        assert!(
+            workspace.float().habits_open(),
+            "the habits stay folded out"
+        );
+    });
+    // Summoned again, the composer has the keyboard, and Escape there
+    // gives up nothing of the habits.
+    cx.simulate_keystrokes("secondary-j");
+    assert!(has_keyboard(cx, &workspace));
+    cx.simulate_keystrokes("escape");
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| {
+        assert!(workspace.float().is_open() && workspace.float().habits_open());
+    });
+}
+
+#[gpui::test]
+async fn an_input_of_a_habit_holds_no_more_than_a_habit_may_be_long(cx: &mut TestAppContext) {
+    let (store, _asks, workspace, cx) = open_with_habits(cx);
+    click(cx, &workspace, "float-habits");
+    click(cx, &workspace, "float-habit-new");
+
+    cx.simulate_input(&"字".repeat(320));
+
+    settled(cx, &workspace);
+    assert_eq!(typed(cx).1.map(|typed| typed.chars().count()), Some(300));
+    cx.simulate_keystrokes("enter");
+    settle_until(cx, |cx| habits(cx).len() == 3).await;
+    assert_eq!(kept_habits(&store)[2].1, "字".repeat(300));
 }

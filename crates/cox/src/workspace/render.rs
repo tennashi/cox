@@ -98,7 +98,7 @@ impl Workspace {
                 keys_edge(&self.stage_card, window, cx)
                     .filter(|_| Region::of(&window.context_stack()) != Region::Tabs),
             )
-            .child(self.float.render(cx))
+            .child(self.float.render(window, cx))
     }
 }
 
