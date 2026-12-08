@@ -1234,6 +1234,32 @@ mod tests {
             .expect("the page answers in time");
     }
 
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn reads_a_file_of_a_folder_reached_through_a_link() {
+        let folder = TempDir::new();
+        std::fs::create_dir(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let links = TempDir::new();
+        std::os::unix::fs::symlink(&*folder, links.join("project")).unwrap();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let staged = tree_alone(&links.join("project"), &serde_json::json!({ "open": [] }));
+            let file = json(
+                port,
+                &mut heard,
+                "/stage/read?kept=12&tab=1&path=src%2Fmain.rs",
+                &staged,
+            )
+            .await;
+            assert_eq!(file["text"], "fn main() {}\n", "{file}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn lists_the_directory_the_tab_chose_and_a_branch_from_git_alone() {
         let project = TempDir::new();
