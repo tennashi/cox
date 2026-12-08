@@ -4266,6 +4266,7 @@ mod tests {
             ],
             shown: 1,
             owners: vec![None, Some(chat)],
+            ids: Vec::new(),
         };
         store.keep_stage(folder, &tabs).unwrap();
         assert_eq!(store.stage(folder).unwrap(), Some(tabs.clone()));
@@ -4481,6 +4482,7 @@ mod tests {
             ],
             shown: 0,
             owners: vec![None, None],
+            ids: Vec::new(),
         };
         store
             .keep_stage(folder, &tabs("/work/app/directories/app/src/main.rs"))
@@ -4512,6 +4514,7 @@ mod tests {
             }],
             shown: 0,
             owners: vec![Some(chat)],
+            ids: Vec::new(),
         };
         store.keep_stage(Path::new("/work/app"), &tabs).unwrap();
 

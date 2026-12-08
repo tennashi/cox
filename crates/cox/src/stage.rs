@@ -493,6 +493,7 @@ impl Stage {
                 .collect(),
             shown: self.tabs.shown_index().unwrap_or(0),
             owners: self.tabs.iter().map(|tab| tab.owner).collect(),
+            ids: Vec::new(),
         }
     }
 

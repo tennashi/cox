@@ -10,8 +10,15 @@
 //! A stage is of the folder its chats work in, as a project's, and each
 //! tab is of one of those chats: the chat whose agent opened it, or that
 //! the human opened it from.
+//!
+//! A tab goes by a name on its stage, its [`TabId`], which the window
+//! gives it, for what is away from the window, as the human's phone, to
+//! name it by; and how such a place sees a tab of each kind is one rule,
+//! [`KeptTab::seeing`].
 
-use std::path::PathBuf;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +35,10 @@ pub struct KeptTabs<Of = ChatId> {
     /// tab of no chat.
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     pub owners: Vec<Option<Of>>,
+    /// The name of each tab, in the order of the tabs, as the window gave
+    /// them; none for tabs kept before they had names (see [`Self::id`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<TabId>,
 }
 
 impl<Of> Default for KeptTabs<Of> {
@@ -36,7 +47,36 @@ impl<Of> Default for KeptTabs<Of> {
             tabs: Vec::new(),
             shown: 0,
             owners: Vec::new(),
+            ids: Vec::new(),
         }
+    }
+}
+
+impl<Of> KeptTabs<Of> {
+    /// The name of the tab at `index`: the one the window gave it, or,
+    /// for tabs kept before they had names, its place among them, from 1.
+    /// The window, as it opens the tabs again, and whatever reads them
+    /// kept both name them by this, so that they name them alike.
+    #[must_use]
+    pub fn id(&self, index: usize) -> TabId {
+        if self.ids.len() == self.tabs.len() {
+            self.ids[index]
+        } else {
+            TabId(index as u64 + 1)
+        }
+    }
+
+    /// The place among the tabs of the one named `id`, if it is there
+    /// still.
+    #[must_use]
+    pub fn place(&self, id: TabId) -> Option<usize> {
+        (0..self.tabs.len()).find(|&index| self.id(index) == id)
+    }
+
+    /// The greatest name among the tabs, or none for no tabs.
+    #[must_use]
+    pub fn greatest(&self) -> Option<TabId> {
+        (0..self.tabs.len()).map(|index| self.id(index)).max()
     }
 }
 
@@ -58,7 +98,55 @@ impl<Of: Copy> KeptTabs<Of> {
                 .collect(),
             tabs: self.tabs,
             shown: self.shown,
+            ids: self.ids,
         }
+    }
+}
+
+/// The name of a tab on its stage, which the window gives it as it opens
+/// and keeps with it: no two tabs of a stage go by the same, and a tab
+/// keeps its own as the others open, close and move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TabId(u64);
+
+/// What names the tabs of a stage as they open: each one past the
+/// greatest name the stage had so far, so that no name is given twice,
+/// whichever tabs closed since.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TabIds {
+    greatest: Option<TabId>,
+}
+
+impl TabIds {
+    /// What names the tabs that open on a stage after `kept`, the tabs it
+    /// had: past all of them, those that do not open again too.
+    #[must_use]
+    pub fn past<Of>(kept: &KeptTabs<Of>) -> Self {
+        Self {
+            greatest: kept.greatest(),
+        }
+    }
+
+    /// The name of the tab that opens now.
+    pub fn give(&mut self) -> TabId {
+        let id = TabId(self.greatest.map_or(1, |greatest| greatest.0 + 1));
+        self.greatest = Some(id);
+        id
+    }
+}
+
+impl fmt::Display for TabId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for TabId {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(said: &str) -> Result<Self, Self::Err> {
+        said.parse().map(Self)
     }
 }
 
@@ -129,6 +217,99 @@ pub enum KeptTab {
     Diagram { source: String },
 }
 
+/// Where the page of the Map plugin is, on the stage: a tab at an address
+/// under it shows the project's map, at what follows `#`.
+const MAP_PAGE: &str = "cox://map/";
+
+/// Where the page of the Activity plugin is, on the stage.
+const ACTIVITY_PAGE: &str = "cox://activity/";
+
+/// How a tab is seen away from the window, as on the human's phone: as
+/// what coxd reads itself of what the tab is kept by, whether a window
+/// runs or not, or as what only the window has, a picture or text of what
+/// runs in the tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seeing<'a> {
+    /// A Markdown file, drawn as Markdown.
+    Markdown { path: &'a Path },
+    /// A file's lines, numbered, at `lines` if it was shown at any; on
+    /// disk, or of a branch no checkout has.
+    Read {
+        path: &'a Path,
+        lines: Option<Lines>,
+        branch: Option<&'a OnBranch>,
+    },
+    /// What changed in the files of the repository of `folder`.
+    Diff { folder: &'a Path },
+    /// A Mermaid diagram, drawn from its source.
+    Diagram { source: &'a str },
+    /// The project's map, at `at`: the map's name and the nodes open in
+    /// it, as the Map page's address has them after `#`.
+    Map { at: &'a str },
+    /// What goes on in the projects.
+    Activity,
+    /// A picture of what the tab shows, which only the window has.
+    Picture,
+    /// The text of what the tab shows, which only the window has.
+    Text,
+    /// What coxd could read itself, and does not yet.
+    Later,
+}
+
+impl Seeing<'_> {
+    /// What the kind of seeing goes by, as a page that shows the tab is
+    /// told it, to choose what draws it.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Markdown { .. } => "markdown",
+            Self::Read { .. } => "read",
+            Self::Diff { .. } => "diff",
+            Self::Diagram { .. } => "diagram",
+            Self::Map { .. } => "map",
+            Self::Activity => "activity",
+            Self::Picture => "picture",
+            Self::Text => "text",
+            Self::Later => "later",
+        }
+    }
+}
+
+impl KeptTab {
+    /// How the tab is seen away from the window. Every kind says so
+    /// here, so that a new kind does not build until it does.
+    #[must_use]
+    pub fn seeing(&self) -> Seeing<'_> {
+        match self {
+            Self::Page { url, .. } => {
+                if let Some(rest) = url.strip_prefix(MAP_PAGE) {
+                    let at = rest.split_once('#').map_or("", |(_, at)| at);
+                    Seeing::Map { at }
+                } else if url.starts_with(ACTIVITY_PAGE) {
+                    Seeing::Activity
+                } else {
+                    Seeing::Picture
+                }
+            }
+            Self::Markdown { path } => Seeing::Markdown { path },
+            Self::File {
+                path,
+                lines,
+                branch,
+            } => Seeing::Read {
+                path,
+                lines: *lines,
+                branch: branch.as_ref(),
+            },
+            Self::Changes { folder, .. } => Seeing::Diff { folder },
+            Self::Diagram { source } => Seeing::Diagram { source },
+            Self::Flow { .. } | Self::Files { .. } => Seeing::Later,
+            Self::MacWindow { .. } | Self::Android { .. } => Seeing::Picture,
+            Self::Terminal { .. } | Self::MacWindows | Self::AndroidDevices => Seeing::Text,
+        }
+    }
+}
+
 /// A branch of a repository, by its short name, whose files Cox reads
 /// from Git, as no checkout has it on disk: the repository by the folder
 /// of its own checkout.
@@ -162,6 +343,110 @@ mod tests {
         let json = serde_json::to_string(&owned).unwrap();
         assert!(json.contains(r#""owners":[7]"#), "{json}");
         assert_eq!(owned.owned(|chat| Some(chat + 1)).owner(0), Some(8));
+    }
+
+    #[test]
+    fn tabs_kept_before_they_had_names_go_by_their_places() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"markdown":{"path":"/p/a.md"}},"mac_windows",{"terminal":{"title":"sh"}}],"shown":1}"#,
+        )
+        .unwrap();
+        let ids: Vec<String> = (0..3).map(|index| kept.id(index).to_string()).collect();
+        assert_eq!(ids, ["1", "2", "3"]);
+        assert_eq!(kept.place("2".parse().unwrap()), Some(1));
+        assert_eq!(kept.place("4".parse().unwrap()), None);
+        assert_eq!(kept.greatest(), Some("3".parse().unwrap()));
+        assert!(
+            !serde_json::to_string(&kept).unwrap().contains("ids"),
+            "a row with no names is kept as it was"
+        );
+    }
+
+    #[test]
+    fn tabs_keep_the_names_the_window_gave_them() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"markdown":{"path":"/p/a.md"}},"mac_windows"],"shown":0,"owners":[7,null],"ids":[5,2]}"#,
+        )
+        .unwrap();
+        assert_eq!(kept.id(0).to_string(), "5");
+        assert_eq!(kept.place("2".parse().unwrap()), Some(1));
+        assert_eq!(kept.place("1".parse().unwrap()), None);
+        let owned = kept.clone().owned(|chat| Some(chat + 1));
+        assert_eq!(owned.ids, kept.ids);
+        let json = serde_json::to_string(&kept).unwrap();
+        assert!(json.contains(r#""ids":[5,2]"#), "{json}");
+        assert_eq!(serde_json::from_str::<KeptTabs<u64>>(&json).unwrap(), kept);
+    }
+
+    #[test]
+    fn a_stage_gives_no_name_twice() {
+        let mut ids = TabIds::default();
+        let given: Vec<String> = (0..3).map(|_| ids.give().to_string()).collect();
+        assert_eq!(given, ["1", "2", "3"]);
+
+        // After the tabs kept, whatever their order, and whichever of
+        // them open again.
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"terminal":{"title":"sh"}},"mac_windows"],"shown":0,"ids":[5,2]}"#,
+        )
+        .unwrap();
+        let mut ids = TabIds::past(&kept);
+        assert_eq!(ids.give().to_string(), "6");
+        assert_eq!(ids.give().to_string(), "7");
+
+        // After tabs kept before they had names, past their places.
+        let unnamed: KeptTabs<u64> =
+            serde_json::from_str(r#"{"tabs":["mac_windows","android_devices"],"shown":0}"#)
+                .unwrap();
+        assert_eq!(TabIds::past(&unnamed).give().to_string(), "3");
+    }
+
+    #[test]
+    fn every_kind_of_tab_says_how_it_is_seen_away_from_the_window() {
+        let page = |url: &str| KeptTab::Page {
+            url: url.to_owned(),
+            title: String::new(),
+        };
+        let seen = |tab: &KeptTab| tab.seeing().name();
+        assert_eq!(
+            page("cox://map/?x=1#use:app/store").seeing(),
+            Seeing::Map {
+                at: "use:app/store"
+            }
+        );
+        assert_eq!(page("cox://map/").seeing(), Seeing::Map { at: "" });
+        assert_eq!(seen(&page("cox://activity/")), "activity");
+        assert_eq!(seen(&page("cox://wiki/")), "picture");
+        assert_eq!(seen(&page("http://localhost:5173/")), "picture");
+        let file = KeptTab::File {
+            path: PathBuf::from("/p/a.rs"),
+            lines: Some(Lines { first: 3, last: 4 }),
+            branch: None,
+        };
+        assert_eq!(
+            file.seeing(),
+            Seeing::Read {
+                path: Path::new("/p/a.rs"),
+                lines: Some(Lines { first: 3, last: 4 }),
+                branch: None,
+            }
+        );
+        let kinds = [
+            (r#"{"markdown":{"path":"/p/a.md"}}"#, "markdown"),
+            (r#"{"changes":{"folder":"/p"}}"#, "diff"),
+            (r#"{"diagram":{"source":"graph TD"}}"#, "diagram"),
+            (r#"{"flow":{"call":"c1"}}"#, "later"),
+            (r#"{"files":{"open":[]}}"#, "later"),
+            (r#"{"terminal":{"title":"sh"}}"#, "text"),
+            (r#""mac_windows""#, "text"),
+            (r#""android_devices""#, "text"),
+            (r#"{"mac_window":{"app":"Notes","title":"a"}}"#, "picture"),
+            (r#"{"android":{"device":"Pixel"}}"#, "picture"),
+        ];
+        for (kept, name) in kinds {
+            let tab: KeptTab = serde_json::from_str(kept).unwrap();
+            assert_eq!(seen(&tab), name, "{kept}");
+        }
     }
 
     #[test]

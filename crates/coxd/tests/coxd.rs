@@ -218,6 +218,7 @@ fn the_chats_of_a_folder_share_its_stage() {
                 ],
                 shown: 0,
                 owners: vec![Some(second), Some(second), Some(first)],
+                ids: Vec::new(),
             },
         )
         .unwrap();
@@ -257,6 +258,7 @@ fn the_chats_of_a_folder_share_its_stage() {
         ],
         shown: 0,
         owners: vec![Some(two), Some(two), Some(one)],
+        ids: Vec::new(),
     };
     assert_eq!(told, Some(shared.clone()));
 

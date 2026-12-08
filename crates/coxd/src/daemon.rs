@@ -5786,6 +5786,7 @@ mod tests {
             }],
             shown: 0,
             owners: vec![Some(key)],
+            ids: Vec::new(),
         };
         daemon.act(ToDaemon::Tabs {
             folder: home.to_path_buf(),
