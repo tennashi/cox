@@ -85,6 +85,7 @@ pub mod testing;
 pub mod theme;
 pub mod translate;
 pub mod trash;
+pub mod tree;
 pub mod trigger;
 pub mod wiki;
 pub mod workflow;
