@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cox_core::tabs::{KeptTab, Lines, OnBranch};
+use cox_core::tabs::{KeptTab, Lines, OnBranch, TabId};
 use gpui::{
     AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Image, Render,
     Subscription,
@@ -78,6 +78,8 @@ pub(super) trait ShowsFile: Shows + EventEmitter<LinkClicked> {
 
 /// A tab, and what it shows.
 pub(super) struct Tab {
+    /// Its name on the stage, which it keeps as what it shows changes.
+    pub(super) id: TabId,
     pub(super) content: TabContent,
     /// The chat it is of, by its key: the chat whose agent opened it, or
     /// that the human opened it from; `None` for a tab of no chat.

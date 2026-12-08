@@ -24,32 +24,7 @@ use crate::stage::tree::{self, Chosen, Unchosen};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
 use coxd::home::{expanded_in, home};
-
-/// The most of a file of a branch the stage reads from Git to show, in
-/// bytes.
-const MOST_OF_A_BRANCH_FILE: u64 = 8 * 1024 * 1024;
-
-/// What the file at `path` of the branch `on` says, read from Git, at the
-/// commit the branch is at, or why it cannot be shown: as it is not text,
-/// is too large, or is not there. Slow, as it runs Git.
-///
-/// # Errors
-///
-/// When the file cannot be shown, saying why.
-pub fn read_on_branch(path: &Path, on: &OnBranch) -> Result<String, String> {
-    let within = path
-        .strip_prefix(&on.repository)
-        .map_err(|_| format!("{} is not in the repository", path.display()))?;
-    let commit = cox_git::tree::commit_of(&on.repository, &on.branch)?
-        .ok_or_else(|| format!("the branch {} is gone", on.branch))?;
-    match cox_git::tree::read(&on.repository, &commit, within, MOST_OF_A_BRANCH_FILE)? {
-        cox_git::tree::Read::Text(text) => Ok(text),
-        cox_git::tree::Read::Binary => Err("it is not text, so it cannot be shown".to_owned()),
-        cox_git::tree::Read::TooLarge(size) => {
-            Err(format!("it is {size} bytes, too large to show"))
-        }
-    }
-}
+pub use coxd::repositories::read_on_branch;
 
 impl EventEmitter<ShowTurn> for Stage {}
 impl EventEmitter<CompareWith> for Stage {}
@@ -297,6 +272,7 @@ impl Stage {
                 let (content, changes) =
                     Self::branch_tab(chosen.path.clone(), read, None, on.clone(), cx);
                 self.tabs[index] = Tab {
+                    id: self.tabs[index].id,
                     content,
                     owner: self.tabs[index].owner,
                     _changes: changes,
@@ -365,6 +341,7 @@ impl Stage {
     ) {
         let (content, changes, opens) = self.file_tab::<T>(path, text, None, window, cx);
         self.tabs[index] = Tab {
+            id: self.tabs[index].id,
             content,
             owner: self.tabs[index].owner,
             _changes: changes,

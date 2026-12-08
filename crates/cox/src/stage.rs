@@ -104,7 +104,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use cox_core::list::List;
-use cox_core::tabs::{KeptTab, KeptTabs};
+use cox_core::tabs::{KeptTab, KeptTabs, TabId, TabIds};
 use gpui::{
     App, Context, Entity, Focusable as _, Subscription, Task, Window, actions, div, prelude::*, px,
     rgb,
@@ -218,6 +218,11 @@ pub struct Stage {
     /// The tabs, and which is shown. There is always one once the stage
     /// has started: closing the last tab is refused.
     tabs: List<Tab>,
+    /// What names the tabs as they open.
+    ids: TabIds,
+    /// The name the tab opening now was kept by, as the stage opens its
+    /// kept tabs again.
+    reopening: Option<TabId>,
     relays: HashMap<u64, Relayed>,
     /// The chat whose agent the stage carries out what it asks for, while
     /// it does.
@@ -326,6 +331,8 @@ impl Stage {
             column: crate::vim::picker::Picker::new(cx),
             cwd,
             tabs: List::new(),
+            ids: TabIds::default(),
+            reopening: None,
             relays: HashMap::new(),
             acting: None,
             working: HashSet::new(),
@@ -396,9 +403,12 @@ impl Stage {
         let owners: Vec<Option<u64>> = (0..kept.tabs.len())
             .map(|index| kept.owner(index))
             .collect();
+        let ids: Vec<TabId> = (0..kept.tabs.len()).map(|index| kept.id(index)).collect();
+        stage.ids = TabIds::past(&kept);
         let KeptTabs { tabs, shown, .. } = kept;
-        for ((index, tab), owner) in tabs.into_iter().enumerate().zip(owners) {
+        for (((index, tab), owner), id) in tabs.into_iter().enumerate().zip(owners).zip(ids) {
             stage.acting = owner;
+            stage.reopening = Some(id);
             // The tab shown is the one that was, or else the last before
             // it that opens again, or else the first after it.
             let show = index <= shown || stage.tabs.shown_index().is_none();
@@ -471,6 +481,7 @@ impl Stage {
             }
         }
         stage.acting = None;
+        stage.reopening = None;
         if stage.tabs.is_empty() {
             stage.open_tab(url, true, window, cx);
         }
@@ -493,6 +504,8 @@ impl Stage {
                 .collect(),
             shown: self.tabs.shown_index().unwrap_or(0),
             owners: self.tabs.iter().map(|tab| tab.owner).collect(),
+            ids: self.tabs.iter().map(|tab| tab.id).collect(),
+            given: self.ids.given(),
         }
     }
 
@@ -968,8 +981,10 @@ impl Stage {
         cx: &mut Context<Self>,
     ) {
         let show = (show && self.in_sight()) || self.tabs.shown_index().is_none();
+        let id = self.reopening.take().unwrap_or_else(|| self.ids.give());
         self.tabs.push(
             Tab {
+                id,
                 content,
                 owner: self.owner(),
                 _changes: changes,
