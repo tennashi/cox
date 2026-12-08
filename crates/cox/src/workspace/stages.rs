@@ -3,10 +3,10 @@
 //! them for the chats' agents.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cox_core::tabs::KeptTabs;
+use cox_core::tabs::{KeptTabs, TabId};
 use gpui::{App, Context, Window};
 
 use super::{Chat, NO_TAB, NO_TERMINAL, Staged, Workspace};
@@ -16,7 +16,7 @@ use crate::stage::changes::{CompareWith, ShowTurn};
 use crate::stage::owners::ShowChat;
 use coxd::agent::mcp::ToolRequest;
 use coxd::chat::conversation::State;
-use coxd::daemon::wire::{FromDaemon, StageAsk, ToDaemon};
+use coxd::daemon::wire::{FromDaemon, StageAsk, ToDaemon, Unlooked};
 
 impl Workspace {
     /// Gives the chat `key` the stage of the folder it works in, unless it
@@ -367,6 +367,35 @@ impl Workspace {
         });
         self.running.insert(id, waits);
         answer
+    }
+
+    /// Answers the daemon's look `id` at the tab `tab` of the stage of
+    /// `folder`, once that stage answers it; or at once, that the window
+    /// has not made the stage, which it does not make for a look. A look
+    /// the stage lets go, for a newer one at the tab, is answered
+    /// nothing.
+    pub(super) fn look(&mut self, id: u64, folder: &Path, tab: TabId, cx: &mut Context<Self>) {
+        let stage = self
+            .folders
+            .get(folder)
+            .and_then(|(shown, _)| shown.view.clone().downcast::<Stage>().ok());
+        let Some(stage) = stage else {
+            self.tell(ToDaemon::Looked {
+                id,
+                looked: Err(Unlooked::NoStage),
+            });
+            return;
+        };
+        let (answer, looked) = tokio::sync::oneshot::channel();
+        let link = self.link.clone();
+        let waits = cx.spawn(async move |this, cx| {
+            if let Ok(looked) = looked.await {
+                link.send(ToDaemon::Looked { id, looked });
+            }
+            let _ = this.update(cx, |workspace, _| workspace.running.remove(&id));
+        });
+        self.running.insert(id, waits);
+        stage.update(cx, |stage, cx| stage.look(tab, answer, cx));
     }
 
     /// Does `act` on the stage in the middle of the window, which opens.

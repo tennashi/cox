@@ -1079,6 +1079,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Tabs { .. }
         | ToDaemon::Ran { .. }
         | ToDaemon::Seen { .. }
+        | ToDaemon::Looked { .. }
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones

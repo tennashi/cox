@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use cox_core::entry::{Attachment, OnStep, WokenBy};
 use cox_core::goal::Goal;
 use cox_core::store::{BookedWake, ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
-use cox_core::tabs::{KeptTabs, Lines};
+use cox_core::tabs::{KeptTabs, Lines, TabId};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::mcp::{AndroidAct, MacAct, Ran, Seen};
@@ -453,6 +453,36 @@ pub enum StageAsk {
     },
 }
 
+/// What a tab of a stage shows, as the window answers a look at it (see
+/// [`FromDaemon::Look`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looked {
+    /// How often what the tab shows changed by now, as the tab counts
+    /// it: what the next look says it saw, to be answered once the tab
+    /// shows something else.
+    pub seq: u64,
+    pub view: View,
+}
+
+/// What a tab shows, as a place away from the window draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum View {
+    /// Its last lines, as plain text, as a terminal's.
+    Text { lines: Vec<String> },
+}
+
+/// Why the window shows nothing of a tab it was asked to look at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Unlooked {
+    /// The window has not made the stage of the folder since it started,
+    /// and makes none for a look.
+    NoStage,
+    /// The stage has no tab of that name, or has it no more.
+    NoTab,
+    /// The tab is of a kind the window tells nothing of as it goes.
+    NotLive,
+}
+
 /// What a build of Cox is, as its window and coxd compare it (see
 /// `build.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -668,8 +698,20 @@ pub enum FromDaemon {
     },
     /// What the agent of the chat `key` asks of its stage.
     Stage { key: u64, ask: StageAsk },
-    /// The command `id` is not waited for any more: it is to stop.
+    /// What the window does as `id` is not waited for any more: a command
+    /// is to stop, and a look is not to be answered.
     Cancel { id: u64 },
+    /// Tell what the tab `tab` of the stage of `folder` shows, as
+    /// [`ToDaemon::Looked`] with `id`: once it is not what was told with
+    /// `after`, the [`Looked::seq`] the one who looks was last told, or 0
+    /// for none; or at once, why not. A look at a tab takes the place of
+    /// the one that waited on it before.
+    Look {
+        id: u64,
+        folder: PathBuf,
+        tab: TabId,
+        after: u64,
+    },
     /// The agent of the chat `key`, which works in `cwd`, is to start:
     /// the window gives its stage a relay for the agent's browser tools
     /// and answers its port, as [`ToDaemon::Prepared`] with `id`.
@@ -783,6 +825,12 @@ pub enum ToDaemon {
     /// What the agent sees of the Mac's windows, or of the Android
     /// devices, once the act `id` is done.
     Seen { id: u64, seen: Result<Seen, String> },
+    /// What the tab looked at as `id` shows now, or why the window shows
+    /// nothing of it.
+    Looked {
+        id: u64,
+        looked: Result<Looked, Unlooked>,
+    },
     /// The relay of the stage asked for as `id` listens on `port`, or did
     /// not start.
     Prepared { id: u64, port: Option<u16> },

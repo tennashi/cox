@@ -25,6 +25,9 @@
 //!   pages, commands' output, screenshots.
 //! - `cox::agent::mcp::asks`: what a tool asks of the stage, and
 //!   `cox::stage::asked`, the stage carrying it out.
+//! - `coxd::daemon::looks`: at `trace`, each look a phone takes at a tab
+//!   of the stage, as the window is asked for it, answers it, and is told
+//!   to look no more.
 //! - `cox_browser::scheme`: how long each answer at a `cox:` address took,
 //!   at `trace`; a warning at 100 ms or more.
 //! - `cox::busy`: each time the window's thread was busy for 100 ms or more.

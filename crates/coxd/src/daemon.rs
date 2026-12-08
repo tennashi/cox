@@ -54,14 +54,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cox_core::entry::{self, Attachment, OnStep};
 use cox_core::goal::Goal;
 use cox_core::store::{
     ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
 };
-use cox_core::tabs::KeptTabs;
+use cox_core::tabs::{KeptTabs, TabId};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
@@ -89,7 +89,9 @@ use crate::worktrees;
 use chat::{Again, Chat, Task, spawn};
 use resolve::Reopens;
 use standing::Standing;
-use wire::{AtWork, ChatRow, FromDaemon, Hello, Listing, ProjectRow, StageAsk, ToDaemon};
+use wire::{
+    AtWork, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
+};
 
 /// What the project of chats with no folder is called.
 const COX: &str = "Cox";
@@ -179,6 +181,27 @@ pub struct Staged {
     pub tabs: KeptTabs<i64>,
 }
 
+/// How long coxd waits for the window to answer a look, for the tab to
+/// show something else, before it answers that it shows the same.
+const LOOK_FOR: Duration = Duration::from_secs(20);
+
+/// The target of the log's lines on the looks the window is asked for:
+/// each as it is asked, answered and let go, at `trace`.
+const LOOKS: &str = "coxd::daemon::looks";
+
+/// How a look at a tab of the Mac's stage went, as the phone is told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Glance {
+    /// What the tab shows now.
+    Seen(Looked),
+    /// It shows what the phone saw last, for as long as coxd waited.
+    Same,
+    /// The window shows nothing of it.
+    Refused(Unlooked),
+    /// No window runs, or the one that ran went meanwhile.
+    NoWindow,
+}
+
 /// Whose folder the phone asks about, as for its map or its stage: the
 /// folder a chat works in, by the chat's key, as its sketch's or its
 /// worktree's, or a project's own folder, whichever folders its chats
@@ -247,7 +270,8 @@ pub enum Internal {
     /// [`chat::BACKGROUND_SETTLES`] passed since the last of what the
     /// chat's agent ran in the background ended.
     Settled { key: u64 },
-    /// The command `id`, which the window runs, is not waited for any more.
+    /// The command `id`, which the window runs, or the look `id`, which
+    /// it is to answer, is not waited for any more.
     Cancel { id: u64 },
     /// A window came, as the connection `id`, saying `hello`, to hear
     /// what the daemon says on `window`. `answer` hears how the daemon
@@ -355,6 +379,17 @@ pub enum Internal {
         of: WhoseFolder,
         answer: oneshot::Sender<Option<Staged>>,
     },
+    /// What the tab `tab` of the stage of the folder `of` names shows,
+    /// for the phone to show as it goes, once it is not what the phone
+    /// saw at `after` (see [`FromDaemon::Look`]), told on `answer`, or
+    /// nothing of a chat or a project there is none of. Once `answer` is
+    /// let go, the window is asked no more.
+    Look {
+        of: WhoseFolder,
+        tab: TabId,
+        after: u64,
+        answer: oneshot::Sender<Option<Glance>>,
+    },
     /// What the human may do of sketches in the chat `key`, for the phone
     /// to offer it as the window's menu does, told on `answer`, or nothing
     /// of a chat that can neither start one nor end.
@@ -447,6 +482,7 @@ named! {
     Content { .. } => "content",
     Entries { .. } => "entries",
     Tabs { .. } => "tabs",
+    Look { .. } => "look",
     Sketching { .. } => "sketching",
     Push { .. } => "push",
     Quit => "quit",
@@ -988,8 +1024,13 @@ pub struct Daemon {
     /// What the agents do with the Mac's windows, by their numbers, with
     /// where what they see goes.
     seeing: HashMap<u64, oneshot::Sender<Result<Seen, String>>>,
-    /// What waits for the commands' answers, and stops them once nothing
-    /// waits.
+    /// The looks the window is to answer, by their numbers, with where
+    /// its answers go.
+    looking: HashMap<u64, oneshot::Sender<Result<Looked, Unlooked>>>,
+    /// How long a look waits for the window (see [`LOOK_FOR`]).
+    look_for: Duration,
+    /// What waits for the commands' answers, and for the looks', and
+    /// lets them go once nothing waits.
     stops: HashMap<u64, Task>,
     /// The agents on their way to start, by the number the window answers
     /// their relay with.
@@ -1200,6 +1241,8 @@ impl Daemon {
             listed: None,
             running: HashMap::new(),
             seeing: HashMap::new(),
+            looking: HashMap::new(),
+            look_for: LOOK_FOR,
             stops: HashMap::new(),
             preparing: HashMap::new(),
             last_id: 0,
@@ -2371,6 +2414,15 @@ impl Daemon {
                     answer.send(seen).ok();
                 }
             }
+            ToDaemon::Looked { id, looked } => {
+                tracing::trace!(target: LOOKS, id, shown = looked.is_ok(), "the window answered the look");
+                if let Some(answer) = self.looking.remove(&id) {
+                    answer.send(looked).ok();
+                }
+                if let Some(waits) = self.stops.remove(&id) {
+                    waits.detach();
+                }
+            }
             ToDaemon::Ran { id, ran } => {
                 if let Some(answer) = self.running.remove(&id) {
                     answer.send(ran).ok();
@@ -2940,7 +2992,12 @@ impl Daemon {
             }
             Internal::Cancel { id } => {
                 self.stops.remove(&id);
-                if self.running.remove(&id).is_some() {
+                let ran = self.running.remove(&id).is_some();
+                let looked = self.looking.remove(&id).is_some();
+                if looked {
+                    tracing::trace!(target: LOOKS, id, "the look is let go");
+                }
+                if ran || looked {
                     self.tell(FromDaemon::Cancel { id });
                 }
             }
@@ -3075,6 +3132,17 @@ impl Daemon {
                 });
                 answer.send(staged).ok();
             }
+            Internal::Look {
+                of,
+                tab,
+                after,
+                answer,
+            } => match self.folder_of(of) {
+                Some(folder) => self.look(folder, tab, after, answer),
+                None => {
+                    answer.send(None).ok();
+                }
+            },
             Internal::Sketching { key, answer } => {
                 answer.send(self.sketching(key)).ok();
             }
@@ -3588,6 +3656,13 @@ impl Daemon {
         for (_, seen) in self.seeing.drain() {
             seen.send(Err(NO_STAGE.to_owned())).ok();
         }
+        // What waits for each look hears its end go, and answers that no
+        // window runs.
+        for (id, _) in self.looking.drain() {
+            if let Some(waits) = self.stops.remove(&id) {
+                waits.detach();
+            }
+        }
         let preparing: Vec<Preparing> = self.preparing.drain().map(|(_, p)| p).collect();
         for Preparing {
             key,
@@ -3679,6 +3754,56 @@ impl Daemon {
             }
         };
         self.tell(FromDaemon::Stage { key, ask });
+    }
+
+    /// Asks the window what the tab `tab` of the stage of `folder` shows,
+    /// once it is not what was seen at `after`, and answers `answer` how
+    /// it went: as the window says, that it shows the same once
+    /// [`Self::look_for`] passed, or, at once, that no window runs. The
+    /// window is told once nothing waits for its answer any more.
+    fn look(
+        &mut self,
+        folder: PathBuf,
+        tab: TabId,
+        after: u64,
+        answer: oneshot::Sender<Option<Glance>>,
+    ) {
+        if self.window.is_none() {
+            answer.send(Some(Glance::NoWindow)).ok();
+            return;
+        }
+        let id = self.next_id();
+        let (looked, heard) = oneshot::channel();
+        let internal = self.internal.clone();
+        let look_for = self.look_for;
+        let waits = spawn(async move {
+            let mut answer = answer;
+            let glance = tokio::select! {
+                looked = heard => match looked {
+                    Ok(Ok(looked)) => Glance::Seen(looked),
+                    Ok(Err(why)) => Glance::Refused(why),
+                    Err(_) => Glance::NoWindow,
+                },
+                () = tokio::time::sleep(look_for) => {
+                    let _ = internal.send(Internal::Cancel { id });
+                    Glance::Same
+                }
+                () = answer.closed() => {
+                    let _ = internal.send(Internal::Cancel { id });
+                    return;
+                }
+            };
+            answer.send(Some(glance)).ok();
+        });
+        tracing::trace!(target: LOOKS, id, %tab, after, "the window is asked to look");
+        self.looking.insert(id, looked);
+        self.stops.insert(id, waits);
+        self.tell(FromDaemon::Look {
+            id,
+            folder,
+            tab,
+            after,
+        });
     }
 
     /// The number the window answers what an agent sees by, to `answer`:
@@ -5602,6 +5727,126 @@ mod tests {
         assert_eq!(own.tabs, staged.tabs);
 
         assert_eq!(stage_told(&mut daemon, WhoseFolder::Chat(key + 1)), None);
+    }
+
+    /// What `daemon` told the window next of a look: to look, or to
+    /// look no more.
+    fn told_of_a_look(told: &mut UnboundedReceiver<FromDaemon>) -> Option<FromDaemon> {
+        std::iter::from_fn(|| told.try_recv().ok())
+            .find(|told| matches!(told, FromDaemon::Look { .. } | FromDaemon::Cancel { .. }))
+    }
+
+    #[test]
+    fn a_look_from_the_phone_is_the_windows_to_answer_until_coxd_waited_long_enough() {
+        let folder = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let (internal, mut heard) = unbounded_channel();
+        daemon.internal = internal;
+        let key = key_of(&mut daemon, chat);
+        let test = async {
+            let tab: TabId = "3".parse().unwrap();
+            let look = |daemon: &mut Daemon, of, after| {
+                let (answer, glance) = oneshot::channel();
+                daemon.hear(Internal::Look {
+                    of,
+                    tab,
+                    after,
+                    answer,
+                });
+                glance
+            };
+            let of = WhoseFolder::Chat(key);
+
+            // The window is asked, by the folder and the tab's name, and
+            // what it answers is the phone's.
+            let glance = look(&mut daemon, of, 4);
+            let Some(FromDaemon::Look {
+                id,
+                folder: asked,
+                tab: named,
+                after: 4,
+            }) = told_of_a_look(&mut told)
+            else {
+                panic!("the window is not asked to look");
+            };
+            assert_eq!((asked.as_path(), named), (folder.path(), tab));
+            let looked = Looked {
+                seq: 5,
+                view: wire::View::Text {
+                    lines: vec!["$ make".to_owned()],
+                },
+            };
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Ok(looked.clone()),
+            });
+            assert_eq!(glance.await.unwrap(), Some(Glance::Seen(looked)));
+
+            // Why the window shows nothing of it is the phone's too.
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Err(Unlooked::NoTab),
+            });
+            assert_eq!(
+                glance.await.unwrap(),
+                Some(Glance::Refused(Unlooked::NoTab))
+            );
+            assert_eq!(told_of_a_look(&mut told), None, "an answered look is over");
+
+            // A tab that shows the same for as long as coxd waits: the
+            // phone is told so, and the window to look no more. What the
+            // window answers after that is no one's.
+            daemon.look_for = Duration::from_millis(20);
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            assert_eq!(glance.await.unwrap(), Some(Glance::Same));
+            daemon.hear(heard.recv().await.unwrap());
+            assert_eq!(told_of_a_look(&mut told), Some(FromDaemon::Cancel { id }));
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Err(Unlooked::NoTab),
+            });
+
+            // A phone that waits no more: the window is told at once.
+            daemon.look_for = LOOK_FOR;
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            drop(glance);
+            daemon.hear(heard.recv().await.unwrap());
+            assert_eq!(told_of_a_look(&mut told), Some(FromDaemon::Cancel { id }));
+
+            // The window goes while a look waits: no window runs, as the
+            // next look is told at once, with no one asked.
+            let glance = look(&mut daemon, of, 5);
+            daemon.detach();
+            assert_eq!(glance.await.unwrap(), Some(Glance::NoWindow));
+            let glance = look(&mut daemon, of, 5);
+            assert_eq!(glance.await.unwrap(), Some(Glance::NoWindow));
+            assert!(daemon.looking.is_empty() && heard.try_recv().is_err());
+
+            // A chat there is none of has no stage to look at.
+            let glance = look(&mut daemon, WhoseFolder::Chat(key + 1), 0);
+            assert_eq!(glance.await.unwrap(), None);
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            tokio::time::timeout(Duration::from_secs(30), test)
+                .await
+                .expect("each look is answered in time");
+        });
     }
 
     #[test]
