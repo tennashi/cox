@@ -3018,6 +3018,9 @@ function inline(text) {
     else if (match[3] !== undefined) nodes.push(el("em", {}, match[3]));
     else if (/^https?:\/\//.test(match[5])) {
       nodes.push(el("a", { href: match[5], target: "_blank", rel: "noopener noreferrer" }, match[4]));
+    } else if (/^cox:\/\/kept\/\d+$/.test(match[5])) {
+      // A link to a chat, by the number it is kept by: the page goes to it.
+      nodes.push(el("a", { href: `#kept/${match[5].slice("cox://kept/".length)}` }, match[4]));
     } else nodes.push(match[4]);
     last = match.index + match[0].length;
   }
