@@ -61,7 +61,7 @@ use cox_core::goal::Goal;
 use cox_core::store::{
     ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
 };
-use cox_core::tabs::{KeptTab, KeptTabs};
+use cox_core::tabs::KeptTabs;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
@@ -169,15 +169,22 @@ pub enum Sketching {
     Ends { from: Sketch },
 }
 
-/// Where a chat works, and the pages of the stage there, each its address
-/// and title.
-pub type Staged = (PathBuf, Vec<(String, String)>);
+/// The stage of a folder, as the phone is told it: the tabs it had as
+/// they were last kept, each of a chat by the number the chat is kept
+/// by, and whether a window runs, which alone has what runs in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub folder: PathBuf,
+    pub window: bool,
+    pub tabs: KeptTabs<i64>,
+}
 
-/// Whose map the phone asks for: that of the folder a chat works in, by
-/// the chat's key, as its sketch's or its worktree's, or that of a
-/// project's own folder, whichever folders its chats work in.
+/// Whose folder the phone asks about, as for its map or its stage: the
+/// folder a chat works in, by the chat's key, as its sketch's or its
+/// worktree's, or a project's own folder, whichever folders its chats
+/// work in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapOf {
+pub enum WhoseFolder {
     Chat(u64),
     Project(ProjectId),
 }
@@ -298,7 +305,7 @@ pub enum Internal {
     /// `again`, told on `answer`, or nothing of a chat or a project there
     /// is none of (see [`crate::map::Maps::told`]).
     Map {
-        of: MapOf,
+        of: WhoseFolder,
         name: Option<String>,
         again: bool,
         part: crate::map::Part,
@@ -340,12 +347,12 @@ pub enum Internal {
         to: i64,
         answer: oneshot::Sender<wire::Pulse>,
     },
-    /// Where the chat `key` works, and the pages of the stage there, each
-    /// its address and title, for the phone to offer those of the Mac's
-    /// own address to try, told on `answer`, or nothing of a chat there is
+    /// The stage of the folder `of` names, for the phone to list its tabs
+    /// and read them, and to offer its pages of the Mac's own address to
+    /// try, told on `answer`, or nothing of a chat or a project there is
     /// none of.
-    Pages {
-        key: u64,
+    Tabs {
+        of: WhoseFolder,
         answer: oneshot::Sender<Option<Staged>>,
     },
     /// What the human may do of sketches in the chat `key`, for the phone
@@ -439,7 +446,7 @@ named! {
     Activity { .. } => "activity",
     Content { .. } => "content",
     Entries { .. } => "entries",
-    Pages { .. } => "pages",
+    Tabs { .. } => "tabs",
     Sketching { .. } => "sketching",
     Push { .. } => "push",
     Quit => "quit",
@@ -1891,6 +1898,19 @@ impl Daemon {
         }))
     }
 
+    /// The folder `of` names: where the chat works, or the project's own,
+    /// or none of a chat or a project there is none of.
+    fn folder_of(&self, of: WhoseFolder) -> Option<PathBuf> {
+        match of {
+            WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.cwd(slot)),
+            WhoseFolder::Project(id) => self
+                .projects
+                .iter()
+                .find(|project| project.id == Some(id) && !project.deleted)
+                .map(|project| project.folder.clone()),
+        }
+    }
+
     /// The project at `folder`, by its place in the projects: not one the
     /// human deleted, which is at no folder (see [`cox_core::folder`]).
     fn project_at(&self, folder: &Path) -> Option<usize> {
@@ -2979,15 +2999,7 @@ impl Daemon {
                 part,
                 answer,
             } => {
-                let folder = match of {
-                    MapOf::Chat(key) => self.slot(key).map(|slot| self.cwd(slot)),
-                    MapOf::Project(id) => self
-                        .projects
-                        .iter()
-                        .find(|project| project.id == Some(id) && !project.deleted)
-                        .map(|project| project.folder.clone()),
-                };
-                let Some(folder) = folder else {
+                let Some(folder) = self.folder_of(of) else {
                     answer.send(None).ok();
                     return;
                 };
@@ -3046,21 +3058,22 @@ impl Daemon {
             Internal::Pulse { from, to, answer } => {
                 answer.send(self.pulse(from, to, &jiff::Zoned::now())).ok();
             }
-            Internal::Pages { key, answer } => {
-                let pages = self.slot(key).map(|slot| self.cwd(slot)).map(|folder| {
-                    let pages = self
-                        .stage_in(&folder)
-                        .unwrap_or_default()
-                        .tabs
-                        .into_iter()
-                        .filter_map(|tab| match tab {
-                            KeptTab::Page { url, title } => Some((url, title)),
-                            _ => None,
+            Internal::Tabs { of, answer } => {
+                let staged = self.folder_of(of).map(|folder| Staged {
+                    window: self.window.is_some(),
+                    tabs: self
+                        .store
+                        .stage(&folder)
+                        .inspect_err(|error| {
+                            tracing::error!("the stage's tabs cannot be read: {error:#}");
                         })
-                        .collect();
-                    (folder, pages)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default()
+                        .owned(|chat| Some(chat.number())),
+                    folder,
                 });
-                answer.send(pages).ok();
+                answer.send(staged).ok();
             }
             Internal::Sketching { key, answer } => {
                 answer.send(self.sketching(key)).ok();
@@ -5260,6 +5273,7 @@ mod tests {
     use std::time::Duration;
 
     use cox_core::entry::ToolCallResult;
+    use cox_core::tabs::KeptTab;
 
     use super::chat::GOES_ON_QUIET;
     use super::wire::Version;
@@ -5433,7 +5447,11 @@ mod tests {
     }
 
     /// What `daemon` tells the phone of the map `name` of `of`.
-    fn map_told(daemon: &mut Daemon, of: MapOf, name: Option<&str>) -> Option<serde_json::Value> {
+    fn map_told(
+        daemon: &mut Daemon,
+        of: WhoseFolder,
+        name: Option<&str>,
+    ) -> Option<serde_json::Value> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -5471,14 +5489,14 @@ mod tests {
         let mut daemon = daemon_with_maps(&store, &home);
         let key = key_of(&mut daemon, chat);
 
-        let told = map_told(&mut daemon, MapOf::Chat(key), None).unwrap();
+        let told = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
         assert_eq!(told["root"], folder.display().to_string());
         assert_eq!(told["name"], "shop");
         assert_eq!(told["map"]["top"]["center"], "shop");
-        let other = map_told(&mut daemon, MapOf::Chat(key), Some("other")).unwrap();
+        let other = map_told(&mut daemon, WhoseFolder::Chat(key), Some("other")).unwrap();
         assert_eq!(other["state"], "none");
         assert_eq!(
-            map_told(&mut daemon, MapOf::Chat(key + 1), None),
+            map_told(&mut daemon, WhoseFolder::Chat(key + 1), None),
             None,
             "no chat, no map"
         );
@@ -5498,20 +5516,91 @@ mod tests {
             ..Setup::default()
         });
 
-        let of_chat = map_told(&mut daemon, MapOf::Chat(key), None).unwrap();
+        let of_chat = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
         assert_eq!(of_chat["root"], worktree.display().to_string());
         assert_eq!(of_chat["name"], "old");
-        let of_project = map_told(&mut daemon, MapOf::Project(project), None).unwrap();
+        let of_project = map_told(&mut daemon, WhoseFolder::Project(project), None).unwrap();
         assert_eq!(of_project["root"], folder.display().to_string());
         assert_eq!(of_project["name"], "shop");
 
         let other = TempDir::new();
         let gone = store.project(&other, "Other").unwrap();
         assert_eq!(
-            map_told(&mut daemon, MapOf::Project(gone), None),
+            map_told(&mut daemon, WhoseFolder::Project(gone), None),
             None,
             "no project the daemon lists, no map"
         );
+    }
+
+    /// What `daemon` tells the phone of the stage of `of`.
+    fn stage_told(daemon: &mut Daemon, of: WhoseFolder) -> Option<Staged> {
+        let (answer, told) = oneshot::channel();
+        daemon.hear(Internal::Tabs { of, answer });
+        told.blocking_recv().unwrap()
+    }
+
+    #[test]
+    fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window_runs_too() {
+        let folder = TempDir::new();
+        let worktree = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let project = kept_chat(&store, chat).project.unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+        let terminal = |title: &str| KeptTab::Terminal {
+            title: title.to_owned(),
+        };
+        // The window keeps the tabs under the names it gave them, each of
+        // a chat by its key.
+        daemon.act(ToDaemon::Tabs {
+            folder: folder.to_path_buf(),
+            tabs: KeptTabs {
+                tabs: vec![terminal("zsh"), terminal("top")],
+                shown: 1,
+                owners: vec![Some(key), None],
+                ids: serde_json::from_str("[4, 9]").unwrap(),
+            },
+        });
+
+        // The phone is told them under those names, each of a chat by the
+        // number it is kept by.
+        let staged = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert_eq!(staged.folder, folder.path());
+        assert!(staged.window);
+        assert_eq!(
+            serde_json::to_value(&staged.tabs).unwrap(),
+            serde_json::json!({
+                "tabs": [{"terminal": {"title": "zsh"}}, {"terminal": {"title": "top"}}],
+                "shown": 1,
+                "owners": [chat.number(), null],
+                "ids": [4, 9],
+            })
+        );
+        assert_eq!(
+            stage_told(&mut daemon, WhoseFolder::Project(project)),
+            Some(staged.clone())
+        );
+
+        // With no window, the same tabs, as they were kept.
+        daemon.window = None;
+        let closed = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert!(!closed.window);
+        assert_eq!(closed.tabs, staged.tabs);
+
+        // A chat that works in a folder of its own has that folder's
+        // stage, which has no tab yet; the project's is its own folder's.
+        daemon.slot_mut(key).unwrap().setup = Some(Setup {
+            folder: Some(worktree.to_path_buf()),
+            ..Setup::default()
+        });
+        let apart = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert_eq!(apart.folder, worktree.path());
+        assert_eq!(apart.tabs, KeptTabs::default());
+        let own = stage_told(&mut daemon, WhoseFolder::Project(project)).unwrap();
+        assert_eq!(own.tabs, staged.tabs);
+
+        assert_eq!(stage_told(&mut daemon, WhoseFolder::Chat(key + 1)), None);
     }
 
     #[test]
