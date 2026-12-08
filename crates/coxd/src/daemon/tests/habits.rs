@@ -506,3 +506,234 @@ fn the_human_keeps_a_habit_before_there_is_a_thread() {
         assert_eq!(daemon.store.habits().unwrap()[0].by, Wrote::Human);
     });
 }
+
+const PROJECTS: &str = "The human's projects, as they stand now: ";
+
+fn ends(agents: &PlayedAgents, agent: usize, reply: &str) {
+    tells(
+        &agents.0.borrow()[agent],
+        [
+            AgentEvent::ReplyText(reply.to_owned()),
+            AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+        ],
+    );
+}
+
+fn reports_the_human_reads(daemon: &mut Daemon, key: u64) -> Vec<Vec<entry::Report>> {
+    let entries = daemon.chat(key).unwrap().conversation().entries();
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Reports(reports) => Some(reports.of.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn look_found_it() -> entry::Report {
+    entry::Report {
+        name: "Look".to_owned(),
+        stands: entry::Stands::Ended,
+        said: Some("Found it.".to_owned()),
+        ci: Vec::new(),
+    }
+}
+
+#[test]
+fn a_report_that_is_the_thread_s_first_line_as_coxd_starts_again_tells_what_a_line_would() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = shop_and_notes(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let thread = float_opens(&mut daemon);
+        daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
+        says(&mut daemon, thread, "look at the shop");
+        pump(&mut daemon, &mut heard).await;
+        runs_look(&mut daemon, thread, Some("shop")).unwrap();
+        pump(&mut daemon, &mut heard).await;
+        ends(&agents, 1, "Found it.");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents).len(), 1, "not told yet");
+
+        let (mut again, mut heard) = started_again(&daemon, &agents);
+        pump(&mut again, &mut heard).await;
+        pump(&mut again, &mut heard).await;
+
+        let sent = last_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("the report went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(FOUND_IT)
+                && line.contains(&format!("\n\n{PROJECTS}"))
+                && line.contains("\n- shop, in ")
+                && line.contains(WHOLE)
+                && line.contains("\n\n- habit 1: Confirm before a merge.\n\n"),
+            "{line}"
+        );
+        let thread = again.standing.as_ref().unwrap().key();
+        assert_eq!(
+            reports_the_human_reads(&mut again, thread),
+            [[look_found_it()]]
+        );
+
+        thread_ends(&agents, "The shop is fine.");
+        pump(&mut again, &mut heard).await;
+        says(&mut again, thread, "and the notes?");
+        pump(&mut again, &mut heard).await;
+        let sent = last_prompts(&agents);
+        assert!(
+            sent[0].contains(PROJECTS) && !sent[0].contains("Look") && !sent[0].contains("habit"),
+            "{sent:?}"
+        );
+        thread_ends(&agents, "Nothing runs there.");
+        pump(&mut again, &mut heard).await;
+        says(&mut again, thread, "thanks");
+        pump(&mut again, &mut heard).await;
+        assert_eq!(last_prompts(&agents), ["thanks"]);
+    });
+}
+
+#[test]
+fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_stand() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = shop_and_notes(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let thread = float_opens(&mut daemon);
+        says(&mut daemon, thread, "look at both");
+        pump(&mut daemon, &mut heard).await;
+        runs_look(&mut daemon, thread, Some("shop")).unwrap();
+        runs_look(&mut daemon, thread, Some("notes")).unwrap();
+        pump(&mut daemon, &mut heard).await;
+        ends(&agents, 0, "Two chats look.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(&agents);
+
+        daemon.act(ToDaemon::Habit(keep("報告は日本語で書く。")));
+        ends(&agents, 1, "Found it.");
+        pump(&mut daemon, &mut heard).await;
+
+        let sent = thread_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("the report went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(FOUND_IT)
+                && line.contains(WHOLE)
+                && line.contains("\n\n- habit 1: 報告は日本語で書く。\n\n"),
+            "{line}"
+        );
+        assert_eq!(
+            reports_the_human_reads(&mut daemon, thread),
+            [[look_found_it()]]
+        );
+
+        ends(&agents, 0, "ショップは問題ありません。");
+        pump(&mut daemon, &mut heard).await;
+        ends(&agents, 2, "Found it.");
+        pump(&mut daemon, &mut heard).await;
+        let sent = thread_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("the other report went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(FOUND_IT) && !line.contains("habit") && !line.contains(NONE_YET),
+            "{line}"
+        );
+        assert_eq!(
+            reports_the_human_reads(&mut daemon, thread),
+            [[look_found_it()], [look_found_it()]]
+        );
+    });
+}
+
+#[test]
+fn a_report_to_a_chat_of_a_project_tells_it_nothing_of_the_projects_or_the_habits() {
+    on_daemon(async {
+        let mut opener = Opener::new(&["Look"]).await;
+        opener
+            .daemon
+            .act(ToDaemon::Habit(keep("Confirm before a merge.")));
+
+        opener.ends(0, "Found it.");
+        opener.pump().await;
+
+        let sent = opener.prompts();
+        let [line] = &sent[..] else {
+            panic!("the report went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(FOUND_IT) && !line.contains(PROJECTS) && !line.contains("habit"),
+            "{line}"
+        );
+    });
+}
+
+fn compacts(agents: &PlayedAgents) {
+    tells(
+        &agents.0.borrow()[0],
+        [AgentEvent::Compacted(cox_acp::Compaction {
+            trigger: Some(cox_acp::CompactionTrigger::Automatic),
+            before: Some(190_000),
+            after: Some(20_000),
+            took: None,
+            failed: None,
+        })],
+    );
+}
+
+#[test]
+fn once_its_agent_compacted_the_thread_is_told_all_that_holds_again_with_its_next_line_alone() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = shop_and_notes(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let thread = float_opens(&mut daemon);
+        daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
+        says(&mut daemon, thread, "Look at CI in an hour.");
+        pump(&mut daemon, &mut heard).await;
+        let now = at("09:00").with_time_zone(jiff::tz::TimeZone::system());
+        books(&mut daemon, 60, "Look at CI.", &now).unwrap();
+        thread_ends(&agents, "I look at 10:00.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(&agents);
+
+        says(&mut daemon, thread, "thanks");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents), ["thanks"]);
+
+        compacts(&agents);
+        thread_ends(&agents, "Welcome.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "and now?");
+        pump(&mut daemon, &mut heard).await;
+
+        let sent = thread_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("one line went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(&format!(
+                "and now?\n\n[Cox tells you with this line: {PROJECTS}"
+            )) && line.contains("\n- shop, in ")
+                && line.contains("\n\nThe wakes you booked, as they stand now")
+                && line.contains("\n- wake 1, due ")
+                && line.contains(WHOLE)
+                && line.contains("\n\n- habit 1: Confirm before a merge.\n\n"),
+            "{line}"
+        );
+
+        thread_ends(&agents, "Nothing new.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "good");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents), ["good"]);
+    });
+}

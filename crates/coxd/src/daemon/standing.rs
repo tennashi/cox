@@ -13,8 +13,9 @@
 //!   conversation, and nothing one does to a piece of work;
 //! - how its agent is set up ([`setup`]) and what it is told: what it is
 //!   ([`STANCE`]), as its session starts, and the projects ([`brief`]),
-//!   with each line of the human's and each wake that finds them changed
-//!   since it was last told ([`Standing::projects`]), and with them the
+//!   with each line that starts a turn of it, the human's, a wake's or
+//!   the reports of the chats it opened, that finds them changed since
+//!   it was last told ([`Standing::projects`]), and with them the
 //!   human's habits (see [`habits`]). Which of Cox's tools it gets is its
 //!   seat's (see [`crate::agent::setup::Seat::Standing`]);
 //! - what it is told of a project that does not say what it is
@@ -321,6 +322,10 @@ pub(super) struct Standing {
     heard: Timestamp,
     /// The human's habits, told to its agent with the projects.
     habits: Habits,
+    /// How many entries its conversation held as the line went that last
+    /// told its agent all of this. The conversation keeps a line of the
+    /// human's without what Cox told with it, so not which line told.
+    entries_when_told: Option<usize>,
 }
 
 /// What the human did last in a chat directly, not through the thread,
@@ -906,6 +911,7 @@ impl Standing {
             schedules: Vec::new(),
             heard: Timestamp::now(),
             habits,
+            entries_when_told: None,
         }
     }
 
@@ -944,14 +950,16 @@ impl Standing {
     /// What a line that goes to its agent now tells of the projects, which
     /// stand as `brief` tells them: all of it, when it differs from what a
     /// line last told, or nothing. Every line that tells them asks here,
-    /// a wake's as the human's, so that its agent is told them once as
-    /// they change, whichever comes first. The wakes it booked are told
+    /// a wake's and a report's as the human's, so that its agent is told
+    /// them once as they change, whichever comes first. The wakes it booked are told
     /// the same way, in the time of `zone`: as they change, as when the
     /// human took one back, and not while it never booked one. What the
     /// human did in the chats directly since a line last told it goes
     /// with them, whether they changed or not. The human's habits are
     /// told last, as they change too, and while none holds (see
-    /// [`Habits::line`]).
+    /// [`Habits::line`]). Once its agent compacted what it holds, all of
+    /// it is told again, changed or not (see
+    /// [`Self::compacted_since_told`]).
     pub(super) fn projects(&self, brief: &Brief, zone: &TimeZone) -> Projects {
         self.projects_without(brief, zone, None)
     }
@@ -960,6 +968,7 @@ impl Standing {
     /// booked: the one whose line this is.
     fn projects_without(&self, brief: &Brief, zone: &TimeZone, going: Option<i64>) -> Projects {
         let Brief { projects, direct } = brief;
+        let lost = self.compacted_since_told();
         let mark = told_as(projects);
         let wakes: Vec<&BookedWake> = self
             .booked
@@ -969,7 +978,7 @@ impl Standing {
         let mut listed = booked_list(&wakes, zone);
         let booked = told_as(&listed);
         let tells_booked = !self.taken_back.is_empty()
-            || (self.told_booked != Some(booked)
+            || ((lost || self.told_booked != Some(booked))
                 && !(wakes.is_empty() && self.told_booked.is_none()));
         for taken in &self.taken_back {
             let at = Timestamp::from_millisecond(taken.at).map_or_default(|at| clock(at, zone));
@@ -982,9 +991,10 @@ impl Standing {
         if !self.taken_back.is_empty() {
             listed.push_str("\nNever book again what the human took back, unless they ask for it.");
         }
-        let (tells_habits, habits) = self.habits.line();
+        let (tells_habits, habits) = self.habits.line(lost);
         let says: Vec<String> = [
-            (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
+            (lost || self.told != Some(mark))
+                .then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
             tells_booked.then_some(listed),
             direct.as_ref().map(|(told, _)| told.clone()),
             tells_habits,
@@ -1006,6 +1016,11 @@ impl Standing {
     /// told what the human did in the chats directly.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        self.entries_when_told = self
+            .slot
+            .chat
+            .as_ref()
+            .map(|chat| chat.conversation().entries().len());
         self.habits.told(projects.habits);
         if let Some(to) = projects.heard_to {
             self.heard_until(to);
@@ -1020,8 +1035,24 @@ impl Standing {
 
     /// A line that went to its agent told it what the human did in the
     /// chats directly until `to`.
-    pub(super) fn heard_until(&mut self, to: Timestamp) {
+    fn heard_until(&mut self, to: Timestamp) {
         self.heard = self.heard.max(to);
+    }
+
+    /// Whether its agent compacted what it holds since a line last told
+    /// it all of this, as its conversation notes. A compaction that
+    /// failed is noted the same, and has it told again what it holds
+    /// still.
+    fn compacted_since_told(&self) -> bool {
+        let (Some(entries_when_told), Some(chat)) = (self.entries_when_told, &self.slot.chat)
+        else {
+            return false;
+        };
+        chat.conversation()
+            .entries()
+            .iter()
+            .skip(entries_when_told)
+            .any(|entry| matches!(entry, Entry::Compacted(_)))
     }
 
     /// Its agent starts: what it was told of the projects, of the wakes
@@ -1031,6 +1062,7 @@ impl Standing {
     pub(super) fn started(&mut self) {
         self.told = None;
         self.told_booked = None;
+        self.entries_when_told = None;
         self.habits.forget();
     }
 
