@@ -3014,8 +3014,8 @@ function inline(text) {
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) nodes.push(text.slice(last, match.index));
     if (match[1] !== undefined) nodes.push(el("code", {}, match[1]));
-    else if (match[2] !== undefined) nodes.push(el("strong", {}, match[2]));
-    else if (match[3] !== undefined) nodes.push(el("em", {}, match[3]));
+    else if (match[2] !== undefined) nodes.push(el("strong", {}, inline(match[2])));
+    else if (match[3] !== undefined) nodes.push(el("em", {}, inline(match[3])));
     else if (/^https?:\/\//.test(match[5])) {
       nodes.push(el("a", { href: match[5], target: "_blank", rel: "noopener noreferrer" }, match[4]));
     } else if (/^cox:\/\/kept\/\d+$/.test(match[5])) {
