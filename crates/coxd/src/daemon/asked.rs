@@ -18,7 +18,9 @@
 //! The answer is the human's, never the thread's: the thread passes one
 //! on only in a turn a line of the human's started, and gives the words
 //! of theirs that say it, which have to be among what they wrote there
-//! ([`wrote`]).
+//! ([`wrote`]). [`Daemon::human_wrote`] is that rule, which the thread's
+//! keeping of the human's habits holds to as well (see
+//! [`super::habits`]).
 //!
 //! [`Conversation::ask`]: crate::chat::conversation::Conversation::ask
 
@@ -194,6 +196,18 @@ fn answers(entry: &Entry, gives: Gives) -> Result<(Answer, String), String> {
     }
 }
 
+/// Why words the standing thread's agent gives are not the human's to act
+/// on.
+pub(super) enum Unsaid {
+    /// The thread's conversation is not open.
+    Closed,
+    /// Its turn started on what Cox told it, as a wake or a report.
+    NotTheirTurn,
+    /// The human wrote no such words among their last [`LINES_READ`]
+    /// lines there.
+    NotTheirWords,
+}
+
 impl Daemon {
     /// Answers what the chat `key` asks the human with `answer`, which is
     /// theirs: given on the card, or passed on by the standing thread.
@@ -207,23 +221,14 @@ impl Daemon {
         }
     }
 
-    /// Whether `said` is the human's answer, given in the standing thread,
+    /// Whether `said` is the human's, written in the standing thread,
     /// whose chat goes by `thread`: its turn started on a line of theirs,
-    /// and they wrote those words there; or why it is not, as the
-    /// thread's agent is told.
-    fn human_said(&mut self, thread: u64, said: &str) -> Result<(), String> {
-        const NEVER: &str = "Never answer for the human: relay what the chat asks to them, by \
-                             the chat's title, and end your turn.";
-        let conversation = self
-            .chat(thread)
-            .ok_or("the chat has closed")?
-            .conversation();
+    /// and they wrote those words there. What the thread does in the
+    /// human's name goes by this, each wording why not for itself.
+    pub(super) fn human_wrote(&mut self, thread: u64, said: &str) -> Result<(), Unsaid> {
+        let conversation = self.chat(thread).ok_or(Unsaid::Closed)?.conversation();
         if !matches!(conversation.turn_opener(), Some(Entry::Human(_))) {
-            return Err(format!(
-                "This turn started on what Cox told you, not on a line of the human's, so \
-                 nothing they said here answers it yet. {NEVER} Pass their answer on once \
-                 they gave it."
-            ));
+            return Err(Unsaid::NotTheirTurn);
         }
         let lines = conversation
             .entries()
@@ -234,13 +239,32 @@ impl Daemon {
                 _ => None,
             })
             .take(LINES_READ);
-        if !wrote(lines, said) {
-            return Err(format!(
-                "The human wrote no such words here: give, as `said`, the words of theirs \
-                 that answer it, as they wrote them. {NEVER}"
-            ));
+        if wrote(lines, said) {
+            Ok(())
+        } else {
+            Err(Unsaid::NotTheirWords)
         }
-        Ok(())
+    }
+
+    /// Whether `said` is the human's answer, given in the standing thread,
+    /// whose chat goes by `thread` (see [`Self::human_wrote`]); or why it
+    /// is not, as the thread's agent is told.
+    fn human_said(&mut self, thread: u64, said: &str) -> Result<(), String> {
+        const NEVER: &str = "Never answer for the human: relay what the chat asks to them, by \
+                             the chat's title, and end your turn.";
+        self.human_wrote(thread, said)
+            .map_err(|unsaid| match unsaid {
+                Unsaid::Closed => "the chat has closed".to_owned(),
+                Unsaid::NotTheirTurn => format!(
+                    "This turn started on what Cox told you, not on a line of the human's, so \
+                 nothing they said here answers it yet. {NEVER} Pass their answer on once \
+                 they gave it."
+                ),
+                Unsaid::NotTheirWords => format!(
+                    "The human wrote no such words here: give, as `said`, the words of theirs \
+                 that answer it, as they wrote them. {NEVER}"
+                ),
+            })
     }
 
     /// Passes `relayed`, an answer the human gave in the standing thread,

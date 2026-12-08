@@ -876,7 +876,7 @@ impl Workspace {
             standing,
             ..
         } = listing;
-        self.float.follow(standing, window, cx);
+        self.float.follow(standing.map(|row| *row), window, cx);
         self.github = github;
         self.pulls = pulls;
         self.list_projects(projects);

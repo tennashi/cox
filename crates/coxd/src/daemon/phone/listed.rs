@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use cox_core::goal::Goal;
-use cox_core::store::{BookedWake, ChatId, ProjectId, Resolved, TurnEnd};
+use cox_core::store::{BookedWake, ChatId, Habit, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
@@ -62,6 +62,9 @@ struct Standing<'a> {
     /// take back.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     wakes: &'a [BookedWake],
+    /// The human's habits, for the page to list, change and remove.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    habits: &'a [Habit],
 }
 
 impl<'a> Standing<'a> {
@@ -77,6 +80,7 @@ impl<'a> Standing<'a> {
             pill: row.pill,
             quiet: conversation::QUIET,
             wakes: &row.wakes,
+            habits: &row.habits,
         }
     }
 }
@@ -187,7 +191,7 @@ pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> 
         chats: listing.chats.iter().map(Chat::of).collect(),
         archived: listing.archived.iter().map(Chat::of).collect(),
         agents: &listing.agents,
-        standing: listing.standing.as_ref().map(Standing::of),
+        standing: listing.standing.as_deref().map(Standing::of),
     })?;
     let sum = format!("{:x}", Sha256::digest(&json));
     let tag = sum[..16].to_owned();
@@ -201,7 +205,7 @@ pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> 
 mod tests {
     use std::path::PathBuf;
 
-    use cox_core::store::Unseen;
+    use cox_core::store::{Unseen, Wrote};
 
     use super::*;
     use crate::agent::setup::Setup;
@@ -305,6 +309,41 @@ mod tests {
             }])
         );
         assert_ne!(with_a_wake, tag);
+        // The human's habits are told with it, to list, change and remove.
+        let mut kept = with.clone();
+        kept.standing.as_mut().unwrap().habits = vec![
+            Habit {
+                id: 1,
+                text: "Confirm before a merge.".to_owned(),
+                by: Wrote::Human,
+                kept: 1_764_579_600_000,
+            },
+            Habit {
+                id: 2,
+                text: "報告は日本語で書く。".to_owned(),
+                by: Wrote::Thread {
+                    said: "報告は必ず日本語で".to_owned(),
+                },
+                kept: 1_764_579_600_000,
+            },
+        ];
+        let (json, with_habits) = listed(&kept).unwrap();
+        let told_kept: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            told_kept["standing"]["habits"],
+            serde_json::json!([
+                {
+                    "id": 1, "text": "Confirm before a merge.", "by": "Human",
+                    "kept": 1_764_579_600_000_i64,
+                },
+                {
+                    "id": 2, "text": "報告は日本語で書く。",
+                    "by": { "Thread": { "said": "報告は必ず日本語で" } },
+                    "kept": 1_764_579_600_000_i64,
+                },
+            ])
+        );
+        assert_ne!(with_habits, tag);
         let mut asks = with.clone();
         asks.standing.as_mut().unwrap().pill = Pill::Asks;
         assert_ne!(listed(&asks).unwrap().1, tag);

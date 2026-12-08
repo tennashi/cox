@@ -1781,9 +1781,10 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::EndSketch { key, .. }
         | ToDaemon::Resolve { key, .. }
         | ToDaemon::Archive { key, .. } => Some(Done::In(key)),
-        ToDaemon::NewChat { .. } | ToDaemon::NewProjectAside | ToDaemon::Unbook { .. } => {
-            Some(Done::Apart)
-        }
+        ToDaemon::NewChat { .. }
+        | ToDaemon::NewProjectAside
+        | ToDaemon::Unbook { .. }
+        | ToDaemon::Habit(_) => Some(Done::Apart),
         _ => None,
     }
 }
@@ -4339,6 +4340,9 @@ mod tests {
         assert_eq!(done(ToDaemon::NewProjectAside), May::Apart);
         // A wake the standing thread booked is taken back from the page.
         assert_eq!(done(ToDaemon::Unbook { wake: 1 }), May::Apart);
+        // The human's habits are kept, changed and removed from the page.
+        let remove = super::super::wire::HabitEdit::Remove { habit: 1 };
+        assert_eq!(done(ToDaemon::Habit(remove)), May::Apart);
         assert_eq!(done(ToDaemon::NewProject), May::Not);
         assert_eq!(done(ToDaemon::Open { folder: None }), May::Not);
         // A chat is marked done and reopened, put away and brought back,

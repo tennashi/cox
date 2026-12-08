@@ -25,6 +25,7 @@ use crate::{raw, wiki, worktrees};
 
 mod android;
 pub(super) mod guest;
+mod habits;
 mod mac;
 mod map;
 mod subagent;
@@ -161,11 +162,12 @@ pub(super) fn prompt(params: &Value) -> Answered {
 /// What the standing thread's agent gets of Cox's own tools: opening
 /// chats and hearing them, reading and marking done the chats it sees,
 /// passing the human's answers on to those that ask them, showing the
-/// human a chat in their window, booking its own next wake, the wikis,
-/// and what research keeps. A list of what it gets, not of what it does
-/// not: it runs with no human there, and a tool Cox adds later is not its
-/// until it is put here. So it gets nothing that shows on a stage or runs
-/// in the window's terminal, and nothing that proposes
+/// human a chat in their window, booking its own next wake, keeping the
+/// human's habits, the wikis, and what research keeps. A list of what it
+/// gets, not of what it does not: it runs with no human there, and a tool
+/// Cox adds later is not its until it is put here. So it gets nothing
+/// that shows on a stage or runs in the window's terminal, and nothing
+/// that proposes
 /// of a project or makes one of the chat, which would move it into one.
 const STANDING_TOOLS: &[&str] = &[
     subagent::AGENT,
@@ -178,6 +180,8 @@ const STANDING_TOOLS: &[&str] = &[
     RESOLVE_CHAT,
     WAKE_ME,
     CANCEL_WAKE,
+    habits::KEEP_HABIT,
+    habits::DROP_HABIT,
     WIKI_SEARCH,
     WIKI_READ,
     WIKI_WRITE,
@@ -189,8 +193,9 @@ const STANDING_TOOLS: &[&str] = &[
 /// The names of the tools a chat gets, where it sits, as `seat` says:
 /// of those named in `only`, or of all of them, a chat of a project gets
 /// all but the one that proposes a project to make of the chat and those
-/// that pass the human's answers on, show them a chat and book a wake,
-/// which are the standing thread's; a chat in none, all but those and the ones that propose a
+/// that pass the human's answers on, show them a chat, book a wake and
+/// keep the human's habits, which are the standing thread's; a chat in
+/// none, all but those and the ones that propose a
 /// name for the chat's project, what it is and its icon, and the one that
 /// reads the project's other chats; and the standing thread, only
 /// [`STANDING_TOOLS`].
@@ -202,6 +207,8 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
+            habits::KEEP_HABIT,
+            habits::DROP_HABIT,
         ]
         .contains(&name),
         Seat::Home => ![
@@ -213,6 +220,8 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
+            habits::KEEP_HABIT,
+            habits::DROP_HABIT,
         ]
         .contains(&name),
         Seat::Standing => STANDING_TOOLS.contains(&name),
@@ -324,6 +333,7 @@ fn all_tools() -> Value {
     make_worktree_tool(),
     ]);
     if let Some(all) = tools.as_array_mut() {
+        all.extend(habits::tools());
         all.extend(wiki_tools());
         all.extend(raw_tools());
     }
@@ -1212,6 +1222,8 @@ pub(super) async fn call(
         SHOW_CHAT => show_chat(arguments, chats).await,
         WAKE_ME => wake_me(arguments, chats).await,
         CANCEL_WAKE => cancel_wake(arguments, chats).await,
+        habits::KEEP_HABIT => habits::keep_habit(arguments, chats).await,
+        habits::DROP_HABIT => habits::drop_habit(arguments, chats).await,
         RESOLVE_CHAT => resolve_chat(arguments, chats).await,
         RENAME_CHAT => rename_chat(arguments, chats).await,
         PROPOSE_GOAL => propose_goal(arguments, chats).await,
@@ -2539,6 +2551,8 @@ mod tests {
             "propose_project",
             "start_sketch",
             "make_worktree",
+            "keep_habit",
+            "drop_habit",
             "wiki_search",
             "wiki_read",
             "wiki_write",
@@ -3300,6 +3314,40 @@ mod tests {
         ] {
             assert!(booking(&refused).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn only_the_standing_thread_keeps_the_human_s_habits() {
+        for tool in [habits::KEEP_HABIT, habits::DROP_HABIT] {
+            assert!(
+                for_chat(None, Seat::Standing)
+                    .iter()
+                    .any(|name| name == tool)
+            );
+            for seat in [Seat::Project, Seat::Home] {
+                assert!(!for_chat(None, seat).iter().any(|name| name == tool));
+            }
+        }
+        // Where it writes what a chat it opens is to do, it is told to
+        // keep to them; a project's chat, which is told none, is not.
+        let prompt_of = |seat| {
+            let tools = tools(None, false, seat);
+            let agent = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == subagent::AGENT)
+                .unwrap();
+            agent["inputSchema"]["properties"]["prompt"]["description"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(prompt_of(Seat::Standing).ends_with(
+            "Keep to the human's habits, as Cox tells them with your lines, in what you give \
+             here."
+        ));
+        assert!(!prompt_of(Seat::Project).contains("habits"));
     }
 
     #[test]

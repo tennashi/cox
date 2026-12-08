@@ -14,9 +14,9 @@
 //! - how its agent is set up ([`setup`]) and what it is told: what it is
 //!   ([`STANCE`]), as its session starts, and the projects ([`brief`]),
 //!   with each line of the human's and each wake that finds them changed
-//!   since it was last told ([`Standing::projects`]). Which of Cox's
-//!   tools it gets is its seat's (see
-//!   [`crate::agent::setup::Seat::Standing`]);
+//!   since it was last told ([`Standing::projects`]), and with them the
+//!   human's habits (see [`habits`]). Which of Cox's tools it gets is its
+//!   seat's (see [`crate::agent::setup::Seat::Standing`]);
 //! - what it is told of a project that does not say what it is
 //!   ([`Glances`]): the start of its README and its last commits, read
 //!   apart from coxd's loop;
@@ -65,6 +65,7 @@ use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
+use super::habits::Habits;
 use super::wire::{self, ChatRow, Pill, ProjectPull, Pulse, StandingRow, ToDaemon, Woke};
 use super::{Behind, Project, Slot, Whose, asked, pulls, working};
 use crate::agent::mcp::When;
@@ -318,6 +319,8 @@ pub(super) struct Standing {
     /// next line. Not forgotten as its agent starts: it marks what
     /// happened, which is told once, not how things stand.
     heard: Timestamp,
+    /// The human's habits, told to its agent with the projects.
+    habits: Habits,
 }
 
 /// What the human did last in a chat directly, not through the thread,
@@ -418,6 +421,7 @@ pub(super) fn directly<'a>(
         // What is done to the thread alone, or to no chat.
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
+        | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -821,19 +825,21 @@ pub(super) struct Brief {
 }
 
 /// What a line tells the thread's agent of the projects, of the wakes it
-/// booked and of what the human did in the chats directly, and what to
-/// keep once it went (see [`Standing::projects`]).
+/// booked, of what the human did in the chats directly and of the
+/// human's habits, and what to keep once it went (see
+/// [`Standing::projects`]).
 pub(super) struct Projects {
     /// What the line says of them, of each when it changed since a line
     /// last told it.
     pub says: Option<String>,
     /// What marks the projects as they stand, as [`Standing::told`] keeps
-    /// it, and the wakes booked.
+    /// it, the wakes booked, and the habits.
     mark: u64,
     booked: u64,
     /// Until when the line tells what the human did in the chats
     /// directly, when it tells any.
     heard_to: Option<Timestamp>,
+    habits: u64,
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -850,13 +856,14 @@ impl Standing {
     /// [`setup`]'s, the same whenever it is read. `unseen` of its turns
     /// ended with something for the human since they last looked, as the
     /// store keeps it, as it keeps `booked`, the wakes its agent booked
-    /// that did not go yet.
+    /// that did not go yet, and `habits`, the human's.
     pub(super) fn read(
         kept: KeptChat,
         key: u64,
         cut_off: Option<TurnEnd>,
         unseen: Unseen,
         mut booked: Vec<BookedWake>,
+        habits: Habits,
     ) -> Self {
         booked.sort_by_key(|wake| (wake.at, wake.id));
         Self {
@@ -898,6 +905,7 @@ impl Standing {
             taken_back: Vec::new(),
             schedules: Vec::new(),
             heard: Timestamp::now(),
+            habits,
         }
     }
 
@@ -921,6 +929,12 @@ impl Standing {
         self.heard
     }
 
+    /// The human's habits, as its agent is told them: edited through
+    /// [`super::Daemon::edit_habit`] alone.
+    pub(super) fn habits_mut(&mut self) -> &mut Habits {
+        &mut self.habits
+    }
+
     /// Whether a wake goes in at `now`: its agent takes no turn, runs
     /// nothing by itself, and asks the human nothing.
     pub(super) fn wakeable(&self, now: Instant) -> bool {
@@ -935,7 +949,9 @@ impl Standing {
     /// the same way, in the time of `zone`: as they change, as when the
     /// human took one back, and not while it never booked one. What the
     /// human did in the chats directly since a line last told it goes
-    /// with them, whether they changed or not.
+    /// with them, whether they changed or not. The human's habits are
+    /// told last, as they change too, and while none holds (see
+    /// [`Habits::line`]).
     pub(super) fn projects(&self, brief: &Brief, zone: &TimeZone) -> Projects {
         self.projects_without(brief, zone, None)
     }
@@ -966,10 +982,12 @@ impl Standing {
         if !self.taken_back.is_empty() {
             listed.push_str("\nNever book again what the human took back, unless they ask for it.");
         }
+        let (tells_habits, habits) = self.habits.line();
         let says: Vec<String> = [
             (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
             tells_booked.then_some(listed),
             direct.as_ref().map(|(told, _)| told.clone()),
+            tells_habits,
         ]
         .into_iter()
         .flatten()
@@ -979,14 +997,16 @@ impl Standing {
             mark,
             booked,
             heard_to: direct.as_ref().map(|(_, to)| *to),
+            habits,
         }
     }
 
-    /// Keeps what a line that went to its agent told it of the projects
-    /// and of the wakes it booked, and until when it told what the human
-    /// did in the chats directly.
+    /// Keeps what a line that went to its agent told it of the projects,
+    /// of the wakes it booked and of the human's habits, and until when it
+    /// told what the human did in the chats directly.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        self.habits.told(projects.habits);
         if let Some(to) = projects.heard_to {
             self.heard_until(to);
         }
@@ -1004,13 +1024,14 @@ impl Standing {
         self.heard = self.heard.max(to);
     }
 
-    /// Its agent starts: what it was told of the projects, and of the
-    /// wakes it booked, is not held to be with it, as a session that
-    /// starts anew has none of it, and one that goes on may have it from
-    /// long ago.
+    /// Its agent starts: what it was told of the projects, of the wakes
+    /// it booked and of the human's habits is not held to be with it, as
+    /// a session that starts anew has none of it, and one that goes on
+    /// may have it from long ago.
     pub(super) fn started(&mut self) {
         self.told = None;
         self.told_booked = None;
+        self.habits.forget();
     }
 
     /// Books a wake of it, once, due `when`, counted from `now`, to look
@@ -1419,8 +1440,8 @@ impl Standing {
 
     /// How the window and the phones are told of it: what `row`, its
     /// slot's as a chat's, has of it, working in `cwd`.
-    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<StandingRow> {
-        Some(StandingRow {
+    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<Box<StandingRow>> {
+        Some(Box::new(StandingRow {
             key: row.key,
             kept: row.kept?,
             name: row.name,
@@ -1432,7 +1453,8 @@ impl Standing {
             spent: row.spent,
             pill: self.pill(Instant::now()),
             wakes: self.booked.clone(),
-        })
+            habits: self.habits.holding().to_vec(),
+        }))
     }
 }
 
@@ -1473,6 +1495,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
         | ToDaemon::Pulse { .. }
+        | ToDaemon::Habit(_)
         // What is done to no chat.
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -1743,7 +1766,7 @@ fn booked_list(wakes: &[&BookedWake], zone: &TimeZone) -> String {
 
 /// What marks `brief`, what the agent is told of the projects, to tell
 /// whether it changed since a wake last told it.
-fn told_as(brief: &str) -> u64 {
+pub(super) fn told_as(brief: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     brief.hash(&mut hasher);
     hasher.finish()
@@ -2138,6 +2161,7 @@ mod tests {
             ToDaemon::Float { open: true },
             ToDaemon::Unbook { wake: 1 },
             ToDaemon::Pulse { from: 0, to: 1 },
+            ToDaemon::Habit(wire::HabitEdit::Remove { habit: 1 }),
         ];
 
         for message in taken {
@@ -2471,7 +2495,15 @@ mod tests {
     /// `project`, which the human did nothing in.
     fn slot(key: u64, name: &str, project: usize) -> Slot {
         let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
-        let mut slot = Standing::read(kept, key, None, Unseen::default(), Vec::new()).slot;
+        let mut slot = Standing::read(
+            kept,
+            key,
+            None,
+            Unseen::default(),
+            Vec::new(),
+            Habits::default(),
+        )
+        .slot;
         slot.name = name.to_owned();
         slot.project = project;
         slot.state = State::Idle;
@@ -2679,7 +2711,14 @@ mod tests {
     #[test]
     fn a_line_tells_what_the_human_did_directly_once_it_went_whether_the_projects_changed_or_not() {
         let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
-        let mut thread = Standing::read(kept, 7, None, Unseen::default(), Vec::new());
+        let mut thread = Standing::read(
+            kept,
+            7,
+            None,
+            Unseen::default(),
+            Vec::new(),
+            Habits::default(),
+        );
         thread.told(&thread.projects(&told("- shop\n"), &TimeZone::UTC));
         let heard = thread.heard();
         let later = heard + jiff::SignedDuration::from_secs(60);
@@ -2706,12 +2745,21 @@ mod tests {
     #[test]
     fn a_line_tells_the_projects_when_they_differ_from_what_a_line_last_told() {
         let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
-        let mut thread = Standing::read(kept, 7, None, Unseen::default(), Vec::new());
+        let mut thread = Standing::read(
+            kept,
+            7,
+            None,
+            Unseen::default(),
+            Vec::new(),
+            Habits::default(),
+        );
 
         let first = thread.projects(&told("- shop\n"), &TimeZone::UTC);
-        assert_eq!(
-            first.says,
-            Some(format!("{PROJECTS}\n\n- shop")),
+        assert!(
+            first
+                .says
+                .as_deref()
+                .is_some_and(|says| says.starts_with(&format!("{PROJECTS}\n\n- shop\n\n"))),
             "nothing was told yet"
         );
         // A line that did not go told nothing.

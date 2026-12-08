@@ -82,9 +82,14 @@ const WORKS_HERE: &str = "The chat works in the same folder as this one";
 const WORKS_THERE: &str = "The chat works in its project's folder, as that project's other \
     chats do";
 
+/// What the thread is told of the human's habits where it writes what a
+/// chat it opens is to do.
+const KEEPS_HABITS: &str = "Keep to the human's habits, as Cox tells them with your lines, \
+    in what you give here.";
+
 /// Makes `tool`, the one that runs a subagent, the standing thread's:
 /// it opens the chat in a project, which it has to name, since the thread
-/// is in none.
+/// is in none, and it keeps to the human's habits in what it hands on.
 pub(super) fn in_a_project(tool: &mut Value) {
     let description = tool["description"].as_str().unwrap_or_default();
     tool["description"] = Value::String(
@@ -102,6 +107,13 @@ pub(super) fn in_a_project(tool: &mut Value) {
     if let Some(required) = tool["inputSchema"]["required"].as_array_mut() {
         required.push(json!("project"));
     }
+    // Read as its agent writes the prompt, which is where a habit of how
+    // work is handed on is kept to or missed.
+    let prompt = &mut tool["inputSchema"]["properties"]["prompt"]["description"];
+    *prompt = json!(format!(
+        "{} {KEEPS_HABITS}",
+        prompt.as_str().unwrap_or_default()
+    ));
 }
 
 /// The tool that runs a subagent, as the agent learns of it.
