@@ -186,7 +186,9 @@ const PROJECTS: &str = "The human's projects, as they stand now: each with its f
     work or ask the human something, each by its title, as the human sees it, then the \
     number read_chat takes, and, of each that asks, all of what it asks, by the number of \
     the ask, which answer_chat takes. Where it says none, there are none. A chat that \
-    neither works nor asks is not listed, and read_chat takes its number still.";
+    neither works nor asks is not listed, and read_chat takes its number still. Name a chat \
+    to the human by its title, written as a Markdown link to the chat, as \
+    `[title](cox://kept/<number>)` with the chat's number, which opens it for them.";
 
 /// What the thread's agent is told it is, after the instructions every
 /// chat's agent gets, which name tools it does not have.
@@ -206,7 +208,10 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     not: to answer what the human was doing, read the chats at work or asking that the \
     projects name. Where a project's chats say none, none is at work or asking. The human \
     sees a chat by its title and never by its number: name each chat to them by its title, \
-    and its project, and keep its number for the tools, which take it. Of a chat you know \
+    and its project, and keep its number for the tools, which take it. Write the title as \
+    a Markdown link to the chat, as `[title](cox://kept/<number>)`, the title alone as the \
+    link's text and the chat's number in its address, so that the human opens the chat \
+    from its name: the number goes nowhere else in what you write to them. Of a chat you know \
     by its number alone, as from a line of the human's or a page of a wiki, read the title \
     with read_chat before you name it. How a \
     project's open pull requests stand, their CI and review, is told with the projects, as \
@@ -2024,6 +2029,34 @@ mod tests {
             STANCE.contains("Every answer you pass on comes from the human's own words"),
             "{STANCE}"
         );
+    }
+
+    #[test]
+    fn the_thread_is_told_to_link_each_chat_it_names_as_the_link_is_read() {
+        let chat: cox_core::store::ChatId = serde_json::from_str("12").unwrap();
+        let form = format!("`[title]({})`", chat.link().replace("12", "<number>"));
+        // The stance is told as a session starts, the projects' head to
+        // one that goes on too.
+        for told in [STANCE, PROJECTS] {
+            assert!(told.contains(&form), "{form}: {told}");
+            // The window tests' fake agent echoes both and takes these
+            // words of a prompt for cues.
+            for cue in [
+                "wait",
+                "slow",
+                "background",
+                "compacts",
+                "questions",
+                "permission",
+            ] {
+                assert!(
+                    !told
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|word| word.to_lowercase().starts_with(cue)),
+                    "{cue}: {told}"
+                );
+            }
+        }
     }
 
     #[test]

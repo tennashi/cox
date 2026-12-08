@@ -47,7 +47,7 @@ use crate::ui::icons::{Icon, app_icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::workspace::Workspace;
-use cox_core::store::{BookedWake, Unseen};
+use cox_core::store::{BookedWake, ChatId, Unseen};
 use coxd::agents::Agents;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Pill, StandingRow, ToDaemon};
@@ -353,6 +353,12 @@ impl Float {
         self.row.as_ref().map(|row| row.key)
     }
 
+    /// The number the thread is kept by, once coxd listed it.
+    #[must_use]
+    pub fn kept(&self) -> Option<ChatId> {
+        self.row.as_ref().map(|row| row.kept)
+    }
+
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.kept.open
@@ -465,8 +471,10 @@ impl Float {
         };
         let (key, link, agents) = (row.key, self.link.clone(), self.agents.clone());
         let row = row_of(row);
+        let show_chat = Workspace::shows_linked(cx);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(key, link, row, agents, cx);
+            view.set_show_chat(show_chat);
             // The wakes that found nothing are the ruler's to show.
             view.rule_quiet();
             view

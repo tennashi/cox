@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cox_core::store::ChatId;
 use cox_core::tabs::{Lines, OnBranch};
 use gpui::{Context, EventEmitter, Focusable as _, Subscription, Window, prelude::*};
 
@@ -177,6 +178,11 @@ impl Stage {
     fn open_from(&mut self, url: &str, from: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(call) = flow::linked(url) {
             self.show_flow(call.to_owned(), window, cx);
+            return;
+        }
+        // A link to a chat is the window's to show, from a conversation:
+        // no page is at its address.
+        if ChatId::of_link(url).is_some() {
             return;
         }
         // Before a file's, which any link with a `#` reads as.

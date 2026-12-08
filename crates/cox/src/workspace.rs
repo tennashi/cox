@@ -58,7 +58,7 @@ use gpui::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::chat::Stages;
-use crate::chat::view::{ChatView, OpenLink, Row, StageView};
+use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
 use crate::notices::AppNotices;
 use crate::settings::view::{Dismissed, HomeChanged, OpenSettings, SettingsView, UnpairPhones};
 use coxd::agent::mcp::ToolRequest;
@@ -1121,7 +1121,12 @@ impl Workspace {
         let row = self.row_of(chat);
         let link = self.link.clone();
         let agents = self.agents.clone();
-        let view = cx.new(|cx| ChatView::new(key, link, row, agents, cx));
+        let show_chat = Self::shows_linked(cx);
+        let view = cx.new(|cx| {
+            let mut view = ChatView::new(key, link, row, agents, cx);
+            view.set_show_chat(show_chat);
+            view
+        });
         // The list of chats redraws as the chat changes, and the Activity
         // pages follow what its agent runs.
         cx.observe(&view, move |workspace, _, cx| {
@@ -1743,19 +1748,44 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(key) = self
-            .chats
-            .iter()
-            .chain(&self.archived)
-            .find(|shown| shown.kept.map(ChatId::number) == Some(chat))
-            .map(|shown| shown.key)
-        else {
+        let Some(key) = self.key_of_kept(chat) else {
             return;
         };
         self.reveal(key, window, cx);
         if let Some(view) = self.watch(key, cx) {
             view.update(cx, |view, cx| view.show_entry(entry, cx));
         }
+    }
+
+    /// What the chat kept as `chat` goes by for this run, if the window
+    /// has it: in the list, archived, or as the standing thread.
+    fn key_of_kept(&self, chat: i64) -> Option<u64> {
+        self.chats
+            .iter()
+            .chain(&self.archived)
+            .find(|shown| shown.kept.map(ChatId::number) == Some(chat))
+            .map(|shown| shown.key)
+            .or_else(|| {
+                let thread = self.float.kept().map(ChatId::number) == Some(chat);
+                self.float.key().filter(|_| thread)
+            })
+    }
+
+    /// What a chat's view shows the chats its links name with: this
+    /// window, once the view is done with the click, as showing a chat
+    /// may update the view the link was clicked in.
+    pub(crate) fn shows_linked(cx: &Context<Self>) -> ShowChat {
+        let workspace = cx.weak_entity();
+        Rc::new(move |chat, window, cx| {
+            let workspace = workspace.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    if let Some(key) = workspace.key_of_kept(chat.number()) {
+                        workspace.reveal(key, window, cx);
+                    }
+                });
+            });
+        })
     }
 
     /// Shows the chat at `index`, and opens an input in place of its name

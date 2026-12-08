@@ -48,6 +48,7 @@ const MARKED_FOR: Duration = Duration::from_millis(1600);
 
 use cox_core::entry::{self, Attachment, StepsDone};
 use cox_core::goal;
+use cox_core::store::ChatId;
 use cox_core::tabs::KeptTabs;
 use gpui::{
     AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight,
@@ -150,6 +151,11 @@ pub fn bind_keys(cx: &mut App) {
 /// Opens a link the human clicked: on the chat's stage, where it has
 /// one.
 pub type OpenLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// Shows the chat that a link the human clicked names (see
+/// [`ChatId::link`]): in the window, whether the chat that links to it
+/// has a stage or not.
+pub type ShowChat = Rc<dyn Fn(ChatId, &mut Window, &mut App)>;
 
 /// The bar of a turn toward the goal whose check failed: the color of
 /// what failed, dimmed, so that the turn the agent takes stands out.
@@ -271,6 +277,7 @@ pub struct ChatView {
     /// shows beside the conversation.
     stage: Option<StageView>,
     open_link: OpenLink,
+    show_chat: ShowChat,
     /// The conversation's text, and what the human selects of it.
     reading: Reading,
     /// A drag that selects in the conversation, while the button is held.
@@ -394,6 +401,7 @@ impl ChatView {
             completion,
             stage: None,
             open_link: Rc::new(|_, _, _| {}),
+            show_chat: Rc::new(|_, _, _| {}),
             reading: Reading::default(),
             dragging: Dragging::default(),
             reading_focus: cx.focus_handle(),
@@ -878,9 +886,19 @@ impl ChatView {
         entity.update(cx, |stage, cx| act(stage, window, cx));
     }
 
-    /// Opens `url`, a link the human clicked, on the stage.
+    /// Has `show_chat` show the chats that the links the human clicks
+    /// name.
+    pub fn set_show_chat(&mut self, show_chat: ShowChat) {
+        self.show_chat = show_chat;
+    }
+
+    /// Opens `url`, a link the human clicked: the chat it names, or else
+    /// on the stage.
     pub(super) fn show_link(&self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        (self.open_link)(url, window, cx);
+        match ChatId::of_link(url) {
+            Some(chat) => (self.show_chat)(chat, window, cx),
+            None => (self.open_link)(url, window, cx),
+        }
     }
 
     /// Gives the keyboard to the conversation, for Vim's keys to move a
