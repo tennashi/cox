@@ -748,6 +748,10 @@ struct Slot {
     /// How its last turn was cut off, as it was kept, while no turn ended
     /// in this run (see [`Store::cut_off`]).
     cut_off: Option<TurnEnd>,
+    /// What the human did in it last directly, not through the standing
+    /// thread, which its agent is told with its next line (see
+    /// [`standing::direct_told`]). Not kept.
+    direct: Option<standing::Direct>,
     /// The chat, once it was read or opened in this run.
     chat: Option<Chat>,
 }
@@ -1303,6 +1307,7 @@ impl Daemon {
                     .iter()
                     .position(|(id, _)| *id == chat.id)
                     .map(|at| cut_off.swap_remove(at).1),
+                direct: None,
                 chat: None,
             };
             if chat.archived {
@@ -2044,6 +2049,7 @@ impl Daemon {
             resolved: None,
             active: cox_core::store::now(),
             cut_off: None,
+            direct: None,
             chat: Some(chat),
         });
         // Its triggers run on its opening once its agent has started.
@@ -2214,7 +2220,9 @@ impl Daemon {
             tracing::warn!("not done to the standing thread: {message:?}");
             return;
         }
+        let did = self.directly(&message);
         let Some(message) = self.act_away(message) else {
+            self.did(did);
             return;
         };
         match message {
@@ -2434,6 +2442,35 @@ impl Daemon {
                 self.tell(FromDaemon::Pulse(pulse));
             }
         }
+        self.did(did);
+    }
+
+    /// What `message` has the human do in a chat directly, not through
+    /// the standing thread, as the chat stands before it is done (see
+    /// [`standing::directly`]).
+    fn directly(&self, message: &ToDaemon) -> Option<(u64, standing::Did)> {
+        let thread = self.standing.as_ref().map(Standing::key);
+        standing::directly(message, thread, |key| {
+            let listed = self.chats.iter().map(|slot| (slot, false));
+            let archived = self.archived.iter().map(|slot| (slot, true));
+            listed.chain(archived).find(|(slot, _)| slot.key == key)
+        })
+    }
+
+    /// The human did `did` in a chat directly, now: it is held on the
+    /// chat's slot for the standing thread's next line, and what was
+    /// gathered of the chat to wake the thread on is settled by it.
+    fn did(&mut self, did: Option<(u64, standing::Did)>) {
+        let Some((key, did)) = did else {
+            return;
+        };
+        self.gathered.forget(key);
+        if let Some(slot) = self.slot_mut(key) {
+            slot.direct = Some(standing::Direct {
+                at: jiff::Timestamp::now(),
+                did,
+            });
+        }
     }
 
     /// The wakes of the standing thread from `from` until before `to`,
@@ -2530,23 +2567,46 @@ impl Daemon {
     /// [`Standing::projects`]), if there is a thread.
     fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
         self.glance_projects();
-        let brief = self.standing_brief(key);
-        Some(
-            self.standing
-                .as_ref()?
-                .projects(&brief, &jiff::tz::TimeZone::system()),
-        )
+        let zone = jiff::tz::TimeZone::system();
+        let brief = self.standing_brief(key, &zone);
+        Some(self.standing.as_ref()?.projects(&brief, &zone))
+    }
+
+    /// What there is to tell the standing thread's agent, whose chat goes
+    /// by `key`, now, in the time of `zone`: the projects (see
+    /// [`standing::brief`]), and what the human did in the chats directly
+    /// since a line last told it (see [`standing::direct_told`]).
+    fn standing_brief(&self, key: u64, zone: &jiff::tz::TimeZone) -> standing::Brief {
+        let now = Instant::now();
+        standing::Brief {
+            projects: standing::brief(
+                &self.projects,
+                &self.chats,
+                &self.project_pulls(),
+                &self.glances,
+                key,
+                now,
+            ),
+            direct: self.standing_direct(key, zone),
+        }
     }
 
     /// What the standing thread's agent, whose chat goes by `key`, is told
-    /// of the projects now (see [`standing::brief`]).
-    fn standing_brief(&self, key: u64) -> String {
-        standing::brief(
+    /// of what the human did in the chats directly since a line last told
+    /// it, in the time of `zone`, and when the last of it was (see
+    /// [`standing::direct_told`]).
+    fn standing_direct(
+        &self,
+        key: u64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<(String, jiff::Timestamp)> {
+        standing::direct_told(
             &self.projects,
             &self.chats,
-            &self.project_pulls(),
-            &self.glances,
+            &self.archived,
             key,
+            self.standing.as_ref()?.heard(),
+            zone,
             Instant::now(),
         )
     }
@@ -2793,13 +2853,30 @@ impl Daemon {
     }
 
     /// Sends `reports`, of the chats the agent of the chat `key` opened,
-    /// to that agent, as [`Self::go_on`] sends a line.
-    fn go_on_reports(&mut self, key: u64, reports: entry::Reports) -> bool {
+    /// to that agent, as [`Self::go_on`] sends a line. The standing
+    /// thread's agent is told after them what the human did in the chats
+    /// directly since a line last told it, which the human, who reads the
+    /// reports themselves, does not see.
+    fn go_on_reports(&mut self, key: u64, mut reports: entry::Reports) -> bool {
         let reopened = self.reopen(key, Reopens::Reports);
         let _ = self.start_again(key);
+        let direct = self
+            .standing_is(key)
+            .then(|| self.standing_direct(key, &jiff::tz::TimeZone::system()))
+            .flatten();
+        if let Some((told, _)) = &direct {
+            reports.line.push_str("\n\n");
+            reports.line.push_str(told);
+        }
         let went = self.chat(key).is_some_and(|chat| chat.reported(reports));
         if reopened && !went {
             self.reopened_untold(key, Reopens::Reports);
+        }
+        if went
+            && let Some((_, to)) = direct
+            && let Some(standing) = &mut self.standing
+        {
+            standing.heard_until(to);
         }
         went
     }
@@ -3241,7 +3318,7 @@ impl Daemon {
         // Its agent starts first: one that starts is told the projects
         // whether they changed or not.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, now.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -3288,7 +3365,7 @@ impl Daemon {
         let key = standing.key();
         // Its agent starts first, as for a schedule's wake.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, now.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -3426,7 +3503,7 @@ impl Daemon {
         }
         // Its agent starts first, as for a schedule's wake.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, at.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -11043,7 +11120,9 @@ mod tests {
                 daemon.find_subagent(thread, &Subagent::Title("Look".to_owned())),
                 Ok((child, "Look".to_owned()))
             );
-            let brief = daemon.standing_brief(thread);
+            let brief = daemon
+                .standing_brief(thread, &jiff::tz::TimeZone::UTC)
+                .projects;
             assert!(
                 brief.ends_with(&format!(
                     "Chats you opened, not marked done:\n- \"Look\", in shop (chat {number}, at work)\n"
@@ -12420,6 +12499,452 @@ mod tests {
             gathered_enough(&mut daemon, "09:03");
             pump(&mut daemon, &mut heard).await;
             assert!(daemon.standing.is_none(), "nothing of it holds");
+        });
+    }
+
+    /// Has the agent started last ask the human to allow `rm -rf build`.
+    fn last_asks(agents: &PlayedAgents) {
+        tells(
+            agents.0.borrow().last().unwrap(),
+            [AgentEvent::PermissionRequest {
+                id: "rm".to_owned(),
+                title: Some("rm -rf build".to_owned()),
+                content: None,
+                options: vec!["Allow".to_owned(), "Reject".to_owned()],
+            }],
+        );
+    }
+
+    /// Has the standing thread's agent end its turn saying `reply`,
+    /// whichever agent started last.
+    fn standing_ends(agents: &PlayedAgents, reply: &str) {
+        let agents = agents.0.borrow();
+        tells(
+            agents
+                .iter()
+                .find(|agent| agent.seat == Seat::Standing)
+                .expect("its agent started"),
+            [
+                AgentEvent::ReplyText(reply.to_owned()),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+    }
+
+    /// What the human did last in the chat `key` directly, if anything.
+    fn did(daemon: &Daemon, key: u64) -> Option<standing::Did> {
+        let direct = daemon.slot(key).unwrap().direct.as_ref();
+        direct.map(|direct| direct.did.clone())
+    }
+
+    /// A daemon with the projects `shop` and `notes`, a chat of each, by
+    /// their keys, and the standing thread, by its key, which took a line
+    /// of the human's and ended its turn.
+    async fn thread_beside_shop_and_notes(
+        home: &Path,
+        agents: &Rc<PlayedAgents>,
+    ) -> (Daemon, UnboundedReceiver<Internal>, u64, [u64; 2]) {
+        let (store, chats) = shop_and_notes(home);
+        let (mut daemon, mut heard) = played_daemon_of(home, agents, &store);
+        let thread = float_opens(&mut daemon);
+        says(&mut daemon, thread, "hello");
+        pump(&mut daemon, &mut heard).await;
+        thread_ends(agents, "Hello.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(agents);
+        let chats = chats.map(|chat| kept_as(&daemon, chat));
+        (daemon, heard, thread, chats)
+    }
+
+    #[test]
+    fn what_the_human_answers_in_a_chat_itself_is_told_to_the_standing_thread_with_its_next_line() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            let ask = daemon
+                .chat(shop)
+                .unwrap()
+                .conversation()
+                .asked_at()
+                .unwrap();
+
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            says(&mut daemon, thread, "how is the shop?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            let told = format!(
+                "\n\n{}\n- \"work\" (chat 1), in shop, at ",
+                standing::DIRECT
+            );
+            let did = format!(
+                ": the human answered what it asked, to allow a tool call (ask {ask}), \"rm -rf \
+                 build\", with \"Allow\". It stands now: at work]"
+            );
+            assert!(
+                line.starts_with("how is the shop?\n\n[Cox tells you with this line: ")
+                    && line.contains(&told)
+                    && line.ends_with(&did),
+                "{line}"
+            );
+            assert_eq!(line.matches("\n- \"work\" (chat 1)").count(), 1, "{line}");
+            // A further line has none of it.
+            standing_ends(&agents, "It is at work.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "and again");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), ["and again"]);
+        });
+    }
+
+    #[test]
+    fn what_the_human_does_in_a_chat_itself_neither_wakes_the_standing_thread_nor_counts_on_it() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            daemon.act(ToDaemon::Float { open: false });
+            let mut phone = phone_comes(&mut daemon);
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            news(&mut phone);
+            let before = pill(&daemon);
+            let entries = daemon.chat(thread).unwrap().conversation().entries().len();
+
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(did(&daemon, shop), Some(standing::Did::Answered { ask: 1 }));
+            assert_eq!(daemon.gathered.happened(), []);
+            assert_eq!(wakes(&mut daemon), []);
+            assert_eq!(news(&mut phone), [] as [String; 0]);
+            assert_eq!(pill(&daemon), before);
+            assert_eq!(
+                daemon.chat(thread).unwrap().conversation().entries().len(),
+                entries,
+                "nothing went to the thread"
+            );
+            assert_eq!(thread_prompts(&agents), [] as [String; 0]);
+        });
+    }
+
+    #[test]
+    fn an_answer_the_standing_thread_passes_on_is_not_told_back_to_it() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            let ask = daemon
+                .chat(shop)
+                .unwrap()
+                .conversation()
+                .asked_at()
+                .unwrap();
+            says(&mut daemon, thread, "allow it");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+
+            let went = answers(&mut daemon, thread, 1, ask, "allow it", Gives::Option(0));
+            pump(&mut daemon, &mut heard).await;
+
+            assert!(went.is_ok(), "{went:?}");
+            assert_eq!(
+                did(&daemon, shop),
+                Some(standing::Did::Wrote {
+                    said: "work".to_owned()
+                }),
+                "the answer is not held as done directly"
+            );
+            standing_ends(&agents, "Allowed.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "thanks");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            assert!(
+                line.starts_with("thanks") && !line.contains(standing::DIRECT),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_the_human_writes_in_a_chat_the_standing_thread_opened_is_told_with_its_next_reports()
+    {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, _) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            says(&mut daemon, thread, "look at both");
+            pump(&mut daemon, &mut heard).await;
+            let in_shop = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+            runs_look(&mut daemon, thread, Some("notes")).unwrap();
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "Two chats look.");
+            pump(&mut daemon, &mut heard).await;
+            let ends = |agent: usize| {
+                tells(
+                    &agents.0.borrow()[agent],
+                    [
+                        AgentEvent::ReplyText("Looked.".to_owned()),
+                        AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                    ],
+                );
+            };
+            ends(1);
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "The shop is fine.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(cox_lines(&mut daemon, thread).len(), 1);
+
+            let look = keyed(&daemon, in_shop);
+            says(&mut daemon, look, "also look at\nthe cart");
+            pump(&mut daemon, &mut heard).await;
+            ends(2);
+            pump(&mut daemon, &mut heard).await;
+
+            let lines = cox_lines(&mut daemon, thread);
+            let [_, line] = &lines[..] else {
+                panic!("the other chat reports: {lines:?}");
+            };
+            let told = format!(
+                "\n\n{}\n- \"Look\" (chat {in_shop}), in shop, at ",
+                standing::DIRECT
+            );
+            assert!(
+                line.contains(&told)
+                    && line.ends_with(
+                        ": the human wrote it a line, which starts: \"also look at the cart\". \
+                         It is theirs now, and reports to you no more. It stands now: at work"
+                    ),
+                "{line}"
+            );
+            // The human reads the reports, not what Cox tells with them.
+            let shown = daemon
+                .chat(thread)
+                .unwrap()
+                .conversation()
+                .entries()
+                .iter()
+                .rev()
+                .find_map(|entry| match entry {
+                    Entry::Reports(reports) => Some(reports.of.len()),
+                    _ => None,
+                });
+            assert_eq!(shown, Some(1));
+            // A further line has none of it.
+            standing_ends(&agents, "The notes are fine.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "thanks");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let last = sent.last().unwrap();
+            assert!(!last.contains(standing::DIRECT), "{last}");
+        });
+    }
+
+    #[test]
+    fn a_chat_the_human_marks_done_or_archives_is_told_to_the_standing_thread_as_it_stands() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, notes]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: true,
+            });
+            daemon.act(ToDaemon::Archive {
+                key: notes,
+                archived: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            says(&mut daemon, thread, "what is open?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            let (_, rows) = line.split_once(standing::DIRECT).expect("it is told");
+            let rows: Vec<&str> = rows.trim_start().lines().collect();
+            let [archived, done] = &rows[..] else {
+                panic!("the last first: {line}");
+            };
+            assert!(
+                archived.starts_with("- \"Chat\" (chat 2), in notes, at ")
+                    && archived.ends_with(": the human archived it. It stands now: archived"),
+                "{archived}"
+            );
+            assert!(
+                done.starts_with("- \"Chat\" (chat 1), in shop, at ")
+                    && done.ends_with(": the human marked it done. It stands now: marked done]"),
+                "{done}"
+            );
+
+            // Brought back and reopened, each is told again, as it stands.
+            standing_ends(&agents, "Nothing is.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.act(ToDaemon::Archive {
+                key: notes,
+                archived: false,
+            });
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: false,
+            });
+            says(&mut daemon, thread, "and now?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let line = sent.last().unwrap();
+            assert!(
+                line.contains(": the human reopened it. It stands now: not at work\n")
+                    && line.ends_with(
+                        ": the human brought it back from the archive. It stands now: not at \
+                         work]"
+                    ),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn what_the_human_did_in_a_chat_is_kept_for_the_next_line_when_one_does_not_go() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            says(&mut daemon, thread, "look around");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: true,
+            });
+
+            // Its agent takes no line while its turn runs.
+            says(&mut daemon, thread, "and the shop?");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), [] as [String; 0]);
+
+            standing_ends(&agents, "Looked.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "and the shop?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            assert!(
+                line.ends_with(": the human marked it done. It stands now: marked done]"),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn what_changes_nothing_of_a_chat_is_not_told_to_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, notes]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            daemon.act(ToDaemon::Resolve {
+                key: notes,
+                resolved: true,
+            });
+            says(&mut daemon, thread, "hello again");
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "Hello.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            let held = daemon.slot(notes).unwrap().direct.clone();
+
+            // A choice where nothing is asked, an empty line, stopping a
+            // chat that is not at work, and marking done one that is.
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            says(&mut daemon, shop, "  ");
+            daemon.act(ToDaemon::Stop { key: shop });
+            daemon.act(ToDaemon::Resolve {
+                key: notes,
+                resolved: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(did(&daemon, shop), None);
+            assert_eq!(daemon.slot(notes).unwrap().direct, held);
+            says(&mut daemon, thread, "anything?");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), ["anything?"]);
+        });
+    }
+
+    #[test]
+    fn a_chat_that_ended_which_the_human_then_archived_does_not_wake_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Fixed the cart.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened().len(), 1);
+
+            daemon.act(ToDaemon::Archive {
+                key: shop,
+                archived: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing wakes it");
         });
     }
 
