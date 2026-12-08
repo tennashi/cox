@@ -270,4 +270,28 @@ impl Choice<'_> {
             None => chosen.filter(|chosen| chosen.is_dir()).unwrap_or(own),
         }
     }
+
+    /// What the tree of the stage of `folder` shows now, as chosen, for
+    /// what reads it with no tree at hand, as a phone's page: of the
+    /// project's directories as they are listed now. Slow, as it runs
+    /// Git.
+    #[must_use]
+    pub fn shown_in(&self, folder: &Path) -> Root {
+        // As the window's tree names its folders, through no link.
+        let folder = canonical(folder);
+        // A folder with no directories shows itself, and is not asked of
+        // Git.
+        let directories = if repositories::of(&folder)
+            .iter()
+            .any(|(name, _)| name.is_some())
+        {
+            directories_of(&folder)
+        } else {
+            Vec::new()
+        };
+        match self.root(&folder, Some(&directories), &[]) {
+            Root::Folder(folder) => Root::Folder(canonical(&folder)),
+            branch @ Root::Branch(_) => branch,
+        }
+    }
 }

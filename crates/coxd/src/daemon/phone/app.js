@@ -2603,18 +2603,21 @@ function openShown(shown) {
 
 // Opens the viewer of something read, called `title`, on the nodes
 // `read` gives once it has them, scrolled to the lines marked in them,
-// or on why it gives none.
-function openReading(title, read) {
+// or on why it gives none. `read` is given what calls the viewer
+// otherwise, once it knows. Its Back button shuts it, or does `back`,
+// for what is read from inside something else, as a folder's file.
+function openReading(title, read, back = null) {
   const body = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading…"));
+  const page = el("span", { class: "page" }, title);
   const viewer = el("div", { id: "reading", role: "dialog", "aria-label": title },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
-      el("span", { class: "page" }, title)),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: back || (() => shut(viewer)) }, "‹"),
+      page),
     body);
   document.getElementById("reading")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
-  read()
+  read((called) => { page.textContent = called; })
     .then((nodes) => {
       body.replaceChildren(...nodes);
       const at = body.querySelector(".marked");
@@ -2698,10 +2701,15 @@ const TAB_KINDS = {
 };
 
 // What coxd reads of `tab` of the stage of what `whose` names (see
-// `/stage/read`), as it answers it.
-function readTab(tab, whose) {
-  return fetch(`/stage/read?${whose}&tab=${tab.id}`).then((answer) => {
-    if (answer.status === 404) return Promise.reject(new Error("Closed on Mac"));
+// `/stage/read`), as it answers it: of the tree of files, what is at
+// `path` from its top.
+function readTab(tab, whose, path = "") {
+  const below = path ? `&path=${encodeURIComponent(path)}` : "";
+  return fetch(`/stage/read?${whose}&tab=${tab.id}${below}`).then(async (answer) => {
+    if (answer.status === 404) {
+      const gone = (await answer.text().catch(() => "")) === "No such file" ? "Not there now" : "Closed on Mac";
+      return Promise.reject(new Error(gone));
+    }
     return answer.ok ? answer : Promise.reject(new Error(`Cannot read it: ${answer.statusText}`));
   });
 }
@@ -2712,6 +2720,29 @@ function openTabText(tab, whose) {
     if (told.error) throw new Error(`Cannot read it: ${told.error}`);
     return readNodes({ ...told, markdown: told.seen === "markdown" });
   }));
+}
+
+// The tab of the tree of files, at `path` from the tree's top: a folder
+// as its folders, then its files, as the window's tree lists them, each
+// of which opens in its place, and a file as the viewer draws one. Back
+// goes to the folder it is in, and from the top, to the stage.
+function openTree(tab, whose, path = "") {
+  const up = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const back = path ? () => openTree(tab, whose, up) : null;
+  openReading(path || tab.label, (call) => readTab(tab, whose, path).then((answer) => answer.json()).then((told) => {
+    call(told.path ? `${told.root} / ${told.path.split("/").join(" / ")}` : told.root);
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (!told.entries) return readNodes(told);
+    if (!told.entries.length) return [el("p", { class: "empty" }, "Nothing in it")];
+    return [el("ul", { class: "stage-tabs" }, told.entries.map((entry) => el("li", {},
+      el("button", {
+        type: "button", class: `shown-file ${entry.folder ? "folder" : "file"}`,
+        onclick: () => openTree(tab, whose, path ? `${path}/${entry.name}` : entry.name),
+      },
+      el("span", { class: "icon" }, entry.folder ? "▸" : "·"),
+      el("span", { class: "path" }, entry.name),
+      entry.folder ? el("span", { class: "go" }, "›") : null))))];
+  }), back);
 }
 
 // How long the page waits to look again at a tab that nothing shows now,
@@ -2939,6 +2970,7 @@ const SEEN = {
     shut(document.getElementById("stage"));
     location.hash = SIDES.activity;
   },
+  files: openTree,
   picture: openLook,
   text: openLook,
   later: null,

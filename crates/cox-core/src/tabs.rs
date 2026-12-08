@@ -263,6 +263,15 @@ pub enum Seeing<'a> {
     Map { at: &'a str },
     /// What goes on in the projects.
     Activity,
+    /// The tree of the files of the folder the stage works in, at what
+    /// the tab chose to show of it: the checkout or the branch chosen of
+    /// each of its directories, and the directory shown (see
+    /// [`KeptTab::Files`]).
+    Files {
+        checkouts: &'a [(String, PathBuf)],
+        branches: &'a [(String, String)],
+        shown: Option<&'a str>,
+    },
     /// A picture of what the tab shows, which only the window has.
     Picture,
     /// The text of what the tab shows, which only the window has.
@@ -283,6 +292,7 @@ impl Seeing<'_> {
             Self::Diagram { .. } => "diagram",
             Self::Map { .. } => "map",
             Self::Activity => "activity",
+            Self::Files { .. } => "files",
             Self::Picture => "picture",
             Self::Text => "text",
             Self::Later => "later",
@@ -318,7 +328,17 @@ impl KeptTab {
             },
             Self::Changes { folder, .. } => Seeing::Diff { folder },
             Self::Diagram { source } => Seeing::Diagram { source },
-            Self::Flow { .. } | Self::Files { .. } => Seeing::Later,
+            Self::Files {
+                checkouts,
+                branches,
+                shown,
+                ..
+            } => Seeing::Files {
+                checkouts,
+                branches,
+                shown: shown.as_deref(),
+            },
+            Self::Flow { .. } => Seeing::Later,
             Self::MacWindow { .. } | Self::Android { .. } => Seeing::Picture,
             Self::Terminal { .. } | Self::MacWindows | Self::AndroidDevices => Seeing::Text,
         }
@@ -478,12 +498,24 @@ mod tests {
                 branch: None,
             }
         );
+        let files: KeptTab = serde_json::from_str(
+            r#"{"files":{"open":["/p/src"],"checkouts":[["app","/p/w"]],"branches":[["lib","side"]],"shown":"lib"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            files.seeing(),
+            Seeing::Files {
+                checkouts: &[("app".to_owned(), PathBuf::from("/p/w"))],
+                branches: &[("lib".to_owned(), "side".to_owned())],
+                shown: Some("lib"),
+            }
+        );
         let kinds = [
             (r#"{"markdown":{"path":"/p/a.md"}}"#, "markdown"),
             (r#"{"changes":{"folder":"/p"}}"#, "diff"),
             (r#"{"diagram":{"source":"graph TD"}}"#, "diagram"),
             (r#"{"flow":{"call":"c1"}}"#, "later"),
-            (r#"{"files":{"open":[]}}"#, "later"),
+            (r#"{"files":{"open":[]}}"#, "files"),
             (r#"{"terminal":{"title":"sh"}}"#, "text"),
             (r#""mac_windows""#, "text"),
             (r#""android_devices""#, "text"),

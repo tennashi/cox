@@ -1014,6 +1014,7 @@ body.trying { overflow: hidden; }
 #reading .code .text { padding-right: 16px; }
 #reading .empty { color: var(--dim); }
 #reading .note { margin: 12px 0 0; color: var(--dim); font-size: 12px; }
+#reading .shown-file.file { background: none; }
 #reading div.diagram { overflow-x: auto; }
 #reading img.diagram { display: block; max-width: 100%; height: auto; }
 
