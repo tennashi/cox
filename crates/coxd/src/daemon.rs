@@ -10127,7 +10127,7 @@ mod tests {
     fn a_subagent_with_a_pull_request_is_done_once_its_report_reached_its_opener() {
         on_daemon(async {
             assert_eq!(
-                ci_ends_after_the_report(crate::github::CheckState::Passed).await,
+                Box::pin(ci_ends_after_the_report(crate::github::CheckState::Passed)).await,
                 [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
             );
         });
@@ -10137,7 +10137,7 @@ mod tests {
     fn a_subagent_whose_ci_failed_stays_done_and_its_opener_hears_it_failed() {
         on_daemon(async {
             assert_eq!(
-                ci_ends_after_the_report(crate::github::CheckState::Failed).await,
+                Box::pin(ci_ends_after_the_report(crate::github::CheckState::Failed)).await,
                 [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
             );
         });
