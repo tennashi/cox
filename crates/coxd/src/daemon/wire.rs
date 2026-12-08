@@ -469,6 +469,14 @@ pub struct Looked {
 pub enum View {
     /// Its last lines, as plain text, as a terminal's.
     Text { lines: Vec<String> },
+    /// A picture of it, as a page's, a Mac window's or an Android
+    /// device's: `width` by `height` pixels, as JPEG in base64, no wider
+    /// than the look asked for, and no larger than the tab has it.
+    Picture {
+        width: u32,
+        height: u32,
+        jpeg: String,
+    },
 }
 
 /// Why the window shows nothing of a tab it was asked to look at.
@@ -705,12 +713,15 @@ pub enum FromDaemon {
     /// [`ToDaemon::Looked`] with `id`: once it is not what was told with
     /// `after`, the [`Looked::seq`] the one who looks was last told, or 0
     /// for none; or at once, why not. A look at a tab takes the place of
-    /// the one that waited on it before.
+    /// the one that waited on it before. A tab told as a picture is told
+    /// no wider than `width` pixels, which is as wide as the one who
+    /// looks draws it.
     Look {
         id: u64,
         folder: PathBuf,
         tab: TabId,
         after: u64,
+        width: u32,
     },
     /// The agent of the chat `key`, which works in `cwd`, is to start:
     /// the window gives its stage a relay for the agent's browser tools

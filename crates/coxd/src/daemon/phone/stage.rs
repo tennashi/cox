@@ -22,13 +22,17 @@
 //! for and holds until the tab shows something else than the page saw
 //! at `seq`, or for a while (see [`Page::stage_look`]): the page asks
 //! again as each answer comes, so that it shows the tab as it goes, with
-//! one request at a time. So far a terminal alone is told so, as text.
+//! one request at a time. A terminal is told so as text, and a page, a
+//! Mac window and an Android device as a picture, no wider than the
+//! page says it draws it, `&width=<pixels>`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use base64::Engine as _;
 use cox_core::tabs::{KeptTab, Lines, OnBranch, Seeing, TabId};
 use hyper::body::Incoming;
+use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
 
@@ -46,6 +50,22 @@ const MOST_TEXT: usize = 512 * 1024;
 /// How many lines before those a file was shown at the phone is told,
 /// of a file too long to tell whole.
 const LEAD: usize = 200;
+
+/// The widest picture of a tab the window is asked for, in pixels,
+/// however wide the phone says it draws it: a phone's screen is no wider,
+/// and a wider picture costs the window and the tailnet more for each.
+const WIDEST: u32 = 1280;
+
+/// How wide a picture is asked for a page that does not say how wide it
+/// draws it: a phone's screen of 390 points at 2 pixels a point.
+const WIDTH_UNSAID: u32 = 780;
+
+/// The narrowest picture asked for, whatever the page says.
+const NARROWEST: u32 = 160;
+
+/// The header of a picture's answer that says the tab's `seq`, which
+/// the page names in its next look.
+pub(super) const SEQ: HeaderName = HeaderName::from_static("cox-seq");
 
 impl Page {
     /// The tabs of the stage `request` names, `?kept=<number>` or
@@ -87,10 +107,14 @@ impl Page {
 
     /// What the tab `request` names shows in the window now,
     /// `?kept=<number>` or `?project=<number>`, `&tab=<name>`, and
-    /// `&after=<seq>`, the `seq` the page was last told, if any: held
-    /// until the tab shows something else, and answered
+    /// `&after=<seq>`, the `seq` the page was last told, if any, and
+    /// `&width=<pixels>`, how wide the page draws a picture, of which
+    /// coxd asks at most [`WIDEST`]: held until the tab shows something
+    /// else, and answered
     ///
-    /// - 200, with `{"seq": …, "lines": […]}`, a terminal's last lines;
+    /// - 200, with `{"seq": …, "lines": […]}`, a terminal's last lines,
+    ///   or with a picture of the tab as `image/jpeg`, its `seq` in the
+    ///   header `Cox-Seq`;
     /// - 204, when the tab shows the same for as long as coxd waits;
     /// - 404, for a tab the stage has no more;
     /// - 409, with `{"why": …}`, when nothing shows it: no `"window"`
@@ -110,6 +134,9 @@ impl Page {
         let after = text_asked(request, "after")
             .and_then(|after| after.parse::<u64>().ok())
             .unwrap_or(0);
+        let width = text_asked(request, "width")
+            .and_then(|width| width.parse::<u32>().ok())
+            .map_or(WIDTH_UNSAID, |width| width.clamp(NARROWEST, WIDEST));
         let of = match self.whose(request).await {
             Ok(of) => of,
             Err((status, why)) => return answer(status, TEXT, why),
@@ -119,6 +146,7 @@ impl Page {
             of,
             tab,
             after,
+            width,
             answer: asked,
         };
         if self.internal.send(look).is_err() {
@@ -140,6 +168,17 @@ impl Page {
                 "application/json",
                 serde_json::json!({ "seq": seq, "lines": lines }).to_string(),
             ),
+            Ok(Some(Glance::Seen(Looked {
+                seq,
+                view: View::Picture { jpeg, .. },
+            }))) => match base64::engine::general_purpose::STANDARD.decode(jpeg) {
+                Ok(jpeg) => {
+                    let mut pictured = answer(StatusCode::OK, "image/jpeg", jpeg);
+                    pictured.headers_mut().insert(SEQ, HeaderValue::from(seq));
+                    pictured
+                }
+                Err(_) => answer(StatusCode::BAD_GATEWAY, TEXT, "The window told no picture"),
+            },
             Ok(Some(Glance::Same)) => answer(StatusCode::NO_CONTENT, TEXT, ""),
             Ok(Some(Glance::Refused(Unlooked::NoTab))) => {
                 answer(StatusCode::NOT_FOUND, TEXT, "No such tab")
@@ -587,9 +626,22 @@ mod tests {
             .expect("the page answers in time");
     }
 
+    /// What the page answers `request`, to its end, as the bytes it
+    /// sends: a picture's are not text.
+    async fn asked_bytes(port: u16, request: &str) -> Vec<u8> {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        answer
+    }
+
     /// Asks for `path` of the chat kept as 12, whose key is 7, as a
-    /// paired phone: what the page will answer, and the look coxd is
-    /// asked for, to answer.
+    /// paired phone: what the page will answer, the look coxd is asked
+    /// for, to answer, and how wide a picture it is asked for.
     async fn looking(
         port: u16,
         heard: &mut UnboundedReceiver<Internal>,
@@ -597,6 +649,7 @@ mod tests {
     ) -> (
         tokio::task::JoinHandle<String>,
         tokio::sync::oneshot::Sender<Option<Glance>>,
+        u32,
     ) {
         let request = get(path, COOKIE);
         let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
@@ -608,13 +661,14 @@ mod tests {
             of: WhoseFolder::Chat(7),
             tab,
             after: 41,
+            width,
             answer,
         }) = heard.recv().await
         else {
             panic!("coxd is not asked to look at the tab for the chat 7");
         };
         assert_eq!(tab.to_string(), "9");
-        (told, answer)
+        (told, answer, width)
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -653,12 +707,53 @@ mod tests {
                 ),
             ];
             for (glance, status, body) in answers {
-                let (told, answer) = looking(port, &mut heard, path).await;
+                let (told, answer, width) = looking(port, &mut heard, path).await;
+                assert_eq!(width, WIDTH_UNSAID);
                 answer.send(Some(glance)).unwrap();
                 let told = told.await.unwrap();
                 let (top, said) = told.split_once("\r\n\r\n").expect("the answer has a head");
                 assert!(top.starts_with(&format!("HTTP/1.1 {status}")), "{top}");
                 assert_eq!(said, body);
+            }
+
+            // A picture is answered as its bytes, with the tab's `seq`
+            // beside them, and asked no wider than the page draws it,
+            // nor than coxd asks at most.
+            let jpeg = [0xff_u8, 0xd8, 0xff, 0xd9];
+            let pictured = || {
+                Glance::Seen(Looked {
+                    seq: 43,
+                    view: View::Picture {
+                        width: 2,
+                        height: 1,
+                        jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg),
+                    },
+                })
+            };
+            for (said, asked) in [("1170", 1170), ("4000", WIDEST), ("3", NARROWEST)] {
+                let path = format!("{path}&width={said}");
+                let request = get(&path, COOKIE);
+                let told =
+                    tokio::task::spawn_local(async move { asked_bytes(port, &request).await });
+                let Some(Internal::Key { answer, .. }) = heard.recv().await else {
+                    panic!("coxd is not asked the key of the chat");
+                };
+                answer.send(Some(7)).unwrap();
+                let Some(Internal::Look { width, answer, .. }) = heard.recv().await else {
+                    panic!("coxd is not asked to look");
+                };
+                assert_eq!(width, asked);
+                answer.send(Some(pictured())).unwrap();
+                let told = told.await.unwrap();
+                let at = told
+                    .windows(4)
+                    .position(|four| four == b"\r\n\r\n")
+                    .expect("the answer has a head");
+                let top = String::from_utf8_lossy(&told[..at]).to_lowercase();
+                assert!(top.starts_with("http/1.1 200"), "{top}");
+                assert!(top.contains("content-type: image/jpeg"), "{top}");
+                assert!(top.contains("cox-seq: 43"), "{top}");
+                assert_eq!(told[at + 4..], jpeg);
             }
 
             // A page that asks no more lets the look go.

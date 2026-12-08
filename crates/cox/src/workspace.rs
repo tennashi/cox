@@ -806,7 +806,8 @@ impl Workspace {
                 folder,
                 tab,
                 after,
-            } => self.look(id, &folder, tab, after, cx),
+                width,
+            } => self.look(id, &folder, tab, after, width, cx),
             FromDaemon::Settled { id } => {
                 if let Some(settled) = self.syncs.remove(&id) {
                     let _ = settled.send(());

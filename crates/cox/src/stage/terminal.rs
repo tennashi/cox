@@ -225,7 +225,7 @@ impl Terminal {
     /// `after`, waits from now for it to show something else (see
     /// [`Looks`]).
     pub fn look(&mut self, after: u64, answer: look::Answer, cx: &mut Context<Self>) {
-        self.looks.look(after, answer);
+        self.looks.look(after, 0, answer);
         self.answer_look(cx);
     }
 
