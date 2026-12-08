@@ -32,6 +32,7 @@ pub mod chat;
 pub mod client;
 mod disk;
 pub mod guests;
+mod habits;
 mod launcher;
 pub mod main;
 mod mirrors;
@@ -1395,7 +1396,8 @@ impl Daemon {
                     );
                     Vec::new()
                 });
-                self.standing = Some(Standing::read(kept, key, cut_off, unseen, booked));
+                let habits = habits::Habits::read(&self.store);
+                self.standing = Some(Standing::read(kept, key, cut_off, unseen, booked, habits));
             }
             Ok(None) => {}
             Err(error) => tracing::error!("the standing thread cannot be read: {error:#}"),
@@ -1424,6 +1426,7 @@ impl Daemon {
                         None,
                         Unseen::default(),
                         Vec::new(),
+                        habits::Habits::read(&self.store),
                     ));
                 }
                 Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
@@ -5477,6 +5480,8 @@ mod tests {
     use crate::agent::mcp::{Gives, Relayed};
     use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
     use crate::testing::TempDir;
+
+    mod habits;
 
     /// No agents, for a daemon whose chats stay closed.
     struct NoAgents;
@@ -11117,13 +11122,14 @@ mod tests {
                 "\n\n- shop, in {shop}\n  about: A shop that sells tea.\n  wiki: {shop}/wiki\n  \
                  open pull requests: none that Cox follows\n  chats at work or asking: none\n\
                  - notes, in {notes}\n  open pull requests: none that Cox follows\n  chats at \
-                 work or asking: none]",
+                 work or asking: none\n\nThe human's habits, as Cox keeps them for you: none \
+                 yet.",
                 shop = shop_in.display(),
                 notes = notes_in.display(),
             );
             assert!(
-                line.ends_with(&projects_told),
-                "{projects_told}\nis not last in:\n{line}"
+                line.contains(&projects_told) && line.ends_with(']'),
+                "{projects_told}\nis not in:\n{line}"
             );
             assert!(!line.contains("put-away"), "{line}");
             assert!(
@@ -13511,12 +13517,15 @@ mod tests {
                     "Woken by the wake you booked, at 2026-12-01 11:00: you booked it at \
                      2026-12-01 09:00, for 2026-12-01 11:00, to look at this.\n\nLook at the \
                      review of #540.\n\nThe human's projects, as they stand now: "
-                ) && woken[0].1.ends_with(
-                    "\n\nThe human has no project yet.\n\nWhen nothing of this needs the \
+                ) && woken[0]
+                    .1
+                    .contains("\n\nThe human has no project yet.\n\nThe human's habits, as ")
+                    && woken[0].1.ends_with(
+                        "\n\nWhen nothing of this needs the \
                      human, say in one line what you checked, then end your reply with a line \
                      of its own: NOTHING TO TELL. Otherwise tell them what you found, and end \
                      with no such line."
-                ),
+                    ),
                 "{}",
                 woken[0].1
             );
@@ -13645,7 +13654,7 @@ mod tests {
                 ) && woken[0].1.contains(
                     "\n\nThe wakes you booked, as they stand now, each by the number \
                      cancel_wake takes:\n- wake 1, due 2026-12-01 11:00: Look at the \
-                     deploy.\n\nWhen nothing of this needs the human"
+                     deploy.\n\nThe human's habits, as "
                 ),
                 "{}",
                 woken[0].1
