@@ -568,7 +568,31 @@ impl ChatId {
     pub const fn number(self) -> i64 {
         self.0
     }
+
+    /// The address of a link to the chat, as `cox://kept/12`: what a
+    /// conversation that names the chat writes for the human to open it.
+    /// It holds the number the chat is kept by, so that it still names
+    /// the chat once coxd started again.
+    #[must_use]
+    pub fn link(self) -> String {
+        format!("{CHAT_LINK}{}", self.0)
+    }
+
+    /// The chat `address` links to, if it is an address [`Self::link`]
+    /// writes: the digits of the number and nothing after them.
+    #[must_use]
+    pub fn of_link(address: &str) -> Option<Self> {
+        let number = address.strip_prefix(CHAT_LINK)?;
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        number.parse().ok().map(Self)
+    }
 }
+
+/// What the address of a link to a chat starts with, before the number
+/// the chat is kept by.
+const CHAT_LINK: &str = "cox://kept/";
 
 /// The number the chat is kept by, as the logs say which chat a line is of.
 impl std::fmt::Display for ChatId {
@@ -3746,6 +3770,39 @@ mod tests {
     /// A folder of its own for a test, removed once dropped.
     fn scratch() -> tempfile::TempDir {
         tempfile::TempDir::new().unwrap()
+    }
+
+    #[test]
+    fn a_link_to_a_chat_names_the_chat_it_was_written_for() {
+        for number in [0, 12, i64::MAX] {
+            let chat = ChatId(number);
+            assert_eq!(ChatId::of_link(&chat.link()), Some(chat));
+        }
+        assert_eq!(ChatId(12).link(), "cox://kept/12");
+    }
+
+    #[test]
+    fn only_an_address_a_link_to_a_chat_has_names_one() {
+        for not_a_link in [
+            "cox://kept/",
+            "cox://kept/x",
+            "cox://kept/12/",
+            "cox://kept/12x",
+            "cox://kept/-12",
+            "cox://kept/+12",
+            "cox://kept/12?at=3",
+            "cox://kept/12#3",
+            "cox://kept/ 12",
+            "cox://kept/99999999999999999999",
+            "cox://chat/12",
+            "COX://kept/12",
+            "https://kept/12",
+            "kept/12",
+            "12",
+            "",
+        ] {
+            assert_eq!(ChatId::of_link(not_a_link), None, "{not_a_link:?}");
+        }
     }
 
     #[test]
