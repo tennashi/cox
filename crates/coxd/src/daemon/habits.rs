@@ -8,10 +8,10 @@
 //!   by the thread, with what its agent holds of it;
 //! - what the thread's agent is told of them, and when
 //!   ([`Habits::line`]): the whole list, with how one is kept, with the
-//!   first line after its agent starts, and with the next line after the
-//!   list changed, as the projects are told (see
-//!   [`Standing::projects`]). Told while none holds too: nothing else
-//!   tells a session that goes on that it keeps habits;
+//!   first line after its agent starts or compacts what it holds, and
+//!   with the next line after the list changed, as the projects are
+//!   told (see [`Standing::projects`]). Told while none holds too:
+//!   nothing else tells a session that goes on that it keeps habits;
 //! - what one may be ([`Habits::edit`]): one rule of [`HABIT_MOST`]
 //!   characters, of [`HABITS_MOST`] at once, none said twice;
 //! - who writes them, and when ([`Daemon::edit_habit`], the one way in):
@@ -154,13 +154,14 @@ impl Habits {
 
     /// What a line that goes to the thread's agent now tells of the
     /// habits, and what marks it for [`Self::told`]: the whole list, with
-    /// how one is kept, when it differs from what was last told, or
-    /// nothing. Never a change alone, so that the agent has no list to
-    /// put together from pieces it may have lost.
-    pub(super) fn line(&self) -> (Option<String>, u64) {
+    /// how one is kept, when it differs from what was last told, or its
+    /// agent `lost` what it was told, or nothing. Never a change alone,
+    /// so that the agent has no list to put together from pieces it may
+    /// have lost.
+    pub(super) fn line(&self, lost: bool) -> (Option<String>, u64) {
         let whole = self.whole();
         let mark = told_as(&whole);
-        ((self.told != Some(mark)).then_some(whole), mark)
+        ((lost || self.told != Some(mark)).then_some(whole), mark)
     }
 
     /// A line that went to the thread's agent told it the habits marked
@@ -546,22 +547,22 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let mut habits = Habits::read(&store);
 
-        let (says, mark) = habits.line();
+        let (says, mark) = habits.line(false);
         assert_eq!(
             says,
             Some(format!("{NO_HABITS}\n\n{HOW_KEPT}")),
             "none holds: how one is kept is told still"
         );
         // A line that did not go told nothing.
-        assert!(habits.line().0.is_some());
+        assert!(habits.line(false).0.is_some());
         habits.told(mark);
-        assert_eq!(habits.line().0, None);
+        assert_eq!(habits.line(false).0, None);
 
         let first = kept(&store, "Confirm before a merge.");
         let second = kept(&store, "報告は日本語で書く。");
         let mut habits = Habits::read(&store);
         habits.told(mark);
-        let (says, mark) = habits.line();
+        let (says, mark) = habits.line(false);
         assert_eq!(
             says,
             Some(format!(
@@ -573,10 +574,10 @@ mod tests {
         );
         assert!(HABITS.contains("This is the whole list as it stands"));
         habits.told(mark);
-        assert_eq!(habits.line().0, None);
+        assert_eq!(habits.line(false).0, None);
 
         // An agent that starts has none of it.
         habits.forget();
-        assert!(habits.line().0.is_some());
+        assert!(habits.line(false).0.is_some());
     }
 }

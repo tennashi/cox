@@ -673,3 +673,67 @@ fn a_report_to_a_chat_of_a_project_tells_it_nothing_of_the_projects_or_the_habit
         );
     });
 }
+
+fn compacts(agents: &PlayedAgents) {
+    tells(
+        &agents.0.borrow()[0],
+        [AgentEvent::Compacted(cox_acp::Compaction {
+            trigger: Some(cox_acp::CompactionTrigger::Automatic),
+            before: Some(190_000),
+            after: Some(20_000),
+            took: None,
+            failed: None,
+        })],
+    );
+}
+
+#[test]
+fn once_its_agent_compacted_the_thread_is_told_all_that_holds_again_with_its_next_line_alone() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = shop_and_notes(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let thread = float_opens(&mut daemon);
+        daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
+        says(&mut daemon, thread, "Look at CI in an hour.");
+        pump(&mut daemon, &mut heard).await;
+        let now = at("09:00").with_time_zone(jiff::tz::TimeZone::system());
+        books(&mut daemon, 60, "Look at CI.", &now).unwrap();
+        thread_ends(&agents, "I look at 10:00.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(&agents);
+
+        says(&mut daemon, thread, "thanks");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents), ["thanks"]);
+
+        compacts(&agents);
+        thread_ends(&agents, "Welcome.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "and now?");
+        pump(&mut daemon, &mut heard).await;
+
+        let sent = thread_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("one line went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(&format!(
+                "and now?\n\n[Cox tells you with this line: {PROJECTS}"
+            )) && line.contains("\n- shop, in ")
+                && line.contains("\n\nThe wakes you booked, as they stand now")
+                && line.contains("\n- wake 1, due ")
+                && line.contains(WHOLE)
+                && line.contains("\n\n- habit 1: Confirm before a merge.\n\n"),
+            "{line}"
+        );
+
+        thread_ends(&agents, "Nothing new.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "good");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents), ["good"]);
+    });
+}

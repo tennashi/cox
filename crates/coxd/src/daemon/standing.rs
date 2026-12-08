@@ -309,6 +309,10 @@ pub(super) struct Standing {
     heard: Timestamp,
     /// The human's habits, told to its agent with the projects.
     habits: Habits,
+    /// How many entries its conversation held as the line went that last
+    /// told its agent all of this. The conversation keeps a line of the
+    /// human's without what Cox told with it, so not which line told.
+    entries_when_told: Option<usize>,
 }
 
 /// What the human did last in a chat directly, not through the thread,
@@ -893,6 +897,7 @@ impl Standing {
             schedules: Vec::new(),
             heard: Timestamp::now(),
             habits,
+            entries_when_told: None,
         }
     }
 
@@ -938,7 +943,9 @@ impl Standing {
     /// human did in the chats directly since a line last told it goes
     /// with them, whether they changed or not. The human's habits are
     /// told last, as they change too, and while none holds (see
-    /// [`Habits::line`]).
+    /// [`Habits::line`]). Once its agent compacted what it holds, all of
+    /// it is told again, changed or not (see
+    /// [`Self::compacted_since_told`]).
     pub(super) fn projects(&self, brief: &Brief, zone: &TimeZone) -> Projects {
         self.projects_without(brief, zone, None)
     }
@@ -947,6 +954,7 @@ impl Standing {
     /// booked: the one whose line this is.
     fn projects_without(&self, brief: &Brief, zone: &TimeZone, going: Option<i64>) -> Projects {
         let Brief { projects, direct } = brief;
+        let lost = self.compacted_since_told();
         let mark = told_as(projects);
         let wakes: Vec<&BookedWake> = self
             .booked
@@ -956,7 +964,7 @@ impl Standing {
         let mut listed = booked_list(&wakes, zone);
         let booked = told_as(&listed);
         let tells_booked = !self.taken_back.is_empty()
-            || (self.told_booked != Some(booked)
+            || ((lost || self.told_booked != Some(booked))
                 && !(wakes.is_empty() && self.told_booked.is_none()));
         for taken in &self.taken_back {
             let at = Timestamp::from_millisecond(taken.at).map_or_default(|at| clock(at, zone));
@@ -969,9 +977,10 @@ impl Standing {
         if !self.taken_back.is_empty() {
             listed.push_str("\nNever book again what the human took back, unless they ask for it.");
         }
-        let (tells_habits, habits) = self.habits.line();
+        let (tells_habits, habits) = self.habits.line(lost);
         let says: Vec<String> = [
-            (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
+            (lost || self.told != Some(mark))
+                .then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
             tells_booked.then_some(listed),
             direct.as_ref().map(|(told, _)| told.clone()),
             tells_habits,
@@ -993,6 +1002,11 @@ impl Standing {
     /// told what the human did in the chats directly.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        self.entries_when_told = self
+            .slot
+            .chat
+            .as_ref()
+            .map(|chat| chat.conversation().entries().len());
         self.habits.told(projects.habits);
         if let Some(to) = projects.heard_to {
             self.heard_until(to);
@@ -1011,6 +1025,22 @@ impl Standing {
         self.heard = self.heard.max(to);
     }
 
+    /// Whether its agent compacted what it holds since a line last told
+    /// it all of this, as its conversation notes. A compaction that
+    /// failed is noted the same, and has it told again what it holds
+    /// still.
+    fn compacted_since_told(&self) -> bool {
+        let (Some(entries_when_told), Some(chat)) = (self.entries_when_told, &self.slot.chat)
+        else {
+            return false;
+        };
+        chat.conversation()
+            .entries()
+            .iter()
+            .skip(entries_when_told)
+            .any(|entry| matches!(entry, Entry::Compacted(_)))
+    }
+
     /// Its agent starts: what it was told of the projects, of the wakes
     /// it booked and of the human's habits is not held to be with it, as
     /// a session that starts anew has none of it, and one that goes on
@@ -1018,6 +1048,7 @@ impl Standing {
     pub(super) fn started(&mut self) {
         self.told = None;
         self.told_booked = None;
+        self.entries_when_told = None;
         self.habits.forget();
     }
 
