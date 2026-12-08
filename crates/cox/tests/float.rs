@@ -119,6 +119,44 @@ fn humans_lines(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<Stri
     })
 }
 
+/// How wide a character is in the tests, whose text is laid out as if
+/// every character were as wide as the font is tall times 0.6.
+const CHARACTER: f32 = 14. * 0.6;
+
+/// Sends `line` to the conversation `view` shows, whose input has the
+/// keyboard, and clicks its last reply, an echo of the line, at `column`
+/// of its first line.
+async fn say_and_click(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    view: &Entity<ChatView>,
+    line: &str,
+    column: f32,
+) {
+    cx.simulate_input(line);
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, view).await;
+    settled(cx, workspace);
+    let last = view.read_with(cx, |view, _| {
+        let entries = view.conversation().entries();
+        entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::Reply(_)))
+            .expect("the agent replied")
+    });
+    let reply = cx
+        .debug_bounds(Box::leak(format!("reply-{last}").into_boxed_str()))
+        .expect("the last reply is drawn");
+    cx.simulate_click(
+        point(
+            reply.origin.x + px(CHARACTER * column),
+            reply.origin.y + px(5.),
+        ),
+        Modifiers::none(),
+    );
+    settled(cx, workspace);
+}
+
 fn kept_float() -> KeptFloat {
     KeptFloat::read(&storage::path(storage::Kept::Float).expect("the test keeps its data"))
 }
@@ -664,4 +702,80 @@ async fn a_click_on_a_mark_goes_to_its_turn_opens_its_quiet_run_or_lights_its_bo
     settled(cx, &workspace);
     assert_eq!(lit(cx), None);
     thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(6)));
+}
+
+#[gpui::test]
+async fn a_link_to_a_chat_clicked_in_the_float_shows_that_chat(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    let (first, kept) = workspace.read_with(cx, |workspace, _| {
+        let chat = workspace.shown().expect("a chat is shown");
+        (chat.key(), chat.kept().expect("the chat is kept"))
+    });
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| {
+        assert_ne!(
+            workspace.shown().map(cox::workspace::Chat::key),
+            Some(first)
+        );
+    });
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    // The thread's first line is told what the thread is, which the
+    // agent echoes: the next reply holds the line alone.
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // The reply reads "echo: see first", the chat's name a link.
+    let line = format!("see [first]({})", kept.link());
+    say_and_click(cx, &workspace, &thread, &line, 11.5).await;
+
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(
+            workspace.shown().map(cox::workspace::Chat::key),
+            Some(first)
+        );
+        assert!(workspace.float().is_open(), "the float stays as it was");
+    });
+}
+
+#[gpui::test]
+async fn a_link_to_the_standing_thread_clicked_in_a_chat_opens_the_float(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    // Opening the float makes the thread, which coxd then lists.
+    cx.simulate_keystrokes("secondary-j");
+    settled(cx, &workspace);
+    let kept = workspace.read_with(cx, |workspace, _| {
+        workspace.float().kept().expect("the thread is listed")
+    });
+    click(cx, &workspace, "float-hide");
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(!workspace.float().is_open()));
+    let input = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| window.focus(&input));
+
+    let line = format!("see [thread]({})", kept.link());
+    say_and_click(cx, &workspace, &chat, &line, 11.5).await;
+
+    let key = chat.read_with(cx, |chat, _| chat.key());
+    workspace.read_with(cx, |workspace, _| {
+        assert!(workspace.float().is_open());
+        assert_eq!(workspace.shown().map(cox::workspace::Chat::key), Some(key));
+    });
+}
+
+#[gpui::test]
+async fn a_link_to_a_chat_the_window_has_not_does_nothing(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+
+    say_and_click(cx, &workspace, &chat, "see [gone](cox://kept/4096)", 11.5).await;
+
+    let key = chat.read_with(cx, |chat, _| chat.key());
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.shown().map(cox::workspace::Chat::key), Some(key));
+        assert!(!workspace.float().is_open());
+    });
 }

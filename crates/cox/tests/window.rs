@@ -1461,6 +1461,36 @@ async fn opens_a_link_the_human_clicks(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), ["https://example.com/x"]);
 }
 
+#[gpui::test]
+async fn a_link_to_a_chat_shows_that_chat_and_opens_nothing_on_the_stage(cx: &mut TestAppContext) {
+    let opened = Opened::default();
+    let (_agent, first, cx) = open_with_stage(cx, Vec::new(), Rc::clone(&opened), None, true);
+    let workspace = cx
+        .update(|window, _| window.root::<Workspace>().flatten())
+        .expect("the window shows the chats");
+    let kept = workspace.read_with(cx, |workspace, _| {
+        let chat = workspace.shown().expect("a chat is shown");
+        chat.kept().expect("the chat is kept")
+    });
+    cx.simulate_keystrokes("secondary-n");
+    let second = shown_view(cx, &workspace).await;
+    assert_ne!(second, first);
+    say(cx, &second, &format!("see [first]({})", kept.link())).await;
+
+    // The reply reads "echo: see first", the chat's name a link.
+    let reply = first_reply(cx);
+    cx.simulate_click(
+        point(
+            reply.origin.x + px(CHARACTER * 11.5),
+            reply.origin.y + px(5.),
+        ),
+        Modifiers::none(),
+    );
+
+    assert_eq!(shown_view(cx, &workspace).await, first);
+    assert_eq!(*opened.borrow(), [""; 0]);
+}
+
 fn stage_in_sight(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> bool {
     view.read_with(cx, ChatView::stage_in_sight)
 }

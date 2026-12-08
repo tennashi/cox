@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+use cox_core::store::ChatId;
 use cox_core::tabs::Lines;
 
 use crate::ui::snippet::Snippet;
@@ -554,7 +555,10 @@ impl Blocks {
             Tag::Strong => self.push_style(|style| style.strong = true),
             Tag::Strikethrough => self.push_style(|style| style.strikethrough = true),
             Tag::Link { dest_url, .. } => self.push_style(|style| {
-                if is_on_the_web(&dest_url) || file_link(&dest_url).is_some() {
+                if is_on_the_web(&dest_url)
+                    || file_link(&dest_url).is_some()
+                    || ChatId::of_link(&dest_url).is_some()
+                {
                     style.link = Some(dest_url.into_string());
                 }
             }),
@@ -772,8 +776,8 @@ mod tests {
                 ..
             },
         ] = &parse(
-            "[PR](https://github.com/tennashi/cox/pull/1), [file](src/main.rs) \
-             and [mail](mailto:a@example.com)",
+            "[PR](https://github.com/tennashi/cox/pull/1), [file](src/main.rs), \
+             [chat](cox://kept/12) and [mail](mailto:a@example.com)",
         )[..]
         else {
             panic!("one paragraph");
@@ -790,6 +794,8 @@ mod tests {
                 ("PR", Some("https://github.com/tennashi/cox/pull/1")),
                 (", ", None),
                 ("file", Some("src/main.rs")),
+                (", ", None),
+                ("chat", Some("cox://kept/12")),
                 (" and mail", None),
             ]
         );
