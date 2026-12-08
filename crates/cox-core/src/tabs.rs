@@ -263,12 +263,22 @@ pub enum Seeing<'a> {
     Map { at: &'a str },
     /// What goes on in the projects.
     Activity,
+    /// The tree of the files of the folder the stage works in, at what
+    /// the tab chose to show of it: the checkout or the branch chosen of
+    /// each of its directories, and the directory shown (see
+    /// [`KeptTab::Files`]).
+    Files {
+        checkouts: &'a [(String, PathBuf)],
+        branches: &'a [(String, String)],
+        shown: Option<&'a str>,
+    },
+    /// The flow of one tool call through Cox, the call by the id the
+    /// agent gave it, as the logs of Cox's runs have it.
+    Flow { call: &'a str },
     /// A picture of what the tab shows, which only the window has.
     Picture,
     /// The text of what the tab shows, which only the window has.
     Text,
-    /// What coxd could read itself, and does not yet.
-    Later,
 }
 
 impl Seeing<'_> {
@@ -283,9 +293,10 @@ impl Seeing<'_> {
             Self::Diagram { .. } => "diagram",
             Self::Map { .. } => "map",
             Self::Activity => "activity",
+            Self::Files { .. } => "files",
+            Self::Flow { .. } => "flow",
             Self::Picture => "picture",
             Self::Text => "text",
-            Self::Later => "later",
         }
     }
 }
@@ -318,7 +329,17 @@ impl KeptTab {
             },
             Self::Changes { folder, .. } => Seeing::Diff { folder },
             Self::Diagram { source } => Seeing::Diagram { source },
-            Self::Flow { .. } | Self::Files { .. } => Seeing::Later,
+            Self::Files {
+                checkouts,
+                branches,
+                shown,
+                ..
+            } => Seeing::Files {
+                checkouts,
+                branches,
+                shown: shown.as_deref(),
+            },
+            Self::Flow { call } => Seeing::Flow { call },
             Self::MacWindow { .. } | Self::Android { .. } => Seeing::Picture,
             Self::Terminal { .. } | Self::MacWindows | Self::AndroidDevices => Seeing::Text,
         }
@@ -478,12 +499,24 @@ mod tests {
                 branch: None,
             }
         );
+        let files: KeptTab = serde_json::from_str(
+            r#"{"files":{"open":["/p/src"],"checkouts":[["app","/p/w"]],"branches":[["lib","side"]],"shown":"lib"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            files.seeing(),
+            Seeing::Files {
+                checkouts: &[("app".to_owned(), PathBuf::from("/p/w"))],
+                branches: &[("lib".to_owned(), "side".to_owned())],
+                shown: Some("lib"),
+            }
+        );
         let kinds = [
             (r#"{"markdown":{"path":"/p/a.md"}}"#, "markdown"),
             (r#"{"changes":{"folder":"/p"}}"#, "diff"),
             (r#"{"diagram":{"source":"graph TD"}}"#, "diagram"),
-            (r#"{"flow":{"call":"c1"}}"#, "later"),
-            (r#"{"files":{"open":[]}}"#, "later"),
+            (r#"{"flow":{"call":"c1"}}"#, "flow"),
+            (r#"{"files":{"open":[]}}"#, "files"),
             (r#"{"terminal":{"title":"sh"}}"#, "text"),
             (r#""mac_windows""#, "text"),
             (r#""android_devices""#, "text"),

@@ -370,7 +370,8 @@ impl Workspace {
     }
 
     /// Answers the daemon's look `id` at the tab `tab` of the stage of
-    /// `folder`, which saw it at `after`, once that stage answers it; or at once, that the window
+    /// `folder`, which saw it at `after`, with a picture `width` pixels
+    /// wide at the most, once that stage answers it; or at once, that the window
     /// has not made the stage, which it does not make for a look. A look
     /// the stage lets go, for a newer one at the tab, is answered
     /// nothing.
@@ -380,6 +381,7 @@ impl Workspace {
         folder: &Path,
         tab: TabId,
         after: u64,
+        width: u32,
         cx: &mut Context<Self>,
     ) {
         let stage = self
@@ -402,7 +404,7 @@ impl Workspace {
             let _ = this.update(cx, |workspace, _| workspace.running.remove(&id));
         });
         self.running.insert(id, waits);
-        stage.update(cx, |stage, cx| stage.look(tab, after, answer, cx));
+        stage.update(cx, |stage, cx| stage.look(tab, after, width, answer, cx));
     }
 
     /// Does `act` on the stage in the middle of the window, which opens.

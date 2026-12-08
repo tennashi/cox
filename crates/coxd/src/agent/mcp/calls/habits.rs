@@ -12,9 +12,15 @@ use crate::daemon::wire::HabitEdit;
 pub(super) const KEEP_HABIT: &str = "keep_habit";
 pub(super) const DROP_HABIT: &str = "drop_habit";
 
+/// The tools that keep the human's habits, as the standing thread's
+/// agent learns of them.
+pub(super) fn tools() -> [Value; 2] {
+    [keep_habit_tool(), drop_habit_tool()]
+}
+
 /// The tool that keeps a habit of the human's, or changes one, as the
 /// standing thread's agent learns of it.
-pub(super) fn keep_habit_tool() -> Value {
+fn keep_habit_tool() -> Value {
     json!({
         "name": KEEP_HABIT,
         "description": "Keeps a habit of the human's: how they would have you work from now \
@@ -57,7 +63,7 @@ pub(super) fn keep_habit_tool() -> Value {
 
 /// The tool that drops a habit of the human's, as the standing thread's
 /// agent learns of it.
-pub(super) fn drop_habit_tool() -> Value {
+fn drop_habit_tool() -> Value {
     json!({
         "name": DROP_HABIT,
         "description": "Drops a habit of the human's, by its number as Cox told you the \

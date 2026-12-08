@@ -70,7 +70,8 @@
 //! The page lists, too, the tabs the Mac's stage has where a chat works,
 //! or in a project's own folder, on `/stage`, and reads those coxd can
 //! read itself, as a file or what changed, on `/stage/read`, whether a
-//! window runs or not (see [`stage`]).
+//! window runs or not (see [`stage`]). A page that lists them reads them
+//! again as `/events` says a stage changed, [`FromDaemon::Staged`].
 //!
 //! The page shows, too, a map of the project the agent showed on the
 //! stage, where it showed it, in a frame over the chat: the window's own
@@ -2086,8 +2087,9 @@ async fn packed(mut response: Response<Body>) -> Response<Body> {
 
 /// What the page may do: what the agents write shows as text, so the
 /// page runs only its own script, and no page frames it, a sketch's mock
-/// included.
-const PAGE_POLICY: &str = "default-src 'self'; img-src 'self' data:; object-src 'none'; \
+/// included. It draws pictures it holds itself, `blob:`, as those of a
+/// tab of the stage it looks at.
+const PAGE_POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; \
     base-uri 'none'; frame-ancestors 'none'";
 
 /// What a page the phone's page frames, as the Map page, may do: as
@@ -2188,6 +2190,7 @@ impl Events {
                     FromDaemon::Patch { .. } if opens => "patch_first",
                     FromDaemon::Patch { .. } => "patch",
                     FromDaemon::News { .. } => "news",
+                    FromDaemon::Staged {} => "stage",
                     _ => instruments::OTHER,
                 };
                 let json = for_the_phone(told, opens.then_some(self.holds))
@@ -2706,6 +2709,13 @@ mod tests {
             assert!(!told.contains("Keep to this."), "{told}");
             let tag = told.rsplit_once(r#""tag":""#).unwrap().1;
             let tag = &tag[..tag.find('"').unwrap()];
+
+            // That a stage changed is told as it is.
+            let events = follow(format!("?listed={tag}"), r#"data: {"Staged":{}}"#);
+            let phone = came(&mut heard).await;
+            phone.send(FromDaemon::Staged {}).unwrap();
+            let told = events.await.unwrap();
+            assert!(told.contains("data: {\"Staged\":{}}\n\n"), "{told}");
 
             // The page follows the chats again, as when it opens one.
             let events = follow(format!("?listed={tag}"), r#""name":"third""#);

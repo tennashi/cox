@@ -38,6 +38,7 @@ const RUN_COMMAND: &str = "run_command";
 const READ_CHAT: &str = "read_chat";
 const RESOLVE_CHAT: &str = "resolve_chat";
 const ANSWER_CHAT: &str = "answer_chat";
+const SHOW_CHAT: &str = "show_chat";
 const WAKE_ME: &str = "wake_me";
 const CANCEL_WAKE: &str = "cancel_wake";
 const RENAME_CHAT: &str = "rename_chat";
@@ -160,12 +161,13 @@ pub(super) fn prompt(params: &Value) -> Answered {
 
 /// What the standing thread's agent gets of Cox's own tools: opening
 /// chats and hearing them, reading and marking done the chats it sees,
-/// passing the human's answers on to those that ask them, booking its
-/// own next wake, keeping the human's habits, the wikis, and what
-/// research keeps. A list of what it gets, not of
-/// what it does not: it runs with no human there, and a tool Cox adds
-/// later is not its until it is put here. So it gets nothing that shows
-/// on a stage or runs in the window's terminal, and nothing that proposes
+/// passing the human's answers on to those that ask them, showing the
+/// human a chat in their window, booking its own next wake, keeping the
+/// human's habits, the wikis, and what research keeps. A list of what it
+/// gets, not of what it does not: it runs with no human there, and a tool
+/// Cox adds later is not its until it is put here. So it gets nothing
+/// that shows on a stage or runs in the window's terminal, and nothing
+/// that proposes
 /// of a project or makes one of the chat, which would move it into one.
 const STANDING_TOOLS: &[&str] = &[
     subagent::AGENT,
@@ -174,6 +176,7 @@ const STANDING_TOOLS: &[&str] = &[
     subagent::AGENT_STOP,
     READ_CHAT,
     ANSWER_CHAT,
+    SHOW_CHAT,
     RESOLVE_CHAT,
     WAKE_ME,
     CANCEL_WAKE,
@@ -190,8 +193,9 @@ const STANDING_TOOLS: &[&str] = &[
 /// The names of the tools a chat gets, where it sits, as `seat` says:
 /// of those named in `only`, or of all of them, a chat of a project gets
 /// all but the one that proposes a project to make of the chat and those
-/// that pass the human's answers on, book a wake and keep the human's
-/// habits, which are the standing thread's; a chat in none, all but those and the ones that propose a
+/// that pass the human's answers on, show them a chat, book a wake and
+/// keep the human's habits, which are the standing thread's; a chat in
+/// none, all but those and the ones that propose a
 /// name for the chat's project, what it is and its icon, and the one that
 /// reads the project's other chats; and the standing thread, only
 /// [`STANDING_TOOLS`].
@@ -200,6 +204,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
         Seat::Project => ![
             PROPOSE_PROJECT,
             ANSWER_CHAT,
+            SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
             habits::KEEP_HABIT,
@@ -212,6 +217,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             PROPOSE_ICON,
             READ_CHAT,
             ANSWER_CHAT,
+            SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
             habits::KEEP_HABIT,
@@ -312,10 +318,9 @@ fn all_tools() -> Value {
     subagent::agent_stop_tool(),
     read_chat_tool(),
     answer_chat_tool(),
+    show_chat_tool(),
     wake_me_tool(),
     cancel_wake_tool(),
-    habits::keep_habit_tool(),
-    habits::drop_habit_tool(),
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
@@ -328,6 +333,7 @@ fn all_tools() -> Value {
     make_worktree_tool(),
     ]);
     if let Some(all) = tools.as_array_mut() {
+        all.extend(habits::tools());
         all.extend(wiki_tools());
         all.extend(raw_tools());
     }
@@ -880,6 +886,38 @@ fn read_chat_tool() -> Value {
     })
 }
 
+/// The tool that shows the human a chat in their window, as the standing
+/// thread's agent, which alone gets it, learns of it.
+fn show_chat_tool() -> Value {
+    json!(
+    {
+        "name": SHOW_CHAT,
+        "description": "Shows the human a chat of any project in their window: the window \
+            goes to the chat's project and opens the chat there, as if they had chosen it \
+            in the list, so that they need not look for it, and your conversation with \
+            them stays open beside it. Call it in a turn a line of the human's started, \
+            once you opened a chat for that line with agent, or passed word of it to a \
+            chat with agent_continue, and when you tell them of a chat that asks them \
+            something they would rather answer in the chat itself. Cox moves the human's \
+            window only while they talk to you in it: nothing is shown in a turn Cox \
+            started, as a wake or a report, nor when their last line came from their \
+            phone, nor when they put your conversation away in the window, and the answer \
+            says so. Name the chat to them by its title and its project then, as you do \
+            anyway.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chat": {
+                    "type": "integer",
+                    "description": "The chat's number, as the projects' chats were told you, \
+                        or as agent answered it.",
+                },
+            },
+            "required": ["chat"],
+        },
+    })
+}
+
 /// The tool that books a wake of the standing thread, once, as its
 /// agent, which alone gets it, learns of it.
 fn wake_me_tool() -> Value {
@@ -1181,6 +1219,7 @@ pub(super) async fn call(
         subagent::AGENT_STOP => subagent::agent_stop(arguments, chats).await,
         READ_CHAT => read_chat(arguments, chats).await,
         ANSWER_CHAT => answer_chat(arguments, chats).await,
+        SHOW_CHAT => show_chat(arguments, chats).await,
         WAKE_ME => wake_me(arguments, chats).await,
         CANCEL_WAKE => cancel_wake(arguments, chats).await,
         habits::KEEP_HABIT => habits::keep_habit(arguments, chats).await,
@@ -1661,6 +1700,25 @@ async fn answer_chat(
         .map_err(|_| "the chat has closed".to_owned())?;
     went.await
         .map_err(|_| "the chat closed before the answer went".to_owned())?
+}
+
+/// Asks the window to show the human the chat `arguments` name, and
+/// tells the agent what was shown.
+async fn show_chat(
+    arguments: &Value,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let chat = arguments
+        .get("chat")
+        .and_then(Value::as_i64)
+        .ok_or("no chat: give the chat's number as `chat`")?;
+    let (answer, shown) = oneshot::channel();
+    chats
+        .send(ChatRequest::ShowChat { chat, answer })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    shown
+        .await
+        .map_err(|_| "the chat closed before it showed the other".to_owned())?
 }
 
 /// When the wake `arguments` book is due, and what for.
@@ -2480,10 +2538,9 @@ mod tests {
             "agent_stop",
             "read_chat",
             "answer_chat",
+            "show_chat",
             "wake_me",
             "cancel_wake",
-            "keep_habit",
-            "drop_habit",
             "resolve_chat",
             "rename_chat",
             "show_media",
@@ -2494,6 +2551,8 @@ mod tests {
             "propose_project",
             "start_sketch",
             "make_worktree",
+            "keep_habit",
+            "drop_habit",
             "wiki_search",
             "wiki_read",
             "wiki_write",
@@ -3183,6 +3242,45 @@ mod tests {
         // What its setup names narrows it further, and widens nothing.
         let only = [WIKI_READ.to_owned(), PROPOSE_PROJECT.to_owned()];
         assert_eq!(for_chat(Some(&only), Seat::Standing), [WIKI_READ]);
+    }
+
+    #[tokio::test]
+    async fn only_the_standing_thread_shows_the_human_a_chat_by_its_number() {
+        assert!(
+            for_chat(None, Seat::Standing)
+                .iter()
+                .any(|name| name == SHOW_CHAT)
+        );
+        for seat in [Seat::Project, Seat::Home] {
+            assert!(!for_chat(None, seat).iter().any(|name| name == SHOW_CHAT));
+        }
+
+        let (sent, _requests) = unbounded_channel();
+        let (chats, mut asked) = unbounded_channel();
+        let window = tokio::spawn(async move {
+            let Some(ChatRequest::ShowChat { chat, answer }) = asked.recv().await else {
+                panic!("the window was not asked");
+            };
+            let _ = answer.send(Err("Nothing was shown".to_owned()));
+            chat
+        });
+        let show = |arguments: Value| {
+            let params = json!({ "name": SHOW_CHAT, "arguments": arguments });
+            let (sent, chats) = (sent.clone(), chats.clone());
+            async move {
+                call(&params, Path::new("/work"), None, false, &sent, &chats)
+                    .await
+                    .unwrap()
+            }
+        };
+        // What was not shown is told as an error, not as shown.
+        let answered = show(json!({ "chat": 3 })).await;
+        assert_eq!(answered["isError"], true);
+        assert_eq!(answered["content"][0]["text"], "Nothing was shown");
+        assert_eq!(window.await.unwrap(), 3);
+        // No number asks nothing.
+        let none = show(json!({ "chat": "Cart" })).await;
+        assert_eq!(none["isError"], true);
     }
 
     #[test]

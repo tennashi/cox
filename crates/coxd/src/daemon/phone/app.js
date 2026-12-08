@@ -466,6 +466,8 @@ function hear(told) {
     // A wake of the thread went, or was booked or taken back.
     askPulse();
     showOpened();
+  } else if (told.Staged) {
+    if (stageChanged) stageChanged();
   } else if (told.Patch && chat && told.Patch.key === chat.key) {
     const patch = told.Patch.patch;
     // The first patch of a long conversation holds all the page is to
@@ -2603,18 +2605,21 @@ function openShown(shown) {
 
 // Opens the viewer of something read, called `title`, on the nodes
 // `read` gives once it has them, scrolled to the lines marked in them,
-// or on why it gives none.
-function openReading(title, read) {
+// or on why it gives none. `read` is given what calls the viewer
+// otherwise, once it knows. Its Back button shuts it, or does `back`,
+// for what is read from inside something else, as a folder's file.
+function openReading(title, read, back = null) {
   const body = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading…"));
+  const page = el("span", { class: "page" }, title);
   const viewer = el("div", { id: "reading", role: "dialog", "aria-label": title },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
-      el("span", { class: "page" }, title)),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: back || (() => shut(viewer)) }, "‹"),
+      page),
     body);
   document.getElementById("reading")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
-  read()
+  read((called) => { page.textContent = called; })
     .then((nodes) => {
       body.replaceChildren(...nodes);
       const at = body.querySelector(".marked");
@@ -2698,10 +2703,15 @@ const TAB_KINDS = {
 };
 
 // What coxd reads of `tab` of the stage of what `whose` names (see
-// `/stage/read`), as it answers it.
-function readTab(tab, whose) {
-  return fetch(`/stage/read?${whose}&tab=${tab.id}`).then((answer) => {
-    if (answer.status === 404) return Promise.reject(new Error("Closed on Mac"));
+// `/stage/read`), as it answers it: of the tree of files, what is at
+// `path` from its top.
+function readTab(tab, whose, path = "") {
+  const below = path ? `&path=${encodeURIComponent(path)}` : "";
+  return fetch(`/stage/read?${whose}&tab=${tab.id}${below}`).then(async (answer) => {
+    if (answer.status === 404) {
+      const gone = (await answer.text().catch(() => "")) === "No such file" ? "Not there now" : "Closed on Mac";
+      return Promise.reject(new Error(gone));
+    }
     return answer.ok ? answer : Promise.reject(new Error(`Cannot read it: ${answer.statusText}`));
   });
 }
@@ -2714,6 +2724,57 @@ function openTabText(tab, whose) {
   }));
 }
 
+// The tab of the tree of files, at `path` from the tree's top: a folder
+// as its folders, then its files, as the window's tree lists them, each
+// of which opens in its place, and a file as the viewer draws one. Back
+// goes to the folder it is in, and from the top, to the stage.
+function openTree(tab, whose, path = "") {
+  const up = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const back = path ? () => openTree(tab, whose, up) : null;
+  openReading(path || tab.label, (call) => readTab(tab, whose, path).then((answer) => answer.json()).then((told) => {
+    call(told.path ? `${told.root} / ${told.path.split("/").join(" / ")}` : told.root);
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (!told.entries) return readNodes(told);
+    if (!told.entries.length) return [el("p", { class: "empty" }, "Nothing in it")];
+    return [el("ul", { class: "stage-tabs" }, told.entries.map((entry) => el("li", {},
+      el("button", {
+        type: "button", class: `shown-file ${entry.folder ? "folder" : "file"}`,
+        onclick: () => openTree(tab, whose, path ? `${path}/${entry.name}` : entry.name),
+      },
+      el("span", { class: "icon" }, entry.folder ? "▸" : "·"),
+      el("span", { class: "path" }, entry.name),
+      entry.folder ? el("span", { class: "go" }, "›") : null))))];
+  }), back);
+}
+
+// How long `took`, in milliseconds, in words: milliseconds, or seconds
+// past ten of them, as the window's Flow tab says it.
+function elapsed(took) {
+  return took < 10000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`;
+}
+
+// The tab of the flow of a tool call through Cox, as coxd reads it from
+// the run it was made in: what the agent called the call, how many
+// steps it took and how long, and each step, in order, as when it was
+// taken, after the first, where, from one part of Cox to another, what
+// was said, and where in Cox's code.
+function openFlow(tab, whose) {
+  openReading(tab.label, (call) => readTab(tab, whose).then((answer) => answer.json()).then((told) => {
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (told.title) call(told.title);
+    const took = told.steps.length ? told.steps.at(-1).after : 0;
+    const count = told.steps.length === 1 ? "1 step" : `${told.steps.length} steps`;
+    return [
+      el("p", { class: "flow-head" }, `${count} · ${elapsed(took)} · ${told.run}`),
+      el("ol", { class: "flow" }, told.steps.map((step) => el("li", {},
+        el("span", { class: "after" }, `+${elapsed(step.after)}`),
+        el("span", { class: "where" }, step.from === step.to ? step.from : `${step.from} → ${step.to}`),
+        el("span", { class: "said" }, step.said),
+        step.file ? el("span", { class: "source" }, `${step.file}:${step.line}`) : null))),
+    ];
+  }));
+}
+
 // How long the page waits to look again at a tab that nothing shows now,
 // or whose look was not answered, in milliseconds.
 const LOOK_AGAIN = 5000;
@@ -2721,21 +2782,112 @@ const LOOK_AGAIN = 5000;
 // Stops the look at a tab that is open, if one is.
 let stopLooking = null;
 
-// Shows a terminal of the Mac's stage over the page, as the window shows
-// it now: its last lines, plain, which it keeps at their end unless the
-// human scrolled up. The page looks at it with one request at a time
-// (see `/stage/look`), each naming what the one before was told, `seq`,
-// which coxd answers once the terminal shows something else; it asks
-// nothing while the page is hidden, or once the view is closed. The bar
-// says how the look stands: `Live`; `Paused`, while it asks nothing, or
-// was not answered; `Window closed` and `Not open on Mac`, where no
-// window, or no stage of the window, shows the tab now, which it asks
-// again after a while; and `Tab closed`, after which it asks no more.
-// Where nothing shows the tab, the view shows no lines either, only the
-// bar's label: lines the Mac no longer shows would read as if it did.
+// Has the human's two fingers on `body` make `picture` in it larger and
+// smaller, from as wide as `body` to five times that, around where the
+// fingers are, and a double tap go between that width and twice it:
+// `body` scrolls over the picture then. Answers what tells how many times
+// as wide as `body` the picture is now.
+function pinched(body, picture) {
+  let zoom = 1;
+  let from = null;
+  const set = (next, x, y) => {
+    const box = body.getBoundingClientRect();
+    const across = (body.scrollLeft + x - box.left) / zoom;
+    const down = (body.scrollTop + y - box.top) / zoom;
+    zoom = Math.min(5, Math.max(1, next));
+    picture.style.width = `${zoom * 100}%`;
+    body.scrollLeft = across * zoom - (x - box.left);
+    body.scrollTop = down * zoom - (y - box.top);
+  };
+  const apart = ([one, other]) => Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
+  body.addEventListener("touchstart", (event) => {
+    if (event.touches.length === 2) from = { apart: apart(event.touches), zoom };
+  }, { passive: true });
+  body.addEventListener("touchmove", (event) => {
+    if (event.touches.length !== 2 || !from) return;
+    event.preventDefault();
+    const [one, other] = event.touches;
+    set(from.zoom * apart(event.touches) / from.apart, (one.clientX + other.clientX) / 2, (one.clientY + other.clientY) / 2);
+  }, { passive: false });
+  body.addEventListener("touchend", (event) => { if (event.touches.length < 2) from = null; });
+  body.addEventListener("dblclick", (event) => set(zoom > 1 ? 1 : 2, event.clientX, event.clientY));
+  return () => zoom;
+}
+
+// What draws a tab the page looks at, by how it is seen: where it draws,
+// `body`; what it asks of `/stage/look` beside the tab and `seq`, if
+// anything; what it makes of an answer, to `draw`, with its `seq`; and
+// how it shows nothing.
+const LOOKS = {
+  // A terminal's last lines, or the lines of a list, of the Mac's
+  // windows or of the Android devices: plain, kept at their end unless
+  // the human scrolled up.
+  text() {
+    const text = el("pre", { class: "terminal" });
+    const body = el("div", { class: "files" }, text);
+    return {
+      body,
+      asks: () => "",
+      read: (answer) => answer.json(),
+      draw(told) {
+        const tailed = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
+        text.textContent = told.lines.join("\n");
+        if (tailed) body.scrollTop = body.scrollHeight;
+      },
+      still: (still) => text.classList.toggle("still", still),
+      clear() { text.textContent = ""; },
+    };
+  },
+  // A picture of a page, a Mac window or an Android device, as wide as
+  // the view, which two fingers make larger (see `pinched`). It asks for
+  // one as wide as it draws it, in the screen's pixels, which coxd keeps
+  // to what a phone shows.
+  picture(tab) {
+    const picture = el("img", { class: "picture", alt: tab.label, hidden: true });
+    const body = el("div", { class: "files pictured" }, picture);
+    const zoom = pinched(body, picture);
+    let address = null;
+    const clear = () => {
+      if (address) URL.revokeObjectURL(address);
+      address = null;
+      picture.removeAttribute("src");
+      picture.hidden = true;
+    };
+    return {
+      body,
+      asks: () => `&width=${Math.round((body.clientWidth || window.innerWidth) * window.devicePixelRatio * zoom())}`,
+      read: async (answer) => ({ seq: Number(answer.headers.get("cox-seq")), picture: await answer.blob() }),
+      draw(told) {
+        const last = address;
+        address = URL.createObjectURL(told.picture);
+        picture.src = address;
+        picture.hidden = false;
+        if (last) URL.revokeObjectURL(last);
+      },
+      still: (still) => picture.classList.toggle("still", still),
+      clear,
+    };
+  },
+};
+
+// Shows a tab of the Mac's stage that only the window has over the page,
+// as the window shows it now: a terminal's last lines, the Mac's windows
+// or the Android devices listed, or a picture of a page, a Mac window or
+// an Android device (see `LOOKS`), by how the tab is `seen`. The page looks at it with one request at a time (see
+// `/stage/look`), each naming what the one before was told, `seq`, which
+// coxd answers once the tab shows something else; it asks nothing while
+// the page is hidden, or once the view is closed. The bar says how the
+// look stands: `Live`; `Paused`, while it asks nothing, or was not
+// answered; `Window closed` and `Not open on Mac`, where no window, or no
+// stage of the window, shows the tab now, or the tab shows nothing of
+// what it mirrored, which it asks again after a while; and `Tab closed`,
+// after which it asks no more. Where nothing shows the tab, the view
+// shows nothing of it either, only the bar's label: what the Mac no
+// longer shows would read as if it did. A page the phone opens itself,
+// at the Mac's own address, has a button for that in the bar.
 function openLook(tab, whose) {
-  const text = el("pre", { class: "terminal" });
-  const body = el("div", { class: "files" }, text);
+  const drawn = LOOKS[tab.seen](tab);
+  const body = drawn.body;
   const state = el("span", { class: "state" });
   let seq = 0;
   let asking = null;
@@ -2744,16 +2896,11 @@ function openLook(tab, whose) {
   const stand = (label) => {
     state.textContent = label;
     state.classList.toggle("live", label === "Live");
-    text.classList.toggle("still", label !== "Live");
+    drawn.still(label !== "Live");
     if (label !== "Live" && label !== "Paused") {
-      text.textContent = "";
+      drawn.clear();
       seq = 0;
     }
-  };
-  const draw = (lines) => {
-    const tailed = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
-    text.textContent = lines.join("\n");
-    if (tailed) body.scrollTop = body.scrollHeight;
   };
   const rest = () => {
     clearTimeout(again);
@@ -2767,15 +2914,15 @@ function openLook(tab, whose) {
     if (document.visibilityState === "hidden") { stand("Paused"); return; }
     const asked = new AbortController();
     asking = asked;
-    const answer = await fetch(`/stage/look?${whose}&tab=${tab.id}&after=${seq}`, { signal: asked.signal })
+    const answer = await fetch(`/stage/look?${whose}&tab=${tab.id}&after=${seq}${drawn.asks()}`, { signal: asked.signal })
       .catch(() => null);
-    const told = answer && answer.status === 200 ? await answer.json().catch(() => null) : null;
+    const told = answer && answer.status === 200 ? await drawn.read(answer).catch(() => null) : null;
     const why = answer && answer.status === 409 ? (await answer.json().catch(() => ({}))).why : null;
     if (asking !== asked) return;
     asking = null;
     if (told) {
       seq = told.seq;
-      draw(told.lines);
+      drawn.draw(told);
       stand("Live");
       look();
     } else if (answer && answer.status === 204) {
@@ -2785,7 +2932,8 @@ function openLook(tab, whose) {
       over = true;
       stand("Tab closed");
     } else {
-      stand({ window: "Window closed", stage: "Not open on Mac" }[why] || "Paused");
+      const unseen = { window: "Window closed", stage: "Not open on Mac", kind: tab.seen === "picture" ? "Not open on Mac" : null };
+      stand(unseen[why] || "Paused");
       again = setTimeout(look, LOOK_AGAIN);
     }
   };
@@ -2798,15 +2946,20 @@ function openLook(tab, whose) {
   const stop = () => {
     over = true;
     rest();
+    drawn.clear();
     document.removeEventListener("visibilitychange", seen);
     stopLooking = null;
     shut(viewer);
   };
+  const tried = tab.opens
+    ? el("button", { type: "button", class: "icon-button", "aria-label": "Open on the phone", onclick: () => { stop(); openPage({ name: tab.label, ...tab.opens }); } }, "↗")
+    : null;
   const viewer = el("div", { id: "look", role: "dialog", "aria-label": tab.label },
     el("div", { class: "bar" },
       el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: stop }, "‹"),
       el("span", { class: "page" }, tab.label),
-      state),
+      state,
+      tried),
     body);
   if (stopLooking) stopLooking();
   stopLooking = stop;
@@ -2817,14 +2970,9 @@ function openLook(tab, whose) {
   look();
 }
 
-// The kinds of tab seen as text that the window tells as they go, which
-// open while a window runs.
-const LIVE = new Set(["terminal"]);
-
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
 // phone sees it, `seen`: each in the viewer the page has for it already,
-// or, for text only the window has, in one that follows it. A picture,
-// and what coxd does not read yet, open nothing here.
+// or, for text and pictures only the window has, in one that follows it.
 const SEEN = {
   markdown: openTabText,
   read: openTabText,
@@ -2848,19 +2996,23 @@ const SEEN = {
     shut(document.getElementById("stage"));
     location.hash = SIDES.activity;
   },
-  picture: null,
+  files: openTree,
+  flow: openFlow,
+  picture: openLook,
   text: openLook,
-  later: null,
 };
 
 // A tab of the stage `told`, of what `whose` names, as a row: its kind,
 // what it goes by and the chat it is of, marked when the Mac shows it. A
 // tab the phone opens is a button, which opens it; one only the window
-// has says where it stands instead, on the Mac or with its window closed.
+// has says where it stands instead, on the Mac or with its window closed,
+// unless it is a page the phone opens itself, at the Mac's own address,
+// which then opens so.
 function stageRow(tab, told, whose) {
   const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
-  const shows = tab.seen === "text" ? told.window && LIVE.has(tab.kind) : true;
-  const opens = tried || (SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : null);
+  const live = tab.seen === "text" || tab.seen === "picture";
+  const shows = !live || told.window;
+  const opens = SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : tried;
   const kind = TAB_KINDS[tab.kind] || tab.kind;
   const of = tab.of === null ? null
     : listing && listing.chats.concat(listing.archived).find((row) => row.kept === tab.of);
@@ -2876,32 +3028,54 @@ function stageRow(tab, told, whose) {
     words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")));
 }
 
+// Reads the tabs of the stage shown again, while one is shown: called as
+// coxd says a stage changed.
+let stageChanged = null;
+
 // Shows the tabs of the Mac's stage over the chat, or over the list: of
 // what `whose` names, where the chat shown works, unless given, or a
 // project, as `project=<n>`; in the window's order, as coxd keeps them,
-// whether a window runs or not, which the bar says.
+// whether a window runs or not, which the bar says. It follows the
+// window: as coxd says a stage changed, it reads the tabs again, one
+// reading at a time.
 function openStage(whose = `kept=${chat.kept}`) {
   const list = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading the stage…"));
   const state = el("span", { class: "state", hidden: true }, "Window closed");
   let tag = null;
-  const read = () => fetch(`/stage?${whose}`)
-    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
-    .then((told) => {
-      if (told.tag === tag) return;
-      tag = told.tag;
-      state.hidden = told.window;
-      list.replaceChildren(told.tabs.length
-        ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
-        : el("p", { class: "empty" }, "No tabs"));
-    })
-    .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); });
+  let reading = false;
+  let stale = false;
+  const read = () => {
+    if (reading) { stale = true; return; }
+    reading = true;
+    fetch(`/stage?${whose}`)
+      .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
+      .then((told) => {
+        if (told.tag === tag) return;
+        tag = told.tag;
+        state.hidden = told.window;
+        list.replaceChildren(told.tabs.length
+          ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
+          : el("p", { class: "empty" }, "No tabs"));
+      })
+      .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); })
+      .finally(() => {
+        reading = false;
+        if (stale) { stale = false; read(); }
+      });
+  };
+  const close = () => {
+    if (stageChanged === changed) stageChanged = null;
+    shut(viewer);
+  };
   const viewer = el("div", { id: "stage", role: "dialog", "aria-label": "Stage" },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: close }, "‹"),
       el("span", { class: "page" }, "Stage"),
       state,
       el("button", { type: "button", class: "icon-button", "aria-label": "Read again", onclick: read }, "↻")),
     list);
+  const changed = () => { if (viewer.isConnected) read(); };
+  stageChanged = changed;
   document.getElementById("stage")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
