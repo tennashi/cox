@@ -28,6 +28,7 @@ const compose = {
   goalButton: document.getElementById("goal-button"),
   changesButton: document.getElementById("changes-button"),
   mapButton: document.getElementById("map-button"),
+  stageButton: document.getElementById("stage-button"),
   sketch: document.getElementById("sketch-form"),
   sketchLabel: document.getElementById("sketch-label"),
   sketchLine: document.getElementById("sketch-line"),
@@ -164,6 +165,7 @@ function settle(parent, nodes) {
 const ICONS = {
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
+  stage: "M3 5h18v14H3zM3 10h18M9 5v5",
 };
 function icon(name, size) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -175,6 +177,13 @@ function icon(name, size) {
   path.setAttribute("d", ICONS[name]);
   svg.append(path);
   return svg;
+}
+
+// Takes away `viewer`, shown over the page: the page under scrolls
+// again once nothing is over it, as one viewer opens over another.
+function shut(viewer) {
+  viewer.remove();
+  if (!document.querySelector("body > [role=dialog]")) document.body.classList.remove("trying");
 }
 
 // Posts `body` to coxd at `path`, as JSON, from the page itself.
@@ -1019,7 +1028,7 @@ function pill(row) {
 // groups the agent puts them in; a tap on one sets it, while a turn runs
 // too, and closes the list.
 function openSettings(agent) {
-  const close = () => { viewer.remove(); document.body.classList.remove("trying"); };
+  const close = () => shut(viewer);
   const body = el("div", { class: "files" });
   const viewer = el("div", { id: "settings", role: "dialog", "aria-label": "Session" },
     el("div", { class: "bar" },
@@ -1275,12 +1284,25 @@ function projectMap(index) {
   }, icon("map", 16), "Map");
 }
 
+// The stage of the project at `index`, on its shelf, beside its map: a
+// button that opens its tabs over the list, asked by the project, as the
+// map is.
+function projectStage(index) {
+  const project = listing.projects[index];
+  if (project.id === null || project.missing) return null;
+  return el("button", {
+    type: "button", class: "map", "aria-label": `Stage of ${projectName(index)}`,
+    onclick: () => openStage(`project=${project.id}`),
+  }, icon("stage", 16), "Stage");
+}
+
 function drawHome() {
   compose.form.hidden = true;
   compose.goal.hidden = true;
   compose.goalButton.hidden = true;
   compose.changesButton.hidden = true;
   compose.mapButton.hidden = true;
+  compose.stageButton.hidden = true;
   compose.sketchButton.hidden = true;
   compose.sketch.hidden = true;
   drawMore(null);
@@ -1328,7 +1350,7 @@ function drawHome() {
     shelves.push(el("div", { class: "projects-head" }, el("span", { class: "label" }, "Projects")));
     for (const index of projects) {
       shelves.push(shelf(index, el("div", { class: "shelf-head" },
-        square(index), el("span", { class: "name" }, projectName(index)), projectMap(index))));
+        square(index), el("span", { class: "name" }, projectName(index)), projectStage(index), projectMap(index))));
     }
     // A project of its own, as the + at the foot of the window's rail
     // makes, for the human and the agent to work out what it is to be.
@@ -1352,6 +1374,8 @@ function drawChat() {
   compose.goalButton.hidden = !work;
   // The home's chats work in no project, which has no map.
   compose.mapButton.hidden = !work || listing.projects[work.project].id === null;
+  // Every chat coxd keeps works in a folder, which has a stage.
+  compose.stageButton.hidden = !work || work.kept === null;
   if (work) findChanges(work);
   drawChangesButton();
   if (work) findSketching(work);
@@ -1726,34 +1750,45 @@ function drawChangesButton() {
 }
 compose.changesButton.addEventListener("click", () => openChanges());
 compose.mapButton.addEventListener("click", () => openMap({}));
+compose.stageButton.addEventListener("click", () => openStage());
 
 // Shows what changed over the chat, file by file and line by line, as
 // the window's "Changes" tab does, asking coxd again for what it is now.
 function openChanges() {
   if (!chat) return;
-  const close = () => {
-    viewer.remove();
-    document.body.classList.remove("trying");
-  };
+  showChanges(chatChanges);
+  if (changes && changes.key === chat.key) changes.asked = false;
+  const row = listing && listing.chats.concat(listing.archived).find((one) => one.key === chat.key);
+  if (row) findChanges(row);
+}
+
+// What changed where the chat shown works, as coxd last told, or null
+// until it does.
+const chatChanges = () => (changes && chat && changes.key === chat.key ? changes.told : null);
+
+// What the viewer of what changed shows, while it is open: what gives
+// what coxd told of it, or null until it did.
+let changesShown = chatChanges;
+
+// Opens the viewer of what changed, on what `told` gives.
+function showChanges(told) {
   const viewer = el("div", { id: "changes", role: "dialog", "aria-label": "Changes" },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back to the chat", onclick: close }, "‹"),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
       el("span", { class: "page" }, "Changes")),
     el("div", { class: "files" }));
   document.getElementById("changes")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
+  changesShown = told;
   drawChanges();
-  if (changes && changes.key === chat.key) changes.asked = false;
-  const row = listing && listing.chats.concat(listing.archived).find((one) => one.key === chat.key);
-  if (row) findChanges(row);
 }
 
 // What changed, in the viewer, if it is open.
 function drawChanges() {
   const files = document.querySelector("#changes .files");
   if (!files) return;
-  const told = changes && chat && changes.key === chat.key ? changes.told : null;
+  const told = changesShown();
   if (!told) {
     files.replaceChildren(el("p", { class: "empty" }, "Reading what changed…"));
     return;
@@ -1838,7 +1873,7 @@ function openPage(page) {
     title: page.name,
     sandbox: "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads",
   });
-  const close = () => { viewer.remove(); document.body.classList.remove("trying"); };
+  const close = () => shut(viewer);
   const viewer = el("div", { id: "trial", role: "dialog", "aria-label": page.name },
     el("div", { class: "bar" },
       el("button", { type: "button", class: "icon-button", "aria-label": "Back to the chat", onclick: close }, "‹"),
@@ -2560,36 +2595,50 @@ function shownRow(shown) {
 // as Markdown, or as code with the numbers of its lines, the lines it
 // named marked, and scrolled to.
 function openShown(shown) {
-  const close = () => { viewer.remove(); document.body.classList.remove("trying"); };
-  const body = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading the file…"));
-  const viewer = el("div", { id: "reading", role: "dialog", "aria-label": shown.path },
+  openReading(shown.path, () => fetch(`/media/${encodeURIComponent(shown.file)}`)
+    .then((answer) => (answer.ok ? answer.text() : Promise.reject(new Error(answer.statusText))))
+    .then((text) => readNodes({ markdown: shown.markdown, text, lines: shown.lines }))
+    .catch((error) => Promise.reject(new Error(`Cannot read it: ${error.message}`))));
+}
+
+// Opens the viewer of something read, called `title`, on the nodes
+// `read` gives once it has them, scrolled to the lines marked in them,
+// or on why it gives none.
+function openReading(title, read) {
+  const body = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading…"));
+  const viewer = el("div", { id: "reading", role: "dialog", "aria-label": title },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back to the chat", onclick: close }, "‹"),
-      el("span", { class: "page" }, shown.path)),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
+      el("span", { class: "page" }, title)),
     body);
   document.getElementById("reading")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
-  fetch(`/media/${encodeURIComponent(shown.file)}`)
-    .then((answer) => (answer.ok ? answer.text() : Promise.reject(new Error(answer.statusText))))
-    .then((text) => {
-      if (shown.markdown) {
-        body.replaceChildren(el("div", { class: "document" }, markdown(text)));
-        return;
-      }
-      const [first, last] = shown.lines || [0, -1];
-      const rows = text.replace(/\n$/, "").split("\n").map((line, index) => {
-        const number = index + 1;
-        const marked = number >= first && number <= last;
-        return el("div", { class: marked ? "marked" : null },
-          el("span", { class: "number" }, String(number)),
-          el("span", { class: "text" }, line));
-      });
-      body.replaceChildren(el("div", { class: "code" }, rows));
+  read()
+    .then((nodes) => {
+      body.replaceChildren(...nodes);
       const at = body.querySelector(".marked");
       if (at) at.scrollIntoView({ block: "center" });
     })
-    .catch((error) => body.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)));
+    .catch((error) => body.replaceChildren(el("p", { class: "empty" }, error.message)));
+}
+
+// What a file says, `text`, as the viewer draws it: as Markdown, or as
+// code with the numbers of its lines, from `from`, the first it holds,
+// the `lines` it was shown at marked; with a note when it is `cut`, part
+// of a longer file.
+function readNodes({ markdown: drawn, text, lines, from = 1, cut = false }) {
+  const note = cut ? el("p", { class: "note" }, "Shown in part") : null;
+  if (drawn) return [el("div", { class: "document" }, markdown(text)), note].filter(Boolean);
+  const [first, last] = lines || [0, -1];
+  const rows = text.replace(/\n$/, "").split("\n").map((line, index) => {
+    const number = from + index;
+    const marked = number >= first && number <= last;
+    return el("div", { class: marked ? "marked" : null },
+      el("span", { class: "number" }, String(number)),
+      el("span", { class: "text" }, line));
+  });
+  return [el("div", { class: "code" }, rows), note].filter(Boolean);
 }
 
 // What a map the agent showed is called: the map, by its name, unless
@@ -2601,11 +2650,12 @@ function mapShownName(shown) {
 // Where the phone shows the Map page, beside its own, open where the
 // agent showed the map, as the window's stage opens it: the map's name and
 // `:`, unless the project's first, then the ids of the nodes from the top
-// down, each encoded; of what `whose` names, in the page's query: where
-// a chat works, as `kept=<n>`, or a project, as `project=<n>`.
+// down, each encoded, or all of that as the stage's tab of the map has it,
+// `hash`; of what `whose` names, in the page's query: where a chat works,
+// as `kept=<n>`, or a project, as `project=<n>`.
 function mapAddress(shown, whose) {
   const at = (shown.at || []).map(encodeURIComponent).join("/");
-  const hash = shown.map ? `${encodeURIComponent(shown.map)}:${at}` : at;
+  const hash = shown.hash ?? (shown.map ? `${encodeURIComponent(shown.map)}:${at}` : at);
   return `/map/?${whose}#${hash}`;
 }
 
@@ -2627,7 +2677,7 @@ function mapShownRow(shown) {
 // opens at the first map, of what `whose` names (see `mapAddress`): where
 // the chat shown works, unless given.
 function openMap(shown, whose = `kept=${chat.kept}`) {
-  const close = () => { viewer.remove(); document.body.classList.remove("trying"); };
+  const close = () => shut(viewer);
   const name = mapShownName(shown);
   const viewer = el("div", { id: "map", role: "dialog", "aria-label": name },
     el("div", { class: "bar" },
@@ -2637,6 +2687,117 @@ function openMap(shown, whose = `kept=${chat.kept}`) {
   document.getElementById("map")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
+}
+
+// What each kind of tab of the Mac's stage is called, by the `kind` coxd
+// tells it under: for its label alone.
+const TAB_KINDS = {
+  page: "Page", markdown: "Markdown", file: "File", files: "Files", changes: "Changes",
+  diagram: "Diagram", flow: "Flow", terminal: "Terminal", android: "Android",
+  android_devices: "Android", mac_window: "Mac window", mac_windows: "Mac windows",
+};
+
+// What coxd reads of `tab` of the stage of what `whose` names (see
+// `/stage/read`), as it answers it.
+function readTab(tab, whose) {
+  return fetch(`/stage/read?${whose}&tab=${tab.id}`).then((answer) => {
+    if (answer.status === 404) return Promise.reject(new Error("Closed on Mac"));
+    return answer.ok ? answer : Promise.reject(new Error(`Cannot read it: ${answer.statusText}`));
+  });
+}
+
+// A file's tab, as the viewer of a file the agent showed draws one.
+function openTabText(tab, whose) {
+  openReading(tab.label, () => readTab(tab, whose).then((answer) => answer.json()).then((told) => {
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    return readNodes({ ...told, markdown: told.seen === "markdown" });
+  }));
+}
+
+// What opens a tab of the Mac's stage on the phone, by how coxd says the
+// phone sees it, `seen`: each in the viewer the page has for it already.
+// What only the window has, a picture or text, and what coxd does not
+// read yet, open nothing here.
+const SEEN = {
+  markdown: openTabText,
+  read: openTabText,
+  diff(tab, whose) {
+    let told = null;
+    showChanges(() => told);
+    readTab(tab, whose).then((answer) => answer.json()).catch((error) => ({ error: error.message }))
+      .then((read) => { told = read; if (changesShown() === told) drawChanges(); });
+  },
+  diagram(tab, whose) {
+    openReading(tab.label, () => Promise.resolve([
+      drawnDiagram(`/stage/read?${whose}&tab=${tab.id}`, tab.label, () => el("p", { class: "empty" }, "Cannot draw it")),
+    ]));
+  },
+  map(tab, whose) {
+    readTab(tab, whose).then((answer) => answer.json())
+      .then((told) => openMap({ hash: told.at }, whose))
+      .catch((error) => openReading(tab.label, () => Promise.reject(error)));
+  },
+  activity() {
+    shut(document.getElementById("stage"));
+    location.hash = SIDES.activity;
+  },
+  picture: null,
+  text: null,
+  later: null,
+};
+
+// A tab of the stage `told`, of what `whose` names, as a row: its kind,
+// what it goes by and the chat it is of, marked when the Mac shows it. A
+// tab the phone opens is a button, which opens it; one only the window
+// has says where it stands instead, on the Mac or with its window closed.
+function stageRow(tab, told, whose) {
+  const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
+  const opens = tried || (SEEN[tab.seen] ? () => SEEN[tab.seen](tab, whose) : null);
+  const kind = TAB_KINDS[tab.kind] || tab.kind;
+  const of = tab.of === null ? null
+    : listing && listing.chats.concat(listing.archived).find((row) => row.kept === tab.of);
+  const words = el("span", { class: "words" },
+    el("span", { class: "name" }, tab.label),
+    el("span", { class: "of" }, [kind === tab.label ? null : kind, of ? of.name : null].filter(Boolean).join(" · ")));
+  const shown = told.shown === tab.id ? el("span", { class: "state shown" }, "Shown on Mac") : null;
+  if (opens) {
+    return el("li", {}, el("button", { type: "button", class: "shown-file stage-tab", onclick: opens },
+      words, shown, el("span", { class: "go" }, "›")));
+  }
+  return el("li", {}, el("div", { class: "shown-file stage-tab apart" },
+    words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")));
+}
+
+// Shows the tabs of the Mac's stage over the chat, or over the list: of
+// what `whose` names, where the chat shown works, unless given, or a
+// project, as `project=<n>`; in the window's order, as coxd keeps them,
+// whether a window runs or not, which the bar says.
+function openStage(whose = `kept=${chat.kept}`) {
+  const list = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading the stage…"));
+  const state = el("span", { class: "state", hidden: true }, "Window closed");
+  let tag = null;
+  const read = () => fetch(`/stage?${whose}`)
+    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
+    .then((told) => {
+      if (told.tag === tag) return;
+      tag = told.tag;
+      state.hidden = told.window;
+      list.replaceChildren(told.tabs.length
+        ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
+        : el("p", { class: "empty" }, "No tabs"));
+    })
+    .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); });
+  const viewer = el("div", { id: "stage", role: "dialog", "aria-label": "Stage" },
+    el("div", { class: "bar" },
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
+      el("span", { class: "page" }, "Stage"),
+      state,
+      el("button", { type: "button", class: "icon-button", "aria-label": "Read again", onclick: read }, "↻")),
+    list);
+  document.getElementById("stage")?.remove();
+  document.body.classList.add("trying");
+  document.body.append(viewer);
+  read();
 }
 
 // What the triggers gathered for the human to answer with, each by its
@@ -2951,12 +3112,13 @@ function codeBlock(code) {
 // A Mermaid diagram, as coxd draws it, in the window's colors, or its
 // source as code if coxd cannot draw it.
 function diagram(source) {
-  const picture = el("img", {
-    class: "diagram",
-    src: `/diagram?${new URLSearchParams({ source })}`,
-    alt: source,
-    onerror: () => picture.replaceWith(codeBlock(source)),
-  });
+  return drawnDiagram(`/diagram?${new URLSearchParams({ source })}`, source, () => codeBlock(source));
+}
+
+// The diagram coxd draws at `src`, which `alt` says in words, or what
+// `otherwise` gives if coxd cannot draw it.
+function drawnDiagram(src, alt, otherwise) {
+  const picture = el("img", { class: "diagram", src, alt, onerror: () => picture.replaceWith(otherwise()) });
   return el("div", { class: "diagram" }, picture);
 }
 
