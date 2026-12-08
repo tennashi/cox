@@ -13,8 +13,9 @@
 //!   conversation, and nothing one does to a piece of work;
 //! - how its agent is set up ([`setup`]) and what it is told: what it is
 //!   ([`STANCE`]), as its session starts, and the projects ([`brief`]),
-//!   with each line of the human's and each wake that finds them changed
-//!   since it was last told ([`Standing::projects`]), and with them the
+//!   with each line that starts a turn of it, the human's, a wake's or
+//!   the reports of the chats it opened, that finds them changed since
+//!   it was last told ([`Standing::projects`]), and with them the
 //!   human's habits (see [`habits`]). Which of Cox's tools it gets is its
 //!   seat's (see [`crate::agent::setup::Seat::Standing`]);
 //! - what it is told of a project that does not say what it is
@@ -930,8 +931,8 @@ impl Standing {
     /// What a line that goes to its agent now tells of the projects, which
     /// stand as `brief` tells them: all of it, when it differs from what a
     /// line last told, or nothing. Every line that tells them asks here,
-    /// a wake's as the human's, so that its agent is told them once as
-    /// they change, whichever comes first. The wakes it booked are told
+    /// a wake's and a report's as the human's, so that its agent is told
+    /// them once as they change, whichever comes first. The wakes it booked are told
     /// the same way, in the time of `zone`: as they change, as when the
     /// human took one back, and not while it never booked one. What the
     /// human did in the chats directly since a line last told it goes
@@ -1006,7 +1007,7 @@ impl Standing {
 
     /// A line that went to its agent told it what the human did in the
     /// chats directly until `to`.
-    pub(super) fn heard_until(&mut self, to: Timestamp) {
+    fn heard_until(&mut self, to: Timestamp) {
         self.heard = self.heard.max(to);
     }
 

@@ -2933,29 +2933,32 @@ impl Daemon {
 
     /// Sends `reports`, of the chats the agent of the chat `key` opened,
     /// to that agent, as [`Self::go_on`] sends a line. The standing
-    /// thread's agent is told after them what the human did in the chats
-    /// directly since a line last told it, which the human, who reads the
-    /// reports themselves, does not see.
+    /// thread's agent is told after them what any line that starts a turn
+    /// of it tells (see [`Standing::projects`]), which the human, who
+    /// reads the reports themselves, does not see.
     fn go_on_reports(&mut self, key: u64, mut reports: entry::Reports) -> bool {
         let reopened = self.reopen(key, Reopens::Reports);
         let _ = self.start_again(key);
-        let direct = self
+        let projects = self
             .standing_is(key)
-            .then(|| self.standing_direct(key, &jiff::tz::TimeZone::system()))
+            .then(|| self.standing_projects(key))
             .flatten();
-        if let Some((told, _)) = &direct {
+        if let Some(says) = projects
+            .as_ref()
+            .and_then(|projects| projects.says.as_ref())
+        {
             reports.line.push_str("\n\n");
-            reports.line.push_str(told);
+            reports.line.push_str(says);
         }
         let went = self.chat(key).is_some_and(|chat| chat.reported(reports));
         if reopened && !went {
             self.reopened_untold(key, Reopens::Reports);
         }
         if went
-            && let Some((_, to)) = direct
+            && let Some(projects) = &projects
             && let Some(standing) = &mut self.standing
         {
-            standing.heard_until(to);
+            standing.told(projects);
         }
         went
     }
@@ -12064,11 +12067,6 @@ mod tests {
             asks.ends(0, "\"Look\" asks you: did the sign-in work?")
                 .await;
 
-            // A line of the human's tells the thread what the chat asks
-            // with the projects, as they changed.
-            says(&mut asks.daemon, thread, "What does it ask?");
-            asks.pump().await;
-            let told = thread_prompts(&asks.agents);
             assert!(
                 told[0].contains(&format!(
                     "  chats at work or asking: \"Look\" (chat {number}, asks the human)\n  \
@@ -12079,6 +12077,9 @@ mod tests {
                 "{}",
                 told[0]
             );
+            says(&mut asks.daemon, thread, "What does it ask?");
+            asks.pump().await;
+            assert_eq!(thread_prompts(&asks.agents), ["What does it ask?"]);
         });
     }
 
