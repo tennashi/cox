@@ -409,6 +409,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Tabs { .. }
         | ToDaemon::Ran { .. }
         | ToDaemon::Seen { .. }
+        | ToDaemon::Looked { .. }
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
