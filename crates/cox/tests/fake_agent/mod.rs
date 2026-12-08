@@ -1,5 +1,6 @@
 //! An ACP agent for tests, connected to Cox in memory. It replies to each
-//! prompt with `echo: <prompt>`, a word at a time. When the prompt mentions
+//! prompt with `echo: <prompt>`, a word at a time, leaving out what Cox
+//! tells it with a line of the human's ([`echoed`]). When the prompt mentions
 //! "permission", it first announces a tool call to edit `x.txt`, showing the
 //! change, asks permission to make it with the change shown again, the way
 //! `claude-agent-acp` does, and then reports it done. When the
@@ -65,6 +66,7 @@ use agent_client_protocol::{
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use coxd::agent::instructions;
+use coxd::chat::conversation;
 use tokio::sync::{Semaphore, oneshot};
 
 /// How the agent goes on with a session it opened before.
@@ -807,7 +809,7 @@ async fn take_turn(
         return Ok(Ended::Background);
     }
     if mentions(text, "compacts") {
-        say(turn, session, &format!("echo: {text}"))?;
+        say(turn, session, &format!("echo: {}", echoed(text)))?;
         return Ok(Ended::Background);
     }
     if mentions(text, "wait") {
@@ -830,10 +832,18 @@ async fn take_turn(
         }
         finish(turn, session, "call-1")?;
     }
-    for word in format!("echo: {text}").split_inclusive(' ') {
+    for word in format!("echo: {}", echoed(text)).split_inclusive(' ') {
         say(turn, session, word)?;
     }
     Ok(Ended::Turn(StopReason::EndTurn))
+}
+
+/// What of the prompt `text` the agent echoes: all of it but what Cox
+/// tells it after a line of the human's, which grows with all Cox keeps
+/// for the standing thread, and is sent a word at a time.
+fn echoed(text: &str) -> &str {
+    text.split_once(&format!("\n\n{}", conversation::TOLD_WITH_LINE))
+        .map_or(text, |(said, _)| said)
 }
 
 /// What the agent says it can do: go on with a session as `resumes`

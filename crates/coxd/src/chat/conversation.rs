@@ -369,6 +369,10 @@ impl Default for Conversation {
     }
 }
 
+/// How what Cox tells the agent with a line of the human's starts, after
+/// the line (see [`Conversation::submit_told`]), closed by a `]`.
+pub const TOLD_WITH_LINE: &str = "[Cox tells you with this line: ";
+
 impl Conversation {
     #[must_use]
     pub fn new() -> Self {
@@ -811,7 +815,8 @@ impl Conversation {
         self.submit_told(input, attached, step, None)
     }
 
-    /// As [`Self::submit_on`], telling the agent `also` after the line:
+    /// As [`Self::submit_on`], telling the agent `also` after the line, under
+    /// [`TOLD_WITH_LINE`]:
     /// what Cox has to tell it with the human's line, which the
     /// conversation does not keep, as it is not the human's.
     pub fn submit_told(
@@ -843,7 +848,7 @@ impl Conversation {
                 None => text,
             };
             match also {
-                Some(also) => format!("{text}\n\n[Cox tells you with this line: {also}]"),
+                Some(also) => format!("{text}\n\n{TOLD_WITH_LINE}{also}]"),
                 None => text,
             }
         };
