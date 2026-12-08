@@ -23,6 +23,7 @@ use gpui::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::region::{self, Described};
+use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Screen, scaled};
 use crate::stage::pointer;
 use crate::stage::tab::Shows;
@@ -85,6 +86,8 @@ pub struct MacWindow {
     mirror: Option<Mirror>,
     status: Status,
     screen: Screen,
+    /// The looks at the window from away from Cox's.
+    pictures: Pictures,
     focus_handle: FocusHandle,
     /// Looks for the window, or hears its mirror.
     working: Option<Task<()>>,
@@ -115,6 +118,7 @@ impl MacWindow {
             mirror: None,
             status: Status::Ended(NOT_SHOWN.to_owned()),
             screen: Screen::default(),
+            pictures: Pictures::starting(),
             focus_handle: cx.focus_handle(),
             working: None,
             agent: None,
@@ -289,6 +293,7 @@ impl MacWindow {
         self.mirror = None;
         self.working = None;
         self.status = Status::Ended(STOPPED.to_owned());
+        self.pictures.nothing_shown();
         cx.notify();
     }
 
@@ -301,11 +306,13 @@ impl MacWindow {
                         Event::Frame => {
                             if let Some(frame) = tab.mirror.as_ref().and_then(Mirror::take_frame) {
                                 tab.screen.put(frame.width, frame.height, frame.bgra);
+                                tab.pictured(cx);
                             }
                         }
                         Event::Ended(why) => {
                             tab.mirror = None;
                             tab.status = Status::Ended(why);
+                            tab.pictures.nothing_shown();
                         }
                     }
                     cx.notify();
@@ -406,6 +413,22 @@ impl Mirrored for MacWindow {
             self.look.as_ref()?,
             (bounds.width as f32, bounds.height as f32),
         ))
+    }
+}
+
+impl Pictured for MacWindow {
+    fn pictures(&mut self) -> &mut Pictures {
+        &mut self.pictures
+    }
+
+    fn picture_now(&self) -> Option<Bgra> {
+        self.screen.picture()
+    }
+
+    /// While the tab mirrors its window, which it does whether the
+    /// window draws the tab or not.
+    fn shows(&self) -> bool {
+        self.mirror.is_some()
     }
 }
 

@@ -9,7 +9,17 @@
 //! - the window draws it, as its stage says with [`Browser::set_drawn`], or
 //! - an agent drives it: it asked something of the page through its
 //!   chat's relay within the last [`DRIVEN_FOR`], which the relay says
-//!   with [`driven`], and says again while the agent waits for an answer.
+//!   with [`driven`], and says again while the agent waits for an answer,
+//!   or
+//! - it is looked at from away from the window, as from the human's
+//!   phone: within the last [`LOOKED_FOR`], which its tab says with
+//!   [`Browser::looked`] as each look comes.
+//!
+//! A page out of the window's sight paints nothing: measured on a page
+//! that redraws at every animation frame, 27 pictures a second while the
+//! window drew it and none in 10 s behind another tab. So a look keeps
+//! the page seen, or it would be answered the picture the page had as it
+//! was hidden, and no other.
 //!
 //! An agent works on pages the window does not draw. `DevTools` takes a
 //! picture of a hidden page all the same, but a hidden page's animation
@@ -33,6 +43,12 @@ use super::{Browser, BrowsersRef, SharedRef, handlers, lock};
 /// How long a page is seen after an agent last asked something of it.
 pub(crate) const DRIVEN_FOR: Duration = Duration::from_secs(30);
 
+/// How long a page is seen after it was last looked at from away from
+/// the window: a little longer than coxd holds a look, which is 20 s, so
+/// that a page watched without a change stays seen from one look to the
+/// next.
+pub(crate) const LOOKED_FOR: Duration = Duration::from_secs(25);
+
 /// Who sees a page, and what CEF was told of it.
 #[derive(Debug)]
 pub(crate) struct Sight {
@@ -40,6 +56,10 @@ pub(crate) struct Sight {
     drawn: bool,
     /// Until when the page is seen for the agent that drives it.
     driven_until: Option<Instant>,
+    /// Until when the page is seen for the one who looks at it from away
+    /// from the window. Kept apart from the agent's, so that neither
+    /// ends the other's.
+    looked_until: Option<Instant>,
     /// Whether CEF was told that the page is hidden. CEF makes a page
     /// shown.
     told_hidden: bool,
@@ -51,6 +71,7 @@ impl Default for Sight {
         Self {
             drawn: true,
             driven_until: None,
+            looked_until: None,
             told_hidden: false,
         }
     }
@@ -59,7 +80,9 @@ impl Default for Sight {
 impl Sight {
     /// Whether anyone sees the page at `now`.
     pub(crate) fn is_seen(&self, now: Instant) -> bool {
-        self.drawn || self.driven_until.is_some_and(|until| now < until)
+        self.drawn
+            || self.driven_until.is_some_and(|until| now < until)
+            || self.looked_until.is_some_and(|until| now < until)
     }
 
     /// Whether CEF is to be told something at `now`: who sees the page
@@ -147,6 +170,21 @@ impl Browser {
             tell_later(&self.shared);
         }
     }
+
+    /// The page is looked at from away from the window, as from the
+    /// human's phone: it is seen from now on, for [`LOOKED_FOR`], so that
+    /// it goes on painting for the one who looks.
+    pub fn looked(&self) {
+        let news = {
+            let mut shared = self.shared();
+            let now = Instant::now();
+            shared.sight.looked_until = Some(now + LOOKED_FOR);
+            shared.host.is_some() && shared.sight.has_news(now)
+        };
+        if news {
+            tell_later(&self.shared);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +230,29 @@ mod tests {
         let later = start + DRIVEN_FOR * 2;
         assert!(sight.has_news(later));
         assert_eq!(sight.take_news(later), Some(true));
+    }
+
+    #[test]
+    fn a_page_looked_at_is_shown_until_no_look_came_for_a_while_whatever_its_agent_does() {
+        let start = Instant::now();
+        let mut sight = Sight {
+            drawn: false,
+            ..Sight::default()
+        };
+        assert_eq!(sight.take_news(start), Some(true));
+        sight.looked_until = Some(start + LOOKED_FOR);
+        assert_eq!(sight.take_news(start), Some(false));
+        // An agent that drives it meanwhile, and leaves, does not end
+        // the look's time, nor does the look end the agent's.
+        sight.driven_until = Some(start + Duration::from_secs(1));
+        assert_eq!(sight.take_news(start + LOOKED_FOR / 2), None);
+        sight.driven_until = Some(start + LOOKED_FOR + DRIVEN_FOR);
+        assert_eq!(sight.take_news(start + LOOKED_FOR), None);
+        sight.driven_until = None;
+        // A look that comes again keeps it shown from then.
+        sight.looked_until = Some(start + LOOKED_FOR * 2);
+        assert_eq!(sight.take_news(start + LOOKED_FOR + LOOKED_FOR / 2), None);
+        assert_eq!(sight.take_news(start + LOOKED_FOR * 2), Some(true));
     }
 
     #[test]

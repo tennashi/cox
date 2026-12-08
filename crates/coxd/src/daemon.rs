@@ -382,12 +382,14 @@ pub enum Internal {
     /// What the tab `tab` of the stage of the folder `of` names shows,
     /// for the phone to show as it goes, once it is not what the phone
     /// saw at `after` (see [`FromDaemon::Look`]), told on `answer`, or
-    /// nothing of a chat or a project there is none of. Once `answer` is
-    /// let go, the window is asked no more.
+    /// nothing of a chat or a project there is none of. A picture is
+    /// asked no wider than `width` pixels. Once `answer` is let go, the
+    /// window is asked no more.
     Look {
         of: WhoseFolder,
         tab: TabId,
         after: u64,
+        width: u32,
         answer: oneshot::Sender<Option<Glance>>,
     },
     /// What the human may do of sketches in the chat `key`, for the phone
@@ -3207,9 +3209,10 @@ impl Daemon {
                 of,
                 tab,
                 after,
+                width,
                 answer,
             } => match self.folder_of(of) {
-                Some(folder) => self.look(folder, tab, after, answer),
+                Some(folder) => self.look(folder, tab, after, width, answer),
                 None => {
                     answer.send(None).ok();
                 }
@@ -3837,6 +3840,7 @@ impl Daemon {
         folder: PathBuf,
         tab: TabId,
         after: u64,
+        width: u32,
         answer: oneshot::Sender<Option<Glance>>,
     ) {
         if self.window.is_none() {
@@ -3874,6 +3878,7 @@ impl Daemon {
             folder,
             tab,
             after,
+            width,
         });
     }
 
@@ -5824,6 +5829,7 @@ mod tests {
                     of,
                     tab,
                     after,
+                    width: 780,
                     answer,
                 });
                 glance
@@ -5838,6 +5844,7 @@ mod tests {
                 folder: asked,
                 tab: named,
                 after: 4,
+                width: 780,
             }) = told_of_a_look(&mut told)
             else {
                 panic!("the window is not asked to look");

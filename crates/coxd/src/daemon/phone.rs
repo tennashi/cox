@@ -2085,8 +2085,9 @@ async fn packed(mut response: Response<Body>) -> Response<Body> {
 
 /// What the page may do: what the agents write shows as text, so the
 /// page runs only its own script, and no page frames it, a sketch's mock
-/// included.
-const PAGE_POLICY: &str = "default-src 'self'; img-src 'self' data:; object-src 'none'; \
+/// included. It draws pictures it holds itself, `blob:`, as those of a
+/// tab of the stage it looks at.
+const PAGE_POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; \
     base-uri 'none'; frame-ancestors 'none'";
 
 /// What a page the phone's page frames, as the Map page, may do: as
