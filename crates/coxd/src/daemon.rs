@@ -1047,6 +1047,10 @@ pub struct Daemon {
     last_id: u64,
     /// The chats the window is to show, once it is told of them.
     reveals: Vec<u64>,
+    /// The chats the standing thread showed the human, which the window
+    /// shows as [`Self::reveals`] without taking the keyboard from the
+    /// float.
+    thread_shows: Vec<u64>,
     /// The project the human chose last, by its place in the projects, as
     /// kept past a restart.
     chosen: usize,
@@ -1256,6 +1260,7 @@ impl Daemon {
             preparing: HashMap::new(),
             last_id: 0,
             reveals: Vec::new(),
+            thread_shows: Vec::new(),
             chosen: 0,
             window_id: None,
             done: false,
@@ -2277,16 +2282,25 @@ impl Daemon {
     }
 
     /// Does what the window says the human did.
+    fn act(&mut self, message: ToDaemon) {
+        self.act_from(message, standing::Wrote::Window);
+    }
+
+    /// Does what the human did, `message`, in the window or on a phone,
+    /// as `from` says.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each thing the human does"
     )]
-    fn act(&mut self, message: ToDaemon) {
-        if let Some(standing) = &self.standing
-            && !standing::takes(&message, standing.key())
-        {
-            tracing::warn!("not done to the standing thread: {message:?}");
-            return;
+    fn act_from(&mut self, message: ToDaemon, from: standing::Wrote) {
+        if let Some(standing) = &mut self.standing {
+            if !standing::takes(&message, standing.key()) {
+                tracing::warn!("not done to the standing thread: {message:?}");
+                return;
+            }
+            if matches!(&message, ToDaemon::Submit { key, .. } if *key == standing.key()) {
+                standing.wrote(from);
+            }
         }
         let did = self.directly(&message);
         let Some(message) = self.act_away(message) else {
@@ -2882,6 +2896,60 @@ impl Daemon {
         Ok(read)
     }
 
+    /// Shows the human the chat kept as `number` in their window, with
+    /// its project, for the standing thread, whose chat goes by `thread`,
+    /// and answers what was shown; or why nothing was: only the thread
+    /// shows a chat, and the window is moved only for the human who
+    /// talks to the thread in it, in a turn a line of theirs started.
+    fn show_chat(&mut self, thread: u64, number: i64) -> Result<String, String> {
+        const BY_TITLE: &str = "Name the chat to them by its title and its project.";
+        let Some(standing) = self.standing.as_ref().filter(|it| it.key() == thread) else {
+            return Err(
+                "Only the human's standing thread shows them a chat: name the chat to them \
+                 by its title."
+                    .to_owned(),
+            );
+        };
+        let talked_to = standing.talked_to_in_window(self.window.is_some());
+        let slot = self
+            .read_by(thread)
+            .and_then(|mut read| {
+                read.find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
+            })
+            .ok_or_else(|| format!("No chat {number} is kept, in any project."))?;
+        let (key, name) = (slot.key, slot.name.clone());
+        let project = self.projects[slot.project].name.clone();
+        let opener = self
+            .chat(thread)
+            .ok_or("the chat has closed")?
+            .conversation()
+            .turn_opener();
+        if !matches!(opener, Some(Entry::Human(_))) {
+            return Err(format!(
+                "Nothing was shown: this turn started on what Cox told you, not on a line of \
+                 the human's, and Cox does not move the human's window then. {BY_TITLE}"
+            ));
+        }
+        if !talked_to {
+            return Err(format!(
+                "Nothing was shown: the human does not talk to you in the window now, as \
+                 when they write from their phone or put this conversation away there, and \
+                 Cox does not move their window then. {BY_TITLE}"
+            ));
+        }
+        // Brought back here, not by the window, which would ask for it
+        // and then be told to reveal it as the human's own choice.
+        if self.archived.iter().any(|slot| slot.key == key) {
+            self.archive(key, false);
+            self.reveals.retain(|revealed| *revealed != key);
+        }
+        self.thread_shows.push(key);
+        Ok(format!(
+            "Shown the chat \"{name}\" (chat {number}), of the project \"{project}\", in the \
+             human's window."
+        ))
+    }
+
     /// The human sent `text` in the chat `key`, on the step of its plan
     /// `step` names, if it does, which makes it theirs: a closed chat's
     /// agent starts again first, if it can.
@@ -3108,7 +3176,7 @@ impl Daemon {
                 }
                 self.view_chat(id, key);
             }
-            Internal::Act { message } => self.act(message),
+            Internal::Act { message } => self.act_from(message, standing::Wrote::Phone),
             Internal::Key { number, answer } => {
                 let key = self
                     .every()
@@ -3969,6 +4037,9 @@ impl Daemon {
             }
             ChatRequest::AnswerChat { answer, reply } => {
                 reply.send(self.answer_chat(key, answer)).ok();
+            }
+            ChatRequest::ShowChat { chat, answer } => {
+                answer.send(self.show_chat(key, chat)).ok();
             }
             ChatRequest::WakeMe { when, why, answer } => {
                 answer
@@ -5001,6 +5072,9 @@ impl Daemon {
         self.tell_listing();
         for key in std::mem::take(&mut self.reveals) {
             self.tell(FromDaemon::Reveal { key });
+        }
+        for key in std::mem::take(&mut self.thread_shows) {
+            self.tell(FromDaemon::ThreadShows { key });
         }
         self.tell_homes();
         let now = Instant::now();
@@ -11579,6 +11653,222 @@ mod tests {
                 daemon.read_chat(peer, notes),
                 Err("This project has no chat 2.".to_owned())
             );
+        });
+    }
+
+    /// Has the agent of the chat `key` show the human the chat kept as
+    /// `chat`, as `show_chat` does.
+    fn shows(daemon: &mut Daemon, key: u64, chat: i64) -> Result<String, String> {
+        let (answer, mut shown) = oneshot::channel();
+        daemon.asked(key, ChatRequest::ShowChat { chat, answer });
+        shown.try_recv().unwrap()
+    }
+
+    /// The chats the window was told to show the human since they were
+    /// last read, each with whether the standing thread showed it.
+    fn revealed(told: &mut UnboundedReceiver<FromDaemon>) -> Vec<(u64, bool)> {
+        std::iter::from_fn(|| told.try_recv().ok())
+            .filter_map(|message| match message {
+                FromDaemon::Reveal { key } => Some((key, false)),
+                FromDaemon::ThreadShows { key } => Some((key, true)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The standing thread, its float open in a window, in a turn a line
+    /// of the human's started, in which it opened the chat `Look` in
+    /// `shop`: the daemon, what its chats' tasks tell it, what it tells
+    /// the window, and the thread's key and the chat's number. The window
+    /// comes once the chat's agent started, so none is asked to prepare
+    /// a stage for it.
+    async fn thread_opened_look(
+        home: &Path,
+        agents: &Rc<PlayedAgents>,
+    ) -> (
+        Daemon,
+        UnboundedReceiver<Internal>,
+        UnboundedReceiver<FromDaemon>,
+        u64,
+        i64,
+    ) {
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = shop_and_notes(home);
+        let (mut daemon, mut heard) = played_daemon_of(home, agents, &store);
+        let thread = float_opens(&mut daemon);
+        submit(&mut daemon, thread);
+        pump(&mut daemon, &mut heard).await;
+        let look = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+        pump(&mut daemon, &mut heard).await;
+        let (window, told) = unbounded_channel();
+        daemon.window = Some(window);
+        (daemon, heard, told, thread, look)
+    }
+
+    #[test]
+    fn the_standing_thread_shows_a_chat_in_the_window_the_human_talks_to_it_in() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, mut told, thread, look) =
+                thread_opened_look(&home, &agents).await;
+            let thread_number = daemon
+                .standing
+                .as_ref()
+                .unwrap()
+                .slot()
+                .kept
+                .unwrap()
+                .number();
+
+            // The chat it opened for the human's line, and one of theirs
+            // in another project.
+            assert_eq!(
+                shows(&mut daemon, thread, look),
+                Ok(format!(
+                    "Shown the chat \"Look\" (chat {look}), of the project \"shop\", in the \
+                     human's window."
+                ))
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(revealed(&mut told), [(keyed(&daemon, look), true)]);
+            let notes = 2;
+            let shown = shows(&mut daemon, thread, notes).unwrap();
+            assert!(shown.contains("of the project \"notes\""), "{shown}");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(revealed(&mut told), [(keyed(&daemon, notes), true)]);
+
+            // One the human archived comes back to the list, and is shown
+            // as the thread's, not as the human's own choice.
+            let archived = keyed(&daemon, notes);
+            daemon.act(ToDaemon::Archive {
+                key: archived,
+                archived: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+            revealed(&mut told);
+            assert!(shows(&mut daemon, thread, notes).is_ok());
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(revealed(&mut told), [(archived, true)]);
+            assert!(
+                daemon
+                    .listed
+                    .as_ref()
+                    .unwrap()
+                    .chats
+                    .iter()
+                    .any(|row| row.key == archived),
+                "listed again, before the window is told to show it"
+            );
+
+            // No chat goes by the number, the thread's own neither, and
+            // only the thread shows one.
+            assert_eq!(
+                shows(&mut daemon, thread, 999),
+                Err("No chat 999 is kept, in any project.".to_owned())
+            );
+            assert!(shows(&mut daemon, thread, thread_number).is_err());
+            let peer = keyed(&daemon, notes);
+            let refused = shows(&mut daemon, peer, notes).unwrap_err();
+            assert!(
+                refused.starts_with("Only the human's standing thread"),
+                "{refused}"
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(revealed(&mut told), []);
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_moves_no_window_the_human_does_not_talk_to_it_in() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, mut told, thread, look) =
+                thread_opened_look(&home, &agents).await;
+            let chat = keyed(&daemon, look);
+            let mut shown = async |daemon: &mut Daemon| {
+                let answered = shows(daemon, thread, look);
+                pump(daemon, &mut heard).await;
+                (answered, revealed(&mut told))
+            };
+            let unshown = |(answered, revealed): (Result<String, String>, Vec<(u64, bool)>),
+                           why: &str| {
+                let answered = answered.unwrap_err();
+                assert!(answered.starts_with("Nothing was shown: "), "{answered}");
+                assert!(answered.contains(why), "{answered}");
+                assert_eq!(revealed, [], "{why}");
+            };
+
+            // The float put away: the human sees another part of Cox.
+            daemon.act(ToDaemon::Float { open: false });
+            unshown(
+                shown(&mut daemon).await,
+                "the human does not talk to you in the window now",
+            );
+            daemon.act(ToDaemon::Float { open: true });
+            assert_eq!(shown(&mut daemon).await.1, [(chat, true)]);
+
+            // Their last line came from their phone, the float open still.
+            daemon.hear(Internal::Act {
+                message: ToDaemon::Submit {
+                    key: thread,
+                    text: "And the cart?".to_owned(),
+                    attached: Vec::new(),
+                    step: None,
+                },
+            });
+            unshown(shown(&mut daemon).await, "write from their phone");
+            says(&mut daemon, thread, "Back at the Mac.");
+            assert_eq!(shown(&mut daemon).await.1, [(chat, true)]);
+
+            // The window went.
+            daemon.detach();
+            let answered = shows(&mut daemon, thread, look).unwrap_err();
+            assert!(answered.starts_with("Nothing was shown: "), "{answered}");
+            assert_eq!(daemon.thread_shows, [0; 0]);
+        });
+    }
+
+    #[test]
+    fn the_standing_thread_moves_no_window_in_a_turn_cox_started() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, mut told, thread, look) =
+                thread_opened_look(&home, &agents).await;
+
+            // The thread's turn ends, then the chat's: its report starts
+            // a turn of the thread, with the float open still.
+            tells(
+                &agents.0.borrow()[0],
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            pump(&mut daemon, &mut heard).await;
+            tells(
+                &agents.0.borrow()[1],
+                [
+                    AgentEvent::ReplyText("Looked.".to_owned()),
+                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                ],
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert!(matches!(
+                daemon.chat(thread).unwrap().conversation().turn_opener(),
+                Some(Entry::Reports(_))
+            ));
+            revealed(&mut told);
+
+            let answered = shows(&mut daemon, thread, look).unwrap_err();
+            assert!(
+                answered.starts_with(
+                    "Nothing was shown: this turn started on what Cox told you, not on a line \
+                     of the human's"
+                ),
+                "{answered}"
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(revealed(&mut told), []);
         });
     }
 

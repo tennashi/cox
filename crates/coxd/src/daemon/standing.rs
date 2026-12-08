@@ -263,6 +263,13 @@ pub(super) fn word(name: &str, text: &str) -> String {
     )
 }
 
+/// Where the human wrote a line to the thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wrote {
+    Window,
+    Phone,
+}
+
 /// The standing thread in coxd.
 pub(super) struct Standing {
     /// Its conversation and how it stands, as a chat's slot holds them.
@@ -282,6 +289,9 @@ pub(super) struct Standing {
     /// Whether the window's float of it is open: what ends while it is,
     /// in a window that is there, the human sees as it ends.
     float_open: bool,
+    /// Where the human wrote their last line to it: the float may stay
+    /// open in the window while they talk to it from their phone.
+    wrote: Wrote,
     /// When a schedule wakes it next, if one does.
     next: Option<Timestamp>,
     /// The wakes its agent booked that did not go yet, the one due first
@@ -878,6 +888,7 @@ impl Standing {
             unseen,
             kept_unseen: unseen,
             float_open: false,
+            wrote: Wrote::Window,
             next: None,
             booked,
             told_booked: None,
@@ -1267,6 +1278,19 @@ impl Standing {
     /// is there, `window`, or a phone shows it, `phone`.
     pub(super) fn looked_at(&self, window: bool, phone: bool) -> bool {
         (self.float_open && window) || phone
+    }
+
+    /// The human wrote it a line, `from` the window or a phone.
+    pub(super) fn wrote(&mut self, from: Wrote) {
+        self.wrote = from;
+    }
+
+    /// Whether the human talks to it in the window now: its float is
+    /// open in a window that is there, `window`, and their last line to
+    /// it came from there. Only then is the window theirs to be moved
+    /// for what they asked of the thread.
+    pub(super) fn talked_to_in_window(&self, window: bool) -> bool {
+        self.float_open && window && self.wrote == Wrote::Window
     }
 
     /// The human looked at it: nothing of it is unseen.
