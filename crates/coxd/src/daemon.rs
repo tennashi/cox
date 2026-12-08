@@ -2413,6 +2413,7 @@ impl Daemon {
                 if let Err(error) = self.store.keep_stage(&folder, &tabs) {
                     tracing::error!("the stage's tabs are not kept: {error:#}");
                 }
+                self.tell_phones(&FromDaemon::Staged {});
             }
             ToDaemon::Seen { id, seen } => {
                 if let Some(answer) = self.seeing.remove(&id) {
@@ -3627,6 +3628,8 @@ impl Daemon {
         self.window_watches.clear();
         self.listed = None;
         self.shown = None;
+        // What only the window has shows again.
+        self.tell_phones(&FromDaemon::Staged {});
         answer
     }
 
@@ -3657,6 +3660,8 @@ impl Daemon {
         self.window_id = None;
         self.window_watches.clear();
         self.shown = None;
+        // What only the window has shows no more.
+        self.tell_phones(&FromDaemon::Staged {});
         for (_, ran) in self.running.drain() {
             ran.send(Err(NO_WINDOW.to_owned())).ok();
         }
@@ -5736,6 +5741,35 @@ mod tests {
         assert_eq!(own.tabs, staged.tabs);
 
         assert_eq!(stage_told(&mut daemon, WhoseFolder::Chat(key + 1)), None);
+    }
+
+    #[test]
+    fn a_phone_is_told_that_a_stage_changed_as_its_tabs_do_and_as_the_window_comes_and_goes() {
+        let folder = TempDir::new();
+        let (store, _chat) = one_chat(&folder);
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let (phone, mut heard) = unbounded_channel();
+        daemon.hear(Internal::View { id: 1, phone });
+        let mut told = || {
+            std::iter::from_fn(|| heard.try_recv().ok())
+                .filter(|told| matches!(told, FromDaemon::Staged {}))
+                .count()
+        };
+        assert_eq!(told(), 0);
+
+        daemon.act(ToDaemon::Tabs {
+            folder: folder.to_path_buf(),
+            tabs: KeptTabs::default(),
+        });
+        assert_eq!(told(), 1, "the window kept other tabs");
+        daemon.detach();
+        assert_eq!(told(), 1, "the window went");
+        assert_eq!(
+            window_comes(&mut daemon, 2, wire::VERSION, Duration::ZERO),
+            FromDaemon::Joined(wire::VERSION)
+        );
+        assert_eq!(told(), 1, "a window came");
     }
 
     /// What `daemon` told the window next of a look: to look, or to

@@ -704,6 +704,10 @@ pub enum FromDaemon {
         name: String,
         body: String,
     },
+    /// A stage has other tabs than it had, or a window came or went: for
+    /// a phone that lists the tabs of a stage, which reads them again.
+    /// The window, which has the stages, is not told it.
+    Staged {},
     /// What the agent of the chat `key` asks of its stage.
     Stage { key: u64, ask: StageAsk },
     /// What the window does as `id` is not waited for any more: a command

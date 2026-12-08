@@ -466,6 +466,8 @@ function hear(told) {
     // A wake of the thread went, or was booked or taken back.
     askPulse();
     showOpened();
+  } else if (told.Staged) {
+    if (stageChanged) stageChanged();
   } else if (told.Patch && chat && told.Patch.key === chat.key) {
     const patch = told.Patch.patch;
     // The first patch of a long conversation holds all the page is to
@@ -3026,32 +3028,54 @@ function stageRow(tab, told, whose) {
     words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")));
 }
 
+// Reads the tabs of the stage shown again, while one is shown: called as
+// coxd says a stage changed.
+let stageChanged = null;
+
 // Shows the tabs of the Mac's stage over the chat, or over the list: of
 // what `whose` names, where the chat shown works, unless given, or a
 // project, as `project=<n>`; in the window's order, as coxd keeps them,
-// whether a window runs or not, which the bar says.
+// whether a window runs or not, which the bar says. It follows the
+// window: as coxd says a stage changed, it reads the tabs again, one
+// reading at a time.
 function openStage(whose = `kept=${chat.kept}`) {
   const list = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading the stage…"));
   const state = el("span", { class: "state", hidden: true }, "Window closed");
   let tag = null;
-  const read = () => fetch(`/stage?${whose}`)
-    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
-    .then((told) => {
-      if (told.tag === tag) return;
-      tag = told.tag;
-      state.hidden = told.window;
-      list.replaceChildren(told.tabs.length
-        ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
-        : el("p", { class: "empty" }, "No tabs"));
-    })
-    .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); });
+  let reading = false;
+  let stale = false;
+  const read = () => {
+    if (reading) { stale = true; return; }
+    reading = true;
+    fetch(`/stage?${whose}`)
+      .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
+      .then((told) => {
+        if (told.tag === tag) return;
+        tag = told.tag;
+        state.hidden = told.window;
+        list.replaceChildren(told.tabs.length
+          ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
+          : el("p", { class: "empty" }, "No tabs"));
+      })
+      .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); })
+      .finally(() => {
+        reading = false;
+        if (stale) { stale = false; read(); }
+      });
+  };
+  const close = () => {
+    if (stageChanged === changed) stageChanged = null;
+    shut(viewer);
+  };
   const viewer = el("div", { id: "stage", role: "dialog", "aria-label": "Stage" },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: close }, "‹"),
       el("span", { class: "page" }, "Stage"),
       state,
       el("button", { type: "button", class: "icon-button", "aria-label": "Read again", onclick: read }, "↻")),
     list);
+  const changed = () => { if (viewer.isConnected) read(); };
+  stageChanged = changed;
   document.getElementById("stage")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);

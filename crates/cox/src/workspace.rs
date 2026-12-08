@@ -827,13 +827,15 @@ impl Workspace {
                     let _ = answer.send(told);
                 }
             }
-            // The greeting is over before the window hears the daemon.
+            // The greeting is over before the window hears the daemon,
+            // and that a stage changed is for the phones.
             FromDaemon::Joined(_)
             | FromDaemon::Welcome
             | FromDaemon::Taken
             | FromDaemon::Outdated
             | FromDaemon::Busy
-            | FromDaemon::AtWork(_) => {}
+            | FromDaemon::AtWork(_)
+            | FromDaemon::Staged {} => {}
         }
     }
 
