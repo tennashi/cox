@@ -505,6 +505,7 @@ impl Stage {
             shown: self.tabs.shown_index().unwrap_or(0),
             owners: self.tabs.iter().map(|tab| tab.owner).collect(),
             ids: self.tabs.iter().map(|tab| tab.id).collect(),
+            given: self.ids.given(),
         }
     }
 

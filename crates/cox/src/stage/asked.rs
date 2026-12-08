@@ -153,7 +153,9 @@ impl Stage {
                 .focus_handle(cx)
                 .contains_focused(window, cx);
             self.tabs[index] = Tab {
-                id: self.tabs[index].id,
+                // Another command is another terminal to whatever names
+                // the tab from away, though it takes the tab's place.
+                id: self.ids.give(),
                 content: TabContent::Terminal(terminal),
                 owner: self.acting,
                 _changes: changes,

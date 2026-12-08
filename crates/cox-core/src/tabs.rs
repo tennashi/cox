@@ -39,6 +39,11 @@ pub struct KeptTabs<Of = ChatId> {
     /// them; none for tabs kept before they had names (see [`Self::id`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<TabId>,
+    /// The greatest name the stage ever gave, that of a tab closed since
+    /// too, so that it gives none again; none for tabs kept before the
+    /// stage kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<TabId>,
 }
 
 impl<Of> Default for KeptTabs<Of> {
@@ -48,6 +53,7 @@ impl<Of> Default for KeptTabs<Of> {
             shown: 0,
             owners: Vec::new(),
             ids: Vec::new(),
+            given: None,
         }
     }
 }
@@ -99,6 +105,7 @@ impl<Of: Copy> KeptTabs<Of> {
             tabs: self.tabs,
             shown: self.shown,
             ids: self.ids,
+            given: self.given,
         }
     }
 }
@@ -120,12 +127,20 @@ pub struct TabIds {
 
 impl TabIds {
     /// What names the tabs that open on a stage after `kept`, the tabs it
-    /// had: past all of them, those that do not open again too.
+    /// had: past all of them, those that do not open again too, and past
+    /// every name the stage gave before, as `kept` has the greatest.
     #[must_use]
     pub fn past<Of>(kept: &KeptTabs<Of>) -> Self {
         Self {
-            greatest: kept.greatest(),
+            greatest: kept.greatest().max(kept.given),
         }
+    }
+
+    /// The greatest name given so far, for the stage to keep with its
+    /// tabs.
+    #[must_use]
+    pub fn given(&self) -> Option<TabId> {
+        self.greatest
     }
 
     /// The name of the tab that opens now.
@@ -399,6 +414,38 @@ mod tests {
             serde_json::from_str(r#"{"tabs":["mac_windows","android_devices"],"shown":0}"#)
                 .unwrap();
         assert_eq!(TabIds::past(&unnamed).give().to_string(), "3");
+    }
+
+    #[test]
+    fn a_name_is_not_given_again_once_its_tab_closed_and_the_stage_opened_again() {
+        let terminal = || KeptTab::Terminal {
+            title: "sh".to_owned(),
+        };
+        let mut ids = TabIds::default();
+        let mut kept: KeptTabs<u64> = KeptTabs {
+            tabs: vec![terminal(), terminal(), terminal()],
+            ids: (0..3).map(|_| ids.give()).collect(),
+            ..KeptTabs::default()
+        };
+        // The tab named last closes, and the stage is kept, then opens
+        // again from what was kept.
+        let closed = kept.ids.pop().unwrap();
+        kept.tabs.pop();
+        kept.given = ids.given();
+        let json = serde_json::to_string(&kept).unwrap();
+        let again: KeptTabs<u64> = serde_json::from_str(&json).unwrap();
+        assert_eq!(again, kept);
+        let next = TabIds::past(&again).give();
+        assert!(next > closed, "{next} is past {closed}");
+        assert_eq!(again.owned(Some).given, kept.given);
+
+        // A row kept before the stage kept the greatest reads as it did,
+        // and is kept as it was.
+        let before = r#"{"tabs":[{"terminal":{"title":"sh"}}],"shown":0,"ids":[2]}"#;
+        let old: KeptTabs<u64> = serde_json::from_str(before).unwrap();
+        assert_eq!(old.given, None);
+        assert_eq!(TabIds::past(&old).give().to_string(), "3");
+        assert_eq!(serde_json::to_string(&old).unwrap(), before);
     }
 
     #[test]

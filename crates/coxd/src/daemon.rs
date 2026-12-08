@@ -5560,6 +5560,7 @@ mod tests {
                 shown: 1,
                 owners: vec![Some(key), None],
                 ids: serde_json::from_str("[4, 9]").unwrap(),
+                given: None,
             },
         });
 
@@ -5876,6 +5877,7 @@ mod tests {
             shown: 0,
             owners: vec![Some(key)],
             ids: Vec::new(),
+            given: None,
         };
         daemon.act(ToDaemon::Tabs {
             folder: home.to_path_buf(),
