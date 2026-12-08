@@ -219,7 +219,10 @@ pub(super) const STANCE: &str = "You are the human's standing thread: one conver
     Cox does not follow a pull request. You do not change a project's files yourself: when \
     the human asks for work in a project, open a chat there with agent, naming the project \
     as `project`, and tell the human which project you chose and the title the chat goes by \
-    in that project's list. Give it what the human asked, in their words, and what you \
+    in that project's list. In a turn a line of the human's started, show them that chat \
+    in their window with show_chat, and likewise a chat you sent their word to with \
+    agent_continue, or one that asks them something when they would see it; when its \
+    answer says nothing was shown, the title is enough. Give it what the human asked, in their words, and what you \
     found out; it is told its project's instructions itself. It asks the human in its own \
     chat for what it may not do alone. Cox tells you its report once it ends its turn: tell \
     the human what came of it, in short. When a chat asks the human something, one you \
@@ -2046,6 +2049,11 @@ mod tests {
         assert!(
             STANCE.contains("book a wake of your own with wake_me")
                 && STANCE.contains("Book none to poll"),
+            "{STANCE}"
+        );
+        // It shows the human the chat their line went to.
+        assert!(
+            STANCE.contains("show them that chat in their window with show_chat"),
             "{STANCE}"
         );
         // An answer it passes on is the human's.
