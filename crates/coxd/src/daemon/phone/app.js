@@ -2817,8 +2817,9 @@ function pinched(body, picture) {
 // anything; what it makes of an answer, to `draw`, with its `seq`; and
 // how it shows nothing.
 const LOOKS = {
-  // A terminal's last lines, plain, kept at their end unless the human
-  // scrolled up.
+  // A terminal's last lines, or the lines of a list, of the Mac's
+  // windows or of the Android devices: plain, kept at their end unless
+  // the human scrolled up.
   text() {
     const text = el("pre", { class: "terminal" });
     const body = el("div", { class: "files" }, text);
@@ -2868,9 +2869,9 @@ const LOOKS = {
 };
 
 // Shows a tab of the Mac's stage that only the window has over the page,
-// as the window shows it now: a terminal's last lines, or a picture of a
-// page, a Mac window or an Android device (see `LOOKS`), by how the tab
-// is `seen`. The page looks at it with one request at a time (see
+// as the window shows it now: a terminal's last lines, the Mac's windows
+// or the Android devices listed, or a picture of a page, a Mac window or
+// an Android device (see `LOOKS`), by how the tab is `seen`. The page looks at it with one request at a time (see
 // `/stage/look`), each naming what the one before was told, `seq`, which
 // coxd answers once the tab shows something else; it asks nothing while
 // the page is hidden, or once the view is closed. The bar says how the
@@ -2967,10 +2968,6 @@ function openLook(tab, whose) {
   look();
 }
 
-// The kinds of tab seen as text that the window tells as they go, which
-// open while a window runs.
-const LIVE = new Set(["terminal"]);
-
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
 // phone sees it, `seen`: each in the viewer the page has for it already,
 // or, for text and pictures only the window has, in one that follows it.
@@ -3011,8 +3008,8 @@ const SEEN = {
 // which then opens so.
 function stageRow(tab, told, whose) {
   const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
-  const live = { text: LIVE.has(tab.kind), picture: true }[tab.seen];
-  const shows = live === undefined ? true : told.window && live;
+  const live = tab.seen === "text" || tab.seen === "picture";
+  const shows = !live || told.window;
   const opens = SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : tried;
   const kind = TAB_KINDS[tab.kind] || tab.kind;
   const of = tab.of === null ? null

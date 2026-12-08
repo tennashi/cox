@@ -12,7 +12,9 @@
 //! most one answer every [`EVERY`], however fast the tab changes. With
 //! no look waiting, a change only counts.
 //!
-//! A terminal answers its last [`LINES`] lines, as text. A page, a Mac
+//! A terminal answers its last [`LINES`] lines, as text, and so does a
+//! list the tab reads now and then, of the Mac's windows or of the
+//! Android devices (see [`Tells`]): what it lists, a line each. A page, a Mac
 //! window and an Android device answer a picture (see [`Pictures`]): a
 //! copy of the picture the tab has, which stays the window's to draw,
 //! scaled down to the width the look asks for and packed as JPEG, away
@@ -216,6 +218,73 @@ impl Drop for Looks {
         if let Some(waiting) = self.waits.take() {
             waiting.answer.send(Err(Unlooked::NoTab)).ok();
         }
+    }
+}
+
+/// The looks at a tab that answers lines it reads now and then, as a
+/// list.
+pub struct Tellings {
+    looks: Looks,
+    /// Answers the look that waits once the tab may answer again.
+    later: Option<Task<()>>,
+}
+
+impl Tellings {
+    #[must_use]
+    pub fn starting() -> Self {
+        Self {
+            looks: Looks::starting(),
+            later: None,
+        }
+    }
+}
+
+/// A tab looked at as the lines it reads now and then, as the list of
+/// the Mac's windows. The tab reads them as often as it does for the
+/// window, whether a look waits or not, and says them as lines only for
+/// a look that waits.
+pub trait Tells: Sized + 'static {
+    fn tellings(&mut self) -> &mut Tellings;
+
+    /// What the tab shows now, a line each, or nothing until it read it
+    /// first.
+    fn lines_now(&self) -> Option<Vec<String>>;
+
+    /// A look from away from the window, which saw the tab at `after`,
+    /// waits from now for it to show something else.
+    fn look(&mut self, after: u64, answer: Answer, cx: &mut Context<Self>) {
+        self.tellings().looks.look(after, 0, answer);
+        self.answer_look(cx);
+    }
+
+    /// The tab read something else than it showed.
+    fn read_anew(&mut self, cx: &mut Context<Self>) {
+        self.tellings().looks.changed();
+        self.answer_look(cx);
+    }
+
+    /// Answers the look that waits, if the tab shows something else than
+    /// it saw: now, or once the tab may answer again.
+    fn answer_look(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let tellings = self.tellings();
+        tellings.later = None;
+        match tellings.looks.due(now) {
+            Due::No => return,
+            Due::In(wait) => {
+                tellings.later = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, Self::answer_look);
+                }));
+                return;
+            }
+            Due::Now => {}
+        }
+        // With nothing read yet, the look waits for the first reading.
+        let Some(lines) = self.lines_now() else {
+            return;
+        };
+        self.tellings().looks.answer(now, || lines.join("\n"));
     }
 }
 
@@ -427,11 +496,13 @@ pub fn pack((width, height, bgra): &Bgra, most: u32) -> Option<View> {
 impl Stage {
     /// Answers `answer` what the tab named `tab` shows, for a look from
     /// away from the window, as the human's phone's, which saw it at
-    /// `after`: a terminal, as text, and a page, a Mac window or an
-    /// Android device, as a picture `width` pixels wide at the most,
-    /// once it shows something else (see [`Looks`]); or at once, that
-    /// the stage has no such tab, or that the tab is of a kind that
-    /// tells nothing of itself as it goes, or shows nothing now.
+    /// `after`: a terminal, and the list of the Mac's windows or of the
+    /// Android devices, as text, and a page, a Mac window or an Android
+    /// device, as a picture `width` pixels wide at the most, once it
+    /// shows something else (see [`Looks`]); or at once, that the stage
+    /// has no such tab, or that the tab is of a kind that tells nothing
+    /// of itself as it goes, which coxd reads itself, or shows nothing
+    /// now.
     pub fn look(
         &mut self,
         tab: TabId,
@@ -457,15 +528,19 @@ impl Stage {
             TabContent::Android(device) => {
                 device.update(cx, |device, cx| device.look(after, width, answer, cx));
             }
+            TabContent::Windows(windows) => {
+                windows.update(cx, |windows, cx| windows.look(after, answer, cx));
+            }
+            TabContent::Devices(devices) => {
+                devices.update(cx, |devices, cx| devices.look(after, answer, cx));
+            }
             TabContent::Document(_)
             | TabContent::Code(_)
             | TabContent::Files(_)
             | TabContent::Changes(_)
             | TabContent::Flow(_)
             | TabContent::Playground(_)
-            | TabContent::Diagram(_)
-            | TabContent::Devices(_)
-            | TabContent::Windows(_) => {
+            | TabContent::Diagram(_) => {
                 let _ = answer.send(Err(Unlooked::NotLive));
             }
         }
@@ -586,6 +661,78 @@ mod tests {
         let (_, said) = lines(told.try_recv().unwrap());
         assert_eq!(said.len(), LINES);
         assert_eq!(said[0], "20");
+    }
+
+    /// A tab that lists the lines it is given, once it is given any,
+    /// and counts how often it said them for a look.
+    struct Lists {
+        tellings: Tellings,
+        lines: Option<Vec<String>>,
+        said: std::cell::Cell<usize>,
+    }
+
+    impl Tells for Lists {
+        fn tellings(&mut self) -> &mut Tellings {
+            &mut self.tellings
+        }
+
+        fn lines_now(&self) -> Option<Vec<String>> {
+            self.said.set(self.said.get() + 1);
+            self.lines.clone()
+        }
+    }
+
+    #[gpui::test]
+    fn a_look_at_a_list_is_answered_its_lines_once_it_read_others(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let tab = cx.new(|_| Lists {
+            tellings: Tellings::starting(),
+            lines: None,
+            said: std::cell::Cell::new(0),
+        });
+        let look_at = |after: u64, cx: &mut gpui::TestAppContext| {
+            let (answer, told) = oneshot::channel();
+            tab.update(cx, |tab, cx| tab.look(after, answer, cx));
+            cx.run_until_parked();
+            told
+        };
+        let reads = |read: &[&str], cx: &mut gpui::TestAppContext| {
+            tab.update(cx, |tab, cx| {
+                tab.lines = Some(read.iter().map(|line| (*line).to_owned()).collect());
+                tab.read_anew(cx);
+            });
+            cx.run_until_parked();
+        };
+
+        // A first look waits for the list to be read, then is answered
+        // it.
+        let mut told = look_at(0, cx);
+        assert!(told.try_recv().is_err());
+        reads(&["Notes · List", "Safari"], cx);
+        let (seq, said) = lines(told.try_recv().unwrap());
+        assert_eq!(said, ["Notes · List", "Safari"]);
+
+        // One that saw it waits, with nothing said, however long, until
+        // the tab reads something else.
+        let before = tab.read_with(cx, |tab, _| tab.said.get());
+        let mut told = look_at(seq, cx);
+        cx.executor().advance_clock(EVERY * 8);
+        cx.run_until_parked();
+        assert!(told.try_recv().is_err());
+        assert_eq!(tab.read_with(cx, |tab, _| tab.said.get()), before);
+        reads(&["Safari"], cx);
+        assert_eq!(
+            lines(told.try_recv().unwrap()),
+            (seq + 1, vec!["Safari".to_owned()])
+        );
+
+        // With no look waiting, what it reads only counts, and the next
+        // look, which saw the list before, is answered at once.
+        reads(&["Safari", "Xcode"], cx);
+        assert_eq!(tab.read_with(cx, |tab, _| tab.said.get()), before + 1);
+        cx.executor().advance_clock(EVERY);
+        let mut told = look_at(seq + 1, cx);
+        assert_eq!(lines(told.try_recv().unwrap()).1, ["Safari", "Xcode"]);
     }
 
     /// A picture of one colour, `width` by `height`.
