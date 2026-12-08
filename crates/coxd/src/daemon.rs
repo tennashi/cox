@@ -174,11 +174,14 @@ pub enum Sketching {
 /// The stage of a folder, as the phone is told it: the tabs it had as
 /// they were last kept, each of a chat by the number the chat is kept
 /// by, and whether a window runs, which alone has what runs in them.
+/// With where Cox keeps the logs of its runs, if it keeps any, which the
+/// flow of a tool call is read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Staged {
     pub folder: PathBuf,
     pub window: bool,
     pub tabs: KeptTabs<i64>,
+    pub logs: Option<PathBuf>,
 }
 
 /// How long coxd waits for the window to answer a look, for the tab to
@@ -3131,6 +3134,7 @@ impl Daemon {
                         .unwrap_or_default()
                         .owned(|chat| Some(chat.number())),
                     folder,
+                    logs: crate::storage::path(crate::storage::Kept::Logs),
                 });
                 answer.send(staged).ok();
             }

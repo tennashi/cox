@@ -7,10 +7,10 @@
 //! order, each by the name the window gave it, with what kind of tab it
 //! is, what it goes by, the chat it is of, and how the phone sees it (see
 //! [`KeptTab::seeing`]), which the page chooses what draws it by. What
-//! coxd reads itself, as a file, what changed, a diagram or the map, the
-//! page reads whether a window runs or not; what only the window has, as
-//! a page's picture or a terminal's text, it lists, and says whether a
-//! window runs.
+//! coxd reads itself, as a file, what changed, a diagram, the map, the
+//! tree of files or the flow of a tool call, the page reads whether a
+//! window runs or not; what only the window has, as a page's picture or
+//! a terminal's text, it lists, and says whether a window runs.
 //!
 //! The page reads a tab on `/stage/read?…&tab=<name>`. It names the tab,
 //! never a file or an address: coxd finds the tab among those kept and
@@ -44,6 +44,7 @@ use super::{
 };
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
+use crate::logs::flow;
 use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
 use crate::tree::{self, Choice};
 
@@ -109,7 +110,7 @@ impl Page {
         };
         let tab = staged.tabs.tabs.swap_remove(place);
         let below = text_asked(request, "path").unwrap_or_default();
-        read(tab, staged.folder, below).await
+        read(tab, staged.folder, staged.logs, below).await
     }
 
     /// What the tab `request` names shows in the window now,
@@ -336,11 +337,18 @@ fn told(staged: &Staged, passed: &BTreeSet<u16>) -> String {
 ///   after `#`;
 /// - the tree of files: what is at `below`, a path from its top, the
 ///   phone's own word (see [`tree_told`]);
-/// - what only the window has, or coxd does not read yet: nothing more.
+/// - the flow of a tool call: its steps, as the runs kept in `logs` have
+///   them (see [`flow_told`]), or an `error`;
+/// - what only the window has: nothing more.
 ///
 /// But a diagram, which is told as the SVG itself, as `/diagram` draws
 /// it.
-async fn read(tab: KeptTab, folder: PathBuf, below: String) -> Response<Body> {
+async fn read(
+    tab: KeptTab,
+    folder: PathBuf,
+    logs: Option<PathBuf>,
+    below: String,
+) -> Response<Body> {
     let (_, label) = named(&tab, &folder);
     let seeing = tab.seeing();
     let seen = seeing.name();
@@ -384,9 +392,11 @@ async fn read(tab: KeptTab, folder: PathBuf, below: String) -> Response<Body> {
                 Err(error) => Err(error),
             }
         }
-        Seeing::Activity | Seeing::Picture | Seeing::Text | Seeing::Later => {
-            Ok(serde_json::json!({}))
+        Seeing::Flow { call } => {
+            let call = call.to_owned();
+            tokio::task::spawn_blocking(move || flow_told(logs.as_deref(), &call)).await
         }
+        Seeing::Activity | Seeing::Picture | Seeing::Text => Ok(serde_json::json!({})),
     };
     match told {
         Ok(mut told) => {
@@ -427,6 +437,44 @@ fn text_of(path: &Path, lines: Option<Lines>, branch: Option<&OnBranch>) -> serd
         }
         Err(error) => serde_json::json!({ "error": error }),
     }
+}
+
+/// The flow of the tool call `call` through Cox, as the page is told
+/// it, read from the newest of the runs kept in `logs` that names it
+/// (see [`flow::read`]): the `call`, its `title`, if the agent gave it
+/// one, the file of the `run`, by its name, and its `steps`, in order,
+/// each how many milliseconds `after` the first it was taken, the lanes
+/// it goes `from` and `to`, by their names, what was `said`, and the
+/// `file` and `line` of Cox's code it was taken at, if the log says; or
+/// an `error`, why it cannot be read. Slow, as it reads the runs.
+fn flow_told(logs: Option<&Path>, call: &str) -> serde_json::Value {
+    let read = logs
+        .ok_or_else(|| flow::NO_LOGS.to_owned())
+        .and_then(|logs| flow::read(logs, call));
+    let flow = match read {
+        Ok(flow) => flow,
+        Err(error) => return serde_json::json!({ "error": error }),
+    };
+    let steps: Vec<_> = flow
+        .steps
+        .iter()
+        .map(|step| {
+            serde_json::json!({
+                "after": u64::try_from(step.after.as_millis()).unwrap_or(u64::MAX),
+                "from": step.from.name(),
+                "to": step.to.name(),
+                "said": step.said,
+                "file": step.source.as_ref().map(|source| source.file.display().to_string()),
+                "line": step.source.as_ref().map(|source| source.line),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "call": flow.call,
+        "title": flow.title,
+        "run": tree::name_of(&flow.run),
+        "steps": steps,
+    })
 }
 
 /// The parts of the path `said` below the top of a tree, as a phone
@@ -632,6 +680,7 @@ mod tests {
         Staged {
             folder: folder.to_path_buf(),
             window,
+            logs: None,
             tabs: tabs(serde_json::json!({
                 "tabs": [
                     {"markdown": {"path": at("notes.md")}},
@@ -705,7 +754,7 @@ mod tests {
                     (11, "android", "Pixel", "picture"),
                     (12, "mac_windows", "Mac windows", "text"),
                     (13, "android_devices", "Android devices", "text"),
-                    (14, "flow", "Flow", "later"),
+                    (14, "flow", "Flow", "flow"),
                     (15, "files", "Files", "files"),
                 ]
             );
@@ -970,9 +1019,8 @@ mod tests {
                 activity,
                 serde_json::json!({ "seen": "activity", "label": "Activity" })
             );
-            // What only the window has, and what coxd does not read yet,
-            // says how it is seen and no more.
-            for (tab, seen) in [(34, "picture"), (32, "text"), (27, "later")] {
+            // What only the window has says how it is seen and no more.
+            for (tab, seen) in [(34, "picture"), (32, "text")] {
                 let told = json(port, &mut heard, &read(tab), &staged).await;
                 assert_eq!(told["seen"], seen, "{tab}");
                 assert_eq!(told.as_object().unwrap().len(), 2, "{told}");
@@ -1033,6 +1081,7 @@ mod tests {
         Staged {
             folder: folder.to_path_buf(),
             window: false,
+            logs: None,
             tabs: tabs(serde_json::json!({ "tabs": [{ "files": kept }], "shown": 0 })),
         }
     }
@@ -1244,6 +1293,65 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn reads_the_flow_of_a_tool_call_from_the_runs_kept() {
+        let logs = TempDir::new();
+        std::fs::write(
+            logs.join("20261101T100000Z-1.jsonl"),
+            flow::tests::a_run().join("\n"),
+        )
+        .unwrap();
+        let folder = TempDir::new();
+        let flow_of = |call: &str, window: bool, logs: Option<&Path>| Staged {
+            folder: folder.to_path_buf(),
+            window,
+            logs: logs.map(Path::to_path_buf),
+            tabs: tabs(serde_json::json!({ "tabs": [{ "flow": { "call": call } }], "shown": 0 })),
+        };
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let path = "/stage/read?kept=12&tab=1";
+            // With a window or without one, as coxd reads it itself.
+            for window in [false, true] {
+                let staged = flow_of("call-1", window, Some(&logs));
+                let told = json(port, &mut heard, path, &staged).await;
+                assert_eq!(told["seen"], "flow");
+                assert_eq!(told["call"], "call-1");
+                assert_eq!(told["title"], "Show the map");
+                assert_eq!(told["run"], "20261101T100000Z-1.jsonl");
+                let steps = told["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 7);
+                assert_eq!(steps[0]["after"], 0);
+                assert_eq!(steps[0]["from"], "agent");
+                assert_eq!(steps[0]["to"], "agent thread");
+                assert_eq!(
+                    steps[0]["said"],
+                    "the agent says it calls `Show the map`, pending"
+                );
+                assert_eq!(steps[3]["after"], 3);
+                assert_eq!(steps[3]["to"], "window");
+                assert!(steps[3]["file"].is_string(), "{}", steps[3]);
+                assert!(steps[3]["line"].is_u64(), "{}", steps[3]);
+            }
+
+            // A call no run names, and a Cox that keeps no log, say why
+            // there is no flow, where its steps would be.
+            for staged in [
+                flow_of("call-9", false, Some(&logs)),
+                flow_of("call-1", false, None),
+            ] {
+                let told = json(port, &mut heard, path, &staged).await;
+                assert_eq!(told["seen"], "flow");
+                assert!(told["error"].is_string(), "{told}");
+                assert!(told.get("steps").is_none(), "{told}");
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn reads_what_changed_in_the_folder_the_tab_is_of() {
         let folder = TempDir::new();
         std::fs::write(folder.join("a.txt"), "one\n").unwrap();
@@ -1254,6 +1362,7 @@ mod tests {
             // The stage is of another folder than the tab reads.
             folder: PathBuf::from("/elsewhere"),
             window: false,
+            logs: None,
             tabs: tabs(serde_json::json!({
                 "tabs": [{"changes": {"folder": folder.display().to_string()}}],
                 "shown": 0,

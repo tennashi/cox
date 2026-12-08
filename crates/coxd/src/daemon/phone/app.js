@@ -2745,6 +2745,34 @@ function openTree(tab, whose, path = "") {
   }), back);
 }
 
+// How long `took`, in milliseconds, in words: milliseconds, or seconds
+// past ten of them, as the window's Flow tab says it.
+function elapsed(took) {
+  return took < 10000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`;
+}
+
+// The tab of the flow of a tool call through Cox, as coxd reads it from
+// the run it was made in: what the agent called the call, how many
+// steps it took and how long, and each step, in order, as when it was
+// taken, after the first, where, from one part of Cox to another, what
+// was said, and where in Cox's code.
+function openFlow(tab, whose) {
+  openReading(tab.label, (call) => readTab(tab, whose).then((answer) => answer.json()).then((told) => {
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (told.title) call(told.title);
+    const took = told.steps.length ? told.steps.at(-1).after : 0;
+    const count = told.steps.length === 1 ? "1 step" : `${told.steps.length} steps`;
+    return [
+      el("p", { class: "flow-head" }, `${count} · ${elapsed(took)} · ${told.run}`),
+      el("ol", { class: "flow" }, told.steps.map((step) => el("li", {},
+        el("span", { class: "after" }, `+${elapsed(step.after)}`),
+        el("span", { class: "where" }, step.from === step.to ? step.from : `${step.from} → ${step.to}`),
+        el("span", { class: "said" }, step.said),
+        step.file ? el("span", { class: "source" }, `${step.file}:${step.line}`) : null))),
+    ];
+  }));
+}
+
 // How long the page waits to look again at a tab that nothing shows now,
 // or whose look was not answered, in milliseconds.
 const LOOK_AGAIN = 5000;
@@ -2946,7 +2974,6 @@ const LIVE = new Set(["terminal"]);
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
 // phone sees it, `seen`: each in the viewer the page has for it already,
 // or, for text and pictures only the window has, in one that follows it.
-// What coxd does not read yet opens nothing here.
 const SEEN = {
   markdown: openTabText,
   read: openTabText,
@@ -2971,9 +2998,9 @@ const SEEN = {
     location.hash = SIDES.activity;
   },
   files: openTree,
+  flow: openFlow,
   picture: openLook,
   text: openLook,
-  later: null,
 };
 
 // A tab of the stage `told`, of what `whose` names, as a row: its kind,

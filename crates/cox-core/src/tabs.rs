@@ -272,12 +272,13 @@ pub enum Seeing<'a> {
         branches: &'a [(String, String)],
         shown: Option<&'a str>,
     },
+    /// The flow of one tool call through Cox, the call by the id the
+    /// agent gave it, as the logs of Cox's runs have it.
+    Flow { call: &'a str },
     /// A picture of what the tab shows, which only the window has.
     Picture,
     /// The text of what the tab shows, which only the window has.
     Text,
-    /// What coxd could read itself, and does not yet.
-    Later,
 }
 
 impl Seeing<'_> {
@@ -293,9 +294,9 @@ impl Seeing<'_> {
             Self::Map { .. } => "map",
             Self::Activity => "activity",
             Self::Files { .. } => "files",
+            Self::Flow { .. } => "flow",
             Self::Picture => "picture",
             Self::Text => "text",
-            Self::Later => "later",
         }
     }
 }
@@ -338,7 +339,7 @@ impl KeptTab {
                 branches,
                 shown: shown.as_deref(),
             },
-            Self::Flow { .. } => Seeing::Later,
+            Self::Flow { call } => Seeing::Flow { call },
             Self::MacWindow { .. } | Self::Android { .. } => Seeing::Picture,
             Self::Terminal { .. } | Self::MacWindows | Self::AndroidDevices => Seeing::Text,
         }
@@ -514,7 +515,7 @@ mod tests {
             (r#"{"markdown":{"path":"/p/a.md"}}"#, "markdown"),
             (r#"{"changes":{"folder":"/p"}}"#, "diff"),
             (r#"{"diagram":{"source":"graph TD"}}"#, "diagram"),
-            (r#"{"flow":{"call":"c1"}}"#, "later"),
+            (r#"{"flow":{"call":"c1"}}"#, "flow"),
             (r#"{"files":{"open":[]}}"#, "files"),
             (r#"{"terminal":{"title":"sh"}}"#, "text"),
             (r#""mac_windows""#, "text"),
