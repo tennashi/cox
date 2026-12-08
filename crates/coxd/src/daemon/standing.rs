@@ -914,6 +914,12 @@ impl Standing {
         self.heard
     }
 
+    /// The human's habits, as its agent is told them: edited through
+    /// [`super::Daemon::edit_habit`] alone.
+    pub(super) fn habits_mut(&mut self) -> &mut Habits {
+        &mut self.habits
+    }
+
     /// Whether a wake goes in at `now`: its agent takes no turn, runs
     /// nothing by itself, and asks the human nothing.
     pub(super) fn wakeable(&self, now: Instant) -> bool {

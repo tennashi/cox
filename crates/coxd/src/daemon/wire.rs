@@ -729,6 +729,19 @@ pub enum FromDaemon {
     Pulse(Pulse),
 }
 
+/// What is done to the human's habits (see `daemon::habits`): one shape
+/// for the standing thread's agent, with its tools, and for the human.
+/// Removing is its own, not an emptied text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HabitEdit {
+    /// Keep a new habit, `text`.
+    Keep { text: String },
+    /// Have the habit of the number `habit` say `text`.
+    Change { habit: i64, text: String },
+    /// Take back the habit of the number `habit`.
+    Remove { habit: i64 },
+}
+
 /// What a window tells the daemon: what the human did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToDaemon {

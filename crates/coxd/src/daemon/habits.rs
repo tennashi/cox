@@ -11,15 +11,35 @@
 //!   first line after its agent starts, and with the next line after the
 //!   list changed, as the projects are told (see
 //!   [`Standing::projects`]). Told while none holds too: nothing else
-//!   tells a session that goes on that it keeps habits.
+//!   tells a session that goes on that it keeps habits;
+//! - what one may be ([`Habits::edit`]): one rule of [`HABIT_MOST`]
+//!   characters, of [`HABITS_MOST`] at once, none said twice;
+//! - who writes them, and when ([`Daemon::edit_habit`], the one way in):
+//!   the thread's agent, with its tools, only on the human's own words,
+//!   in a turn a line of theirs started, as it passes their answers on
+//!   (see [`Daemon::human_wrote`]). A habit is told to every session
+//!   from then on, so none comes from a wake, a report or what the
+//!   thread read;
+//! - what the human sees of a habit the thread wrote: a note in the
+//!   thread's conversation, from Cox, whatever its agent goes on to say.
 //!
 //! [`Standing::projects`]: super::standing::Standing::projects
 
 use std::fmt::Write as _;
 
-use cox_core::store::{Habit, Store};
+use cox_core::store::{Habit, Store, Wrote};
 
+use super::Daemon;
+use super::asked::Unsaid;
 use super::standing::told_as;
+use super::wire::HabitEdit;
+
+/// How many habits hold at once, at most: a list the human reads at a
+/// glance, and the thread's agent is told whole.
+const HABITS_MOST: usize = 30;
+
+/// How long a habit is, at most, in characters: one rule, not a page.
+const HABIT_MOST: usize = 300;
 
 // What the thread's agent is told, with a line. Every word here goes into
 // the thread's prompt, in the window's tests too, whose fake agent takes
@@ -62,6 +82,32 @@ pub(super) struct Habits {
     told: Option<u64>,
 }
 
+/// Who edits the habits.
+pub(super) enum Editor<'a> {
+    /// The standing thread's agent, whose chat goes by `key`, from the
+    /// human's words `said`.
+    Thread { key: u64, said: &'a str },
+}
+
+/// What an edit came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Edited {
+    Kept(Habit),
+    /// It holds already, in those words: nothing was written.
+    Held(Habit),
+    Changed(Habit),
+    Removed(Habit),
+    /// No habit of that number holds, which is what removing it asks for.
+    Gone,
+}
+
+/// `text` as a habit keeps it: on one line, as it is told in a row of
+/// the list, with single spaces. Two texts are the same habit when this
+/// is the same.
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Habits {
     /// The habits `store` keeps; none when they cannot be read.
     pub(super) fn read(store: &Store) -> Self {
@@ -98,6 +144,100 @@ impl Habits {
         self.told = None;
     }
 
+    /// The thread's agent has the habits as an answer to it listed them,
+    /// once it was told how they are kept: the next line does not tell
+    /// them again.
+    fn answered(&mut self) {
+        if self.told.is_some() {
+            self.told = Some(told_as(&self.whole()));
+        }
+    }
+
+    /// Does `edit`, which `by` writes at `now`, in milliseconds since the
+    /// epoch, in `store` and here.
+    ///
+    /// Doing it twice is doing it once: a text that holds already keeps
+    /// nothing new, a change to the text a habit has writes nothing, and
+    /// so does removing what does not hold. So a second tap, or an agent
+    /// that calls again, changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was done, as the thread's agent is told.
+    fn edit(
+        &mut self,
+        store: &Store,
+        edit: HabitEdit,
+        by: &Wrote,
+        now: i64,
+    ) -> Result<Edited, String> {
+        let unkept = |error: anyhow::Error| format!("the habit could not be kept: {error:#}");
+        match edit {
+            HabitEdit::Keep { text } => {
+                let text = rule(&text)?;
+                if let Some(held) = self.holding.iter().find(|habit| habit.text == text) {
+                    return Ok(Edited::Held(held.clone()));
+                }
+                if self.holding.len() >= HABITS_MOST {
+                    return Err(format!(
+                        "{HABITS_MOST} habits hold, which is the most at once: nothing was \
+                         kept. Change the habit it is of, or tell the human, who removes one \
+                         in their list."
+                    ));
+                }
+                let habit = store.keep_habit(&text, by, now).map_err(unkept)?;
+                self.holding.push(habit.clone());
+                Ok(Edited::Kept(habit))
+            }
+            HabitEdit::Change { habit: id, text } => {
+                let text = rule(&text)?;
+                let Some(at) = self.holding.iter().position(|habit| habit.id == id) else {
+                    return Err(format!(
+                        "No habit {id} holds: it was dropped, by you or the human. Nothing \
+                         was changed."
+                    ));
+                };
+                if let Some(other) = self.holding.iter().find(|habit| habit.text == text) {
+                    return if other.id == id {
+                        Ok(Edited::Held(other.clone()))
+                    } else {
+                        Err(format!(
+                            "Habit {} says so already: nothing was changed.",
+                            other.id
+                        ))
+                    };
+                }
+                if !store.change_habit(id, &text, by, now).map_err(unkept)? {
+                    return Err(format!("the store keeps no habit {id}"));
+                }
+                let habit = Habit {
+                    id,
+                    text,
+                    by: by.clone(),
+                    kept: now,
+                };
+                self.holding[at] = habit.clone();
+                Ok(Edited::Changed(habit))
+            }
+            HabitEdit::Remove { habit: id } => {
+                let Some(at) = self.holding.iter().position(|habit| habit.id == id) else {
+                    return Ok(Edited::Gone);
+                };
+                store.remove_habit(id).map_err(unkept)?;
+                Ok(Edited::Removed(self.holding.remove(at)))
+            }
+        }
+    }
+
+    /// The habits as an answer to the thread's agent lists them.
+    fn listed(&self) -> String {
+        if self.holding.is_empty() {
+            "No habit holds now.".to_owned()
+        } else {
+            format!("The human's habits, as they stand now:\n{}", self.rows())
+        }
+    }
+
     /// All of what the thread's agent is told of the habits.
     fn whole(&self) -> String {
         if self.holding.is_empty() {
@@ -119,10 +259,102 @@ impl Habits {
     }
 }
 
+/// `text` as the one rule a habit is (see [`plain`]), or why it is none.
+fn rule(text: &str) -> Result<String, String> {
+    let text = plain(text);
+    let long = text.chars().count();
+    if text.is_empty() {
+        Err("no text: say the habit as one rule".to_owned())
+    } else if long > HABIT_MOST {
+        Err(format!(
+            "A habit is one rule, said in {HABIT_MOST} characters at most, and this has \
+             {long}: say it shorter, or keep it as two habits."
+        ))
+    } else {
+        Ok(text)
+    }
+}
+
+impl Daemon {
+    /// Does `edit` to the human's habits, as `editor` asks, and answers
+    /// what the thread's agent is told of it: what was done, then the
+    /// habits as they stand; or why nothing was done. Every edit comes in
+    /// here, whoever makes it.
+    ///
+    /// The thread's agent edits only as the human's standing thread, in a
+    /// turn a line of theirs started, with words they wrote there. Of
+    /// what it wrote, Cox leaves a note in the thread's conversation.
+    pub(super) fn edit_habit(
+        &mut self,
+        editor: &Editor<'_>,
+        edit: HabitEdit,
+    ) -> Result<String, String> {
+        let Editor::Thread { key, said } = *editor;
+        if !self.standing_is(key) {
+            return Err("only the human's standing thread keeps their habits".to_owned());
+        }
+        self.human_wrote(key, said).map_err(|unsaid| match unsaid {
+            Unsaid::Closed => "the chat has closed".to_owned(),
+            Unsaid::NotTheirTurn => "This turn started on what Cox told you, not on a line \
+                of the human's: keep, change or drop a habit only on what they say, once \
+                they say it. Nothing was kept."
+                .to_owned(),
+            Unsaid::NotTheirWords => "The human wrote no such words here: give, as `said`, \
+                the words of theirs the habit comes from, as they wrote them. Nothing was \
+                kept."
+                .to_owned(),
+        })?;
+        let by = Wrote::Thread {
+            said: said.trim().to_owned(),
+        };
+        let now = jiff::Timestamp::now().as_millisecond();
+        let Some(standing) = &mut self.standing else {
+            return Err("there is no standing thread".to_owned());
+        };
+        let habits = standing.habits_mut();
+        let edited = habits.edit(&self.store, edit, &by, now);
+        // Its agent has the habits as this answer lists them.
+        let listed = habits.listed();
+        habits.answered();
+        let (done, note) = match edited.map_err(|why| format!("{why}\n\n{listed}"))? {
+            Edited::Kept(habit) => (
+                format!("Kept habit {}: {}", habit.id, habit.text),
+                Some(format!("Habit kept: {}", habit.text)),
+            ),
+            Edited::Held(habit) => (
+                format!(
+                    "Habit {} holds already, in those words: nothing new was kept.",
+                    habit.id
+                ),
+                None,
+            ),
+            Edited::Changed(habit) => (
+                format!("Habit {} now reads: {}", habit.id, habit.text),
+                Some(format!("Habit changed: {}", habit.text)),
+            ),
+            Edited::Removed(habit) => (
+                format!("Dropped habit {}: {}", habit.id, habit.text),
+                Some(format!("Habit removed: {}", habit.text)),
+            ),
+            Edited::Gone => {
+                return Err(format!(
+                    "No habit of that number holds: it was dropped already, by you or the \
+                     human.\n\n{listed}"
+                ));
+            }
+        };
+        if let Some(note) = note {
+            tracing::info!("the standing thread wrote the human's habits");
+            if let Some(chat) = self.chat(key) {
+                chat.note(note);
+            }
+        }
+        Ok(format!("{done}\n\n{listed}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use cox_core::store::Wrote;
-
     use super::*;
 
     /// The cues of the window tests' fake agent (`mentions` in
@@ -148,6 +380,117 @@ mod tests {
 
     fn kept(store: &Store, text: &str) -> Habit {
         store.keep_habit(text, &Wrote::Human, 0).unwrap()
+    }
+
+    fn keep(text: &str) -> HabitEdit {
+        HabitEdit::Keep {
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_edit_done_twice_is_done_once() {
+        let store = Store::in_memory().unwrap();
+        let mut habits = Habits::read(&store);
+        let by = Wrote::Thread {
+            said: "always".to_owned(),
+        };
+
+        let Ok(Edited::Kept(first)) =
+            habits.edit(&store, keep(" Confirm before\na merge. "), &by, 1)
+        else {
+            panic!("it is kept");
+        };
+        assert_eq!(first.text, "Confirm before a merge.", "on one line");
+        // The same words, however spaced, are the same habit.
+        assert_eq!(
+            habits.edit(&store, keep("Confirm  before a merge."), &Wrote::Human, 2),
+            Ok(Edited::Held(first.clone()))
+        );
+        let change = |text: &str| HabitEdit::Change {
+            habit: first.id,
+            text: text.to_owned(),
+        };
+        assert_eq!(
+            habits.edit(&store, change("Confirm before a merge."), &Wrote::Human, 3),
+            Ok(Edited::Held(first.clone())),
+            "who wrote it stays, as nothing was written"
+        );
+        let changed = Habit {
+            id: first.id,
+            text: "Confirm before a merge or a deploy.".to_owned(),
+            by: Wrote::Human,
+            kept: 4,
+        };
+        assert_eq!(
+            habits.edit(
+                &store,
+                change("Confirm before a merge or a deploy."),
+                &Wrote::Human,
+                4
+            ),
+            Ok(Edited::Changed(changed.clone()))
+        );
+        assert_eq!(store.habits().unwrap(), vec![changed.clone()]);
+
+        let remove = HabitEdit::Remove { habit: first.id };
+        assert_eq!(
+            habits.edit(&store, remove.clone(), &Wrote::Human, 5),
+            Ok(Edited::Removed(changed))
+        );
+        assert_eq!(
+            habits.edit(&store, remove, &Wrote::Human, 6),
+            Ok(Edited::Gone)
+        );
+        assert_eq!(store.habits().unwrap(), []);
+        assert!(
+            habits
+                .edit(&store, change("Again."), &Wrote::Human, 7)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_habit_is_one_rule_and_thirty_hold_at_most() {
+        let store = Store::in_memory().unwrap();
+        let mut habits = Habits::read(&store);
+        let by = Wrote::Human;
+
+        assert!(habits.edit(&store, keep("  \n "), &by, 0).is_err());
+        let longest = "あ".repeat(HABIT_MOST);
+        assert!(habits.edit(&store, keep(&longest), &by, 0).is_ok());
+        let refused = habits
+            .edit(&store, keep(&format!("{longest}あ")), &by, 0)
+            .unwrap_err();
+        assert!(
+            refused.contains("300 characters at most, and this has 301"),
+            "{refused}"
+        );
+        for number in 1..HABITS_MOST {
+            habits
+                .edit(&store, keep(&format!("Rule {number}.")), &by, 0)
+                .unwrap();
+        }
+        let refused = habits.edit(&store, keep("One more."), &by, 0).unwrap_err();
+        assert!(
+            refused.starts_with("30 habits hold, which is the most at once"),
+            "{refused}"
+        );
+        // One that holds already is still answered as held, and one
+        // changed takes no room.
+        assert!(matches!(
+            habits.edit(&store, keep("Rule 1."), &by, 0),
+            Ok(Edited::Held(_))
+        ));
+        let other = HabitEdit::Change {
+            habit: 2,
+            text: "Rule 3.".to_owned(),
+        };
+        assert_eq!(
+            habits.edit(&store, other, &by, 0),
+            Err("Habit 4 says so already: nothing was changed.".to_owned())
+        );
+        assert_eq!(store.habits().unwrap().len(), HABITS_MOST);
     }
 
     #[test]

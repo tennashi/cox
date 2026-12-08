@@ -3967,6 +3967,10 @@ impl Daemon {
             ChatRequest::CancelWake { wake, answer } => {
                 answer.send(self.cancel_wake(key, wake)).ok();
             }
+            ChatRequest::Habit { edit, said, answer } => {
+                let editor = habits::Editor::Thread { key, said: &said };
+                answer.send(self.edit_habit(&editor, edit)).ok();
+            }
             ChatRequest::ResolveChat { chat, answer } => {
                 answer.send(self.resolve_chat(key, chat)).ok();
             }

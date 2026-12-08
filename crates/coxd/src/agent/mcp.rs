@@ -227,6 +227,14 @@ pub enum ChatRequest {
         wake: i64,
         answer: oneshot::Sender<Result<String, String>>,
     },
+    /// Do `edit` to the human's habits, as the standing thread's agent
+    /// asks, from the human's words `said`; answer what was done, with
+    /// the habits as they stand, or why nothing was.
+    Habit {
+        edit: crate::daemon::wire::HabitEdit,
+        said: String,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
     /// Mark the chat of the chat's project kept as `chat` done, as the
     /// human's Resolve does, unless it is this chat, at work or asking
     /// the human; answer what was marked, or why it cannot be.
@@ -1316,7 +1324,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 29 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 31 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();
