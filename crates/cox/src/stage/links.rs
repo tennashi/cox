@@ -297,6 +297,7 @@ impl Stage {
                 let (content, changes) =
                     Self::branch_tab(chosen.path.clone(), read, None, on.clone(), cx);
                 self.tabs[index] = Tab {
+                    id: self.tabs[index].id,
                     content,
                     owner: self.tabs[index].owner,
                     _changes: changes,
@@ -365,6 +366,7 @@ impl Stage {
     ) {
         let (content, changes, opens) = self.file_tab::<T>(path, text, None, window, cx);
         self.tabs[index] = Tab {
+            id: self.tabs[index].id,
             content,
             owner: self.tabs[index].owner,
             _changes: changes,

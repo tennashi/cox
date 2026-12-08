@@ -153,6 +153,7 @@ impl Stage {
                 .focus_handle(cx)
                 .contains_focused(window, cx);
             self.tabs[index] = Tab {
+                id: self.tabs[index].id,
                 content: TabContent::Terminal(terminal),
                 owner: self.acting,
                 _changes: changes,
