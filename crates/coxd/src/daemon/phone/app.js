@@ -466,6 +466,8 @@ function hear(told) {
     // A wake of the thread went, or was booked or taken back.
     askPulse();
     showOpened();
+  } else if (told.Staged) {
+    if (stageChanged) stageChanged();
   } else if (told.Patch && chat && told.Patch.key === chat.key) {
     const patch = told.Patch.patch;
     // The first patch of a long conversation holds all the page is to
@@ -2603,18 +2605,21 @@ function openShown(shown) {
 
 // Opens the viewer of something read, called `title`, on the nodes
 // `read` gives once it has them, scrolled to the lines marked in them,
-// or on why it gives none.
-function openReading(title, read) {
+// or on why it gives none. `read` is given what calls the viewer
+// otherwise, once it knows. Its Back button shuts it, or does `back`,
+// for what is read from inside something else, as a folder's file.
+function openReading(title, read, back = null) {
   const body = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading…"));
+  const page = el("span", { class: "page" }, title);
   const viewer = el("div", { id: "reading", role: "dialog", "aria-label": title },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
-      el("span", { class: "page" }, title)),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: back || (() => shut(viewer)) }, "‹"),
+      page),
     body);
   document.getElementById("reading")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
-  read()
+  read((called) => { page.textContent = called; })
     .then((nodes) => {
       body.replaceChildren(...nodes);
       const at = body.querySelector(".marked");
@@ -2698,10 +2703,15 @@ const TAB_KINDS = {
 };
 
 // What coxd reads of `tab` of the stage of what `whose` names (see
-// `/stage/read`), as it answers it.
-function readTab(tab, whose) {
-  return fetch(`/stage/read?${whose}&tab=${tab.id}`).then((answer) => {
-    if (answer.status === 404) return Promise.reject(new Error("Closed on Mac"));
+// `/stage/read`), as it answers it: of the tree of files, what is at
+// `path` from its top.
+function readTab(tab, whose, path = "") {
+  const below = path ? `&path=${encodeURIComponent(path)}` : "";
+  return fetch(`/stage/read?${whose}&tab=${tab.id}${below}`).then(async (answer) => {
+    if (answer.status === 404) {
+      const gone = (await answer.text().catch(() => "")) === "No such file" ? "Not there now" : "Closed on Mac";
+      return Promise.reject(new Error(gone));
+    }
     return answer.ok ? answer : Promise.reject(new Error(`Cannot read it: ${answer.statusText}`));
   });
 }
@@ -2711,6 +2721,57 @@ function openTabText(tab, whose) {
   openReading(tab.label, () => readTab(tab, whose).then((answer) => answer.json()).then((told) => {
     if (told.error) throw new Error(`Cannot read it: ${told.error}`);
     return readNodes({ ...told, markdown: told.seen === "markdown" });
+  }));
+}
+
+// The tab of the tree of files, at `path` from the tree's top: a folder
+// as its folders, then its files, as the window's tree lists them, each
+// of which opens in its place, and a file as the viewer draws one. Back
+// goes to the folder it is in, and from the top, to the stage.
+function openTree(tab, whose, path = "") {
+  const up = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const back = path ? () => openTree(tab, whose, up) : null;
+  openReading(path || tab.label, (call) => readTab(tab, whose, path).then((answer) => answer.json()).then((told) => {
+    call(told.path ? `${told.root} / ${told.path.split("/").join(" / ")}` : told.root);
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (!told.entries) return readNodes(told);
+    if (!told.entries.length) return [el("p", { class: "empty" }, "Nothing in it")];
+    return [el("ul", { class: "stage-tabs" }, told.entries.map((entry) => el("li", {},
+      el("button", {
+        type: "button", class: `shown-file ${entry.folder ? "folder" : "file"}`,
+        onclick: () => openTree(tab, whose, path ? `${path}/${entry.name}` : entry.name),
+      },
+      el("span", { class: "icon" }, entry.folder ? "▸" : "·"),
+      el("span", { class: "path" }, entry.name),
+      entry.folder ? el("span", { class: "go" }, "›") : null))))];
+  }), back);
+}
+
+// How long `took`, in milliseconds, in words: milliseconds, or seconds
+// past ten of them, as the window's Flow tab says it.
+function elapsed(took) {
+  return took < 10000 ? `${took} ms` : `${(took / 1000).toFixed(1)} s`;
+}
+
+// The tab of the flow of a tool call through Cox, as coxd reads it from
+// the run it was made in: what the agent called the call, how many
+// steps it took and how long, and each step, in order, as when it was
+// taken, after the first, where, from one part of Cox to another, what
+// was said, and where in Cox's code.
+function openFlow(tab, whose) {
+  openReading(tab.label, (call) => readTab(tab, whose).then((answer) => answer.json()).then((told) => {
+    if (told.error) throw new Error(`Cannot read it: ${told.error}`);
+    if (told.title) call(told.title);
+    const took = told.steps.length ? told.steps.at(-1).after : 0;
+    const count = told.steps.length === 1 ? "1 step" : `${told.steps.length} steps`;
+    return [
+      el("p", { class: "flow-head" }, `${count} · ${elapsed(took)} · ${told.run}`),
+      el("ol", { class: "flow" }, told.steps.map((step) => el("li", {},
+        el("span", { class: "after" }, `+${elapsed(step.after)}`),
+        el("span", { class: "where" }, step.from === step.to ? step.from : `${step.from} → ${step.to}`),
+        el("span", { class: "said" }, step.said),
+        step.file ? el("span", { class: "source" }, `${step.file}:${step.line}`) : null))),
+    ];
   }));
 }
 
@@ -2758,8 +2819,9 @@ function pinched(body, picture) {
 // anything; what it makes of an answer, to `draw`, with its `seq`; and
 // how it shows nothing.
 const LOOKS = {
-  // A terminal's last lines, plain, kept at their end unless the human
-  // scrolled up.
+  // A terminal's last lines, or the lines of a list, of the Mac's
+  // windows or of the Android devices: plain, kept at their end unless
+  // the human scrolled up.
   text() {
     const text = el("pre", { class: "terminal" });
     const body = el("div", { class: "files" }, text);
@@ -2809,9 +2871,9 @@ const LOOKS = {
 };
 
 // Shows a tab of the Mac's stage that only the window has over the page,
-// as the window shows it now: a terminal's last lines, or a picture of a
-// page, a Mac window or an Android device (see `LOOKS`), by how the tab
-// is `seen`. The page looks at it with one request at a time (see
+// as the window shows it now: a terminal's last lines, the Mac's windows
+// or the Android devices listed, or a picture of a page, a Mac window or
+// an Android device (see `LOOKS`), by how the tab is `seen`. The page looks at it with one request at a time (see
 // `/stage/look`), each naming what the one before was told, `seq`, which
 // coxd answers once the tab shows something else; it asks nothing while
 // the page is hidden, or once the view is closed. The bar says how the
@@ -2908,14 +2970,9 @@ function openLook(tab, whose) {
   look();
 }
 
-// The kinds of tab seen as text that the window tells as they go, which
-// open while a window runs.
-const LIVE = new Set(["terminal"]);
-
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
 // phone sees it, `seen`: each in the viewer the page has for it already,
 // or, for text and pictures only the window has, in one that follows it.
-// What coxd does not read yet opens nothing here.
 const SEEN = {
   markdown: openTabText,
   read: openTabText,
@@ -2939,9 +2996,10 @@ const SEEN = {
     shut(document.getElementById("stage"));
     location.hash = SIDES.activity;
   },
+  files: openTree,
+  flow: openFlow,
   picture: openLook,
   text: openLook,
-  later: null,
 };
 
 // A tab of the stage `told`, of what `whose` names, as a row: its kind,
@@ -2952,8 +3010,8 @@ const SEEN = {
 // which then opens so.
 function stageRow(tab, told, whose) {
   const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
-  const live = { text: LIVE.has(tab.kind), picture: true }[tab.seen];
-  const shows = live === undefined ? true : told.window && live;
+  const live = tab.seen === "text" || tab.seen === "picture";
+  const shows = !live || told.window;
   const opens = SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : tried;
   const kind = TAB_KINDS[tab.kind] || tab.kind;
   const of = tab.of === null ? null
@@ -2970,32 +3028,54 @@ function stageRow(tab, told, whose) {
     words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")));
 }
 
+// Reads the tabs of the stage shown again, while one is shown: called as
+// coxd says a stage changed.
+let stageChanged = null;
+
 // Shows the tabs of the Mac's stage over the chat, or over the list: of
 // what `whose` names, where the chat shown works, unless given, or a
 // project, as `project=<n>`; in the window's order, as coxd keeps them,
-// whether a window runs or not, which the bar says.
+// whether a window runs or not, which the bar says. It follows the
+// window: as coxd says a stage changed, it reads the tabs again, one
+// reading at a time.
 function openStage(whose = `kept=${chat.kept}`) {
   const list = el("div", { class: "files" }, el("p", { class: "empty" }, "Reading the stage…"));
   const state = el("span", { class: "state", hidden: true }, "Window closed");
   let tag = null;
-  const read = () => fetch(`/stage?${whose}`)
-    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
-    .then((told) => {
-      if (told.tag === tag) return;
-      tag = told.tag;
-      state.hidden = told.window;
-      list.replaceChildren(told.tabs.length
-        ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
-        : el("p", { class: "empty" }, "No tabs"));
-    })
-    .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); });
+  let reading = false;
+  let stale = false;
+  const read = () => {
+    if (reading) { stale = true; return; }
+    reading = true;
+    fetch(`/stage?${whose}`)
+      .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.statusText))))
+      .then((told) => {
+        if (told.tag === tag) return;
+        tag = told.tag;
+        state.hidden = told.window;
+        list.replaceChildren(told.tabs.length
+          ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
+          : el("p", { class: "empty" }, "No tabs"));
+      })
+      .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); })
+      .finally(() => {
+        reading = false;
+        if (stale) { stale = false; read(); }
+      });
+  };
+  const close = () => {
+    if (stageChanged === changed) stageChanged = null;
+    shut(viewer);
+  };
   const viewer = el("div", { id: "stage", role: "dialog", "aria-label": "Stage" },
     el("div", { class: "bar" },
-      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: () => shut(viewer) }, "‹"),
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: close }, "‹"),
       el("span", { class: "page" }, "Stage"),
       state,
       el("button", { type: "button", class: "icon-button", "aria-label": "Read again", onclick: read }, "↻")),
     list);
+  const changed = () => { if (viewer.isConnected) read(); };
+  stageChanged = changed;
   document.getElementById("stage")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);

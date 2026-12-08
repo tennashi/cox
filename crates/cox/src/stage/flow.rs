@@ -385,9 +385,7 @@ fn read(
     logs: Option<&std::path::Path>,
     call: &str,
 ) -> Result<Shown, String> {
-    let logs = logs.ok_or_else(|| {
-        "Cox keeps no log of this run, so the flow of the call cannot be read".to_owned()
-    })?;
+    let logs = logs.ok_or_else(|| flow::NO_LOGS.to_owned())?;
     let flow = flow::read(logs, call)?;
     let changed: HashMap<PathBuf, (usize, usize)> = changes::read(root)
         .ok()

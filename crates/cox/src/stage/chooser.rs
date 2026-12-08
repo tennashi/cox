@@ -29,6 +29,7 @@ use coxd::repositories::Checkout;
 use coxd::theme::{
     ACCENT, ASKING, BORDER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, UI_FONT,
 };
+pub(crate) use coxd::tree::name_of;
 
 /// How tall a button that opens a menu under the repositories is.
 pub(crate) const MENU_BUTTON_HEIGHT: f32 = 26.;
@@ -435,12 +436,4 @@ fn where_is(checkout: &Path, folder: &Path) -> String {
             || shortened(checkout),
             |within| within.display().to_string(),
         )
-}
-
-/// The name of `folder`, its last part's.
-pub(crate) fn name_of(folder: &Path) -> String {
-    folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }

@@ -7,15 +7,18 @@
 //! order, each by the name the window gave it, with what kind of tab it
 //! is, what it goes by, the chat it is of, and how the phone sees it (see
 //! [`KeptTab::seeing`]), which the page chooses what draws it by. What
-//! coxd reads itself, as a file, what changed, a diagram or the map, the
-//! page reads whether a window runs or not; what only the window has, as
-//! a page's picture or a terminal's text, it lists, and says whether a
-//! window runs.
+//! coxd reads itself, as a file, what changed, a diagram, the map, the
+//! tree of files or the flow of a tool call, the page reads whether a
+//! window runs or not; what only the window has, as a page's picture or
+//! a terminal's text, it lists, and says whether a window runs.
 //!
 //! The page reads a tab on `/stage/read?…&tab=<name>`. It names the tab,
 //! never a file or an address: coxd finds the tab among those kept and
 //! reads what the tab itself is kept by, so that a paired phone reads
-//! what the stage shows and nothing else of the Mac.
+//! what the stage shows and nothing else of the Mac. But below the tab
+//! of the tree of files, where it names a folder or a file the tree
+//! shows, `&path=<path>`, from the tree's top: what coxd takes from no
+//! one's word (see [`tree_told`]).
 //!
 //! What only the window has, the page looks at on
 //! `/stage/look?…&tab=<name>&after=<seq>`, which coxd asks the window
@@ -27,7 +30,7 @@
 //! page says it draws it, `&width=<pixels>`.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use base64::Engine as _;
 use cox_core::tabs::{KeptTab, Lines, OnBranch, Seeing, TabId};
@@ -41,7 +44,9 @@ use super::{
 };
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
+use crate::logs::flow;
 use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
+use crate::tree::{self, Choice};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
 /// lines: a file of one long line is cut too.
@@ -86,7 +91,9 @@ impl Page {
 
     /// What the tab `request` names shows, `?kept=<number>` or
     /// `?project=<number>`, and `&tab=<name>`, as coxd reads it itself
-    /// (see [`read`]), or 404 for a tab the stage has no more.
+    /// (see [`read`]), or 404 for a tab the stage has no more; of the
+    /// tree of files, the folder or the file at `&path=<path>` from its
+    /// top, or the top itself.
     pub(super) async fn stage_read(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
@@ -102,7 +109,8 @@ impl Page {
             return answer(StatusCode::NOT_FOUND, TEXT, "No such tab");
         };
         let tab = staged.tabs.tabs.swap_remove(place);
-        read(tab, staged.folder).await
+        let below = text_asked(request, "path").unwrap_or_default();
+        read(tab, staged.folder, staged.logs, below).await
     }
 
     /// What the tab `request` names shows in the window now,
@@ -327,11 +335,20 @@ fn told(staged: &Staged, passed: &BTreeSet<u16>) -> String {
 ///   `error`;
 /// - the map: where it is open, `at`, as the Map page's address has it
 ///   after `#`;
-/// - what only the window has, or coxd does not read yet: nothing more.
+/// - the tree of files: what is at `below`, a path from its top, the
+///   phone's own word (see [`tree_told`]);
+/// - the flow of a tool call: its steps, as the runs kept in `logs` have
+///   them (see [`flow_told`]), or an `error`;
+/// - what only the window has: nothing more.
 ///
 /// But a diagram, which is told as the SVG itself, as `/diagram` draws
 /// it.
-async fn read(tab: KeptTab, folder: std::path::PathBuf) -> Response<Body> {
+async fn read(
+    tab: KeptTab,
+    folder: PathBuf,
+    logs: Option<PathBuf>,
+    below: String,
+) -> Response<Body> {
     let (_, label) = named(&tab, &folder);
     let seeing = tab.seeing();
     let seen = seeing.name();
@@ -352,9 +369,34 @@ async fn read(tab: KeptTab, folder: std::path::PathBuf) -> Response<Body> {
             .await
         }
         Seeing::Map { at } => Ok(serde_json::json!({ "at": at })),
-        Seeing::Activity | Seeing::Picture | Seeing::Text | Seeing::Later => {
-            Ok(serde_json::json!({}))
+        Seeing::Files {
+            checkouts,
+            branches,
+            shown,
+        } => {
+            let (checkouts, branches) = (checkouts.to_vec(), branches.to_vec());
+            let shown = shown.map(str::to_owned);
+            let stage = folder.clone();
+            let told = tokio::task::spawn_blocking(move || {
+                let choice = Choice {
+                    checkouts: &checkouts,
+                    branches: &branches,
+                    shown: shown.as_deref(),
+                };
+                tree_told(&choice.shown_in(&stage), &below)
+            })
+            .await;
+            match told {
+                Ok(Ok(told)) => Ok(told),
+                Ok(Err((status, why))) => return answer(status, TEXT, why),
+                Err(error) => Err(error),
+            }
         }
+        Seeing::Flow { call } => {
+            let call = call.to_owned();
+            tokio::task::spawn_blocking(move || flow_told(logs.as_deref(), &call)).await
+        }
+        Seeing::Activity | Seeing::Picture | Seeing::Text => Ok(serde_json::json!({})),
     };
     match told {
         Ok(mut told) => {
@@ -370,29 +412,158 @@ async fn read(tab: KeptTab, folder: std::path::PathBuf) -> Response<Body> {
 /// the page is told it: the part of it [`within`] gives for `lines`, or
 /// why it cannot be shown.
 async fn text_told(
-    path: std::path::PathBuf,
+    path: PathBuf,
     lines: Option<Lines>,
     branch: Option<OnBranch>,
 ) -> Result<serde_json::Value, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || {
-        let text = match &branch {
-            Some(on) => read_on_branch(&path, on),
-            None => on_disk(&path),
-        };
-        match text {
-            Ok(text) => {
-                let (from, text, cut) = within(&text, lines);
-                serde_json::json!({
-                    "from": from,
-                    "lines": lines.map(|lines| [lines.first, lines.last]),
-                    "text": text,
-                    "cut": cut,
-                })
-            }
-            Err(error) => serde_json::json!({ "error": error }),
+    tokio::task::spawn_blocking(move || text_of(&path, lines, branch.as_ref())).await
+}
+
+/// What [`text_told`] tells; slow, as it reads the disk or runs Git.
+fn text_of(path: &Path, lines: Option<Lines>, branch: Option<&OnBranch>) -> serde_json::Value {
+    let text = match branch {
+        Some(on) => read_on_branch(path, on),
+        None => on_disk(path),
+    };
+    match text {
+        Ok(text) => {
+            let (from, text, cut) = within(&text, lines);
+            serde_json::json!({
+                "from": from,
+                "lines": lines.map(|lines| [lines.first, lines.last]),
+                "text": text,
+                "cut": cut,
+            })
         }
+        Err(error) => serde_json::json!({ "error": error }),
+    }
+}
+
+/// The flow of the tool call `call` through Cox, as the page is told
+/// it, read from the newest of the runs kept in `logs` that names it
+/// (see [`flow::read`]): the `call`, its `title`, if the agent gave it
+/// one, the file of the `run`, by its name, and its `steps`, in order,
+/// each how many milliseconds `after` the first it was taken, the lanes
+/// it goes `from` and `to`, by their names, what was `said`, and the
+/// `file` and `line` of Cox's code it was taken at, if the log says; or
+/// an `error`, why it cannot be read. Slow, as it reads the runs.
+fn flow_told(logs: Option<&Path>, call: &str) -> serde_json::Value {
+    let read = logs
+        .ok_or_else(|| flow::NO_LOGS.to_owned())
+        .and_then(|logs| flow::read(logs, call));
+    let flow = match read {
+        Ok(flow) => flow,
+        Err(error) => return serde_json::json!({ "error": error }),
+    };
+    let steps: Vec<_> = flow
+        .steps
+        .iter()
+        .map(|step| {
+            serde_json::json!({
+                "after": u64::try_from(step.after.as_millis()).unwrap_or(u64::MAX),
+                "from": step.from.name(),
+                "to": step.to.name(),
+                "said": step.said,
+                "file": step.source.as_ref().map(|source| source.file.display().to_string()),
+                "line": step.source.as_ref().map(|source| source.line),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "call": flow.call,
+        "title": flow.title,
+        "run": tree::name_of(&flow.run),
+        "steps": steps,
     })
-    .await
+}
+
+/// The parts of the path `said` below the top of a tree, as a phone
+/// names a folder or a file of it: none for the top itself. Nothing for
+/// what is no such path: one from the file system's top, or one that
+/// goes up, as with `..`.
+fn below(said: &str) -> Option<Vec<&str>> {
+    Path::new(said)
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What is at `said`, a path from the top of the tree of files that
+/// shows `root`, as the page is told it. The path is the phone's own
+/// word, the one thing it names below a tab, so it is followed from the
+/// top down through what the tree lists at each step, and no other way:
+/// what the tree leaves out, as what Git ignores and Git's own folder,
+/// is not there for the phone either.
+///
+/// - A folder: the tree's `root`, by its name, the `path`, and its
+///   `entries`, in the tree's order, each its `name` and whether it is a
+///   `folder`.
+/// - A file: `root`, `path`, whether it is `markdown`, and its text, as
+///   a tab of a file tells it (see [`text_of`]).
+/// - Either, when it cannot be listed or shown: an `error` in their
+///   place.
+///
+/// Of a branch no checkout has, both are read from Git, never from the
+/// disk. Slow, as it reads the disk or runs Git.
+///
+/// # Errors
+///
+/// - 400, for what is no path below the top (see [`below`]);
+/// - 404, for what the tree does not list;
+/// - 403, for what is outside the top once the file system resolves
+///   its links.
+fn tree_told(root: &tree::Root, said: &str) -> Result<serde_json::Value, Refused> {
+    let parts = below(said).ok_or((StatusCode::BAD_REQUEST, "No path below the tab's folder"))?;
+    let commit = tree::commit_of(root);
+    let unlisted = |error: String| serde_json::json!({ "root": root.name(), "path": parts.join("/"), "error": error });
+    let mut at = root.top().to_owned();
+    let mut folder = true;
+    for part in &parts {
+        if !folder {
+            return Err((StatusCode::NOT_FOUND, "No such file"));
+        }
+        let listed = match tree::list(root, commit.as_deref(), &at) {
+            Ok(listed) => listed,
+            Err(error) => return Ok(unlisted(error)),
+        };
+        let entry = listed
+            .into_iter()
+            .find(|entry| entry.name == *part)
+            .ok_or((StatusCode::NOT_FOUND, "No such file"))?;
+        (at, folder) = (entry.path, entry.is_folder);
+    }
+    if root.branch().is_none() {
+        let resolved =
+            std::fs::canonicalize(&at).map_err(|_| (StatusCode::NOT_FOUND, "No such file"))?;
+        if !resolved.starts_with(root.top()) {
+            return Err((StatusCode::FORBIDDEN, "It is outside the tab's folder"));
+        }
+    }
+    let mut told = if folder {
+        match tree::list(root, commit.as_deref(), &at) {
+            Ok(listed) => {
+                let entries: Vec<_> = listed
+                    .iter()
+                    .map(|entry| serde_json::json!({ "name": entry.name, "folder": entry.is_folder }))
+                    .collect();
+                serde_json::json!({ "entries": entries })
+            }
+            Err(error) => return Ok(unlisted(error)),
+        }
+    } else {
+        let mut told = text_of(&at, None, root.branch());
+        told["markdown"] = at
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+            .into();
+        told
+    };
+    told["root"] = root.name().into();
+    told["path"] = parts.join("/").into();
+    Ok(told)
 }
 
 /// What the file at `path` on disk says, or why it cannot be shown, as a
@@ -440,7 +611,6 @@ fn within(text: &str, lines: Option<Lines>) -> (usize, &str, bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use cox_core::tabs::KeptTabs;
@@ -510,6 +680,7 @@ mod tests {
         Staged {
             folder: folder.to_path_buf(),
             window,
+            logs: None,
             tabs: tabs(serde_json::json!({
                 "tabs": [
                     {"markdown": {"path": at("notes.md")}},
@@ -583,8 +754,8 @@ mod tests {
                     (11, "android", "Pixel", "picture"),
                     (12, "mac_windows", "Mac windows", "text"),
                     (13, "android_devices", "Android devices", "text"),
-                    (14, "flow", "Flow", "later"),
-                    (15, "files", "Files", "later"),
+                    (14, "flow", "Flow", "flow"),
+                    (15, "files", "Files", "files"),
                 ]
             );
             // Each is of the chat that opened it, by the number it is
@@ -848,9 +1019,8 @@ mod tests {
                 activity,
                 serde_json::json!({ "seen": "activity", "label": "Activity" })
             );
-            // What only the window has, and what coxd does not read yet,
-            // says how it is seen and no more.
-            for (tab, seen) in [(34, "picture"), (32, "text"), (27, "later"), (26, "later")] {
+            // What only the window has says how it is seen and no more.
+            for (tab, seen) in [(34, "picture"), (32, "text")] {
                 let told = json(port, &mut heard, &read(tab), &staged).await;
                 assert_eq!(told["seen"], seen, "{tab}");
                 assert_eq!(told.as_object().unwrap().len(), 2, "{told}");
@@ -875,37 +1045,350 @@ mod tests {
             .expect("the page answers in time");
     }
 
+    /// Runs Git in `folder`, with no settings of the human's.
+    fn git(folder: &Path, arguments: &[&str]) {
+        let done = std::process::Command::new("git")
+            .args(arguments)
+            .current_dir(folder)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{arguments:?}: {done:?}");
+    }
+
+    /// Commits every file of the repository at `folder`.
+    fn commit(folder: &Path, message: &str) {
+        git(folder, &["add", "--all"]);
+        git(
+            folder,
+            &[
+                "-c",
+                "user.name=Cox",
+                "-c",
+                "user.email=cox@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    /// A stage of `folder` whose one tab is the tree of files, as `kept`
+    /// keeps what it chose, with no window.
+    fn tree_alone(folder: &Path, kept: &serde_json::Value) -> Staged {
+        Staged {
+            folder: folder.to_path_buf(),
+            window: false,
+            logs: None,
+            tabs: tabs(serde_json::json!({ "tabs": [{ "files": kept }], "shown": 0 })),
+        }
+    }
+
+    /// The names of the entries `told` lists, a folder's with `/` after.
+    fn entries(told: &serde_json::Value) -> Vec<String> {
+        told["entries"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no entries: {told}"))
+            .iter()
+            .map(|entry| {
+                let name = entry["name"].as_str().unwrap();
+                if entry["folder"] == true {
+                    format!("{name}/")
+                } else {
+                    name.to_owned()
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn lists_the_tree_of_files_a_folder_at_a_time_and_reads_a_file_of_it() {
+        let folder = TempDir::new();
+        std::fs::create_dir_all(folder.join("src/ui")).unwrap();
+        std::fs::write(folder.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(folder.join("src/ui/input.rs"), "// input\n").unwrap();
+        std::fs::write(folder.join("README.md"), "# Read me\n").unwrap();
+        std::fs::write(folder.join("b.txt"), "b\n").unwrap();
+        std::fs::write(folder.join(".gitignore"), "/target\n").unwrap();
+        std::fs::create_dir(folder.join("target")).unwrap();
+        std::fs::write(folder.join("target/built"), "x").unwrap();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let read = |path: &str| format!("/stage/read?kept=12&tab=1&path={path}");
+            // With a window or without one, as coxd reads it itself.
+            for window in [false, true] {
+                let staged = Staged {
+                    window,
+                    ..tree_alone(&folder, &serde_json::json!({ "open": [] }))
+                };
+                let top = json(port, &mut heard, "/stage/read?kept=12&tab=1", &staged).await;
+                assert_eq!(top["seen"], "files");
+                assert_eq!(top["path"], "");
+                assert_eq!(top["root"], tree::name_of(&folder));
+                // Folders first, then files, whatever their case; what
+                // Git ignores is left out.
+                assert_eq!(entries(&top), ["src/", ".gitignore", "b.txt", "README.md"]);
+
+                let inner = json(port, &mut heard, &read("src"), &staged).await;
+                assert_eq!(inner["path"], "src");
+                assert_eq!(entries(&inner), ["ui/", "main.rs"]);
+                let deeper = json(port, &mut heard, &read("src%2Fui"), &staged).await;
+                assert_eq!(entries(&deeper), ["input.rs"]);
+
+                let file = json(port, &mut heard, &read("src/main.rs"), &staged).await;
+                assert_eq!(
+                    file,
+                    serde_json::json!({
+                        "seen": "files", "label": "Files", "root": tree::name_of(&folder),
+                        "path": "src/main.rs", "markdown": false, "from": 1, "lines": null,
+                        "text": "fn main() {}\n", "cut": false,
+                    })
+                );
+                let page = json(port, &mut heard, &read("README.md"), &staged).await;
+                assert_eq!(page["markdown"], true);
+                assert_eq!(page["text"], "# Read me\n");
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn reads_nothing_the_tree_does_not_show_under_its_top() {
+        let outside = TempDir::new();
+        std::fs::write(outside.join("secret.txt"), "secret\n").unwrap();
+        let folder = TempDir::new();
+        std::fs::create_dir(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(folder.join(".gitignore"), "/ignored\n").unwrap();
+        std::fs::create_dir(folder.join("ignored")).unwrap();
+        std::fs::write(folder.join("ignored/key"), "key\n").unwrap();
+        std::fs::create_dir(folder.join(".git")).unwrap();
+        std::fs::write(folder.join(".git/config"), "[core]\n").unwrap();
+        std::os::unix::fs::symlink(&*outside, folder.join("out")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), folder.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(folder.join("src"), folder.join("inside")).unwrap();
+        let above = format!(
+            "..%2F{}%2Fsecret.txt",
+            outside.file_name().unwrap().to_str().unwrap()
+        );
+        let whole = outside
+            .join("secret.txt")
+            .display()
+            .to_string()
+            .replace('/', "%2F");
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let staged = tree_alone(&folder, &serde_json::json!({ "open": [] }));
+            let refused = [
+                // Up from the top, wherever in the path.
+                ("..", "400"),
+                (above.as_str(), "400"),
+                ("src%2F..%2F..", "400"),
+                ("src%2F..%2Fsrc%2Fmain.rs", "400"),
+                // From the file system's top.
+                ("%2Fetc%2Fpasswd", "400"),
+                (whole.as_str(), "400"),
+                // Through a link out of the top: to a folder, into it,
+                // and to a file.
+                ("out", "403"),
+                ("out%2Fsecret.txt", "403"),
+                ("link.txt", "403"),
+                // What the tree leaves out, and what is not there.
+                ("ignored", "404"),
+                ("ignored%2Fkey", "404"),
+                (".git%2Fconfig", "404"),
+                ("src%2Fnone.rs", "404"),
+                ("src%2Fmain.rs%2Fmore", "404"),
+            ];
+            for (path, status) in refused {
+                let asked_for = format!("/stage/read?kept=12&tab=1&path={path}");
+                let (top, body) = asked(port, &mut heard, &asked_for, &staged).await;
+                assert!(
+                    top.starts_with(&format!("HTTP/1.1 {status}")),
+                    "{path}: {top}"
+                );
+                assert!(
+                    !body.contains("secret") && !body.contains("key\n"),
+                    "{path}: {body}"
+                );
+            }
+            // A link that stays under the top is a folder of the tree.
+            let inside = json(
+                port,
+                &mut heard,
+                "/stage/read?kept=12&tab=1&path=inside",
+                &staged,
+            )
+            .await;
+            assert_eq!(entries(&inside), ["main.rs"]);
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn reads_a_file_of_a_folder_reached_through_a_link() {
+        let folder = TempDir::new();
+        std::fs::create_dir(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let links = TempDir::new();
+        std::os::unix::fs::symlink(&*folder, links.join("project")).unwrap();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let staged = tree_alone(&links.join("project"), &serde_json::json!({ "open": [] }));
+            let file = json(
+                port,
+                &mut heard,
+                "/stage/read?kept=12&tab=1&path=src%2Fmain.rs",
+                &staged,
+            )
+            .await;
+            assert_eq!(file["text"], "fn main() {}\n", "{file}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn lists_the_directory_the_tab_chose_and_a_branch_from_git_alone() {
+        let project = TempDir::new();
+        let app = project.join("directories/app");
+        let lib = project.join("directories/lib");
+        for (repository, file) in [(&app, "app.rs"), (&lib, "lib.rs")] {
+            std::fs::create_dir_all(repository).unwrap();
+            std::fs::write(repository.join(file), "// main\n").unwrap();
+            git(repository, &["init", "--quiet", "--initial-branch=main"]);
+            commit(repository, "First");
+        }
+        // A branch of `app` no checkout has, with a file of its own; and
+        // a file on disk the branch has not.
+        git(&app, &["checkout", "--quiet", "-b", "side"]);
+        std::fs::create_dir(app.join("docs")).unwrap();
+        std::fs::write(app.join("docs/side.md"), "# Side\n").unwrap();
+        commit(&app, "Side");
+        git(&app, &["checkout", "--quiet", "main"]);
+        std::fs::write(app.join("disk.txt"), "on disk\n").unwrap();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let read = |path: &str| format!("/stage/read?kept=12&tab=1&path={path}");
+
+            // Nothing chosen: the first directory, in its own checkout.
+            let first = tree_alone(&project, &serde_json::json!({ "open": [] }));
+            let told = json(port, &mut heard, &read(""), &first).await;
+            assert_eq!(told["root"], "app");
+            assert_eq!(entries(&told), ["app.rs", "disk.txt"]);
+
+            let chosen = tree_alone(&project, &serde_json::json!({ "open": [], "shown": "lib" }));
+            let told = json(port, &mut heard, &read(""), &chosen).await;
+            assert_eq!(told["root"], "lib");
+            assert_eq!(entries(&told), ["lib.rs"]);
+
+            let branch = tree_alone(
+                &project,
+                &serde_json::json!({ "open": [], "branches": [["app", "side"]], "shown": "app" }),
+            );
+            let told = json(port, &mut heard, &read(""), &branch).await;
+            assert_eq!(told["root"], "side");
+            assert_eq!(entries(&told), ["docs/", "app.rs"]);
+            let file = json(port, &mut heard, &read("docs/side.md"), &branch).await;
+            assert_eq!(file["text"], "# Side\n");
+            assert_eq!(file["markdown"], true);
+            // What is on disk and not of the branch is not there.
+            for gone in ["disk.txt", ".git%2Fconfig", ".git"] {
+                let (top, _) = asked(port, &mut heard, &read(gone), &branch).await;
+                assert!(top.starts_with("HTTP/1.1 404"), "{gone}: {top}");
+            }
+            let (top, _) = asked(port, &mut heard, &read("..%2Flib%2Flib.rs"), &branch).await;
+            assert!(top.starts_with("HTTP/1.1 400"), "{top}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reads_the_flow_of_a_tool_call_from_the_runs_kept() {
+        let logs = TempDir::new();
+        std::fs::write(
+            logs.join("20261101T100000Z-1.jsonl"),
+            flow::tests::a_run().join("\n"),
+        )
+        .unwrap();
+        let folder = TempDir::new();
+        let flow_of = |call: &str, window: bool, logs: Option<&Path>| Staged {
+            folder: folder.to_path_buf(),
+            window,
+            logs: logs.map(Path::to_path_buf),
+            tabs: tabs(serde_json::json!({ "tabs": [{ "flow": { "call": call } }], "shown": 0 })),
+        };
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let path = "/stage/read?kept=12&tab=1";
+            // With a window or without one, as coxd reads it itself.
+            for window in [false, true] {
+                let staged = flow_of("call-1", window, Some(&logs));
+                let told = json(port, &mut heard, path, &staged).await;
+                assert_eq!(told["seen"], "flow");
+                assert_eq!(told["call"], "call-1");
+                assert_eq!(told["title"], "Show the map");
+                assert_eq!(told["run"], "20261101T100000Z-1.jsonl");
+                let steps = told["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 7);
+                assert_eq!(steps[0]["after"], 0);
+                assert_eq!(steps[0]["from"], "agent");
+                assert_eq!(steps[0]["to"], "agent thread");
+                assert_eq!(
+                    steps[0]["said"],
+                    "the agent says it calls `Show the map`, pending"
+                );
+                assert_eq!(steps[3]["after"], 3);
+                assert_eq!(steps[3]["to"], "window");
+                assert!(steps[3]["file"].is_string(), "{}", steps[3]);
+                assert!(steps[3]["line"].is_u64(), "{}", steps[3]);
+            }
+
+            // A call no run names, and a Cox that keeps no log, say why
+            // there is no flow, where its steps would be.
+            for staged in [
+                flow_of("call-9", false, Some(&logs)),
+                flow_of("call-1", false, None),
+            ] {
+                let told = json(port, &mut heard, path, &staged).await;
+                assert_eq!(told["seen"], "flow");
+                assert!(told["error"].is_string(), "{told}");
+                assert!(told.get("steps").is_none(), "{told}");
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn reads_what_changed_in_the_folder_the_tab_is_of() {
         let folder = TempDir::new();
-        let git = |arguments: &[&str]| {
-            let done = std::process::Command::new("git")
-                .args(arguments)
-                .current_dir(&*folder)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .output()
-                .unwrap();
-            assert!(done.status.success(), "{arguments:?}: {done:?}");
-        };
         std::fs::write(folder.join("a.txt"), "one\n").unwrap();
-        git(&["init", "--quiet"]);
-        git(&["add", "--all"]);
-        git(&[
-            "-c",
-            "user.name=Cox",
-            "-c",
-            "user.email=cox@example.com",
-            "commit",
-            "--quiet",
-            "-m",
-            "First",
-        ]);
+        git(&folder, &["init", "--quiet", "--initial-branch=main"]);
+        commit(&folder, "First");
         std::fs::write(folder.join("a.txt"), "one\ntwo\n").unwrap();
         let staged = Staged {
             // The stage is of another folder than the tab reads.
             folder: PathBuf::from("/elsewhere"),
             window: false,
+            logs: None,
             tabs: tabs(serde_json::json!({
                 "tabs": [{"changes": {"folder": folder.display().to_string()}}],
                 "shown": 0,

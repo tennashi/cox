@@ -29,7 +29,7 @@
 //! its branch, then its branches no checkout has. The files of such a
 //! branch are not on disk: the tree lists them from Git, read-only, as
 //! they are at the commit the branch is at, and lists them again as the
-//! branch moves (see [`root`]). A file chosen there opens on a tab of
+//! branch moves (see [`coxd::tree`]). A file chosen there opens on a tab of
 //! code of its own, which says the branch (see [`FileAt`]). As the
 //! branch is gone, or a checkout has it, the tree shows that checkout,
 //! or else the directory's own. At first the tree shows the first directory,
@@ -50,18 +50,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-mod root;
-
 use cox_core::tabs::{KeptTab, OnBranch};
 use cox_editor::files::Listed;
 use cox_git::changes::How;
 use coxd::repositories::{self, Checkout};
+use coxd::tree::{self as root, Choice, Directory, canonical, directories_of, root_at};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     Global, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 
-pub use self::root::Root;
 use crate::stage::chooser::{
     self, Chip, Chooser, Menus, checkout_button, checkouts_menu, chips, under,
 };
@@ -75,6 +73,7 @@ use coxd::theme::{
     ACCENT, ACCENT_GROUND, BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND, HOVER,
     SURFACE, chat_color,
 };
+pub use coxd::tree::Root;
 
 pub(crate) const KEY_CONTEXT: &str = "Tree";
 
@@ -123,10 +122,6 @@ const BRANCH_TAG: &str = "read-only";
 /// The one menu above the tree: the checkouts of the directory shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CheckoutsMenu;
-
-/// A directory of the project, by its name, with its checkouts, and its
-/// branches no checkout has (see [`repositories::checkouts`]).
-type Directory = (String, Vec<Checkout>);
 
 /// What tells the tree which files the agent of each chat of the
 /// project wrote, by the chat's key, by the paths the agent named them
@@ -471,81 +466,19 @@ impl Tree {
     }
 
     /// The folder to show, as the human chose it, of the directories as
-    /// the tree last listed them, or found them until then.
+    /// the tree last listed them, or found them until then (see
+    /// [`Choice::root`]).
     fn chosen_root(&self) -> Root {
-        let has = |name: &str| match &self.directories {
-            Some(directories) => directories.iter().any(|(listed, _)| listed == name),
-            None => self.found.iter().any(|(found, _)| found == name),
-        };
-        let first = || match &self.directories {
-            Some(directories) => directories.first().map(|(name, _)| name.clone()),
-            None => self.found.first().map(|(name, _)| name.clone()),
-        };
-        let directory = match &self.shown {
-            Some(name) if has(name) => Some(name.clone()),
-            _ => first(),
-        };
-        directory.map_or_else(
-            || Root::Folder(self.folder.clone()),
-            |name| self.root_of(&name),
-        )
+        self.choice()
+            .root(&self.folder, self.directories.as_deref(), &self.found)
     }
 
-    /// What to show of the directory `name`: the branch the human chose
-    /// of it, while no checkout has it, or else the checkout that has it;
-    /// or else the checkout they chose, while it is one of its checkouts;
-    /// or else its own.
-    fn root_of(&self, name: &str) -> Root {
-        let own = canonical(&self.folder.join(coxd::settings::DIRECTORIES).join(name));
-        let listed = self
-            .directories
-            .iter()
-            .flatten()
-            .find(|(listed, _)| listed == name)
-            .map(|(_, checkouts)| checkouts);
-        let branch = self
-            .branches
-            .iter()
-            .find(|(chosen, _)| chosen == name)
-            .map(|(_, branch)| branch);
-        if let Some(branch) = branch {
-            let Some(checkouts) = listed else {
-                // As kept, until the directory is listed.
-                return Root::Branch(OnBranch {
-                    repository: own,
-                    branch: branch.clone(),
-                });
-            };
-            let found = checkouts
-                .iter()
-                .find(|checkout| {
-                    checkout.branch() == Some(branch) || checked_out(checkout) == Some(branch)
-                })
-                .or_else(|| checkouts.first());
-            return found.map_or(Root::Folder(own), root_at);
-        }
-        Root::Folder(self.checkout_of(name, listed, own))
-    }
-
-    /// The folder of the checkout of the directory `name`, whose checkouts
-    /// are `listed`, if listed, to show: the one the human chose, while it
-    /// is one of them, or else its own, `own`.
-    fn checkout_of(&self, name: &str, listed: Option<&Vec<Checkout>>, own: PathBuf) -> PathBuf {
-        let chosen = self
-            .checkouts
-            .iter()
-            .find(|(chosen, _)| chosen == name)
-            .map(|(_, folder)| canonical(folder));
-        match listed {
-            Some(checkouts) => chosen
-                .filter(|chosen| {
-                    checkouts
-                        .iter()
-                        .any(|checkout| checkout.branch().is_none() && checkout.folder() == chosen)
-                })
-                .or_else(|| checkouts.first().map(|own| own.folder().to_owned()))
-                .unwrap_or(own),
-            None => chosen.filter(|chosen| chosen.is_dir()).unwrap_or(own),
+    /// What the human chose the tree to show.
+    fn choice(&self) -> Choice<'_> {
+        Choice {
+            checkouts: &self.checkouts,
+            branches: &self.branches,
+            shown: self.shown.as_deref(),
         }
     }
 
@@ -1323,58 +1256,6 @@ async fn look(this: &gpui::WeakEntity<Tree>, directories: bool, cx: &mut gpui::A
     .is_ok()
 }
 
-/// The directories of the project in `folder` that are repositories, by
-/// their names, each with its checkouts: its own, then its worktrees, then
-/// its branches no checkout has (see [`repositories::listed`]), by their
-/// folders as the file system resolves them.
-fn directories_of(folder: &Path) -> Vec<Directory> {
-    repositories::listed(folder)
-        .into_iter()
-        .filter_map(|(name, checkouts)| {
-            let checkouts = checkouts
-                .into_iter()
-                .map(|mut checkout| {
-                    // As the tree names its folders, to tell which is shown.
-                    match &mut checkout {
-                        Checkout::Own { folder, .. } | Checkout::Branch { folder, .. } => {
-                            *folder = canonical(folder);
-                        }
-                        Checkout::Worktree(worktree) => worktree.path = canonical(&worktree.path),
-                    }
-                    checkout
-                })
-                .collect();
-            Some((name?, checkouts))
-        })
-        .collect()
-}
-
-/// What the tree shows of `checkout`: its folder, or its branch, if no
-/// checkout has it.
-fn root_at(checkout: &Checkout) -> Root {
-    match checkout {
-        Checkout::Branch { folder, name } => Root::Branch(OnBranch {
-            repository: folder.clone(),
-            branch: name.clone(),
-        }),
-        _ => Root::Folder(checkout.folder().to_owned()),
-    }
-}
-
-/// The branch `checkout` has checked out, if it has one.
-fn checked_out(checkout: &Checkout) -> Option<&str> {
-    match checkout {
-        Checkout::Own { branch, .. } => branch.as_deref(),
-        Checkout::Worktree(worktree) => worktree.branch.as_deref(),
-        Checkout::Branch { .. } => None,
-    }
-}
-
-/// `path` as the file system resolves it, or as it is when it cannot.
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-}
-
 impl Tree {
     /// The chooser above the tree, of a project's folder with directories,
     /// once it listed them: the directories by their names, each with what
@@ -1390,7 +1271,9 @@ impl Tree {
             .iter()
             .enumerate()
             .map(|(index, (name, checkouts))| {
-                let root = self.root_of(name);
+                let root = self
+                    .choice()
+                    .root_of(&self.folder, name, self.directories.as_deref());
                 let checkout = checkouts
                     .iter()
                     .find(|checkout| root_at(checkout) == root)
