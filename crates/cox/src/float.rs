@@ -21,10 +21,14 @@
 //! Under its head is the thread's ruler (see [`ruler`]): its wakes on an
 //! axis of time, and under that the wakes it booked that did not go yet.
 //!
+//! The head has the toggle of the human's habits, which fold out under
+//! the wakes booked (see [`habits`]).
+//!
 //! Whether it is open, and where the human put it, are kept across Cox's
 //! runs (see [`Kept`]). It opens when the human opens it, or when it was
 //! open as the window last closed.
 
+pub mod habits;
 pub mod ruler;
 
 use std::cell::Cell;
@@ -98,13 +102,12 @@ const TICKS: Duration = Duration::from_secs(60);
 const LEAVES_IN: Duration = Duration::from_millis(160);
 
 /// Binds the key that summons the float and puts it away, from anywhere
-/// in the window.
+/// in the window, and the key that gives up what is typed of a habit.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new(
-        "secondary-j",
-        ToggleStanding,
-        Some("Workspace"),
-    )]);
+    cx.bind_keys([
+        gpui::KeyBinding::new("secondary-j", ToggleStanding, Some("Workspace")),
+        gpui::KeyBinding::new("escape", habits::GiveUpHabit, Some(habits::HABITS)),
+    ]);
 }
 
 /// Where the float is in the stage's card, and how big, as the human
@@ -318,6 +321,8 @@ pub struct Float {
     ruler: ruler::Ruler,
     /// Draws the ruler again as time passes, once the float was open.
     ticking: Option<Task<()>>,
+    /// What the human does with their habits, under the wakes booked.
+    habits: habits::Panel,
 }
 
 impl Float {
@@ -344,6 +349,7 @@ impl Float {
             leaving: None,
             ruler: ruler::Ruler::default(),
             ticking: None,
+            habits: habits::Panel::default(),
         }
     }
 
@@ -445,7 +451,10 @@ impl Float {
         // Its wakes may have changed with how it stands: one went, or
         // the turn of one ended.
         let changed = self.row != row;
+        let habits = self.habits().len();
         self.row = row;
+        self.show_new_habit(habits);
+        self.follow_habit_edited(window, cx);
         if self.kept.open {
             self.read(cx);
             if changed {
@@ -540,6 +549,9 @@ impl Float {
         if !self.kept.open {
             return;
         }
+        // An input that is drawn no more does not tell of the keyboard
+        // leaving it in a window that is not the screen's.
+        self.save_habit(window, cx);
         let had_keyboard = self.has_keyboard(window, cx);
         self.kept.open = false;
         self.held = None;
@@ -647,6 +659,28 @@ fn dot(pill: Option<Pill>) -> gpui::Div {
     }
 }
 
+/// A small button of a row, or of the head, named `name`, that says
+/// `label`.
+fn row_button(name: String, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    let selector = name.clone();
+    div()
+        .id(SharedString::from(name))
+        .debug_selector(move || selector)
+        .flex_none()
+        .h(px(20.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .text_size(px(TEXT_XS))
+        .text_color(rgb(DIM))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(HOVER)))
+        .child(label.into())
+}
+
 /// The key, as a label.
 fn key_label() -> gpui::Div {
     div()
@@ -663,7 +697,7 @@ fn key_label() -> gpui::Div {
 impl Float {
     /// The float over the stage's card, which has to be `relative`: the
     /// pill while it is put away, the card while it is open.
-    pub fn render(&self, cx: &mut Context<Workspace>) -> AnyElement {
+    pub fn render(&self, window: &Window, cx: &mut Context<Workspace>) -> AnyElement {
         let room = self.card.get().map(|card| card.size);
         let card = Rc::clone(&self.card);
         div()
@@ -683,7 +717,7 @@ impl Float {
             )
             .children(room.into_iter().flat_map(|room| {
                 if self.kept.open {
-                    vec![self.render_card(room, cx)]
+                    vec![self.render_card(room, window, cx)]
                 } else {
                     self.render_pill(room, cx)
                 }
@@ -781,7 +815,8 @@ impl Float {
     }
 
     /// The float's head: Cox's icon, the thread's name, how it stands,
-    /// the key, and `Hide`. A drag of it moves the float.
+    /// the toggle of the human's habits, the key, and `Hide`. A drag of
+    /// it moves the float.
     fn render_head(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
         let hide = div()
             .id("float-hide")
@@ -842,6 +877,7 @@ impl Float {
             .child(dot(self.pill()))
             .children(self.render_says())
             .child(div().flex_1())
+            .child(self.render_habits_toggle(cx))
             .child(key_label())
             .child(hide)
     }
@@ -857,25 +893,11 @@ impl Float {
         let now = jiff::Zoned::now();
         let rows = wakes.iter().map(|wake| {
             let id = wake.id;
-            let remove = div()
-                .id(SharedString::from(format!("float-unbook-{id}")))
-                .debug_selector(move || format!("float-unbook-{id}"))
-                .flex_none()
-                .h(px(20.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .text_size(px(TEXT_XS))
-                .text_color(rgb(DIM))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(HOVER)))
-                .child("Remove")
-                .on_hint_click(cx.listener(move |workspace, _, _, _| {
+            let remove = row_button(format!("float-unbook-{id}"), "Remove").on_hint_click(
+                cx.listener(move |workspace, _, _, _| {
                     workspace.float.unbook(id);
-                }));
+                }),
+            );
             let lit = self.ruler.lit() == Some(id);
             div()
                 .debug_selector(move || format!("float-wake-{id}"))
@@ -926,11 +948,17 @@ impl Float {
         )
     }
 
-    fn render_card(&self, room: Size<Pixels>, cx: &mut Context<Workspace>) -> AnyElement {
+    fn render_card(
+        &self,
+        room: Size<Pixels>,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
         let at = self.kept.place.fitted(room);
         let head = self.render_head(cx);
         let ruler = self.render_ruler(cx);
         let wakes = self.render_wakes(cx);
+        let habits = self.render_habits(at.size.height, window, cx);
         let corner = div()
             .id("float-corner")
             .debug_selector(|| "float-corner".to_owned())
@@ -978,6 +1006,7 @@ impl Float {
             .child(head)
             .child(ruler)
             .children(wakes)
+            .children(habits)
             .child(
                 div()
                     .flex_1()

@@ -158,6 +158,40 @@ fn ruler(told: &mut String, float: &crate::float::Float, bar: gpui::Pixels, now:
     }
 }
 
+/// The human's habits, as the standing thread's `float` lists them:
+/// whether their panel is folded out, each habit, with the human's words
+/// the thread wrote it from when it did, and what the human types there.
+fn habits(told: &mut String, float: &crate::float::Float, cx: &App) {
+    let _ = writeln!(
+        told,
+        "  {}, their panel {}",
+        float.habits_label(),
+        if float.habits_open() {
+            "folded out"
+        } else {
+            "folded away"
+        }
+    );
+    for habit in float.habits() {
+        let says = crate::float::habits::says(habit);
+        let learned = says
+            .learned
+            .map_or_default(|said| format!(", learned from {:?}", text_of(said)));
+        let _ = writeln!(
+            told,
+            "    Habit {}{learned}: {}",
+            habit.id,
+            text_of(says.text)
+        );
+    }
+    if let Some((habit, typed)) = float.habit_edited(cx) {
+        let _ = writeln!(told, "    Editing habit {habit}: {typed:?}");
+    }
+    if let Some(typed) = float.habit_typed(cx) {
+        let _ = writeln!(told, "    New habit: {typed:?}");
+    }
+}
+
 /// The standing thread's float: whether it is open, where the float or
 /// its pill is drawn, for a click, how the thread stands, and, while the
 /// float is open, its input and its conversation.
@@ -215,6 +249,7 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
             text_of(&wake.why)
         );
     }
+    habits(told, float, cx);
     if float.is_open() {
         ruler(told, float, bar, &now);
     }
