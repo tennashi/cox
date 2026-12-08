@@ -2731,6 +2731,8 @@ let stopLooking = null;
 // was not answered; `Window closed` and `Not open on Mac`, where no
 // window, or no stage of the window, shows the tab now, which it asks
 // again after a while; and `Tab closed`, after which it asks no more.
+// Where nothing shows the tab, the view shows no lines either, only the
+// bar's label: lines the Mac no longer shows would read as if it did.
 function openLook(tab, whose) {
   const text = el("pre", { class: "terminal" });
   const body = el("div", { class: "files" }, text);
@@ -2743,6 +2745,10 @@ function openLook(tab, whose) {
     state.textContent = label;
     state.classList.toggle("live", label === "Live");
     text.classList.toggle("still", label !== "Live");
+    if (label !== "Live" && label !== "Paused") {
+      text.textContent = "";
+      seq = 0;
+    }
   };
   const draw = (lines) => {
     const tailed = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
