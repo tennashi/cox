@@ -34,6 +34,11 @@
 //!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
+//! - what it is told of what the human did in a chat directly, not
+//!   through it ([`directly`], [`direct_told`]): of each chat the last,
+//!   with the next line that goes to its agent, once, beside how the
+//!   chat stands then, so that it holds what it says to it; which wakes
+//!   nothing, and settles what was gathered of the chat;
 //! - how it wakes itself: its agent books a wake, once, for a time, to
 //!   look at something ([`Standing::book`], within [`BOOKED_MOST`],
 //!   [`SOONEST`] and [`LATEST`]), which goes as a schedule's does
@@ -55,13 +60,13 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cox_core::entry::{Entry, Wake, WokenBy};
+use cox_core::entry::{self, Entry, Wake, WokenBy};
 use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
 use super::wire::{self, ChatRow, Pill, ProjectPull, Pulse, StandingRow, ToDaemon, Woke};
-use super::{Behind, Project, Slot, Whose, asked, pulls};
+use super::{Behind, Project, Slot, Whose, asked, pulls, working};
 use crate::agent::mcp::When;
 use crate::agent::setup::{Policy, Setup};
 use crate::chat::conversation::{QUIET, State, found_nothing, gist, told_in_turn};
@@ -155,6 +160,22 @@ const TELL_ENDED: &str = "\n\nThe human did not see these chats end, and hears o
 /// How much of what a chat last said the thread's agent is told with its
 /// turn's end, at most, in characters: it reads the rest with `read_chat`.
 const SAID_TOLD: usize = 500;
+
+/// How many chats the human did something in directly the agent is told
+/// of with a line, at most, the last first.
+const DIRECT_TOLD: usize = 8;
+
+/// How much of a line the human wrote in a chat, or of what a chat asked
+/// them, the agent is told with what they did, at most, in characters.
+const WROTE_TOLD: usize = 120;
+
+/// What the human did in the chats directly is told under, with a line.
+/// It is in the thread's prompts, as [`STANCE`] is, and holds none of the
+/// words the window tests' fake agent takes for cues.
+pub(super) const DIRECT: &str = "What the human did in the chats themselves, not through \
+    you, since a line last told you. They know it: never tell it back to them, and it alone is \
+    nothing to report, nor a reason for a wake not to end quietly. Hold what you say of these \
+    chats to it, and to how each stands now:";
 
 /// What the projects are told under, with a line: what [`brief`] tells of
 /// each, and that what it leaves out is not there.
@@ -274,6 +295,310 @@ pub(super) struct Standing {
     /// minute's pass last read them: what its ruler tells the next times
     /// of.
     schedules: Vec<(String, Cron)>,
+    /// Until when its agent was told what the human did in the chats
+    /// directly (see [`direct_told`]): what they did since goes with its
+    /// next line. Not forgotten as its agent starts: it marks what
+    /// happened, which is told once, not how things stand.
+    heard: Timestamp,
+}
+
+/// What the human did last in a chat directly, not through the thread,
+/// and when. How the chat stands is told beside it as it stands when a
+/// line tells it, never as it stood then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Direct {
+    pub at: Timestamp,
+    pub did: Did,
+}
+
+/// What the human did in a chat directly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Did {
+    /// Answered what it asked them: the ask of this number in its
+    /// conversation (see [`asked`]).
+    Answered { ask: usize },
+    /// Wrote it a line, which starts as `said`.
+    Wrote { said: String },
+    /// Stopped its turn.
+    Stopped,
+    /// Marked it done.
+    Resolved,
+    /// Reopened it, marked done.
+    Reopened,
+    /// Archived it.
+    Archived,
+    /// Brought it back from the archive.
+    BroughtBack,
+}
+
+/// What `message`, from the window or a phone, has the human do in a chat
+/// directly, and in which, by its key: nothing unless it is done to one
+/// chat, which is not the thread's, going by `thread` if there is one,
+/// and changes how the chat stands before it is done, as `chat` answers
+/// its slot and whether it is archived. A choice where nothing is asked,
+/// an empty line, stopping a chat that is not at work, and marking done
+/// one that is are none. Each message is named, as in [`takes`], so that
+/// a new one is put on one side before Cox builds.
+pub(super) fn directly<'a>(
+    message: &ToDaemon,
+    thread: Option<u64>,
+    chat: impl Fn(u64) -> Option<(&'a Slot, bool)>,
+) -> Option<(u64, Did)> {
+    let of = |key: u64| chat(key).filter(|_| Some(key) != thread);
+    let did = match message {
+        ToDaemon::Choose { key, .. } | ToDaemon::AnswerQuestion { key, .. } => {
+            let (slot, _) = of(*key)?;
+            let (ask, _) = slot.chat.as_ref()?.conversation().asks_now()?;
+            (*key, Did::Answered { ask })
+        }
+        ToDaemon::Submit {
+            key,
+            text,
+            attached,
+            ..
+        } => {
+            of(*key)?;
+            if !entry::says_something(text, attached) {
+                return None;
+            }
+            let said = starts(text, WROTE_TOLD);
+            (*key, Did::Wrote { said })
+        }
+        ToDaemon::Stop { key } => {
+            let (slot, _) = of(*key)?;
+            if !working(state_of(slot)) {
+                return None;
+            }
+            (*key, Did::Stopped)
+        }
+        ToDaemon::Resolve { key, resolved } => {
+            let (slot, _) = of(*key)?;
+            match (slot.resolved.is_some(), *resolved) {
+                (false, true) => (*key, Did::Resolved),
+                (true, false) => (*key, Did::Reopened),
+                _ => return None,
+            }
+        }
+        ToDaemon::Archive { key, archived } => match (of(*key)?.1, *archived) {
+            (false, true) => (*key, Did::Archived),
+            (true, false) => (*key, Did::BroughtBack),
+            _ => return None,
+        },
+        // What changes nothing of how a chat's work stands.
+        ToDaemon::Shown { .. }
+        | ToDaemon::Watch { .. }
+        | ToDaemon::Rename { .. }
+        | ToDaemon::Set { .. }
+        | ToDaemon::SwitchAgent { .. }
+        | ToDaemon::SetGoal { .. }
+        | ToDaemon::AnswerProposal { .. }
+        | ToDaemon::ChangeProposal { .. }
+        | ToDaemon::AnswerKeep { .. }
+        | ToDaemon::StartSketch { .. }
+        | ToDaemon::EndSketch { .. }
+        | ToDaemon::SaveToWiki { .. }
+        // What is done to the thread alone, or to no chat.
+        | ToDaemon::Float { .. }
+        | ToDaemon::Unbook { .. }
+        | ToDaemon::Pulse { .. }
+        | ToDaemon::Open { .. }
+        | ToDaemon::NewProject
+        | ToDaemon::NewProjectAside
+        | ToDaemon::NewChat { .. }
+        | ToDaemon::StageOf { .. }
+        | ToDaemon::Tabs { .. }
+        | ToDaemon::Ran { .. }
+        | ToDaemon::Seen { .. }
+        | ToDaemon::Prepared { .. }
+        | ToDaemon::Home { .. }
+        | ToDaemon::UnpairPhones
+        | ToDaemon::RenameProject { .. }
+        | ToDaemon::SetAbout { .. }
+        | ToDaemon::CompareWith { .. }
+        | ToDaemon::ArchiveProject { .. }
+        | ToDaemon::DeleteProject { .. }
+        | ToDaemon::Sync { .. }
+        | ToDaemon::Map { .. } => return None,
+    };
+    Some(did)
+}
+
+/// How the chat of `slot` stands as its conversation has it, once read,
+/// which is ahead of the slot until coxd next looks at it.
+fn state_of(slot: &Slot) -> State {
+    slot.chat
+        .as_ref()
+        .map_or(slot.state, |chat| chat.conversation().state())
+}
+
+/// How `text` starts, on one line, cut at `most` characters.
+fn starts(text: &str, most: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(most) {
+        Some((cut, _)) => format!("{}\u{2026}", text[..cut].trim_end()),
+        None => text,
+    }
+}
+
+/// What the human did, `did`, in the chat of `slot`, after "the human",
+/// as the thread's agent is told it: an answer with what was asked and
+/// what they answered, when Cox holds the ask.
+fn did_told(slot: &Slot, did: &Did) -> String {
+    match did {
+        Did::Answered { ask } => {
+            let asked = slot
+                .chat
+                .as_ref()
+                .and_then(|chat| chat.conversation().entries().get(*ask));
+            match asked {
+                Some(Entry::Permission {
+                    title,
+                    options,
+                    chosen: Some(chosen),
+                    ..
+                }) => format!(
+                    "answered what it asked, to allow a tool call (ask {ask}), \"{}\", with \
+                     \"{}\"",
+                    starts(title, WROTE_TOLD),
+                    options.get(*chosen).map_or("", String::as_str)
+                ),
+                Some(Entry::Question {
+                    message,
+                    questions,
+                    answer: Some(answer),
+                    ..
+                }) => format!(
+                    "answered what it asked (ask {ask}), \"{}\", with: {}",
+                    starts(message, WROTE_TOLD),
+                    answer.said(questions)
+                ),
+                Some(Entry::Login {
+                    chosen: Some(_), ..
+                }) => format!("chose a way to log in, as it asked (ask {ask})"),
+                _ => format!("answered what it asked (ask {ask})"),
+            }
+        }
+        Did::Wrote { said } if said.is_empty() => "wrote it a line".to_owned(),
+        Did::Wrote { said } => format!("wrote it a line, which starts: \"{said}\""),
+        Did::Stopped => "stopped it".to_owned(),
+        Did::Resolved => "marked it done".to_owned(),
+        Did::Reopened => "reopened it".to_owned(),
+        Did::Archived => "archived it".to_owned(),
+        Did::BroughtBack => "brought it back from the archive".to_owned(),
+    }
+}
+
+/// How the chat of `slot`, `archived` or not, stands at `now`, as the
+/// thread's agent is told it beside what the human did in it: archived,
+/// marked done, and that it asks the human, with all of what it asks
+/// (see [`asked::told`]), or is at work; or else that its turn ended,
+/// or, of one that took none yet, that it is not at work.
+fn stands_told(slot: &Slot, archived: bool, now: Instant) -> String {
+    let mut stands: Vec<String> = Vec::new();
+    if archived {
+        stands.push("archived".to_owned());
+    }
+    if slot.resolved.is_some() {
+        stands.push("marked done".to_owned());
+    }
+    let conversation = slot.chat.as_ref().map(super::chat::Chat::conversation);
+    let state = state_of(slot);
+    if state == State::Asking {
+        stands.push(
+            match conversation.and_then(|conversation| conversation.asks_now()) {
+                Some((at, entry)) => asked::told(at, entry).replace('\n', "\n  "),
+                // A chat that works on another machine: Cox holds only what
+                // it asks in short.
+                None => format!(
+                    "asks the human: {}",
+                    conversation
+                        .and_then(|conversation| conversation.asking_for())
+                        .unwrap_or("something")
+                ),
+            },
+        );
+    } else if working(state) || slot.at_work(now) {
+        stands.push("at work".to_owned());
+    } else if stands.is_empty() {
+        let took_a_turn =
+            conversation.is_some_and(|conversation| conversation.turn_opener().is_some());
+        stands.push(
+            if took_a_turn {
+                "its turn ended"
+            } else {
+                "not at work"
+            }
+            .to_owned(),
+        );
+    }
+    stands.join(", ")
+}
+
+/// What the thread's agent, whose chat goes by the key `thread`, is told
+/// of what the human did in the chats directly since `heard` (see
+/// [`directly`]), in the time of `zone`, and when the last of it was, for
+/// [`Standing::told`] to keep once the line went; or nothing, when they
+/// did nothing since. Of the chats listed, `chats`, and those put away,
+/// `archived`, each of `projects`: the last first, [`DIRECT_TOLD`] at
+/// most, each by its title, its number and its project, with when, what
+/// they did, and how it stands at `now`; and, of a chat the thread
+/// opened that became the human's, that it reports to the thread no
+/// more.
+pub(super) fn direct_told(
+    projects: &[Project],
+    chats: &[Slot],
+    archived: &[Slot],
+    thread: u64,
+    heard: Timestamp,
+    zone: &TimeZone,
+    now: Instant,
+) -> Option<(String, Timestamp)> {
+    let mut did: Vec<(&Slot, bool, &Direct)> = chats
+        .iter()
+        .map(|slot| (slot, false))
+        .chain(archived.iter().map(|slot| (slot, true)))
+        .filter(|(slot, _)| slot.key != thread)
+        .filter_map(|(slot, archived)| {
+            let direct = slot.direct.as_ref()?;
+            (direct.at > heard).then_some((slot, archived, direct))
+        })
+        .collect();
+    did.sort_by_key(|(_, _, direct)| std::cmp::Reverse(direct.at));
+    let to = did.first()?.2.at;
+    let mut told = DIRECT.to_owned();
+    for (slot, archived, direct) in did.iter().take(DIRECT_TOLD) {
+        let _ = write!(told, "\n- \"{}\"", slot.name);
+        if let Some(kept) = slot.kept {
+            let _ = write!(told, " (chat {})", kept.number());
+        }
+        match projects
+            .get(slot.project)
+            .filter(|project| project.id.is_some())
+        {
+            Some(project) => {
+                let _ = write!(told, ", in {}", project.name);
+            }
+            None => told.push_str(", in no project"),
+        }
+        let _ = write!(
+            told,
+            ", at {}: the human {}.",
+            direct.at.to_zoned(zone.clone()).strftime("%H:%M"),
+            did_told(slot, &direct.did)
+        );
+        if slot.parent == Some(thread) && slot.whose == Whose::Human {
+            told.push_str(" It is theirs now, and reports to you no more.");
+        }
+        let _ = write!(
+            told,
+            " It stands now: {}",
+            stands_told(slot, *archived, now)
+        );
+    }
+    if did.len() > DIRECT_TOLD {
+        let _ = write!(told, "\n- and {} more", did.len() - DIRECT_TOLD);
+    }
+    Some((told, to))
 }
 
 /// What happened in a chat that the thread is told of.
@@ -335,6 +660,15 @@ impl Gathered {
     /// Forgets all of it: the thread was told, or none of it holds.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Forgets what it holds of the chat `chat`: the human did something
+    /// in it since, which settles it.
+    pub(super) fn forget(&mut self, chat: u64) {
+        self.happened.retain(|held| held.chat != chat);
+        if self.happened.is_empty() {
+            self.since = None;
+        }
     }
 }
 
@@ -458,8 +792,18 @@ pub(super) fn rings(asks: bool) -> bool {
     asks
 }
 
-/// What a line tells the thread's agent of the projects and of the wakes
-/// it booked, and what to keep once it went (see [`Standing::projects`]).
+/// What there is to tell the thread's agent with a line that goes now.
+pub(super) struct Brief {
+    /// The projects, as they stand (see [`brief`]).
+    pub projects: String,
+    /// What the human did in the chats directly since a line last told
+    /// it, and when the last of it was (see [`direct_told`]).
+    pub direct: Option<(String, Timestamp)>,
+}
+
+/// What a line tells the thread's agent of the projects, of the wakes it
+/// booked and of what the human did in the chats directly, and what to
+/// keep once it went (see [`Standing::projects`]).
 pub(super) struct Projects {
     /// What the line says of them, of each when it changed since a line
     /// last told it.
@@ -468,6 +812,9 @@ pub(super) struct Projects {
     /// it, and the wakes booked.
     mark: u64,
     booked: u64,
+    /// Until when the line tells what the human did in the chats
+    /// directly, when it tells any.
+    heard_to: Option<Timestamp>,
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -518,6 +865,7 @@ impl Standing {
                 resolved: None,
                 active: kept.active,
                 cut_off,
+                direct: None,
                 chat: None,
             },
             told: None,
@@ -529,6 +877,7 @@ impl Standing {
             told_booked: None,
             taken_back: Vec::new(),
             schedules: Vec::new(),
+            heard: Timestamp::now(),
         }
     }
 
@@ -546,6 +895,12 @@ impl Standing {
         &mut self.slot
     }
 
+    /// Until when its agent was told what the human did in the chats
+    /// directly.
+    pub(super) fn heard(&self) -> Timestamp {
+        self.heard
+    }
+
     /// Whether a wake goes in at `now`: its agent takes no turn, runs
     /// nothing by itself, and asks the human nothing.
     pub(super) fn wakeable(&self, now: Instant) -> bool {
@@ -558,15 +913,18 @@ impl Standing {
     /// a wake's as the human's, so that its agent is told them once as
     /// they change, whichever comes first. The wakes it booked are told
     /// the same way, in the time of `zone`: as they change, as when the
-    /// human took one back, and not while it never booked one.
-    pub(super) fn projects(&self, brief: &str, zone: &TimeZone) -> Projects {
+    /// human took one back, and not while it never booked one. What the
+    /// human did in the chats directly since a line last told it goes
+    /// with them, whether they changed or not.
+    pub(super) fn projects(&self, brief: &Brief, zone: &TimeZone) -> Projects {
         self.projects_without(brief, zone, None)
     }
 
     /// As [`Self::projects`], with the wake `going` left out of those it
     /// booked: the one whose line this is.
-    fn projects_without(&self, brief: &str, zone: &TimeZone, going: Option<i64>) -> Projects {
-        let mark = told_as(brief);
+    fn projects_without(&self, brief: &Brief, zone: &TimeZone, going: Option<i64>) -> Projects {
+        let Brief { projects, direct } = brief;
+        let mark = told_as(projects);
         let wakes: Vec<&BookedWake> = self
             .booked
             .iter()
@@ -589,8 +947,9 @@ impl Standing {
             listed.push_str("\nNever book again what the human took back, unless they ask for it.");
         }
         let says: Vec<String> = [
-            (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", brief.trim_end())),
+            (self.told != Some(mark)).then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
             tells_booked.then_some(listed),
+            direct.as_ref().map(|(told, _)| told.clone()),
         ]
         .into_iter()
         .flatten()
@@ -599,19 +958,30 @@ impl Standing {
             says: (!says.is_empty()).then(|| says.join("\n\n")),
             mark,
             booked,
+            heard_to: direct.as_ref().map(|(_, to)| *to),
         }
     }
 
     /// Keeps what a line that went to its agent told it of the projects
-    /// and of the wakes it booked.
+    /// and of the wakes it booked, and until when it told what the human
+    /// did in the chats directly.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        if let Some(to) = projects.heard_to {
+            self.heard_until(to);
+        }
         // While it never booked one, nothing was told: the mark of none
         // is kept only once a list was.
         if self.told_booked.is_some() || !self.booked.is_empty() || !self.taken_back.is_empty() {
             self.told_booked = Some(projects.booked);
         }
         self.taken_back.clear();
+    }
+
+    /// A line that went to its agent told it what the human did in the
+    /// chats directly until `to`.
+    pub(super) fn heard_until(&mut self, to: Timestamp) {
+        self.heard = self.heard.max(to);
     }
 
     /// Its agent starts: what it was told of the projects, and of the
@@ -738,7 +1108,7 @@ impl Standing {
     /// line its agent is sent says when it booked the wake and for when,
     /// what for, in its own words, then what a schedule's wake says (see
     /// [`Self::wake`]), with the wakes it booked besides.
-    pub(super) fn wake_booked(&self, booked: &BookedWake, now: &Zoned, brief: &str) -> Waking {
+    pub(super) fn wake_booked(&self, booked: &BookedWake, now: &Zoned, brief: &Brief) -> Waking {
         let zone = now.time_zone();
         let at =
             |millis: i64| Timestamp::from_millisecond(millis).map_or_default(|at| clock(at, zone));
@@ -799,7 +1169,7 @@ impl Standing {
         text: &str,
         now: &Zoned,
         last: Option<Timestamp>,
-        brief: &str,
+        brief: &Brief,
     ) -> Waking {
         let at = |when: &Zoned| when.strftime("%Y-%m-%d %H:%M").to_string();
         let mut line = format!("Woken by the schedule {name}, at {}", at(now));
@@ -838,7 +1208,7 @@ impl Standing {
         ended: usize,
         since: Timestamp,
         now: &Zoned,
-        brief: &str,
+        brief: &Brief,
     ) -> Waking {
         let zone = now.time_zone();
         let mut line = format!(
@@ -1614,6 +1984,15 @@ mod tests {
         gathered.clear();
         assert!(!gathered.due(start + GATHERS));
         assert!(gathered.note(happened(1, What::Ended), start));
+
+        // What the human settled is forgotten, and with the last of it
+        // when the first was.
+        assert!(!gathered.note(happened(2, What::Ended), start));
+        gathered.forget(1);
+        assert!(gathered.due(start + GATHERS));
+        gathered.forget(2);
+        assert!(!gathered.due(start + GATHERS));
+        assert!(gathered.note(happened(1, What::Ended), start));
     }
 
     #[test]
@@ -2013,30 +2392,288 @@ mod tests {
         );
     }
 
+    /// What there is to tell of the projects that stand as `projects`,
+    /// when the human did nothing in the chats directly.
+    fn told(projects: &str) -> Brief {
+        Brief {
+            projects: projects.to_owned(),
+            direct: None,
+        }
+    }
+
+    /// A chat's slot, going by `key`, named `name`, of the project at
+    /// `project`, which the human did nothing in.
+    fn slot(key: u64, name: &str, project: usize) -> Slot {
+        let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
+        let mut slot = Standing::read(kept, key, None, Unseen::default(), Vec::new()).slot;
+        slot.name = name.to_owned();
+        slot.project = project;
+        slot.state = State::Idle;
+        slot
+    }
+
+    #[test]
+    fn what_the_human_does_in_a_chat_directly_is_told_from_how_the_chat_stood() {
+        let idle = slot(1, "Cart", 1);
+        let busy = Slot {
+            state: State::Busy,
+            ..slot(2, "Tea", 1)
+        };
+        let done = Slot {
+            resolved: Some(cox_core::store::Resolved {
+                at: 0,
+                by: cox_core::store::ResolvedBy::Human,
+            }),
+            ..slot(3, "Old", 1)
+        };
+        let put_away = slot(4, "Away", 1);
+        let thread = slot(7, NAME, 0);
+        let did = |message: ToDaemon| {
+            directly(&message, Some(7), |key| {
+                [&idle, &busy, &done, &put_away, &thread]
+                    .into_iter()
+                    .find(|slot| slot.key == key)
+                    .map(|slot| (slot, slot.key == 4))
+            })
+        };
+        let says = |key: u64, text: &str| ToDaemon::Submit {
+            key,
+            text: text.to_owned(),
+            attached: Vec::new(),
+            step: None,
+        };
+        let resolve = |key, resolved| ToDaemon::Resolve { key, resolved };
+        let archive = |key, archived| ToDaemon::Archive { key, archived };
+
+        let wrote = |said: &str| Did::Wrote {
+            said: said.to_owned(),
+        };
+        assert_eq!(
+            did(says(1, " fix\nthe cart ")),
+            Some((1, wrote("fix the cart")))
+        );
+        let long = "a".repeat(WROTE_TOLD + 1);
+        assert_eq!(
+            did(says(1, &long)),
+            Some((1, wrote(&format!("{}\u{2026}", "a".repeat(WROTE_TOLD)))))
+        );
+        assert_eq!(did(says(1, " \n")), None);
+        assert_eq!(did(ToDaemon::Stop { key: 2 }), Some((2, Did::Stopped)));
+        assert_eq!(did(ToDaemon::Stop { key: 1 }), None);
+        assert_eq!(did(resolve(1, true)), Some((1, Did::Resolved)));
+        assert_eq!(did(resolve(3, true)), None);
+        assert_eq!(did(resolve(3, false)), Some((3, Did::Reopened)));
+        assert_eq!(did(resolve(1, false)), None);
+        assert_eq!(did(archive(1, true)), Some((1, Did::Archived)));
+        assert_eq!(did(archive(4, true)), None);
+        assert_eq!(did(archive(4, false)), Some((4, Did::BroughtBack)));
+        assert_eq!(did(archive(1, false)), None);
+        // Nothing is asked where no conversation was read.
+        assert_eq!(did(ToDaemon::Choose { key: 2, index: 0 }), None);
+        // What is done to the thread, to a chat that is gone, or to none.
+        assert_eq!(did(says(7, "hello")), None);
+        assert_eq!(did(ToDaemon::Stop { key: 7 }), None);
+        assert_eq!(did(says(9, "hello")), None);
+        for message in [
+            ToDaemon::Watch { key: 1 },
+            ToDaemon::Shown {
+                key: Some(1),
+                project: 1,
+            },
+            ToDaemon::Rename {
+                key: 1,
+                name: "Carts".to_owned(),
+            },
+            ToDaemon::SetGoal { key: 1, goal: None },
+            ToDaemon::SaveToWiki { key: 1 },
+            ToDaemon::Float { open: true },
+            ToDaemon::NewProject,
+        ] {
+            assert_eq!(did(message.clone()), None, "{message:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_human_did_directly_is_told_the_last_first_since_a_line_last_told_it() {
+        let projects = [project(None, "Cox"), project(Some(1), "shop")];
+        let at = |second: i64| Timestamp::from_second(1_800_000_000 + second).unwrap();
+        let did = |key: u64, name: &str, project: usize, second: i64, did: Did| Slot {
+            direct: Some(Direct {
+                at: at(second),
+                did,
+            }),
+            ..slot(key, name, project)
+        };
+        let chats = [
+            did(1, "Cart", 1, 60, Did::Stopped),
+            did(
+                2,
+                "Tea",
+                1,
+                180,
+                Did::Wrote {
+                    said: "more tea".to_owned(),
+                },
+            ),
+            slot(3, "Untouched", 1),
+            Slot {
+                parent: Some(7),
+                ..did(4, "Look", 0, 120, Did::Reopened)
+            },
+            // The thread's own is never told.
+            did(7, NAME, 0, 240, Did::Stopped),
+        ];
+        let archived = [did(5, "Old", 1, 30, Did::Archived)];
+        let told = |heard: i64| {
+            direct_told(
+                &projects,
+                &chats,
+                &archived,
+                7,
+                at(heard),
+                &TimeZone::UTC,
+                Instant::now(),
+            )
+        };
+
+        let (all, to) = told(0).unwrap();
+        assert_eq!(to, at(180));
+        let clock = |second: i64| {
+            at(second)
+                .to_zoned(TimeZone::UTC)
+                .strftime("%H:%M")
+                .to_string()
+        };
+        assert_eq!(
+            all,
+            format!(
+                "{DIRECT}\n\
+                 - \"Tea\" (chat 1), in shop, at {}: the human wrote it a line, which starts: \
+                 \"more tea\". It stands now: not at work\n\
+                 - \"Look\" (chat 1), in no project, at {}: the human reopened it. It is theirs \
+                 now, and reports to you no more. It stands now: not at work\n\
+                 - \"Cart\" (chat 1), in shop, at {}: the human stopped it. It stands now: not \
+                 at work\n\
+                 - \"Old\" (chat 1), in shop, at {}: the human archived it. It stands now: \
+                 archived",
+                clock(180),
+                clock(120),
+                clock(60),
+                clock(30)
+            )
+        );
+        // Only what they did since.
+        let (since, to) = told(60).unwrap();
+        assert_eq!(to, at(180));
+        assert_eq!(since.matches("\n- ").count(), 2, "{since}");
+        assert_eq!(told(180), None);
+
+        // The most at once, and how many it leaves out.
+        let many: Vec<Slot> = (0..10_u32)
+            .map(|chat| {
+                did(
+                    10 + u64::from(chat),
+                    &format!("Chat {chat}"),
+                    1,
+                    60 + i64::from(chat),
+                    Did::Stopped,
+                )
+            })
+            .collect();
+        let (most, to) = direct_told(
+            &projects,
+            &many,
+            &[],
+            7,
+            at(0),
+            &TimeZone::UTC,
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(to, at(69));
+        let rows: Vec<&str> = most.lines().filter(|row| row.starts_with("- ")).collect();
+        assert_eq!(rows.len(), DIRECT_TOLD + 1);
+        assert!(rows[0].starts_with("- \"Chat 9\""), "{most}");
+        assert!(rows[DIRECT_TOLD - 1].starts_with("- \"Chat 2\""), "{most}");
+        assert_eq!(rows[DIRECT_TOLD], "- and 2 more");
+    }
+
+    #[test]
+    fn what_the_human_did_directly_is_told_under_no_word_the_fake_agent_takes_for_a_cue() {
+        for cue in ["wait", "questions", "permission"] {
+            assert!(
+                !DIRECT
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| word.to_lowercase().starts_with(cue)),
+                "{cue}: {DIRECT}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_tells_what_the_human_did_directly_once_it_went_whether_the_projects_changed_or_not() {
+        let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
+        let mut thread = Standing::read(kept, 7, None, Unseen::default(), Vec::new());
+        thread.told(&thread.projects(&told("- shop\n"), &TimeZone::UTC));
+        let heard = thread.heard();
+        let later = heard + jiff::SignedDuration::from_secs(60);
+        let with = Brief {
+            direct: Some(("They stopped a chat.".to_owned(), later)),
+            ..told("- shop\n")
+        };
+
+        let line = thread.projects(&with, &TimeZone::UTC);
+        assert_eq!(line.says.as_deref(), Some("They stopped a chat."));
+        // A line that did not go told nothing.
+        assert_eq!(thread.heard(), heard);
+        thread.told(&line);
+        assert_eq!(thread.heard(), later);
+        // An agent that starts is told the projects again, and not what
+        // the human did, which it was told once.
+        thread.started();
+        assert_eq!(thread.heard(), later);
+        // A line that tells none of it leaves it there.
+        thread.told(&thread.projects(&told("- shop\n"), &TimeZone::UTC));
+        assert_eq!(thread.heard(), later);
+    }
+
     #[test]
     fn a_line_tells_the_projects_when_they_differ_from_what_a_line_last_told() {
         let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
         let mut thread = Standing::read(kept, 7, None, Unseen::default(), Vec::new());
 
-        let first = thread.projects("- shop\n", &TimeZone::UTC);
+        let first = thread.projects(&told("- shop\n"), &TimeZone::UTC);
         assert_eq!(
             first.says,
             Some(format!("{PROJECTS}\n\n- shop")),
             "nothing was told yet"
         );
         // A line that did not go told nothing.
-        assert!(thread.projects("- shop\n", &TimeZone::UTC).says.is_some());
-        thread.told(&first);
-        assert_eq!(thread.projects("- shop\n", &TimeZone::UTC).says, None);
         assert!(
             thread
-                .projects("- shop\n- notes\n", &TimeZone::UTC)
+                .projects(&told("- shop\n"), &TimeZone::UTC)
+                .says
+                .is_some()
+        );
+        thread.told(&first);
+        assert_eq!(
+            thread.projects(&told("- shop\n"), &TimeZone::UTC).says,
+            None
+        );
+        assert!(
+            thread
+                .projects(&told("- shop\n- notes\n"), &TimeZone::UTC)
                 .says
                 .is_some()
         );
         // An agent that starts has none of it.
         thread.started();
-        assert!(thread.projects("- shop\n", &TimeZone::UTC).says.is_some());
+        assert!(
+            thread
+                .projects(&told("- shop\n"), &TimeZone::UTC)
+                .says
+                .is_some()
+        );
     }
 
     #[test]

@@ -11,8 +11,9 @@
 //!   asking one is told it with the report, and the standing thread's
 //!   with the projects too, of every chat that asks.
 //! - [`Daemon::answer_chat`] passes on an answer the human gave in the
-//!   standing thread, as the message the window and a phone send when the
-//!   human answers on the card: there is one way an ask is answered.
+//!   standing thread, as the window and a phone answer when the human
+//!   does on the card ([`Daemon::answer`]): there is one way an ask is
+//!   answered.
 //!
 //! The answer is the human's, never the thread's: the thread passes one
 //! on only in a turn a line of the human's started, and gives the words
@@ -26,7 +27,6 @@ use std::fmt::Write as _;
 use cox_core::entry::{Entry, Picked, Question, QuestionAnswer};
 
 use super::Daemon;
-use super::wire::ToDaemon;
 use crate::agent::mcp::{Gives, Relayed};
 
 /// How much of what a request for permission is for is told, at most, in
@@ -118,11 +118,20 @@ fn wrote<'a>(lines: impl Iterator<Item = &'a str>, said: &str) -> bool {
     !said.is_empty() && lines.into_iter().any(|line| plain(line).contains(&said))
 }
 
-/// The message that answers what `entry` asks in the chat `key` as
-/// `gives` says, the one the window sends as the human answers on the
-/// card, and what it answers, in words; or why `gives` does not answer
-/// what is asked.
-fn answers(key: u64, entry: &Entry, gives: Gives) -> Result<(ToDaemon, String), String> {
+/// An answer to what a chat asks the human, as they give it on the card,
+/// or in the standing thread, which passes it on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Answer {
+    /// The option at this index, of a request for permission, of the ways
+    /// to log in, or of the one question asked.
+    Chosen(usize),
+    /// What they answer the questions asked.
+    Question(QuestionAnswer),
+}
+
+/// The answer to what `entry` asks as `gives` says, and what it answers,
+/// in words; or why `gives` does not answer what is asked.
+fn answers(entry: &Entry, gives: Gives) -> Result<(Answer, String), String> {
     match (entry, gives) {
         (Entry::Permission { options, .. }, Gives::Option(index)) => {
             let option = options.get(index).ok_or_else(|| {
@@ -132,7 +141,7 @@ fn answers(key: u64, entry: &Entry, gives: Gives) -> Result<(ToDaemon, String), 
                     numbered(options.iter().map(String::as_str))
                 )
             })?;
-            Ok((ToDaemon::Choose { key, index }, option.clone()))
+            Ok((Answer::Chosen(index), option.clone()))
         }
         (Entry::Permission { options, .. }, _) => Err(format!(
             "It asks to allow a tool call, which takes one option, as `option`: {}. To deny \
@@ -140,10 +149,7 @@ fn answers(key: u64, entry: &Entry, gives: Gives) -> Result<(ToDaemon, String), 
             numbered(options.iter().map(String::as_str))
         )),
         (Entry::Question { questions, .. }, Gives::Declined) => Ok((
-            ToDaemon::AnswerQuestion {
-                key,
-                answer: QuestionAnswer::Declined,
-            },
+            Answer::Question(QuestionAnswer::Declined),
             QuestionAnswer::Declined.said(questions),
         )),
         (Entry::Question { questions, .. }, gives) => {
@@ -179,7 +185,7 @@ fn answers(key: u64, entry: &Entry, gives: Gives) -> Result<(ToDaemon, String), 
             }
             let answer = QuestionAnswer::Given(picked);
             let said = answer.said(questions);
-            Ok((ToDaemon::AnswerQuestion { key, answer }, said))
+            Ok((Answer::Question(answer), said))
         }
         _ => Err(
             "It asks the human to log in, which they do in that chat itself: tell them so."
@@ -189,6 +195,18 @@ fn answers(key: u64, entry: &Entry, gives: Gives) -> Result<(ToDaemon, String), 
 }
 
 impl Daemon {
+    /// Answers what the chat `key` asks the human with `answer`, which is
+    /// theirs: given on the card, or passed on by the standing thread.
+    pub(super) fn answer(&mut self, key: u64, answer: Answer) {
+        let Some(chat) = self.chat(key) else {
+            return;
+        };
+        match answer {
+            Answer::Chosen(index) => chat.choose(index),
+            Answer::Question(answer) => chat.answer_question(answer),
+        }
+    }
+
     /// Whether `said` is the human's answer, given in the standing thread,
     /// whose chat goes by `thread`: its turn started on a line of theirs,
     /// and they wrote those words there; or why it is not, as the
@@ -227,7 +245,7 @@ impl Daemon {
 
     /// Passes `relayed`, an answer the human gave in the standing thread,
     /// whose chat goes by `thread`, to what the chat it names asks them,
-    /// as the human's own answer on the card (see [`Self::act`]), and
+    /// as the human's own answer on the card (see [`Self::answer`]), and
     /// answers what went; or why nothing did: only the thread passes
     /// answers on, only in a turn a line of the human's started, only
     /// with words they wrote there, and only to the ask it was told of,
@@ -279,13 +297,13 @@ impl Daemon {
                 told(at, &entry)
             ));
         }
-        let (message, answered) = answers(key, &entry, gives).map_err(|why| {
+        let (answer, answered) = answers(&entry, gives).map_err(|why| {
             format!(
                 "{why} Nothing went to it. The chat \"{name}\" {}",
                 told(at, &entry)
             )
         })?;
-        self.act(message);
+        self.answer(key, answer);
         let waits_still = self
             .chat(key)
             .is_some_and(|chat| chat.conversation().asked_at() == Some(at));
@@ -392,43 +410,37 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_becomes_the_message_the_window_sends_or_is_refused() {
+    fn what_the_thread_gives_becomes_an_answer_to_what_is_asked_or_is_refused() {
         let pick = |chosen: &[usize], other: Option<&str>| Picked {
             chosen: chosen.to_vec(),
             other: other.map(str::to_owned),
         };
         // A request for permission takes one of its options.
         assert_eq!(
-            answers(4, &permission(), Gives::Option(1)),
-            Ok((ToDaemon::Choose { key: 4, index: 1 }, "Reject".to_owned()))
+            answers(&permission(), Gives::Option(1)),
+            Ok((Answer::Chosen(1), "Reject".to_owned()))
         );
-        assert!(answers(4, &permission(), Gives::Option(2)).is_err());
-        assert!(answers(4, &permission(), Gives::Declined).is_err());
+        assert!(answers(&permission(), Gives::Option(2)).is_err());
+        assert!(answers(&permission(), Gives::Declined).is_err());
         // Questions take what was picked of each, in their order.
         let picked = vec![pick(&[0], None), pick(&[0, 1], None)];
         assert_eq!(
-            answers(4, &questions(), Gives::Picked(picked.clone())),
+            answers(&questions(), Gives::Picked(picked.clone())),
             Ok((
-                ToDaemon::AnswerQuestion {
-                    key: 4,
-                    answer: QuestionAnswer::Given(picked)
-                },
+                Answer::Question(QuestionAnswer::Given(picked)),
                 "Worked; GitHub, Google".to_owned()
             ))
         );
         // Not fewer answers than questions, nor words where none are taken.
-        assert!(answers(4, &questions(), Gives::Option(0)).is_err());
+        assert!(answers(&questions(), Gives::Option(0)).is_err());
         let words = vec![pick(&[0], None), pick(&[], Some("Both"))];
-        let refused = answers(4, &questions(), Gives::Picked(words)).unwrap_err();
+        let refused = answers(&questions(), Gives::Picked(words)).unwrap_err();
         assert!(refused.starts_with("Question 2 takes any of the options"));
         // Declining answers them all.
         assert_eq!(
-            answers(4, &questions(), Gives::Declined),
+            answers(&questions(), Gives::Declined),
             Ok((
-                ToDaemon::AnswerQuestion {
-                    key: 4,
-                    answer: QuestionAnswer::Declined
-                },
+                Answer::Question(QuestionAnswer::Declined),
                 "declined".to_owned()
             ))
         );
