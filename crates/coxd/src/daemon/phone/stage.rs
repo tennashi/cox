@@ -16,6 +16,13 @@
 //! never a file or an address: coxd finds the tab among those kept and
 //! reads what the tab itself is kept by, so that a paired phone reads
 //! what the stage shows and nothing else of the Mac.
+//!
+//! What only the window has, the page looks at on
+//! `/stage/look?…&tab=<name>&after=<seq>`, which coxd asks the window
+//! for and holds until the tab shows something else than the page saw
+//! at `seq`, or for a while (see [`Page::stage_look`]): the page asks
+//! again as each answer comes, so that it shows the tab as it goes, with
+//! one request at a time. So far a terminal alone is told so, as text.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -28,6 +35,8 @@ use sha2::{Digest as _, Sha256};
 use super::{
     Body, MOST_LINES, Page, Refused, Staged, TEXT, answer, drawn, relay, text_asked, told_changes,
 };
+use crate::daemon::wire::{Looked, Unlooked, View};
+use crate::daemon::{Glance, Internal};
 use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
@@ -74,6 +83,73 @@ impl Page {
         };
         let tab = staged.tabs.tabs.swap_remove(place);
         read(tab, staged.folder).await
+    }
+
+    /// What the tab `request` names shows in the window now,
+    /// `?kept=<number>` or `?project=<number>`, `&tab=<name>`, and
+    /// `&after=<seq>`, the `seq` the page was last told, if any: held
+    /// until the tab shows something else, and answered
+    ///
+    /// - 200, with `{"seq": …, "lines": […]}`, a terminal's last lines;
+    /// - 204, when the tab shows the same for as long as coxd waits;
+    /// - 404, for a tab the stage has no more;
+    /// - 409, with `{"why": …}`, when nothing shows it: no `"window"`
+    ///   runs, or the one that ran went meanwhile; the window has not
+    ///   made the `"stage"` since it started; or the tab is of a `"kind"`
+    ///   the window tells nothing of as it goes.
+    ///
+    /// A page that asks no more, as it closes the connection, lets the
+    /// look go.
+    pub(super) async fn stage_look(&self, request: &Request<Incoming>) -> Response<Body> {
+        if !self.paired(request) {
+            return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
+        }
+        let Some(tab) = text_asked(request, "tab").and_then(|tab| tab.parse::<TabId>().ok()) else {
+            return answer(StatusCode::BAD_REQUEST, TEXT, "No tab");
+        };
+        let after = text_asked(request, "after")
+            .and_then(|after| after.parse::<u64>().ok())
+            .unwrap_or(0);
+        let of = match self.whose(request).await {
+            Ok(of) => of,
+            Err((status, why)) => return answer(status, TEXT, why),
+        };
+        let (asked, glance) = tokio::sync::oneshot::channel();
+        let look = Internal::Look {
+            of,
+            tab,
+            after,
+            answer: asked,
+        };
+        if self.internal.send(look).is_err() {
+            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
+        }
+        let unseen = |why: &str| {
+            answer(
+                StatusCode::CONFLICT,
+                "application/json",
+                serde_json::json!({ "why": why }).to_string(),
+            )
+        };
+        match glance.await {
+            Ok(Some(Glance::Seen(Looked {
+                seq,
+                view: View::Text { lines },
+            }))) => answer(
+                StatusCode::OK,
+                "application/json",
+                serde_json::json!({ "seq": seq, "lines": lines }).to_string(),
+            ),
+            Ok(Some(Glance::Same)) => answer(StatusCode::NO_CONTENT, TEXT, ""),
+            Ok(Some(Glance::Refused(Unlooked::NoTab))) => {
+                answer(StatusCode::NOT_FOUND, TEXT, "No such tab")
+            }
+            Ok(Some(Glance::Refused(Unlooked::NoStage))) => unseen("stage"),
+            Ok(Some(Glance::Refused(Unlooked::NotLive))) => unseen("kind"),
+            Ok(Some(Glance::NoWindow)) => unseen("window"),
+            Ok(None) => answer(StatusCode::NOT_FOUND, TEXT, "No such chat or project"),
+            Err(_) => answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping"),
+        }
     }
 
     /// The stage `request` asks about, or the answer to one that names no
@@ -505,6 +581,100 @@ mod tests {
             assert_eq!(told["shown"], 39);
             assert_eq!(told["tabs"][0]["id"], 40);
             assert_eq!(told["tabs"][14]["id"], 26);
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    /// Asks for `path` of the chat kept as 12, whose key is 7, as a
+    /// paired phone: what the page will answer, and the look coxd is
+    /// asked for, to answer.
+    async fn looking(
+        port: u16,
+        heard: &mut UnboundedReceiver<Internal>,
+        path: &str,
+    ) -> (
+        tokio::task::JoinHandle<String>,
+        tokio::sync::oneshot::Sender<Option<Glance>>,
+    ) {
+        let request = get(path, COOKIE);
+        let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+        let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+            panic!("coxd is not asked the key of the chat kept as 12");
+        };
+        answer.send(Some(7)).unwrap();
+        let Some(Internal::Look {
+            of: WhoseFolder::Chat(7),
+            tab,
+            after: 41,
+            answer,
+        }) = heard.recv().await
+        else {
+            panic!("coxd is not asked to look at the tab for the chat 7");
+        };
+        assert_eq!(tab.to_string(), "9");
+        (told, answer)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn looks_at_a_tab_by_its_name_and_answers_how_the_look_went() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let path = "/stage/look?kept=12&tab=9&after=41";
+            let unpaired = ask(port, &get(path, ""), "").await;
+            assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
+            let unnamed = ask(port, &get("/stage/look?kept=12", COOKIE), "").await;
+            assert!(unnamed.starts_with("HTTP/1.1 400"), "{unnamed}");
+
+            let seen = Glance::Seen(Looked {
+                seq: 42,
+                view: View::Text {
+                    lines: vec!["$ make".to_owned(), "done".to_owned()],
+                },
+            });
+            let answers = [
+                (seen, "200", r#"{"seq":42,"lines":["$ make","done"]}"#),
+                (Glance::Same, "204", ""),
+                (Glance::Refused(Unlooked::NoTab), "404", "No such tab"),
+                (Glance::NoWindow, "409", r#"{"why":"window"}"#),
+                (
+                    Glance::Refused(Unlooked::NoStage),
+                    "409",
+                    r#"{"why":"stage"}"#,
+                ),
+                (
+                    Glance::Refused(Unlooked::NotLive),
+                    "409",
+                    r#"{"why":"kind"}"#,
+                ),
+            ];
+            for (glance, status, body) in answers {
+                let (told, answer) = looking(port, &mut heard, path).await;
+                answer.send(Some(glance)).unwrap();
+                let told = told.await.unwrap();
+                let (top, said) = told.split_once("\r\n\r\n").expect("the answer has a head");
+                assert!(top.starts_with(&format!("HTTP/1.1 {status}")), "{top}");
+                assert_eq!(said, body);
+            }
+
+            // A page that asks no more lets the look go.
+            let mut phone = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            phone.write_all(get(path, COOKIE).as_bytes()).await.unwrap();
+            let Some(Internal::Key { answer, .. }) = heard.recv().await else {
+                panic!("coxd is not asked the key of the chat");
+            };
+            answer.send(Some(7)).unwrap();
+            let Some(Internal::Look { mut answer, .. }) = heard.recv().await else {
+                panic!("coxd is not asked to look");
+            };
+            drop(phone);
+            answer.closed().await;
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await

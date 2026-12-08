@@ -29,7 +29,7 @@ use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::event_loop::{EventLoopSender, Msg};
@@ -53,6 +53,7 @@ use tokio::sync::oneshot;
 use self::grid::{Grid, Laid, whole_cells};
 use self::keys::{key_bytes, pasted};
 use crate::chat::region::{self, Described};
+use crate::stage::look::{self, Looks};
 use crate::stage::tab::Shows;
 use crate::ui::Copy;
 use crate::ui::drag::{self, Dragging, Drags};
@@ -121,6 +122,10 @@ pub struct Terminal {
     focus_handle: FocusHandle,
     /// Tells Vim's keys when the tab gets the keyboard, once drawn.
     focused: Option<Subscription>,
+    /// Who looks at the terminal from away from the window.
+    looks: Looks,
+    /// Answers the look that waits, once the terminal may answer again.
+    answering: Option<Task<()>>,
     /// The program's end of the pseudoterminal, held open while the tab
     /// lasts.
     _held: OwnedFd,
@@ -181,6 +186,8 @@ impl Terminal {
             dragging: Dragging::default(),
             focus_handle: cx.focus_handle(),
             focused: None,
+            looks: Looks::starting(),
+            answering: None,
             _held: held,
             _events: heard,
             _watch: watch,
@@ -214,6 +221,27 @@ impl Terminal {
         lines[lines.len().saturating_sub(count)..].join("\n")
     }
 
+    /// A look from away from the window, which saw the terminal at
+    /// `after`, waits from now for it to show something else (see
+    /// [`Looks`]).
+    pub fn look(&mut self, after: u64, answer: look::Answer, cx: &mut Context<Self>) {
+        self.looks.look(after, answer);
+        self.answer_look(cx);
+    }
+
+    /// Answers the look that waits, if the terminal shows something else
+    /// than it saw: now, or once the terminal may answer again.
+    fn answer_look(&mut self, cx: &mut Context<Self>) {
+        let term = &self.term;
+        let wait = self.looks.answer(Instant::now(), || text_of(&term.lock()));
+        self.answering = wait.map(|wait| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, Self::answer_look);
+            })
+        });
+    }
+
     /// The text selected.
     #[must_use]
     pub fn selected_text(&self) -> Option<String> {
@@ -235,7 +263,11 @@ impl Terminal {
     /// What the terminal tells of itself.
     fn heard(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Wakeup | Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
+            Event::Wakeup => {
+                self.looks.changed();
+                self.answer_look(cx);
+            }
+            Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
             Event::Title(title) => self.title = Some(title),
             Event::ResetTitle => self.title = None,
             Event::PtyWrite(text) => self.write(text.into_bytes()),

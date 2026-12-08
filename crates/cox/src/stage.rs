@@ -85,6 +85,7 @@ pub mod flow;
 pub mod follow;
 pub mod heading;
 pub mod links;
+pub mod look;
 pub mod mac_window;
 pub mod map;
 mod mirror;

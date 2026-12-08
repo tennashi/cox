@@ -551,8 +551,9 @@ pub struct Workspace {
     /// What the daemon asked of the stages of chats whose stages are not
     /// made yet, by their keys, to carry out once they are.
     waiting: HashMap<u64, Vec<FromDaemon>>,
-    /// The commands the stages run for the daemon, by their numbers.
-    /// Dropping one lets go of its answer, which stops it.
+    /// The commands the stages run for the daemon, and the looks at
+    /// their tabs they answer it, by their numbers. Dropping one lets go
+    /// of its answer, which stops the command, or lets the look go.
     running: HashMap<u64, Task<()>>,
     /// Whether the arcs of the projects at work move on the rail, and the
     /// step they are at (see [`at_work`]).
@@ -800,6 +801,12 @@ impl Workspace {
             FromDaemon::Cancel { id } => {
                 self.running.remove(&id);
             }
+            FromDaemon::Look {
+                id,
+                folder,
+                tab,
+                after,
+            } => self.look(id, &folder, tab, after, cx),
             FromDaemon::Settled { id } => {
                 if let Some(settled) = self.syncs.remove(&id) {
                     let _ = settled.send(());

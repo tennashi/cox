@@ -672,6 +672,8 @@ pub async fn serve(
                         page.stage(&request).await
                     } else if request.uri().path() == "/stage/read" {
                         page.stage_read(&request).await
+                    } else if request.uri().path() == "/stage/look" {
+                        page.stage_look(&request).await
                     } else if request.uri().path() == "/sketch" {
                         page.sketch(&request).await
                     } else if request.uri().path() == "/diagram" {

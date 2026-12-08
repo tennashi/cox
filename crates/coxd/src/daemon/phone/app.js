@@ -2714,10 +2714,117 @@ function openTabText(tab, whose) {
   }));
 }
 
+// How long the page waits to look again at a tab that nothing shows now,
+// or whose look was not answered, in milliseconds.
+const LOOK_AGAIN = 5000;
+
+// Stops the look at a tab that is open, if one is.
+let stopLooking = null;
+
+// Shows a terminal of the Mac's stage over the page, as the window shows
+// it now: its last lines, plain, which it keeps at their end unless the
+// human scrolled up. The page looks at it with one request at a time
+// (see `/stage/look`), each naming what the one before was told, `seq`,
+// which coxd answers once the terminal shows something else; it asks
+// nothing while the page is hidden, or once the view is closed. The bar
+// says how the look stands: `Live`; `Paused`, while it asks nothing, or
+// was not answered; `Window closed` and `Not open on Mac`, where no
+// window, or no stage of the window, shows the tab now, which it asks
+// again after a while; and `Tab closed`, after which it asks no more.
+// Where nothing shows the tab, the view shows no lines either, only the
+// bar's label: lines the Mac no longer shows would read as if it did.
+function openLook(tab, whose) {
+  const text = el("pre", { class: "terminal" });
+  const body = el("div", { class: "files" }, text);
+  const state = el("span", { class: "state" });
+  let seq = 0;
+  let asking = null;
+  let again = null;
+  let over = false;
+  const stand = (label) => {
+    state.textContent = label;
+    state.classList.toggle("live", label === "Live");
+    text.classList.toggle("still", label !== "Live");
+    if (label !== "Live" && label !== "Paused") {
+      text.textContent = "";
+      seq = 0;
+    }
+  };
+  const draw = (lines) => {
+    const tailed = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
+    text.textContent = lines.join("\n");
+    if (tailed) body.scrollTop = body.scrollHeight;
+  };
+  const rest = () => {
+    clearTimeout(again);
+    again = null;
+    if (asking) asking.abort();
+    asking = null;
+  };
+  const look = async () => {
+    rest();
+    if (over) return;
+    if (document.visibilityState === "hidden") { stand("Paused"); return; }
+    const asked = new AbortController();
+    asking = asked;
+    const answer = await fetch(`/stage/look?${whose}&tab=${tab.id}&after=${seq}`, { signal: asked.signal })
+      .catch(() => null);
+    const told = answer && answer.status === 200 ? await answer.json().catch(() => null) : null;
+    const why = answer && answer.status === 409 ? (await answer.json().catch(() => ({}))).why : null;
+    if (asking !== asked) return;
+    asking = null;
+    if (told) {
+      seq = told.seq;
+      draw(told.lines);
+      stand("Live");
+      look();
+    } else if (answer && answer.status === 204) {
+      stand("Live");
+      look();
+    } else if (answer && answer.status === 404) {
+      over = true;
+      stand("Tab closed");
+    } else {
+      stand({ window: "Window closed", stage: "Not open on Mac" }[why] || "Paused");
+      again = setTimeout(look, LOOK_AGAIN);
+    }
+  };
+  const seen = () => {
+    if (over) return;
+    if (document.visibilityState === "hidden") { rest(); stand("Paused"); return; }
+    stand("Live");
+    look();
+  };
+  const stop = () => {
+    over = true;
+    rest();
+    document.removeEventListener("visibilitychange", seen);
+    stopLooking = null;
+    shut(viewer);
+  };
+  const viewer = el("div", { id: "look", role: "dialog", "aria-label": tab.label },
+    el("div", { class: "bar" },
+      el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: stop }, "‹"),
+      el("span", { class: "page" }, tab.label),
+      state),
+    body);
+  if (stopLooking) stopLooking();
+  stopLooking = stop;
+  document.body.classList.add("trying");
+  document.body.append(viewer);
+  document.addEventListener("visibilitychange", seen);
+  stand("Live");
+  look();
+}
+
+// The kinds of tab seen as text that the window tells as they go, which
+// open while a window runs.
+const LIVE = new Set(["terminal"]);
+
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
-// phone sees it, `seen`: each in the viewer the page has for it already.
-// What only the window has, a picture or text, and what coxd does not
-// read yet, open nothing here.
+// phone sees it, `seen`: each in the viewer the page has for it already,
+// or, for text only the window has, in one that follows it. A picture,
+// and what coxd does not read yet, open nothing here.
 const SEEN = {
   markdown: openTabText,
   read: openTabText,
@@ -2742,7 +2849,7 @@ const SEEN = {
     location.hash = SIDES.activity;
   },
   picture: null,
-  text: null,
+  text: openLook,
   later: null,
 };
 
@@ -2752,7 +2859,8 @@ const SEEN = {
 // has says where it stands instead, on the Mac or with its window closed.
 function stageRow(tab, told, whose) {
   const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
-  const opens = tried || (SEEN[tab.seen] ? () => SEEN[tab.seen](tab, whose) : null);
+  const shows = tab.seen === "text" ? told.window && LIVE.has(tab.kind) : true;
+  const opens = tried || (SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : null);
   const kind = TAB_KINDS[tab.kind] || tab.kind;
   const of = tab.of === null ? null
     : listing && listing.chats.concat(listing.archived).find((row) => row.kept === tab.of);
