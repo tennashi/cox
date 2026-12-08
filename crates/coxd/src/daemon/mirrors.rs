@@ -751,6 +751,7 @@ impl Daemon {
             resolved: None,
             active: cox_core::store::now(),
             cut_off: None,
+            direct: None,
             chat: None,
         });
         if let Err(error) = self.store.name_chat(away.chat(), name, Named::FirstLine) {

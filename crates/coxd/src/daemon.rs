@@ -54,14 +54,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cox_core::entry::{self, Attachment, OnStep};
 use cox_core::goal::Goal;
 use cox_core::store::{
     ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
 };
-use cox_core::tabs::{KeptTab, KeptTabs};
+use cox_core::tabs::{KeptTabs, TabId};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
@@ -89,7 +89,9 @@ use crate::worktrees;
 use chat::{Again, Chat, Task, spawn};
 use resolve::Reopens;
 use standing::Standing;
-use wire::{AtWork, ChatRow, FromDaemon, Hello, Listing, ProjectRow, StageAsk, ToDaemon};
+use wire::{
+    AtWork, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
+};
 
 /// What the project of chats with no folder is called.
 const COX: &str = "Cox";
@@ -169,15 +171,43 @@ pub enum Sketching {
     Ends { from: Sketch },
 }
 
-/// Where a chat works, and the pages of the stage there, each its address
-/// and title.
-pub type Staged = (PathBuf, Vec<(String, String)>);
+/// The stage of a folder, as the phone is told it: the tabs it had as
+/// they were last kept, each of a chat by the number the chat is kept
+/// by, and whether a window runs, which alone has what runs in them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub folder: PathBuf,
+    pub window: bool,
+    pub tabs: KeptTabs<i64>,
+}
 
-/// Whose map the phone asks for: that of the folder a chat works in, by
-/// the chat's key, as its sketch's or its worktree's, or that of a
-/// project's own folder, whichever folders its chats work in.
+/// How long coxd waits for the window to answer a look, for the tab to
+/// show something else, before it answers that it shows the same.
+const LOOK_FOR: Duration = Duration::from_secs(20);
+
+/// The target of the log's lines on the looks the window is asked for:
+/// each as it is asked, answered and let go, at `trace`.
+const LOOKS: &str = "coxd::daemon::looks";
+
+/// How a look at a tab of the Mac's stage went, as the phone is told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Glance {
+    /// What the tab shows now.
+    Seen(Looked),
+    /// It shows what the phone saw last, for as long as coxd waited.
+    Same,
+    /// The window shows nothing of it.
+    Refused(Unlooked),
+    /// No window runs, or the one that ran went meanwhile.
+    NoWindow,
+}
+
+/// Whose folder the phone asks about, as for its map or its stage: the
+/// folder a chat works in, by the chat's key, as its sketch's or its
+/// worktree's, or a project's own folder, whichever folders its chats
+/// work in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapOf {
+pub enum WhoseFolder {
     Chat(u64),
     Project(ProjectId),
 }
@@ -240,7 +270,8 @@ pub enum Internal {
     /// [`chat::BACKGROUND_SETTLES`] passed since the last of what the
     /// chat's agent ran in the background ended.
     Settled { key: u64 },
-    /// The command `id`, which the window runs, is not waited for any more.
+    /// The command `id`, which the window runs, or the look `id`, which
+    /// it is to answer, is not waited for any more.
     Cancel { id: u64 },
     /// A window came, as the connection `id`, saying `hello`, to hear
     /// what the daemon says on `window`. `answer` hears how the daemon
@@ -298,7 +329,7 @@ pub enum Internal {
     /// `again`, told on `answer`, or nothing of a chat or a project there
     /// is none of (see [`crate::map::Maps::told`]).
     Map {
-        of: MapOf,
+        of: WhoseFolder,
         name: Option<String>,
         again: bool,
         part: crate::map::Part,
@@ -340,13 +371,24 @@ pub enum Internal {
         to: i64,
         answer: oneshot::Sender<wire::Pulse>,
     },
-    /// Where the chat `key` works, and the pages of the stage there, each
-    /// its address and title, for the phone to offer those of the Mac's
-    /// own address to try, told on `answer`, or nothing of a chat there is
+    /// The stage of the folder `of` names, for the phone to list its tabs
+    /// and read them, and to offer its pages of the Mac's own address to
+    /// try, told on `answer`, or nothing of a chat or a project there is
     /// none of.
-    Pages {
-        key: u64,
+    Tabs {
+        of: WhoseFolder,
         answer: oneshot::Sender<Option<Staged>>,
+    },
+    /// What the tab `tab` of the stage of the folder `of` names shows,
+    /// for the phone to show as it goes, once it is not what the phone
+    /// saw at `after` (see [`FromDaemon::Look`]), told on `answer`, or
+    /// nothing of a chat or a project there is none of. Once `answer` is
+    /// let go, the window is asked no more.
+    Look {
+        of: WhoseFolder,
+        tab: TabId,
+        after: u64,
+        answer: oneshot::Sender<Option<Glance>>,
     },
     /// What the human may do of sketches in the chat `key`, for the phone
     /// to offer it as the window's menu does, told on `answer`, or nothing
@@ -439,7 +481,8 @@ named! {
     Activity { .. } => "activity",
     Content { .. } => "content",
     Entries { .. } => "entries",
-    Pages { .. } => "pages",
+    Tabs { .. } => "tabs",
+    Look { .. } => "look",
     Sketching { .. } => "sketching",
     Push { .. } => "push",
     Quit => "quit",
@@ -748,6 +791,10 @@ struct Slot {
     /// How its last turn was cut off, as it was kept, while no turn ended
     /// in this run (see [`Store::cut_off`]).
     cut_off: Option<TurnEnd>,
+    /// What the human did in it last directly, not through the standing
+    /// thread, which its agent is told with its next line (see
+    /// [`standing::direct_told`]). Not kept.
+    direct: Option<standing::Direct>,
     /// The chat, once it was read or opened in this run.
     chat: Option<Chat>,
 }
@@ -981,8 +1028,13 @@ pub struct Daemon {
     /// What the agents do with the Mac's windows, by their numbers, with
     /// where what they see goes.
     seeing: HashMap<u64, oneshot::Sender<Result<Seen, String>>>,
-    /// What waits for the commands' answers, and stops them once nothing
-    /// waits.
+    /// The looks the window is to answer, by their numbers, with where
+    /// its answers go.
+    looking: HashMap<u64, oneshot::Sender<Result<Looked, Unlooked>>>,
+    /// How long a look waits for the window (see [`LOOK_FOR`]).
+    look_for: Duration,
+    /// What waits for the commands' answers, and for the looks', and
+    /// lets them go once nothing waits.
     stops: HashMap<u64, Task>,
     /// The agents on their way to start, by the number the window answers
     /// their relay with.
@@ -1193,6 +1245,8 @@ impl Daemon {
             listed: None,
             running: HashMap::new(),
             seeing: HashMap::new(),
+            looking: HashMap::new(),
+            look_for: LOOK_FOR,
             stops: HashMap::new(),
             preparing: HashMap::new(),
             last_id: 0,
@@ -1303,6 +1357,7 @@ impl Daemon {
                     .iter()
                     .position(|(id, _)| *id == chat.id)
                     .map(|at| cut_off.swap_remove(at).1),
+                direct: None,
                 chat: None,
             };
             if chat.archived {
@@ -1891,6 +1946,19 @@ impl Daemon {
         }))
     }
 
+    /// The folder `of` names: where the chat works, or the project's own,
+    /// or none of a chat or a project there is none of.
+    fn folder_of(&self, of: WhoseFolder) -> Option<PathBuf> {
+        match of {
+            WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.cwd(slot)),
+            WhoseFolder::Project(id) => self
+                .projects
+                .iter()
+                .find(|project| project.id == Some(id) && !project.deleted)
+                .map(|project| project.folder.clone()),
+        }
+    }
+
     /// The project at `folder`, by its place in the projects: not one the
     /// human deleted, which is at no folder (see [`cox_core::folder`]).
     fn project_at(&self, folder: &Path) -> Option<usize> {
@@ -2044,6 +2112,7 @@ impl Daemon {
             resolved: None,
             active: cox_core::store::now(),
             cut_off: None,
+            direct: None,
             chat: Some(chat),
         });
         // Its triggers run on its opening once its agent has started.
@@ -2214,7 +2283,9 @@ impl Daemon {
             tracing::warn!("not done to the standing thread: {message:?}");
             return;
         }
+        let did = self.directly(&message);
         let Some(message) = self.act_away(message) else {
+            self.did(did);
             return;
         };
         match message {
@@ -2257,15 +2328,9 @@ impl Daemon {
                 attached,
                 step,
             } => self.submit(key, &text, attached, step),
-            ToDaemon::Choose { key, index } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.choose(index);
-                }
-            }
+            ToDaemon::Choose { key, index } => self.answer(key, asked::Answer::Chosen(index)),
             ToDaemon::AnswerQuestion { key, answer } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.answer_question(answer);
-                }
+                self.answer(key, asked::Answer::Question(answer));
             }
             ToDaemon::Stop { key } => {
                 if let Some(chat) = self.chat(key) {
@@ -2349,6 +2414,15 @@ impl Daemon {
             ToDaemon::Seen { id, seen } => {
                 if let Some(answer) = self.seeing.remove(&id) {
                     answer.send(seen).ok();
+                }
+            }
+            ToDaemon::Looked { id, looked } => {
+                tracing::trace!(target: LOOKS, id, shown = looked.is_ok(), "the window answered the look");
+                if let Some(answer) = self.looking.remove(&id) {
+                    answer.send(looked).ok();
+                }
+                if let Some(waits) = self.stops.remove(&id) {
+                    waits.detach();
                 }
             }
             ToDaemon::Ran { id, ran } => {
@@ -2439,6 +2513,35 @@ impl Daemon {
                 let pulse = self.pulse(from, to, &jiff::Zoned::now());
                 self.tell(FromDaemon::Pulse(pulse));
             }
+        }
+        self.did(did);
+    }
+
+    /// What `message` has the human do in a chat directly, not through
+    /// the standing thread, as the chat stands before it is done (see
+    /// [`standing::directly`]).
+    fn directly(&self, message: &ToDaemon) -> Option<(u64, standing::Did)> {
+        let thread = self.standing.as_ref().map(Standing::key);
+        standing::directly(message, thread, |key| {
+            let listed = self.chats.iter().map(|slot| (slot, false));
+            let archived = self.archived.iter().map(|slot| (slot, true));
+            listed.chain(archived).find(|(slot, _)| slot.key == key)
+        })
+    }
+
+    /// The human did `did` in a chat directly, now: it is held on the
+    /// chat's slot for the standing thread's next line, and what was
+    /// gathered of the chat to wake the thread on is settled by it.
+    fn did(&mut self, did: Option<(u64, standing::Did)>) {
+        let Some((key, did)) = did else {
+            return;
+        };
+        self.gathered.forget(key);
+        if let Some(slot) = self.slot_mut(key) {
+            slot.direct = Some(standing::Direct {
+                at: jiff::Timestamp::now(),
+                did,
+            });
         }
     }
 
@@ -2536,23 +2639,46 @@ impl Daemon {
     /// [`Standing::projects`]), if there is a thread.
     fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
         self.glance_projects();
-        let brief = self.standing_brief(key);
-        Some(
-            self.standing
-                .as_ref()?
-                .projects(&brief, &jiff::tz::TimeZone::system()),
-        )
+        let zone = jiff::tz::TimeZone::system();
+        let brief = self.standing_brief(key, &zone);
+        Some(self.standing.as_ref()?.projects(&brief, &zone))
+    }
+
+    /// What there is to tell the standing thread's agent, whose chat goes
+    /// by `key`, now, in the time of `zone`: the projects (see
+    /// [`standing::brief`]), and what the human did in the chats directly
+    /// since a line last told it (see [`standing::direct_told`]).
+    fn standing_brief(&self, key: u64, zone: &jiff::tz::TimeZone) -> standing::Brief {
+        let now = Instant::now();
+        standing::Brief {
+            projects: standing::brief(
+                &self.projects,
+                &self.chats,
+                &self.project_pulls(),
+                &self.glances,
+                key,
+                now,
+            ),
+            direct: self.standing_direct(key, zone),
+        }
     }
 
     /// What the standing thread's agent, whose chat goes by `key`, is told
-    /// of the projects now (see [`standing::brief`]).
-    fn standing_brief(&self, key: u64) -> String {
-        standing::brief(
+    /// of what the human did in the chats directly since a line last told
+    /// it, in the time of `zone`, and when the last of it was (see
+    /// [`standing::direct_told`]).
+    fn standing_direct(
+        &self,
+        key: u64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<(String, jiff::Timestamp)> {
+        standing::direct_told(
             &self.projects,
             &self.chats,
-            &self.project_pulls(),
-            &self.glances,
+            &self.archived,
             key,
+            self.standing.as_ref()?.heard(),
+            zone,
             Instant::now(),
         )
     }
@@ -2799,13 +2925,30 @@ impl Daemon {
     }
 
     /// Sends `reports`, of the chats the agent of the chat `key` opened,
-    /// to that agent, as [`Self::go_on`] sends a line.
-    fn go_on_reports(&mut self, key: u64, reports: entry::Reports) -> bool {
+    /// to that agent, as [`Self::go_on`] sends a line. The standing
+    /// thread's agent is told after them what the human did in the chats
+    /// directly since a line last told it, which the human, who reads the
+    /// reports themselves, does not see.
+    fn go_on_reports(&mut self, key: u64, mut reports: entry::Reports) -> bool {
         let reopened = self.reopen(key, Reopens::Reports);
         let _ = self.start_again(key);
+        let direct = self
+            .standing_is(key)
+            .then(|| self.standing_direct(key, &jiff::tz::TimeZone::system()))
+            .flatten();
+        if let Some((told, _)) = &direct {
+            reports.line.push_str("\n\n");
+            reports.line.push_str(told);
+        }
         let went = self.chat(key).is_some_and(|chat| chat.reported(reports));
         if reopened && !went {
             self.reopened_untold(key, Reopens::Reports);
+        }
+        if went
+            && let Some((_, to)) = direct
+            && let Some(standing) = &mut self.standing
+        {
+            standing.heard_until(to);
         }
         went
     }
@@ -2920,7 +3063,12 @@ impl Daemon {
             }
             Internal::Cancel { id } => {
                 self.stops.remove(&id);
-                if self.running.remove(&id).is_some() {
+                let ran = self.running.remove(&id).is_some();
+                let looked = self.looking.remove(&id).is_some();
+                if looked {
+                    tracing::trace!(target: LOOKS, id, "the look is let go");
+                }
+                if ran || looked {
                     self.tell(FromDaemon::Cancel { id });
                 }
             }
@@ -2979,15 +3127,7 @@ impl Daemon {
                 part,
                 answer,
             } => {
-                let folder = match of {
-                    MapOf::Chat(key) => self.slot(key).map(|slot| self.cwd(slot)),
-                    MapOf::Project(id) => self
-                        .projects
-                        .iter()
-                        .find(|project| project.id == Some(id) && !project.deleted)
-                        .map(|project| project.folder.clone()),
-                };
-                let Some(folder) = folder else {
+                let Some(folder) = self.folder_of(of) else {
                     answer.send(None).ok();
                     return;
                 };
@@ -3046,22 +3186,34 @@ impl Daemon {
             Internal::Pulse { from, to, answer } => {
                 answer.send(self.pulse(from, to, &jiff::Zoned::now())).ok();
             }
-            Internal::Pages { key, answer } => {
-                let pages = self.slot(key).map(|slot| self.cwd(slot)).map(|folder| {
-                    let pages = self
-                        .stage_in(&folder)
-                        .unwrap_or_default()
-                        .tabs
-                        .into_iter()
-                        .filter_map(|tab| match tab {
-                            KeptTab::Page { url, title } => Some((url, title)),
-                            _ => None,
+            Internal::Tabs { of, answer } => {
+                let staged = self.folder_of(of).map(|folder| Staged {
+                    window: self.window.is_some(),
+                    tabs: self
+                        .store
+                        .stage(&folder)
+                        .inspect_err(|error| {
+                            tracing::error!("the stage's tabs cannot be read: {error:#}");
                         })
-                        .collect();
-                    (folder, pages)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default()
+                        .owned(|chat| Some(chat.number())),
+                    folder,
                 });
-                answer.send(pages).ok();
+                answer.send(staged).ok();
             }
+            Internal::Look {
+                of,
+                tab,
+                after,
+                answer,
+            } => match self.folder_of(of) {
+                Some(folder) => self.look(folder, tab, after, answer),
+                None => {
+                    answer.send(None).ok();
+                }
+            },
             Internal::Sketching { key, answer } => {
                 answer.send(self.sketching(key)).ok();
             }
@@ -3247,7 +3399,7 @@ impl Daemon {
         // Its agent starts first: one that starts is told the projects
         // whether they changed or not.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, now.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -3294,7 +3446,7 @@ impl Daemon {
         let key = standing.key();
         // Its agent starts first, as for a schedule's wake.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, now.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -3432,7 +3584,7 @@ impl Daemon {
         }
         // Its agent starts first, as for a schedule's wake.
         let _ = self.start_again(key);
-        let brief = self.standing_brief(key);
+        let brief = self.standing_brief(key, at.time_zone());
         let Some(standing) = &self.standing else {
             return;
         };
@@ -3575,6 +3727,13 @@ impl Daemon {
         for (_, seen) in self.seeing.drain() {
             seen.send(Err(NO_STAGE.to_owned())).ok();
         }
+        // What waits for each look hears its end go, and answers that no
+        // window runs.
+        for (id, _) in self.looking.drain() {
+            if let Some(waits) = self.stops.remove(&id) {
+                waits.detach();
+            }
+        }
         let preparing: Vec<Preparing> = self.preparing.drain().map(|(_, p)| p).collect();
         for Preparing {
             key,
@@ -3666,6 +3825,56 @@ impl Daemon {
             }
         };
         self.tell(FromDaemon::Stage { key, ask });
+    }
+
+    /// Asks the window what the tab `tab` of the stage of `folder` shows,
+    /// once it is not what was seen at `after`, and answers `answer` how
+    /// it went: as the window says, that it shows the same once
+    /// [`Self::look_for`] passed, or, at once, that no window runs. The
+    /// window is told once nothing waits for its answer any more.
+    fn look(
+        &mut self,
+        folder: PathBuf,
+        tab: TabId,
+        after: u64,
+        answer: oneshot::Sender<Option<Glance>>,
+    ) {
+        if self.window.is_none() {
+            answer.send(Some(Glance::NoWindow)).ok();
+            return;
+        }
+        let id = self.next_id();
+        let (looked, heard) = oneshot::channel();
+        let internal = self.internal.clone();
+        let look_for = self.look_for;
+        let waits = spawn(async move {
+            let mut answer = answer;
+            let glance = tokio::select! {
+                looked = heard => match looked {
+                    Ok(Ok(looked)) => Glance::Seen(looked),
+                    Ok(Err(why)) => Glance::Refused(why),
+                    Err(_) => Glance::NoWindow,
+                },
+                () = tokio::time::sleep(look_for) => {
+                    let _ = internal.send(Internal::Cancel { id });
+                    Glance::Same
+                }
+                () = answer.closed() => {
+                    let _ = internal.send(Internal::Cancel { id });
+                    return;
+                }
+            };
+            answer.send(Some(glance)).ok();
+        });
+        tracing::trace!(target: LOOKS, id, %tab, after, "the window is asked to look");
+        self.looking.insert(id, looked);
+        self.stops.insert(id, waits);
+        self.tell(FromDaemon::Look {
+            id,
+            folder,
+            tab,
+            after,
+        });
     }
 
     /// The number the window answers what an agent sees by, to `answer`:
@@ -5260,6 +5469,7 @@ mod tests {
     use std::time::Duration;
 
     use cox_core::entry::ToolCallResult;
+    use cox_core::tabs::KeptTab;
 
     use super::chat::GOES_ON_QUIET;
     use super::wire::Version;
@@ -5433,7 +5643,11 @@ mod tests {
     }
 
     /// What `daemon` tells the phone of the map `name` of `of`.
-    fn map_told(daemon: &mut Daemon, of: MapOf, name: Option<&str>) -> Option<serde_json::Value> {
+    fn map_told(
+        daemon: &mut Daemon,
+        of: WhoseFolder,
+        name: Option<&str>,
+    ) -> Option<serde_json::Value> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -5471,14 +5685,14 @@ mod tests {
         let mut daemon = daemon_with_maps(&store, &home);
         let key = key_of(&mut daemon, chat);
 
-        let told = map_told(&mut daemon, MapOf::Chat(key), None).unwrap();
+        let told = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
         assert_eq!(told["root"], folder.display().to_string());
         assert_eq!(told["name"], "shop");
         assert_eq!(told["map"]["top"]["center"], "shop");
-        let other = map_told(&mut daemon, MapOf::Chat(key), Some("other")).unwrap();
+        let other = map_told(&mut daemon, WhoseFolder::Chat(key), Some("other")).unwrap();
         assert_eq!(other["state"], "none");
         assert_eq!(
-            map_told(&mut daemon, MapOf::Chat(key + 1), None),
+            map_told(&mut daemon, WhoseFolder::Chat(key + 1), None),
             None,
             "no chat, no map"
         );
@@ -5498,20 +5712,212 @@ mod tests {
             ..Setup::default()
         });
 
-        let of_chat = map_told(&mut daemon, MapOf::Chat(key), None).unwrap();
+        let of_chat = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
         assert_eq!(of_chat["root"], worktree.display().to_string());
         assert_eq!(of_chat["name"], "old");
-        let of_project = map_told(&mut daemon, MapOf::Project(project), None).unwrap();
+        let of_project = map_told(&mut daemon, WhoseFolder::Project(project), None).unwrap();
         assert_eq!(of_project["root"], folder.display().to_string());
         assert_eq!(of_project["name"], "shop");
 
         let other = TempDir::new();
         let gone = store.project(&other, "Other").unwrap();
         assert_eq!(
-            map_told(&mut daemon, MapOf::Project(gone), None),
+            map_told(&mut daemon, WhoseFolder::Project(gone), None),
             None,
             "no project the daemon lists, no map"
         );
+    }
+
+    /// What `daemon` tells the phone of the stage of `of`.
+    fn stage_told(daemon: &mut Daemon, of: WhoseFolder) -> Option<Staged> {
+        let (answer, told) = oneshot::channel();
+        daemon.hear(Internal::Tabs { of, answer });
+        told.blocking_recv().unwrap()
+    }
+
+    #[test]
+    fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window_runs_too() {
+        let folder = TempDir::new();
+        let worktree = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let project = kept_chat(&store, chat).project.unwrap();
+        let home = TempDir::new();
+        let (mut daemon, _told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+        let terminal = |title: &str| KeptTab::Terminal {
+            title: title.to_owned(),
+        };
+        // The window keeps the tabs under the names it gave them, each of
+        // a chat by its key.
+        daemon.act(ToDaemon::Tabs {
+            folder: folder.to_path_buf(),
+            tabs: KeptTabs {
+                tabs: vec![terminal("zsh"), terminal("top")],
+                shown: 1,
+                owners: vec![Some(key), None],
+                ids: serde_json::from_str("[4, 9]").unwrap(),
+                given: None,
+            },
+        });
+
+        // The phone is told them under those names, each of a chat by the
+        // number it is kept by.
+        let staged = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert_eq!(staged.folder, folder.path());
+        assert!(staged.window);
+        assert_eq!(
+            serde_json::to_value(&staged.tabs).unwrap(),
+            serde_json::json!({
+                "tabs": [{"terminal": {"title": "zsh"}}, {"terminal": {"title": "top"}}],
+                "shown": 1,
+                "owners": [chat.number(), null],
+                "ids": [4, 9],
+            })
+        );
+        assert_eq!(
+            stage_told(&mut daemon, WhoseFolder::Project(project)),
+            Some(staged.clone())
+        );
+
+        // With no window, the same tabs, as they were kept.
+        daemon.window = None;
+        let closed = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert!(!closed.window);
+        assert_eq!(closed.tabs, staged.tabs);
+
+        // A chat that works in a folder of its own has that folder's
+        // stage, which has no tab yet; the project's is its own folder's.
+        daemon.slot_mut(key).unwrap().setup = Some(Setup {
+            folder: Some(worktree.to_path_buf()),
+            ..Setup::default()
+        });
+        let apart = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert_eq!(apart.folder, worktree.path());
+        assert_eq!(apart.tabs, KeptTabs::default());
+        let own = stage_told(&mut daemon, WhoseFolder::Project(project)).unwrap();
+        assert_eq!(own.tabs, staged.tabs);
+
+        assert_eq!(stage_told(&mut daemon, WhoseFolder::Chat(key + 1)), None);
+    }
+
+    /// What `daemon` told the window next of a look: to look, or to
+    /// look no more.
+    fn told_of_a_look(told: &mut UnboundedReceiver<FromDaemon>) -> Option<FromDaemon> {
+        std::iter::from_fn(|| told.try_recv().ok())
+            .find(|told| matches!(told, FromDaemon::Look { .. } | FromDaemon::Cancel { .. }))
+    }
+
+    #[test]
+    fn a_look_from_the_phone_is_the_windows_to_answer_until_coxd_waited_long_enough() {
+        let folder = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let (internal, mut heard) = unbounded_channel();
+        daemon.internal = internal;
+        let key = key_of(&mut daemon, chat);
+        let test = async {
+            let tab: TabId = "3".parse().unwrap();
+            let look = |daemon: &mut Daemon, of, after| {
+                let (answer, glance) = oneshot::channel();
+                daemon.hear(Internal::Look {
+                    of,
+                    tab,
+                    after,
+                    answer,
+                });
+                glance
+            };
+            let of = WhoseFolder::Chat(key);
+
+            // The window is asked, by the folder and the tab's name, and
+            // what it answers is the phone's.
+            let glance = look(&mut daemon, of, 4);
+            let Some(FromDaemon::Look {
+                id,
+                folder: asked,
+                tab: named,
+                after: 4,
+            }) = told_of_a_look(&mut told)
+            else {
+                panic!("the window is not asked to look");
+            };
+            assert_eq!((asked.as_path(), named), (folder.path(), tab));
+            let looked = Looked {
+                seq: 5,
+                view: wire::View::Text {
+                    lines: vec!["$ make".to_owned()],
+                },
+            };
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Ok(looked.clone()),
+            });
+            assert_eq!(glance.await.unwrap(), Some(Glance::Seen(looked)));
+
+            // Why the window shows nothing of it is the phone's too.
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Err(Unlooked::NoTab),
+            });
+            assert_eq!(
+                glance.await.unwrap(),
+                Some(Glance::Refused(Unlooked::NoTab))
+            );
+            assert_eq!(told_of_a_look(&mut told), None, "an answered look is over");
+
+            // A tab that shows the same for as long as coxd waits: the
+            // phone is told so, and the window to look no more. What the
+            // window answers after that is no one's.
+            daemon.look_for = Duration::from_millis(20);
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            assert_eq!(glance.await.unwrap(), Some(Glance::Same));
+            daemon.hear(heard.recv().await.unwrap());
+            assert_eq!(told_of_a_look(&mut told), Some(FromDaemon::Cancel { id }));
+            daemon.act(ToDaemon::Looked {
+                id,
+                looked: Err(Unlooked::NoTab),
+            });
+
+            // A phone that waits no more: the window is told at once.
+            daemon.look_for = LOOK_FOR;
+            let glance = look(&mut daemon, of, 5);
+            let Some(FromDaemon::Look { id, .. }) = told_of_a_look(&mut told) else {
+                panic!("the window is not asked to look");
+            };
+            drop(glance);
+            daemon.hear(heard.recv().await.unwrap());
+            assert_eq!(told_of_a_look(&mut told), Some(FromDaemon::Cancel { id }));
+
+            // The window goes while a look waits: no window runs, as the
+            // next look is told at once, with no one asked.
+            let glance = look(&mut daemon, of, 5);
+            daemon.detach();
+            assert_eq!(glance.await.unwrap(), Some(Glance::NoWindow));
+            let glance = look(&mut daemon, of, 5);
+            assert_eq!(glance.await.unwrap(), Some(Glance::NoWindow));
+            assert!(daemon.looking.is_empty() && heard.try_recv().is_err());
+
+            // A chat there is none of has no stage to look at.
+            let glance = look(&mut daemon, WhoseFolder::Chat(key + 1), 0);
+            assert_eq!(glance.await.unwrap(), None);
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            tokio::time::timeout(Duration::from_secs(30), test)
+                .await
+                .expect("each look is answered in time");
+        });
     }
 
     #[test]
@@ -5786,6 +6192,8 @@ mod tests {
             }],
             shown: 0,
             owners: vec![Some(key)],
+            ids: Vec::new(),
+            given: None,
         };
         daemon.act(ToDaemon::Tabs {
             folder: home.to_path_buf(),
@@ -9719,7 +10127,7 @@ mod tests {
     fn a_subagent_with_a_pull_request_is_done_once_its_report_reached_its_opener() {
         on_daemon(async {
             assert_eq!(
-                ci_ends_after_the_report(crate::github::CheckState::Passed).await,
+                Box::pin(ci_ends_after_the_report(crate::github::CheckState::Passed)).await,
                 [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
             );
         });
@@ -9729,7 +10137,7 @@ mod tests {
     fn a_subagent_whose_ci_failed_stays_done_and_its_opener_hears_it_failed() {
         on_daemon(async {
             assert_eq!(
-                ci_ends_after_the_report(crate::github::CheckState::Failed).await,
+                Box::pin(ci_ends_after_the_report(crate::github::CheckState::Failed)).await,
                 [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
             );
         });
@@ -11049,7 +11457,9 @@ mod tests {
                 daemon.find_subagent(thread, &Subagent::Title("Look".to_owned())),
                 Ok((child, "Look".to_owned()))
             );
-            let brief = daemon.standing_brief(thread);
+            let brief = daemon
+                .standing_brief(thread, &jiff::tz::TimeZone::UTC)
+                .projects;
             assert!(
                 brief.ends_with(&format!(
                     "Chats you opened, not marked done:\n- \"Look\", in shop (chat {number}, at work)\n"
@@ -12426,6 +12836,452 @@ mod tests {
             gathered_enough(&mut daemon, "09:03");
             pump(&mut daemon, &mut heard).await;
             assert!(daemon.standing.is_none(), "nothing of it holds");
+        });
+    }
+
+    /// Has the agent started last ask the human to allow `rm -rf build`.
+    fn last_asks(agents: &PlayedAgents) {
+        tells(
+            agents.0.borrow().last().unwrap(),
+            [AgentEvent::PermissionRequest {
+                id: "rm".to_owned(),
+                title: Some("rm -rf build".to_owned()),
+                content: None,
+                options: vec!["Allow".to_owned(), "Reject".to_owned()],
+            }],
+        );
+    }
+
+    /// Has the standing thread's agent end its turn saying `reply`,
+    /// whichever agent started last.
+    fn standing_ends(agents: &PlayedAgents, reply: &str) {
+        let agents = agents.0.borrow();
+        tells(
+            agents
+                .iter()
+                .find(|agent| agent.seat == Seat::Standing)
+                .expect("its agent started"),
+            [
+                AgentEvent::ReplyText(reply.to_owned()),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+    }
+
+    /// What the human did last in the chat `key` directly, if anything.
+    fn did(daemon: &Daemon, key: u64) -> Option<standing::Did> {
+        let direct = daemon.slot(key).unwrap().direct.as_ref();
+        direct.map(|direct| direct.did.clone())
+    }
+
+    /// A daemon with the projects `shop` and `notes`, a chat of each, by
+    /// their keys, and the standing thread, by its key, which took a line
+    /// of the human's and ended its turn.
+    async fn thread_beside_shop_and_notes(
+        home: &Path,
+        agents: &Rc<PlayedAgents>,
+    ) -> (Daemon, UnboundedReceiver<Internal>, u64, [u64; 2]) {
+        let (store, chats) = shop_and_notes(home);
+        let (mut daemon, mut heard) = played_daemon_of(home, agents, &store);
+        let thread = float_opens(&mut daemon);
+        says(&mut daemon, thread, "hello");
+        pump(&mut daemon, &mut heard).await;
+        thread_ends(agents, "Hello.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(agents);
+        let chats = chats.map(|chat| kept_as(&daemon, chat));
+        (daemon, heard, thread, chats)
+    }
+
+    #[test]
+    fn what_the_human_answers_in_a_chat_itself_is_told_to_the_standing_thread_with_its_next_line() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            let ask = daemon
+                .chat(shop)
+                .unwrap()
+                .conversation()
+                .asked_at()
+                .unwrap();
+
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            says(&mut daemon, thread, "how is the shop?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            let told = format!(
+                "\n\n{}\n- \"work\" (chat 1), in shop, at ",
+                standing::DIRECT
+            );
+            let did = format!(
+                ": the human answered what it asked, to allow a tool call (ask {ask}), \"rm -rf \
+                 build\", with \"Allow\". It stands now: at work]"
+            );
+            assert!(
+                line.starts_with("how is the shop?\n\n[Cox tells you with this line: ")
+                    && line.contains(&told)
+                    && line.ends_with(&did),
+                "{line}"
+            );
+            assert_eq!(line.matches("\n- \"work\" (chat 1)").count(), 1, "{line}");
+            // A further line has none of it.
+            standing_ends(&agents, "It is at work.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "and again");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), ["and again"]);
+        });
+    }
+
+    #[test]
+    fn what_the_human_does_in_a_chat_itself_neither_wakes_the_standing_thread_nor_counts_on_it() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            daemon.act(ToDaemon::Float { open: false });
+            let mut phone = phone_comes(&mut daemon);
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            news(&mut phone);
+            let before = pill(&daemon);
+            let entries = daemon.chat(thread).unwrap().conversation().entries().len();
+
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            pump(&mut daemon, &mut heard).await;
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(did(&daemon, shop), Some(standing::Did::Answered { ask: 1 }));
+            assert_eq!(daemon.gathered.happened(), []);
+            assert_eq!(wakes(&mut daemon), []);
+            assert_eq!(news(&mut phone), [] as [String; 0]);
+            assert_eq!(pill(&daemon), before);
+            assert_eq!(
+                daemon.chat(thread).unwrap().conversation().entries().len(),
+                entries,
+                "nothing went to the thread"
+            );
+            assert_eq!(thread_prompts(&agents), [] as [String; 0]);
+        });
+    }
+
+    #[test]
+    fn an_answer_the_standing_thread_passes_on_is_not_told_back_to_it() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_asks(&agents);
+            pump(&mut daemon, &mut heard).await;
+            let ask = daemon
+                .chat(shop)
+                .unwrap()
+                .conversation()
+                .asked_at()
+                .unwrap();
+            says(&mut daemon, thread, "allow it");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+
+            let went = answers(&mut daemon, thread, 1, ask, "allow it", Gives::Option(0));
+            pump(&mut daemon, &mut heard).await;
+
+            assert!(went.is_ok(), "{went:?}");
+            assert_eq!(
+                did(&daemon, shop),
+                Some(standing::Did::Wrote {
+                    said: "work".to_owned()
+                }),
+                "the answer is not held as done directly"
+            );
+            standing_ends(&agents, "Allowed.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "thanks");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            assert!(
+                line.starts_with("thanks") && !line.contains(standing::DIRECT),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_the_human_writes_in_a_chat_the_standing_thread_opened_is_told_with_its_next_reports()
+    {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, _) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            says(&mut daemon, thread, "look at both");
+            pump(&mut daemon, &mut heard).await;
+            let in_shop = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+            runs_look(&mut daemon, thread, Some("notes")).unwrap();
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "Two chats look.");
+            pump(&mut daemon, &mut heard).await;
+            let ends = |agent: usize| {
+                tells(
+                    &agents.0.borrow()[agent],
+                    [
+                        AgentEvent::ReplyText("Looked.".to_owned()),
+                        AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+                    ],
+                );
+            };
+            ends(1);
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "The shop is fine.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(cox_lines(&mut daemon, thread).len(), 1);
+
+            let look = keyed(&daemon, in_shop);
+            says(&mut daemon, look, "also look at\nthe cart");
+            pump(&mut daemon, &mut heard).await;
+            ends(2);
+            pump(&mut daemon, &mut heard).await;
+
+            let lines = cox_lines(&mut daemon, thread);
+            let [_, line] = &lines[..] else {
+                panic!("the other chat reports: {lines:?}");
+            };
+            let told = format!(
+                "\n\n{}\n- \"Look\" (chat {in_shop}), in shop, at ",
+                standing::DIRECT
+            );
+            assert!(
+                line.contains(&told)
+                    && line.ends_with(
+                        ": the human wrote it a line, which starts: \"also look at the cart\". \
+                         It is theirs now, and reports to you no more. It stands now: at work"
+                    ),
+                "{line}"
+            );
+            // The human reads the reports, not what Cox tells with them.
+            let shown = daemon
+                .chat(thread)
+                .unwrap()
+                .conversation()
+                .entries()
+                .iter()
+                .rev()
+                .find_map(|entry| match entry {
+                    Entry::Reports(reports) => Some(reports.of.len()),
+                    _ => None,
+                });
+            assert_eq!(shown, Some(1));
+            // A further line has none of it.
+            standing_ends(&agents, "The notes are fine.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "thanks");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let last = sent.last().unwrap();
+            assert!(!last.contains(standing::DIRECT), "{last}");
+        });
+    }
+
+    #[test]
+    fn a_chat_the_human_marks_done_or_archives_is_told_to_the_standing_thread_as_it_stands() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, notes]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: true,
+            });
+            daemon.act(ToDaemon::Archive {
+                key: notes,
+                archived: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            says(&mut daemon, thread, "what is open?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            let (_, rows) = line.split_once(standing::DIRECT).expect("it is told");
+            let rows: Vec<&str> = rows.trim_start().lines().collect();
+            let [archived, done] = &rows[..] else {
+                panic!("the last first: {line}");
+            };
+            assert!(
+                archived.starts_with("- \"Chat\" (chat 2), in notes, at ")
+                    && archived.ends_with(": the human archived it. It stands now: archived"),
+                "{archived}"
+            );
+            assert!(
+                done.starts_with("- \"Chat\" (chat 1), in shop, at ")
+                    && done.ends_with(": the human marked it done. It stands now: marked done]"),
+                "{done}"
+            );
+
+            // Brought back and reopened, each is told again, as it stands.
+            standing_ends(&agents, "Nothing is.");
+            pump(&mut daemon, &mut heard).await;
+            daemon.act(ToDaemon::Archive {
+                key: notes,
+                archived: false,
+            });
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: false,
+            });
+            says(&mut daemon, thread, "and now?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let line = sent.last().unwrap();
+            assert!(
+                line.contains(": the human reopened it. It stands now: not at work\n")
+                    && line.ends_with(
+                        ": the human brought it back from the archive. It stands now: not at \
+                         work]"
+                    ),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn what_the_human_did_in_a_chat_is_kept_for_the_next_line_when_one_does_not_go() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, _]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            says(&mut daemon, thread, "look around");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            daemon.act(ToDaemon::Resolve {
+                key: shop,
+                resolved: true,
+            });
+
+            // Its agent takes no line while its turn runs.
+            says(&mut daemon, thread, "and the shop?");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), [] as [String; 0]);
+
+            standing_ends(&agents, "Looked.");
+            pump(&mut daemon, &mut heard).await;
+            says(&mut daemon, thread, "and the shop?");
+            pump(&mut daemon, &mut heard).await;
+            let sent = thread_prompts(&agents);
+            let [line] = &sent[..] else {
+                panic!("one line went: {sent:?}");
+            };
+            assert!(
+                line.ends_with(": the human marked it done. It stands now: marked done]"),
+                "{line}"
+            );
+        });
+    }
+
+    #[test]
+    fn what_changes_nothing_of_a_chat_is_not_told_to_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, thread, [shop, notes]) =
+                thread_beside_shop_and_notes(&home, &agents).await;
+            daemon.act(ToDaemon::Resolve {
+                key: notes,
+                resolved: true,
+            });
+            says(&mut daemon, thread, "hello again");
+            pump(&mut daemon, &mut heard).await;
+            standing_ends(&agents, "Hello.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            let held = daemon.slot(notes).unwrap().direct.clone();
+
+            // A choice where nothing is asked, an empty line, stopping a
+            // chat that is not at work, and marking done one that is.
+            daemon.act(ToDaemon::Choose {
+                key: shop,
+                index: 0,
+            });
+            says(&mut daemon, shop, "  ");
+            daemon.act(ToDaemon::Stop { key: shop });
+            daemon.act(ToDaemon::Resolve {
+                key: notes,
+                resolved: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(did(&daemon, shop), None);
+            assert_eq!(daemon.slot(notes).unwrap().direct, held);
+            says(&mut daemon, thread, "anything?");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), ["anything?"]);
+        });
+    }
+
+    #[test]
+    fn a_chat_that_ended_which_the_human_then_archived_does_not_wake_the_standing_thread() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let shop = keyed(&daemon, shop_chat.number());
+            submit(&mut daemon, shop);
+            pump(&mut daemon, &mut heard).await;
+            last_ends(&agents, "Fixed the cart.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(daemon.gathered.happened().len(), 1);
+
+            daemon.act(ToDaemon::Archive {
+                key: shop,
+                archived: true,
+            });
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(daemon.gathered.happened(), []);
+            gathered_enough(&mut daemon, "09:03");
+            pump(&mut daemon, &mut heard).await;
+            assert!(daemon.standing.is_none(), "nothing wakes it");
         });
     }
 

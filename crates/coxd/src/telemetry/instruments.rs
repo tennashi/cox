@@ -206,6 +206,9 @@ pub const ROUTE: Label = Label {
         "/pulse",
         "/changes",
         "/pages",
+        "/stage",
+        "/stage/read",
+        "/stage/look",
         "/sketch",
         "/diagram",
         "/act",
@@ -246,7 +249,7 @@ pub fn route(path: &str) -> &'static str {
 pub const STATUS: Label = Label {
     key: "status",
     values: Values::Listed(&[
-        "200", "204", "206", "303", "400", "401", "403", "404", "413", "500", "503",
+        "200", "204", "206", "303", "400", "401", "403", "404", "409", "413", "500", "503",
     ]),
 };
 
@@ -256,7 +259,7 @@ pub const ASK: Label = Label {
     values: Values::Listed(&[
         "key",
         "standing",
-        "pages",
+        "tabs",
         "content",
         "entries",
         "folder",
@@ -301,7 +304,8 @@ pub const EVENT: Label = Label {
         "content",
         "entries",
         "pulse",
-        "pages",
+        "tabs",
+        "look",
         "sketching",
         "push",
         "quit",

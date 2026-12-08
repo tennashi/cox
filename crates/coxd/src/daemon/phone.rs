@@ -67,6 +67,11 @@
 //! is, and shows one in a frame over the chat, as the relay passes it on
 //! at the same port of the Mac's name (see [`relay`]).
 //!
+//! The page lists, too, the tabs the Mac's stage has where a chat works,
+//! or in a project's own folder, on `/stage`, and reads those coxd can
+//! read itself, as a file or what changed, on `/stage/read`, whether a
+//! window runs or not (see [`stage`]).
+//!
 //! The page shows, too, a map of the project the agent showed on the
 //! stage, where it showed it, in a frame over the chat: the window's own
 //! Map page, whose files coxd serves at `/map/` (see [`crate::map::PAGE`]),
@@ -111,6 +116,7 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use cox_core::entry::Attachment;
 use cox_core::store::{ChatId, ProjectId};
+use cox_core::tabs::KeptTab;
 use http_body::Frame;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
@@ -121,11 +127,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 mod listed;
 pub mod mocks;
 pub mod relay;
+mod stage;
 pub(crate) mod tailnet;
 
 use super::push::{self, Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
-use super::{Internal, MapOf, Sketching};
+use super::{Internal, Sketching, Staged, WhoseFolder};
 use crate::activity;
 use crate::chat::conversation::{Content, Entry};
 use crate::media::Unfit;
@@ -661,6 +668,12 @@ pub async fn serve(
                         page.changes(&request).await
                     } else if request.uri().path() == "/pages" {
                         page.pages(&request).await
+                    } else if request.uri().path() == "/stage" {
+                        page.stage(&request).await
+                    } else if request.uri().path() == "/stage/read" {
+                        page.stage_read(&request).await
+                    } else if request.uri().path() == "/stage/look" {
+                        page.stage_look(&request).await
                     } else if request.uri().path() == "/sketch" {
                         page.sketch(&request).await
                     } else if request.uri().path() == "/diagram" {
@@ -688,6 +701,10 @@ pub async fn serve(
         });
     }
 }
+
+/// What a request that cannot be answered is answered instead: the
+/// status, and why, as text.
+type Refused = (StatusCode, &'static str);
 
 /// What answers the phones.
 struct Page {
@@ -819,17 +836,11 @@ impl Page {
                 serde_json::json!({ "pages": [] }).to_string(),
             );
         };
-        let (asked, staged) = tokio::sync::oneshot::channel();
-        if self
-            .internal
-            .send(Internal::Pages { key, answer: asked })
-            .is_err()
-        {
-            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
-        }
-        let Ok(Some((folder, staged))) = self.telemetry.waited("pages", staged).await else {
-            return answer(StatusCode::NOT_FOUND, TEXT, "No such chat");
+        let staged = match self.staged(WhoseFolder::Chat(key)).await {
+            Ok(staged) => staged,
+            Err((status, why)) => return answer(status, TEXT, why),
         };
+        let folder = staged.folder;
         let mut pages = Vec::new();
         let mut ports = BTreeSet::new();
         if let Some(mocks) = relayed.mocks
@@ -843,7 +854,14 @@ impl Page {
             }
         }
         let mut stage = BTreeSet::new();
-        for (address, title) in staged {
+        for tab in staged.tabs.tabs {
+            let KeptTab::Page {
+                url: address,
+                title,
+            } = tab
+            else {
+                continue;
+            };
             let Some((port, path)) = relay::on_the_mac(&address) else {
                 continue;
             };
@@ -868,6 +886,35 @@ impl Page {
             "application/json",
             serde_json::json!({ "pages": pages }).to_string(),
         )
+    }
+
+    /// The stage of the folder `of` names, as coxd keeps it, or the
+    /// answer to a request that names a chat or a project there is none
+    /// of.
+    async fn staged(&self, of: WhoseFolder) -> Result<Staged, Refused> {
+        let (asked, staged) = tokio::sync::oneshot::channel();
+        if self
+            .internal
+            .send(Internal::Tabs { of, answer: asked })
+            .is_err()
+        {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "coxd is stopping"));
+        }
+        match self.telemetry.waited("tabs", staged).await {
+            Ok(Some(staged)) => Ok(staged),
+            _ => Err((StatusCode::NOT_FOUND, "No such chat or project")),
+        }
+    }
+
+    /// Whose folder `request` asks about: the project it names,
+    /// `?project=<number>`, or else where the chat it names works,
+    /// `?kept=<number>`; or the answer to a request that names neither,
+    /// or a chat there is none of.
+    async fn whose(&self, request: &Request<Incoming>) -> Result<WhoseFolder, Refused> {
+        match project_asked(request) {
+            Some(project) => Ok(WhoseFolder::Project(project)),
+            None => self.chat_named(request).await.map(WhoseFolder::Chat),
+        }
     }
 
     /// What the tool call, or the permission request, `request` names
@@ -1075,20 +1122,15 @@ impl Page {
         else {
             return answer(StatusCode::BAD_REQUEST, TEXT, "No diagram");
         };
-        // Drawing it reads the system's fonts the first time.
-        match tokio::task::spawn_blocking(move || crate::diagram::svg(&source)).await {
-            Ok(Ok(svg)) => {
-                let mut response = answer(StatusCode::OK, "image/svg+xml", svg);
-                // The same source draws the same diagram.
-                response.headers_mut().insert(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("private, max-age=86400"),
-                );
-                response
-            }
-            Ok(Err(error)) => answer(StatusCode::UNPROCESSABLE_ENTITY, TEXT, format!("{error:#}")),
-            Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+        let mut response = drawn(source).await;
+        if response.status() == StatusCode::OK {
+            // The same source draws the same diagram.
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=86400"),
+            );
         }
+        response
     }
 
     /// The map of the project `request` names, `?project=<number>`, or
@@ -1107,12 +1149,9 @@ impl Page {
         let Some((name, again)) = map_asked(request.uri().path()) else {
             return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
         };
-        let of = match project_asked(request) {
-            Some(project) => MapOf::Project(project),
-            None => match self.chat_named(request).await {
-                Ok(key) => MapOf::Chat(key),
-                Err((status, why)) => return answer(status, TEXT, why),
-            },
+        let of = match self.whose(request).await {
+            Ok(of) => of,
+            Err((status, why)) => return answer(status, TEXT, why),
         };
         let part = match text_asked(request, "detail") {
             Some(id) => crate::map::Part::Type(id),
@@ -1397,10 +1436,7 @@ impl Page {
     /// The key of the chat named, in the query of `request`, by the number
     /// it is kept by, or the answer to a request that names none, or a
     /// chat there is none of.
-    async fn chat_named(
-        &self,
-        request: &Request<Incoming>,
-    ) -> Result<u64, (StatusCode, &'static str)> {
+    async fn chat_named(&self, request: &Request<Incoming>) -> Result<u64, Refused> {
         let Some(kept) = chat_asked(request) else {
             return Err((StatusCode::BAD_REQUEST, "No chat"));
         };
@@ -1504,6 +1540,17 @@ async fn blocking<T: Send + 'static>(
         read
     })
     .await
+}
+
+/// The Mermaid diagram `source`, as an SVG in the window's colors, or why
+/// it cannot be drawn.
+async fn drawn(source: String) -> Response<Body> {
+    // Drawing it reads the system's fonts the first time.
+    match tokio::task::spawn_blocking(move || crate::diagram::svg(&source)).await {
+        Ok(Ok(svg)) => answer(StatusCode::OK, "image/svg+xml", svg),
+        Ok(Err(error)) => answer(StatusCode::UNPROCESSABLE_ENTITY, TEXT, format!("{error:#}")),
+        Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+    }
 }
 
 /// The most lines of what changed the phone is told, in all: the files
@@ -2448,7 +2495,7 @@ mod tests {
     /// Serves the page to the phones paired with "secret", with nothing
     /// relayed, recording on `telemetry`: its port, and what coxd's main
     /// loop hears of it.
-    async fn served(telemetry: Telemetry) -> (u16, UnboundedReceiver<Internal>) {
+    pub(super) async fn served(telemetry: Telemetry) -> (u16, UnboundedReceiver<Internal>) {
         let listener = listen(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (internal, heard) = unbounded_channel();
@@ -2460,7 +2507,7 @@ mod tests {
     /// What the page answers `request`, written whole on a connection
     /// of its own to `port`, up to `until` in what it answers, or all of
     /// it when `until` is empty.
-    async fn ask(port: u16, request: impl AsRef<[u8]>, until: &str) -> String {
+    pub(super) async fn ask(port: u16, request: impl AsRef<[u8]>, until: &str) -> String {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
@@ -3809,7 +3856,7 @@ mod tests {
                 };
                 answer.send(Some(7)).unwrap();
                 let Some(Internal::Map {
-                    of: MapOf::Chat(7),
+                    of: WhoseFolder::Chat(7),
                     name,
                     again: drawn_again,
                     part,
@@ -3960,7 +4007,7 @@ mod tests {
             let request = get("/map/api/map/use?project=3&kept=12");
             let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
             let Some(Internal::Map {
-                of: MapOf::Project(project),
+                of: WhoseFolder::Project(project),
                 name,
                 answer,
                 ..

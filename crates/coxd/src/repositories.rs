@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use cox_core::tabs::OnBranch;
 use cox_git::changes::{self, Diff, How};
 
 use crate::settings::DIRECTORIES;
@@ -22,6 +23,31 @@ use crate::worktrees::{self, Worktree};
 /// The most branches no worktree has checked out that a repository lists
 /// as checkouts, the newest.
 const BRANCHES: usize = 20;
+
+/// The most of a file Cox reads to show, in bytes.
+pub const MOST_OF_A_FILE: u64 = 8 * 1024 * 1024;
+
+/// What the file at `path` of the branch `on` says, read from Git, at the
+/// commit the branch is at, or why it cannot be shown: as it is not text,
+/// is too large, or is not there. Slow, as it runs Git.
+///
+/// # Errors
+///
+/// When the file cannot be shown, saying why.
+pub fn read_on_branch(path: &Path, on: &OnBranch) -> Result<String, String> {
+    let within = path
+        .strip_prefix(&on.repository)
+        .map_err(|_| format!("{} is not in the repository", path.display()))?;
+    let commit = cox_git::tree::commit_of(&on.repository, &on.branch)?
+        .ok_or_else(|| format!("the branch {} is gone", on.branch))?;
+    match cox_git::tree::read(&on.repository, &commit, within, MOST_OF_A_FILE)? {
+        cox_git::tree::Read::Text(text) => Ok(text),
+        cox_git::tree::Read::Binary => Err("it is not text, so it cannot be shown".to_owned()),
+        cox_git::tree::Read::TooLarge(size) => {
+            Err(format!("it is {size} bytes, too large to show"))
+        }
+    }
+}
 
 /// The repositories whose changes are those of `folder`: the directories
 /// of the project in `folder` that are repositories, by name, after
