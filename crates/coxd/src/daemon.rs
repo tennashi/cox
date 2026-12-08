@@ -2257,15 +2257,9 @@ impl Daemon {
                 attached,
                 step,
             } => self.submit(key, &text, attached, step),
-            ToDaemon::Choose { key, index } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.choose(index);
-                }
-            }
+            ToDaemon::Choose { key, index } => self.answer(key, asked::Answer::Chosen(index)),
             ToDaemon::AnswerQuestion { key, answer } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.answer_question(answer);
-                }
+                self.answer(key, asked::Answer::Question(answer));
             }
             ToDaemon::Stop { key } => {
                 if let Some(chat) = self.chat(key) {
