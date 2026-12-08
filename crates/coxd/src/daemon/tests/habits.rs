@@ -391,3 +391,118 @@ fn the_habits_are_kept_as_coxd_starts_again_and_one_dropped_is_told_as_gone() {
         );
     });
 }
+
+/// The human's habits, as the window and the phones were last listed
+/// them: each by its number, with its text and whether the thread wrote
+/// it.
+fn listed(daemon: &mut Daemon) -> Vec<(i64, String, bool)> {
+    daemon.settle();
+    let row = daemon.listed.clone().unwrap().standing.unwrap();
+    row.habits
+        .into_iter()
+        .map(|habit| {
+            let learned = matches!(habit.by, Wrote::Thread { .. });
+            (habit.id, habit.text, learned)
+        })
+        .collect()
+}
+
+#[test]
+fn the_human_s_edits_hold_and_the_thread_is_told_the_list_with_its_next_line() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon(&home, &agents);
+        let thread = float_opens(&mut daemon);
+        says(&mut daemon, thread, "Reports in Japanese, always.");
+        pump(&mut daemon, &mut heard).await;
+        thread_prompts(&agents);
+        edits(
+            &mut daemon,
+            thread,
+            keep("Report in Japanese."),
+            "Reports in Japanese, always.",
+        )
+        .unwrap();
+        thread_ends(&agents, "Kept.");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(
+            listed(&mut daemon),
+            [(1, "Report in Japanese.".to_owned(), true)]
+        );
+
+        // The human keeps one, changes the thread's and takes theirs
+        // back, in a turn of no one's, with no words to give.
+        daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
+        daemon.act(ToDaemon::Habit(HabitEdit::Change {
+            habit: 1,
+            text: "報告は日本語で書く。".to_owned(),
+        }));
+        assert_eq!(
+            listed(&mut daemon),
+            [
+                (1, "報告は日本語で書く。".to_owned(), false),
+                (2, "Confirm before a merge.".to_owned(), false),
+            ]
+        );
+        assert_eq!(daemon.store.habits().unwrap().len(), 2);
+        daemon.act(ToDaemon::Habit(HabitEdit::Remove { habit: 2 }));
+        // Done again, or to what does not hold, it does nothing.
+        daemon.act(ToDaemon::Habit(HabitEdit::Remove { habit: 2 }));
+        daemon.act(ToDaemon::Habit(HabitEdit::Change {
+            habit: 7,
+            text: "Nothing.".to_owned(),
+        }));
+        assert_eq!(
+            listed(&mut daemon),
+            [(1, "報告は日本語で書く。".to_owned(), false)]
+        );
+        // Cox notes only what the thread wrote.
+        assert_eq!(
+            noted(&mut daemon, thread),
+            ["Habit kept: Report in Japanese."]
+        );
+
+        // Its agent is told the list as it stands with its next line,
+        // whole, and not again while it stands.
+        says(&mut daemon, thread, "hello");
+        pump(&mut daemon, &mut heard).await;
+        let sent = thread_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("one line went: {sent:?}");
+        };
+        assert!(
+            line.starts_with(
+                "hello\n\n[Cox tells you with this line: The human's habits, as Cox keeps them \
+                 for you: "
+            ) && line.contains(WHOLE)
+                && line.contains("\n\n- habit 1: 報告は日本語で書く。\n\n")
+                && !line.contains("merge"),
+            "{line}"
+        );
+        thread_ends(&agents, "Hello.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "and again");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(thread_prompts(&agents), ["and again"]);
+    });
+}
+
+#[test]
+fn the_human_keeps_a_habit_before_there_is_a_thread() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, _heard) = played_daemon(&home, &agents);
+
+        daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
+
+        assert_eq!(
+            listed(&mut daemon),
+            [(1, "Confirm before a merge.".to_owned(), false)]
+        );
+        assert_eq!(daemon.store.habits().unwrap()[0].by, Wrote::Human);
+    });
+}

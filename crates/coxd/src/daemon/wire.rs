@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep, WokenBy};
 use cox_core::goal::Goal;
-use cox_core::store::{BookedWake, ChatId, Named, ProjectId, Resolved, TurnEnd, Unseen};
+use cox_core::store::{BookedWake, ChatId, Habit, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines, TabId};
 use serde::{Deserialize, Serialize};
 
@@ -280,9 +280,10 @@ pub struct Listing {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pulls: Vec<ProjectPull>,
     /// The standing thread, once it was made (see
-    /// [`ToDaemon::Float`]).
+    /// [`ToDaemon::Float`]). Boxed, as it is most of a list's size, and
+    /// read the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub standing: Option<StandingRow>,
+    pub standing: Option<Box<StandingRow>>,
 }
 
 /// The standing thread, as the window and the phones are told it: what a
@@ -317,6 +318,11 @@ pub struct StandingRow {
     /// [`ToDaemon::Unbook`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakes: Vec<BookedWake>,
+    /// The human's habits, which it is told with its lines, the first
+    /// kept first, for the human to see, change and remove (see
+    /// [`ToDaemon::Habit`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub habits: Vec<Habit>,
 }
 
 /// The wakes of the standing thread in a span of time, as its ruler
@@ -730,8 +736,8 @@ pub enum FromDaemon {
 }
 
 /// What is done to the human's habits (see `daemon::habits`): one shape
-/// for the standing thread's agent, with its tools, and for the human.
-/// Removing is its own, not an emptied text.
+/// for the standing thread's agent, with its tools, and for the human,
+/// with [`ToDaemon::Habit`]. Removing is its own, not an emptied text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HabitEdit {
     /// Keep a new habit, `text`.
@@ -901,6 +907,12 @@ pub enum ToDaemon {
     /// from `from` until before `to`, in milliseconds since the epoch,
     /// for the float's ruler.
     Pulse { from: i64, to: i64 },
+    /// Keep, change or remove one of the human's habits, which the
+    /// standing thread is told with its lines: as
+    /// `{"Habit":{"Keep":{"text":"…"}}}`,
+    /// `{"Habit":{"Change":{"habit":3,"text":"…"}}}` or
+    /// `{"Habit":{"Remove":{"habit":3}}}`.
+    Habit(HabitEdit),
 }
 
 #[cfg(test)]

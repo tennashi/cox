@@ -408,6 +408,7 @@ pub(super) fn directly<'a>(
         // What is done to the thread alone, or to no chat.
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
+        | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -1412,8 +1413,8 @@ impl Standing {
 
     /// How the window and the phones are told of it: what `row`, its
     /// slot's as a chat's, has of it, working in `cwd`.
-    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<StandingRow> {
-        Some(StandingRow {
+    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<Box<StandingRow>> {
+        Some(Box::new(StandingRow {
             key: row.key,
             kept: row.kept?,
             name: row.name,
@@ -1425,7 +1426,8 @@ impl Standing {
             spent: row.spent,
             pill: self.pill(Instant::now()),
             wakes: self.booked.clone(),
-        })
+            habits: self.habits.holding().to_vec(),
+        }))
     }
 }
 
@@ -1466,6 +1468,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
         | ToDaemon::Pulse { .. }
+        | ToDaemon::Habit(_)
         // What is done to no chat.
         | ToDaemon::Open { .. }
         | ToDaemon::NewProject
@@ -2126,6 +2129,7 @@ mod tests {
             ToDaemon::Float { open: true },
             ToDaemon::Unbook { wake: 1 },
             ToDaemon::Pulse { from: 0, to: 1 },
+            ToDaemon::Habit(wire::HabitEdit::Remove { habit: 1 }),
         ];
 
         for message in taken {

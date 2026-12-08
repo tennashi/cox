@@ -15,7 +15,8 @@
 //! - what one may be ([`Habits::edit`]): one rule of [`HABIT_MOST`]
 //!   characters, of [`HABITS_MOST`] at once, none said twice;
 //! - who writes them, and when ([`Daemon::edit_habit`], the one way in):
-//!   the thread's agent, with its tools, only on the human's own words,
+//!   the human, in the window or on a phone, whenever they do; and the
+//!   thread's agent, with its tools, only on the human's own words,
 //!   in a turn a line of theirs started, as it passes their answers on
 //!   (see [`Daemon::human_wrote`]). A habit is told to every session
 //!   from then on, so none comes from a wake, a report or what the
@@ -84,6 +85,8 @@ pub(super) struct Habits {
 
 /// Who edits the habits.
 pub(super) enum Editor<'a> {
+    /// The human, in the window or on a phone.
+    Human,
     /// The standing thread's agent, whose chat goes by `key`, from the
     /// human's words `said`.
     Thread { key: u64, said: &'a str },
@@ -101,11 +104,33 @@ enum Edited {
     Gone,
 }
 
-/// `text` as a habit keeps it: on one line, as it is told in a row of
-/// the list, with single spaces. Two texts are the same habit when this
-/// is the same.
-fn plain(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+impl Edited {
+    /// What was done, in a line.
+    fn done(&self) -> String {
+        match self {
+            Self::Kept(habit) => format!("Kept habit {}: {}", habit.id, habit.text),
+            Self::Held(habit) => format!(
+                "Habit {} holds already, in those words: nothing new was kept.",
+                habit.id
+            ),
+            Self::Changed(habit) => format!("Habit {} now reads: {}", habit.id, habit.text),
+            Self::Removed(habit) => format!("Dropped habit {}: {}", habit.id, habit.text),
+            Self::Gone => "No habit of that number holds: it was dropped already, by you or \
+                the human."
+                .to_owned(),
+        }
+    }
+
+    /// What Cox notes in the thread's conversation of it, when its agent
+    /// wrote something.
+    fn note(&self) -> Option<String> {
+        match self {
+            Self::Kept(habit) => Some(format!("Habit kept: {}", habit.text)),
+            Self::Changed(habit) => Some(format!("Habit changed: {}", habit.text)),
+            Self::Removed(habit) => Some(format!("Habit removed: {}", habit.text)),
+            Self::Held(_) | Self::Gone => None,
+        }
+    }
 }
 
 impl Habits {
@@ -119,6 +144,12 @@ impl Habits {
             holding,
             told: None,
         }
+    }
+
+    /// Those that hold, the first kept first, as the human's list shows
+    /// them.
+    pub(super) fn holding(&self) -> &[Habit] {
+        &self.holding
     }
 
     /// What a line that goes to the thread's agent now tells of the
@@ -259,9 +290,11 @@ impl Habits {
     }
 }
 
-/// `text` as the one rule a habit is (see [`plain`]), or why it is none.
+/// `text` as the one rule a habit is, or why it is none: on one line, as
+/// it is told in a row of the list, with single spaces. Two texts are
+/// the same habit when this is the same.
 fn rule(text: &str) -> Result<String, String> {
-    let text = plain(text);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let long = text.chars().count();
     if text.is_empty() {
         Err("no text: say the habit as one rule".to_owned())
@@ -277,19 +310,58 @@ fn rule(text: &str) -> Result<String, String> {
 
 impl Daemon {
     /// Does `edit` to the human's habits, as `editor` asks, and answers
-    /// what the thread's agent is told of it: what was done, then the
-    /// habits as they stand; or why nothing was done. Every edit comes in
-    /// here, whoever makes it.
+    /// what was done; to the thread's agent, with the habits as they
+    /// stand after it; or why nothing was done. Every edit comes in here,
+    /// whoever makes it.
     ///
-    /// The thread's agent edits only as the human's standing thread, in a
-    /// turn a line of theirs started, with words they wrote there. Of
-    /// what it wrote, Cox leaves a note in the thread's conversation.
+    /// What the human does holds. The thread's agent edits only as the
+    /// human's standing thread, in a turn a line of theirs started, with
+    /// words they wrote there. Of what it wrote, Cox leaves a note in the
+    /// thread's conversation.
     pub(super) fn edit_habit(
         &mut self,
         editor: &Editor<'_>,
         edit: HabitEdit,
     ) -> Result<String, String> {
-        let Editor::Thread { key, said } = *editor;
+        let by = self.writes_habits(editor)?;
+        let now = jiff::Timestamp::now().as_millisecond();
+        let Some(standing) = &mut self.standing else {
+            return Err("there is no standing thread".to_owned());
+        };
+        let habits = standing.habits_mut();
+        let edited = habits.edit(&self.store, edit, &by, now);
+        let Editor::Thread { key, .. } = *editor else {
+            // Its agent is told the list with its next line, as it
+            // differs from what it was told.
+            return edited.map(|edited| edited.done());
+        };
+        // Its agent has the habits as this answer lists them.
+        let listed = habits.listed();
+        habits.answered();
+        let edited = edited.map_err(|why| format!("{why}\n\n{listed}"))?;
+        if let Some(note) = edited.note() {
+            tracing::info!("the standing thread wrote the human's habits");
+            if let Some(chat) = self.chat(key) {
+                chat.note(note);
+            }
+        }
+        let answer = format!("{}\n\n{listed}", edited.done());
+        if edited == Edited::Gone {
+            Err(answer)
+        } else {
+            Ok(answer)
+        }
+    }
+
+    /// Who writes what `editor` edits, once it may: the human, or the
+    /// thread's agent from the human's words; or why it may not.
+    fn writes_habits(&mut self, editor: &Editor<'_>) -> Result<Wrote, String> {
+        let Editor::Thread { key, said } = *editor else {
+            // The list is the thread's: there is one from the first habit
+            // the human keeps.
+            self.standing_made();
+            return Ok(Wrote::Human);
+        };
         if !self.standing_is(key) {
             return Err("only the human's standing thread keeps their habits".to_owned());
         }
@@ -304,52 +376,9 @@ impl Daemon {
                 kept."
                 .to_owned(),
         })?;
-        let by = Wrote::Thread {
+        Ok(Wrote::Thread {
             said: said.trim().to_owned(),
-        };
-        let now = jiff::Timestamp::now().as_millisecond();
-        let Some(standing) = &mut self.standing else {
-            return Err("there is no standing thread".to_owned());
-        };
-        let habits = standing.habits_mut();
-        let edited = habits.edit(&self.store, edit, &by, now);
-        // Its agent has the habits as this answer lists them.
-        let listed = habits.listed();
-        habits.answered();
-        let (done, note) = match edited.map_err(|why| format!("{why}\n\n{listed}"))? {
-            Edited::Kept(habit) => (
-                format!("Kept habit {}: {}", habit.id, habit.text),
-                Some(format!("Habit kept: {}", habit.text)),
-            ),
-            Edited::Held(habit) => (
-                format!(
-                    "Habit {} holds already, in those words: nothing new was kept.",
-                    habit.id
-                ),
-                None,
-            ),
-            Edited::Changed(habit) => (
-                format!("Habit {} now reads: {}", habit.id, habit.text),
-                Some(format!("Habit changed: {}", habit.text)),
-            ),
-            Edited::Removed(habit) => (
-                format!("Dropped habit {}: {}", habit.id, habit.text),
-                Some(format!("Habit removed: {}", habit.text)),
-            ),
-            Edited::Gone => {
-                return Err(format!(
-                    "No habit of that number holds: it was dropped already, by you or the \
-                     human.\n\n{listed}"
-                ));
-            }
-        };
-        if let Some(note) = note {
-            tracing::info!("the standing thread wrote the human's habits");
-            if let Some(chat) = self.chat(key) {
-                chat.note(note);
-            }
-        }
-        Ok(format!("{done}\n\n{listed}"))
+        })
     }
 }
 

@@ -2512,6 +2512,10 @@ impl Daemon {
                     );
                 }
             }
+            ToDaemon::Habit(edit) => match self.edit_habit(&habits::Editor::Human, edit) {
+                Ok(_) => tracing::info!("the human edited their habits"),
+                Err(why) => tracing::warn!("a habit the human edited is not kept: {why}"),
+            },
             ToDaemon::Pulse { from, to } => {
                 let pulse = self.pulse(from, to, &jiff::Zoned::now());
                 self.tell(FromDaemon::Pulse(pulse));
