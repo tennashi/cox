@@ -2,7 +2,7 @@
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
-    Window, div, prelude::*, px, rgb,
+    Window, deferred, div, prelude::*, px, rgb,
 };
 
 use std::rc::Rc;
@@ -105,7 +105,8 @@ impl Workspace {
     }
 
     /// The sheet, while it is laid: the window dimmed but for the region
-    /// dragged, and what to do on it.
+    /// dragged, and what to do on it, over all else that lies over the
+    /// window, as the standing thread's float, but the hints' labels.
     pub(super) fn render_sheet(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let sheet = self.region.as_ref()?;
         let dragged = sheet.from.and_then(|from| region::between(from, sheet.to));
@@ -114,81 +115,84 @@ impl Workspace {
             region::keys()
         );
         Some(
-            div()
-                .id("region-sheet")
-                .debug_selector(|| "region-sheet".to_owned())
-                .key_context(region::KEY_CONTEXT)
-                .track_focus(&sheet.focus)
-                .on_action(cx.listener(|workspace, _: &CancelRegion, window, cx| {
-                    workspace.lift_sheet(window, cx);
-                }))
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                .cursor_crosshair()
-                .bg(gpui::rgba(0x0000_0040))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|workspace, event: &MouseDownEvent, _, cx| {
-                        if let Some(sheet) = &mut workspace.region {
-                            sheet.from = Some(event.position);
-                            sheet.to = event.position;
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_move(
-                    cx.listener(|workspace, event: &gpui::MouseMoveEvent, _, cx| {
-                        if let Some(sheet) = &mut workspace.region {
-                            sheet.to = event.position;
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|workspace, event: &gpui::MouseUpEvent, window, cx| {
-                        workspace.drop_sheet(event.position, window, cx);
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|workspace, _, window, cx| workspace.lift_sheet(window, cx)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(12.))
-                        .left_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(px(12.))
-                                .py(px(6.))
-                                .rounded(px(8.))
-                                .bg(rgb(RAISED))
-                                .border_1()
-                                .border_color(rgb(BORDER_STRONG))
-                                .text_size(px(12.))
-                                .text_color(rgb(FAINT))
-                                .child(hint),
-                        ),
-                )
-                .children(dragged.map(|region| {
-                    div()
-                        .absolute()
-                        .left(region.origin.x)
-                        .top(region.origin.y)
-                        .w(region.size.width)
-                        .h(region.size.height)
-                        .border_1()
-                        .border_color(rgb(ACCENT))
-                        .bg(gpui::rgba(0xffff_ff14))
-                })),
+            deferred(
+                div()
+                    .id("region-sheet")
+                    .debug_selector(|| "region-sheet".to_owned())
+                    .key_context(region::KEY_CONTEXT)
+                    .track_focus(&sheet.focus)
+                    .on_action(cx.listener(|workspace, _: &CancelRegion, window, cx| {
+                        workspace.lift_sheet(window, cx);
+                    }))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .cursor_crosshair()
+                    .bg(gpui::rgba(0x0000_0040))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|workspace, event: &MouseDownEvent, _, cx| {
+                            if let Some(sheet) = &mut workspace.region {
+                                sheet.from = Some(event.position);
+                                sheet.to = event.position;
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_mouse_move(
+                        cx.listener(|workspace, event: &gpui::MouseMoveEvent, _, cx| {
+                            if let Some(sheet) = &mut workspace.region {
+                                sheet.to = event.position;
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|workspace, event: &gpui::MouseUpEvent, window, cx| {
+                            workspace.drop_sheet(event.position, window, cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|workspace, _, window, cx| workspace.lift_sheet(window, cx)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(12.))
+                            .left_0()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(RAISED))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_STRONG))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(FAINT))
+                                    .child(hint),
+                            ),
+                    )
+                    .children(dragged.map(|region| {
+                        div()
+                            .absolute()
+                            .left(region.origin.x)
+                            .top(region.origin.y)
+                            .w(region.size.width)
+                            .h(region.size.height)
+                            .border_1()
+                            .border_color(rgb(ACCENT))
+                            .bg(gpui::rgba(0xffff_ff14))
+                    })),
+            )
+            .with_priority(usize::MAX - 1),
         )
     }
 }

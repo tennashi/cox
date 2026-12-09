@@ -1344,6 +1344,21 @@ fn the_float_takes_a_region_with_no_chat_shown(cx: &mut TestAppContext) {
     assert_eq!(attached(cx, &thread), ["▭ Region"]);
 }
 
+/// Where the "▭ region" of the chat `view` shows is, once its agent
+/// listed its commands, whose button comes before it: before the float
+/// is drawn, with a button of the same name.
+fn region_button(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    view: &Entity<ChatView>,
+) -> Point<Pixels> {
+    let executor = cx.executor();
+    executor.block_test(settle_until(cx, |cx| {
+        view.read_with(cx, |view, _| !view.conversation().commands().is_empty())
+    }));
+    at(cx, workspace, "start-region").center()
+}
+
 /// Whether the input of the conversation `view` shows has the keyboard.
 fn types_in(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> bool {
     cx.update(|window, cx| {
@@ -1359,7 +1374,7 @@ fn the_region_button_clicked_lays_the_sheet_for_its_own_chat(cx: &mut TestAppCon
     let chat = shown(cx, &workspace);
     // The chat's button, before the float is drawn over the stage with a
     // button of the same name.
-    let chats_button = at(cx, &workspace, "start-region").center();
+    let chats_button = region_button(cx, &workspace, &chat);
     cx.simulate_keystrokes("secondary-j");
     let thread = thread(cx, &workspace);
 
@@ -1384,4 +1399,24 @@ fn the_region_button_clicked_lays_the_sheet_for_its_own_chat(cx: &mut TestAppCon
     assert!(!has_keyboard(cx, &workspace));
     assert_eq!(attached(cx, &chat), [""; 0]);
     assert_eq!(attached(cx, &thread), [""; 0]);
+}
+
+#[gpui::test]
+fn the_region_sheet_lies_over_the_float(cx: &mut TestAppContext) {
+    cx.update(cox::chat::region::bind_keys);
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    let chats_button = region_button(cx, &workspace, &chat);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    let float = at(cx, &workspace, "float").center();
+
+    cx.simulate_click(chats_button, Modifiers::none());
+    at(cx, &workspace, "region-sheet");
+    // A click on the sheet is no region, and lifts it: over the float
+    // too, which the sheet covers.
+    cx.simulate_click(float, Modifiers::none());
+    settled(cx, &workspace);
+    assert!(types_in(cx, &chat), "the sheet took the click");
+    assert!(!types_in(cx, &thread));
 }
