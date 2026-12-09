@@ -206,7 +206,7 @@ impl Workspace {
                 workspace.on_stage(window, cx, Stage::new_files);
             }))
             .on_action(cx.listener(|workspace, _: &AddRegionToChat, window, cx| {
-                workspace.lay_sheet(window, cx);
+                workspace.lay_sheet_by_key(window, cx);
             }))
             .on_action(cx.listener(Self::toggle_standing))
             .on_action(cx.listener(Self::act))

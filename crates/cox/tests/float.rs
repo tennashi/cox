@@ -1276,7 +1276,9 @@ fn attached(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> 
 }
 
 #[gpui::test]
-fn a_region_asked_for_in_the_float_goes_to_the_standing_thread(cx: &mut TestAppContext) {
+fn the_region_key_and_what_is_handed_go_to_the_float_while_it_has_the_keyboard(
+    cx: &mut TestAppContext,
+) {
     cx.update(|cx| {
         cox::chat::hand::bind_keys(cx);
         cox::chat::region::bind_keys(cx);
@@ -1340,4 +1342,46 @@ fn the_float_takes_a_region_with_no_chat_shown(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert!(hand(handed("▭ Region"), cx)));
     settled(cx, &workspace);
     assert_eq!(attached(cx, &thread), ["▭ Region"]);
+}
+
+/// Whether the input of the conversation `view` shows has the keyboard.
+fn types_in(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> bool {
+    cx.update(|window, cx| {
+        let input = view.read(cx).input().focus_handle(cx);
+        input.is_focused(window)
+    })
+}
+
+#[gpui::test]
+fn the_region_button_clicked_lays_the_sheet_for_its_own_chat(cx: &mut TestAppContext) {
+    cx.update(cox::chat::region::bind_keys);
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    // The chat's button, before the float is drawn over the stage with a
+    // button of the same name.
+    let chats_button = at(cx, &workspace, "start-region").center();
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+
+    // The float's button, the keyboard in the chat shown.
+    let input = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| window.focus(&input));
+    assert!(!has_keyboard(cx, &workspace));
+    click(cx, &workspace, "start-region");
+    at(cx, &workspace, "region-sheet");
+    cx.simulate_keystrokes("escape");
+    settled(cx, &workspace);
+    assert_eq!(cx.debug_bounds("region-sheet"), None);
+    assert!(types_in(cx, &thread), "the sheet was the thread's");
+
+    // The chat's button, the keyboard in the float.
+    assert!(has_keyboard(cx, &workspace));
+    cx.simulate_click(chats_button, Modifiers::none());
+    at(cx, &workspace, "region-sheet");
+    cx.simulate_keystrokes("escape");
+    settled(cx, &workspace);
+    assert!(types_in(cx, &chat), "the sheet was the chat's");
+    assert!(!has_keyboard(cx, &workspace));
+    assert_eq!(attached(cx, &chat), [""; 0]);
+    assert_eq!(attached(cx, &thread), [""; 0]);
 }

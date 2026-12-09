@@ -57,7 +57,7 @@ use gpui::{
     relative, rgb,
 };
 
-use crate::chat::region::{self, AddRegionToChat, Described};
+use crate::chat::region::{self, Described};
 use crate::stage::Stage;
 use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::icons::{Icon, icon};
@@ -156,6 +156,10 @@ pub type OpenLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// [`ChatId::link`]): in the window, whether the chat that links to it
 /// has a stage or not.
 pub type ShowChat = Rc<dyn Fn(ChatId, &mut Window, &mut App)>;
+
+/// Lays the sheet over the window to drag a region on for the chat
+/// given, whose "▭ region" the human pressed.
+pub type LayRegion = Rc<dyn Fn(Entity<ChatView>, &mut Window, &mut App)>;
 
 /// The bar of a turn toward the goal whose check failed: the color of
 /// what failed, dimmed, so that the turn the agent takes stands out.
@@ -278,6 +282,7 @@ pub struct ChatView {
     stage: Option<StageView>,
     open_link: OpenLink,
     show_chat: ShowChat,
+    lay_region: LayRegion,
     /// The conversation's text, and what the human selects of it.
     reading: Reading,
     /// A drag that selects in the conversation, while the button is held.
@@ -402,6 +407,7 @@ impl ChatView {
             stage: None,
             open_link: Rc::new(|_, _, _| {}),
             show_chat: Rc::new(|_, _, _| {}),
+            lay_region: Rc::new(|_, _, _| {}),
             reading: Reading::default(),
             dragging: Dragging::default(),
             reading_focus: cx.focus_handle(),
@@ -896,6 +902,12 @@ impl ChatView {
     /// name.
     pub fn set_show_chat(&mut self, show_chat: ShowChat) {
         self.show_chat = show_chat;
+    }
+
+    /// Has `lay_region` lay the sheet for this chat as its "▭ region" is
+    /// pressed.
+    pub fn set_lay_region(&mut self, lay_region: LayRegion) {
+        self.lay_region = lay_region;
     }
 
     /// Opens `url`, a link the human clicked: the chat it names, or else
@@ -1890,13 +1902,9 @@ impl ChatView {
     }
 
     /// Lays the sheet over the window, for the human to drag a region of
-    /// it to hand the chat.
-    #[expect(
-        clippy::unused_self,
-        reason = "a chip's action is a method of the view"
-    )]
+    /// it to hand this chat, wherever the keyboard is.
     fn start_region(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.dispatch_action(Box::new(AddRegionToChat), cx);
+        (self.lay_region)(cx.entity(), window, cx);
     }
 
     /// What the human handed the chat, over the input, a chip each, or,

@@ -2589,6 +2589,67 @@ fn a_field_s_hint_gives_it_the_keyboard_in_insert_mode(cx: &mut TestAppContext) 
     assert_eq!(keys::shown_input(cx, &workspace), "hi");
 }
 
+/// Whether the input of the conversation `view` shows has the keyboard.
+fn types_in(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> bool {
+    cx.update(|window, cx| {
+        let input = view.read(cx).input().focus_handle(cx);
+        input.is_focused(window)
+    })
+}
+
+/// The label over the button that `selector` finds in `part`, where
+/// another of the same size may be elsewhere: the float's, drawn last,
+/// is what `selector` finds.
+fn tag_in(cx: &mut VisualTestContext, part: &'static str, selector: &'static str) -> String {
+    let button = cx.debug_bounds(selector).expect("the button is drawn");
+    let part = cx.debug_bounds(part).expect("the part is drawn");
+    let shown = tags(cx);
+    let size = shown
+        .iter()
+        .find(|(_, over)| button.contains(&over.center()))
+        .map_or_else(|| panic!("no hint over {selector}"), |(_, over)| over.size);
+    shown
+        .into_iter()
+        .find(|(_, over)| part.contains(&over.center()) && over.size == size)
+        .map_or_else(
+            || panic!("no hint over {selector} there"),
+            |(label, _)| label,
+        )
+}
+
+#[gpui::test]
+fn the_region_button_a_hint_presses_lays_the_sheet_for_its_own_chat(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_window(cx, "hints-region");
+    keys::press(cx, &workspace, "secondary-n");
+    let chat = shown_view(cx, &workspace);
+    keys::press(cx, &workspace, "secondary-j");
+    let thread = workspace.read_with(cx, |workspace, _| workspace.float().view().cloned());
+    let thread = thread.expect("the float shows the thread");
+    assert!(types_in(cx, &thread));
+
+    // The chat's button, the keyboard in the float.
+    keys::press(cx, &workspace, "escape shift-f");
+    let label = tag_in(cx, "chat-panel", "start-region");
+    type_label(cx, &workspace, &label);
+    assert!(
+        cx.debug_bounds("region-sheet").is_some(),
+        "the sheet is laid"
+    );
+    keys::press(cx, &workspace, "escape");
+    assert!(types_in(cx, &chat), "the sheet was the chat's");
+
+    // The float's button, the keyboard in the chat.
+    keys::press(cx, &workspace, "escape shift-f");
+    let label = tag_in(cx, "float", "start-region");
+    type_label(cx, &workspace, &label);
+    assert!(
+        cx.debug_bounds("region-sheet").is_some(),
+        "the sheet is laid"
+    );
+    keys::press(cx, &workspace, "escape");
+    assert!(types_in(cx, &thread), "the sheet was the thread's");
+}
+
 #[gpui::test]
 fn shift_f_hints_the_whole_window_and_typing_narrows_them_until_escape(cx: &mut TestAppContext) {
     let (workspace, cx) = open_window(cx, "hints-window");
