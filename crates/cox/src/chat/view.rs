@@ -546,6 +546,12 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Has `open_link` open the links the human clicks, in a view that
+    /// has no stage of its own, as the standing thread's.
+    pub fn set_open_link(&mut self, open_link: OpenLink) {
+        self.open_link = open_link;
+    }
+
     /// Changes the conversation as the daemon says it changed.
     pub fn apply(&mut self, patch: Patch, cx: &mut Context<Self>) {
         self.follow(|conversation| conversation.apply_patch(patch));

@@ -129,6 +129,7 @@ impl Workspace {
         self.shows_chats.push(compares);
         self.tell_names();
         self.at_work(cx);
+        self.open_thread_link(window, cx);
     }
 
     /// What names the chats, by their keys, for the stages: the names
@@ -174,11 +175,16 @@ impl Workspace {
     /// shown works in, or, with none shown, of the project chosen, once
     /// it is made.
     pub(super) fn centered(&self) -> Option<&StageView> {
-        let folder = match self.shown() {
-            Some(chat) => self.cwd_of(chat),
-            None => self.projects.get(self.chosen)?.folder.clone(),
-        };
+        let folder = self.centered_folder()?;
         self.folders.get(&folder).map(|(stage, _)| stage)
+    }
+
+    /// The folder of the stage in the middle of the window, made or not.
+    pub(super) fn centered_folder(&self) -> Option<PathBuf> {
+        match self.shown() {
+            Some(chat) => Some(self.cwd_of(chat)),
+            None => Some(self.projects.get(self.chosen)?.folder.clone()),
+        }
     }
 
     /// Tells each stage which chats' agents are at work, taking a turn,

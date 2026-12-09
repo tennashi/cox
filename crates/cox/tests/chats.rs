@@ -356,6 +356,7 @@ async fn the_chats_of_a_folder_share_its_stage(cx: &mut TestAppContext) {
     let made = Made::default();
     let stages = FakeStages {
         opened: None,
+        opened_on: None,
         made: Some(Rc::clone(&made)),
         keyed: None,
         built: None,
