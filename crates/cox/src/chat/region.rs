@@ -1,27 +1,29 @@
-//! A region of the window the human hands the chat shown, as a
-//! screenshot is taken: [`AddRegionToChat`], or "▭ region" under the
-//! chat's input, lays a sheet over the window, where the human drags a
-//! rectangle, and Escape gives up. The region goes to the chat as a
-//! picture (see [`crate::chat::hand`]), with what the parts of the window
-//! it covers say of it, as each part marks where it is drawn with
-//! [`mark`]: a tab of code the lines in it, a terminal the text of its
-//! rows, a page its address and where on the page the region is, an
-//! emulator's display or a Mac window where on it, in the pixels the
-//! agent's tools take.
+//! A region of the window the human hands a chat, as a screenshot is
+//! taken: "▭ region" under a chat's input, for that chat, or
+//! [`AddRegionToChat`], for the chat that takes what is handed with a key,
+//! lays a sheet over the window, where the human drags a rectangle, and
+//! Escape gives up. The region goes to the chat as a picture, with what
+//! the parts of the window it covers say of it, as each part marks where
+//! it is drawn with [`mark`]: a tab of code the lines in it, a terminal
+//! the text of its rows, a page its address and where on the page the
+//! region is, an emulator's display or a Mac window where on it, in the
+//! pixels the agent's tools take.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use cox_core::entry::{Attachment, Picture};
 use gpui::{
-    App, Bounds, IntoElement, KeyBinding, Pixels, Styled, Window, actions, canvas, point, px, size,
+    App, Bounds, IntoElement, KeyBinding, Pixels, Styled, Task, Window, actions, canvas, point, px,
+    size,
 };
 
 actions!(
     cox,
     [
         /// Lays the sheet over the window to drag a region of it on, for
-        /// the chat shown.
+        /// the chat that takes what is handed with a key: the standing
+        /// thread while its float has the keyboard, or else the chat shown.
         AddRegionToChat,
         /// Gives up the region being chosen.
         CancelRegion,
@@ -133,17 +135,22 @@ pub fn between(from: gpui::Point<Pixels>, to: gpui::Point<Pixels>) -> Option<Bou
 }
 
 /// Takes the picture of `region`, in the window's points, as the screen
-/// shows it, keeps it, and hands it to the chat shown with what the parts
-/// under it say, `described`, once it is taken: in a while, for the
-/// sheet to be gone from the screen first.
-pub fn take(region: Bounds<Pixels>, described: Vec<Described>, window: &Window, cx: &mut App) {
+/// shows it, keeps it, and answers it, with what the parts under it say,
+/// `described`, once it is taken: in a while, for the sheet to be gone
+/// from the screen first.
+pub fn take(
+    region: Bounds<Pixels>,
+    described: Vec<Described>,
+    window: &Window,
+    cx: &mut App,
+) -> Task<Attachment> {
     let on_screen = Bounds {
         origin: crate::ui::screen::window_bounds(window, cx).origin + region.origin,
         size: region.size,
     };
     let scale = window.scale_factor();
     let background = cx.background_executor().clone();
-    cx.spawn(async move |cx| {
+    cx.spawn(async move |_| {
         background
             .timer(std::time::Duration::from_millis(250))
             .await;
@@ -153,10 +160,8 @@ pub fn take(region: Bounds<Pixels>, described: Vec<Described>, window: &Window, 
                 coxd::media::keep_picture(&png).map_err(|unfit| unfit.to_string())
             })
             .await;
-        let attachment = attachment(region, &described, kept);
-        let _ = cx.update(|cx| crate::chat::hand::hand(attachment, cx));
+        attachment(region, &described, kept)
     })
-    .detach();
 }
 
 /// What goes to the chat of `region`, in the window's points, under the

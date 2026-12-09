@@ -5,9 +5,11 @@ use gpui::{
     Window, div, prelude::*, px, rgb,
 };
 
+use std::rc::Rc;
+
 use super::{Chat, Workspace};
 use crate::chat::region::{self, CancelRegion};
-use crate::chat::view::ChatView;
+use crate::chat::view::{ChatView, LayRegion};
 use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
 
 /// The sheet over the window the human drags a region on: where the drag
@@ -21,8 +23,9 @@ pub(super) struct Sheet {
 }
 
 impl Workspace {
-    /// The chat that takes what the human hands: the standing thread
-    /// while its float has the keyboard, or else the chat shown.
+    /// The chat that takes what the human hands with a key, which says
+    /// no chat: the standing thread while its float has the keyboard, or
+    /// else the chat shown.
     pub(super) fn handed_to(&self, window: &Window, cx: &App) -> Option<Entity<ChatView>> {
         let thread = self.float.view();
         thread
@@ -31,12 +34,27 @@ impl Workspace {
             .cloned()
     }
 
+    /// What a chat's view lays the sheet with, for itself, as its
+    /// "▭ region" is pressed.
+    pub(crate) fn lays_region(cx: &Context<Self>) -> LayRegion {
+        let workspace = cx.weak_entity();
+        Rc::new(move |chat, window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| workspace.lay_sheet(chat, window, cx));
+        })
+    }
+
     /// Lays the sheet over the window, for the human to drag a region of
-    /// it for the chat that takes what they hand, when there is one.
-    pub(super) fn lay_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.handed_to(window, cx) else {
-            return;
-        };
+    /// it for the chat that takes what they hand with a key, when there
+    /// is one.
+    pub(super) fn lay_sheet_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(chat) = self.handed_to(window, cx) {
+            self.lay_sheet(chat, window, cx);
+        }
+    }
+
+    /// Lays the sheet over the window, for the human to drag a region of
+    /// it for `chat`.
+    fn lay_sheet(&mut self, chat: Entity<ChatView>, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
         window.focus(&focus);
         self.region = Some(Sheet {
@@ -76,7 +94,14 @@ impl Workspace {
             return;
         };
         let described = region::described(region, cx);
-        region::take(region, described, window, cx);
+        let taken = region::take(region, described, window, cx);
+        cx.spawn_in(window, async move |workspace, cx| {
+            let attachment = taken.await;
+            let _ = workspace.update_in(cx, |workspace, window, cx| {
+                workspace.give(&sheet.chat, vec![attachment], window, cx);
+            });
+        })
+        .detach();
     }
 
     /// The sheet, while it is laid: the window dimmed but for the region

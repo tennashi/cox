@@ -1142,9 +1142,11 @@ impl Workspace {
         let link = self.link.clone();
         let agents = self.agents.clone();
         let show_chat = Self::shows_linked(cx);
+        let lay_region = Self::lays_region(cx);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(key, link, row, agents, cx);
             view.set_show_chat(show_chat);
+            view.set_lay_region(lay_region);
             view
         });
         // The list of chats redraws as the chat changes, and the Activity
@@ -1201,17 +1203,27 @@ impl Workspace {
     }
 
     /// Gives what the human handed to the chat that takes it (see
-    /// [`Self::handed_to`]), unfolding the panel of the chat shown for
-    /// them to see it there; with no such chat, it goes nowhere.
+    /// [`Self::handed_to`]); with no such chat, it goes nowhere.
     fn take_handed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handed = crate::chat::hand::take(cx);
         if handed.is_empty() {
             return;
         }
-        let Some(view) = self.handed_to(window, cx) else {
-            return;
-        };
-        if self.float.view() != Some(&view) {
+        if let Some(view) = self.handed_to(window, cx) {
+            self.give(&view, handed, window, cx);
+        }
+    }
+
+    /// Gives `handed` to the chat `view`, unfolding the panel, unless it
+    /// is the standing thread's, for the human to see it there.
+    pub(super) fn give(
+        &mut self,
+        view: &Entity<ChatView>,
+        handed: Vec<cox_core::entry::Attachment>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.float.view() != Some(view) {
             self.folded = false;
             self.switching = false;
         }
