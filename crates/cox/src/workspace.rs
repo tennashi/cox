@@ -83,6 +83,7 @@ mod render_rail;
 mod restarting;
 mod sheet;
 mod stages;
+mod thread_links;
 mod vim;
 mod waits;
 
@@ -582,6 +583,10 @@ pub struct Workspace {
     /// The standing thread, apart from the chats: its float over the
     /// stage.
     pub(crate) float: crate::float::Float,
+    /// The link the human clicked in the standing thread, with what had
+    /// the keyboard if the float had it, until the stage it opens on is
+    /// made (see [`thread_links`]).
+    thread_link: Option<(String, Option<FocusHandle>)>,
     /// Show the chat of a stage's tab that the human asks a stage to.
     shows_chats: Vec<Subscription>,
     /// Whether the daemon listed the chats to the window yet: the first
@@ -710,6 +715,7 @@ impl Workspace {
             stage_card: cx.focus_handle(),
             chat_card: cx.focus_handle(),
             float,
+            thread_link: None,
             shows_chats: Vec::new(),
             listed: false,
             chat_names: Rc::default(),

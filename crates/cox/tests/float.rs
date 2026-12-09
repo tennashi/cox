@@ -17,7 +17,9 @@ use coxd::agent::mcp::ChatRequest;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
 use coxd::storage;
-use fake_daemon::{Agents, Asks, FakeStages, Fakes, Kept, Made, settle, settle_until, settled};
+use fake_daemon::{
+    Agents, Asks, FakeStages, Fakes, Kept, Made, OpenedOn, settle, settle_until, settled,
+};
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
     point, px,
@@ -837,6 +839,71 @@ async fn a_link_to_a_chat_the_window_has_not_does_nothing(cx: &mut TestAppContex
         assert_eq!(workspace.shown().map(cox::workspace::Chat::key), Some(key));
         assert!(!workspace.float().is_open());
     });
+}
+
+#[gpui::test]
+async fn a_link_clicked_in_the_float_opens_on_the_stage_of_its_project(cx: &mut TestAppContext) {
+    let opened = OpenedOn::default();
+    let stages = FakeStages {
+        opened_on: Some(opened.clone()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home-links");
+    let (workspace, cx) =
+        fake_daemon::open_window(cx, home, Kept::Memory, Fakes::default(), stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    let shop = scratch::made("shop-links");
+    std::fs::write(shop.join("README.md"), "# Shop\n").unwrap();
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open(Some(shop.clone()), window, cx);
+    });
+    settled(cx, &workspace);
+    let (cox, shop) = workspace.read_with(cx, |workspace, _| {
+        let projects = workspace.projects();
+        (projects[0].folder().to_owned(), workspace.chosen())
+    });
+    assert_ne!(shop, 0, "the shop's chat is shown");
+    let shop_folder = workspace.read_with(cx, |workspace, _| {
+        workspace.projects()[shop].folder().to_owned()
+    });
+
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // Of no project: on the stage of Cox's own, at the top of the rail.
+    let slack = "https://acme.slack.com/archives/C1/p1700000000";
+    say_and_click(
+        cx,
+        &workspace,
+        &thread,
+        &format!("see [here]({slack})"),
+        11.5,
+    )
+    .await;
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.chosen(), 0);
+        assert!(workspace.float().is_open(), "the float stays open");
+    });
+    assert!(has_keyboard(cx, &workspace), "the float keeps the keyboard");
+    assert_eq!(opened.borrow().last(), Some(&(cox, slack.to_owned())));
+
+    // A file of the shop: on the shop's stage.
+    let readme = shop_folder.join("README.md").display().to_string();
+    say_and_click(
+        cx,
+        &workspace,
+        &thread,
+        &format!("see [here]({readme})"),
+        11.5,
+    )
+    .await;
+    workspace.read_with(cx, |workspace, _| assert_eq!(workspace.chosen(), shop));
+    assert_eq!(opened.borrow().last(), Some(&(shop_folder, readme)));
 }
 
 const CONFIRM: &str = "Confirm before a merge.";

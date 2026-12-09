@@ -256,6 +256,10 @@ pub fn fake_terminal(ran: Shared<Vec<String>>) -> UnboundedSender<ToolRequest> {
 /// The links the human opened, in order.
 pub type Opened = Rc<std::cell::RefCell<Vec<String>>>;
 
+/// The links the human opened, each with the folder of the stage it
+/// opened on, in order.
+pub type OpenedOn = Rc<std::cell::RefCell<Vec<(PathBuf, String)>>>;
+
 /// A stand-in for the stage, which needs CEF.
 pub struct FakeStage;
 
@@ -277,12 +281,13 @@ pub type Built = Rc<dyn Fn(PathBuf, &mut Window, &mut App) -> StageView>;
 
 /// Makes the chats' stages: none, or, when `opened`, `made` or `keyed`
 /// is given, a stand-in for each, which notes in `opened` the links the
-/// human opens, in `made` the stages made, and in `keyed` what Vim's keys
+/// human opens, in `opened_on` the same with the stage's folder, in `made` the stages made, and in `keyed` what Vim's keys
 /// ask of their tabs, or else, when `built`, the stage it builds. The
 /// commands asked of a chat with none run in a shell.
 #[derive(Default)]
 pub struct FakeStages {
     pub opened: Option<Opened>,
+    pub opened_on: Option<OpenedOn>,
     pub made: Option<Made>,
     pub keyed: Option<Keyed>,
     pub built: Option<Built>,
@@ -300,13 +305,18 @@ impl Stages for FakeStages {
             let open_link: OpenLink = Rc::new(|_, _, _| {});
             return Some((built(cwd, window, cx), open_link));
         }
-        if self.opened.is_none() && self.made.is_none() && self.keyed.is_none() {
+        if self.opened.is_none()
+            && self.opened_on.is_none()
+            && self.made.is_none()
+            && self.keyed.is_none()
+        {
             return None;
         }
         if let Some(made) = &self.made {
-            made.borrow_mut().push((cwd, tabs));
+            made.borrow_mut().push((cwd.clone(), tabs));
         }
         let opened = self.opened.clone().unwrap_or_default();
+        let opened_on = self.opened_on.clone().unwrap_or_default();
         let keyed = self.keyed.clone().unwrap_or_default();
         let view = StageView {
             view: cx.new(|_| FakeStage).into(),
@@ -316,8 +326,10 @@ impl Stages for FakeStages {
             diagrams: Rc::new(|_, _, _| {}),
             runs: Rc::new(|_, _, _| None),
         };
-        let open_link: OpenLink =
-            Rc::new(move |url, _, _| opened.borrow_mut().push(url.to_owned()));
+        let open_link: OpenLink = Rc::new(move |url, _, _| {
+            opened.borrow_mut().push(url.to_owned());
+            opened_on.borrow_mut().push((cwd.clone(), url.to_owned()));
+        });
         Some((view, open_link))
     }
 

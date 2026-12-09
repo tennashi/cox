@@ -481,9 +481,11 @@ impl Float {
         let (key, link, agents) = (row.key, self.link.clone(), self.agents.clone());
         let row = row_of(row);
         let show_chat = Workspace::shows_linked(cx);
+        let open_link = Workspace::opens_for_thread(cx);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(key, link, row, agents, cx);
             view.set_show_chat(show_chat);
+            view.set_open_link(open_link);
             // The wakes that found nothing are the ruler's to show.
             view.rule_quiet();
             view

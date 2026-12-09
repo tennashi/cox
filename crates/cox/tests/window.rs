@@ -106,6 +106,7 @@ fn open_agent(
     let agents = fakes.agents.clone();
     let stages = FakeStages {
         opened: stage.then_some(opened),
+        opened_on: None,
         made: None,
         keyed: None,
         built: None,
