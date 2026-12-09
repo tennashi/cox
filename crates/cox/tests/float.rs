@@ -1385,3 +1385,23 @@ fn the_region_button_clicked_lays_the_sheet_for_its_own_chat(cx: &mut TestAppCon
     assert_eq!(attached(cx, &chat), [""; 0]);
     assert_eq!(attached(cx, &thread), [""; 0]);
 }
+
+#[gpui::test]
+fn the_region_sheet_lies_over_the_float(cx: &mut TestAppContext) {
+    cx.update(cox::chat::region::bind_keys);
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    let chats_button = at(cx, &workspace, "start-region").center();
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    let float = at(cx, &workspace, "float").center();
+
+    cx.simulate_click(chats_button, Modifiers::none());
+    at(cx, &workspace, "region-sheet");
+    // A click on the sheet is no region, and lifts it: over the float
+    // too, which the sheet covers.
+    cx.simulate_click(float, Modifiers::none());
+    settled(cx, &workspace);
+    assert!(types_in(cx, &chat), "the sheet took the click");
+    assert!(!types_in(cx, &thread));
+}
