@@ -8,10 +8,13 @@ mod fake_daemon;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
+use cox::chat::hand::hand;
+use cox::chat::region::AddRegionToChat;
 use cox::chat::view::ChatView;
 use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::workspace::Workspace;
+use cox_core::entry::Attachment;
 use cox_core::store::{Habit, Store, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
@@ -1252,4 +1255,89 @@ async fn an_input_of_a_habit_holds_no_more_than_a_habit_may_be_long(cx: &mut Tes
     cx.simulate_keystrokes("enter");
     settle_until(cx, |cx| habits(cx).len() == 3).await;
     assert_eq!(kept_habits(&store)[2].1, "字".repeat(300));
+}
+
+fn handed(label: &str) -> Attachment {
+    Attachment {
+        label: label.to_owned(),
+        uri: "cox://region".to_owned(),
+        text: "A region of Cox's window the human chose.".to_owned(),
+        picture: None,
+    }
+}
+
+fn attached(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        let attached = view.attached().iter();
+        attached
+            .map(|attachment| attachment.label.clone())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn a_region_asked_for_in_the_float_goes_to_the_standing_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cox::chat::hand::bind_keys(cx);
+        cox::chat::region::bind_keys(cx);
+    });
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    assert!(has_keyboard(cx, &workspace));
+
+    cx.dispatch_action(AddRegionToChat);
+    at(cx, &workspace, "region-sheet");
+    cx.simulate_keystrokes("escape");
+    settled(cx, &workspace);
+    assert_eq!(cx.debug_bounds("region-sheet"), None);
+    assert!(
+        has_keyboard(cx, &workspace),
+        "the keyboard is back in the float"
+    );
+
+    cx.update(|_, cx| assert!(hand(handed("▭ first"), cx)));
+    settled(cx, &workspace);
+    assert_eq!(attached(cx, &thread), ["▭ first"]);
+    assert_eq!(attached(cx, &chat), [""; 0], "the chat shown got none");
+    assert!(has_keyboard(cx, &workspace));
+
+    // With the keyboard in the chat shown, the float still open, what is
+    // handed is the chat's.
+    let input = chat.read_with(cx, Focusable::focus_handle);
+    cx.update(|window, _| window.focus(&input));
+    cx.update(|_, cx| assert!(hand(handed("▭ second"), cx)));
+    settled(cx, &workspace);
+    assert_eq!(attached(cx, &chat), ["▭ second"]);
+    assert_eq!(attached(cx, &thread), ["▭ first"]);
+}
+
+#[gpui::test]
+fn the_float_takes_a_region_with_no_chat_shown(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cox::chat::hand::bind_keys(cx);
+        cox::chat::region::bind_keys(cx);
+    });
+    let home = scratch::folder("home-region");
+    let (workspace, cx) = fake_daemon::open_window(
+        cx,
+        home,
+        Kept::Memory,
+        Fakes::default(),
+        FakeStages::default(),
+    );
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| assert!(workspace.shown().is_none()));
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+
+    click(cx, &workspace, "start-region");
+    at(cx, &workspace, "region-sheet");
+    cx.simulate_keystrokes("escape");
+    assert!(has_keyboard(cx, &workspace));
+
+    cx.update(|_, cx| assert!(hand(handed("▭ Region"), cx)));
+    settled(cx, &workspace);
+    assert_eq!(attached(cx, &thread), ["▭ Region"]);
 }
