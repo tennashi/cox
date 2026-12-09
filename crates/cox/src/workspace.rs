@@ -1200,18 +1200,21 @@ impl Workspace {
         self.chats.shown()
     }
 
-    /// Gives what the human handed to the chat shown, unfolding its panel
-    /// for them to see it there; with no chat shown, it goes nowhere.
+    /// Gives what the human handed to the chat that takes it (see
+    /// [`Self::handed_to`]), unfolding the panel of the chat shown for
+    /// them to see it there; with no such chat, it goes nowhere.
     fn take_handed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handed = crate::chat::hand::take(cx);
         if handed.is_empty() {
             return;
         }
-        let Some(view) = self.shown().and_then(Chat::view).cloned() else {
+        let Some(view) = self.handed_to(window, cx) else {
             return;
         };
-        self.folded = false;
-        self.switching = false;
+        if self.float.view() != Some(&view) {
+            self.folded = false;
+            self.switching = false;
+        }
         view.update(cx, |view, cx| {
             for attachment in handed {
                 view.attach(attachment, window, cx);

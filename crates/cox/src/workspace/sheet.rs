@@ -1,62 +1,76 @@
 //! The sheet over the window the human drags a region of the screen on.
 
 use gpui::{
-    Context, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, Window, div,
-    prelude::*, px, rgb,
+    App, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
+    Window, div, prelude::*, px, rgb,
 };
 
 use super::{Chat, Workspace};
 use crate::chat::region::{self, CancelRegion};
+use crate::chat::view::ChatView;
 use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
 
 /// The sheet over the window the human drags a region on: where the drag
-/// started, if it has, and where the mouse is.
+/// started, if it has, where the mouse is, and the chat the region is
+/// for, whose input gets the keyboard back.
 pub(super) struct Sheet {
     from: Option<Point<Pixels>>,
     to: Point<Pixels>,
     focus: FocusHandle,
+    chat: Entity<ChatView>,
 }
 
 impl Workspace {
+    /// The chat that takes what the human hands: the standing thread
+    /// while its float has the keyboard, or else the chat shown.
+    pub(super) fn handed_to(&self, window: &Window, cx: &App) -> Option<Entity<ChatView>> {
+        let thread = self.float.view();
+        thread
+            .filter(|_| self.float.has_keyboard(window, cx))
+            .or_else(|| self.shown().and_then(Chat::view))
+            .cloned()
+    }
+
     /// Lays the sheet over the window, for the human to drag a region of
-    /// it for the chat shown, when a chat is shown.
+    /// it for the chat that takes what they hand, when there is one.
     pub(super) fn lay_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shown().and_then(Chat::view).is_none() {
+        let Some(chat) = self.handed_to(window, cx) else {
             return;
-        }
+        };
         let focus = cx.focus_handle();
         window.focus(&focus);
         self.region = Some(Sheet {
             from: None,
             to: window.mouse_position(),
             focus,
+            chat,
         });
         cx.notify();
     }
 
     /// Takes the sheet away, with no region.
     fn lift_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.region.take().is_some() {
-            self.give_back_keys(window, cx);
+        if let Some(sheet) = self.region.take() {
+            window.focus(&sheet.chat.read(cx).input().focus_handle(cx));
             cx.notify();
         }
     }
 
-    /// Gives the keyboard to the input of the chat shown, as after the
-    /// sheet is lifted.
+    /// Gives the keyboard to the input of the chat shown.
     pub(super) fn give_back_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.shown().and_then(Chat::view) {
             window.focus(&view.read(cx).input().focus_handle(cx));
         }
     }
 
-    /// The drag ended at `at`: the region it covers goes to the chat
-    /// shown, once its picture is taken, if it is big enough to be one.
+    /// The drag ended at `at`: the region it covers goes to the chat the
+    /// sheet was laid for, which has the keyboard again, once its picture
+    /// is taken, if it is big enough to be one.
     fn drop_sheet(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = self.region.take() else {
             return;
         };
-        self.give_back_keys(window, cx);
+        window.focus(&sheet.chat.read(cx).input().focus_handle(cx));
         cx.notify();
         let Some(region) = sheet.from.and_then(|from| region::between(from, at)) else {
             return;
