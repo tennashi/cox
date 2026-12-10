@@ -155,10 +155,11 @@ pub fn run(
 
 /// Starts the relay, which passes what is served on the Mac's own
 /// address on to the phone, on the port after the page's `port`, to the
-/// page's `phones`, and serves the sketches' mocks there, on the port
-/// after it, for it to pass them on too: what it passes on, unless it
-/// cannot listen. With `tailscale`, the phone waits for the
-/// tailnet to hand a port to the relay before it is told of it.
+/// page's `phones`, and serves the sketches' mocks, and the folders an
+/// agent has served, on the port after it, for it to pass them on too:
+/// what it passes on, unless it cannot listen. With `tailscale`, the
+/// phone waits for the tailnet to hand a port to the relay before it is
+/// told of it.
 async fn relay(
     port: u16,
     phones: &Rc<super::phone::Phones>,
@@ -182,8 +183,12 @@ async fn relay(
     let mocks = match mocks::port(port) {
         Some(mocks) => match listen(mocks).await {
             Ok(listener) => {
-                tokio::task::spawn_local(mocks::serve(listener, mocks));
-                ports.want(relay::Wanting::Mocks, [mocks].into());
+                let mocks = mocks::Mocks {
+                    port: mocks,
+                    served: Rc::default(),
+                };
+                tokio::task::spawn_local(mocks::serve(listener, mocks.clone()));
+                ports.want(relay::Wanting::Mocks, [mocks.port].into());
                 Some(mocks)
             }
             Err(error) => {

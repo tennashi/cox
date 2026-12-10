@@ -58,7 +58,7 @@ const WAITS: Duration = Duration::from_secs(8);
 /// What wants a port passed on to the phone.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Wanting {
-    /// The sketches' mocks.
+    /// The sketches' mocks, and the folders served beside them.
     Mocks,
     /// The stage of a folder, which has pages of the Mac's own address
     /// open, as the phone was last told.

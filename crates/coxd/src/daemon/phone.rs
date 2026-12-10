@@ -65,7 +65,9 @@
 //! `/pages`: the mocks of the sketch it works in, and the pages of its
 //! stage served on the Mac's own address, as the web app the agent makes
 //! is, and shows one in a frame over the chat, as the relay passes it on
-//! at the same port of the Mac's name (see [`relay`]).
+//! at the same port of the Mac's name (see [`relay`]). An HTML file of
+//! the Mac that a stage shows opens so too, from the stage's tabs, while
+//! it is in a sketch or an agent has it served (see [`mocks`]).
 //!
 //! The page lists, too, the tabs the Mac's stage has where a chat works,
 //! or in a project's own folder, on `/stage`, and reads those coxd can
@@ -395,6 +397,15 @@ pub fn pairing() -> anyhow::Result<Pairing> {
             magic_dns: false,
         },
     })
+}
+
+/// The Mac's name in the tailnet, which the phone opens what the relay
+/// passes on at, when coxd leaves the tailnet to `tailscale` and it
+/// tells the name. Slow, as it runs `tailscale`.
+#[must_use]
+pub fn tailnet_name() -> Option<String> {
+    let (_, status) = tailscale().then(tailnet::status).flatten()?;
+    Some(status.owner?.host)
 }
 
 /// What `cox --phone-link` prints: the link that pairs a phone, and
@@ -729,10 +740,11 @@ struct Page {
     telemetry: Telemetry,
 }
 
-/// What the relay passes on to the phone: the sketches' mocks, served on
-/// a port of the Mac's own, if they are, and the ports it passes on to.
+/// What the relay passes on to the phone: the sketches' mocks, and the
+/// folders served beside them, on a port of the Mac's own, if they are,
+/// and the ports it passes on to.
 pub struct Relayed {
-    pub mocks: Option<u16>,
+    pub mocks: Option<mocks::Mocks>,
     pub ports: Rc<relay::Ports>,
 }
 
@@ -854,7 +866,7 @@ impl Page {
         let folder = staged.folder;
         let mut pages = Vec::new();
         let mut ports = BTreeSet::new();
-        if let Some(mocks) = relayed.mocks
+        if let Some(mocks) = relayed.mocks.as_ref().map(|mocks| mocks.port)
             && let Some(sketches) = storage::path(Kept::Sketches)
             && let Some((sketch, found)) = mocks::pages(&sketches, &folder)
         {
@@ -2510,11 +2522,20 @@ mod tests {
     /// relayed, recording on `telemetry`: its port, and what coxd's main
     /// loop hears of it.
     pub(super) async fn served(telemetry: Telemetry) -> (u16, UnboundedReceiver<Internal>) {
+        served_relaying(None, telemetry).await
+    }
+
+    /// As [`served`], with what the relay passes on to the phone being
+    /// `relayed`.
+    pub(super) async fn served_relaying(
+        relayed: Option<Relayed>,
+        telemetry: Telemetry,
+    ) -> (u16, UnboundedReceiver<Internal>) {
         let listener = listen(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (internal, heard) = unbounded_channel();
         let phones = Rc::new(Phones::new("secret".to_owned(), None));
-        tokio::task::spawn_local(serve(listener, phones, None, internal, telemetry));
+        tokio::task::spawn_local(serve(listener, phones, relayed, internal, telemetry));
         (port, heard)
     }
 
