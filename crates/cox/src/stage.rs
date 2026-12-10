@@ -28,12 +28,15 @@
 //! it, the human's and the other chats' too, so that its agent sees them
 //! all and judges which are of its work; a page another chat's agent is
 //! at work on, the agent reads but does not act on. An agent's command
-//! gets the tab of its own last one that ended. When an agent shows a file or runs a
-//! command, the stage shows that tab, if the agent's chat is the one
-//! shown, or else opens the tab behind the one shown. The pages an agent
-//! drives through its relay stay behind the tab shown, whichever chat is
-//! shown, and take no keyboard: the human looks at them when they choose
-//! to (see [`acting`]). The tabs of the chats not shown are drawn dimmer.
+//! gets the tab of its own last one that ended. When an agent shows the
+//! human a file, what changed or the map, or runs a command that asks them
+//! what it needs, as a login, the stage shows that tab, if the agent's
+//! chat is the one shown, or else opens the tab behind the one shown. What
+//! an agent does for itself, as the pages it drives through its relay, the
+//! commands it runs, and the Mac windows and Android devices it uses, stays
+//! behind the tab shown, whichever chat is shown, and takes no keyboard:
+//! the human looks at it when they choose to (see [`acting`]). The tabs of
+//! the chats not shown are drawn dimmer.
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look

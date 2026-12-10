@@ -331,7 +331,12 @@ impl Workspace {
             StageAsk::ShowFile { path, text, lines } => ToolRequest::ShowFile { path, text, lines },
             StageAsk::ShowChanges { folder } => ToolRequest::ShowChanges { folder },
             StageAsk::ShowMap { map, at } => ToolRequest::ShowMap { map, at },
-            StageAsk::RunCommand { id, command, cwd } => {
+            StageAsk::RunCommand {
+                id,
+                command,
+                cwd,
+                asks_human,
+            } => {
                 let (answer, ran) = tokio::sync::oneshot::channel();
                 let link = self.link.clone();
                 let waits = cx.spawn(async move |this, cx| {
@@ -344,7 +349,7 @@ impl Workspace {
                     command,
                     cwd,
                     answer,
-                    asks_human: false,
+                    asks_human,
                 }
             }
             StageAsk::MacWindow { id, act } => ToolRequest::MacWindow {

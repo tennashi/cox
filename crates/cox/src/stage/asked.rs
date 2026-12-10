@@ -84,9 +84,8 @@ impl Stage {
                 let _entered = span.enter();
                 tracing::debug!(target: ASKED, "the stage carries it out: {}", request.said());
                 let done = this.update_in(cx, |stage, window, cx| {
-                    stage.acting_for(Acting::Shows(chat), |stage| {
-                        stage.asked(request, window, cx);
-                    });
+                    let acting = Acting::asking(chat, &request);
+                    stage.acting_for(acting, |stage| stage.asked(request, window, cx));
                 });
                 if done.is_err() {
                     break;
@@ -146,10 +145,12 @@ impl Stage {
             cx.observe(&terminal, |stage, _, cx| stage.changed(cx)),
             Self::follow_exit(&terminal, window, cx),
         );
-        let ended = self
-            .tabs
-            .iter()
-            .rposition(|tab| tab.owner == self.owner() && tab.content.is_agents_ended(cx));
+        // A tab the human looks at stays as it is, out of their sight.
+        let shown = self.tabs.shown_index().filter(|_| !self.in_sight());
+        let ended = (0..self.tabs.len()).rev().find(|&index| {
+            let tab = &self.tabs[index];
+            tab.owner == self.owner() && tab.content.is_agents_ended(cx) && shown != Some(index)
+        });
         if let Some(index) = ended {
             let had_focus = self.tabs[index]
                 .content

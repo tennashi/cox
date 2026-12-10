@@ -2,6 +2,8 @@
 //! done in the human's sight: whether the tab it is done on is shown, and
 //! takes the keyboard.
 
+use coxd::agent::mcp::ToolRequest;
+
 /// Who has the stage do what it does now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Acting {
@@ -9,11 +11,12 @@ pub(super) enum Acting {
     #[default]
     Human,
     /// The agent of this chat, showing the human something with Cox's
-    /// tools, as a file or a command it runs; or a tab of the chat, which
-    /// opens another.
+    /// tools, as a file or a command that asks them what it needs; or a
+    /// tab of the chat, which opens another.
     Shows(u64),
-    /// The agent of this chat, driving its pages through the chat's
-    /// relay.
+    /// The agent of this chat, working on the stage for itself: driving
+    /// its pages through the chat's relay, running a command, or using a
+    /// Mac window or an Android device.
     Drives(u64),
 }
 
@@ -22,6 +25,25 @@ impl Acting {
     /// `None`.
     pub(super) fn showing(chat: Option<u64>) -> Self {
         chat.map_or(Self::Human, Self::Shows)
+    }
+
+    /// The agent of the chat `chat`, asking `request` of the stage with
+    /// Cox's tools.
+    pub(super) fn asking(chat: u64, request: &ToolRequest) -> Self {
+        match request {
+            ToolRequest::ShowMarkdown { .. }
+            | ToolRequest::ShowFile { .. }
+            | ToolRequest::ShowChanges { .. }
+            | ToolRequest::ShowMap { .. }
+            | ToolRequest::RunCommand {
+                asks_human: true, ..
+            } => Self::Shows(chat),
+            ToolRequest::RunCommand {
+                asks_human: false, ..
+            }
+            | ToolRequest::MacWindow { .. }
+            | ToolRequest::Android { .. } => Self::Drives(chat),
+        }
     }
 
     /// The chat whose agent acts, or `None` for the human: whose the tabs
@@ -50,7 +72,75 @@ impl Acting {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use coxd::agent::mcp::{AndroidAct, MacAct, ToolRequest};
+    use tokio::sync::oneshot;
+
     use super::Acting;
+
+    fn command(asks_human: bool) -> ToolRequest {
+        ToolRequest::RunCommand {
+            command: "make".to_owned(),
+            cwd: PathBuf::from("/"),
+            answer: oneshot::channel().0,
+            asks_human,
+        }
+    }
+
+    #[test]
+    fn an_agent_works_behind_with_commands_mac_windows_and_android_devices() {
+        let asked = [
+            command(false),
+            ToolRequest::MacWindow {
+                act: MacAct::List,
+                answer: oneshot::channel().0,
+            },
+            ToolRequest::Android {
+                act: AndroidAct::List,
+                answer: oneshot::channel().0,
+            },
+        ];
+        for request in &asked {
+            assert_eq!(
+                Acting::asking(1, request),
+                Acting::Drives(1),
+                "{}",
+                request.said()
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_shows_the_human_files_maps_changes_and_a_command_that_asks_them() {
+        let asked = [
+            command(true),
+            ToolRequest::ShowFile {
+                path: PathBuf::from("/a.rs"),
+                text: String::new(),
+                lines: None,
+            },
+            ToolRequest::ShowMarkdown {
+                path: PathBuf::from("/a.md"),
+                text: String::new(),
+            },
+            ToolRequest::ShowChanges {
+                folder: PathBuf::from("/"),
+            },
+            ToolRequest::ShowMap {
+                map: None,
+                at: Vec::new(),
+            },
+        ];
+        for request in &asked {
+            assert_eq!(
+                Acting::asking(1, request),
+                Acting::Shows(1),
+                "{}",
+                request.said()
+            );
+        }
+    }
 
     #[test]
     fn an_agent_driving_its_pages_leaves_the_tab_shown_whichever_chat_is_shown() {
