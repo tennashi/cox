@@ -2,9 +2,10 @@
 //! chat.
 //!
 //! For the stage's pages, that is the Chrome `DevTools` MCP server,
-//! connected to the stage's remote debugging port through the relay: the
-//! agent reads and drives the page the human sees, and the stage shows
-//! where. It runs on Node through `npx`, which fetches it the first time.
+//! connected to the stage's remote debugging port through the chat's
+//! door, a port coxd keeps while the agent runs, and the relay of the
+//! window that runs now: the agent reads and drives the page the human
+//! sees, and the stage shows where. It runs on Node through `npx`, which fetches it the first time.
 //!
 //! The rest are Cox's own tools, which Cox itself serves (see
 //! [`crate::agent::mcp`]).
@@ -24,11 +25,13 @@ const DEVTOOLS_MCP: &str = "chrome-devtools-mcp@1.11.0";
 #[cfg(unix)]
 const TMP: &str = "/tmp";
 
-/// The MCP server that gives the agent the stage, through the relay on
-/// `relay_port`, for a chat working in `cwd`. It runs with the `npx`
-/// found on `path`, a value of `PATH`, or is `None` when there is none.
+/// The MCP server that gives the agent the stage, through the chat's
+/// door on `door`, a port of coxd's that stays while the agent runs and
+/// leads to the relay of the window that runs now, for a chat working in
+/// `cwd`. It runs with the `npx` found on `path`, a value of `PATH`, or
+/// is `None` when there is none.
 #[must_use]
-pub fn stage(relay_port: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
+pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
     let Some(npx) = find("npx", path) else {
         tracing::warn!("no npx on PATH, so the agent gets no tools for the stage");
         return None;
@@ -41,7 +44,7 @@ pub fn stage(relay_port: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
             DEVTOOLS_MCP.to_owned(),
             // The relay takes any path; this one is the browser's own.
             "--wsEndpoint".to_owned(),
-            format!("ws://127.0.0.1:{relay_port}/devtools/browser"),
+            format!("ws://127.0.0.1:{door}/devtools/browser"),
             // Both send data to Google unless turned off: usage statistics,
             // and the page's URL to look up field data for performance
             // traces. That is the human's call, not Cox's.
@@ -98,7 +101,7 @@ mod tests {
     use crate::testing::TempDir;
 
     #[test]
-    fn the_stage_is_the_devtools_server_through_the_relay() {
+    fn the_stage_is_the_devtools_server_through_the_door() {
         let bin = TempDir::new();
         fs::write(bin.join("npx"), "").unwrap();
         let path = std::env::join_paths([bin.join("missing"), bin.to_path_buf()]).unwrap();

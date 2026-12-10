@@ -280,6 +280,7 @@ pub const EVENT: Label = Label {
         "agent",
         "asked",
         "stage",
+        "relay",
         "checked",
         "logged_in",
         "judge",

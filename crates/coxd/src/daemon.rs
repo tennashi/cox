@@ -20,7 +20,8 @@
 //! - [`wire`] says what the window and the daemon say to each other.
 //! - [`main`] starts coxd, and [`process`] runs it as a process of its
 //!   own, which a window reaches on a socket, and [`client`] is how the
-//!   window does. [`launcher`] starts each chat's agent for it.
+//!   window does. [`launcher`] starts each chat's agent for it, and
+//!   [`door`] keeps the port its browser tools reach the stage on.
 //! - [`tidy`] takes away the worktrees Cox made for chats once they
 //!   are done, and makes one again for a chat that goes on in it.
 //! - [`phone`] serves the human's phone a page of the chats, which watches
@@ -31,6 +32,7 @@ pub mod asked;
 pub mod chat;
 pub mod client;
 mod disk;
+mod door;
 pub mod guests;
 mod habits;
 mod launcher;
@@ -127,7 +129,8 @@ pub trait Spawns {
 
     /// Starts the agent kept as `agent`, of a chat working in `cwd`, an
     /// absolute path, as `start` says, its browser tools reaching the
-    /// chat's stage through the relay on `relay`, when given, and gives it
+    /// chat's stage through the chat's door on `door`, a port of coxd's
+    /// own (see [`door`]), when given, and gives it
     /// Cox's own tools, unless the chat's setup says otherwise, but those
     /// a chat that sits where `seat` says does not get, its subagents run
     /// as `subagents` says. A chat the human opened, not one
@@ -139,7 +142,7 @@ pub trait Spawns {
         cwd: PathBuf,
         start: Start,
         agent: &str,
-        relay: Option<u16>,
+        door: Option<u16>,
         seat: Seat,
         subagents: Subagents,
         top_level: bool,
@@ -233,6 +236,15 @@ pub enum Internal {
     },
     /// The agent's tools, or the chat, ask this of the chat's stage.
     Stage { key: u64, request: ToolRequest },
+    /// A connection through the door of the chat `key` asks for the port
+    /// of the relay the window that runs now has for it, told on
+    /// `answer`, or nothing with no window: one other than the relay on
+    /// `refused`, which is gone (see [`door`]).
+    Relay {
+        key: u64,
+        refused: Option<u16>,
+        answer: oneshot::Sender<Option<u16>>,
+    },
     /// The command of the chat's goal ran.
     Checked {
         key: u64,
@@ -463,6 +475,7 @@ named! {
     Agent { .. } => "agent",
     Asked { .. } => "asked",
     Stage { .. } => "stage",
+    Relay { .. } => "relay",
     Checked { .. } => "checked",
     LoggedIn { .. } => "logged_in",
     Judge { .. } => "judge",
@@ -958,14 +971,6 @@ struct Viewer {
     watches: Option<u64>,
 }
 
-/// An agent on its way to start, once the window gives its stage a relay.
-struct Preparing {
-    key: u64,
-    generation: u64,
-    cwd: PathBuf,
-    start: Start,
-}
-
 pub struct Daemon {
     /// Cox's own first, then the human's.
     projects: Vec<Project>,
@@ -1042,9 +1047,8 @@ pub struct Daemon {
     /// What waits for the commands' answers, and for the looks', and
     /// lets them go once nothing waits.
     stops: HashMap<u64, Task>,
-    /// The agents on their way to start, by the number the window answers
-    /// their relay with.
-    preparing: HashMap<u64, Preparing>,
+    /// The relays the window there made for the chats' doors.
+    relays: door::WindowRelays,
     last_id: u64,
     /// The chats the window is to show, once it is told of them.
     reveals: Vec<u64>,
@@ -1258,7 +1262,7 @@ impl Daemon {
             looking: HashMap::new(),
             look_for: LOOK_FOR,
             stops: HashMap::new(),
-            preparing: HashMap::new(),
+            relays: door::WindowRelays::default(),
             last_id: 0,
             reveals: Vec::new(),
             thread_shows: Vec::new(),
@@ -2143,9 +2147,7 @@ impl Daemon {
         key
     }
 
-    /// Starts the agent of the chat `key` as `start` says: at once, or,
-    /// for an agent that drives the stage while a window is there, once
-    /// the window gives the stage a relay.
+    /// Starts the agent of the chat `key` as `start` says.
     fn start_agent(&mut self, key: u64, start: Start) {
         let Some(slot) = self.slot(key) else {
             return;
@@ -2164,38 +2166,13 @@ impl Daemon {
             return;
         };
         let generation = chat.next_generation();
-        if drives && self.window.is_some() {
-            let id = self.next_id();
-            self.tell(FromDaemon::Prepare {
-                key,
-                cwd: cwd.clone(),
-                id,
-            });
-            self.preparing.insert(
-                id,
-                Preparing {
-                    key,
-                    generation,
-                    cwd,
-                    start,
-                },
-            );
-        } else {
-            self.spawn_agent(key, generation, cwd, start, None);
-        }
+        self.spawn_agent(key, generation, cwd, start, drives);
     }
 
     /// Starts the agent of `generation` of the chat `key`, working in
     /// `cwd`, as `start` says, its browser tools reaching the stage through
-    /// the relay on `relay`, when given.
-    fn spawn_agent(
-        &mut self,
-        key: u64,
-        generation: u64,
-        cwd: PathBuf,
-        start: Start,
-        relay: Option<u16>,
-    ) {
+    /// a door opened for it, when it `drives` the stage.
+    fn spawn_agent(&mut self, key: u64, generation: u64, cwd: PathBuf, start: Start, drives: bool) {
         let span = tracing::info_span!(
             "chat",
             id = tracing::field::Empty,
@@ -2219,10 +2196,19 @@ impl Daemon {
         let seat = self.seat_of(slot);
         let top_level = slot.parent.is_none();
         let subagents = self.subagents_of(slot.kept, &start);
+        let door = drives
+            .then(|| door::Door::open(key, self.internal.clone()))
+            .and_then(|door| {
+                door.inspect_err(|error| {
+                    tracing::error!("the agent gets no tools for the stage: {error:#}");
+                })
+                .ok()
+            });
+        let port = door.as_ref().map(|door| door.port);
         let Spawned { agent, stage } = self
             .spawns
-            .chat(cwd, start, &agent, relay, seat, subagents, top_level);
-        let also = stage.map_or_default(|mut stage| {
+            .chat(cwd, start, &agent, port, seat, subagents, top_level);
+        let mut also = stage.map_or_default(|mut stage| {
             let internal = self.internal.clone();
             vec![spawn(async move {
                 while let Some(request) = stage.recv().await {
@@ -2232,6 +2218,7 @@ impl Daemon {
                 }
             })]
         });
+        also.extend(door.map(|door| door.serving));
         if let Some(chat) = self.slot_mut(key).and_then(|slot| slot.chat.as_mut()) {
             chat.attach(agent, generation, also);
         }
@@ -2458,17 +2445,7 @@ impl Daemon {
                     waits.detach();
                 }
             }
-            ToDaemon::Prepared { id, port } => {
-                if let Some(Preparing {
-                    key,
-                    generation,
-                    cwd,
-                    start,
-                }) = self.preparing.remove(&id)
-                {
-                    self.spawn_agent(key, generation, cwd, start, port);
-                }
-            }
+            ToDaemon::Prepared { id, port } => self.relays.prepared(id, port),
             ToDaemon::Home { home, set } => {
                 if set {
                     self.home_given = false;
@@ -3088,6 +3065,11 @@ impl Daemon {
                 request,
             } => self.asked(key, request),
             Internal::Stage { key, request } => self.ask_stage(key, request),
+            Internal::Relay {
+                key,
+                refused,
+                answer,
+            } => self.ask_relay(key, refused, answer),
             Internal::Checked {
                 key,
                 generation,
@@ -3798,8 +3780,8 @@ impl Daemon {
             .collect()
     }
 
-    /// Lets the window go: what it was asked to run it does not, and the
-    /// agents that waited for its relay start without one.
+    /// Lets the window go: what it was asked to run it does not, and its
+    /// relays are reached no more.
     fn detach(&mut self) {
         tracing::info!("the window went; the chats go on");
         if let Some(standing) = &mut self.standing {
@@ -3824,15 +3806,24 @@ impl Daemon {
                 waits.detach();
             }
         }
-        let preparing: Vec<Preparing> = self.preparing.drain().map(|(_, p)| p).collect();
-        for Preparing {
-            key,
-            generation,
-            cwd,
-            start,
-        } in preparing
-        {
-            self.spawn_agent(key, generation, cwd, start, None);
+        self.relays = door::WindowRelays::default();
+    }
+
+    /// Answers a connection through the door of the chat `key` with the
+    /// port of the relay the window there has for it, other than the one
+    /// on `refused`, asking the window for it unless it was: at once with
+    /// nothing while no window is there.
+    fn ask_relay(&mut self, key: u64, refused: Option<u16>, answer: oneshot::Sender<Option<u16>>) {
+        if self.window.is_none() {
+            answer.send(None).ok();
+            return;
+        }
+        let Some(cwd) = self.slot(key).map(|slot| self.cwd(slot)) else {
+            return;
+        };
+        let id = self.next_id();
+        if self.relays.ask(key, refused, answer, id) {
+            self.tell(FromDaemon::Prepare { key, cwd, id });
         }
     }
 
@@ -6105,6 +6096,20 @@ mod tests {
         (daemon, told)
     }
 
+    /// As [`daemon_of`], of chats whose agents start and say nothing.
+    fn daemon_of_silent(store: &Rc<Store>, home: &Path) -> (Daemon, UnboundedReceiver<FromDaemon>) {
+        let mut daemon = Daemon::new(
+            home.to_path_buf(),
+            false,
+            Rc::clone(store),
+            Rc::new(PlayedAgents::default()),
+            unbounded_channel().0,
+        );
+        let (window, told) = unbounded_channel();
+        daemon.window = Some(window);
+        (daemon, told)
+    }
+
     /// The key of the chat kept as `number`, the number an agent's tools
     /// name it by.
     fn keyed(daemon: &Daemon, number: i64) -> u64 {
@@ -6262,57 +6267,61 @@ mod tests {
 
     #[test]
     fn a_folder_opened_with_a_slash_after_it_is_of_its_project() {
-        let home = TempDir::new();
-        storage::keep_on_this_thread(Some(home.join("data")));
-        let folder = home.join("shop");
-        std::fs::create_dir(&folder).unwrap();
-        let (store, _) = one_chat(&folder);
-        let (mut daemon, _told) = daemon_of(&store, &home);
-        let shop = store.projects().unwrap()[0].id;
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let folder = home.join("shop");
+            std::fs::create_dir(&folder).unwrap();
+            let (store, _) = one_chat(&folder);
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
+            let shop = store.projects().unwrap()[0].id;
 
-        daemon.act(ToDaemon::Open {
-            folder: Some(home.join("shop/")),
-        });
-        daemon.act(ToDaemon::NewChat {
-            folder: Some(home.join("shop/")),
-        });
+            daemon.act(ToDaemon::Open {
+                folder: Some(home.join("shop/")),
+            });
+            daemon.act(ToDaemon::NewChat {
+                folder: Some(home.join("shop/")),
+            });
 
-        assert_eq!(kept_projects(&store), [(shop, 3)]);
+            assert_eq!(kept_projects(&store), [(shop, 3)]);
+        });
     }
 
     #[test]
     fn a_chat_opens_in_a_folder_again_in_a_new_project_once_its_project_was_deleted() {
-        let home = TempDir::new();
-        storage::keep_on_this_thread(Some(home.join("data")));
-        crate::trash::keep_on_this_thread(Some(home.join("Trash")));
-        let folder = home.join("shop");
-        std::fs::create_dir(&folder).unwrap();
-        let (store, _) = one_chat(&folder);
-        let (mut daemon, mut told) = daemon_of(&store, &home);
-        let deleted = store.projects().unwrap()[0].id;
-        daemon.act(ToDaemon::DeleteProject { project: deleted });
-        std::fs::create_dir(&folder).unwrap();
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            crate::trash::keep_on_this_thread(Some(home.join("Trash")));
+            let folder = home.join("shop");
+            std::fs::create_dir(&folder).unwrap();
+            let (store, _) = one_chat(&folder);
+            let (mut daemon, mut told) = daemon_of_silent(&store, &home);
+            let deleted = store.projects().unwrap()[0].id;
+            daemon.act(ToDaemon::DeleteProject { project: deleted });
+            std::fs::create_dir(&folder).unwrap();
 
-        daemon.act(ToDaemon::Open {
-            folder: Some(folder.clone()),
-        });
-        daemon.act(ToDaemon::NewChat {
-            folder: Some(folder),
-        });
-        daemon.settle();
+            daemon.act(ToDaemon::Open {
+                folder: Some(folder.clone()),
+            });
+            daemon.act(ToDaemon::NewChat {
+                folder: Some(folder),
+            });
+            daemon.settle();
 
-        let mut listing = None;
-        while let Ok(message) = told.try_recv() {
-            if let FromDaemon::Listing(now) = message {
-                listing = Some(now);
+            let mut listing = None;
+            while let Ok(message) = told.try_recv() {
+                if let FromDaemon::Listing(now) = message {
+                    listing = Some(now);
+                }
             }
-        }
-        let listing = listing.expect("the window is told the list");
-        let projects: Vec<usize> = listing.chats.iter().map(|chat| chat.project).collect();
-        assert_eq!(projects.len(), 2, "two chats are listed");
-        for project in projects {
-            assert!(!listing.projects[project].deleted, "{:?}", listing.projects);
-        }
+            let listing = listing.expect("the window is told the list");
+            let projects: Vec<usize> = listing.chats.iter().map(|chat| chat.project).collect();
+            assert_eq!(projects.len(), 2, "two chats are listed");
+            for project in projects {
+                assert!(!listing.projects[project].deleted, "{:?}", listing.projects);
+            }
+        });
     }
 
     #[test]
@@ -6458,6 +6467,9 @@ mod tests {
         setup: Option<Setup>,
         /// What it was told first, part by part.
         told: Vec<String>,
+        /// The port its browser tools were given to reach the stage on,
+        /// if any.
+        stage_port: Option<u16>,
     }
 
     /// Agents the test plays, each kept as it starts.
@@ -6478,7 +6490,7 @@ mod tests {
             cwd: PathBuf,
             start: Start,
             _: &str,
-            _: Option<u16>,
+            stage_port: Option<u16>,
             seat: Seat,
             _: Subagents,
             _: bool,
@@ -6505,6 +6517,7 @@ mod tests {
                 seat,
                 setup,
                 told: instructions.map_or_default(|instructions| instructions.prompts()),
+                stage_port,
             });
             Spawned {
                 agent: Agent {
@@ -6579,10 +6592,199 @@ mod tests {
 
     fn on_daemon(test: impl Future<Output = ()>) {
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
+            .enable_all()
             .build()
             .unwrap();
         tokio::task::LocalSet::new().block_on(&runtime, test);
+    }
+
+    /// A relay the test plays in a window's place: whoever connects to
+    /// its port reads its name, until it is dropped.
+    struct NamedRelay {
+        port: u16,
+        _serving: Task,
+    }
+
+    fn named_relay(name: &'static str) -> NamedRelay {
+        use tokio::io::AsyncWriteExt as _;
+
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let serving = spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                stream.write_all(name.as_bytes()).await.ok();
+            }
+        });
+        NamedRelay {
+            port,
+            _serving: serving,
+        }
+    }
+
+    /// A window the test plays: it answers each relay the daemon asks it
+    /// for with the one it has, and counts them.
+    struct PlayedWindow {
+        told: UnboundedReceiver<FromDaemon>,
+        relay: Option<NamedRelay>,
+        prepared: usize,
+    }
+
+    impl PlayedWindow {
+        /// Comes as the connection `id`, with `relay` for its stages,
+        /// leaving Cox's own chats where they work, which a window given
+        /// no home moves to `~/cox`, there only on some machines.
+        fn comes(daemon: &mut Daemon, id: u64, relay: NamedRelay) -> Self {
+            let hello = Hello {
+                home: Some(daemon.projects[0].folder.clone()),
+                version: Some(wire::VERSION),
+                ..Hello::default()
+            };
+            let (window, told) = unbounded_channel();
+            assert_eq!(
+                daemon.attach(id, hello, window, Instant::now()),
+                FromDaemon::Joined(wire::VERSION)
+            );
+            Self {
+                told,
+                relay: Some(relay),
+                prepared: 0,
+            }
+        }
+
+        /// Answers what the daemon asked of it by now.
+        fn answers(&mut self, daemon: &mut Daemon) {
+            while let Ok(told) = self.told.try_recv() {
+                if let FromDaemon::Prepare { id, .. } = told {
+                    self.prepared += 1;
+                    let port = self.relay.as_ref().map(|relay| relay.port);
+                    daemon.act(ToDaemon::Prepared { id, port });
+                }
+            }
+        }
+    }
+
+    /// What a connection to `port` reads until it ends, as the daemon
+    /// runs and `window`, if one is there, answers it; or nothing when no
+    /// one listens there.
+    async fn reads_through(
+        port: u16,
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        mut window: Option<&mut PlayedWindow>,
+    ) -> Option<String> {
+        use tokio::io::AsyncReadExt as _;
+
+        // A relay dropped just now stops listening once its task is let go.
+        pump(daemon, heard).await;
+        let mut reading = tokio::task::spawn_local(async move {
+            let to = (std::net::Ipv4Addr::LOCALHOST, port);
+            let mut stream = tokio::net::TcpStream::connect(to).await.ok()?;
+            let mut read = String::new();
+            stream.read_to_string(&mut read).await.ok()?;
+            Some(read)
+        });
+        let read = async {
+            loop {
+                tokio::select! {
+                    read = &mut reading => break read.unwrap(),
+                    Some(event) = heard.recv() => {
+                        daemon.hear(event);
+                        daemon.settle();
+                        if let Some(window) = &mut window {
+                            window.answers(daemon);
+                        }
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .expect("the connection ends or is refused")
+    }
+
+    /// Opens a chat whose agent drives its stage, and answers the port
+    /// its browser tools were given, once it started.
+    async fn stage_port_of_new_chat(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        mut window: Option<&mut PlayedWindow>,
+    ) -> Option<u16> {
+        daemon.act(ToDaemon::NewChat { folder: None });
+        pump(daemon, heard).await;
+        if let Some(window) = &mut window {
+            window.answers(daemon);
+        }
+        pump(daemon, heard).await;
+        let agents = agents.0.borrow();
+        assert_eq!(agents.len(), 1, "the chat's agent started");
+        agents[0].stage_port
+    }
+
+    #[test]
+    fn the_port_an_agent_was_given_reaches_the_stage_of_the_window_that_runs_now() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let mut first = PlayedWindow::comes(&mut daemon, 1, named_relay("first window"));
+            let port = stage_port_of_new_chat(&mut daemon, &mut heard, &agents, Some(&mut first))
+                .await
+                .expect("an agent that drives the stage is given a port");
+
+            for _ in 0..2 {
+                let read = reads_through(port, &mut daemon, &mut heard, Some(&mut first)).await;
+                assert_eq!(read.as_deref(), Some("first window"));
+            }
+            assert_eq!(first.prepared, 1, "a window is asked once for a chat");
+
+            daemon.hear(Internal::Detach { id: 1 });
+            drop(first);
+            let read = reads_through(port, &mut daemon, &mut heard, None).await;
+            assert_eq!(
+                read.as_deref(),
+                Some(""),
+                "with no window, a connection ends at once"
+            );
+
+            let mut second = PlayedWindow::comes(&mut daemon, 2, named_relay("second window"));
+            let read = reads_through(port, &mut daemon, &mut heard, Some(&mut second)).await;
+            assert_eq!(
+                read.as_deref(),
+                Some("second window"),
+                "the same port reaches the window that came"
+            );
+
+            second.relay = Some(named_relay("second window, again"));
+            let read = reads_through(port, &mut daemon, &mut heard, Some(&mut second)).await;
+            assert_eq!(
+                read.as_deref(),
+                Some("second window, again"),
+                "a relay that went is asked for again"
+            );
+            assert_eq!(second.prepared, 2);
+            assert_eq!(agents.0.borrow().len(), 1, "the agent never started again");
+        });
+    }
+
+    #[test]
+    fn an_agent_started_with_no_window_reaches_the_stage_of_the_window_that_comes() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            let port = stage_port_of_new_chat(&mut daemon, &mut heard, &agents, None)
+                .await
+                .expect("an agent that drives the stage is given a port");
+
+            let mut window = PlayedWindow::comes(&mut daemon, 1, named_relay("the window"));
+            let read = reads_through(port, &mut daemon, &mut heard, Some(&mut window)).await;
+            assert_eq!(read.as_deref(), Some("the window"));
+        });
     }
 
     /// A chat whose agent works, as `works` has it do, in a daemon whose
@@ -10569,7 +10771,7 @@ mod tests {
                 .unwrap();
             store.keep_report(away.chat(), Some("working")).unwrap();
             let home = TempDir::new();
-            let (mut daemon, _told) = daemon_of(&store, &home);
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
             daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
                 away,
                 stands: there(Phase::Busy, 0),
@@ -10595,49 +10797,51 @@ mod tests {
 
     #[test]
     fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener() {
-        use cox_core::peer::{Order, Phase, Seq, Speaker};
-        let store = Rc::new(Store::in_memory().unwrap());
-        let parent = store.add_chat(None, "Chat 1").unwrap();
-        let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[])
-            .unwrap();
-        store.keep_report(away.chat(), Some("heard")).unwrap();
-        let home = TempDir::new();
-        let (mut daemon, _told) = daemon_of(&store, &home);
-        let key = keyed(&daemon, away.chat().number());
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: there(Phase::Idle, 1),
-        });
-        daemon.settle();
-        let line = Order::Line {
-            text: "Go on.".to_owned(),
-            attached: Vec::new(),
-            from: Speaker::Parent,
-        };
-        daemon.order_away(key, &line);
-        let opener = keyed(&daemon, parent.number());
-        if let Some(slot) = daemon.slot_mut(key) {
-            slot.whose = Whose::ran(opener, None);
-        }
-        daemon.settle();
-        assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
+        on_daemon(async {
+            use cox_core::peer::{Order, Phase, Seq, Speaker};
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Chat 1").unwrap();
+            let away = store
+                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .unwrap();
+            store.keep_report(away.chat(), Some("heard")).unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
+            let key = keyed(&daemon, away.chat().number());
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(Phase::Idle, 1),
+            });
+            daemon.settle();
+            let line = Order::Line {
+                text: "Go on.".to_owned(),
+                attached: Vec::new(),
+                from: Speaker::Parent,
+            };
+            daemon.order_away(key, &line);
+            let opener = keyed(&daemon, parent.number());
+            if let Some(slot) = daemon.slot_mut(key) {
+                slot.whose = Whose::ran(opener, None);
+            }
+            daemon.settle();
+            assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
 
-        // Its coxd took the line, but its agent did not start again.
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
-            away,
-            stands: cox_core::peer::Stands {
-                taken: Seq(1),
-                ..there(Phase::Closed, 1)
-            },
+            // Its coxd took the line, but its agent did not start again.
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: cox_core::peer::Stands {
+                    taken: Seq(1),
+                    ..there(Phase::Closed, 1)
+                },
+            });
+            daemon.settle();
+            assert!(
+                cox_lines(&mut daemon, opener)
+                    .iter()
+                    .any(|told| told.contains("The subagent \"Copy\"")),
+                "its opener hears that it came to a stop"
+            );
         });
-        daemon.settle();
-        assert!(
-            cox_lines(&mut daemon, opener)
-                .iter()
-                .any(|told| told.contains("The subagent \"Copy\"")),
-            "its opener hears that it came to a stop"
-        );
     }
 
     #[test]
@@ -10757,7 +10961,7 @@ mod tests {
         let home = TempDir::new();
         on_daemon(async {
             for _ in 0..2 {
-                let (mut daemon, _told) = daemon_of(&store, &home);
+                let (mut daemon, _told) = daemon_of_silent(&store, &home);
                 let copy = keyed(&daemon, away.chat().number());
                 daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
                     away,
@@ -10801,7 +11005,7 @@ mod tests {
     fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later() {
         use cox_core::peer::{Phase, Stands};
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
+            .enable_all()
             .start_paused(true)
             .build()
             .unwrap();
@@ -10809,7 +11013,7 @@ mod tests {
             let store = Rc::new(Store::in_memory().unwrap());
             let (away, parent) = opened_away(&store);
             let home = TempDir::new();
-            let (mut daemon, _told) = daemon_of(&store, &home);
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
             let copy = keyed(&daemon, away.chat().number());
             let opener = keyed(&daemon, parent.number());
             if let Some(slot) = daemon.slot_mut(copy) {
@@ -10859,42 +11063,44 @@ mod tests {
 
     #[test]
     fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
-        let store = Rc::new(Store::in_memory().unwrap());
-        let (away, parent) = opened_away(&store);
-        store
-            .owe(
-                away,
-                &cox_core::peer::Order::Line {
-                    text: "Go on.".to_owned(),
-                    attached: Vec::new(),
-                    from: cox_core::peer::Speaker::Parent,
-                },
-            )
-            .unwrap();
-        let home = TempDir::new();
-        let (mut daemon, _told) = daemon_of(&store, &home);
-        let copy = keyed(&daemon, away.chat().number());
-        let opener = keyed(&daemon, parent.number());
-        if let Some(slot) = daemon.slot_mut(copy) {
-            slot.whose = Whose::ran(opener, None);
-        }
-        for _ in 0..2 {
-            daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
-            daemon.settle();
-        }
-        let gone: Vec<String> = cox_lines(&mut daemon, opener)
-            .into_iter()
-            .filter(|told| told.contains("Its chat is gone from `sub`"))
-            .collect();
-        assert_eq!(gone.len(), 1, "{gone:?}");
-        assert_ne!(
-            daemon.slot(copy).unwrap().whose.report(),
-            Some(Report::Pending),
-            "nor owed it again"
-        );
-        assert!(daemon.slot(copy).unwrap().resolved.is_some());
-        assert_eq!(store.owed(away).unwrap(), [], "nothing is owed it");
-        assert!(store.away().unwrap()[0].closing, "nor its closing");
+        on_daemon(async {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let (away, parent) = opened_away(&store);
+            store
+                .owe(
+                    away,
+                    &cox_core::peer::Order::Line {
+                        text: "Go on.".to_owned(),
+                        attached: Vec::new(),
+                        from: cox_core::peer::Speaker::Parent,
+                    },
+                )
+                .unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
+            let copy = keyed(&daemon, away.chat().number());
+            let opener = keyed(&daemon, parent.number());
+            if let Some(slot) = daemon.slot_mut(copy) {
+                slot.whose = Whose::ran(opener, None);
+            }
+            for _ in 0..2 {
+                daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
+                daemon.settle();
+            }
+            let gone: Vec<String> = cox_lines(&mut daemon, opener)
+                .into_iter()
+                .filter(|told| told.contains("Its chat is gone from `sub`"))
+                .collect();
+            assert_eq!(gone.len(), 1, "{gone:?}");
+            assert_ne!(
+                daemon.slot(copy).unwrap().whose.report(),
+                Some(Report::Pending),
+                "nor owed it again"
+            );
+            assert!(daemon.slot(copy).unwrap().resolved.is_some());
+            assert_eq!(store.owed(away).unwrap(), [], "nothing is owed it");
+            assert!(store.away().unwrap()[0].closing, "nor its closing");
+        });
     }
 
     #[test]

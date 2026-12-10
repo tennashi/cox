@@ -348,9 +348,10 @@ impl Stage {
         }
     }
 
-    /// The stage works with the chat `chat`, or its agent starts: from
-    /// now on, the stage tells `relay` of its pages, those open and those
-    /// that open, and carries out what the agent's tools ask in
+    /// The stage works with the chat `chat`, or its agent's browser tools
+    /// connect: from now on, the stage tells `relay` of its pages, those
+    /// open and those that open, in place of a relay it was given for the
+    /// chat before, and carries out what the agent's tools ask in
     /// `from_tools`, each when given.
     pub fn work(
         &mut self,

@@ -5,12 +5,13 @@
 //!    ([`Launcher::server`]), whose asks of the chat's stage the daemon
 //!    passes on to the window.
 //! 2. The agent, working in the chat's directory, told of the two MCP
-//!    servers it starts to reach the stage's relay and the server
+//!    servers it starts to reach the chat's door and the server
 //!    ([`crate::agent::spawn_known`], [`Launcher::tools`]), its session
 //!    asked for with Claude Code's options ([`session_meta`]).
 //!
 //! The window starts the chat's stage, and the relay to it (see
-//! `cox::chat::launcher`).
+//! `cox::chat::launcher`), which the door passes on to (see
+//! [`super::door`]).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -57,8 +58,8 @@ impl Spawns for Launcher {
     }
 
     /// Starts the agent kept as `agent` working in `cwd`, as `start`
-    /// says, with Cox's own tools, and the stage's through the relay on
-    /// `relay`, when given, its subagents run as `subagents` says. The
+    /// says, with Cox's own tools, and the stage's through the chat's
+    /// door on `door`, when given, its subagents run as `subagents` says. The
     /// chat's setup, if it has one, says which of Cox's tools the agent
     /// gets, and where the chat sits, `seat`, which of them it gets at
     /// most. A chat the human opened, as `top_level` says, hands
@@ -68,7 +69,7 @@ impl Spawns for Launcher {
         cwd: PathBuf,
         start: Start,
         agent: &str,
-        relay: Option<u16>,
+        door: Option<u16>,
         seat: Seat,
         subagents: Subagents,
         top_level: bool,
@@ -79,7 +80,7 @@ impl Spawns for Launcher {
         let replaces_agent = runs_chats(subagents, only, self.exe.is_some());
         let server = self.server(&cwd, only, seat, hands_off, replaces_agent);
         // What the agent gets: the MCP servers it starts to reach both.
-        let tools = self.tools(&cwd, relay, server.as_ref());
+        let tools = self.tools(&cwd, door, server.as_ref());
         let meta = Some(session_meta(subagents, only, server.is_some()));
         let (stage, asks, chat_requests) = match server {
             Some((_, server)) => (
@@ -140,16 +141,15 @@ impl Launcher {
     }
 
     /// The MCP servers the agent of a chat working in `cwd` starts: one
-    /// for the pages the human sees, through the relay on `relay`, and one
-    /// for Cox's own tools, through `server`, each when it started.
+    /// for the pages the human sees, through the chat's door on `door`,
+    /// and one for Cox's own tools, through `server`, each when given.
     fn tools(
         &self,
         cwd: &std::path::Path,
-        relay: Option<u16>,
+        door: Option<u16>,
         server: Option<&(PathBuf, ToolServer)>,
     ) -> Vec<McpServer> {
-        relay
-            .and_then(|port| crate::agent::tools::stage(port, cwd, &self.path))
+        door.and_then(|port| crate::agent::tools::stage(port, cwd, &self.path))
             .into_iter()
             .chain(
                 server.map(|(exe, server)| crate::agent::tools::cox(exe.clone(), &server.socket)),
