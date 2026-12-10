@@ -130,8 +130,10 @@ impl Browser {
     /// one, and when none of that size came within [`RESIZE_TIMEOUT`], the
     /// page is taken to be stuck at the size of its last picture: that size
     /// is reported and a picture asked for, so that the picture CEF waits
-    /// for comes and the next size can be told. Call it now and then as
-    /// well as on every resize.
+    /// for comes and the next size can be told. A page that never painted
+    /// has no such size: it is told the size it was told again, which
+    /// brings its first picture. Call it now and then as well as on every
+    /// resize.
     pub fn settle_resize(&self) {
         let mut shared = self.shared();
         let Some(host) = shared.host.clone() else {
@@ -182,9 +184,16 @@ impl Shared {
                 let was = self.reported;
                 let painted = self.painted;
                 tracing::debug!("no picture at {was:?} yet, painted {painted:?}");
-                let painted = painted?;
-                self.reported = Viewport::painted_as(painted, was.scale);
                 self.resizing = Some(Resizing::new(now));
+                let Some(painted) = painted else {
+                    // It never painted, so it is stuck at no size to
+                    // report: a page hidden before its first picture, as
+                    // one made behind another tab, paints none once it is
+                    // shown, nor when asked for one, until it is told its
+                    // size again.
+                    return Some(Ask::Resize);
+                };
+                self.reported = Viewport::painted_as(painted, was.scale);
                 Some(Ask::Picture)
             }
             Some(resizing)
@@ -361,6 +370,26 @@ mod tests {
             assert_eq!(shared.next_ask(start + after), None);
         }
         assert_eq!(shared.reported, STAGE);
+    }
+
+    #[test]
+    fn a_page_made_while_no_one_saw_it_is_laid_out_once_it_is_seen() {
+        let start = Instant::now();
+        let mut shared = made(start);
+        // Its tab was behind another as CEF made it: hidden before it
+        // painted, it painted nothing.
+        shared.sight.set_drawn(false);
+        assert_eq!(shared.next_ask(start + RESIZE_TIMEOUT * 60), None);
+        // Its tab is shown, long after.
+        shared.sight.set_drawn(true);
+        let seen = start + RESIZE_TIMEOUT * 120;
+        assert_eq!(shared.next_ask(seen), Some(Ask::Resize));
+        assert_eq!(shared.reported, STAGE);
+        // The wait for that picture starts over: CEF is not asked again
+        // at every tick.
+        assert_eq!(shared.next_ask(seen + RESIZE_NUDGE / 2), None);
+        // As long as none came, it is asked again.
+        assert_eq!(shared.next_ask(seen + RESIZE_TIMEOUT), Some(Ask::Resize));
     }
 
     #[test]
