@@ -165,7 +165,9 @@ pub(super) fn prompt(params: &Value) -> Answered {
 /// chats and hearing them, reading and marking done the chats it sees,
 /// passing the human's answers on to those that ask them, showing the
 /// human a chat in their window, booking its own next wake, keeping the
-/// human's habits, the wikis, and what research keeps. A list of what it
+/// human's habits, the wikis, what research keeps, and serving a page to
+/// the human's phone as they ask, which it stops itself, as it is never
+/// marked done. A list of what it
 /// gets, not of what it does not: it runs with no human there, and a tool
 /// Cox adds later is not its until it is put here. So it gets nothing
 /// that shows on a stage or runs in the window's terminal, and nothing
@@ -190,6 +192,8 @@ const STANDING_TOOLS: &[&str] = &[
     RAW_KEEP,
     RAW_SEARCH,
     RAW_READ,
+    SERVE_PAGE,
+    STOP_SERVING,
 ];
 
 /// The names of the tools a chat gets, where it sits, as `seat` says:
@@ -3574,6 +3578,8 @@ mod tests {
         assert_eq!(standing.len(), STANDING_TOOLS.len(), "{standing:?}");
         assert!(standing.iter().any(|name| name == subagent::AGENT));
         assert!(standing.iter().any(|name| name == WIKI_READ));
+        assert!(standing.iter().any(|name| name == SERVE_PAGE));
+        assert!(standing.iter().any(|name| name == STOP_SERVING));
         for withheld in [
             PROPOSE_PROJECT,
             PROPOSE_NAME,
