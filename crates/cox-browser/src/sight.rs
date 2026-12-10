@@ -85,6 +85,11 @@ impl Sight {
             || self.looked_until.is_some_and(|until| now < until)
     }
 
+    /// The window draws the page now, or draws it no more.
+    pub(crate) fn set_drawn(&mut self, drawn: bool) {
+        self.drawn = drawn;
+    }
+
     /// Whether CEF is to be told something at `now`: who sees the page
     /// changed since it was last told.
     pub(crate) fn has_news(&self, now: Instant) -> bool {
@@ -162,7 +167,7 @@ impl Browser {
     pub fn set_drawn(&self, drawn: bool) {
         let news = {
             let mut shared = self.shared();
-            shared.sight.drawn = drawn;
+            shared.sight.set_drawn(drawn);
             // Before CEF made the browser, it is told once it has.
             shared.host.is_some() && shared.sight.has_news(Instant::now())
         };
