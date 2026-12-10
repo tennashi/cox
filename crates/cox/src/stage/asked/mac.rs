@@ -12,6 +12,7 @@ use gpui::{AsyncWindowContext, Context, Entity, WeakEntity, Window};
 use tokio::sync::oneshot;
 
 use crate::stage::Stage;
+use crate::stage::acting::Acting;
 use crate::stage::mac_window::MacWindow;
 use crate::stage::tab::{Shows, TabContent};
 use coxd::agent::mcp::{MacAct, Seen};
@@ -41,7 +42,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let chat = self.acting;
+        let acting = self.acting;
         let Some(id) = act.window() else {
             cx.background_executor()
                 .spawn(async move {
@@ -76,7 +77,7 @@ impl Stage {
                     return;
                 }
             };
-            open_and_act(&stage, chat, app_window, &act, answer, cx);
+            open_and_act(&stage, acting, app_window, &act, answer, cx);
         })
         .detach();
     }
@@ -110,7 +111,7 @@ impl Stage {
         answer: Answer,
         cx: &mut Context<Self>,
     ) {
-        let chat = self.acting;
+        let chat = self.owner();
         if let Err(why) = tab.update(cx, |tab, cx| tab.act(act, chat, cx)) {
             let _ = answer.send(Err(why));
             return;
@@ -130,11 +131,11 @@ impl Stage {
     }
 }
 
-/// Opens the tab of `app_window` on `stage`, for the chat `chat`, and
-/// does `act` in it.
+/// Opens the tab of `app_window` on `stage`, for `acting`, and does `act`
+/// in it.
 fn open_and_act(
     stage: &WeakEntity<Stage>,
-    chat: Option<u64>,
+    acting: Acting,
     app_window: cox_mac::Window,
     act: &MacAct,
     answer: Answer,
@@ -142,7 +143,7 @@ fn open_and_act(
 ) {
     let mut answer = Some(answer);
     let opened = stage.update(cx, |stage, cx| {
-        stage.acting_for(chat, |stage| {
+        stage.acting_for(acting, |stage| {
             let id = app_window.id;
             stage.mac_window_tab(app_window, cx);
             if let Some(tab) = stage.mac_window_shown(id, cx)
