@@ -444,6 +444,10 @@ pub enum StageAsk {
         id: u64,
         command: String,
         cwd: PathBuf,
+        /// Whether the command asks the human what it needs, in its
+        /// terminal, as a login does: its tab comes to the front.
+        #[serde(default)]
+        asks_human: bool,
     },
     /// Do `act` with the windows of the Mac's other apps, and answer what
     /// the agent sees as [`ToDaemon::Seen`], with `id`.

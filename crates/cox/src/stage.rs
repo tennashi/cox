@@ -28,10 +28,15 @@
 //! it, the human's and the other chats' too, so that its agent sees them
 //! all and judges which are of its work; a page another chat's agent is
 //! at work on, the agent reads but does not act on. An agent's command
-//! gets the tab of its own last one that ended. When an agent works on a page, shows a file or runs a
-//! command, the stage shows that tab, if the agent's chat is the one
-//! shown, or else opens the tab behind the one shown; the tabs of the
-//! chats not shown are drawn dimmer.
+//! gets the tab of its own last one that ended. When an agent shows the
+//! human a file, what changed or the map, or runs a command that asks them
+//! what it needs, as a login, the stage shows that tab, if the agent's
+//! chat is the one shown, or else opens the tab behind the one shown. What
+//! an agent does for itself, as the pages it drives through its relay, the
+//! commands it runs, and the Mac windows and Android devices it uses, stays
+//! behind the tab shown, whichever chat is shown, and takes no keyboard:
+//! the human looks at it when they choose to (see [`acting`]). The tabs of
+//! the chats not shown are drawn dimmer.
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look
@@ -69,6 +74,7 @@
 //!   coxd for a map of the project, drawn from its vocabulary and the
 //!   index of its code, for the human to see where things are.
 
+mod acting;
 pub mod activity;
 pub mod android;
 mod asked;
@@ -118,6 +124,7 @@ use coxd::agent::mcp::ToolRequest;
 
 use cox_android::device::Boot;
 
+use crate::stage::acting::Acting;
 use crate::stage::android::Android;
 use crate::stage::code::Code;
 use crate::stage::devices::{Devices, OpenDevice};
@@ -225,9 +232,8 @@ pub struct Stage {
     /// kept tabs again.
     reopening: Option<TabId>,
     relays: HashMap<u64, Relayed>,
-    /// The chat whose agent the stage carries out what it asks for, while
-    /// it does.
-    acting: Option<u64>,
+    /// Who the stage does what it does now for.
+    acting: Acting,
     /// The chats whose agents are at work, taking a turn.
     working: HashSet<u64>,
     /// The chat whose agent last worked on each page, by the page's id,
@@ -335,7 +341,7 @@ impl Stage {
             ids: TabIds::default(),
             reopening: None,
             relays: HashMap::new(),
-            acting: None,
+            acting: Acting::Human,
             working: HashSet::new(),
             worked_on: HashMap::new(),
             showing: None,
@@ -409,7 +415,7 @@ impl Stage {
         stage.ids = TabIds::past(&kept);
         let KeptTabs { tabs, shown, .. } = kept;
         for (((index, tab), owner), id) in tabs.into_iter().enumerate().zip(owners).zip(ids) {
-            stage.acting = owner;
+            stage.acting = Acting::showing(owner);
             stage.reopening = Some(id);
             // The tab shown is the one that was, or else the last before
             // it that opens again, or else the first after it.
@@ -482,7 +488,7 @@ impl Stage {
                 KeptTab::Terminal { .. } => {}
             }
         }
-        stage.acting = None;
+        stage.acting = Acting::Human;
         stage.reopening = None;
         if stage.tabs.is_empty() {
             stage.open_tab(url, true, window, cx);
@@ -550,24 +556,22 @@ impl Stage {
     /// The chat the tabs opened now are of: the chat whose agent the
     /// stage carries out what it asks for, or else none, for the human.
     fn owner(&self) -> Option<u64> {
-        self.acting
+        self.acting.chat()
     }
 
-    /// Does `act` for the chat `chat`, whose agent asked for it, or for
-    /// the human when `None`.
-    fn acting_for<R>(&mut self, chat: Option<u64>, act: impl FnOnce(&mut Self) -> R) -> R {
-        let was = std::mem::replace(&mut self.acting, chat);
+    /// Does `act` for `acting`, who asked for it.
+    fn acting_for<R>(&mut self, acting: Acting, act: impl FnOnce(&mut Self) -> R) -> R {
+        let was = std::mem::replace(&mut self.acting, acting);
         let done = act(self);
         self.acting = was;
         done
     }
 
-    /// Whether what is done now is in the human's sight: done by the human,
-    /// or by the agent of the chat shown, or of any chat while none of
-    /// those of the stage was shown yet. The tabs another chat's agent
-    /// opens open behind the one shown, and the stage stays as it is.
+    /// Whether what is done now is in the human's sight (see
+    /// [`Acting::in_sight`]). The tabs opened out of it open behind the
+    /// one shown, and the stage stays as it is.
     fn in_sight(&self) -> bool {
-        self.acting.is_none() || self.showing.is_none() || self.acting == self.showing
+        self.acting.in_sight(self.showing)
     }
 
     /// The tabs, or what one of them shows, changed: keep them, if they are
@@ -955,7 +959,7 @@ impl Stage {
                 .iter()
                 .find(|tab| tab.content.page() == Some(page))
                 .and_then(|tab| tab.owner);
-            stage.acting_for(owner, |stage| match opens {
+            stage.acting_for(Acting::showing(owner), |stage| match opens {
                 Opens::Tab(url) => {
                     stage.open_tab(url, true, window, cx);
                 }
