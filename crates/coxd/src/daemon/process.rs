@@ -100,6 +100,7 @@ pub fn run(
             tokio::task::spawn_local(telemetry.clone().watch_lag());
         }
         let mut phones = None;
+        let mut mocks = None;
         if let Some(port) = super::phone::port() {
             match super::phone::token() {
                 Ok(token) => match super::phone::listen(port).await {
@@ -113,6 +114,7 @@ pub fn run(
                         let served = Rc::new(super::phone::Phones::new(token, pushes));
                         let tailscale = super::phone::tailscale();
                         let relayed = relay(port, &served, tailscale).await;
+                        mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
                         if tailscale {
                             tokio::task::spawn_local(super::phone::follow_tailnet(
                                 port,
@@ -138,6 +140,7 @@ pub fn run(
         tracing::info!(socket = %socket.display(), "coxd runs");
         let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
         daemon.phones = phones;
+        daemon.mocks = mocks;
         daemon.telemetry = telemetry.clone();
         daemon.awake = crate::awake::Awake::caffeinate();
         daemon
@@ -155,10 +158,11 @@ pub fn run(
 
 /// Starts the relay, which passes what is served on the Mac's own
 /// address on to the phone, on the port after the page's `port`, to the
-/// page's `phones`, and serves the sketches' mocks there, on the port
-/// after it, for it to pass them on too: what it passes on, unless it
-/// cannot listen. With `tailscale`, the phone waits for the
-/// tailnet to hand a port to the relay before it is told of it.
+/// page's `phones`, and serves the sketches' mocks, and the folders an
+/// agent has served, on the port after it, for it to pass them on too:
+/// what it passes on, unless it cannot listen. With `tailscale`, the
+/// phone waits for the tailnet to hand a port to the relay before it is
+/// told of it.
 async fn relay(
     port: u16,
     phones: &Rc<super::phone::Phones>,
@@ -182,8 +186,12 @@ async fn relay(
     let mocks = match mocks::port(port) {
         Some(mocks) => match listen(mocks).await {
             Ok(listener) => {
-                tokio::task::spawn_local(mocks::serve(listener, mocks));
-                ports.want(relay::Wanting::Mocks, [mocks].into());
+                let mocks = mocks::Mocks {
+                    port: mocks,
+                    served: Rc::default(),
+                };
+                tokio::task::spawn_local(mocks::serve(listener, mocks.clone()));
+                ports.want(relay::Wanting::Mocks, [mocks.port].into());
                 Some(mocks)
             }
             Err(error) => {

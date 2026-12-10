@@ -6,7 +6,9 @@
 //! folder: as coxd keeps them (see [`cox_core::tabs`]), in the window's
 //! order, each by the name the window gave it, with what kind of tab it
 //! is, what it goes by, the chat it is of, and how the phone sees it (see
-//! [`KeptTab::seeing`]), which the page chooses what draws it by. What
+//! [`KeptTab::seeing`]), which the page chooses what draws it by, and
+//! where a page served on the Mac's own address opens on the phone, to
+//! be touched there (see [`opens`]). What
 //! coxd reads itself, as a file, what changed, a diagram, the map, the
 //! tree of files or the flow of a tool call, the page reads whether a
 //! window runs or not; what only the window has, as a page's picture or
@@ -40,12 +42,14 @@ use hyper::{Request, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
 
 use super::{
-    Body, MOST_LINES, Page, Refused, Staged, TEXT, answer, drawn, relay, text_asked, told_changes,
+    Body, MOST_LINES, Page, Refused, Staged, TEXT, answer, drawn, mocks, relay, text_asked,
+    told_changes,
 };
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
 use crate::logs::flow;
 use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
+use crate::storage::{self, Kept};
 use crate::tree::{self, Choice};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
@@ -85,8 +89,16 @@ impl Page {
             Ok(staged) => staged,
             Err((status, why)) => return answer(status, TEXT, why),
         };
-        let passed = self.passed(&staged).await;
-        answer(StatusCode::OK, "application/json", told(&staged, &passed))
+        let mocks = self
+            .relayed
+            .as_ref()
+            .and_then(|relayed| relayed.mocks.as_ref());
+        let opens: Vec<_> = (staged.tabs.tabs.iter())
+            .map(|tab| opens(tab, mocks))
+            .collect();
+        let passed = self.passed(&staged.folder, &opens).await;
+        let told = told(&staged, &opens, &passed);
+        answer(StatusCode::OK, "application/json", told)
     }
 
     /// What the tab `request` names shows, `?kept=<number>` or
@@ -207,34 +219,44 @@ impl Page {
     }
 
     /// The ports of the Mac's own address the relay passes on to the
-    /// phone, of those the pages of `staged` are served on, once the
-    /// tailnet hands them to it.
-    async fn passed(&self, staged: &Staged) -> BTreeSet<u16> {
+    /// phone, of those the pages of the stage of `folder` open on, as
+    /// `opens` says of each tab, once the tailnet hands them to it.
+    async fn passed(&self, folder: &Path, opens: &[Option<(u16, String)>]) -> BTreeSet<u16> {
         let Some(relayed) = &self.relayed else {
             return BTreeSet::new();
         };
-        let mut ports: BTreeSet<u16> = staged
-            .tabs
-            .tabs
-            .iter()
-            .filter_map(|tab| Some(on_the_mac(tab)?.0))
-            .collect();
+        let mut ports: BTreeSet<u16> = opens.iter().flatten().map(|(port, _)| *port).collect();
         relayed
             .ports
-            .want(relay::Wanting::Stage(staged.folder.clone()), ports.clone());
+            .want(relay::Wanting::Stage(folder.to_owned()), ports.clone());
         ports.retain(|port| relayed.ports.passes(*port));
         relayed.ports.until_served(&ports).await;
         ports
     }
 }
 
-/// The port of the Mac's own address the page `tab` shows is served on,
-/// and its path there, for a tab of such a page.
-fn on_the_mac(tab: &KeptTab) -> Option<(u16, String)> {
-    match tab {
-        KeptTab::Page { url, .. } => relay::on_the_mac(url),
-        _ => None,
+/// Where the page `tab` shows opens on the phone, the port of the Mac's
+/// own address it is served on, and its path there, for a tab of such a
+/// page: one served there over plain HTTP, as a web app being made is,
+/// or an HTML file of the Mac that `mocks` serves, in a sketch or in a
+/// folder an agent had served (see [`mocks::address`]).
+fn opens(tab: &KeptTab, mocks: Option<&mocks::Mocks>) -> Option<(u16, String)> {
+    let KeptTab::Page { url, .. } = tab else {
+        return None;
+    };
+    if let Some(served) = relay::on_the_mac(url) {
+        return Some(served);
     }
+    let mocks = mocks?;
+    let url = url::Url::parse(url).ok()?;
+    let file = (url.scheme() == "file")
+        .then(|| url.to_file_path().ok())
+        .flatten()?;
+    let sketches = storage::path(Kept::Sketches);
+    let path = mocks::address(sketches.as_deref(), &mocks.served, None, &file)?;
+    // What the page was opened with, after its path, goes with it.
+    let after = &url[url::Position::AfterPath..];
+    Some((mocks.port, format!("{path}{after}")))
 }
 
 /// What kind of tab `tab` is, as it is kept, and what it goes by, as the
@@ -293,10 +315,11 @@ fn named(tab: &KeptTab, folder: &Path) -> (&'static str, String) {
 /// `tabs`, in the window's order, each its name, `id`, its `kind` and its
 /// `label` (see [`named`]), the chat it is `of`, by the number the chat
 /// is kept by, how it is `seen` (see [`Seeing::name`]), and, for a page
-/// of the Mac's own address served on one of the ports `passed`, where
-/// it `opens` on the phone, its port and path, as `/pages` tells it. With
-/// a `tag` of what it says, for a page to tell whether it changed.
-fn told(staged: &Staged, passed: &BTreeSet<u16>) -> String {
+/// that `opens` says is served on one of the ports `passed`, where it
+/// `opens` on the phone, its port and path, as `/pages` tells it (see
+/// [`opens`]). With a `tag` of what it says, for a page to tell whether
+/// it changed.
+fn told(staged: &Staged, opens: &[Option<(u16, String)>], passed: &BTreeSet<u16>) -> String {
     let tabs = &staged.tabs;
     let rows: Vec<_> = tabs
         .tabs
@@ -311,7 +334,10 @@ fn told(staged: &Staged, passed: &BTreeSet<u16>) -> String {
                 "of": tabs.owner(index),
                 "seen": tab.seeing().name(),
             });
-            if let Some((port, path)) = on_the_mac(tab).filter(|(port, _)| passed.contains(port)) {
+            if let Some((port, path)) = opens[index]
+                .as_ref()
+                .filter(|(port, _)| passed.contains(port))
+            {
                 row["opens"] = serde_json::json!({ "port": port, "path": path });
             }
             row
@@ -611,6 +637,7 @@ fn within(text: &str, lines: Option<Lines>) -> (usize, &str, bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
     use std::time::Duration;
 
     use cox_core::tabs::KeptTabs;
@@ -791,6 +818,90 @@ mod tests {
             assert_eq!(told["shown"], 39);
             assert_eq!(told["tabs"][0]["id"], 40);
             assert_eq!(told["tabs"][14]["id"], 26);
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tells_where_a_page_of_the_macs_files_opens_while_it_is_served() {
+        use super::super::Relayed;
+        use super::super::tests::served_relaying;
+
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let page = |folder: PathBuf| {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("index.html"), "<p>page</p>").unwrap();
+            url::Url::from_file_path(folder.join("index.html")).unwrap()
+        };
+        let sketch = page(storage::path(Kept::Sketches).unwrap().join("scratch-1"));
+        let report = page(home.join("report"));
+        let elsewhere = page(home.join("elsewhere"));
+        let staged = Staged {
+            folder: home.to_path_buf(),
+            window: false,
+            logs: None,
+            tabs: tabs(serde_json::json!({
+                "tabs": [
+                    {"page": {"url": format!("{report}?item=2#top"), "title": "Report"}},
+                    {"page": {"url": sketch, "title": "Mock"}},
+                    {"page": {"url": elsewhere, "title": "Elsewhere"}},
+                    {"page": {"url": "http://localhost:5173/shop", "title": "Shop"}},
+                    {"page": {"url": "https://example.com/", "title": "Example"}},
+                ],
+                "shown": 0,
+            })),
+        };
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let served = Rc::new(mocks::Served::default());
+            let ports = Rc::new(relay::Ports::new(7421, 7422, false));
+            ports.want(relay::Wanting::Mocks, [7423].into());
+            let relayed = Relayed {
+                mocks: Some(mocks::Mocks {
+                    port: 7423,
+                    served: Rc::clone(&served),
+                }),
+                ports,
+            };
+            let (port, mut heard) = served_relaying(Some(relayed), Telemetry::off()).await;
+            let mut opens = async || {
+                let told = json(port, &mut heard, "/stage?kept=12", &staged).await;
+                let opens: Vec<_> = told["tabs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|tab| tab.get("opens").cloned())
+                    .collect();
+                (opens, told["tag"].clone())
+            };
+            let at =
+                |port: u16, path: &str| Some(serde_json::json!({ "port": port, "path": path }));
+
+            // A file in a sketch is served with its sketch; one elsewhere
+            // is a picture alone.
+            let (unserved, before) = opens().await;
+            assert_eq!(
+                unserved,
+                [
+                    None,
+                    at(7423, "/scratch-1/index.html"),
+                    None,
+                    at(5173, "/shop"),
+                    None
+                ]
+            );
+
+            served.serve(7, &home.join("report")).unwrap();
+            let (now, tag) = opens().await;
+            assert_eq!(now[0], at(7423, "/served/report/index.html?item=2#top"));
+            assert_eq!(now[1..], unserved[1..]);
+            assert_ne!(tag, before);
+
+            served.stop(7, None, None);
+            assert_eq!(opens().await, (unserved, before));
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await

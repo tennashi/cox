@@ -3,7 +3,8 @@
 //! agent that opened it. A chat marked done
 //! stays in the list, folded away at its end; it is not unread, nor
 //! counted among what waits for the human, and its agent closes, its
-//! turn stopped first if one runs. A line sent to it reopens it, and
+//! turn stopped first if one runs; what it had served to the phone is
+//! served no more (see [`super::serving`]). A line sent to it reopens it, and
 //! starts its agent again, going on with its session. Its report asked
 //! again does not, as nothing is sent to it, nor does CI that ends on a
 //! pull request it opened: its project holds that (see
@@ -158,6 +159,7 @@ impl Daemon {
             }
         }
         self.close_away(key);
+        self.end_servings(key);
         self.subagent_done(key, by);
         let now = Instant::now();
         let children: Vec<u64> = self
