@@ -3890,7 +3890,12 @@ impl Daemon {
                 });
                 self.running.insert(id, ran);
                 self.stops.insert(id, waits);
-                StageAsk::RunCommand { id, command, cwd }
+                StageAsk::RunCommand {
+                    id,
+                    command,
+                    cwd,
+                    asks_human,
+                }
             }
             ToolRequest::MacWindow { act, answer } => {
                 let Some(id) = self.awaiting_sight(answer) else {

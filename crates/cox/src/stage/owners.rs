@@ -69,7 +69,7 @@ impl Stage {
     /// The agent of the chat acting worked on the page `page`: while that
     /// chat takes a turn, the other agents do not act on it.
     pub(super) fn worked_on(&mut self, page: &str, cx: &App) {
-        if let Some(chat) = self.acting
+        if let Some(chat) = self.owner()
             && self.worked_on.get(page) != Some(&chat)
         {
             self.worked_on.insert(page.to_owned(), chat);

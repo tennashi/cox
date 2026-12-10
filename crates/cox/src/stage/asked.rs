@@ -15,6 +15,7 @@ use cox_browser::relay::FromAgent;
 use gpui::{Context, Task, Window, prelude::*};
 
 use crate::stage::Stage;
+use crate::stage::acting::Acting;
 use crate::stage::code::Code;
 use crate::stage::document::Document;
 use crate::stage::tab::{Tab, TabContent};
@@ -34,7 +35,7 @@ impl Stage {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(heard) = from_agent.recv().await {
                 let done = this.update_in(cx, |stage, window, cx| {
-                    stage.acting_for(Some(chat), |stage| stage.heard(heard, window, cx));
+                    stage.acting_for(Acting::Drives(chat), |stage| stage.heard(heard, window, cx));
                 });
                 if done.is_err() {
                     break;
@@ -83,7 +84,8 @@ impl Stage {
                 let _entered = span.enter();
                 tracing::debug!(target: ASKED, "the stage carries it out: {}", request.said());
                 let done = this.update_in(cx, |stage, window, cx| {
-                    stage.acting_for(Some(chat), |stage| stage.asked(request, window, cx));
+                    let acting = Acting::asking(chat, &request);
+                    stage.acting_for(acting, |stage| stage.asked(request, window, cx));
                 });
                 if done.is_err() {
                     break;
@@ -143,10 +145,12 @@ impl Stage {
             cx.observe(&terminal, |stage, _, cx| stage.changed(cx)),
             Self::follow_exit(&terminal, window, cx),
         );
-        let ended = self
-            .tabs
-            .iter()
-            .rposition(|tab| tab.owner == self.acting && tab.content.is_agents_ended(cx));
+        // A tab the human looks at stays as it is, out of their sight.
+        let shown = self.tabs.shown_index().filter(|_| !self.in_sight());
+        let ended = (0..self.tabs.len()).rev().find(|&index| {
+            let tab = &self.tabs[index];
+            tab.owner == self.owner() && tab.content.is_agents_ended(cx) && shown != Some(index)
+        });
         if let Some(index) = ended {
             let had_focus = self.tabs[index]
                 .content
@@ -157,7 +161,7 @@ impl Stage {
                 // the tab from away, though it takes the tab's place.
                 id: self.ids.give(),
                 content: TabContent::Terminal(terminal),
-                owner: self.acting,
+                owner: self.owner(),
                 _changes: changes,
                 _opens: None,
             };
@@ -174,26 +178,22 @@ impl Stage {
     }
 
     /// The agent of the chat acting worked on `page`, sending it `input` if
-    /// any: show its tab, if it is in the human's sight.
+    /// any. Its tab stays where it is, behind the one shown unless the
+    /// human chose it, when they see the input the agent sends.
     fn worked(
         &mut self,
         page: Option<String>,
         input: Option<cox_browser::relay::AgentInput>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(page) = &page {
-            self.worked_on(page, cx);
-        }
-        if let Some(index) = page.and_then(|page| self.index_of(&page))
-            && self.tabs.shown_index() != Some(index)
-            && self.in_sight()
-        {
-            self.tabs.show(index);
-            self.changed(cx);
-        }
+        let Some(page) = page else {
+            return;
+        };
+        self.worked_on(&page, cx);
         if let Some(input) = input
-            && self.in_sight()
-            && let Some(page) = self.tabs.shown().and_then(|tab| tab.content.page())
+            && let Some(index) = self.index_of(&page)
+            && self.tabs.shown_index() == Some(index)
+            && let Some(page) = self.tabs[index].content.page()
         {
             page.update(cx, |page, cx| page.see(input, cx));
         }
