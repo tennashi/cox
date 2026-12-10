@@ -18,7 +18,11 @@
 //! counts, and as it is put away. A window that closes tells nothing:
 //! coxd takes its connection's end as the float put away.
 //!
-//! Under its head is the thread's ruler (see [`ruler`]): its wakes on an
+//! Under its head is the pill of the thread's agent and of the settings
+//! of its session, as its model, which the human chooses there as under
+//! the head of a chat's panel (see [`ChatView::render_settings`]).
+//!
+//! Under the pill is the thread's ruler (see [`ruler`]): its wakes on an
 //! axis of time, and under that the wakes it booked that did not go yet.
 //!
 //! The head has the toggle of the human's habits, which fold out under
@@ -44,7 +48,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::chat::view::{ChatView, Row};
+use crate::chat::view::{ChatView, Over, Row, SETTINGS_HEIGHT};
 use crate::ui::depth::Stand as _;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
@@ -93,6 +97,10 @@ const PILL_BOTTOM: f32 = 6.;
 
 /// How tall the float's head is.
 const HEAD: f32 = 44.;
+
+/// How tall the row of the thread's agent and settings is, under the
+/// head.
+const SETTINGS: f32 = SETTINGS_HEIGHT + 12.;
 
 /// How often the ruler is drawn again, and asks coxd its wakes again,
 /// while the float is open: now moves along it.
@@ -963,6 +971,10 @@ impl Float {
         let ruler = self.render_ruler(cx);
         let wakes = self.render_wakes(cx);
         let habits = self.render_habits(at.size.height, window, cx);
+        let settings = self
+            .view
+            .as_ref()
+            .and_then(|view| view.update(cx, |view, cx| view.render_settings(Over::InPlace, cx)));
         let corner = div()
             .id("float-corner")
             .debug_selector(|| "float-corner".to_owned())
@@ -1008,15 +1020,39 @@ impl Float {
             .stand(OVERLAY)
             .text_color(rgb(FOREGROUND))
             .child(head)
-            .child(ruler)
-            .children(wakes)
-            .children(habits)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_hidden()
-                    .children(self.view.clone()),
+                    .flex()
+                    .flex_col()
+                    .when(settings.is_some(), |under| under.pt(px(SETTINGS)))
+                    .child(ruler)
+                    .children(wakes)
+                    .children(habits)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .children(self.view.clone()),
+                    )
+                    // Under the head, and drawn last: the list of the
+                    // pill lies over all that is under it, and the float,
+                    // drawn after the window's parts, can defer nothing.
+                    .children(settings.map(|settings| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(SETTINGS))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .child(settings)
+                    })),
             )
             .child(corner);
         deferred(card).into_any_element()

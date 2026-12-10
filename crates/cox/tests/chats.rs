@@ -3402,6 +3402,38 @@ async fn a_chat_switched_before_anything_was_said_starts_anew(cx: &mut TestAppCo
     assert_eq!(store.agent(child).unwrap().as_deref(), Some(SECOND_AGENT));
 }
 
+#[gpui::test]
+async fn the_list_of_what_can_be_chosen_says_what_choosing_does_to_the_session(
+    cx: &mut TestAppContext,
+) {
+    let (_agents, workspace, cx) = open_window(cx, scratch::folder("switch-says"));
+    cx.simulate_keystrokes("secondary-n");
+    let view = shown(cx, &workspace);
+    cx.condition(&view, |view, _| !view.conversation().settings().is_empty())
+        .await;
+    let says = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.switch_says());
+
+    click(cx, "settings");
+    assert_eq!(says(cx), None);
+    assert!(cx.debug_bounds("settings-switch").is_none());
+
+    // A setting is set on the session that runs.
+    click(cx, "setting-0");
+    assert_eq!(says(cx), Some("Same session"));
+    at(cx, "settings-switch");
+
+    // Another agent opens a session of its own.
+    click(cx, "settings-back");
+    click(cx, "agent");
+    assert_eq!(says(cx), Some("New session"));
+    let label = cx.debug_bounds("settings-switch").expect("it is drawn");
+    let back = cx.debug_bounds("settings-back").expect("the line back");
+    assert!(
+        label.right() <= back.right() && label.left() > back.center().x,
+        "{label:?} is at the right of {back:?}"
+    );
+}
+
 /// The name of each chat kept, with where it came from and whether it is
 /// archived.
 fn kept_names(store: &Store) -> Vec<(String, Named, bool)> {

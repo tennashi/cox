@@ -1,11 +1,14 @@
 //! The agent of a chat and the settings of its session, on one pill,
-//! which the window shows at the right of the tabs for the chat shown: a
+//! which the window shows under the head of the chat's panel, and, for
+//! the standing thread, under the head of its float: a
 //! dot in the accent, the agent's name, then what each setting is set
 //! to, as the agent names them. A click on the
 //! pill opens a list of the agent and the settings, each a row that names
 //! it and what it is set to; a click on a row shows, in the list's place,
 //! what it can be set to, under the groups the agent puts them in, with
-//! the one it is set to marked, and a line back to the rows. A click on
+//! the one it is set to marked, and a line back to the rows, which says
+//! at its right what choosing does to the conversation (see
+//! [`Menu::switch`]). A click on
 //! one sets it; a click anywhere else, the pill too, closes the list. The
 //! agent comes first, listing the agents the chat can talk to, those of
 //! the ACP Registry under its name, and is chosen only while no turn
@@ -38,7 +41,7 @@ const CHOICES_WIDTH: f32 = 260.;
 const CHOICES_HEIGHT: f32 = 360.;
 
 /// How tall the pill is, which the list opens under.
-const PILL_HEIGHT: f32 = 32.;
+pub const PILL_HEIGHT: f32 = 32.;
 
 /// How tall the line of what the settings are set to is, in the pill.
 const SUMMARY_HEIGHT: f32 = 18.;
@@ -55,10 +58,37 @@ pub(super) enum Menu {
     Setting(usize),
 }
 
+impl Menu {
+    /// What choosing from the list does to the conversation, in a label:
+    /// another agent goes on in a session of its own, told the
+    /// conversation so far, and a setting is set on the session that
+    /// runs.
+    fn switch(self) -> Option<&'static str> {
+        match self {
+            Self::Rows => None,
+            Self::Agent => Some("New session"),
+            Self::Setting(_) => Some("Same session"),
+        }
+    }
+}
+
+/// How the list under the pill comes to lie over what is drawn after the
+/// pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Drawn after the window's parts.
+    Deferred,
+    /// Drawn where the pill is, by one that draws the pill last: what is
+    /// itself drawn after the window's parts, as the standing thread's
+    /// float, can defer nothing more.
+    InPlace,
+}
+
 impl ChatView {
     /// The pill of the agent and the settings of the session, with the
-    /// list under it while it is open, when there is anything to show.
-    pub fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// list under it while it is open, laid as `over` says, when there is
+    /// anything to show.
+    pub fn render_settings(&self, over: Over, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.agent_setting();
         let settings = self.conversation.settings();
         if agent.is_none() && settings.is_empty() {
@@ -147,14 +177,15 @@ impl ChatView {
             .children(list.map(|list| {
                 // Under the pill, kept in the window, which takes it
                 // left of the pill at the window's right edge.
-                deferred(
-                    anchored()
-                        .position_mode(AnchoredPositionMode::Local)
-                        .position(point(px(0.), px(PILL_HEIGHT + 4.)))
-                        .snap_to_window()
-                        .child(list),
-                )
-                .with_priority(2)
+                let list = anchored()
+                    .position_mode(AnchoredPositionMode::Local)
+                    .position(point(px(0.), px(PILL_HEIGHT + 4.)))
+                    .snap_to_window()
+                    .child(list);
+                match over {
+                    Over::Deferred => deferred(list).with_priority(2).into_any_element(),
+                    Over::InPlace => list.into_any_element(),
+                }
             }));
         Some(
             div()
@@ -186,6 +217,12 @@ impl ChatView {
                 .child(shown)
                 .tooltip(crate::ui::tip(spent_said(spent))),
         )
+    }
+
+    /// What the list under the pill says choosing from it does to the
+    /// conversation, while it lists what the agent or a setting can be.
+    pub fn switch_says(&self) -> Option<&'static str> {
+        self.setting_open.and_then(Menu::switch)
     }
 
     /// The agent the chat talks to, as a setting whose choices are the
@@ -285,7 +322,8 @@ impl ChatView {
     }
 
     /// The list of what `setting` can be set to, after a line back to
-    /// the rows.
+    /// the rows, which says at its right what choosing does to the
+    /// conversation.
     fn render_choices(
         menu: Menu,
         setting: &Setting,
@@ -305,6 +343,15 @@ impl ChatView {
             .hover(|style| style.bg(rgb(SELECTED)))
             .child("‹")
             .child(setting.name.clone())
+            .child(div().flex_1())
+            .children(menu.switch().map(|switch| {
+                div()
+                    .debug_selector(|| "settings-switch".to_owned())
+                    .flex_shrink_0()
+                    .text_size(px(12.))
+                    .text_color(rgb(FAINT))
+                    .child(switch)
+            }))
             .on_hint_mouse_down(cx.listener(|view, _, window, cx| {
                 view.setting_open = Some(Menu::Rows);
                 window.focus(&view.input.focus_handle(cx));

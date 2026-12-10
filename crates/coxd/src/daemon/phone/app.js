@@ -1051,6 +1051,8 @@ function openSettings(agent) {
       },
       el("span", { class: "name" }, setting.name),
       el("span", { class: "value" }, now ? now.name : setting.value),
+      // What choosing does to the conversation, as the window's list says.
+      opened ? el("span", { class: "switch" }, "Same session") : null,
       el("span", { class: "go" }, opened ? "▾" : "›"));
       if (!opened) return el("li", {}, row);
       const groups = [];
