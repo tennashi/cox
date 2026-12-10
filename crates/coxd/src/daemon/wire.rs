@@ -737,9 +737,12 @@ pub enum FromDaemon {
         after: u64,
         width: u32,
     },
-    /// The agent of the chat `key`, which works in `cwd`, is to start:
-    /// the window gives its stage a relay for the agent's browser tools
-    /// and answers its port, as [`ToDaemon::Prepared`] with `id`.
+    /// The browser tools of the agent of the chat `key`, which works in
+    /// `cwd`, connect to the chat's stage, through the door coxd keeps
+    /// for them: the window gives the stage a relay, in place of one it
+    /// gave it before, and answers its port, as [`ToDaemon::Prepared`]
+    /// with `id`. It is asked once for a chat, and again when the relay
+    /// it answered refuses.
     Prepare { key: u64, cwd: PathBuf, id: u64 },
     /// All the window asked before [`ToDaemon::Sync`] with `id` is done.
     Settled { id: u64 },
@@ -870,7 +873,8 @@ pub enum ToDaemon {
         looked: Result<Looked, Unlooked>,
     },
     /// The relay of the stage asked for as `id` listens on `port`, or did
-    /// not start.
+    /// not start. coxd passes what comes through the chat's door on to
+    /// it until the window leaves.
     Prepared { id: u64, port: Option<u16> },
     /// Cox's own chats opened from now on work in `home`, as the
     /// human set it, or as the settings say now when `set` is false.
