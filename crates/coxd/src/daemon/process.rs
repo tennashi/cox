@@ -100,6 +100,7 @@ pub fn run(
             tokio::task::spawn_local(telemetry.clone().watch_lag());
         }
         let mut phones = None;
+        let mut mocks = None;
         if let Some(port) = super::phone::port() {
             match super::phone::token() {
                 Ok(token) => match super::phone::listen(port).await {
@@ -113,6 +114,7 @@ pub fn run(
                         let served = Rc::new(super::phone::Phones::new(token, pushes));
                         let tailscale = super::phone::tailscale();
                         let relayed = relay(port, &served, tailscale).await;
+                        mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
                         if tailscale {
                             tokio::task::spawn_local(super::phone::follow_tailnet(
                                 port,
@@ -138,6 +140,7 @@ pub fn run(
         tracing::info!(socket = %socket.display(), "coxd runs");
         let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
         daemon.phones = phones;
+        daemon.mocks = mocks;
         daemon.telemetry = telemetry.clone();
         daemon.awake = crate::awake::Awake::caffeinate();
         daemon

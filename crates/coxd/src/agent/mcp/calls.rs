@@ -16,8 +16,8 @@ use tokio::sync::oneshot;
 use cox_core::entry::Picked;
 
 use crate::agent::mcp::{
-    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ToolRequest, When,
-    Whereabouts, answered, answered_with_picture,
+    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ServedAt, ToolRequest,
+    When, Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
 use crate::chat::sketch::Sketch;
@@ -49,6 +49,8 @@ const PROPOSE_ICON: &str = "propose_icon";
 const PROPOSE_PROJECT: &str = "propose_project";
 const START_SKETCH: &str = "start_sketch";
 const MAKE_WORKTREE: &str = "make_worktree";
+const SERVE_PAGE: &str = "serve_page";
+const STOP_SERVING: &str = "stop_serving";
 const WIKI_SEARCH: &str = "wiki_search";
 const WIKI_READ: &str = "wiki_read";
 const WIKI_WRITE: &str = "wiki_write";
@@ -330,9 +332,9 @@ fn all_tools() -> Value {
     propose_icon_tool(),
     propose_project_tool(),
     start_sketch_tool(),
-    make_worktree_tool(),
     ]);
     if let Some(all) = tools.as_array_mut() {
+        all.extend([make_worktree_tool(), serve_page_tool(), stop_serving_tool()]);
         all.extend(habits::tools());
         all.extend(wiki_tools());
         all.extend(raw_tools());
@@ -684,6 +686,211 @@ async fn make_worktree(
          nothing that is not elsewhere.",
         folder.display()
     ))
+}
+
+/// The tool that serves an HTML page of the Mac's files to the human's
+/// phone, as the agent learns of it.
+fn serve_page_tool() -> Value {
+    json!(
+    {
+        "name": SERVE_PAGE,
+        "description": "Serves an HTML page that is a file on this Mac to the human's phone, \
+            with the folder it is in, for them to touch it there, as to click, type and \
+            scroll: the phone sees the stage's pages as pictures alone. Call it only when \
+            the human asked for the page on their phone, never by yourself. It answers the \
+            address the phone opens; a page open on the stage opens from its row in the \
+            phone's Stage list too. Only the human's paired phone reaches it, in their \
+            tailnet. It is served until you stop it with stop_serving, this chat is marked \
+            done, or Cox's daemon stops. A page in a sketch is served with its sketch \
+            already: this answers its address and serves nothing more. Only files are \
+            served: no page at an `http://` or `https://` address, which the phone opens \
+            itself. What is hidden by a name that starts with a dot, and what a link leads \
+            to out of the folder, is not served.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "string",
+                    "description": "The page: an HTML file, or a folder with an \
+                        `index.html`, as a path, absolute or from the working directory, \
+                        or as a `file://` address.",
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "The folder to serve, when the page loads files from \
+                        above the folder it is in: one that holds the page. The page's own \
+                        folder unless given.",
+                },
+            },
+            "required": ["page"],
+        },
+    })
+}
+
+/// The tool that stops serving a page to the human's phone, as the agent
+/// learns of it.
+fn stop_serving_tool() -> Value {
+    json!(
+    {
+        "name": STOP_SERVING,
+        "description": "Stops serving to the human's phone what this chat served with \
+            serve_page: one folder, or all of them when `what` is not given. Stopping what \
+            is not served does nothing. What another chat served is not this chat's to \
+            stop.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "what": {
+                    "type": "string",
+                    "description": "What to stop: the address serve_page answered, the \
+                        name in it after `/served/`, or the folder or the page, as a path \
+                        or a `file://` address.",
+                },
+            },
+        },
+    })
+}
+
+/// The file `said` names, a path from `cwd` or a `file://` address, or
+/// why it names no file of the Mac: an address of another kind, as the
+/// agent is told `tool` does not take it.
+fn file_said(said: &str, cwd: &Path) -> Result<PathBuf, String> {
+    let Some(address) = url::Url::parse(said).ok().filter(|_| said.contains("://")) else {
+        return Ok(cwd.join(said));
+    };
+    if address.scheme() == "file" {
+        return address
+            .to_file_path()
+            .map_err(|()| format!("{said} names no file on this Mac"));
+    }
+    Err(if crate::daemon::phone::relay::on_the_mac(said).is_some() {
+        format!(
+            "{said} is served on the Mac's own address, not a file: open on the stage, it \
+                 opens on the phone from its row in the phone's Stage list already."
+        )
+    } else {
+        format!(
+            "{said} is no file on this Mac. Cox serves the phone no page from elsewhere, \
+                 which would pass what the page's site knows of the human through Cox: the \
+                 phone can open the address itself."
+        )
+    })
+}
+
+/// Asks the daemon to serve the page `arguments` name to the human's
+/// phone, and tells the agent where the phone opens it.
+async fn serve_page(
+    arguments: &Value,
+    cwd: &Path,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let page = arguments
+        .get("page")
+        .and_then(Value::as_str)
+        .ok_or("no page: give the HTML file to serve as `page`")?;
+    let page = file_said(page, cwd)?;
+    let folder = match arguments.get("folder") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(folder)) => Some(file_said(folder, cwd)?),
+        Some(_) => return Err("`folder` is not a string".to_owned()),
+    };
+    let (answer, served) = oneshot::channel();
+    chats
+        .send(ChatRequest::ServePage {
+            page: page.clone(),
+            folder,
+            answer,
+        })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    let at = served
+        .await
+        .map_err(|_| "the chat closed before the page was served".to_owned())??;
+    let host = tokio::task::spawn_blocking(crate::daemon::phone::tailnet_name)
+        .await
+        .ok()
+        .flatten();
+    Ok(served_said(&page, &at, host.as_deref()))
+}
+
+/// What the agent is told of the page `page`, served at `at`, where
+/// `host` is the Mac's name in the tailnet, if coxd knows it.
+fn served_said(page: &Path, at: &ServedAt, host: Option<&str>) -> String {
+    let ServedAt { port, path, folder } = at;
+    let mut said = match folder {
+        Some(folder) => format!(
+            "Serving {} to the human's paired phone, until you stop it with stop_serving, \
+             this chat is marked done, or Cox's daemon stops.",
+            folder.display()
+        ),
+        None => format!(
+            "{} is in a sketch, which the human's paired phone reaches already: nothing \
+             more is served, and there is nothing to stop.",
+            page.display()
+        ),
+    };
+    match host {
+        Some(host) => {
+            let _ = write!(
+                said,
+                " The phone opens the page at https://{host}:{port}{path}"
+            );
+        }
+        None => {
+            let _ = write!(
+                said,
+                " Cox does not know the Mac's name in the tailnet, as Tailscale does not say \
+                 it, or `phone.tailscale` in settings.json leaves the tailnet to the human: \
+                 the phone opens the page at port {port} of that name, at {path}, once the \
+                 tailnet hands that port to Cox's relay"
+            );
+        }
+    }
+    said.push_str(
+        "; if the page is open on the stage, its row in the phone's Stage list opens it too.",
+    );
+    said
+}
+
+/// Asks the daemon to stop serving what `arguments` name to the human's
+/// phone, or all the chat serves, and tells the agent what stopped.
+async fn stop_serving(
+    arguments: &Value,
+    cwd: &Path,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let what = match arguments.get("what") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(what)) => Some(what.as_str()),
+        Some(_) => return Err("`what` is not a string".to_owned()),
+    };
+    let (named, at) = what.map_or((None, None), |what| stopped_said(what, cwd));
+    let (answer, stopped) = oneshot::channel();
+    chats
+        .send(ChatRequest::StopServing { named, at, answer })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    stopped
+        .await
+        .map_err(|_| "the chat closed before it stopped serving".to_owned())
+}
+
+/// What `said` asks to be served no more: a serving by its name, as the
+/// address `serve_page` answered has it after `/served/`, or as said bare;
+/// or the folder, or the file in it, that a path from `cwd` or a
+/// `file://` address names. Said bare, it may be either.
+fn stopped_said(said: &str, cwd: &Path) -> (Option<String>, Option<PathBuf>) {
+    let address = url::Url::parse(said).ok().filter(|_| said.contains("://"));
+    match address {
+        Some(address) if address.scheme() == "file" => (None, address.to_file_path().ok()),
+        Some(address) => {
+            let mut parts = address.path_segments().into_iter().flatten();
+            let named = (parts.next() == Some("served"))
+                .then(|| parts.next())
+                .flatten()
+                .map(cox_core::address::percent_decoded);
+            (named, None)
+        }
+        None => (Some(said.to_owned()), Some(cwd.join(said))),
+    }
 }
 
 fn start_sketch_tool() -> Value {
@@ -1234,6 +1441,8 @@ pub(super) async fn call(
         SHOW_MEDIA => show_media(arguments, cwd, chats).await,
         START_SKETCH => start_sketch(arguments, chats).await,
         MAKE_WORKTREE => make_worktree(arguments, chats).await,
+        SERVE_PAGE => serve_page(arguments, cwd, chats).await,
+        STOP_SERVING => stop_serving(arguments, cwd, chats).await,
         WIKI_SEARCH => wiki_search(arguments, chats).await,
         WIKI_READ => wiki_read(arguments, chats).await,
         WIKI_WRITE => wiki_write(arguments, cwd, chats).await,
@@ -2551,6 +2760,8 @@ mod tests {
             "propose_project",
             "start_sketch",
             "make_worktree",
+            "serve_page",
+            "stop_serving",
             "keep_habit",
             "drop_habit",
             "wiki_search",
@@ -3031,6 +3242,144 @@ mod tests {
         // No number asks nothing.
         let none = read(json!({ "chat": "Cart" })).await;
         assert_eq!(none["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn serves_a_file_of_the_mac_to_the_phone_and_no_page_from_elsewhere() {
+        let (sent, _requests) = unbounded_channel();
+        let (chats, mut asked) = unbounded_channel();
+        let serve = |arguments: Value| {
+            let params = json!({ "name": SERVE_PAGE, "arguments": arguments });
+            let (sent, chats) = (sent.clone(), chats.clone());
+            async move {
+                call(&params, Path::new("/work"), None, false, &sent, &chats)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // A page from elsewhere is refused before the daemon is asked,
+        // with why, and what to do instead.
+        let elsewhere = serve(json!({ "page": "https://example.com/report" })).await;
+        assert_eq!(elsewhere["isError"], true);
+        let why = elsewhere["content"][0]["text"].as_str().unwrap();
+        assert!(
+            why.contains("https://example.com/report is no file"),
+            "{why}"
+        );
+        assert!(
+            why.contains("the phone can open the address itself"),
+            "{why}"
+        );
+        let local = serve(json!({ "page": "http://localhost:5173/shop" })).await;
+        assert_eq!(local["isError"], true);
+        let why = local["content"][0]["text"].as_str().unwrap();
+        assert!(why.contains("the phone's Stage list already"), "{why}");
+        assert_eq!(serve(json!({})).await["isError"], true);
+        assert!(asked.try_recv().is_err(), "the daemon is not asked");
+
+        // A path is taken from the working directory, and a `file://`
+        // address as the file it names.
+        let window = tokio::spawn(async move {
+            let mut pages = Vec::new();
+            for at in [
+                ServedAt {
+                    port: 7423,
+                    path: "/served/report/index.html".to_owned(),
+                    folder: Some(PathBuf::from("/work/report")),
+                },
+                ServedAt {
+                    port: 7423,
+                    path: "/scratch-1/index.html".to_owned(),
+                    folder: None,
+                },
+            ] {
+                let Some(ChatRequest::ServePage {
+                    page,
+                    folder,
+                    answer,
+                }) = asked.recv().await
+                else {
+                    panic!("the daemon was not asked");
+                };
+                let _ = answer.send(Ok(at));
+                pages.push((page, folder));
+            }
+            pages
+        });
+        let served = serve(json!({ "page": "report/index.html", "folder": "." })).await;
+        assert_eq!(served["isError"], false);
+        let said = served["content"][0]["text"].as_str().unwrap();
+        assert!(
+            said.starts_with("Serving /work/report to the human's paired phone, until"),
+            "{said}"
+        );
+        assert!(
+            said.contains("at port 7423 of that name, at /served/report/index.html"),
+            "{said}"
+        );
+        let sketched = serve(json!({ "page": "file:///sketches/scratch-1/index.html" })).await;
+        assert_eq!(sketched["isError"], false);
+        let said = sketched["content"][0]["text"].as_str().unwrap();
+        assert!(
+            said.starts_with("/sketches/scratch-1/index.html is in a sketch"),
+            "{said}"
+        );
+        assert!(said.contains("nothing more is served"), "{said}");
+        assert_eq!(
+            window.await.unwrap(),
+            [
+                (
+                    PathBuf::from("/work/report/index.html"),
+                    Some(PathBuf::from("/work/."))
+                ),
+                (PathBuf::from("/sketches/scratch-1/index.html"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn says_the_address_the_phone_opens_a_served_page_at() {
+        let at = ServedAt {
+            port: 7423,
+            path: "/served/report/".to_owned(),
+            folder: Some(PathBuf::from("/work/report")),
+        };
+        let said = served_said(Path::new("/work/report"), &at, Some("mac.tail1234.ts.net"));
+        assert!(
+            said.contains(
+                "The phone opens the page at https://mac.tail1234.ts.net:7423/served/report/;"
+            ),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn stops_serving_by_the_name_the_address_or_the_file() {
+        let cwd = Path::new("/work");
+        assert_eq!(
+            stopped_said(
+                "https://mac.tail1234.ts.net:7423/served/re%20port/index.html",
+                cwd
+            ),
+            (Some("re port".to_owned()), None)
+        );
+        assert_eq!(
+            stopped_said("file:///work/report/index.html", cwd),
+            (None, Some(PathBuf::from("/work/report/index.html")))
+        );
+        assert_eq!(
+            stopped_said("report", cwd),
+            (
+                Some("report".to_owned()),
+                Some(PathBuf::from("/work/report"))
+            )
+        );
+        // An address of something else names nothing served.
+        assert_eq!(
+            stopped_said("https://example.com/served", cwd),
+            (None, None)
+        );
     }
 
     #[tokio::test]

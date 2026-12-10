@@ -45,6 +45,7 @@ mod pulls;
 pub mod push;
 mod resolve;
 mod resume;
+mod serving;
 mod sketches;
 mod standing;
 mod stock;
@@ -1015,6 +1016,10 @@ pub struct Daemon {
     /// The phones coxd serves the page to, for the human to unpair them
     /// all, unless it serves none.
     phones: Option<Rc<phone::Phones>>,
+    /// Where coxd serves the sketches' mocks, and the folders the agents
+    /// have it serve beside them (see [`serving`]), unless it serves the
+    /// phone nothing.
+    mocks: Option<phone::mocks::Mocks>,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
     /// How many chats whose agent runs the telemetry was last told, by
@@ -1250,6 +1255,7 @@ impl Daemon {
             viewers: HashMap::new(),
             push: None,
             phones: None,
+            mocks: None,
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             turns_told: BTreeMap::new(),
@@ -4067,6 +4073,20 @@ impl Daemon {
             ChatRequest::ResolveChat { chat, answer } => {
                 answer.send(self.resolve_chat(key, chat)).ok();
             }
+            ChatRequest::ServePage {
+                page,
+                folder,
+                answer,
+            } => {
+                answer
+                    .send(self.serve_page(key, &page, folder.as_deref()))
+                    .ok();
+            }
+            ChatRequest::StopServing { named, at, answer } => {
+                answer
+                    .send(self.stop_serving(key, named.as_deref(), at.as_deref()))
+                    .ok();
+            }
             ChatRequest::RenameChat { name, answer } => {
                 answer.send(self.rename_chat(key, &name)).ok();
             }
@@ -5582,6 +5602,7 @@ mod tests {
     use crate::testing::TempDir;
 
     mod habits;
+    mod serving;
 
     /// No agents, for a daemon whose chats stay closed.
     struct NoAgents;
