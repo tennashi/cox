@@ -1,5 +1,6 @@
 //! The agent of a chat and the settings of its session, on one pill,
-//! which the window shows under the head of the chat's panel: a
+//! which the window shows under the head of the chat's panel, and, for
+//! the standing thread, under the head of its float: a
 //! dot in the accent, the agent's name, then what each setting is set
 //! to, as the agent names them. A click on the
 //! pill opens a list of the agent and the settings, each a row that names
@@ -40,7 +41,7 @@ const CHOICES_WIDTH: f32 = 260.;
 const CHOICES_HEIGHT: f32 = 360.;
 
 /// How tall the pill is, which the list opens under.
-const PILL_HEIGHT: f32 = 32.;
+pub const PILL_HEIGHT: f32 = 32.;
 
 /// How tall the line of what the settings are set to is, in the pill.
 const SUMMARY_HEIGHT: f32 = 18.;
@@ -71,10 +72,23 @@ impl Menu {
     }
 }
 
+/// How the list under the pill comes to lie over what is drawn after the
+/// pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Drawn after the window's parts.
+    Deferred,
+    /// Drawn where the pill is, by one that draws the pill last: what is
+    /// itself drawn after the window's parts, as the standing thread's
+    /// float, can defer nothing more.
+    InPlace,
+}
+
 impl ChatView {
     /// The pill of the agent and the settings of the session, with the
-    /// list under it while it is open, when there is anything to show.
-    pub fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// list under it while it is open, laid as `over` says, when there is
+    /// anything to show.
+    pub fn render_settings(&self, over: Over, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.agent_setting();
         let settings = self.conversation.settings();
         if agent.is_none() && settings.is_empty() {
@@ -163,14 +177,15 @@ impl ChatView {
             .children(list.map(|list| {
                 // Under the pill, kept in the window, which takes it
                 // left of the pill at the window's right edge.
-                deferred(
-                    anchored()
-                        .position_mode(AnchoredPositionMode::Local)
-                        .position(point(px(0.), px(PILL_HEIGHT + 4.)))
-                        .snap_to_window()
-                        .child(list),
-                )
-                .with_priority(2)
+                let list = anchored()
+                    .position_mode(AnchoredPositionMode::Local)
+                    .position(point(px(0.), px(PILL_HEIGHT + 4.)))
+                    .snap_to_window()
+                    .child(list);
+                match over {
+                    Over::Deferred => deferred(list).with_priority(2).into_any_element(),
+                    Over::InPlace => list.into_any_element(),
+                }
             }));
         Some(
             div()

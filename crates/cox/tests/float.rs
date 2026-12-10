@@ -8,6 +8,8 @@ mod fake_daemon;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
+use std::sync::Arc;
+
 use cox::chat::hand::hand;
 use cox::chat::region::AddRegionToChat;
 use cox::chat::view::ChatView;
@@ -15,13 +17,15 @@ use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::workspace::Workspace;
 use cox_core::entry::Attachment;
+use cox_core::settings::{Choice, Setting};
 use cox_core::store::{Habit, Store, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
 use coxd::storage;
 use fake_daemon::{
-    Agents, Asks, FakeStages, Fakes, Kept, Made, OpenedOn, settle, settle_until, settled,
+    Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, OpenedOn, SECOND_AGENT, settle,
+    settle_until, settled,
 };
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
@@ -1419,4 +1423,224 @@ fn the_region_sheet_lies_over_the_float(cx: &mut TestAppContext) {
     settled(cx, &workspace);
     assert!(types_in(cx, &chat), "the sheet took the click");
     assert!(!types_in(cx, &thread));
+}
+
+/// The fake agent's settings, set as `model` and `mode` say.
+fn fake_settings(model: &str, mode: &str) -> Vec<Setting> {
+    let choices = |ids: [(&str, &str); 2]| {
+        ids.map(|(id, name)| Choice {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            description: None,
+            group: None,
+        })
+        .to_vec()
+    };
+    vec![
+        Setting {
+            id: fake_agent::MODEL.to_owned(),
+            name: "Model".to_owned(),
+            description: None,
+            category: Some("model".to_owned()),
+            value: model.to_owned(),
+            choices: choices([("large", "Large"), ("small", "Small")]),
+        },
+        Setting {
+            id: fake_agent::MODE.to_owned(),
+            name: "Mode".to_owned(),
+            description: None,
+            category: Some("mode".to_owned()),
+            value: mode.to_owned(),
+            choices: choices([("ask", "Ask"), ("plan", "Plan")]),
+        },
+    ]
+}
+
+/// Opens the window on a chat of Cox's own, over a daemon that keeps its
+/// chats in the store answered, with the float open on the standing
+/// thread, whose agent, started by a line, told its settings.
+async fn open_kept<'a>(
+    cx: &'a mut TestAppContext,
+    name: &str,
+) -> (Store, Agents, Entity<Workspace>, &'a mut VisualTestContext) {
+    let path = scratch::made(name).join("chats.sqlite");
+    let store = Store::open(&path).unwrap();
+    let fakes = Fakes::default();
+    let agents = fakes.agents.clone();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::At(path), fakes, stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let view = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &view).await;
+    (store, agents, workspace, cx)
+}
+
+/// Has the human write `line` in the float, and waits for its turn to
+/// end.
+async fn says(cx: &mut VisualTestContext, view: &Entity<ChatView>, line: &'static str) {
+    cx.simulate_input(line);
+    cx.simulate_keystrokes("enter");
+    cx.condition(view, move |view, _| {
+        let said = Entry::Human(line.to_owned());
+        view.conversation().state() == State::Idle && view.conversation().entries().contains(&said)
+    })
+    .await;
+}
+
+/// What the settings of the conversation `view` shows are set to.
+fn set_to(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<Setting> {
+    view.read_with(cx, |view, _| view.conversation().settings().to_vec())
+}
+
+/// What the list under the pill of `view` says choosing from it does.
+fn switch_says(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Option<&'static str> {
+    view.read_with(cx, |view, _| view.switch_says())
+}
+
+#[gpui::test]
+async fn the_float_shows_the_pill_of_the_thread_and_a_model_chosen_there_is_set_on_its_session(
+    cx: &mut TestAppContext,
+) {
+    let (store, agents, workspace, cx) = open_kept(cx, "store-pill").await;
+    let chat = shown(cx, &workspace);
+    let thread = thread(cx, &workspace);
+    let kept = store.standing().unwrap().expect("the thread is kept").id;
+
+    let float = at(cx, &workspace, "float");
+    let pill = at(cx, &workspace, "settings");
+    assert!(
+        float.contains(&pill.origin) && float.contains(&pill.bottom_right()),
+        "the pill {pill:?} is in the float {float:?}"
+    );
+    let head = at(cx, &workspace, "float-head");
+    assert!(pill.top() >= head.bottom(), "it is under the head");
+
+    click(cx, &workspace, "settings");
+    click(cx, &workspace, "setting-0");
+    assert_eq!(switch_says(cx, &thread), Some("Same session"));
+    at(cx, &workspace, "settings-switch");
+    // The list lies over the float and takes the click.
+    click(cx, &workspace, "choice-1");
+    cx.condition(&thread, |view, _| {
+        view.conversation().settings()[0].value == "small"
+    })
+    .await;
+
+    assert!(has_keyboard(cx, &workspace), "the composer keeps the keys");
+    assert_eq!(set_to(cx, &thread), fake_settings("small", "ask"));
+    assert_eq!(set_to(cx, &chat), fake_settings("large", "ask"));
+    settle_until(cx, |_| {
+        store.settings(kept).unwrap() == fake_settings("small", "ask")
+    })
+    .await;
+    // The same session is set, and goes on.
+    let agent = Arc::clone(&agents.borrow()[1]);
+    assert_eq!(
+        agent.settings_set(),
+        [(fake_agent::MODEL.to_owned(), "small".to_owned())]
+    );
+    says(cx, &thread, "again").await;
+    assert_eq!(agents.borrow().len(), 2);
+    assert_eq!(agent.sessions_opened(), 1);
+    assert_eq!(agent.prompts().len(), 2);
+}
+
+#[gpui::test]
+async fn the_thread_switched_to_another_agent_in_the_float_goes_on_from_the_conversation(
+    cx: &mut TestAppContext,
+) {
+    let (store, agents, workspace, cx) = open_kept(cx, "store-switch").await;
+    let thread = thread(cx, &workspace);
+    let kept = store.standing().unwrap().expect("the thread is kept").id;
+
+    click(cx, &workspace, "settings");
+    click(cx, &workspace, "agent");
+    assert_eq!(switch_says(cx, &thread), Some("New session"));
+    at(cx, &workspace, "settings-switch");
+    click(cx, &workspace, "choice-1");
+    cx.condition(&thread, |view, _| view.agent_id() == SECOND_AGENT)
+        .await;
+    cx.condition(&thread, |view, _| {
+        !view.conversation().settings().is_empty()
+    })
+    .await;
+
+    assert_eq!(store.agent(kept).unwrap().as_deref(), Some(SECOND_AGENT));
+    assert_eq!(humans_lines(cx, &thread), ["hello Cox"]);
+    let switched = Entry::Switched {
+        from: FIRST_AGENT.to_owned(),
+        to: SECOND_AGENT.to_owned(),
+    };
+    let entries = thread.read_with(cx, |view, _| view.conversation().entries().to_vec());
+    assert!(entries.contains(&switched), "{entries:?}");
+    assert!(has_keyboard(cx, &workspace), "the composer keeps the keys");
+
+    // The other agent goes on from the conversation, told who said what.
+    says(cx, &thread, "go on").await;
+    let other = Arc::clone(agents.borrow().last().expect("the other agent started"));
+    let prompt = other.prompts().concat();
+    assert!(prompt.contains("[human]\nhello Cox"), "{prompt}");
+    assert!(prompt.contains("go on"), "{prompt}");
+}
+
+#[gpui::test]
+async fn the_thread_starts_again_on_the_agent_and_the_settings_chosen_for_it(
+    cx: &mut TestAppContext,
+) {
+    let path = scratch::made("store-chosen").join("chats.sqlite");
+    let store = Store::open(&path).unwrap();
+    let kept = store.make_standing("Cox").unwrap().id;
+    store.keep_agent(kept, SECOND_AGENT).unwrap();
+    store
+        .keep_settings(kept, &fake_settings("small", "plan"))
+        .unwrap();
+    // What the human chose last for a chat is not the thread's.
+    store
+        .keep_choice(SECOND_AGENT, fake_agent::MODEL, "large")
+        .unwrap();
+    let fakes = Fakes::default();
+    let agents = fakes.agents.clone();
+    let stages = FakeStages {
+        made: Some(Made::default()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home");
+    let (workspace, cx) = fake_daemon::open_window(cx, home, Kept::At(path), fakes, stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+
+    // Before its agent starts, the pill says what was chosen.
+    assert_eq!(
+        thread.read_with(cx, |view, _| view.agent_id().to_owned()),
+        SECOND_AGENT
+    );
+    assert_eq!(set_to(cx, &thread), fake_settings("small", "plan"));
+    at(cx, &workspace, "settings");
+
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    let agent = Arc::clone(agents.borrow().last().expect("its agent started"));
+    let mut set = agent.settings_set();
+    set.sort();
+    assert_eq!(
+        set,
+        [
+            (fake_agent::MODE.to_owned(), "plan".to_owned()),
+            (fake_agent::MODEL.to_owned(), "small".to_owned()),
+        ]
+    );
+    assert_eq!(set_to(cx, &thread), fake_settings("small", "plan"));
+    assert_eq!(store.agent(kept).unwrap().as_deref(), Some(SECOND_AGENT));
 }

@@ -87,6 +87,7 @@ mod entries;
 mod find;
 mod pulls;
 mod settings;
+pub use settings::{Over, PILL_HEIGHT as SETTINGS_HEIGHT};
 mod snippets;
 
 use crate::vim::hints::Hinted as _;
