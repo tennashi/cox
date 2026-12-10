@@ -40,7 +40,9 @@ things change often.
   you read into your language.
 - **On the phone.** See what goes on in every project, and follow and
   answer your chats, from your phone, over Tailscale, and try the web app
-  you are making there too, or open the map an agent showed you.
+  you are making there too, or open the map an agent showed you. An HTML
+  file on the stage is a picture there, until you ask an agent to serve
+  it to your phone.
 
 ## Installing
 
