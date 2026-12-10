@@ -273,8 +273,9 @@ impl Workspace {
     }
 
     /// Carries out what the daemon asks of a chat's stage: what the agent's
-    /// tools ask, or a relay for an agent that starts; once the stage is
-    /// made, when it is not yet.
+    /// tools ask, or a relay for its browser tools, which connect through
+    /// the door coxd keeps for them; once the stage is made, when it is
+    /// not yet.
     pub(super) fn ask_stage(
         &mut self,
         asked: FromDaemon,
