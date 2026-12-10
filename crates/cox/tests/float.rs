@@ -1644,3 +1644,33 @@ async fn the_thread_starts_again_on_the_agent_and_the_settings_chosen_for_it(
     assert_eq!(set_to(cx, &thread), fake_settings("small", "plan"));
     assert_eq!(store.agent(kept).unwrap().as_deref(), Some(SECOND_AGENT));
 }
+
+#[gpui::test]
+async fn a_model_chosen_for_the_thread_is_not_what_new_chats_start_with(cx: &mut TestAppContext) {
+    let (store, _agents, workspace, cx) = open_kept(cx, "store-own-model").await;
+    let thread = thread(cx, &workspace);
+    let kept = store.standing().unwrap().expect("the thread is kept").id;
+
+    click(cx, &workspace, "settings");
+    click(cx, &workspace, "setting-0");
+    click(cx, &workspace, "choice-1");
+    cx.condition(&thread, |view, _| {
+        view.conversation().settings()[0].value == "small"
+    })
+    .await;
+    settle_until(cx, |_| {
+        store.settings(kept).unwrap() == fake_settings("small", "ask")
+    })
+    .await;
+    assert_eq!(store.choices(FIRST_AGENT).unwrap(), []);
+
+    // A model chosen for a chat is what new chats start with.
+    click(cx, &workspace, "float-hide");
+    click(cx, &workspace, "settings");
+    click(cx, &workspace, "setting-0");
+    click(cx, &workspace, "choice-1");
+    settle_until(cx, |_| {
+        store.choices(FIRST_AGENT).unwrap() == [(fake_agent::MODEL.to_owned(), "small".to_owned())]
+    })
+    .await;
+}

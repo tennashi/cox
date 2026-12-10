@@ -125,6 +125,15 @@ impl Places {
     }
 }
 
+/// Whom the human chose a setting for, in a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    /// The chat, and the chats that open after it.
+    ForNewChats,
+    /// The chat alone, as the standing thread, whose model is its own.
+    ForThisChat,
+}
+
 /// Which triggers run on what happens in a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Events {
@@ -825,12 +834,13 @@ impl Chat {
     /// Sets the setting `id` of the chat's session to `value`, as the human
     /// chose: through its agent while it runs, or, for a closed chat, for
     /// its agent to set once it starts again. A choice of the model is
-    /// kept for new chats to start with.
-    pub fn set(&mut self, id: &str, value: &str) {
+    /// kept for new chats to start with, when it is `chosen` for them too.
+    pub fn set(&mut self, id: &str, value: &str, chosen: Chosen) {
         let Some(setting) = self.conversation.settings().iter().find(|s| s.id == id) else {
             return;
         };
-        if setting.is_of_model()
+        if chosen == Chosen::ForNewChats
+            && setting.is_of_model()
             && let Some(record) = &self.record
             && let Err(error) = record.choose(self.agent_id(), id, value)
         {

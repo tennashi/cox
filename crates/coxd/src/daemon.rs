@@ -2378,8 +2378,13 @@ impl Daemon {
                 }
             }
             ToDaemon::Set { key, id, value } => {
+                let chosen = if self.standing_is(key) {
+                    chat::Chosen::ForThisChat
+                } else {
+                    chat::Chosen::ForNewChats
+                };
                 if let Some(chat) = self.chat(key) {
-                    chat.set(&id, &value);
+                    chat.set(&id, &value, chosen);
                 }
             }
             ToDaemon::SwitchAgent { key, agent } => self.switch_agent(key, &agent),

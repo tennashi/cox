@@ -720,7 +720,7 @@ impl Daemon {
             }
             Order::Set { id, value } => {
                 if let Some(chat) = self.chat(key) {
-                    chat.set(&id, &value);
+                    chat.set(&id, &value, super::chat::Chosen::ForNewChats);
                 }
             }
             Order::Close { have } => self.close_guest(key, have.as_deref()),
