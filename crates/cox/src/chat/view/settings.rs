@@ -1,11 +1,13 @@
 //! The agent of a chat and the settings of its session, on one pill,
-//! which the window shows at the right of the tabs for the chat shown: a
+//! which the window shows under the head of the chat's panel: a
 //! dot in the accent, the agent's name, then what each setting is set
 //! to, as the agent names them. A click on the
 //! pill opens a list of the agent and the settings, each a row that names
 //! it and what it is set to; a click on a row shows, in the list's place,
 //! what it can be set to, under the groups the agent puts them in, with
-//! the one it is set to marked, and a line back to the rows. A click on
+//! the one it is set to marked, and a line back to the rows, which says
+//! at its right what choosing does to the conversation (see
+//! [`Menu::switch`]). A click on
 //! one sets it; a click anywhere else, the pill too, closes the list. The
 //! agent comes first, listing the agents the chat can talk to, those of
 //! the ACP Registry under its name, and is chosen only while no turn
@@ -53,6 +55,20 @@ pub(super) enum Menu {
     /// A setting of the session, by its place in the conversation's
     /// settings.
     Setting(usize),
+}
+
+impl Menu {
+    /// What choosing from the list does to the conversation, in a label:
+    /// another agent goes on in a session of its own, told the
+    /// conversation so far, and a setting is set on the session that
+    /// runs.
+    fn switch(self) -> Option<&'static str> {
+        match self {
+            Self::Rows => None,
+            Self::Agent => Some("New session"),
+            Self::Setting(_) => Some("Same session"),
+        }
+    }
 }
 
 impl ChatView {
@@ -188,6 +204,12 @@ impl ChatView {
         )
     }
 
+    /// What the list under the pill says choosing from it does to the
+    /// conversation, while it lists what the agent or a setting can be.
+    pub fn switch_says(&self) -> Option<&'static str> {
+        self.setting_open.and_then(Menu::switch)
+    }
+
     /// The agent the chat talks to, as a setting whose choices are the
     /// agents it can talk to, when it can choose.
     fn agent_setting(&self) -> Option<Setting> {
@@ -285,7 +307,8 @@ impl ChatView {
     }
 
     /// The list of what `setting` can be set to, after a line back to
-    /// the rows.
+    /// the rows, which says at its right what choosing does to the
+    /// conversation.
     fn render_choices(
         menu: Menu,
         setting: &Setting,
@@ -305,6 +328,15 @@ impl ChatView {
             .hover(|style| style.bg(rgb(SELECTED)))
             .child("‹")
             .child(setting.name.clone())
+            .child(div().flex_1())
+            .children(menu.switch().map(|switch| {
+                div()
+                    .debug_selector(|| "settings-switch".to_owned())
+                    .flex_shrink_0()
+                    .text_size(px(12.))
+                    .text_color(rgb(FAINT))
+                    .child(switch)
+            }))
             .on_hint_mouse_down(cx.listener(|view, _, window, cx| {
                 view.setting_open = Some(Menu::Rows);
                 window.focus(&view.input.focus_handle(cx));
