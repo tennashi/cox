@@ -1054,7 +1054,7 @@ pub fn start(
 
 /// Makes a new directory for a socket that only this user can enter, in
 /// the folder of this run (see [`crate::scratch`]).
-fn private_directory() -> anyhow::Result<PathBuf> {
+pub(crate) fn private_directory() -> anyhow::Result<PathBuf> {
     let scratch = crate::scratch::folder().context("cannot make the folder of this run")?;
     loop {
         let number = STARTED.fetch_add(1, Ordering::Relaxed);
@@ -1290,15 +1290,21 @@ fn failure(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+/// The version of MCP Cox speaks with a client that asks for `asked`:
+/// that one if Cox speaks it, or the newest Cox does.
+pub(crate) fn speaks(asked: Option<&str>) -> &'static str {
+    PROTOCOL_VERSIONS
+        .iter()
+        .find(|&&version| Some(version) == asked)
+        .unwrap_or(&PROTOCOL_VERSIONS[0])
+}
+
 /// The server's half of starting a session: the version the client asks
 /// for if the server speaks it, or the newest the server does.
 fn initialize(params: &Value) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
-    let version = asked
-        .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
-        .unwrap_or(PROTOCOL_VERSIONS[0]);
     json!({
-        "protocolVersion": version,
+        "protocolVersion": speaks(asked),
         "capabilities": { "tools": {}, "prompts": {} },
         "serverInfo": { "name": "cox", "version": env!("CARGO_PKG_VERSION") },
     })

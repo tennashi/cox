@@ -845,8 +845,10 @@ impl Workspace {
                 }
             }
             // The greeting is over before the window hears the daemon,
-            // and that a stage changed is for the phones.
-            FromDaemon::Joined(_)
+            // that a stage changed is for the phones, and the settings
+            // screen does not show the MCP servers yet.
+            FromDaemon::Mcp(_)
+            | FromDaemon::Joined(_)
             | FromDaemon::Welcome
             | FromDaemon::Taken
             | FromDaemon::Outdated

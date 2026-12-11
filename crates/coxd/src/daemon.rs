@@ -163,6 +163,12 @@ pub trait Spawns {
     fn dial(&self) -> crate::machines::Dial {
         crate::machines::Dial::ssh()
     }
+    /// The MCP servers the human lists in `mcp.json`, which the settings
+    /// screen asks of through the daemon, if this starts the agents with
+    /// any.
+    fn mcp(&self) -> Option<crate::mcp::Mcp> {
+        None
+    }
 }
 
 /// A chat's agent, started, with what its tools ask of the chat's stage,
@@ -455,6 +461,9 @@ pub enum Internal {
     /// What happened in the chats was gathered for long enough, for the
     /// standing thread to be woken on it (see [`standing::Gathered`]).
     ChatsGathered,
+    /// How the MCP servers of `mcp.json` stand now, for the window to be
+    /// told (see [`crate::mcp`]).
+    Mcp { rows: Vec<crate::mcp::Row> },
 }
 
 /// Names each event the main loop hears, for telemetry, in one place:
@@ -518,6 +527,7 @@ named! {
     Pulled { .. } => "pulled",
     Listed { .. } => "listed",
     Tidied { .. } => "tidied",
+    Mcp { .. } => "mcp",
 }
 
 /// What telemetry names what the main loop hears from elsewhere than its
@@ -2480,6 +2490,11 @@ impl Daemon {
                 }
             }
             ToDaemon::UnpairPhones => self.unpair_phones(),
+            ToDaemon::Mcp(ask) => {
+                if let Some(mcp) = self.spawns.mcp() {
+                    mcp.ask(ask);
+                }
+            }
             ToDaemon::RenameProject { project, name } => self.rename_project(project, &name),
             ToDaemon::SetAbout { project, about } => {
                 if let Some(index) = self.index_of(project) {
@@ -3348,6 +3363,7 @@ impl Daemon {
             Internal::Pulled { pull, read } => self.pulled(&pull, read, Instant::now()),
             Internal::Listed { project, read } => self.listed(project, read, Instant::now()),
             Internal::Tidied { removed, discarded } => self.tidied(removed, discarded),
+            Internal::Mcp { rows } => self.tell(FromDaemon::Mcp(rows)),
         }
     }
 

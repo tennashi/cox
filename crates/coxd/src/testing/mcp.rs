@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use base64::Engine as _;
 use bytes::Bytes;
@@ -91,6 +92,14 @@ struct State {
     /// How many tokens it made, which numbers them.
     made: usize,
     renewals: usize,
+    /// How many renewals were asked for, whatever they were answered.
+    renewals_asked: usize,
+    /// How long the token endpoint takes to answer a renewal.
+    renewal_takes: Duration,
+    /// Whether it answers a renewal that it is busy, for now.
+    renewals_busy: bool,
+    /// How many `initialize` it is still to answer that it is down.
+    sessions_refused: usize,
     /// The MCP sessions it has not forgotten.
     sessions: HashSet<String>,
     /// How many sessions it opened, which numbers them.
@@ -130,6 +139,10 @@ impl Provider {
             refresh: HashSet::new(),
             made: 0,
             renewals: 0,
+            renewals_asked: 0,
+            renewal_takes: Duration::ZERO,
+            renewals_busy: false,
+            sessions_refused: 0,
             sessions: HashSet::new(),
             opened: 0,
         }));
@@ -234,6 +247,30 @@ impl Provider {
         self.state().sessions.clear();
     }
 
+    /// Has the token endpoint take `takes` to answer each renewal.
+    pub fn slow_renewals(&self, takes: Duration) {
+        self.state().renewal_takes = takes;
+    }
+
+    /// Has the token endpoint answer each renewal that it is busy, as a
+    /// 503, or answer them again.
+    pub fn busy_renewals(&self, busy: bool) {
+        self.state().renewals_busy = busy;
+    }
+
+    /// Has the MCP server answer the next `count` `initialize` with a
+    /// 503, as a server that is down.
+    pub fn refuse_sessions(&self, count: usize) {
+        self.state().sessions_refused = count;
+    }
+
+    /// How many renewals the token endpoint was asked for, as each comes,
+    /// before it answers.
+    #[must_use]
+    pub fn renewals_asked(&self) -> usize {
+        self.state().renewals_asked
+    }
+
     /// How often the token endpoint renewed.
     #[must_use]
     pub fn renewals(&self) -> usize {
@@ -283,6 +320,17 @@ async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Answered {
         .collect()
         .await
         .map_or_default(http_body_util::Collected::to_bytes);
+    let renews = parts.uri.path() == "/token"
+        && url::form_urlencoded::parse(&body)
+            .any(|(key, value)| key == "grant_type" && value == "refresh_token");
+    if renews {
+        let takes = {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.renewals_asked += 1;
+            state.renewal_takes
+        };
+        tokio::time::sleep(takes).await;
+    }
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     let (status, said) = match (&parts.method, parts.uri.path()) {
         (&Method::GET, path) if path.starts_with("/.well-known/") => state.metadata(path),
@@ -360,6 +408,10 @@ impl State {
         let method = message.get("method").and_then(Value::as_str);
         let result = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
         if method == Some("initialize") {
+            if self.sessions_refused > 0 {
+                self.sessions_refused -= 1;
+                return failed(StatusCode::SERVICE_UNAVAILABLE, &id, -32603, "down");
+            }
             self.opened += 1;
             let session = format!("session-{}", self.opened);
             let hello = result(json!({
@@ -392,6 +444,8 @@ impl State {
         };
         let said = match method {
             "ping" => result(json!({})),
+            // A request taken and answered nothing, as a server may.
+            "taken" => return said_as(StatusCode::ACCEPTED, "application/json", String::new()),
             "tools/list" => result(json!({ "tools": [{
                 "name": "echo",
                 "description": "Says what it is told.",
@@ -488,6 +542,12 @@ impl State {
                 self.give(refresh)
             }
             Some("refresh_token") => {
+                if self.renewals_busy {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({ "error": "temporarily_unavailable" }),
+                    );
+                }
                 let refresh = of("refresh_token").unwrap_or_default().to_owned();
                 if !self.refresh.contains(&refresh) {
                     return self.refused(StatusCode::BAD_REQUEST, "invalid_grant");

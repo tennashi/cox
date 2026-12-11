@@ -7,7 +7,7 @@
 //! 2. The agent, working in the chat's directory, told of the two MCP
 //!    servers it starts to reach the chat's door and the server, and of
 //!    those the human lists in `mcp.json` for a chat that sits where it
-//!    does ([`crate::agent::spawn_known`], [`Launcher::tools`]), its
+//!    does, a remote one through its relay in coxd ([`crate::agent::spawn_known`], [`Launcher::tools`]), its
 //!    session asked for with Claude Code's options ([`session_meta`]).
 //!
 //! The window starts the chat's stage, and the relay to it (see
@@ -49,6 +49,10 @@ pub struct Launcher {
 }
 
 impl Spawns for Launcher {
+    fn mcp(&self) -> Option<crate::mcp::Mcp> {
+        self.mcp.clone()
+    }
+
     fn agents(&self) -> Agents {
         self.agents.clone()
     }
@@ -169,7 +173,7 @@ impl Launcher {
             .chain(
                 server.map(|(exe, server)| crate::agent::tools::cox(exe.clone(), &server.socket)),
             )
-            .chain(listed.filter_map(|offer| offer.for_agent(&self.path)))
+            .chain(listed.filter_map(|offer| offer.for_agent(self.exe.as_deref(), &self.path)))
             .collect()
     }
 
@@ -293,7 +297,7 @@ mod tests {
             path: data.as_os_str().to_owned(),
             exe: None,
             dial: None,
-            mcp: Some(crate::mcp::Mcp::start().unwrap()),
+            mcp: Some(crate::mcp::Mcp::start(data.as_os_str().to_owned()).unwrap()),
         };
         let names = |seat| {
             let tools = launcher.tools(&data, None, None, seat);

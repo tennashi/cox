@@ -48,6 +48,21 @@ use crate::telemetry::{Counter, Gauge, Telemetry};
 /// socket is still where a window finds it.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
+/// Tells the daemon on `internal` how the MCP servers of `mcp.json`
+/// stand each time `rows` says they changed, for the window to be told,
+/// until either is gone.
+async fn tell_mcp(
+    mut rows: tokio::sync::watch::Receiver<Vec<crate::mcp::Row>>,
+    internal: UnboundedSender<Internal>,
+) {
+    while rows.changed().await.is_ok() {
+        let rows = rows.borrow_and_update().clone();
+        if internal.send(Internal::Mcp { rows }).is_err() {
+            return;
+        }
+    }
+}
+
 /// Runs coxd on `socket` until it is stopped: the chats kept in `store`,
 /// Cox's own working in `home`, their agents started by
 /// `spawns`, all made on this thread, and what it measures of itself
@@ -138,7 +153,11 @@ pub fn run(
             }
         }
         tracing::info!(socket = %socket.display(), "coxd runs");
-        let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
+        let spawns = spawns();
+        if let Some(mcp) = spawns.mcp() {
+            tokio::task::spawn_local(tell_mcp(mcp.rows(), internal.clone()));
+        }
+        let mut daemon = Daemon::new(home, false, store(), spawns, internal);
         daemon.phones = phones;
         daemon.mocks = mocks;
         daemon.telemetry = telemetry.clone();
