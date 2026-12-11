@@ -102,3 +102,15 @@ pub fn run_git(folder: &Path, args: &[&str]) -> Result<String, String> {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
 }
+
+/// Makes `file` an empty program: a file that may be run, as what is
+/// found on a `PATH`.
+///
+/// # Panics
+///
+/// If it cannot be written, which fails the test.
+pub fn program(file: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::write(file, "").unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+}

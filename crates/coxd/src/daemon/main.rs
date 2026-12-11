@@ -53,6 +53,11 @@ pub fn run(data: Option<&Path>) -> ExitCode {
             })
             .ok(),
         dial: None,
+        mcp: crate::mcp::Mcp::start()
+            .inspect_err(|error| {
+                tracing::error!("the agents get no MCP servers of mcp.json: {error:#}");
+            })
+            .ok(),
     };
     let telemetry = crate::telemetry::Telemetry::read();
     let started = std::time::Instant::now();

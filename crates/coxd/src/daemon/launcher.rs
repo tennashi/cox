@@ -5,9 +5,10 @@
 //!    ([`Launcher::server`]), whose asks of the chat's stage the daemon
 //!    passes on to the window.
 //! 2. The agent, working in the chat's directory, told of the two MCP
-//!    servers it starts to reach the chat's door and the server
-//!    ([`crate::agent::spawn_known`], [`Launcher::tools`]), its session
-//!    asked for with Claude Code's options ([`session_meta`]).
+//!    servers it starts to reach the chat's door and the server, and of
+//!    those the human lists in `mcp.json` for a chat that sits where it
+//!    does ([`crate::agent::spawn_known`], [`Launcher::tools`]), its
+//!    session asked for with Claude Code's options ([`session_meta`]).
 //!
 //! The window starts the chat's stage, and the relay to it (see
 //! `cox::chat::launcher`), which the door passes on to (see
@@ -42,6 +43,9 @@ pub struct Launcher {
     /// How the other machines of the settings are reached, when not over
     /// `ssh`, as in a test.
     pub dial: Option<crate::machines::Dial>,
+    /// The MCP servers the human lists in `mcp.json`, which every chat's
+    /// agent is handed, or `None` to hand none, as in a test.
+    pub mcp: Option<crate::mcp::Mcp>,
 }
 
 impl Spawns for Launcher {
@@ -84,7 +88,7 @@ impl Spawns for Launcher {
         let replaces_agent = runs_chats(subagents, only, self.exe.is_some());
         let server = self.server(&cwd, only, seat, hands_off, replaces_agent);
         // What the agent gets: the MCP servers it starts to reach both.
-        let tools = self.tools(&cwd, door, server.as_ref());
+        let tools = self.tools(&cwd, door, server.as_ref(), seat);
         let meta = Some(session_meta(subagents, only, server.is_some()));
         let (stage, asks, chat_requests) = match server {
             Some((_, server)) => (
@@ -149,18 +153,23 @@ impl Launcher {
 
     /// The MCP servers the agent of a chat working in `cwd` starts: one
     /// for the pages the human sees, through the chat's door on `door`,
-    /// and one for Cox's own tools, through `server`, each when given.
+    /// and one for Cox's own tools, through `server`, each when given,
+    /// then those `mcp.json` lists for a chat that sits where `seat`
+    /// says.
     fn tools(
         &self,
         cwd: &std::path::Path,
         door: Option<u16>,
         server: Option<&(PathBuf, ToolServer)>,
+        seat: Seat,
     ) -> Vec<McpServer> {
+        let listed = self.mcp.iter().flat_map(|mcp| mcp.offers(seat));
         door.and_then(|port| crate::agent::tools::stage(port, cwd, &self.path))
             .into_iter()
             .chain(
                 server.map(|(exe, server)| crate::agent::tools::cox(exe.clone(), &server.socket)),
             )
+            .chain(listed.filter_map(|offer| offer.for_agent(&self.path)))
             .collect()
     }
 
@@ -268,6 +277,31 @@ mod tests {
             plans,
             "a chat whose tools of Cox's did not start keeps the agent's own"
         );
+    }
+
+    #[test]
+    fn a_chats_agent_is_handed_the_servers_mcp_json_lists_for_where_it_sits() {
+        let data = crate::testing::TempDir::new();
+        crate::storage::keep_on_this_thread(Some(data.to_path_buf()));
+        crate::testing::program(&data.join("npx"));
+        let listed = json!({ "mcpServers": {
+            "github": { "command": "npx", "chats": ["standing"] },
+        } });
+        std::fs::write(data.join("mcp.json"), listed.to_string()).unwrap();
+        let launcher = Launcher {
+            agents: Agents::new(Vec::new(), Vec::new(), Vec::new()),
+            path: data.as_os_str().to_owned(),
+            exe: None,
+            dial: None,
+            mcp: Some(crate::mcp::Mcp::start().unwrap()),
+        };
+        let names = |seat| {
+            let tools = launcher.tools(&data, None, None, seat);
+            tools.into_iter().map(|tool| tool.name).collect::<Vec<_>>()
+        };
+
+        assert_eq!(names(Seat::Standing), ["github"]);
+        assert_eq!(names(Seat::Project), [] as [&str; 0]);
     }
 
     #[test]

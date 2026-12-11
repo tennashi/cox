@@ -96,11 +96,19 @@ pub fn bridged(name: &str, exe: PathBuf, socket: &Path) -> McpServer {
     }
 }
 
-/// The first `program` in the directories of `path`.
+/// The first `program` in the directories of `path` that can be run,
+/// as a shell finds it.
 pub(crate) fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path)
         .map(|directory| directory.join(program))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| runs(candidate))
+}
+
+/// Whether `file` is a file that someone may run.
+pub(crate) fn runs(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    file.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(test)]
@@ -112,9 +120,13 @@ mod tests {
 
     #[test]
     fn the_stage_is_the_devtools_server_through_the_door() {
-        let bin = TempDir::new();
-        fs::write(bin.join("npx"), "").unwrap();
-        let path = std::env::join_paths([bin.join("missing"), bin.to_path_buf()]).unwrap();
+        let (bin, notes) = (TempDir::new(), TempDir::new());
+        crate::testing::program(&bin.join("npx"));
+        // A file of that name that cannot be run is not the program.
+        fs::write(notes.join("npx"), "").unwrap();
+        let path =
+            std::env::join_paths([bin.join("missing"), notes.to_path_buf(), bin.to_path_buf()])
+                .unwrap();
 
         let server = stage(4321, Path::new("/work/app"), &path);
 

@@ -65,6 +65,7 @@ impl Home {
             path: std::env::var_os("PATH").unwrap_or_default(),
             exe: Some(PathBuf::from(agent)),
             dial: Some(dial),
+            mcp: None,
         };
         let chats = data.join("chats.sqlite");
         let (window, heard) = unbounded_channel();
