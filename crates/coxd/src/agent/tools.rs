@@ -54,6 +54,7 @@ pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
         .into_iter()
         .chain(workspaces(cwd))
         .collect(),
+        env: Vec::new(),
     })
 }
 
@@ -76,18 +77,27 @@ fn workspaces(cwd: &Path) -> Vec<String> {
 /// runs, as the bridge to the chat's server on `socket`.
 #[must_use]
 pub fn cox(exe: PathBuf, socket: &Path) -> McpServer {
+    bridged("cox", exe, socket)
+}
+
+/// An MCP server coxd serves on `socket`, as the agent starts it and
+/// knows it by `name`: `exe`, the `cox` that runs, as the bridge between
+/// the agent and the socket (see [`crate::agent::mcp::bridge`]).
+#[must_use]
+pub fn bridged(name: &str, exe: PathBuf, socket: &Path) -> McpServer {
     McpServer {
-        name: "cox".to_owned(),
+        name: name.to_owned(),
         command: exe,
         args: vec![
             crate::agent::mcp::OPTION.to_owned(),
             socket.to_string_lossy().into_owned(),
         ],
+        env: Vec::new(),
     }
 }
 
 /// The first `program` in the directories of `path`.
-fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
+pub(crate) fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path)
         .map(|directory| directory.join(program))
         .find(|candidate| candidate.is_file())
@@ -124,6 +134,22 @@ mod tests {
             server.args[6..],
             ["--workspace", "/work/app", "--workspace", "/tmp"]
         );
+    }
+
+    #[test]
+    fn a_bridged_server_is_the_cox_that_runs_told_the_socket() {
+        let server = bridged("slack", "/bin/cox".into(), Path::new("/run/mcp/slack"));
+
+        assert_eq!(
+            server,
+            McpServer {
+                name: "slack".to_owned(),
+                command: "/bin/cox".into(),
+                args: vec!["--mcp".to_owned(), "/run/mcp/slack".to_owned()],
+                env: Vec::new(),
+            }
+        );
+        assert_eq!(cox("/bin/cox".into(), Path::new("/run/chat")).name, "cox");
     }
 
     #[test]

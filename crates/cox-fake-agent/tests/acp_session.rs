@@ -828,6 +828,7 @@ done"#;
         name: "tools".to_owned(),
         command: "/bin/sh".into(),
         args: vec!["-c".to_owned(), server.to_owned()],
+        env: Vec::new(),
     };
     let updates = within(cox_acp::connect(
         played.agent(),

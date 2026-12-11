@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use agent_client_protocol::schema::v1::{
-    McpServer as AcpMcpServer, McpServerStdio, RequestPermissionOutcome, SelectedPermissionOutcome,
+    EnvVariable, McpServer as AcpMcpServer, McpServerStdio, RequestPermissionOutcome,
+    SelectedPermissionOutcome,
 };
 use cox::chat::view::ChatView;
 use cox::stage::page::address::{AddressLine, Asked, Row};
@@ -220,6 +221,7 @@ async fn hands_the_agent_its_tools(cx: &mut TestAppContext) {
         name: "stage".to_owned(),
         command: "/usr/bin/npx".into(),
         args: vec!["-y".to_owned(), "chrome-devtools-mcp".to_owned()],
+        env: vec![("TOKEN".to_owned(), "t".to_owned())],
     };
     let (agent, view, cx) = open_with(cx, vec![stage], Opened::default(), None);
 
@@ -232,6 +234,7 @@ async fn hands_the_agent_its_tools(cx: &mut TestAppContext) {
         [AcpMcpServer::Stdio(
             McpServerStdio::new("stage", "/usr/bin/npx")
                 .args(vec!["-y".to_owned(), "chrome-devtools-mcp".to_owned()])
+                .env(vec![EnvVariable::new("TOKEN", "t")])
         )]
     );
 }
