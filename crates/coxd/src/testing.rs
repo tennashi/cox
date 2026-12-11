@@ -3,8 +3,10 @@
 //!
 //! - [`scratch`] is the folders of an integration test's own, and the
 //!   folder Cox keeps what lasts in for it.
+//! - [`mcp`] is a fake provider of a remote MCP server, in-process.
 //! - [`waits`] is how long a test waits for what it waits for.
 
+pub mod mcp;
 pub mod scratch;
 pub mod waits;
 

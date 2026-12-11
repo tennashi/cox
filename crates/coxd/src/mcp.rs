@@ -19,8 +19,24 @@ use cox_acp::McpServer;
 
 use crate::agent::setup::Seat;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the relay of a remote server, which comes next, asks through it"
+    )
+)]
+mod http;
 mod hub;
 pub mod listing;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the relay of a remote server, which comes next, authorizes with it"
+    )
+)]
+mod oauth;
 
 /// The MCP servers Cox manages for the human, as the rest of coxd holds
 /// them: those `mcp.json` lists. Cheap to clone; every clone reaches the
