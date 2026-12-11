@@ -53,6 +53,10 @@ impl Spawns for Launcher {
         crate::settings::Saved::read().subagents
     }
 
+    fn subagent_agent(&self) -> Option<String> {
+        crate::settings::subagent_agent()
+    }
+
     fn dial(&self) -> crate::machines::Dial {
         self.dial.clone().unwrap_or_else(crate::machines::Dial::ssh)
     }

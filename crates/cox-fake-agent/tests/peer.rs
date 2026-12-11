@@ -123,7 +123,7 @@ impl Mirror {
         let store = Store::in_memory().unwrap();
         let parent = store.add_chat(None, "Parent").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .add_chat_away(parent, None, "Fix", None, None, "sub", &[])
             .unwrap();
         Self { store, away }
     }

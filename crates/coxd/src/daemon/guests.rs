@@ -662,7 +662,7 @@ impl Daemon {
         if let Err(why) = worktrees::claim(&made, kept.number()) {
             tracing::error!("the worktree is not marked as the chat's: {why}");
         }
-        let key = self.open_in(index, OpenedBy::Home { kept }, Some(setup));
+        let key = self.open_in(index, OpenedBy::Home { kept }, Some(setup), None);
         self.guests.runs.insert(
             handle.clone(),
             Guest::new(key, kept, Seq::OPEN, VecDeque::new()),

@@ -76,7 +76,7 @@ use crate::agent::mcp::{
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
-use crate::agents::Agents;
+use crate::agents::{Agents, Known};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
 use crate::chat::judge::{Heard, Starts};
 use crate::chat::sketch::{self, Sketch};
@@ -127,6 +127,12 @@ pub trait Spawns {
     /// Where the settings say a chat's agent runs its subagents now, which
     /// a chat whose session starts afresh keeps.
     fn subagents(&self) -> Subagents;
+
+    /// The agent the settings name now for the chats of subagents, by its
+    /// name or its id, if they name one.
+    fn subagent_agent(&self) -> Option<String> {
+        None
+    }
 
     /// Starts the agent kept as `agent`, of a chat working in `cwd`, an
     /// absolute path, as `start` says, its browser tools reaching the
@@ -2026,7 +2032,7 @@ impl Daemon {
     /// the window show it.
     fn open(&mut self, folder: Option<PathBuf>) -> u64 {
         let index = folder.map_or(0, |folder| self.project(folder));
-        let key = self.open_in(index, OpenedBy::Human, None);
+        let key = self.open_in(index, OpenedBy::Human, None, None);
         self.reveals.push(key);
         key
     }
@@ -2054,8 +2060,15 @@ impl Daemon {
     }
 
     /// Opens a chat in the project at `index`, as `by` opens it, set up
-    /// as `setup` says; and answers its key.
-    fn open_in(&mut self, index: usize, by: OpenedBy, setup: Option<Setup>) -> u64 {
+    /// as `setup` says, which talks to the agent kept as `agent`, when a
+    /// chat opens it and one is given; and answers its key.
+    fn open_in(
+        &mut self,
+        index: usize,
+        by: OpenedBy,
+        setup: Option<Setup>,
+        agent: Option<&str>,
+    ) -> u64 {
         // A chat opened from a chat that keeps to another folder of the
         // project works there too.
         let folder = by
@@ -2085,6 +2098,7 @@ impl Daemon {
                 project_id,
                 &name,
                 setup.as_ref().map(Setup::to_json).as_deref(),
+                agent,
             ),
             OpenedBy::Home { kept } => Ok(kept),
             OpenedBy::Human | OpenedBy::Chat { kept: None, .. } => {
@@ -2315,7 +2329,7 @@ impl Daemon {
             ToDaemon::NewProjectAside => {
                 if let Some(folder) = self.new_project() {
                     let index = self.project(folder);
-                    self.open_in(index, OpenedBy::Human, None);
+                    self.open_in(index, OpenedBy::Human, None, None);
                 }
             }
             ToDaemon::NewChat { folder } => {
@@ -2325,7 +2339,7 @@ impl Daemon {
                     Some(folder) => self.project_at(&folder),
                 };
                 if let Some(index) = index.filter(|&index| self.projects[index].folder.is_dir()) {
-                    self.open_in(index, OpenedBy::Human, None);
+                    self.open_in(index, OpenedBy::Human, None, None);
                 }
             }
             ToDaemon::Shown { key, project } => {
@@ -3419,7 +3433,7 @@ impl Daemon {
                 },
                 ..Setup::default()
             });
-            let key = self.open_in(project, OpenedBy::Human, setup);
+            let key = self.open_in(project, OpenedBy::Human, setup, None);
             let store = Rc::clone(&self.store);
             if let Some(slot) = self.slot_mut(key) {
                 slot.name_as(
@@ -4115,6 +4129,7 @@ impl Daemon {
                 text,
                 title,
                 setup,
+                agent,
                 model,
                 goal,
                 sketch,
@@ -4128,6 +4143,7 @@ impl Daemon {
                             text,
                             title,
                             setup,
+                            agent: agent.map(String::from),
                             model,
                             goal,
                             machine,
@@ -4142,6 +4158,7 @@ impl Daemon {
                             &text,
                             title,
                             setup,
+                            agent.as_deref(),
                             model.as_deref(),
                             goal,
                             within,
@@ -4852,7 +4869,9 @@ impl Daemon {
     /// and gets `text` as its first line, and answers how it goes by. A
     /// sketch, as the setup's `sketch` makes it, works in a folder of its
     /// own; any other chat works where the chat that opened it does, or
-    /// in the folder of the project the standing thread named. Its
+    /// in the folder of the project the standing thread named. It talks
+    /// to the agent `agent` names, or the settings do (see
+    /// [`Self::subagent_agent`]). Its
     /// agent runs with `model` as far as its session offers it, and it
     /// goes by `title`, if given, as it would by its first line, until its
     /// agent titles it. Where it works, `within` says: a sketch of the
@@ -4865,10 +4884,12 @@ impl Daemon {
         text: &str,
         title: Option<String>,
         setup: Setup,
+        agent: Option<&str>,
         model: Option<&str>,
         goal: Option<Goal>,
         within: Within,
     ) -> Result<OpenedChat, String> {
+        let agent = self.subagent_agent(agent)?;
         let Within::Here {
             project,
             directory,
@@ -4912,7 +4933,8 @@ impl Daemon {
             }
             (None, None) => folder,
         };
-        let (child, mut opened) = self.open_under(key, project, text, setup, model, goal)?;
+        let (child, mut opened) =
+            self.open_under(key, project, text, setup, agent.as_ref(), model, goal)?;
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(key, slot.setup.as_ref());
         }
@@ -4932,25 +4954,62 @@ impl Daemon {
         Ok(OpenedChat { withheld, ..opened })
     }
 
+    /// The agent a chat that an agent opens for a subagent talks to: the
+    /// one `asked` names, as the agent that opens it named it, or else
+    /// the one the settings name for subagents; none for it to talk to
+    /// the agent of the chat that opens it, as when the settings name one
+    /// Cox does not know.
+    ///
+    /// # Errors
+    ///
+    /// When Cox knows no agent `asked` names, with those it knows.
+    fn subagent_agent(&self, asked: Option<&str>) -> Result<Option<Known>, String> {
+        let agents = self.spawns.agents();
+        if let Some(asked) = asked {
+            return agents.named_as(asked).map(Some).map_err(|why| {
+                format!("{why}. Give one of those as `agent`, or leave it out. Nothing was opened.")
+            });
+        }
+        Ok(self.spawns.subagent_agent().and_then(|named| {
+            agents
+                .named_as(&named)
+                .inspect_err(|why| {
+                    tracing::error!(
+                        "the chat talks to its opener's agent, not the one \
+                         \"subagent_agent\" names in settings.json: {why}"
+                    );
+                })
+                .ok()
+        }))
+    }
+
     /// Opens a chat under the chat `key`, in the project at `project`,
-    /// set up as `setup` says, on
+    /// set up as `setup` says, talking to `agent`, or else to the agent
+    /// the chat `key` talks to, on
     /// `text`, toward `goal`, its agent running with `model` if given,
     /// and answers its key and how it goes by to the agent that opened
     /// it: by the number it is kept by, so a chat that could not be kept
     /// is not started.
+    #[expect(clippy::too_many_arguments, reason = "what a chat opens with")]
     fn open_under(
         &mut self,
         key: u64,
         project: usize,
         text: &str,
         setup: Setup,
+        agent: Option<&Known>,
         model: Option<&str>,
         goal: Option<Goal>,
     ) -> Result<(u64, OpenedChat), String> {
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (kept, opened_by) = (slot.kept, slot.name.clone());
         let sketch = setup.sketch;
-        let opened = self.open_in(project, OpenedBy::Chat { key, kept }, Some(setup));
+        let opened = self.open_in(
+            project,
+            OpenedBy::Chat { key, kept },
+            Some(setup),
+            agent.map(|agent| agent.id.as_str()),
+        );
         let slot = self.slot(opened).ok_or("the chat did not open")?;
         let number = slot
             .kept
@@ -4963,6 +5022,7 @@ impl Daemon {
                 .and(slot.setup.as_ref())
                 .and_then(|setup| setup.folder.clone()),
             withheld: Withheld::default(),
+            agent: agent.map(|agent| agent.name.clone()),
         };
         if let Some(chat) = self.chat(opened) {
             if let Some(model) = model {
@@ -5603,6 +5663,7 @@ mod tests {
 
     mod habits;
     mod serving;
+    mod subagent_agent;
 
     /// No agents, for a daemon whose chats stay closed.
     struct NoAgents;
@@ -6501,26 +6562,50 @@ mod tests {
         /// The port its browser tools were given to reach the stage on,
         /// if any.
         stage_port: Option<u16>,
+        /// The agent it stands for, by the id Cox keeps it by.
+        agent: String,
     }
 
-    /// Agents the test plays, each kept as it starts.
+    /// Agents the test plays, each kept as it starts, with what else the
+    /// daemon knows of agents.
     #[derive(Default)]
-    struct PlayedAgents(std::cell::RefCell<Vec<Played>>);
+    struct PlayedAgents(std::cell::RefCell<Vec<Played>>, Others);
+
+    /// What a test has the daemon know beside the agent it plays, which a
+    /// chat starts with.
+    #[derive(Default)]
+    struct Others {
+        /// The human's other agents, by name, each played as well.
+        own: Vec<&'static str>,
+        /// The agent the settings name for the chats of subagents.
+        for_subagents: Option<&'static str>,
+    }
 
     impl Spawns for PlayedAgents {
         fn agents(&self) -> Agents {
-            Agents::new(vec!["played".to_owned()], Vec::new(), Vec::new())
+            let own = self.1.own.iter().map(|name| Known {
+                id: (*name).to_owned(),
+                name: (*name).to_owned(),
+                command: vec![name.to_lowercase()],
+                listed: false,
+                program: crate::agents::Program::Named,
+            });
+            Agents::new(vec!["played".to_owned()], own.collect(), Vec::new())
         }
 
         fn subagents(&self) -> Subagents {
             Subagents::Agent
         }
 
+        fn subagent_agent(&self) -> Option<String> {
+            self.1.for_subagents.map(str::to_owned)
+        }
+
         fn chat(
             &self,
             cwd: PathBuf,
             start: Start,
-            _: &str,
+            agent: &str,
             stage_port: Option<u16>,
             seat: Seat,
             _: Subagents,
@@ -6549,6 +6634,7 @@ mod tests {
                 setup,
                 told: instructions.map_or_default(|instructions| instructions.prompts()),
                 stage_port,
+                agent: agent.to_owned(),
             });
             Spawned {
                 agent: Agent {
@@ -7079,6 +7165,7 @@ mod tests {
                         text: "look".to_owned(),
                         title: Some((*title).to_owned()),
                         setup: Setup::default(),
+                        agent: None,
                         model: None,
                         goal: None,
                         sketch: None,
@@ -7191,6 +7278,7 @@ mod tests {
                     text: "fix it".to_owned(),
                     title: Some("Fix".to_owned()),
                     setup: Setup::default(),
+                    agent: None,
                     model: None,
                     goal: None,
                     sketch: None,
@@ -7235,6 +7323,7 @@ mod tests {
                     text: "look".to_owned(),
                     title: Some("Look".to_owned()),
                     setup: Setup::default(),
+                    agent: None,
                     model: None,
                     goal: None,
                     sketch: None,
@@ -7343,6 +7432,7 @@ mod tests {
                 text: "look".to_owned(),
                 title: Some("Look".to_owned()),
                 setup: Setup::default(),
+                agent: None,
                 model: None,
                 goal: None,
                 sketch: None,
@@ -7592,6 +7682,7 @@ mod tests {
                     text: "try".to_owned(),
                     title: Some("Try".to_owned()),
                     setup: Setup::default(),
+                    agent: None,
                     model: None,
                     goal: None,
                     sketch: Some(Sketch::Empty),
@@ -7772,6 +7863,7 @@ mod tests {
                     text: "try".to_owned(),
                     title: Some("Try".to_owned()),
                     setup: Setup::default(),
+                    agent: None,
                     model: None,
                     goal: None,
                     sketch: Some(Sketch::Project),
@@ -8705,6 +8797,7 @@ mod tests {
                 text: "ship it".to_owned(),
                 title: Some("Ship".to_owned()),
                 setup: Setup::default(),
+                agent: None,
                 model: None,
                 goal: None,
                 sketch: None,
@@ -10032,6 +10125,7 @@ mod tests {
                         text: "look".to_owned(),
                         title: Some(title.to_owned()),
                         setup: Setup::default(),
+                        agent: None,
                         model: None,
                         goal: None,
                         sketch: None,
@@ -10143,6 +10237,7 @@ mod tests {
                     text: "try".to_owned(),
                     title: Some("Try".to_owned()),
                     setup: Setup::default(),
+                    agent: None,
                     model: None,
                     goal: None,
                     sketch: Some(Sketch::Empty),
@@ -10758,7 +10853,7 @@ mod tests {
             let store = Rc::new(Store::in_memory().unwrap());
             let parent = store.add_chat(None, "Chat 1").unwrap();
             let away = store
-                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
                 .unwrap();
             let home = TempDir::new();
             let (mut daemon, mut told) = daemon_of(&store, &home);
@@ -10798,7 +10893,7 @@ mod tests {
             let store = Rc::new(Store::in_memory().unwrap());
             let parent = store.add_chat(None, "Chat 1").unwrap();
             let away = store
-                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
                 .unwrap();
             store.keep_report(away.chat(), Some("working")).unwrap();
             let home = TempDir::new();
@@ -10833,7 +10928,7 @@ mod tests {
             let store = Rc::new(Store::in_memory().unwrap());
             let parent = store.add_chat(None, "Chat 1").unwrap();
             let away = store
-                .add_chat_away(parent, None, "Copy", None, "sub", &[])
+                .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
                 .unwrap();
             store.keep_report(away.chat(), Some("heard")).unwrap();
             let home = TempDir::new();
@@ -10880,7 +10975,7 @@ mod tests {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
             .unwrap();
         // It was at work there as the last coxd went.
         store.keep_report(away.chat(), Some("working")).unwrap();
@@ -10917,7 +11012,7 @@ mod tests {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[opening(from)])
+            .add_chat_away(parent, None, "Copy", None, None, "sub", &[opening(from)])
             .unwrap();
         store.took(away, Seq::OPEN).unwrap();
         store.keep_report(away.chat(), Some("working")).unwrap();
@@ -10985,7 +11080,15 @@ mod tests {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .add_chat_away(
+                parent,
+                None,
+                "Copy",
+                None,
+                None,
+                "sub",
+                &[opening("1111111")],
+            )
             .unwrap();
         store.took(away, Seq::OPEN).unwrap();
         store.keep_report(away.chat(), Some("heard")).unwrap();
@@ -11022,7 +11125,15 @@ mod tests {
     fn opened_away(store: &Store) -> (cox_core::store::Away, ChatId) {
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .add_chat_away(
+                parent,
+                None,
+                "Copy",
+                None,
+                None,
+                "sub",
+                &[opening("1111111")],
+            )
             .unwrap();
         store
             .keep_repository(away, Path::new("/sub/shop/directories/app"))
@@ -11139,7 +11250,15 @@ mod tests {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+            .add_chat_away(
+                parent,
+                None,
+                "Copy",
+                None,
+                None,
+                "sub",
+                &[opening("1111111")],
+            )
             .unwrap();
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of(&store, &home);
@@ -11150,6 +11269,7 @@ mod tests {
             name: "Copy".to_owned(),
             folder: None,
             withheld: crate::agent::setup::Withheld::default(),
+            agent: None,
         };
         daemon.told_away(
             copy,
@@ -11697,6 +11817,7 @@ mod tests {
                 text: "look".to_owned(),
                 title: Some("Look".to_owned()),
                 setup: Setup::default(),
+                agent: None,
                 model: None,
                 goal: None,
                 sketch: None,
@@ -15475,6 +15596,7 @@ mod tests {
                 text: "look".to_owned(),
                 title: Some("Look".to_owned()),
                 setup: Setup::default(),
+                agent: None,
                 model: None,
                 goal: None,
                 sketch: None,
@@ -15795,7 +15917,15 @@ mod tests {
             let store = Rc::new(Store::in_memory().unwrap());
             let parent = store.add_chat(None, "Chat 1").unwrap();
             store
-                .add_chat_away(parent, None, "Copy", None, "sub", &[opening("1111111")])
+                .add_chat_away(
+                    parent,
+                    None,
+                    "Copy",
+                    None,
+                    None,
+                    "sub",
+                    &[opening("1111111")],
+                )
                 .unwrap();
             let home = TempDir::new();
             let (mut daemon, _told) = daemon_of(&store, &home);

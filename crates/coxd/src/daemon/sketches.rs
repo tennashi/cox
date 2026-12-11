@@ -72,7 +72,7 @@ impl Daemon {
             ("from", started.what()),
             ("what", what),
         ]);
-        let (sketch, opened) = self.open_under(key, project, &line, setup, None, None)?;
+        let (sketch, opened) = self.open_under(key, project, &line, setup, None, None, None)?;
         // Named after what it tries, not after the line Cox sends it.
         let name: String = what.chars().take(NAME_LENGTH).collect();
         let store = Rc::clone(&self.store);

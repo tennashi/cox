@@ -305,7 +305,9 @@ pub enum ChatRequest {
     /// Open a chat in the chat's project, under it in the list, or, when
     /// the standing thread asks, in the project `within` names, listed
     /// there as any of its chats; named
-    /// `title` if given, whose agent is set up as `setup` says, runs with
+    /// `title` if given, which talks to `agent`, named by its name or its
+    /// id, or else to the agent the settings name for subagents, or the
+    /// chat's own, whose agent is set up as `setup` says, runs with
     /// `model` as far as its session offers it (see
     /// [`crate::agent::model`]), works until `goal` is met if given, and
     /// gets `text` as its first line; answer how the chat goes by, or why
@@ -314,6 +316,8 @@ pub enum ChatRequest {
         text: String,
         title: Option<String>,
         setup: Setup,
+        /// Boxed, as `within` is, to keep the request small.
+        agent: Option<Box<str>>,
         model: Option<String>,
         goal: Option<Goal>,
         /// What the chat starts from when it is a sketch, working in a
@@ -640,6 +644,9 @@ pub struct OpenedChat {
     /// What it was not given of the setup asked for it, as more than the
     /// chat that opened it may do.
     pub withheld: crate::agent::setup::Withheld,
+    /// The agent it talks to, by the name the human knows it by, when it
+    /// is not left to be the one the chat that opened it talks to.
+    pub agent: Option<String>,
 }
 
 /// How a command the agent ran went.

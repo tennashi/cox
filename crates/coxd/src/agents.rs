@@ -352,6 +352,38 @@ impl Agents {
             .clone()
     }
 
+    /// The agent `named` names, as an agent or the human's settings name
+    /// one: by the id Cox keeps it by, or by the name the human knows it
+    /// by, whatever the case, the one whose id is as written first.
+    ///
+    /// # Errors
+    ///
+    /// When Cox knows no such agent, with the names of those it knows, for
+    /// who named it to choose from.
+    pub fn named_as(&self, named: &str) -> Result<Known, String> {
+        let all = self.all();
+        let named = named.trim();
+        let same = |text: &str| text.to_lowercase() == named.to_lowercase();
+        all.iter()
+            .find(|known| known.id == named)
+            .or_else(|| {
+                all.iter()
+                    .find(|known| same(&known.name) || same(&known.id))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                let known: Vec<String> = all
+                    .iter()
+                    .filter(|known| !known.command.is_empty())
+                    .map(|known| format!("`{}`", known.name))
+                    .collect();
+                format!(
+                    "Cox knows no agent `{named}`: it knows {}",
+                    known.join(", ")
+                )
+            })
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Lists> {
         self.0.lock().expect("no one panics holding it")
     }
@@ -654,6 +686,28 @@ mod tests {
         assert_eq!(named("uvx fast-agent-acp==0.10.1 -x"), "fast-agent-acp");
         assert_eq!(named("/usr/local/bin/opencode acp"), "opencode");
         assert_eq!(named("target/debug/cox-fake-agent tour"), "cox-fake-agent");
+    }
+
+    #[test]
+    fn an_agent_is_found_by_its_id_or_its_name_whatever_the_case() {
+        let agents = Agents::new(
+            args("codex-acp"),
+            Vec::new(),
+            registry(REGISTRY_JSON).unwrap(),
+        );
+        let id = |named| agents.named_as(named).map(|known| known.id);
+        assert_eq!(id("Claude Agent"), Ok("registry:claude-acp".to_owned()));
+        assert_eq!(id(" claude agent "), Ok("registry:claude-acp".to_owned()));
+        assert_eq!(id("registry:gemini"), Ok("registry:gemini".to_owned()));
+        assert_eq!(id("CODEX-ACP"), Ok("codex-acp".to_owned()));
+        assert_eq!(
+            id("Claude"),
+            Err(
+                "Cox knows no agent `Claude`: it knows `codex-acp`, `Claude Agent`, \
+                 `fast-agent`, `Gemini CLI`"
+                    .to_owned()
+            )
+        );
     }
 
     #[test]

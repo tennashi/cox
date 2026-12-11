@@ -608,6 +608,53 @@ fn editing_agents_json_lists_its_agents_with_the_one_settings_json_names_first(
 }
 
 #[gpui::test]
+fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppContext) {
+    let (_, workspace, cx) = open_window(cx, scratch::folder("settings-subagents"));
+    let _ = coxd::settings::keep("subagent_agent", None);
+    let agents = Choices::read(vec!["touch".to_owned()], None);
+    cx.update(|_, cx| cx.set_global(cox::settings::window::AppAgents(agents)));
+    click(cx, "open-settings");
+    let settings = workspace.read_with(cx, |workspace, _| {
+        workspace.settings().expect("the settings are open").clone()
+    });
+    let described = |cx: &mut VisualTestContext| {
+        settings.read_with(cx, |settings, cx| {
+            settings.agents().read(cx).described(cx).join("\n")
+        })
+    };
+    assert!(
+        described(cx).contains("subagents talk to: The agent of the chat that runs them"),
+        "{}",
+        described(cx)
+    );
+
+    // The list opens on a click, and a choice of it is kept at once.
+    click(cx, "subagents-agent");
+    click(cx, "subagents-agent-touch");
+    assert_eq!(coxd::settings::subagent_agent().as_deref(), Some("touch"));
+    assert!(
+        described(cx).contains("subagents talk to: \"touch\""),
+        "{}",
+        described(cx)
+    );
+
+    // One the human wrote that Cox does not know is said to be so.
+    coxd::settings::keep("subagent_agent", Some("Gone".into())).unwrap();
+    settings.update(cx, cox::settings::view::SettingsView::reread);
+    assert!(
+        described(cx).contains("subagents talk to: \"Gone\" (not known)"),
+        "{}",
+        described(cx)
+    );
+
+    // The first of the list names none again.
+    click(cx, "subagents-agent");
+    click(cx, "subagents-agent-openers");
+    assert_eq!(coxd::settings::subagent_agent(), None);
+    assert_eq!(coxd::settings::kept("subagent_agent"), None);
+}
+
+#[gpui::test]
 fn the_settings_name_the_search_engine(cx: &mut TestAppContext) {
     let home = scratch::folder("settings-search");
     let (_agents, workspace, cx) = open_window(cx, home.clone());
@@ -3397,7 +3444,7 @@ async fn a_chat_switched_before_anything_was_said_starts_anew(cx: &mut TestAppCo
     // A chat its agent opens talks to the same agent.
     let chats = store.chats().unwrap();
     let child = store
-        .add_chat_under(chats[0].id, None, "Chat 2", None)
+        .add_chat_under(chats[0].id, None, "Chat 2", None, None)
         .unwrap();
     assert_eq!(store.agent(child).unwrap().as_deref(), Some(SECOND_AGENT));
 }
@@ -4325,6 +4372,7 @@ async fn opened_by_an_agent<'a>(
             text: "permission".to_owned(),
             title: None,
             setup: setup.clone(),
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
@@ -4461,6 +4509,7 @@ async fn opened_on(
             text: text.to_owned(),
             title: None,
             setup: Setup::default(),
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
@@ -4598,6 +4647,7 @@ async fn a_chat_opened_by_a_chat_is_allowed_no_more_than_it(cx: &mut TestAppCont
                 },
                 ..Setup::default()
             },
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
@@ -4681,6 +4731,7 @@ async fn open_sketch(
             text: "try it".to_owned(),
             title: None,
             setup: Setup::default(),
+            agent: None,
             model: None,
             goal: None,
             sketch: Some(sketch),
@@ -4912,6 +4963,7 @@ async fn an_ended_sketch_goes_on_in_the_project(cx: &mut TestAppContext) {
             text: "help".to_owned(),
             title: None,
             setup: Setup::default(),
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
@@ -5434,6 +5486,7 @@ async fn open_child_of(
             text: text.to_owned(),
             title: None,
             setup: Setup::default(),
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
@@ -5553,6 +5606,7 @@ async fn a_subagent_goes_by_its_title_and_runs_with_the_model_asked_as_offered(
                 text: "go".to_owned(),
                 title: Some(title.to_owned()),
                 setup: Setup::default(),
+                agent: None,
                 model: Some(model.to_owned()),
                 goal: None,
                 sketch: None,
@@ -5632,6 +5686,7 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
             text: "go".to_owned(),
             title: Some("Look".to_owned()),
             setup: Setup::default(),
+            agent: None,
             model: None,
             goal: None,
             sketch: None,
