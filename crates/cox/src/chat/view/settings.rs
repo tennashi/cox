@@ -241,7 +241,7 @@ impl ChatView {
                     Program::Downloaded(download) => {
                         Some(format!("Downloads {}", download.version))
                     }
-                    Program::Named => None,
+                    Program::Named | Program::Installed(_) => None,
                 },
                 group: known.listed.then(|| REGISTRY_GROUP.to_owned()),
             })

@@ -155,11 +155,6 @@ pub fn check(command: Vec<String>, cwd: &Path) -> Checked {
 /// name, or, for a path, there, from `here` when it is relative.
 #[must_use]
 pub fn find(program: &str, path: Option<&std::ffi::OsStr>, here: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let runs = |file: &Path| {
-        std::fs::metadata(file)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    };
     if program.contains('/') {
         let file = here.join(program);
         return runs(&file).then_some(file);
@@ -167,6 +162,13 @@ pub fn find(program: &str, path: Option<&std::ffi::OsStr>, here: &Path) -> Optio
     std::env::split_paths(path?)
         .map(|folder| folder.join(program))
         .find(|file| runs(file))
+}
+
+/// Whether `file` is a program: a file that someone may run.
+pub(super) fn runs(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(file)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(test)]

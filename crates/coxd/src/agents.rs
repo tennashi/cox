@@ -13,16 +13,25 @@
 //!    archive's SHA-256 to check it by (see [`download`]). `COX_REGISTRY`
 //!    names another registry, as a mirror of one's own.
 //!
+//! An agent of the registry whose program the human installed already,
+//! as with Homebrew or `npm install -g`, runs that program, where it is
+//! on Cox's `PATH`, not one Cox fetches or downloads (see `installed.rs`).
+//! Cox looks for it as it starts, as the registry arrives, and as a chat
+//! starts its agent.
+//!
 //! An agent of the registry that runs the package one of the human's
-//! agents runs is left out, the human's being the one they set up, and
-//! the human's takes its name from the registry.
+//! agents runs, or the program one of them runs, is left out, the human's
+//! being the one they set up, and the human's takes its name from the
+//! registry.
 
 pub mod check;
 pub mod download;
+mod installed;
 pub mod line;
 pub mod listing;
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -65,6 +74,9 @@ pub enum Program {
     /// Downloaded by Cox, for an agent of the registry: the command then
     /// runs the program as the archive has it, from where Cox unpacks it.
     Downloaded(Download),
+    /// Installed by the human, for an agent of the registry, and found
+    /// here on Cox's `PATH`: the command runs it from there.
+    Installed(PathBuf),
 }
 
 impl Known {
@@ -111,7 +123,40 @@ struct Lists {
     /// The agent of the command line, if it gives one.
     command: Vec<String>,
     own: Vec<Known>,
+    /// The registry's agents, each as the registry runs it.
     listed: Vec<Known>,
+    /// The `PATH` on which the programs of the registry's agents are
+    /// looked for, empty to look for none.
+    path: OsString,
+    /// The programs of the registry's agents found installed when Cox
+    /// last looked, each by its agent's id.
+    installed: HashMap<String, installed::Found>,
+}
+
+impl Lists {
+    /// `listed`, an agent of the registry, running its program where it
+    /// was found installed, or as the registry runs it.
+    fn located(&self, listed: &Known) -> Known {
+        match self.installed.get(&listed.id) {
+            Some(found) => Known {
+                command: found.command.clone(),
+                program: Program::Installed(found.path.clone()),
+                ..listed.clone()
+            },
+            None => listed.clone(),
+        }
+    }
+
+    /// Whether `own`, one of the human's agents, runs what `listed`, an
+    /// agent of the registry, runs: its package, or its program where it
+    /// was found installed.
+    fn same(&self, own: &Known, listed: &Known) -> bool {
+        let package = runs(own).is_some_and(|package| runs(listed) == Some(package));
+        package
+            || self.installed.get(&listed.id).is_some_and(|found| {
+                program(&own.command).is_some_and(|program| Path::new(program) == found.path)
+            })
+    }
 }
 
 impl Agents {
@@ -145,7 +190,18 @@ impl Agents {
             command,
             own,
             listed,
+            path: OsString::new(),
+            installed: HashMap::new(),
         })))
+    }
+
+    /// Looks on `path`, a `PATH`, from now on, for the programs of the
+    /// registry's agents that the human installed.
+    #[must_use]
+    pub fn on_path(self, path: OsString) -> Self {
+        self.lock().path = path;
+        self.locate();
+        self
     }
 
     /// The agents of `command`, the agent of the command line, with those
@@ -168,6 +224,7 @@ impl Agents {
                 })
             });
         Self::arranged(command, named, own, listed)
+            .on_path(std::env::var_os("PATH").unwrap_or_default())
     }
 
     /// Reads `agents.json` again, as the human changed it, the agent a
@@ -232,12 +289,35 @@ impl Agents {
 
     /// Lists `listed` as the agents of the registry from now on.
     pub fn list(&self, listed: Vec<Known>) {
-        self.lock().listed = listed;
+        let path = self.lock().path.clone();
+        let installed = installed::installed(&listed, &path);
+        let mut lists = self.lock();
+        lists.listed = listed;
+        lists.installed = installed;
+    }
+
+    /// Looks again for the programs of the registry's agents that the
+    /// human installed, as one may have been installed, or taken away,
+    /// since Cox last looked. It reads the folders of the `PATH`, so it
+    /// is not for where the window draws.
+    pub fn locate(&self) {
+        let (listed, path) = {
+            let lists = self.lock();
+            (lists.listed.clone(), lists.path.clone())
+        };
+        let installed = installed::installed(&listed, &path);
+        let mut lists = self.lock();
+        // What was found is of the registry as it was looked for: one
+        // that arrived meanwhile was looked for as it was listed.
+        if lists.listed == listed && lists.path == path {
+            lists.installed = installed;
+        }
     }
 
     /// Every agent, the one a chat starts with first: the human's, which
     /// take the names the registry gives what they run, then the
-    /// registry's that run another package.
+    /// registry's that run something else, each running its program where
+    /// it was last found installed.
     #[must_use]
     pub fn all(&self) -> Vec<Known> {
         let lists = self.lock();
@@ -245,25 +325,19 @@ impl Agents {
             .own
             .iter()
             .map(|own| {
-                let named = runs(own).and_then(|package| {
-                    lists
-                        .listed
-                        .iter()
-                        .find(|listed| runs(listed) == Some(package))
-                });
+                let named = lists.listed.iter().find(|listed| lists.same(own, listed));
                 Known {
                     name: named.map_or_else(|| own.name.clone(), |listed| listed.name.clone()),
                     ..own.clone()
                 }
             })
             .collect();
-        let own: Vec<Option<&str>> = lists.own.iter().map(runs).collect();
         all.extend(
             lists
                 .listed
                 .iter()
-                .filter(|listed| runs(listed).is_none_or(|package| !own.contains(&Some(package))))
-                .cloned(),
+                .filter(|listed| !lists.own.iter().any(|own| lists.same(own, listed)))
+                .map(|listed| lists.located(listed)),
         );
         all
     }
@@ -489,17 +563,7 @@ pub fn located(command: &[String], folder: &Path) -> Vec<String> {
 #[must_use]
 pub fn unpinned(command: &[String]) -> Vec<String> {
     let mut command = command.to_vec();
-    let package = command
-        .iter()
-        .position(|word| !is_assignment(word))
-        .filter(|&at| {
-            Path::new(&command[at])
-                .file_name()
-                .and_then(|runner| runner.to_str())
-                .is_some_and(|runner| RUNNERS.contains(&runner))
-        })
-        .and_then(|runner| (runner + 1..command.len()).find(|&at| !command[at].starts_with('-')));
-    if let Some(at) = package {
+    if let Some(at) = package_at(&command) {
         let unpinned = without_version(&command[at]).to_owned();
         command[at] = unpinned;
     }
@@ -530,15 +594,18 @@ fn is_assignment(arg: &str) -> bool {
 /// The package `command` runs, with its version if it names one, when
 /// its program is a runner such as `npx`.
 fn package(command: &[String]) -> Option<&str> {
-    let mut args = command
-        .iter()
-        .map(String::as_str)
-        .skip_while(|arg| is_assignment(arg));
-    let runner = Path::new(args.next()?).file_name()?.to_str()?;
-    if !RUNNERS.contains(&runner) {
+    package_at(command).map(|at| command[at].as_str())
+}
+
+/// Where in `command` the package it runs is, when its program is a
+/// runner such as `npx`.
+fn package_at(command: &[String]) -> Option<usize> {
+    let runner = command.iter().position(|arg| !is_assignment(arg))?;
+    let name = Path::new(&command[runner]).file_name()?.to_str()?;
+    if !RUNNERS.contains(&name) {
         return None;
     }
-    args.find(|arg| !arg.starts_with('-'))
+    (runner + 1..command.len()).find(|&at| !command[at].starts_with('-'))
 }
 
 /// `package` without the version it names: `@scope/name@1.0` as

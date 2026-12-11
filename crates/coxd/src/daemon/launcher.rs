@@ -91,7 +91,10 @@ impl Spawns for Launcher {
             None => (None, None, None),
         };
         // 2. The agent, on a thread of its own, which the chat asks of the
-        // stage through what its tools ask, and hears ask of the daemon.
+        // stage through what its tools ask, and hears ask of the daemon:
+        // its program as installed now, if the human installed it since
+        // Cox last looked.
+        self.agents.locate();
         let mut agent = self.spawn(cwd, tools, meta, start, agent);
         agent.tools = asks;
         agent.chat_requests = chat_requests;

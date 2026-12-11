@@ -456,7 +456,14 @@ pub(crate) fn spawn_known(
     meta: Option<cox_acp::Meta>,
     start: Start,
 ) -> Agent {
-    tracing::info!(agent = %known.id, "starts the agent");
+    match &known.program {
+        Program::Installed(path) => {
+            tracing::info!(agent = %known.id, installed = %path.display(), "starts the agent");
+        }
+        Program::Named | Program::Downloaded(_) => {
+            tracing::info!(agent = %known.id, "starts the agent");
+        }
+    }
     let Known {
         id,
         name,
@@ -475,7 +482,7 @@ pub(crate) fn spawn_known(
                 })?;
                 crate::agents::located(&command, &installed)
             }
-            Program::Named => command,
+            Program::Named | Program::Installed(_) => command,
         };
         cox_acp::launch(command)
     };
