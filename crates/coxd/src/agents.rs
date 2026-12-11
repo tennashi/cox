@@ -52,10 +52,19 @@ pub struct Known {
     pub command: Vec<String>,
     /// Whether it is of the registry, not one of the human's.
     pub listed: bool,
-    /// Where its program is downloaded from, for an agent of the registry
-    /// whose program Cox downloads: `command` then runs the program as the
-    /// archive has it, from where Cox unpacks it.
-    pub download: Option<Download>,
+    /// How Cox comes by the program `command` runs.
+    pub program: Program,
+}
+
+/// How Cox comes by the program an agent's command runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// As the command names it: a runner such as `npx`, which fetches the
+    /// package it runs, or a program the human named.
+    Named,
+    /// Downloaded by Cox, for an agent of the registry: the command then
+    /// runs the program as the archive has it, from where Cox unpacks it.
+    Downloaded(Download),
 }
 
 impl Known {
@@ -87,7 +96,7 @@ impl Known {
             },
             command,
             listed: false,
-            download: None,
+            program: Program::Named,
         }
     }
 }
@@ -292,7 +301,7 @@ fn read_own(path: &Path) -> anyhow::Result<Vec<Known>> {
             name: own.name,
             command: own.command,
             listed: false,
-            download: None,
+            program: Program::Named,
         })
         .collect())
 }
@@ -411,13 +420,13 @@ fn registry_for(text: &str, platform: &str) -> anyhow::Result<Vec<Known>> {
         .into_iter()
         .filter_map(|listed| {
             let id = format!("registry:{}", listed.id);
-            let (command, download) = match listed.distribution {
+            let (command, program) = match listed.distribution {
                 Distribution {
                     npx: Some(package), ..
-                } => (run(&["npx", "-y"], package), None),
+                } => (run(&["npx", "-y"], package), Program::Named),
                 Distribution {
                     uvx: Some(package), ..
-                } => (run(&["uvx"], package), None),
+                } => (run(&["uvx"], package), Program::Named),
                 Distribution {
                     binary: Some(mut binaries),
                     ..
@@ -432,7 +441,7 @@ fn registry_for(text: &str, platform: &str) -> anyhow::Result<Vec<Known>> {
                         .chain([binary.cmd])
                         .chain(binary.args)
                         .collect();
-                    (command, Some(download))
+                    (command, Program::Downloaded(download))
                 }
                 _ => return None,
             };
@@ -441,7 +450,7 @@ fn registry_for(text: &str, platform: &str) -> anyhow::Result<Vec<Known>> {
                 name: listed.name,
                 command,
                 listed: true,
-                download,
+                program,
             })
         })
         .collect())
@@ -623,7 +632,7 @@ mod tests {
             name: name.to_owned(),
             command: args("my-agent --acp"),
             listed: false,
-            download: None,
+            program: Program::Named,
         };
         let ids = |agents: &Agents| -> Vec<String> {
             agents.all().into_iter().map(|known| known.id).collect()
@@ -660,7 +669,7 @@ mod tests {
             name: name.to_owned(),
             command: args("my-agent --acp"),
             listed: false,
-            download: None,
+            program: Program::Named,
         };
         let ids = |agents: &Agents| -> Vec<String> {
             agents.all().into_iter().map(|known| known.id).collect()
@@ -685,7 +694,7 @@ mod tests {
             name: "Mine".to_owned(),
             command: args("my-agent --acp"),
             listed: false,
-            download: None,
+            program: Program::Named,
         }];
         let agents = Agents::new(
             args("CLAUDE_CODE_ENABLE_TODO_TOOLS=1 npx -y @agentclientprotocol/claude-agent-acp"),
@@ -741,8 +750,8 @@ mod tests {
         assert_eq!(listed[0].id, "registry:amp-acp");
         assert_eq!(listed[0].command, args("AMP_MODE=acp ./amp acp"));
         assert_eq!(
-            listed[0].download,
-            Some(Download {
+            listed[0].program,
+            Program::Downloaded(Download {
                 version: "1.0.0".to_owned(),
                 archive: "https://example.com/amp.tar.gz".to_owned(),
                 sha256: "ab12".to_owned(),

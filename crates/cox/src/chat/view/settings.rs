@@ -29,7 +29,7 @@ use crate::ui::ellipsis::ellipsis;
 use crate::ui::menu::{ROW_HEIGHT, ROW_RADIUS};
 use crate::vim::hints::Hinted as _;
 use cox_acp::Microdollars;
-use coxd::agents::REGISTRY_GROUP;
+use coxd::agents::{Program, REGISTRY_GROUP};
 use coxd::chat::conversation::State;
 use coxd::chat::spent::Spent;
 use coxd::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
@@ -237,9 +237,12 @@ impl ChatView {
                 name: known.name,
                 // An agent whose program Cox downloads says so, as it takes
                 // a while the first time.
-                description: known
-                    .download
-                    .map(|download| format!("Downloads {}", download.version)),
+                description: match known.program {
+                    Program::Downloaded(download) => {
+                        Some(format!("Downloads {}", download.version))
+                    }
+                    Program::Named => None,
+                },
                 group: known.listed.then(|| REGISTRY_GROUP.to_owned()),
             })
             .collect();

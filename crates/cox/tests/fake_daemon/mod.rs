@@ -20,7 +20,7 @@ use cox_core::tabs::KeptTabs;
 use coxd::agent::Start;
 use coxd::agent::mcp::{ChatRequest, Ended, Ran, ToolRequest};
 use coxd::agent::setup::{Seat, Setup};
-use coxd::agents::{Agents as Choices, Known};
+use coxd::agents::{Agents as Choices, Known, Program};
 use coxd::chat::judge::Starts;
 use coxd::daemon::{Running, Spawned, Spawns};
 use coxd::settings::Subagents;
@@ -79,7 +79,7 @@ pub fn fake_choices() -> Choices {
         name: SECOND_AGENT.to_owned(),
         command: vec!["fake-second".to_owned()],
         listed: false,
-        download: None,
+        program: Program::Named,
     };
     Choices::new(vec![FIRST_AGENT.to_owned()], vec![second], Vec::new())
 }

@@ -41,7 +41,7 @@ use cox_core::settings::{Choice, Setting};
 
 use crate::agent::instructions::Instructions;
 use crate::agent::setup::{Asked, Decision, Policy, Setup};
-use crate::agents::{Known, download};
+use crate::agents::{Known, Program, download};
 use crate::chat::mention;
 use crate::process::close_on_exec;
 use crate::storage::{self, Kept};
@@ -461,21 +461,21 @@ pub(crate) fn spawn_known(
         id,
         name,
         command,
-        download,
+        program,
         ..
     } = known;
     let connect = move |told: &dyn Fn(String)| {
         anyhow::ensure!(!command.is_empty(), NO_AGENT);
         // The program of an agent of the registry that Cox downloads
         // is downloaded the first time it starts.
-        let command = match download {
-            Some(download) => {
+        let command = match program {
+            Program::Downloaded(download) => {
                 let installed = download::installed(Kept::Downloads, &id, &download, &|note| {
                     told(format!("{name}: {note}"));
                 })?;
                 crate::agents::located(&command, &installed)
             }
-            None => command,
+            Program::Named => command,
         };
         cox_acp::launch(command)
     };

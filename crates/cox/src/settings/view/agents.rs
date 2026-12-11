@@ -25,10 +25,10 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::agents::Known;
 use coxd::agents::check::{self, Checked};
 use coxd::agents::line;
 use coxd::agents::listing::Listing;
+use coxd::agents::{Known, Program};
 use coxd::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAILED, FAINT, FOREGROUND, HOVER, LINK,
     RAISED,
@@ -518,7 +518,7 @@ impl AgentsSection {
             .try_global::<AppAgents>()
             .map_or_default(|agents| agents.0.all())
             .into_iter()
-            .filter(|known| known.listed && known.download.is_none())
+            .filter(|known| known.listed && !matches!(known.program, Program::Downloaded(_)))
             .filter(|known| {
                 self.rows
                     .iter()
