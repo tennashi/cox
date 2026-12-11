@@ -687,7 +687,7 @@ async fn logged_in(
         .collect();
     let _ = events.send(AgentEvent::LoginNeeded { options, failed });
     loop {
-        match commands.recv().await {
+        match commands.recv_sent().await {
             Some(Command::LogIn(how)) => return Ok(how),
             Some(Command::Cancel) | None => anyhow::bail!("the human did not log in"),
             // A line sent, or a setting or a model set, before the agent
@@ -728,6 +728,14 @@ impl Commands {
             Some(command) => Some(command),
             None => self.received.recv().await,
         }
+    }
+
+    /// The next command the window sends, the held ones left held: for a
+    /// wait that holds what it does not take, which [`Commands::recv`]
+    /// would hand back at once, again and again, never waiting for the
+    /// command it waits for.
+    async fn recv_sent(&mut self) -> Option<Command> {
+        self.received.recv().await
     }
 }
 
@@ -1280,7 +1288,7 @@ async fn unprompted(
     }
     let _ = events.send(ask.event());
     let answer = loop {
-        match commands.recv().await {
+        match commands.recv_sent().await {
             Some(command) if ask.takes(&command) => break Some(command),
             Some(Command::Cancel) => {
                 session.cancel()?;
@@ -1695,6 +1703,60 @@ mod tests {
 
     use super::*;
     use crate::testing::TempDir;
+
+    /// How the human logged in, as `commands` tell while the agent waits
+    /// for it, having failed as `failed` tells, and the commands after,
+    /// or a panic when the wait does not end.
+    fn login_heard(mut commands: Commands, failed: Option<String>) -> (Login, Commands) {
+        let (heard, hear) = std::sync::mpsc::channel();
+        // On a thread of its own, as a wait that never ends never gives
+        // a timer the chance to end it.
+        thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let (events, _events) = unbounded_channel();
+            let login = runtime
+                .block_on(logged_in(&[], failed, &mut commands, &events))
+                .unwrap();
+            let _ = heard.send((login, commands));
+        });
+        hear.recv_timeout(Duration::from_secs(5))
+            .expect("the login is heard")
+    }
+
+    fn hello() -> Command {
+        Command::Prompt(Prompt {
+            text: "hello".to_owned(),
+            attached: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_line_sent_while_the_agent_waits_for_a_login_waits_for_the_login() {
+        let (send, received) = unbounded_channel();
+        send.send(hello()).unwrap();
+        send.send(Command::Model("pro".to_owned())).unwrap();
+        send.send(Command::LogIn(Login::Done)).unwrap();
+
+        let (login, commands) = login_heard(Commands::new(received), None);
+
+        assert_eq!(login, Login::Done);
+        assert_eq!(commands.held, [hello(), Command::Model("pro".to_owned())]);
+    }
+
+    #[test]
+    fn a_login_asked_again_is_heard_past_the_lines_held_before() {
+        let (send, received) = unbounded_channel();
+        let mut commands = Commands::new(received);
+        commands.held.push_back(hello());
+        send.send(Command::LogIn(Login::Done)).unwrap();
+
+        let (login, commands) = login_heard(commands, Some("try again".to_owned()));
+
+        assert_eq!(login, Login::Done);
+        assert_eq!(commands.held, [hello()]);
+    }
 
     #[test]
     fn a_line_runs_a_command_the_agent_named() {
