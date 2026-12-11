@@ -257,7 +257,10 @@ pub(super) struct Opening {
     name: String,
     setup: Setup,
     withheld: Withheld,
-    spec: Spec,
+    pub(super) spec: Spec,
+    /// The agent it is to talk to, as `spec` names it by its id, by the
+    /// name the human knows it by.
+    agent: Option<String>,
     machine: String,
 }
 
@@ -313,6 +316,9 @@ pub(super) struct OpenAway {
     pub text: String,
     pub title: Option<String>,
     pub setup: Setup,
+    /// The agent it talks to, as the agent that asked named it, if it
+    /// named one.
+    pub agent: Option<String>,
     pub model: Option<String>,
     pub goal: Option<Goal>,
     pub machine: String,
@@ -451,8 +457,13 @@ impl Daemon {
 
     /// What the chat `asked` opens under the chat `key` is to be, and the
     /// machines, or why it cannot open.
-    fn ready_away(&self, key: u64, asked: OpenAway) -> Result<(Opening, Rc<Machines>), String> {
+    pub(super) fn ready_away(
+        &self,
+        key: u64,
+        asked: OpenAway,
+    ) -> Result<(Opening, Rc<Machines>), String> {
         let machines = self.reaching()?;
+        let agent = self.subagent_agent(asked.agent.as_deref())?;
         let Some(listed) = machines.machine(&asked.machine) else {
             return Err(format!(
                 "the settings list no machine named `{}`",
@@ -498,7 +509,7 @@ impl Daemon {
             reject: setup.policy.reject.clone(),
             goal: asked.goal,
             model: asked.model,
-            agent: None,
+            agent: agent.as_ref().map(|agent| agent.id.clone()),
             work: Work {
                 directory: asked.worktree.directory.clone(),
                 branch: branch.to_owned(),
@@ -513,6 +524,7 @@ impl Daemon {
             setup,
             withheld,
             spec,
+            agent: agent.map(|agent| agent.name),
             machine: asked.machine,
         };
         Ok((opening, machines))
@@ -534,6 +546,7 @@ impl Daemon {
             setup,
             withheld,
             spec,
+            agent,
             machine,
         } = opening;
         let repository = match ready {
@@ -561,6 +574,7 @@ impl Daemon {
                 self.projects[project].id,
                 &name,
                 Some(&setup.to_json()),
+                spec.agent.as_deref(),
                 &machine,
                 std::slice::from_ref(&open),
             )
@@ -605,6 +619,7 @@ impl Daemon {
             name,
             folder: None,
             withheld,
+            agent,
         };
         self.tell_opening(key, machine, away, open, opened, answer);
     }
@@ -1084,7 +1099,7 @@ mod tests {
         let store = Store::in_memory().unwrap();
         let parent = store.add_chat(None, "Chat 1").unwrap();
         let away = store
-            .add_chat_away(parent, None, "Chat 2", None, "sub", &[])
+            .add_chat_away(parent, None, "Chat 2", None, None, "sub", &[])
             .unwrap();
         let work = Work {
             directory: "app".to_owned(),

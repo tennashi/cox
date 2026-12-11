@@ -2863,6 +2863,7 @@ mod tests {
                 name: "A warmer greeting.".to_owned(),
                 folder: Some("/sketches/greet-1".into()),
                 withheld: Withheld::default(),
+                agent: None,
             }));
             (sketch, what)
         });

@@ -1734,7 +1734,8 @@ impl Store {
 
     /// Keeps a new chat named `name` in `project`, or of Cox's own, which
     /// the agent of `parent` opened, with its agent set up as `setup`
-    /// says, if it said. The chat talks to the agent `parent` talks to.
+    /// says, if it said. The chat talks to `agent`, by its id, when given,
+    /// or else to the agent `parent` talks to.
     ///
     /// # Errors
     ///
@@ -1745,16 +1746,18 @@ impl Store {
         project: Option<ProjectId>,
         name: &str,
         setup: Option<&str>,
+        agent: Option<&str>,
     ) -> anyhow::Result<ChatId> {
         self.connection.execute(
             "INSERT INTO chats (project, name, created, parent, setup, agent)
-             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT agent FROM chats WHERE id = ?4))",
+             VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, (SELECT agent FROM chats WHERE id = ?4)))",
             params![
                 project.map(|project| project.0),
                 name,
                 now(),
                 parent.0,
-                setup
+                setup,
+                agent
             ],
         )?;
         Ok(ChatId(self.connection.last_insert_rowid()))
@@ -1766,17 +1769,19 @@ impl Store {
     /// # Errors
     ///
     /// When the database cannot be written, leaving it as it was.
+    #[expect(clippy::too_many_arguments, reason = "what a chat away is kept with")]
     pub fn add_chat_away(
         &self,
         parent: ChatId,
         project: Option<ProjectId>,
         name: &str,
         setup: Option<&str>,
+        agent: Option<&str>,
         machine: &str,
         owed: &[Order],
     ) -> anyhow::Result<Away> {
         let transaction = self.connection.unchecked_transaction()?;
-        let chat = self.add_chat_under(parent, project, name, setup)?;
+        let chat = self.add_chat_under(parent, project, name, setup, agent)?;
         let work = owed.iter().find_map(|order| match order {
             Order::Open(spec) => Some(&spec.work),
             _ => None,
@@ -4029,7 +4034,9 @@ mod tests {
         let child = {
             let store = Store::open(&path).unwrap();
             let parent = store.add_chat(None, "Chat 1").unwrap();
-            store.add_chat_under(parent, None, "Chat 2", None).unwrap()
+            store
+                .add_chat_under(parent, None, "Chat 2", None, None)
+                .unwrap()
         };
         assert_eq!(reports(&path), [None, None]);
 
@@ -4053,12 +4060,14 @@ mod tests {
         {
             let store = Store::open(&path).unwrap();
             let parent = store.add_chat(None, "Chat 1").unwrap();
-            store.add_chat_under(parent, None, "Chat 2", None).unwrap();
             store
-                .add_chat_under(parent, None, "Chat 3", Some(r#"{"sketch":null}"#))
+                .add_chat_under(parent, None, "Chat 2", None, None)
                 .unwrap();
             store
-                .add_chat_under(parent, None, "Chat 4", Some(r#"{"sketch":"empty"}"#))
+                .add_chat_under(parent, None, "Chat 3", Some(r#"{"sketch":null}"#), None)
+                .unwrap();
+            store
+                .add_chat_under(parent, None, "Chat 4", Some(r#"{"sketch":"empty"}"#), None)
                 .unwrap();
         }
         // As the Cox of version 29 left it.
@@ -4474,10 +4483,10 @@ mod tests {
         let notes = store.project(Path::new("/work/notes"), "notes").unwrap();
         let opener = store.add_chat(Some(app), "Chat 1").unwrap();
         store
-            .add_chat_under(opener, Some(app), "Chat 2", None)
+            .add_chat_under(opener, Some(app), "Chat 2", None, None)
             .unwrap();
         let elsewhere = store
-            .add_chat_under(opener, Some(notes), "Chat 1", None)
+            .add_chat_under(opener, Some(notes), "Chat 1", None, None)
             .unwrap();
         store
             .keep_entry(opener, 0, &Entry::Human("hello".to_owned()))
@@ -5471,8 +5480,16 @@ mod tests {
             Vec::<String>::new()
         );
         // A chat its agent opens talks to the same agent.
-        let child = store.add_chat_under(chat, None, "Chat 2", None).unwrap();
+        let child = store
+            .add_chat_under(chat, None, "Chat 2", None, None)
+            .unwrap();
         assert_eq!(store.agent(child).unwrap().as_deref(), Some("codex"));
+        // Unless it is opened to talk to another.
+        let other = store
+            .add_chat_under(chat, None, "Chat 3", None, Some("claude"))
+            .unwrap();
+        assert_eq!(store.agent(other).unwrap().as_deref(), Some("claude"));
+        assert_eq!(store.agent(chat).unwrap().as_deref(), Some("codex"));
     }
 
     #[test]
@@ -5485,6 +5502,7 @@ mod tests {
                 None,
                 "Chat 2",
                 Some(r#"{"folder":"/sketches/a-1"}"#),
+                None,
             )
             .unwrap();
         store.keep_session(chat, "session-1").unwrap();
@@ -5540,10 +5558,16 @@ mod tests {
         let cox = store.project(Path::new("/src/cox"), "cox").unwrap();
         let parent = store.add_chat(Some(cox), "Chat 1").unwrap();
         let child = store
-            .add_chat_under(parent, Some(cox), "Chat 2", Some(r#"{"stage":"look"}"#))
+            .add_chat_under(
+                parent,
+                Some(cox),
+                "Chat 2",
+                Some(r#"{"stage":"look"}"#),
+                None,
+            )
             .unwrap();
         let plain = store
-            .add_chat_under(parent, Some(cox), "Chat 3", None)
+            .add_chat_under(parent, Some(cox), "Chat 3", None, None)
             .unwrap();
 
         let chats: Vec<_> = store
@@ -5876,7 +5900,7 @@ mod tests {
     /// A copy, with nothing in it yet, of a chat that runs elsewhere.
     fn copy_in(home: &Store) -> Away {
         let parent = home.add_chat(None, "Chat 1").unwrap();
-        home.add_chat_away(parent, None, "Chat 2", None, "sub", &[])
+        home.add_chat_away(parent, None, "Chat 2", None, None, "sub", &[])
             .unwrap()
     }
 
@@ -6148,6 +6172,7 @@ mod tests {
                 None,
                 "Chat 2",
                 None,
+                None,
                 "sub",
                 std::slice::from_ref(&open),
             )
@@ -6264,7 +6289,7 @@ mod tests {
                  INSERT INTO outbox (chat, seq, owed) VALUES (2, 1, '{}');",
             )
             .unwrap();
-        home.add_chat_away(parent, None, "Chat 2", None, "sub", &[Order::Stop])
+        home.add_chat_away(parent, None, "Chat 2", None, None, "sub", &[Order::Stop])
             .unwrap_err();
         assert_eq!(home.away().unwrap(), []);
         assert_eq!(home.chats().unwrap().len(), 1, "no row without its opening");
@@ -6276,7 +6301,7 @@ mod tests {
         let project = home.project(Path::new("/work/app"), "app").unwrap();
         let parent = home.add_chat(Some(project), "Chat 1").unwrap();
         let away = home
-            .add_chat_away(parent, Some(project), "Chat 2", None, "sub", &[])
+            .add_chat_away(parent, Some(project), "Chat 2", None, None, "sub", &[])
             .unwrap();
         let chats = home.chats().unwrap();
         assert_eq!(

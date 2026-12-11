@@ -206,7 +206,7 @@ fn a_machine_a_chat_runs_on_is_dialed_again_once_its_coxd_starts_again() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .add_chat_away(parent, None, "Fix", None, None, "sub", &[])
             .unwrap();
         let machines = machines(store, relay_to(runner.homes()));
         machines.start();
@@ -237,7 +237,15 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
         // Kept here with their openings owed, which go as any order does.
         let away = |name: &str, machine: &str| {
             store
-                .add_chat_away(parent, None, name, None, machine, &[open(&from, name)])
+                .add_chat_away(
+                    parent,
+                    None,
+                    name,
+                    None,
+                    None,
+                    machine,
+                    &[open(&from, name)],
+                )
                 .unwrap()
         };
         let (kept, done, elsewhere) = (
@@ -319,7 +327,7 @@ fn a_coxd_of_an_older_build_that_lists_no_chats_is_reached_all_the_same() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .add_chat_away(parent, None, "Fix", None, None, "sub", &[])
             .unwrap();
         let machines = machines(store, relay_to(older));
         machines.reach("sub").await.unwrap();
@@ -526,7 +534,7 @@ fn a_machine_whose_coxd_greets_and_goes_is_dialed_again_each_time_later() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .add_chat_away(parent, None, "Fix", None, None, "sub", &[])
             .unwrap();
         let dialed: Arc<Mutex<Vec<Instant>>> = Arc::default();
         let relay = relay_to(goes);
@@ -567,7 +575,7 @@ fn a_machine_left_out_of_the_settings_and_listed_again_is_reached() {
         let store = Rc::new(Store::in_memory().unwrap());
         let parent = store.add_chat(None, "Parent").unwrap();
         store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[])
+            .add_chat_away(parent, None, "Fix", None, None, "sub", &[])
             .unwrap();
         let reachable = Arc::new(AtomicBool::new(false));
         let relay = relay_to(socket);
@@ -614,7 +622,15 @@ fn a_chat_its_coxd_keeps_no_more_is_told_to_the_daemon_as_gone() {
         let parent = store.add_chat(None, "Parent").unwrap();
         // Opened there once, and deleted there since, with its project.
         let away = store
-            .add_chat_away(parent, None, "Fix", None, "sub", &[open("1111111", "fix")])
+            .add_chat_away(
+                parent,
+                None,
+                "Fix",
+                None,
+                None,
+                "sub",
+                &[open("1111111", "fix")],
+            )
             .unwrap();
         store.took(away, Seq::OPEN).unwrap();
         store

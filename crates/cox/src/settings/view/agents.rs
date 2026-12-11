@@ -7,7 +7,10 @@
 //! that one. "Test" starts the agent and asks it to open a session (see
 //! [`coxd::agents::check`]), × takes it out of the list, and "Add agent"
 //! adds one of the ACP Registry, as the registry runs it, for the human to
-//! change, or one of their own.
+//! change, or one of their own. Under them, the agent the chats of
+//! subagents talk to, which `settings.json` names too: the one of the chat
+//! that runs them, until the human chooses one from the list a click on it
+//! opens.
 //!
 //! The files stay what Cox goes by: what the section keeps it writes to
 //! them at once, leaving what else they hold, and it reads them again as
@@ -47,6 +50,15 @@ pub struct AgentsSection {
     /// Why `settings.json` does not name the agent the human chose, when
     /// Cox could not keep it.
     not_named: Option<String>,
+    /// The agent `settings.json` names for the chats of subagents, as it
+    /// names it, by its name or its id.
+    for_subagents: Option<String>,
+    /// Why `settings.json` does not name the agent the human chose for
+    /// the chats of subagents, when Cox could not keep it.
+    not_named_for_subagents: Option<String>,
+    /// Whether the list of agents to choose for the chats of subagents is
+    /// open.
+    choosing: bool,
     /// Whether the list of agents to add is open.
     adding: bool,
     /// What tells the next row from the others.
@@ -95,6 +107,9 @@ impl AgentsSection {
             unreadable: None,
             default: None,
             not_named: None,
+            for_subagents: None,
+            not_named_for_subagents: None,
+            choosing: false,
             adding: false,
             next_key: 0,
             words,
@@ -108,6 +123,7 @@ impl AgentsSection {
     /// when the human edits the file.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.default = coxd::settings::agent();
+        self.for_subagents = coxd::settings::subagent_agent();
         match Listing::read() {
             Ok(listing) => {
                 self.unreadable = None;
@@ -247,6 +263,9 @@ impl AgentsSection {
         if was.is_some() && self.default == was && was.as_deref() != Some(&name) {
             self.set_default(Some(&name));
         }
+        if was.is_some() && self.for_subagents == was && was.as_deref() != Some(&name) {
+            self.set_for_subagents(Some(&name));
+        }
         // A row kept for the first time, of one of the human's, comes to
         // be the agent a new chat talks to when none is named.
         if was.is_none() && self.default.is_none() {
@@ -276,6 +295,33 @@ impl AgentsSection {
                 self.not_named = Some(format!("{error:#}"));
             }
         }
+    }
+
+    /// Names `name` in `settings.json` as the agent the chats of subagents
+    /// talk to, or names none, for each to talk to the agent of the chat
+    /// that runs it, keeping it.
+    fn set_for_subagents(&mut self, name: Option<&str>) {
+        match coxd::settings::keep_subagent_agent(name) {
+            Ok(()) => {
+                self.for_subagents = name.map(str::to_owned);
+                self.not_named_for_subagents = None;
+            }
+            Err(error) => {
+                tracing::error!("the agent the subagents' chats talk to is not kept: {error:#}");
+                self.not_named_for_subagents = Some(format!("{error:#}"));
+            }
+        }
+    }
+
+    /// The agent the chats of subagents talk to, by the name the human
+    /// knows it by, and whether Cox knows it: none while they talk to the
+    /// agent of the chat that runs them.
+    fn for_subagents(&self, cx: &App) -> Option<(String, bool)> {
+        let named = self.for_subagents.as_ref()?;
+        let known = cx
+            .try_global::<AppAgents>()
+            .and_then(|agents| agents.0.named_as(named).ok());
+        Some(known.map_or_else(|| (named.clone(), false), |known| (known.name, true)))
     }
 
     /// Makes the agent of the row of `key` the one a new chat talks to.
@@ -414,6 +460,16 @@ impl AgentsSection {
         if let Some(why) = &self.not_named {
             lines.push(format!("settings.json does not name the agent: {why}"));
         }
+        lines.push(match self.for_subagents(cx) {
+            None => format!("subagents talk to: {OPENERS}"),
+            Some((name, true)) => format!("subagents talk to: {name:?}"),
+            Some((name, false)) => format!("subagents talk to: {name:?} (not known)"),
+        });
+        if let Some(why) = &self.not_named_for_subagents {
+            lines.push(format!(
+                "settings.json does not name the subagents' agent: {why}"
+            ));
+        }
         lines
     }
 
@@ -511,6 +567,99 @@ impl AgentsSection {
             )
     }
 
+    /// The agent the chats of subagents talk to, as a button that opens
+    /// the list to choose it from, with what it is for beside it.
+    fn render_for_subagents(
+        &self,
+        words: &mut Part,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let chosen = self.for_subagents(cx);
+        let unknown = chosen.as_ref().is_some_and(|(_, known)| !known);
+        let label = chosen.map_or_else(|| OPENERS.to_owned(), |(name, _)| name);
+        let about = words.note(
+            if unknown {
+                "Cox knows no such agent, so a subagent's chat talks to the agent of the \
+                 chat that runs it."
+            } else {
+                "The chat of a subagent talks to it, unless the agent that runs it names \
+                 another."
+            },
+            if unknown { ASKING } else { FAINT },
+        );
+        div()
+            .mt_1()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(13.))
+                    .text_color(rgb(DIM))
+                    .child("Subagents talk to"),
+            )
+            .child(
+                button("subagents-agent", label, Kind::Plain)
+                    .h(px(INPUT_HEIGHT))
+                    .flex_shrink_0()
+                    .on_hint_click(cx.listener(|section, _, _, cx| {
+                        section.choosing = !section.choosing;
+                        cx.notify();
+                    })),
+            )
+            .child(about)
+    }
+
+    /// The list of agents to choose for the chats of subagents, under the
+    /// button while it is open: the agent of the chat that runs them, then
+    /// every agent Cox knows, the human's first.
+    fn render_choosing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let known: Vec<Known> = cx
+            .try_global::<AppAgents>()
+            .map_or_default(|agents| agents.0.all())
+            .into_iter()
+            .filter(|known| !known.command.is_empty())
+            .collect();
+        let choose = |name: Option<String>| {
+            cx.listener(move |section: &mut Self, _, _, cx| {
+                section.choosing = false;
+                section.set_for_subagents(name.as_deref());
+                cx.notify();
+            })
+        };
+        div()
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded(px(12.))
+            .bg(rgb(RAISED))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .child(
+                choice(
+                    "subagents-agent-openers".into(),
+                    OPENERS.to_owned(),
+                    "As a chat's agent is switched, so are the subagents it runs from then on"
+                        .to_owned(),
+                )
+                .on_hint_click(choose(None)),
+            )
+            .children(known.into_iter().map(|known| {
+                let said = if known.listed {
+                    coxd::agents::REGISTRY_GROUP.to_owned()
+                } else {
+                    line::joined(&known.command)
+                };
+                choice(
+                    format!("subagents-agent-{}", known.id).into(),
+                    known.name.clone(),
+                    said,
+                )
+                .on_hint_click(choose(Some(known.name)))
+            }))
+    }
+
     /// The list of agents to add, under "Add agent" while it is open: one
     /// of the human's own, then those of the registry not listed yet, each
     /// with the command it is kept with, which runs its program from where
@@ -528,26 +677,6 @@ impl AgentsSection {
                     .all(|row| row.kept.as_ref() != Some(&known.name))
             })
             .collect();
-        let choice = |id: SharedString, name: String, said: String| {
-            div()
-                .id(id.clone())
-                .debug_selector(move || id.to_string())
-                .px_3()
-                .py(px(6.))
-                .flex()
-                .flex_col()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(HOVER)))
-                .child(div().text_size(px(13.)).child(name))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(FAINT))
-                        .truncate()
-                        .child(said),
-                )
-        };
         div()
             .p_1()
             .flex()
@@ -588,6 +717,33 @@ impl AgentsSection {
                 }))
             }))
     }
+}
+
+/// What the chats of subagents talk to while the settings name no agent
+/// for them.
+const OPENERS: &str = "The agent of the chat that runs them";
+
+/// A choice of a list the section opens, which says `name`, and `said`
+/// under it, and a test finds by `id`.
+fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .px_3()
+        .py(px(6.))
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(HOVER)))
+        .child(div().text_size(px(13.)).child(name))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(FAINT))
+                .truncate()
+                .child(said),
+        )
 }
 
 /// Whether `word` sets a variable of the environment, as `NAME=value`.
@@ -639,7 +795,14 @@ impl Render for AgentsSection {
             "A row is kept on Enter or as you leave it; Test tries it out.",
             FAINT,
         );
-        let adding = self.adding;
+        let for_subagents = self.render_for_subagents(&mut words, cx);
+        let not_named_for_subagents = self.not_named_for_subagents.as_ref().map(|why| {
+            words.note(
+                &format!("Cox cannot name the agent the subagents' chats talk to: {why}"),
+                FAILED,
+            )
+        });
+        let (adding, choosing) = (self.adding, self.choosing);
         div()
             .flex()
             .flex_col()
@@ -681,5 +844,8 @@ impl Render for AgentsSection {
                     )
                     .when(adding, |section| section.child(self.render_adding(cx)))
             })
+            .child(for_subagents)
+            .when(choosing, |section| section.child(Self::render_choosing(cx)))
+            .children(not_named_for_subagents)
     }
 }

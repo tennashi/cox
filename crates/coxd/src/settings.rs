@@ -20,7 +20,9 @@
 //! words typed in the stage's + menu are searched with, as `{"search":
 //! "https://duckduckgo.com/?q=%s"}` (see [`SearchEngine`]), and where a
 //! chat's agent runs its subagents, as `{"subagents": "chats"}` (see
-//! [`Subagents`]), and the other machines whose Cox may run chats for
+//! [`Subagents`]), and the agent the chat of a subagent talks to, as
+//! `{"subagent_agent": "Claude Agent"}` (see [`subagent_agent`]), and
+//! the other machines whose Cox may run chats for
 //! this one, as `{"machines": [{"name": "sub", "ssh": "pon-work-sub"}]}`
 //! (see [`Machine`]), and whether the standing thread is told of the
 //! chats that end or ask, as `{"standing": {"chats": false}}` (see
@@ -70,6 +72,10 @@ pub struct Saved {
     /// chat whose session starts from now on: a chat keeps what its
     /// session started with.
     pub subagents: Subagents,
+    /// The agent the chat of a subagent talks to, by its name or its id,
+    /// when the agent that runs it names none, if the human named one: or
+    /// else the agent of the chat that runs it.
+    pub subagent_agent: Option<String>,
     /// The other machines whose Cox may run chats for this one, in the
     /// order the human listed them.
     pub machines: Vec<Machine>,
@@ -471,6 +477,14 @@ impl Saved {
             tracing::error!("\"subagents\" is neither \"agent\" nor \"chats\"");
             Subagents::Agent
         });
+        let subagent_agent = match value.get("subagent_agent") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(agent)) if !agent.trim().is_empty() => Some(agent.trim().to_owned()),
+            Some(_) => {
+                tracing::error!("\"subagent_agent\" is not the name of an agent");
+                None
+            }
+        };
         let machines = match value.get("machines") {
             None | Some(Value::Null) => Vec::new(),
             Some(listed) => Machine::listed(listed),
@@ -489,6 +503,7 @@ impl Saved {
             vim,
             search,
             subagents,
+            subagent_agent,
             machines,
             standing,
         })
@@ -669,6 +684,30 @@ pub fn keep_agent(agent: Option<&str>) -> anyhow::Result<()> {
     keep_in(
         &file,
         "agent",
+        agent.map(|agent| Value::String(agent.to_owned())),
+    )
+}
+
+/// The agent the chat of a subagent talks to when the agent that runs it
+/// names none: what `settings.json` names, as `{"subagent_agent": "Claude
+/// Agent"}`, if it names one.
+#[must_use]
+pub fn subagent_agent() -> Option<String> {
+    Saved::read().subagent_agent
+}
+
+/// Keeps `agent`, by its name, as the agent the chat of a subagent talks
+/// to when the agent that runs it names none, or, with none, names none,
+/// for it to talk to the agent of the chat that runs it, in this Cox's
+/// `settings.json`.
+///
+/// # Errors
+///
+/// When Cox has no place to keep it, or the file cannot be read as
+/// settings or written.
+pub fn keep_subagent_agent(agent: Option<&str>) -> anyhow::Result<()> {
+    keep(
+        "subagent_agent",
         agent.map(|agent| Value::String(agent.to_owned())),
     )
 }
@@ -885,6 +924,23 @@ mod tests {
             br#"{"subagents": true}"#,
         ] {
             assert_eq!(Saved::parse(bytes).unwrap().subagents, Subagents::Agent);
+        }
+    }
+
+    #[test]
+    fn the_agent_of_the_subagents_chats_is_the_one_the_human_names() {
+        let named = |bytes: &[u8]| Saved::parse(bytes).unwrap().subagent_agent;
+        assert_eq!(
+            named(br#"{"subagent_agent": " Claude Agent "}"#).as_deref(),
+            Some("Claude Agent")
+        );
+        for bytes in [
+            &b"{}"[..],
+            br#"{"subagent_agent": null}"#,
+            br#"{"subagent_agent": " "}"#,
+            br#"{"subagent_agent": 3}"#,
+        ] {
+            assert_eq!(named(bytes), None);
         }
     }
 

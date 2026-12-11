@@ -135,7 +135,9 @@ pub(super) fn agent_tool() -> Value {
             before, as to follow up on its report, or to resume it once it was stopped or cut \
             off, use agent_continue, which has that subagent go on in its own chat, with what \
             it did so far; run a new one only for new work. To stop one, call agent_stop, \
-            giving its title. {NOT_CLAUDES_OWN} {WORKS}, so two that change files at once may collide, unless \
+            giving its title. {NOT_CLAUDES_OWN} The subagent's chat talks to the agent this chat \
+            talks to, or to the one the human's settings name for subagents, unless `agent` \
+            names another, as when the human asks for the work to go to one. {WORKS}, so two that change files at once may collide, unless \
             `worktree` or `sketch` gives it a folder of its own. Beside the Agent tool's arguments, \
             Cox's own say how the subagent is set up: `context` is told to it after the \
             project's instructions; `tools` names which of Cox's tools it gets, all of them \
@@ -196,6 +198,16 @@ pub(super) fn agent_tool() -> Value {
                         it, such as \"opus\" or \"sonnet\", with an effort after it if you \
                         will, as \"opus xhigh\". It is set when the subagent's agent offers \
                         it; the answer says when it does not.",
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "The agent the subagent's chat talks to, of those Cox \
+                        knows, by its name as the human sees it, such as \"Claude Agent\", \
+                        whatever the case, or by its id: the one the human's settings name \
+                        for subagents, or else the one this chat talks to, unless given. \
+                        Give it only when the human, or your instructions, ask for an \
+                        agent. When Cox knows none of that name, the call fails, and says \
+                        which it knows. `model` is then one of that agent's.",
                 },
                 "run_in_background": {
                     "type": "boolean",
@@ -636,6 +648,7 @@ pub(super) async fn agent(
             text: prompt,
             title: description,
             setup,
+            agent: string(arguments, "agent")?.map(String::into_boxed_str),
             model: model.clone(),
             goal,
             sketch,
@@ -647,7 +660,7 @@ pub(super) async fn agent(
         .await
         .map_err(|_| "the chat closed while the subagent's opened".to_owned())??;
     let (number, name) = (opened.number, &opened.name);
-    let mut notes = notes(&opened, sketch);
+    let mut notes = notes(&opened, sketch, away.is_some());
     notes.extend(away);
     if background {
         let listed = project.map_or_else(
@@ -935,16 +948,30 @@ pub(super) async fn agent_stop(
 }
 
 /// What the agent is told of the subagent's chat beside its report: the
-/// folder it works in, as a sketch, and what it was not given.
-fn notes(opened: &OpenedChat, sketch: Option<Sketch>) -> Vec<String> {
+/// agent it talks to, when it is not left to be the opener's, the folder
+/// it works in, as a sketch, and what it was not given. One that runs on
+/// another machine, as `away` says, talks to that agent only where that
+/// machine's Cox knows it.
+fn notes(opened: &OpenedChat, sketch: Option<Sketch>, away: bool) -> Vec<String> {
     let sketched = sketch.zip(opened.folder.as_ref()).map(|(sketch, folder)| {
         crate::workflow::SKETCH_OPENED.say(&[
             ("folder", &folder.display().to_string()),
             ("from", sketch.what()),
         ])
     });
-    sketched
+    let talks = opened.agent.as_ref().map(|agent| {
+        if away {
+            format!(
+                "It talks to the agent `{agent}` if that machine's Cox knows it, or else to \
+                 the agent a chat starts with there."
+            )
+        } else {
+            format!("It talks to the agent `{agent}`.")
+        }
+    });
+    talks
         .into_iter()
+        .chain(sketched)
         .chain(withheld(&opened.withheld))
         .collect()
 }
@@ -1112,6 +1139,7 @@ mod tests {
                         text,
                         title,
                         setup,
+                        agent,
                         model,
                         goal,
                         sketch,
@@ -1124,6 +1152,7 @@ mod tests {
                             text,
                             title,
                             setup,
+                            agent,
                             model,
                             goal,
                             sketch,
@@ -1193,6 +1222,7 @@ mod tests {
             name: "Review the parser".to_owned(),
             folder: None,
             withheld: Withheld::default(),
+            agent: None,
         }
     }
 
@@ -1469,6 +1499,49 @@ mod tests {
                 .is_some_and(|context| context.ends_with("---\nmodel: \"opus\"\n---\nnew")),
             "{setup:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn asks_for_the_agent_named_and_says_which_the_chat_talks_to() {
+        let (chats, asked) = unbounded_channel();
+        let window = window(
+            asked,
+            OpenedChat {
+                agent: Some("Claude Agent".to_owned()),
+                ..opened(4)
+            },
+            vec![Waited::default()],
+        );
+
+        let (error, told) = call(
+            json!({ "prompt": "Review it.", "agent": " claude agent ", "model": "opus" }),
+            Path::new("/nowhere"),
+            &chats,
+        )
+        .await;
+
+        assert!(!error, "{told}");
+        assert_eq!(
+            told,
+            "The subagent \"Review the parser\" ended its turn and said nothing.\n\nIt talks \
+             to the agent `Claude Agent`."
+        );
+        drop(chats);
+        let heard = window.await.unwrap();
+        let [ChatRequest::OpenChat { agent, model, .. }, _] = &heard[..] else {
+            panic!("the window was asked {} times", heard.len());
+        };
+        assert_eq!(agent.as_deref(), Some("claude agent"));
+        assert_eq!(model.as_deref(), Some("opus"));
+
+        let (chats, _asked) = unbounded_channel();
+        let (error, _) = call(
+            json!({ "prompt": "go", "agent": 3 }),
+            Path::new("/"),
+            &chats,
+        )
+        .await;
+        assert!(error, "an agent is named by a string");
     }
 
     #[tokio::test]
@@ -2063,6 +2136,7 @@ mod tests {
             name: "Fix the cart".to_owned(),
             folder: None,
             withheld: crate::agent::setup::Withheld::default(),
+            agent: None,
         };
         let stands = Waited {
             unreachable: Some(

@@ -86,6 +86,7 @@ Every key is optional. Paths may be absolute or start with `~`.
   "vim": true,
   "search": "https://duckduckgo.com/?q=%s",
   "subagents": "chats",
+  "subagent_agent": "Claude Agent",
   "standing": {"chats": false},
   "machines": [{"name": "sub", "ssh": "pon-work-sub", "permissions": "acceptEdits"}]
 }
@@ -111,6 +112,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `vim` | `true` makes the keys work as in Vim. See [Vim's keys](#vims-keys). | `false` |
 | `search` | The search engine: the address of its results, from `http://` or `https://`, with `%s` where the words go. Cox searches with it for the words typed in a page's address line, as a browser does (a `?` first searches for whatever follows), in the menu of the stage's +, and after Vim's `:open` or `:tabopen`. One without `%s` is not used. | `https://www.google.com/search?q=%s` |
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
+| `subagent_agent` | The agent the chat of a subagent talks to, when a chat's agent runs one with Cox's `agent` tool: one of your agents or of the ACP Registry, by its name, whatever the case, as the settings screen lists it under "Subagents talk to". The agent that runs the subagent can name another, as the `agent` argument of the tool. One Cox does not know is left out, and Cox's log says so. On another machine, the chat talks to it if that machine's Cox knows it too. | The agent of the chat that runs the subagent |
 | `standing.chats` | `false` stops the standing thread from being woken on the chats that end a turn or ask you something. A change applies at once, without a restart. See [As chats end or ask](#as-chats-end-or-ask). | `true` |
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 

@@ -1317,7 +1317,7 @@ mod tests {
             .unwrap();
         let parent = home.add_chat(None, "Parent").unwrap();
         let away = home
-            .add_chat_away(parent, None, "Copy", None, "sub", &[])
+            .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
             .unwrap();
 
         let read = runner.since(chat, Rev::default()).unwrap();
