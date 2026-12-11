@@ -1,6 +1,6 @@
 //! The fake provider the tests run in-process: an OAuth authorization
-//! server on a port of this Mac (hyper, plain HTTP), as strict as the
-//! real ones where it matters.
+//! server and an MCP server over Streamable HTTP, on a port of this Mac
+//! (hyper, plain HTTP), as strict as the real ones where it matters.
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -36,8 +36,12 @@ pub struct Like {
     pub renews: Renews,
     /// How long an access token lasts, in seconds, as the provider says.
     pub expires_in: Option<u64>,
-    /// Says nothing of authorizing: an open server.
+    /// Says nothing of authorizing, and takes every message with no
+    /// token: an open server.
     pub open: bool,
+    /// Answers `tools/call` as a stream of events, with a notification
+    /// before the result.
+    pub streams: bool,
     /// Where its metadata says the browser authorizes, in place of its
     /// own `/authorize`.
     pub authorizes_at: Option<&'static str>,
@@ -87,6 +91,10 @@ struct State {
     /// How many tokens it made, which numbers them.
     made: usize,
     renewals: usize,
+    /// The MCP sessions it has not forgotten.
+    sessions: HashSet<String>,
+    /// How many sessions it opened, which numbers them.
+    opened: usize,
 }
 
 /// What a code was given for, which its exchange must match.
@@ -100,8 +108,9 @@ type Answer = (StatusCode, Value);
 
 impl Provider {
     /// Starts one that knows the client `id` with `secret`, serving the
-    /// metadata and `/token`, which checks the PKCE verifier, the
-    /// redirect and the secret.
+    /// metadata, `/token`, which checks the PKCE verifier, the redirect
+    /// and the secret, and `/mcp`, which wants a token that works and the
+    /// id of its session, and has one tool, `echo`.
     ///
     /// # Panics
     ///
@@ -121,6 +130,8 @@ impl Provider {
             refresh: HashSet::new(),
             made: 0,
             renewals: 0,
+            sessions: HashSet::new(),
+            opened: 0,
         }));
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let served = Arc::clone(&state);
@@ -218,10 +229,21 @@ impl Provider {
         state.refresh.clear();
     }
 
+    /// Forgets every session, so the next message is answered 404.
+    pub fn forget_sessions(&self) {
+        self.state().sessions.clear();
+    }
+
     /// How often the token endpoint renewed.
     #[must_use]
     pub fn renewals(&self) -> usize {
         self.state().renewals
+    }
+
+    /// How many sessions were opened.
+    #[must_use]
+    pub fn sessions(&self) -> usize {
+        self.state().opened
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -248,8 +270,14 @@ async fn serve(listener: tokio::net::TcpListener, state: Arc<Mutex<State>>) {
     }
 }
 
+/// The version of MCP the provider speaks.
+const VERSION: &str = "2025-06-18";
+
+/// What the provider answers: the body is whole when it is sent.
+type Answered = Response<Full<Bytes>>;
+
 /// Answers one request.
-async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Response<Full<Bytes>> {
+async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Answered {
     let (parts, body) = request.into_parts();
     let body = body
         .collect()
@@ -259,18 +287,140 @@ async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Response<Fu
     let (status, said) = match (&parts.method, parts.uri.path()) {
         (&Method::GET, path) if path.starts_with("/.well-known/") => state.metadata(path),
         (&Method::POST, "/token") => state.token(&parts.headers, &body),
+        (&Method::POST, "/mcp") => return state.mcp(&parts.headers, &body),
+        (&Method::DELETE, "/mcp") => {
+            if let Some(session) = text(&parts.headers, "mcp-session-id") {
+                state.sessions.remove(session);
+            }
+            (StatusCode::OK, json!({}))
+        }
         _ => (StatusCode::NOT_FOUND, json!({ "error": "not_found" })),
     };
-    let mut response = Response::new(Full::new(Bytes::from(said.to_string())));
+    said_as(status, "application/json", said.to_string())
+}
+
+/// The answer `status` with `body`, of the type `kind`.
+fn said_as(status: StatusCode, kind: &'static str, body: String) -> Answered {
+    let mut response = Response::new(Full::new(Bytes::from(body)));
     *response.status_mut() = status;
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("application/json"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, header::HeaderValue::from_static(kind));
     response
 }
 
+/// The header `name` of `headers`, as text.
+fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name)?.to_str().ok()
+}
+
+/// The JSON-RPC error `message` for the request `id`, with `status`.
+fn failed(status: StatusCode, id: &Value, code: i64, message: &str) -> Answered {
+    let error =
+        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
+    said_as(status, "application/json", error.to_string())
+}
+
 impl State {
+    /// The MCP server's answer to the message `body`, sent with
+    /// `headers`.
+    fn mcp(&mut self, headers: &HeaderMap, body: &[u8]) -> Answered {
+        let bearer = text(headers, "authorization").and_then(|sent| sent.strip_prefix("Bearer "));
+        if !self.like.open && !bearer.is_some_and(|bearer| self.access.contains(bearer)) {
+            let mut refused = failed(
+                StatusCode::UNAUTHORIZED,
+                &Value::Null,
+                -32001,
+                "missing_authorization_header",
+            );
+            let challenge = format!(
+                "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\"",
+                self.origin
+            );
+            if let Ok(challenge) = header::HeaderValue::from_str(&challenge) {
+                refused
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, challenge);
+            }
+            return refused;
+        }
+        let accepts = text(headers, "accept").unwrap_or_default();
+        if !(accepts.contains("application/json") && accepts.contains("text/event-stream")) {
+            return failed(
+                StatusCode::NOT_ACCEPTABLE,
+                &Value::Null,
+                -32600,
+                "accept both",
+            );
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(body) else {
+            return failed(StatusCode::BAD_REQUEST, &Value::Null, -32700, "no JSON");
+        };
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = message.get("method").and_then(Value::as_str);
+        let result = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        if method == Some("initialize") {
+            self.opened += 1;
+            let session = format!("session-{}", self.opened);
+            let hello = result(json!({
+                "protocolVersion": VERSION,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "fake", "version": "1" },
+            }));
+            let mut answered = said_as(StatusCode::OK, "application/json", hello.to_string());
+            if let Ok(session) = header::HeaderValue::from_str(&session) {
+                answered.headers_mut().insert("mcp-session-id", session);
+            }
+            self.sessions.insert(session);
+            return answered;
+        }
+        let session = text(headers, "mcp-session-id");
+        if !session.is_some_and(|session| self.sessions.contains(session)) {
+            return failed(StatusCode::NOT_FOUND, &id, -32001, "Session not found");
+        }
+        if text(headers, "mcp-protocol-version") != Some(VERSION) {
+            return failed(
+                StatusCode::BAD_REQUEST,
+                &id,
+                -32600,
+                "Unsupported protocol version",
+            );
+        }
+        let (Some(method), false) = (method, id.is_null()) else {
+            // A notification, or the client's response.
+            return said_as(StatusCode::ACCEPTED, "application/json", String::new());
+        };
+        let said = match method {
+            "ping" => result(json!({})),
+            "tools/list" => result(json!({ "tools": [{
+                "name": "echo",
+                "description": "Says what it is told.",
+                "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } },
+            }] })),
+            "tools/call" => {
+                let said = &message["params"]["arguments"]["text"];
+                let echoed = result(json!({
+                    "content": [{ "type": "text", "text": said }],
+                    "isError": false,
+                }));
+                if self.like.streams {
+                    let heard = json!({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/message",
+                        "params": { "level": "info", "data": "heard" },
+                    });
+                    let stream = format!(
+                        ": the stream opens\n\nevent: message\ndata: {heard}\n\nevent: message\ndata: {echoed}\n\n"
+                    );
+                    return said_as(StatusCode::OK, "text/event-stream", stream);
+                }
+                echoed
+            }
+            _ => return failed(StatusCode::OK, &id, -32601, "Method not found"),
+        };
+        said_as(StatusCode::OK, "application/json", said.to_string())
+    }
+
     /// The metadata at `path`, of the resource or of the authorization
     /// server, unless the provider says nothing of authorizing.
     fn metadata(&self, path: &str) -> Answer {
