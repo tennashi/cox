@@ -512,7 +512,10 @@ impl AgentsSection {
     }
 
     /// The list of agents to add, under "Add agent" while it is open: one
-    /// of the human's own, then those of the registry not listed yet.
+    /// of the human's own, then those of the registry not listed yet, each
+    /// with the command it is kept with, which runs its program from where
+    /// the human installed it, when Cox found it there. One whose program
+    /// Cox downloads has no command to keep.
     fn render_adding(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let listed: Vec<Known> = cx
             .try_global::<AppAgents>()
