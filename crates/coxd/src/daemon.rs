@@ -1214,6 +1214,21 @@ pub fn start(
     }
 }
 
+/// Tells the daemon on `internal` how the MCP servers of `mcp.json`
+/// stand each time `rows` says they changed, for the window to be told,
+/// until either is gone.
+async fn tell_mcp(
+    mut rows: tokio::sync::watch::Receiver<Vec<crate::mcp::Row>>,
+    internal: UnboundedSender<Internal>,
+) {
+    while rows.changed().await.is_ok() {
+        let rows = rows.borrow_and_update().clone();
+        if internal.send(Internal::Mcp { rows }).is_err() {
+            return;
+        }
+    }
+}
+
 /// Every slot whose conversation coxd follows, whatever it is: the chats
 /// listed, those put away, and the standing thread. For what is done to
 /// each conversation, as following how it stands and telling how it
@@ -1567,6 +1582,9 @@ impl Daemon {
         .measured_by(self.telemetry.clone());
         machines.start();
         self.machines = Some(Rc::new(machines));
+        if let Some(mcp) = self.spawns.mcp() {
+            tokio::task::spawn_local(tell_mcp(mcp.rows(), self.internal.clone()));
+        }
         let (_, no_away) = unbounded_channel();
         let mut away_heard = self.away_heard.take().unwrap_or(no_away);
         // The chats whose turn the last coxd went under go on, and the
