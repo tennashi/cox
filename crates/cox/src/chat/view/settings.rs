@@ -29,7 +29,7 @@ use crate::ui::ellipsis::ellipsis;
 use crate::ui::menu::{ROW_HEIGHT, ROW_RADIUS};
 use crate::vim::hints::Hinted as _;
 use cox_acp::Microdollars;
-use coxd::agents::REGISTRY_GROUP;
+use coxd::agents::{Program, REGISTRY_GROUP};
 use coxd::chat::conversation::State;
 use coxd::chat::spent::Spent;
 use coxd::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
@@ -235,11 +235,7 @@ impl ChatView {
             .map(|known| Choice {
                 id: known.id,
                 name: known.name,
-                // An agent whose program Cox downloads says so, as it takes
-                // a while the first time.
-                description: known
-                    .download
-                    .map(|download| format!("Downloads {}", download.version)),
+                description: program_said(known.program),
                 group: known.listed.then(|| REGISTRY_GROUP.to_owned()),
             })
             .collect();
@@ -510,6 +506,42 @@ fn thousands(number: u64) -> String {
         said.push(digit);
     }
     said
+}
+
+/// What the choice of an agent says of its program: that Cox downloads
+/// it, as that takes a while the first time, or where it runs it from,
+/// when it is one the human installed.
+fn program_said(program: Program) -> Option<String> {
+    match program {
+        Program::Named => None,
+        Program::Downloaded(download) => Some(format!("Downloads {}", download.version)),
+        Program::Installed(path) => Some(format!("Installed: {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use coxd::agents::{Download, Program};
+
+    use super::program_said;
+
+    #[test]
+    fn an_agents_choice_says_where_its_program_is_installed_or_that_cox_downloads_it() {
+        assert_eq!(
+            program_said(Program::Installed("/opt/homebrew/bin/gemini".into())).as_deref(),
+            Some("Installed: /opt/homebrew/bin/gemini")
+        );
+        let download = Download {
+            version: "1.2.3".to_owned(),
+            archive: "https://example.com/opencode.zip".to_owned(),
+            sha256: "ab12".to_owned(),
+        };
+        assert_eq!(
+            program_said(Program::Downloaded(download)).as_deref(),
+            Some("Downloads 1.2.3")
+        );
+        assert_eq!(program_said(Program::Named), None);
+    }
 }
 
 #[cfg(test)]
