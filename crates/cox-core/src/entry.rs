@@ -184,8 +184,9 @@ pub enum Entry {
     /// The agent asks the human to log in, one of the ways of `options`.
     Login {
         options: Vec<LoginOption>,
-        /// Why the way the human chose last failed, when the agent asks
-        /// again after one did.
+        /// Why the human is not logged in, as far as the agent said: why
+        /// the way they chose last failed, or else what the agent said as
+        /// it refused them, as of an account it does not take.
         failed: Option<String>,
         /// The way chosen, once the human chose one.
         chosen: Option<usize>,
