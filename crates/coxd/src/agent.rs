@@ -43,6 +43,7 @@ use crate::agent::instructions::Instructions;
 use crate::agent::setup::{Asked, Decision, McpTool, Policy, Setup};
 use crate::agents::{Known, Program, download};
 use crate::chat::mention;
+use crate::mcp::Allows;
 use crate::process::close_on_exec;
 use crate::storage::{self, Kept};
 
@@ -364,13 +365,15 @@ impl Drop for AgentThread {
 /// may block, as while it downloads the agent's program, telling the human
 /// what it does on the way with the function it is given, and returns the
 /// transport to the agent, which works in `cwd`, an absolute path, gets the
-/// tools of `mcp_servers`, has its session asked for with `meta` if given,
+/// tools of `mcp_servers`, those of `mcp.json`'s among them called without
+/// asking as `allows` says, has its session asked for with `meta` if given,
 /// and starts as `start` says. What the agent side says is said in the
 /// span `spawn` is called in, such as its chat's.
 pub fn spawn<T: Transport + Send + 'static>(
     connect: impl FnOnce(&dyn Fn(String)) -> anyhow::Result<T> + Send + 'static,
     cwd: PathBuf,
     mcp_servers: Vec<McpServer>,
+    allows: Allows,
     meta: Option<cox_acp::Meta>,
     start: Start,
 ) -> Agent {
@@ -381,7 +384,10 @@ pub fn spawn<T: Transport + Send + 'static>(
         Start::Again { .. } => Vec::new(),
     };
     let setup = start.setup().cloned();
-    let policy = setup.as_ref().map_or_default(|setup| setup.policy.clone());
+    let deputy = Deputy {
+        policy: setup.as_ref().map_or_default(|setup| setup.policy.clone()),
+        allows,
+    };
     let (commands, received) = unbounded_channel();
     let (sent, events) = unbounded_channel();
     let (stop, stopped) = oneshot::channel();
@@ -412,7 +418,7 @@ pub fn spawn<T: Transport + Send + 'static>(
                 let outcome = runtime.block_on(
                     async {
                         tokio::select! {
-                            outcome = run(connect, opening, start, &policy, received, &sent) => outcome,
+                            outcome = run(connect, opening, start, &deputy, received, &sent) => outcome,
                             // Dropping the connection kills the agent.
                             _ = stopped => Ok(()),
                         }
@@ -447,13 +453,15 @@ const NO_AGENT: &str = "Cox was opened without an agent command, and settings.js
     \"@agentclientprotocol/claude-agent-acp\"]}]";
 
 /// Starts `known`, working in `cwd`, an absolute path, with the tools of
-/// `tools`, its session asked for with `meta` if given, as `start` says:
-/// a chat's agent, or one with no chat, such as the judge of a goal, or
+/// `tools`, those of `mcp.json`'s among them called without asking as
+/// `allows` says, its session asked for with `meta` if given, as `start`
+/// says: a chat's agent, or one with no chat, such as the judge of a goal, or
 /// the agent that translates the wiki (see [`crate::translate`]).
 pub(crate) fn spawn_known(
     known: Known,
     cwd: PathBuf,
     tools: Vec<McpServer>,
+    allows: Allows,
     meta: Option<cox_acp::Meta>,
     start: Start,
 ) -> Agent {
@@ -487,7 +495,7 @@ pub(crate) fn spawn_known(
         };
         cox_acp::launch(command)
     };
-    spawn(connect, cwd, tools, meta, start)
+    spawn(connect, cwd, tools, allows, meta, start)
 }
 
 /// What the human handed, as blocks of the prompt: what it says, with
@@ -510,7 +518,7 @@ async fn run<T: Transport + Send + 'static>(
     connect: impl FnOnce(&dyn Fn(String)) -> anyhow::Result<T> + Send + 'static,
     opening: cox_acp::Opening,
     start: Start,
-    policy: &Policy,
+    deputy: &Deputy,
     commands: UnboundedReceiver<Command>,
     events: &UnboundedSender<AgentEvent>,
 ) -> anyhow::Result<()> {
@@ -555,7 +563,7 @@ async fn run<T: Transport + Send + 'static>(
             let mut went_on = false;
             while let Some(command) = between_turns(
                 &mut session,
-                policy,
+                deputy,
                 &settings,
                 &mut commands,
                 events,
@@ -587,7 +595,7 @@ async fn run<T: Transport + Send + 'static>(
                         take_turn(
                             &mut session,
                             prompt,
-                            policy,
+                            deputy,
                             &settings,
                             &mut commands,
                             events,
@@ -920,7 +928,7 @@ fn unsent(prompt: &Prompt) -> String {
 async fn take_turn(
     session: &mut Session,
     prompt: impl IntoIterator<Item = Block>,
-    policy: &Policy,
+    deputy: &Deputy,
     settings: &Mutex<Vec<cox_acp::Setting>>,
     commands: &mut Commands,
     events: &UnboundedSender<AgentEvent>,
@@ -932,7 +940,7 @@ async fn take_turn(
         let Some(Ended { how, later }) = take_one_turn(
             session,
             prompt.clone(),
-            policy,
+            deputy,
             settings,
             commands,
             events,
@@ -1007,7 +1015,7 @@ struct Ended {
 async fn take_one_turn(
     session: &mut Session,
     prompt: Vec<Block>,
-    policy: &Policy,
+    deputy: &Deputy,
     settings: &Mutex<Vec<cox_acp::Setting>>,
     commands: &mut Commands,
     events: &UnboundedSender<AgentEvent>,
@@ -1065,10 +1073,10 @@ async fn take_one_turn(
             ask.answer(None)?;
             continue;
         }
-        // The setup's policy answers a permission request in the human's
-        // place, when it has an answer and the agent offers it.
+        // The deputy answers a permission request in the human's place,
+        // when it has an answer and the agent offers it.
         if let Ask::Permission(request) = &ask
-            && let Some(chosen) = decided(policy, request)
+            && let Some(chosen) = decided(deputy, request)
         {
             send(decided_event(request, chosen));
             ask.answer(Some(Command::Answer(PermissionAnswer::Select(chosen))))?;
@@ -1238,7 +1246,7 @@ fn decided_event(request: &cox_acp::PermissionRequest, chosen: usize) -> AgentEv
 /// of it since the last turn, as `went_on` tells, says so.
 async fn between_turns(
     session: &mut Session,
-    policy: &Policy,
+    deputy: &Deputy,
     settings: &Mutex<Vec<cox_acp::Setting>>,
     commands: &mut Commands,
     events: &UnboundedSender<AgentEvent>,
@@ -1263,21 +1271,21 @@ async fn between_turns(
                 if going_on && !std::mem::replace(went_on, true) {
                     let _ = events.send(AgentEvent::WentOn);
                 }
-                unprompted(session, update, policy, settings, commands, events).await?;
+                unprompted(session, update, deputy, settings, commands, events).await?;
             }
         }
     }
 }
 
 /// Passes on `update`, which the agent sent while no turn ran, as it went
-/// on by itself. A permission request is answered as `policy` says, or
+/// on by itself. A permission request is answered as `deputy` says, or
 /// as the human does, and a question as the human does, as in a turn: a line they send meanwhile goes once
 /// they have, and asking to stop stops what the agent does, which ends
 /// as a turn stopped does.
 async fn unprompted(
     session: &mut Session,
     update: Update,
-    policy: &Policy,
+    deputy: &Deputy,
     settings: &Mutex<Vec<cox_acp::Setting>>,
     commands: &mut Commands,
     events: &UnboundedSender<AgentEvent>,
@@ -1290,7 +1298,7 @@ async fn unprompted(
         Err(ask) => ask,
     };
     if let Ask::Permission(request) = &ask
-        && let Some(chosen) = decided(policy, request)
+        && let Some(chosen) = decided(deputy, request)
     {
         let _ = events.send(decided_event(request, chosen));
         return ask.answer(Some(Command::Answer(PermissionAnswer::Select(chosen))));
@@ -1352,18 +1360,41 @@ async fn steer(
 
 /// What a tool call shows, made ready for the window here, on the agent
 /// side, where working out a large change does not hold up the window.
-/// The option of `request` that `policy` chooses, if it has an answer to
+/// What answers an agent's permission requests in the human's place: the
+/// policy of the chat's setup, the default one with none, then what
+/// `mcp.json` allows of its servers' tools.
+struct Deputy {
+    policy: Policy,
+    allows: Allows,
+}
+
+impl Deputy {
+    /// What it says of the permission request `asked`, or `None` when
+    /// the human is to be asked: what the policy says, so that a pattern
+    /// of its `reject` wins, or else to allow a call of a tool that
+    /// `mcp.json` allows.
+    fn decide(&self, asked: Asked<'_>) -> Option<Decision> {
+        self.policy.decide(asked).or_else(|| {
+            asked
+                .tool
+                .is_some_and(|tool| self.allows.allows(tool))
+                .then_some(Decision::Allow)
+        })
+    }
+}
+
+/// The option of `request` that `deputy` chooses, if it has an answer to
 /// such a request, and the agent offers an option that means it: to allow
-/// once, or to reject once. The policy never answers for always: it is
-/// the setup's to keep, not the agent's.
-fn decided(policy: &Policy, request: &cox_acp::PermissionRequest) -> Option<usize> {
+/// once, or to reject once. It never answers for always: that is the
+/// setup's, and `mcp.json`'s, to keep, not the agent's.
+fn decided(deputy: &Deputy, request: &cox_acp::PermissionRequest) -> Option<usize> {
     let asked = Asked {
         title: request.title().unwrap_or_default(),
         kind: request.kind(),
         locations: request.locations(),
         tool: McpTool::read(request.raw_input(), request.meta()),
     };
-    let kind = match policy.decide(asked)? {
+    let kind = match deputy.decide(asked)? {
         Decision::Allow => PermissionKind::AllowOnce,
         Decision::Reject => PermissionKind::RejectOnce,
     };
@@ -1712,6 +1743,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::agent::setup::Seat;
     use crate::testing::TempDir;
 
     /// How the human logged in, as `commands` tell while the agent waits
@@ -2030,6 +2062,156 @@ mod tests {
         assert_eq!(opened(start, false), (Opened::New, Vec::new()));
     }
 
+    /// What is said in the human's place of a call of `tool` of the MCP
+    /// server `server`, in a chat at `seat` set up with `policy`, while
+    /// `mcp.json` lists `servers`, as each agent seen to say which tool
+    /// a call is of asks for it: Antigravity CLI, in the call's raw
+    /// input, and another, in the `_meta` of the request's tool call.
+    fn decided_of(
+        (policy, servers, seat): (&Policy, &serde_json::Value, Seat),
+        server: &str,
+        tool: &str,
+    ) -> [Option<Decision>; 2] {
+        let deputy = Deputy {
+            policy: policy.clone(),
+            allows: Allows::listing(servers, seat),
+        };
+        let raw_input =
+            serde_json::json!({ "Arguments": {}, "ServerName": server, "ToolName": tool });
+        let meta = serde_json::json!({
+            "mcp": { "server": server, "tool": tool },
+            "is_mcp_tool_call": true,
+        });
+        let antigravity = deputy.decide(Asked {
+            title: &format!("MCP Tool {tool}"),
+            kind: Some(cox_acp::ToolKind::Execute),
+            locations: &[],
+            tool: McpTool::read(Some(&raw_input), None),
+        });
+        let other = deputy.decide(Asked {
+            title: &format!("{server}_{tool}"),
+            kind: Some(cox_acp::ToolKind::Other),
+            locations: &[],
+            tool: McpTool::read(None, meta.as_object()),
+        });
+        [antigravity, other]
+    }
+
+    /// An `mcp.json` whose Slack allows its tools that read and search,
+    /// beside a server that allows none.
+    fn slack_reads() -> serde_json::Value {
+        serde_json::json!({
+            "slack": { "command": "slack-mcp", "allow": ["slack_read_*", "slack_search_*"] },
+            "github": { "command": "github-mcp" },
+        })
+    }
+
+    #[test]
+    fn a_call_of_a_tool_mcp_json_allows_is_allowed_and_any_other_is_asked() {
+        let (none, listed) = (Policy::default(), slack_reads());
+        let chat = (&none, &listed, Seat::Project);
+        let allowed = [Some(Decision::Allow); 2];
+
+        assert_eq!(decided_of(chat, "slack", "slack_read_channel"), allowed);
+        assert_eq!(decided_of(chat, "slack", "slack_search_public"), allowed);
+        assert_eq!(decided_of(chat, "slack", "slack_send_message"), [None; 2]);
+        assert_eq!(
+            decided_of(chat, "github", "slack_read_channel"),
+            [None; 2],
+            "a server with no `allow`"
+        );
+        assert_eq!(
+            decided_of(chat, "gitlab", "slack_read_channel"),
+            [None; 2],
+            "a server mcp.json does not list"
+        );
+        let every = serde_json::json!({ "slack": { "command": "slack-mcp", "allow": ["*"] } });
+        assert_eq!(
+            decided_of(
+                (&none, &every, Seat::Project),
+                "slack",
+                "slack_send_message"
+            ),
+            allowed
+        );
+    }
+
+    #[test]
+    fn a_pattern_of_the_setup_that_rejects_a_call_mcp_json_allows_wins() {
+        let listed = slack_reads();
+        let rejects = Policy {
+            reject: vec!["*slack_read_channel".to_owned()],
+            ..Policy::default()
+        };
+        let chat = (&rejects, &listed, Seat::Project);
+
+        assert_eq!(
+            decided_of(chat, "slack", "slack_read_channel"),
+            [Some(Decision::Reject); 2]
+        );
+        assert_eq!(
+            decided_of(chat, "slack", "slack_read_thread"),
+            [Some(Decision::Allow); 2]
+        );
+    }
+
+    #[test]
+    fn a_server_the_chat_is_not_handed_allows_nothing_there() {
+        let none = Policy::default();
+        let listed = serde_json::json!({
+            "slack": { "command": "slack-mcp", "allow": ["*"], "chats": ["standing"] },
+        });
+        let at = |seat| decided_of((&none, &listed, seat), "slack", "slack_read_channel");
+
+        assert_eq!(at(Seat::Standing), [Some(Decision::Allow); 2]);
+        assert_eq!(at(Seat::Project), [None; 2]);
+        assert_eq!(at(Seat::Home), [None; 2]);
+    }
+
+    #[test]
+    fn a_title_alone_does_not_say_a_call_is_of_a_tool_mcp_json_allows() {
+        let deputy = Deputy {
+            policy: Policy::default(),
+            allows: Allows::listing(&slack_reads(), Seat::Project),
+        };
+
+        for title in [
+            "slack_read_channel",
+            "slack_slack_read_channel",
+            "mcp__slack__slack_read_channel",
+            "MCP Tool slack_read_channel",
+        ] {
+            for kind in [
+                None,
+                Some(cox_acp::ToolKind::Execute),
+                Some(cox_acp::ToolKind::Other),
+            ] {
+                let asked = Asked {
+                    kind,
+                    ..Asked::titled(title)
+                };
+                assert_eq!(deputy.decide(asked), None, "{title} as {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_with_no_chat_is_allowed_no_tool_of_mcp_json() {
+        let deputy = Deputy {
+            policy: Policy::default(),
+            allows: Allows::none(),
+        };
+        let raw_input =
+            serde_json::json!({ "ServerName": "slack", "ToolName": "slack_read_channel" });
+
+        let asked = Asked {
+            tool: McpTool::read(Some(&raw_input), None),
+            ..Asked::titled("MCP Tool slack_read_channel")
+        };
+
+        assert_eq!(deputy.decide(asked), None);
+    }
+
     /// Whether process `pid` is still running: there, and not a zombie.
     fn running(pid: &str) -> bool {
         let output = std::process::Command::new("ps")
@@ -2065,6 +2247,7 @@ mod tests {
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
+            Allows::none(),
             None,
             Start::New {
                 instructions: None,
@@ -2106,6 +2289,7 @@ done"#,
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
+            Allows::none(),
             None,
             Start::New {
                 instructions: None,
@@ -2282,6 +2466,7 @@ done"#,
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
+            Allows::none(),
             None,
             Start::New {
                 instructions: None,
@@ -2317,6 +2502,7 @@ done"#,
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
+            Allows::none(),
             None,
             Start::New {
                 instructions: None,
@@ -2355,6 +2541,7 @@ done"#,
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
+            Allows::none(),
             None,
             Start::New {
                 instructions: None,

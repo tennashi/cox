@@ -4,7 +4,9 @@
 //! client Cox is to its provider, where the provider sends the browser
 //! back, and the scopes to ask for; a program's has its command on one
 //! line, as a shell takes it (see [`coxd::agents::line`]), and its
-//! environment as `NAME=value` words. Both say which chats get it. Enter
+//! environment as `NAME=value` words. Both say which chats get it, and
+//! which of its tools their agents call without asking, as patterns of
+//! the tools' names (see [`listing::Allowed`]). Enter
 //! keeps a row, as the keyboard leaving it does once it has a name and an
 //! address or a command; × takes it out of the list, and "Add server"
 //! adds one of either kind.
@@ -73,20 +75,22 @@ enum Field {
     Scopes,
     Command,
     Env,
+    Allow,
 }
 
 impl Field {
     /// What a remote server is told by, down its row.
-    const REMOTE: [Self; 5] = [
+    const REMOTE: [Self; 6] = [
         Self::Url,
         Self::ClientId,
         Self::Secret,
         Self::Redirect,
         Self::Scopes,
+        Self::Allow,
     ];
 
     /// What a program is told by, down its row.
-    const STDIO: [Self; 2] = [Self::Command, Self::Env];
+    const STDIO: [Self; 3] = [Self::Command, Self::Env, Self::Allow];
 
     /// What the row calls it, beside its input.
     fn label(self) -> &'static str {
@@ -98,6 +102,7 @@ impl Field {
             Self::Scopes => "Scopes",
             Self::Command => "Command",
             Self::Env => "Environment",
+            Self::Allow => "Allowed tools",
         }
     }
 
@@ -111,6 +116,7 @@ impl Field {
             Self::Scopes => "Those the server offers",
             Self::Command => "program arguments…",
             Self::Env => "NAME=value …",
+            Self::Allow => "read_* search_*: asked for the rest",
         }
     }
 
@@ -124,6 +130,7 @@ impl Field {
             Self::Scopes => "mcp-scopes",
             Self::Command => "mcp-command",
             Self::Env => "mcp-env",
+            Self::Allow => "mcp-allow",
         }
     }
 }
@@ -189,7 +196,7 @@ impl Typed {
     /// What the inputs of the row of `entry` hold when they hold what
     /// `mcp.json` says.
     fn of(entry: &Entry) -> Self {
-        let texts = match &entry.kind {
+        let mut texts = match &entry.kind {
             Kind::Remote(remote) => {
                 let id = match &remote.client {
                     Client::Given { id, .. } => id.clone(),
@@ -222,6 +229,7 @@ impl Typed {
                 vec![line::joined(&command), line::joined(&env)]
             }
         };
+        texts.push(entry.allow.patterns().join(" "));
         Self {
             name: entry.name.as_str().to_owned(),
             texts,
@@ -654,6 +662,11 @@ fn entry(fields: &[Field], typed: &Typed, secret: Option<&str>) -> Result<Entry,
     };
     let mut said = Map::new();
     said.insert("chats".to_owned(), chats_written(typed.chats));
+    let allow: Vec<&str> = text(Field::Allow)
+        .split([' ', ','])
+        .filter(|pattern| !pattern.is_empty())
+        .collect();
+    said.insert("allow".to_owned(), json!(allow));
     if fields.contains(&Field::Url) {
         let mut oauth = Map::new();
         for (key, field) in [
@@ -856,7 +869,10 @@ impl McpSection {
         let inputs: Vec<(Field, Entity<LineInput>)> = fields
             .iter()
             .map(|field| {
-                let wraps = matches!(field, Field::Command | Field::Env | Field::Scopes);
+                let wraps = matches!(
+                    field,
+                    Field::Command | Field::Env | Field::Scopes | Field::Allow
+                );
                 (*field, line_input(field.placeholder(), wraps, cx))
             })
             .collect();
@@ -1617,7 +1633,7 @@ mod tests {
     fn a_name_of_capitals_is_refused_as_it_is_kept() {
         let typed = |name: &str| Typed {
             name: name.to_owned(),
-            texts: vec!["/bin/echo".to_owned(), String::new()],
+            texts: vec!["/bin/echo".to_owned(), String::new(), String::new()],
             chats: Seats::ALL,
         };
 

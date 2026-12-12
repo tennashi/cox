@@ -286,7 +286,14 @@ fn talk(card: &Card, context: &str, lines: &Receiver<String>, told: &Mutex<Told>
         instructions: None,
         setup: Some(setup),
     };
-    let mut agent = crate::agent::spawn_known(known, card.folder.clone(), Vec::new(), None, start);
+    let mut agent = crate::agent::spawn_known(
+        known,
+        card.folder.clone(),
+        Vec::new(),
+        crate::mcp::Allows::none(),
+        None,
+        start,
+    );
     while let Ok(prompt) = lines.recv() {
         told.lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -529,6 +536,7 @@ fn tried_on(tried: &Try, last: Option<&Path>) -> Tried {
                 agents.of(None),
                 tried.folder.clone(),
                 Vec::new(),
+                crate::mcp::Allows::none(),
                 None,
                 start,
             );

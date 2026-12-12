@@ -144,9 +144,12 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
     let mut by_hand = listed();
     by_hand["version"] = json!(1);
     by_hand["mcpServers"]["slack"]["note"] = json!("mine");
+    by_hand["mcpServers"]["slack"]["allow"] = json!(["slack_read_*"]);
     by_hand["mcpServers"]["slack"]["oauth"]["audience"] = json!("x");
     std::fs::write(file(), by_hand.to_string()).unwrap();
     settings.update(cx, SettingsView::reread);
+    let said = described(cx, &settings);
+    assert!(said.contains("Allowed tools \"slack_read_*\""), "{said}");
     fill(cx, "mcp-scopes-0", "search:read.public, chat:write");
     fill(cx, "mcp-redirect-0", "http://localhost:8080/callback");
     cx.simulate_keystrokes("enter");
@@ -165,6 +168,7 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
                 "audience": "x",
             },
             "chats": ["home", "standing"],
+            "allow": ["slack_read_*"],
             "note": "mine",
         } } })
     );
@@ -191,7 +195,9 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-async fn a_program_is_added_with_its_command_and_environment(cx: &mut TestAppContext) {
+async fn a_program_is_added_with_its_command_environment_and_allowed_tools(
+    cx: &mut TestAppContext,
+) {
     let (_workspace, settings, cx) = open_settings(cx);
 
     click(cx, "add-mcp-server");
@@ -230,8 +236,29 @@ async fn a_program_is_added_with_its_command_and_environment(cx: &mut TestAppCon
     })
     .await;
 
+    fill(cx, "mcp-allow-0", "echo_read_*, echo_search_*");
+    cx.simulate_keystrokes("enter");
+
+    assert_eq!(
+        listed()["mcpServers"]["echo"]["allow"],
+        json!(["echo_read_*", "echo_search_*"])
+    );
+    let said = described(cx, &settings);
+    assert!(
+        said.contains("Allowed tools \"echo_read_* echo_search_*\""),
+        "{said}"
+    );
+    assert!(!said.contains("(not kept)"), "{said}");
+
     fill(cx, "mcp-command-0", "/bin/echo");
     fill(cx, "mcp-env-0", "");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        listed()["mcpServers"]["echo"]["allow"],
+        json!(["echo_read_*", "echo_search_*"]),
+        "another field changed"
+    );
+    fill(cx, "mcp-allow-0", "");
     cx.simulate_keystrokes("enter");
     click(cx, "mcp-chats-project-0");
 

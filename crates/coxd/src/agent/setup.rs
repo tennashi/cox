@@ -3,7 +3,8 @@
 //! own tools it gets, whether it gets the tools that drive the stage, and
 //! which of its permission requests Cox answers in the human's place. A
 //! chat the human opens has no setup: its agent gets every tool, and the
-//! human answers every request but those for Cox's own tools.
+//! human answers every request but those for Cox's own tools, and for
+//! the tools `mcp.json` allows.
 //!
 //! The policy answers the agent's permission requests by what they ask
 //! for: a request that matches a pattern in `allow` is allowed once, one
@@ -36,6 +37,11 @@
 //! [`McpTool`]), never off the title. The tool that runs a command is
 //! left out: it runs whatever it is given, so it is asked like any
 //! command.
+//!
+//! A call of a tool of a server of `mcp.json` the policy says nothing
+//! of: the agent's side then allows it when the server's `allow` there
+//! has a pattern for the tool's name (see [`crate::mcp::Allows`]), so a
+//! pattern in `reject` wins over that too.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -733,7 +739,7 @@ fn inside(path: &Path, folder: &Path) -> bool {
 
 /// Whether `text` is what `pattern` says, where `*` stands for any run
 /// of characters.
-fn matches(pattern: &str, text: &str) -> bool {
+pub(crate) fn matches(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
     let Some(first) = parts.next() else {
         return text.is_empty();

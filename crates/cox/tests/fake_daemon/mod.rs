@@ -23,6 +23,7 @@ use coxd::agent::setup::{Seat, Setup};
 use coxd::agents::{Agents as Choices, Known, Program};
 use coxd::chat::judge::Starts;
 use coxd::daemon::{Running, Spawned, Spawns};
+use coxd::mcp::Allows;
 use coxd::settings::Subagents;
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable, IntoElement, ParentElement as _, Render,
@@ -115,7 +116,8 @@ pub struct Fakes {
     pub ran: Shared<Vec<String>>,
     /// Where the settings say a chat's agent runs its subagents.
     pub subagents: Subagents,
-    /// The MCP servers of `mcp.json`, which the settings screen asks of
+    /// The MCP servers of `mcp.json`, which say which of their tools a
+    /// chat's agent calls without asking, and which the settings screen asks of
     /// through the daemon, when a test starts them.
     pub mcp: Option<coxd::mcp::Mcp>,
 }
@@ -165,7 +167,7 @@ impl Spawns for FakeSpawns {
         start: Start,
         _: &str,
         _: Option<u16>,
-        _: Seat,
+        seat: Seat,
         subagents: Subagents,
         _: bool,
     ) -> Spawned {
@@ -188,10 +190,15 @@ impl Spawns for FakeSpawns {
         };
         let only = start.setup().and_then(|setup| setup.tools.as_deref());
         let meta = Some(coxd::daemon::session_meta(subagents, only, true));
+        let allows = fakes
+            .mcp
+            .as_ref()
+            .map_or_else(Allows::none, |mcp| mcp.allows(seat));
         let mut spawned = coxd::agent::spawn(
             move |_| Ok(agent.connect()),
             cwd,
             fakes.mcp_servers.clone(),
+            allows,
             meta,
             start,
         );
@@ -223,7 +230,14 @@ impl Spawns for FakeSpawns {
         Rc::new(move |cwd, start| {
             let agent = Arc::new(FakeAgent::default());
             agents.borrow_mut().push(Arc::clone(&agent));
-            coxd::agent::spawn(move |_| Ok(agent.connect()), cwd, Vec::new(), None, start)
+            coxd::agent::spawn(
+                move |_| Ok(agent.connect()),
+                cwd,
+                Vec::new(),
+                Allows::none(),
+                None,
+                start,
+            )
         })
     }
 }

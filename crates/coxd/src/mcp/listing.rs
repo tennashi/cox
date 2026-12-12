@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value, json};
 
-use crate::agent::setup::Seat;
+use crate::agent::setup::{Seat, matches};
 use crate::agent::tools::COXS_OWN;
 
 /// Where a provider sends the browser back when an entry names no
@@ -38,7 +38,8 @@ const NAME_AT_MOST: usize = 32;
 ///                "oauth": { "client_id": "123.456", "client_secret": "…",
 ///                           "redirect": "http://localhost:8271/callback",
 ///                           "scopes": ["search:read.public"] },
-///                "chats": ["standing", "home"] },
+///                "chats": ["standing", "home"],
+///                "allow": ["slack_read_*", "slack_search_*"] },
 ///     "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"],
 ///                 "env": { "GITHUB_TOKEN": "…" } } } }
 /// ```
@@ -146,6 +147,8 @@ pub struct Entry {
     pub name: Name,
     /// Which chats get it.
     pub chats: Seats,
+    /// Which of its tools those chats' agents call without asking.
+    pub allow: Allowed,
     /// What it is.
     pub kind: Kind,
 }
@@ -163,6 +166,7 @@ impl Entry {
             return Err(Flaw::new("It is not an object."));
         };
         let chats = Seats::parse(entry.get("chats"))?;
+        let allow = Allowed::parse(entry.get("allow"))?;
         let kind = match (entry.get("url"), entry.get("command")) {
             (Some(_), Some(_)) => {
                 return Err(Flaw::new(
@@ -177,7 +181,12 @@ impl Entry {
                 ));
             }
         };
-        Ok(Self { name, chats, kind })
+        Ok(Self {
+            name,
+            chats,
+            allow,
+            kind,
+        })
     }
 
     /// Writes what it says into `entry`, an object of `mcp.json`, taking
@@ -188,6 +197,7 @@ impl Entry {
             Some(chats) => entry.insert("chats".to_owned(), json!(chats)),
             None => entry.remove("chats"),
         };
+        set_or_remove(entry, "allow", &self.allow.0, self.allow.0.is_empty());
         match &self.kind {
             Kind::Remote(remote) => {
                 for stdio in ["command", "args", "env"] {
@@ -595,6 +605,42 @@ impl Seats {
     }
 }
 
+/// The tools of a server that are called without asking the human:
+/// `"allow"`, a list of patterns of tools' names as the server lists
+/// them, where `*` stands for any run of characters, so that `["*"]` is
+/// every tool. Absent, or empty, it is none: a tool no pattern matches
+/// is asked of the human. It holds in every chat that gets the server,
+/// after the `reject` patterns of the chat's setup had their say (see
+/// [`crate::agent::setup`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Allowed(Vec<String>);
+
+impl Allowed {
+    /// The tools `allow`, an entry's value of that name, says.
+    fn parse(allow: Option<&Value>) -> Result<Self, Flaw> {
+        let Some(allow) = allow else {
+            return Ok(Self::default());
+        };
+        texts(allow)
+            .filter(|patterns| patterns.iter().all(|pattern| !pattern.is_empty()))
+            .map(Self)
+            .ok_or_else(|| Flaw::new("Its `allow` is not a list of patterns of tools' names."))
+    }
+
+    /// Whether a call of the tool the server lists as `tool` is allowed
+    /// without asking.
+    #[must_use]
+    pub fn allows(&self, tool: &str) -> bool {
+        self.0.iter().any(|pattern| matches(pattern, tool))
+    }
+
+    /// The patterns, as `allow` lists them.
+    #[must_use]
+    pub fn patterns(&self) -> &[String] {
+        &self.0
+    }
+}
+
 /// A secret of `mcp.json`, or a token. Its `Debug` says only that it is
 /// one, so that no log holds it by accident.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -696,6 +742,7 @@ mod tests {
 
         assert_eq!(entry.name.as_str(), "server");
         assert_eq!(entry.chats, Seats::ALL);
+        assert_eq!(entry.allow, Allowed::default());
         let Kind::Remote(remote) = entry.kind else {
             panic!("no remote server");
         };
@@ -792,6 +839,28 @@ mod tests {
         assert!(flawed(json!({ "command": "npx", "args": "-y" })).contains("`args`"));
         assert!(flawed(json!({ "command": "npx", "env": { "A": 1 } })).contains("`env`"));
         assert!(flawed(json!({ "command": "npx", "chats": ["phone"] })).contains("`chats`"));
+        assert!(flawed(json!({ "command": "npx", "allow": "*" })).contains("`allow`"));
+        assert!(flawed(json!({ "command": "npx", "allow": ["read_*", 1] })).contains("`allow`"));
+        assert!(flawed(json!({ "command": "npx", "allow": [""] })).contains("`allow`"));
+    }
+
+    #[test]
+    fn the_tools_a_pattern_of_allow_matches_are_allowed_and_no_other() {
+        let allow = |allow: Value| {
+            parsed(&json!({ "command": "npx", "allow": allow }))
+                .unwrap()
+                .allow
+        };
+
+        let reads = allow(json!(["slack_read_*", "slack_search_*"]));
+        assert!(reads.allows("slack_read_channel"));
+        assert!(reads.allows("slack_search_public"));
+        assert!(!reads.allows("slack_send_message"));
+        assert!(!reads.allows("read_channel"), "the whole name is matched");
+        assert!(allow(json!(["*"])).allows("slack_send_message"));
+        assert!(!allow(json!([])).allows("slack_read_channel"));
+        let none = parsed(&json!({ "command": "npx" })).unwrap().allow;
+        assert!(!none.allows("slack_read_channel"));
     }
 
     #[test]
@@ -868,6 +937,7 @@ mod tests {
                 "url": "https://mcp.slack.com/mcp",
                 "oauth": { "client_id": "3.4", "redirect": "http://localhost:8080/callback" },
                 "chats": ["standing"],
+                "allow": ["slack_read_*"],
             }),
         )
         .unwrap();
@@ -890,6 +960,7 @@ mod tests {
                             "audience": "x",
                         },
                         "chats": ["standing"],
+                        "allow": ["slack_read_*"],
                         "note": "mine",
                     },
                 },
@@ -924,6 +995,7 @@ mod tests {
                 "url": "https://example.com/mcp",
                 "oauth": { "redirect": "http://localhost:8271/callback" },
                 "chats": "all",
+                "allow": [],
             }),
         )
         .unwrap();
