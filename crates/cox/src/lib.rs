@@ -17,6 +17,8 @@
 //!   the human sets as it changes.
 //! - [`notices`] tells the human of chats that need them while they look
 //!   elsewhere.
+//! - `responsible` has macOS hold the window responsible for itself,
+//!   whatever started it.
 //! - [`restart`] restarts the window alone, or with coxd, and tells the
 //!   human which a build installed since needs.
 //! - [`inspect`] answers for the window to an agent that debugs Cox, on a
@@ -45,6 +47,8 @@ pub mod inspect;
 #[cfg(target_os = "macos")]
 pub mod login_item;
 pub mod notices;
+#[cfg(target_os = "macos")]
+pub mod responsible;
 pub mod restart;
 pub mod settings;
 pub mod stage;

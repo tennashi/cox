@@ -206,6 +206,7 @@
    "claims": [
     "cox/app",
     "cox/restart",
+    "cox/responsible",
     "cox/login_item",
     "cox/notices",
     "cox/busy",
