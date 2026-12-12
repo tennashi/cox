@@ -248,6 +248,12 @@ pub struct Row {
     /// How many agents are connected to its relay now; none for a server
     /// the agents run themselves, which coxd does not see.
     pub sessions: usize,
+    /// Why the last session an agent asked of it could not be opened, in
+    /// brief, if it could not: the server's own words, when it refused.
+    /// Apart from how it stands, since a server that takes no token, or
+    /// whose tokens are kept, can refuse a session all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unopened: Option<String>,
 }
 
 /// How a server stands, as the human is shown. Worked out from what the
