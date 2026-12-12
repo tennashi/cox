@@ -86,6 +86,11 @@ pub const NEVER_SENT: &[(&str, &str)] = &[
         crate::agent::mcp::ASKED,
         "the same, as the stage carries it out",
     ),
+    (
+        "coxd::mcp",
+        "what the MCP servers the human lists, and their providers, say, and their addresses, \
+         whose path or query may hold a key",
+    ),
 ];
 
 /// The span a chat's agent runs in, whose `id` is the chat's number.
@@ -798,6 +803,7 @@ mod tests {
             tracing::error!(target: "cox::agent::mcp::wire", "a page's text");
             tracing::warn!(target: "cox::agent::mcp::asks", "asks the stage to type");
             tracing::warn!(target: "cox::stage::asked", "the stage types");
+            tracing::warn!(target: "coxd::mcp::relay", "what a server said");
             tracing::error!(target: "cox_acp::wired", "another target of the crate");
         });
 
@@ -811,7 +817,8 @@ mod tests {
                 "cox_acp::stderr",
                 "cox::agent::mcp::wire",
                 "cox::agent::mcp::asks",
-                "cox::stage::asked"
+                "cox::stage::asked",
+                "coxd::mcp"
             ]
         );
     }

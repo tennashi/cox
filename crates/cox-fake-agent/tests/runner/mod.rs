@@ -52,6 +52,7 @@ impl Runner {
                     path: std::env::var_os("PATH").unwrap_or_default(),
                     exe: None,
                     dial: None,
+                    mcp: None,
                 };
                 coxd::daemon::process::run(
                     &socket,

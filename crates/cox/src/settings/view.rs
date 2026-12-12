@@ -8,7 +8,8 @@
 //! kept (see [`coxd::settings::keep_home`]), and the window opens the chats in no
 //! project there from then on. Under it are the folders of the human's
 //! workflow and wiki (see [`folder`]), the agents they run (see
-//! [`agents`]), the language servers of the code tabs (see [`servers`]),
+//! [`agents`]), the MCP servers every agent is handed (see [`mcp`]), the
+//! language servers of the code tabs (see [`servers`]),
 //! the language they read in (see [`translation`]), whether the keys
 //! work as in Vim (see [`keys`]), the engine the stage searches with
 //! (see [`search`]), and the code a phone
@@ -22,6 +23,7 @@
 mod agents;
 mod folder;
 mod keys;
+mod mcp;
 mod phone;
 mod search;
 mod servers;
@@ -42,6 +44,8 @@ use gpui::{
 use self::agents::AgentsSection;
 use self::folder::FolderField;
 use self::keys::KeysSection;
+pub use self::mcp::Asked;
+use self::mcp::McpSection;
 use self::phone::PhoneSection;
 pub use self::phone::UnpairPhones;
 use self::search::SearchSection;
@@ -113,6 +117,7 @@ pub struct SettingsView {
     workflow: Entity<FolderField>,
     wiki: Entity<FolderField>,
     agents: Entity<AgentsSection>,
+    mcp: Entity<McpSection>,
     servers: Entity<ServersSection>,
     translation: Entity<TranslationSection>,
     keys: Entity<KeysSection>,
@@ -123,7 +128,7 @@ pub struct SettingsView {
     /// What has the keyboard while the human selects the words.
     focus: FocusHandle,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl SettingsView {
@@ -138,6 +143,7 @@ impl SettingsView {
         });
         let words = Words::default();
         let phone = cx.new(|_| PhoneSection::new(words.clone()));
+        let mcp = cx.new(|cx| McpSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -146,6 +152,7 @@ impl SettingsView {
                 view.keep_typed(cx);
             }),
             cx.subscribe(&phone, |_, _, UnpairPhones, cx| cx.emit(UnpairPhones)),
+            cx.subscribe(&mcp, |_, _, Asked(ask), cx| cx.emit(Asked(ask.clone()))),
         ];
         Self {
             home,
@@ -176,6 +183,7 @@ impl SettingsView {
                 )
             }),
             agents: cx.new(|cx| AgentsSection::new(words.clone(), cx)),
+            mcp,
             servers: cx.new(|cx| ServersSection::new(words.clone(), cx)),
             translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
             keys: cx.new(|_| KeysSection::new(words.clone())),
@@ -201,11 +209,17 @@ impl SettingsView {
             .update(cx, |phone, cx| phone.unpaired(failed, cx));
     }
 
+    /// Takes in how every MCP server stands, as coxd tells it.
+    pub fn mcp_stands(&mut self, stands: Vec<coxd::mcp::Row>, cx: &mut Context<Self>) {
+        self.mcp.update(cx, |mcp, cx| mcp.stand(stands, cx));
+    }
+
     /// Reads the settings again, as another program changed them.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.workflow.update(cx, FolderField::reread);
         self.wiki.update(cx, FolderField::reread);
         self.agents.update(cx, AgentsSection::reread);
+        self.mcp.update(cx, McpSection::reread);
         self.servers.update(cx, ServersSection::reread);
         self.translation.update(cx, TranslationSection::reread);
         self.keys.update(cx, KeysSection::reread);
@@ -223,6 +237,7 @@ impl SettingsView {
             ),
             format!("Wiki input holding {:?}", self.wiki.read(cx).text(cx)),
         ];
+        lines.extend(self.mcp.read(cx).described(cx));
         lines.extend(self.servers.read(cx).described(cx));
         lines.push(self.translation.read(cx).described(cx));
         lines.push(self.keys.read(cx).described());
@@ -237,6 +252,7 @@ impl SettingsView {
         self.workflow.update(cx, FolderField::keep_typed);
         self.wiki.update(cx, FolderField::keep_typed);
         self.agents.update(cx, AgentsSection::save_all);
+        self.mcp.update(cx, McpSection::save_all);
         self.servers.update(cx, ServersSection::save_all);
         self.translation.update(cx, TranslationSection::keep_typed);
         self.search.update(cx, SearchSection::keep_typed);
@@ -405,6 +421,7 @@ impl SettingsView {
 impl EventEmitter<HomeChanged> for SettingsView {}
 impl EventEmitter<Dismissed> for SettingsView {}
 impl EventEmitter<UnpairPhones> for SettingsView {}
+impl EventEmitter<Asked> for SettingsView {}
 
 impl Focusable for SettingsView {
     /// The input, which has the keyboard while the screen is open.
@@ -492,6 +509,7 @@ impl Render for SettingsView {
                     .child(div().mt_4().child(self.workflow.clone()))
                     .child(div().mt_4().child(self.wiki.clone()))
                     .child(div().mt_4().child(self.agents.clone()))
+                    .child(div().mt_4().child(self.mcp.clone()))
                     .child(div().mt_4().child(self.servers.clone()))
                     .child(div().mt_4().child(self.translation.clone()))
                     .child(div().mt_4().child(self.keys.clone()))

@@ -725,7 +725,7 @@ const OPENERS: &str = "The agent of the chat that runs them";
 
 /// A choice of a list the section opens, which says `name`, and `said`
 /// under it, and a test finds by `id`.
-fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
+pub(super) fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.clone())
         .debug_selector(move || id.to_string())

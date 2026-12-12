@@ -22,7 +22,7 @@ use agent_client_protocol::schema::v1::{
     AvailableCommandInput, AvailableCommandsUpdate, CancelNotification, ClientCapabilities,
     ConfigOptionUpdate, Content, ContentBlock, ContentChunk, CreateElicitationRequest, Diff,
     ElicitationCapabilities, ElicitationFormCapabilities, EmbeddedResource,
-    EmbeddedResourceResource, ImageContent, InitializeRequest, LoadSessionRequest,
+    EmbeddedResourceResource, EnvVariable, ImageContent, InitializeRequest, LoadSessionRequest,
     McpServer as AcpMcpServer, McpServerStdio, NewSessionRequest, PermissionOptionKind,
     Plan as AcpPlan, PlanEntry as AcpPlanEntry, PlanEntryStatus, PromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ResourceLink,
@@ -69,7 +69,8 @@ pub const STDERR: &str = "cox_acp::stderr";
 /// Starts `command` (the program, then its arguments) as an agent process.
 /// What Cox and the agent send each other, and what the agent writes to its
 /// standard error, is said a line at a time, under [`WIRE`] and
-/// [`STDERR`], in the span `launch` is called in, such as its chat's.
+/// [`STDERR`], in the span `launch` is called in, such as its chat's. What
+/// a server's environment sets is not said (see [`logged`]).
 ///
 /// # Errors
 ///
@@ -79,7 +80,9 @@ pub fn launch(command: impl IntoIterator<Item = String>) -> anyhow::Result<impl 
     Ok(
         AcpAgent::from_args(command)?.with_debug(move |line, direction| {
             span.in_scope(|| match direction {
-                LineDirection::Stdin => tracing::debug!(target: WIRE, from = "cox", "{line}"),
+                LineDirection::Stdin => {
+                    tracing::debug!(target: WIRE, from = "cox", "{}", logged(line));
+                }
                 LineDirection::Stdout => tracing::debug!(target: WIRE, from = "agent", "{line}"),
                 LineDirection::Stderr => tracing::info!(target: STDERR, "{line}"),
             });
@@ -87,8 +90,46 @@ pub fn launch(command: impl IntoIterator<Item = String>) -> anyhow::Result<impl 
     )
 }
 
+/// The requests that hand the agent its MCP servers.
+const HANDS_SERVERS: [&str; 3] = ["session/new", "session/load", "session/resume"];
+
+/// What the log holds in place of the value of a variable.
+const NOT_LOGGED: &str = "…";
+
+/// `line`, a message Cox sends the agent, as the log holds it: itself,
+/// but for a request that hands the agent its MCP servers, where the
+/// value of each variable of a server's environment, as an API key the
+/// human wrote in `mcp.json`, is left out. The names stay.
+fn logged(line: &str) -> std::borrow::Cow<'_, str> {
+    use serde_json::Value;
+    let whole = std::borrow::Cow::Borrowed(line);
+    if !line.contains("\"mcpServers\"") {
+        return whole;
+    }
+    let Ok(mut message) = serde_json::from_str::<Value>(line) else {
+        return whole;
+    };
+    let method = message.get("method").and_then(Value::as_str);
+    if !method.is_some_and(|method| HANDS_SERVERS.contains(&method)) {
+        return whole;
+    }
+    let servers = message
+        .pointer_mut("/params/mcpServers")
+        .and_then(Value::as_array_mut);
+    for server in servers.into_iter().flatten() {
+        let env = server.get_mut("env").and_then(Value::as_array_mut);
+        for variable in env.into_iter().flatten() {
+            if let Some(value) = variable.get_mut("value") {
+                *value = Value::String(NOT_LOGGED.to_owned());
+            }
+        }
+    }
+    message.to_string().into()
+}
+
 /// An MCP server the agent starts for the session, to use its tools. The
-/// agent runs `command` with `args`, and talks MCP over its stdio.
+/// agent runs `command` with `args`, in its own environment with `env`
+/// set over it, and talks MCP over its stdio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServer {
     /// The name the agent knows the server by, and names its tools after.
@@ -96,11 +137,23 @@ pub struct McpServer {
     /// The program to run, as an absolute path.
     pub command: PathBuf,
     pub args: Vec<String>,
+    /// The variables set for the program, each a name and its value, in
+    /// the order the agent is told them.
+    pub env: Vec<(String, String)>,
 }
 
 impl From<McpServer> for AcpMcpServer {
     fn from(server: McpServer) -> Self {
-        Self::Stdio(McpServerStdio::new(server.name, server.command).args(server.args))
+        let env = server
+            .env
+            .into_iter()
+            .map(|(name, value)| EnvVariable::new(name, value))
+            .collect();
+        Self::Stdio(
+            McpServerStdio::new(server.name, server.command)
+                .args(server.args)
+                .env(env),
+        )
     }
 }
 
@@ -1847,6 +1900,35 @@ impl From<AcpStopReason> for StopReason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_servers_environment_sets_is_not_logged() {
+        let server = AcpMcpServer::from(McpServer {
+            name: "github".to_owned(),
+            command: "/bin/npx".into(),
+            args: vec!["-y".to_owned()],
+            env: vec![("GITHUB_TOKEN".to_owned(), "ghp_s3cret".to_owned())],
+        });
+        for method in HANDS_SERVERS {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": { "cwd": "/work", "mcpServers": [server] },
+            });
+
+            let said = logged(&request.to_string()).into_owned();
+
+            assert!(!said.contains("ghp_s3cret"), "{said}");
+            assert!(said.contains("GITHUB_TOKEN"), "{said}");
+            assert!(
+                said.contains("/bin/npx") && said.contains("/work"),
+                "{said}"
+            );
+        }
+        let prompt = r#"{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"text":"\"mcpServers\" ghp_s3cret"}}"#;
+        assert_eq!(logged(prompt), prompt, "what the human typed stays whole");
+    }
 
     #[test]
     fn a_turn_failed_on_a_usage_limit_is_told_apart_with_what_it_says() {

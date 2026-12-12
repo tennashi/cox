@@ -753,6 +753,10 @@ pub enum FromDaemon {
     /// Every phone is unpaired, as the window asked with
     /// [`ToDaemon::UnpairPhones`], unless `failed` says why not.
     Unpaired { failed: Option<String> },
+    /// How every MCP server of `mcp.json` stands now: all of them, each
+    /// time one changes, and when a window asks with
+    /// [`ToDaemon::Mcp`] and [`crate::mcp::Ask::Look`].
+    Mcp(Vec<crate::mcp::Row>),
     /// The map the window asked for with [`ToDaemon::Map`] with `id`, as
     /// the JSON of [`crate::map::Told`].
     Map { id: u64, told: String },
@@ -886,6 +890,10 @@ pub enum ToDaemon {
     /// Unpair every phone: make the secret a phone pairs with again, so
     /// that each pairs again, with the code the settings show then.
     UnpairPhones,
+    /// What the human asked of an MCP server of `mcp.json`, on the
+    /// settings screen: how it went shows in the [`FromDaemon::Mcp`]
+    /// told next.
+    Mcp(crate::mcp::Ask),
     /// Rename the project kept as `project` `name`, and its folder with
     /// it, unless one of its chats is at work.
     RenameProject { project: ProjectId, name: String },

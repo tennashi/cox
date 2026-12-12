@@ -44,15 +44,21 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     let agents = Agents::read(Vec::new(), saved.agent.as_deref());
     agents.fetch();
     follow_agents(agents.clone());
+    let path = std::env::var_os("PATH").unwrap_or_default();
     let launcher = Launcher {
         agents,
-        path: std::env::var_os("PATH").unwrap_or_default(),
         exe: std::env::current_exe()
             .inspect_err(|error| {
                 tracing::error!("the agents get no tools of Cox's own: {error}");
             })
             .ok(),
         dial: None,
+        mcp: crate::mcp::Mcp::start(path.clone())
+            .inspect_err(|error| {
+                tracing::error!("the agents get no MCP servers of mcp.json: {error:#}");
+            })
+            .ok(),
+        path,
     };
     let telemetry = crate::telemetry::Telemetry::read();
     let started = std::time::Instant::now();

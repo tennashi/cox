@@ -440,6 +440,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
+        | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
         | ToDaemon::CompareWith { .. }
@@ -1541,6 +1542,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
+        | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
         | ToDaemon::CompareWith { .. }

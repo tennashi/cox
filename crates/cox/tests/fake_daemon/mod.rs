@@ -115,6 +115,9 @@ pub struct Fakes {
     pub ran: Shared<Vec<String>>,
     /// Where the settings say a chat's agent runs its subagents.
     pub subagents: Subagents,
+    /// The MCP servers of `mcp.json`, which the settings screen asks of
+    /// through the daemon, when a test starts them.
+    pub mcp: Option<coxd::mcp::Mcp>,
 }
 
 impl Default for Fakes {
@@ -133,6 +136,7 @@ impl Default for Fakes {
             staged_terminal: false,
             ran: Shared::default(),
             subagents: Subagents::Agent,
+            mcp: None,
         }
     }
 }
@@ -147,6 +151,10 @@ impl Spawns for FakeSpawns {
 
     fn subagents(&self) -> Subagents {
         self.0.subagents
+    }
+
+    fn mcp(&self) -> Option<coxd::mcp::Mcp> {
+        self.0.mcp.clone()
     }
 
     /// Starts a fake agent, its session asked for as Cox asks for a chat

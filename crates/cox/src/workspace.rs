@@ -60,7 +60,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
 use crate::notices::AppNotices;
-use crate::settings::view::{Dismissed, HomeChanged, OpenSettings, SettingsView, UnpairPhones};
+use crate::settings::view::{
+    Asked, Dismissed, HomeChanged, OpenSettings, SettingsView, UnpairPhones,
+};
 use coxd::agent::mcp::ToolRequest;
 use coxd::agent::setup::Setup;
 use coxd::agents::Agents;
@@ -529,7 +531,7 @@ pub struct Workspace {
     /// run, ahead of what the settings keep.
     home_given: bool,
     /// The settings screen, while it is open.
-    settings: Option<(Entity<SettingsView>, [Subscription; 3])>,
+    settings: Option<(Entity<SettingsView>, [Subscription; 4])>,
     /// The card where the human edits a project, while it is open.
     project_card: Option<(Entity<ProjectCard>, [Subscription; 4])>,
     /// The sheet over the window the human drags a region on, for the
@@ -842,6 +844,11 @@ impl Workspace {
             FromDaemon::Map { id, told } => {
                 if let Some((_, answer)) = self.maps_asked.remove(&id) {
                     let _ = answer.send(told);
+                }
+            }
+            FromDaemon::Mcp(stands) => {
+                if let Some((settings, _)) = &self.settings {
+                    settings.update(cx, |settings, cx| settings.mcp_stands(stands, cx));
                 }
             }
             // The greeting is over before the window hears the daemon,
@@ -1489,7 +1496,12 @@ impl Workspace {
             let unpair = cx.subscribe(&view, |workspace, _, UnpairPhones, _| {
                 workspace.tell(ToDaemon::UnpairPhones);
             });
-            self.settings = Some((view.clone(), [changed, dismissed, unpair]));
+            let asked = cx.subscribe(&view, |workspace, _, Asked(ask), _| {
+                workspace.tell(ToDaemon::Mcp(ask.clone()));
+            });
+            self.settings = Some((view.clone(), [changed, dismissed, unpair, asked]));
+            // The screen shows how the MCP servers stand from the first.
+            self.tell(ToDaemon::Mcp(coxd::mcp::Ask::Look));
             view
         };
         window.focus(&view.focus_handle(cx));

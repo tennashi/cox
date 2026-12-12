@@ -1,0 +1,332 @@
+//! The MCP servers Cox manages for the human: those `mcp.json` lists (see
+//! [`listing`]), which every chat's agent is handed alike, whichever
+//! agent it talks to.
+//!
+//! A program the human lists is handed to the agent as it is, for the
+//! agent to run. A remote server is relayed: coxd authorizes with it
+//! (OAuth), keeps and renews its tokens, and the agent reaches it over
+//! stdio, through `cox --mcp <socket>`, the bridge every chat's own
+//! tools go through, to a relay in coxd that speaks Streamable HTTP to
+//! the server. A server not connected yet is handed all the same: its
+//! relay answers in its place, says to ask the human to connect it, and
+//! tells the agent its tools changed once they have.
+//!
+//! Everything stateful lives on one thread, the hub (see `hub`): the
+//! registry of the servers, each remote server's standing (see `grant`),
+//! the authorizations in flight (see `flight`), the sockets and every
+//! relay (see `relay`). A server's tokens have one owner, so its socket
+//! is the server's, not a chat's: each connection accepted on it is one
+//! agent's MCP session. The rest of coxd holds [`Mcp`], a handle: what
+//! the human asks goes in ([`Ask`]), and two things come out, both whole
+//! snapshots, never diffs: the [`Offer`]s the launcher hands the agents,
+//! and the [`Row`]s the settings screen shows beside what `mcp.json`
+//! says.
+//!
+//! What is kept, each with one writer: `mcp.json`, the human's and the
+//! settings screen's, which coxd only reads; and each remote server's
+//! tokens, in `state/mcp/<name>.json`, the hub's alone. Both are for the
+//! human alone (mode 0600).
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use anyhow::Context as _;
+use cox_acp::McpServer;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
+
+use crate::agent::setup::Seat;
+
+mod flight;
+mod grant;
+mod http;
+mod hub;
+pub mod listing;
+mod oauth;
+mod relay;
+
+/// The MCP servers Cox manages for the human, as the rest of coxd holds
+/// them: those `mcp.json` lists, the remote ones relayed with the tokens
+/// coxd keeps. Cheap to clone; every clone reaches the same hub.
+///
+/// Dropping the last clone stops the hub: its sockets close, and each
+/// agent's bridge hears the end.
+#[derive(Clone)]
+pub struct Mcp {
+    /// What the human, through a window, asks of the hub.
+    asks: UnboundedSender<Ask>,
+    /// What the hub hands the agents now. The hub alone writes it, whole,
+    /// after the sockets it names listen; the launcher only reads it.
+    offers: Arc<RwLock<Vec<Offer>>>,
+    /// How every server stands now, as the hub last told it.
+    rows: watch::Receiver<Vec<Row>>,
+}
+
+impl Mcp {
+    /// Starts the hub on a thread of its own, reading the `mcp.json` and
+    /// the tokens of the data folder this thread keeps to (see
+    /// [`crate::storage::kept_on_this_thread`]), and following
+    /// `mcp.json` as it changes. The programs the agents run are looked
+    /// for on `path`, a value of `PATH`, to say on a row that one is
+    /// missing.
+    ///
+    /// # Errors
+    ///
+    /// When the thread, or the folder of the sockets, cannot be made. A
+    /// `mcp.json` that cannot be read is no error: it lists nothing
+    /// until it can.
+    pub fn start(path: OsString) -> anyhow::Result<Self> {
+        let offers = Arc::new(RwLock::new(Vec::new()));
+        let (asks, asked) = tokio::sync::mpsc::unbounded_channel();
+        let (told, rows) = watch::channel(Vec::new());
+        let (ready, read) = std::sync::mpsc::channel();
+        let written = Arc::clone(&offers);
+        let data = crate::storage::kept_on_this_thread();
+        std::thread::Builder::new()
+            .name("coxd's MCP servers".to_owned())
+            .spawn(move || {
+                crate::storage::keep_on_this_thread(data);
+                if let Err(error) = hub::run(asked, written, told, path, &ready) {
+                    tracing::error!("the MCP servers of mcp.json stopped: {error:#}");
+                }
+            })
+            .context("the thread of the MCP servers does not start")?;
+        // So that a chat started at once is handed them.
+        read.recv()
+            .context("the MCP servers ended before mcp.json was read")?;
+        Ok(Self { asks, offers, rows })
+    }
+
+    /// The servers a chat that sits where `seat` says is handed, as they
+    /// stand now: each listed for that seat, a remote one while its
+    /// socket listens. A remote server not connected yet is offered: its
+    /// relay tells the agent to ask the human to connect it.
+    #[must_use]
+    pub fn offers(&self, seat: Seat) -> Vec<Offer> {
+        self.offers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|offer| offer.chats.has(seat))
+            .cloned()
+            .collect()
+    }
+
+    /// Does what the human asked on the settings screen. Never fails
+    /// here: how it went shows in the rows told next.
+    pub fn ask(&self, ask: Ask) {
+        // A hub that is gone has no rows to tell.
+        let _ = self.asks.send(ask);
+    }
+
+    /// How every server stands, each time any of them changes, and each
+    /// time one asks with [`Ask::Look`]: what the daemon passes on to
+    /// its windows as `FromDaemon::Mcp`.
+    #[must_use]
+    pub fn rows(&self) -> watch::Receiver<Vec<Row>> {
+        self.rows.clone()
+    }
+}
+
+/// One server as an agent is handed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// The name the agent knows it by.
+    pub name: listing::Name,
+    /// Which chats are handed it.
+    pub chats: listing::Seats,
+    /// How the agent reaches it.
+    pub how: Handed,
+}
+
+/// How an agent reaches a server Cox hands it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// Through `cox --mcp <socket>`, the bridge, to the relay in coxd.
+    Relayed {
+        /// Where the relay listens.
+        socket: PathBuf,
+    },
+    /// As the program the human listed, run by the agent itself.
+    Run(listing::Stdio),
+}
+
+impl Offer {
+    /// The server as ACP names it to the agent: the bridge run from
+    /// `exe`, the `cox` that runs, for a relayed one; the human's
+    /// program, found on `path`, a value of `PATH`, for one run as it
+    /// is. `None`, with a warning, when there is no `exe` for the
+    /// bridge, or no such program on `path`.
+    #[must_use]
+    pub fn for_agent(&self, exe: Option<&Path>, path: &OsStr) -> Option<McpServer> {
+        match &self.how {
+            Handed::Relayed { socket } => {
+                let Some(exe) = exe else {
+                    tracing::warn!(
+                        server = %self.name,
+                        "Cox does not know where it runs from, so the agent is not handed the server"
+                    );
+                    return None;
+                };
+                Some(crate::agent::tools::bridged(
+                    self.name.as_str(),
+                    exe.to_owned(),
+                    socket,
+                ))
+            }
+            Handed::Run(stdio) => {
+                let Some(command) = program(&stdio.command, path) else {
+                    tracing::warn!(
+                        server = %self.name,
+                        "the agent is not handed the server: {}",
+                        no_program(&stdio.command)
+                    );
+                    return None;
+                };
+                Some(McpServer {
+                    name: self.name.as_str().to_owned(),
+                    command,
+                    args: stdio.args.clone(),
+                    env: stdio.env.clone().into_iter().collect(),
+                })
+            }
+        }
+    }
+}
+
+/// What the human asks of a server, by its name, on the settings screen.
+/// Each can be asked twice, or of a server that is gone, and changes
+/// nothing the second time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ask {
+    /// Tell the rows as they stand, as a window that opens its settings
+    /// asks.
+    Look,
+    /// Start authorizing: discover the server's endpoints, listen for
+    /// the callback if the redirect is this Mac's, and tell the address
+    /// the human's browser is to open. One already in flight is
+    /// replaced. A server that is connected stays so until the new
+    /// authorization gives tokens.
+    Connect {
+        /// The name `mcp.json` lists the server by.
+        server: String,
+    },
+    /// Finish an authorization in flight with the address the browser
+    /// was redirected to, which the human pasted. The callback's
+    /// listener ends the same way, with the address it was asked for.
+    /// Which authorization it finishes is told by the address alone; one
+    /// that is for none changes nothing (see [`reads_as_redirected`]).
+    Finish {
+        /// The server whose row the human pasted it on.
+        server: String,
+        /// The address, whole.
+        redirected: String,
+    },
+    /// Give up the authorization in flight.
+    Cancel {
+        /// The name `mcp.json` lists the server by.
+        server: String,
+    },
+    /// Forget the server's tokens.
+    Disconnect {
+        /// The name `mcp.json` lists the server by.
+        server: String,
+    },
+}
+
+/// One server as the settings screen shows it beside what `mcp.json`
+/// says of it. It never carries a token, nor the client's secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    /// The name `mcp.json` lists it by, which the screen joins its rows
+    /// on.
+    pub name: String,
+    /// How it stands.
+    pub standing: Standing,
+    /// How many agents are connected to its relay now; none for a server
+    /// the agents run themselves, which coxd does not see.
+    pub sessions: usize,
+}
+
+/// How a server stands, as the human is shown. Worked out from what the
+/// hub holds each time the rows are told; never kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    /// It cannot be handed to the agents: `mcp.json` does not say what
+    /// it is, its program is not on `PATH`, or Cox cannot relay it. Why.
+    Flawed(String),
+    /// The agents run it themselves.
+    Runs,
+    /// Relayed without a token: none is kept, and the server asked for
+    /// none so far.
+    Open,
+    /// It needs the human to connect it.
+    Unconnected {
+        /// Why, when the last try failed, or its tokens stopped working.
+        why: Option<String>,
+    },
+    /// An authorization is in flight: the human's browser is to open
+    /// `authorize`, and the provider sends it back to `redirect`.
+    Awaiting {
+        /// The address the browser is to open.
+        authorize: String,
+        /// Where the provider sends the browser back.
+        redirect: String,
+        /// Whether coxd listens there; if not, the human pastes the
+        /// address the browser ended at into the screen.
+        listening: bool,
+    },
+    /// The code came back, and is being exchanged for tokens.
+    Exchanging,
+    /// Tokens are kept.
+    Connected {
+        /// When the access token ends, in seconds since the epoch, if it
+        /// does; it is renewed before then.
+        expires: Option<u64>,
+        /// What the tokens are for.
+        scopes: Vec<String>,
+        /// Why the human's last try to connect it again gave no new
+        /// tokens, if it did not: the tokens kept serve on all the same.
+        failed: Option<String>,
+    },
+}
+
+/// Whether `redirected`, an address the human pasted, reads as one a
+/// provider redirects a browser to, for the settings screen to say
+/// before it asks with [`Ask::Finish`].
+///
+/// # Errors
+///
+/// When it is no address, or carries neither a code nor an error, in the
+/// human's words.
+pub fn reads_as_redirected(redirected: &str) -> Result<(), String> {
+    oauth::Callback::parse(redirected).map(|_| ())
+}
+
+/// The program the human wrote as `command`, as an absolute path, which
+/// ACP asks for: `command` itself when it is a path, which the listing
+/// lets be one from `/` only, or else the first program so named in the
+/// directories of `path`. Either way one that can be run.
+fn program(command: &str, path: &OsStr) -> Option<PathBuf> {
+    let written = Path::new(command);
+    if command.contains('/') {
+        let runs = written.is_absolute() && crate::agent::tools::runs(written);
+        return runs.then(|| written.to_owned());
+    }
+    crate::agent::tools::find(command, path)
+}
+
+/// What a row says of a server whose `command` names no program that can
+/// be run.
+fn no_program(command: &str) -> String {
+    if command.contains('/') {
+        format!("There is no program to run at `{command}`.")
+    } else {
+        format!("There is no `{command}` to run on the PATH Cox runs with.")
+    }
+}
+
+#[cfg(test)]
+mod tests;

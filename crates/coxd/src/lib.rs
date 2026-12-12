@@ -28,6 +28,8 @@
 //! - [`project_icon`] is the icons the human gives the projects.
 //! - [`agents`] is the agents a chat can talk to: the command line's,
 //!   the human's, and the ACP Registry's.
+//! - [`mcp`] is the MCP servers the human lists, which every chat's
+//!   agent is handed alike.
 //! - [`settings`] is what the human sets of Cox itself.
 //! - [`wiki`] is the human's wiki, where the agents keep what they
 //!   learned, for those of every project to find again.
@@ -68,6 +70,7 @@ pub mod login;
 pub mod logs;
 pub mod machines;
 pub mod map;
+pub mod mcp;
 pub mod media;
 pub mod paths;
 pub mod process;

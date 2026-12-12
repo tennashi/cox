@@ -27,6 +27,7 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
                 path: std::env::var_os("PATH").unwrap_or_default(),
                 exe: None,
                 dial: None,
+                mcp: None,
             };
             coxd::daemon::process::run(
                 &socket,

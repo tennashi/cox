@@ -1,6 +1,6 @@
-//! The window's side of the settings: it follows `settings.json` and
-//! `agents.json` as they change, and holds the agents for the settings
-//! screen to list.
+//! The window's side of the settings: it follows `settings.json`,
+//! `agents.json`, `servers.json` and `mcp.json` as they change, and holds
+//! the agents for the settings screen to list.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use coxd::agents::Agents;
 use coxd::settings::{Saved, home_for_chats};
 use coxd::storage::{Kept, Stamp};
 
-/// How often Cox looks whether `settings.json` or `agents.json` changed.
+/// How often Cox looks whether one of the files it follows changed.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// The agents the window knows, for the settings screen to list.
@@ -28,7 +28,7 @@ impl Global for AppAgents {}
 /// it names, unless `--home` gave another, and Vim's keys are on or off
 /// as it says.
 pub fn follow(window: WindowHandle<Workspace>, agents: Agents, cx: &mut App) {
-    let files: Vec<PathBuf> = [Kept::Settings, Kept::Agents, Kept::Servers]
+    let files: Vec<PathBuf> = [Kept::Settings, Kept::Agents, Kept::Servers, Kept::Mcp]
         .into_iter()
         .filter_map(coxd::storage::path)
         .collect();

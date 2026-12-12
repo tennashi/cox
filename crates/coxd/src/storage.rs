@@ -51,6 +51,12 @@ pub enum Kept {
     Settings,
     /// The agents the human lists (see [`crate::agents`]).
     Agents,
+    /// The MCP servers the human lists, with the secrets of each, for
+    /// the human alone (see [`crate::mcp`]).
+    Mcp,
+    /// The tokens of the remote MCP servers the human connected, each
+    /// for the human alone (see [`crate::mcp`]).
+    McpGrants,
     /// The language servers the human names, over Cox's (see
     /// `cox::stage::servers`).
     Servers,
@@ -135,9 +141,11 @@ pub enum Kept {
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::Settings,
         Self::Agents,
+        Self::Mcp,
+        Self::McpGrants,
         Self::Servers,
         Self::Sketches,
         Self::Chats,
@@ -175,6 +183,8 @@ impl Kept {
         match self {
             Self::Settings => "settings.json",
             Self::Agents => "agents.json",
+            Self::Mcp => "mcp.json",
+            Self::McpGrants => "state/mcp",
             Self::Servers => "servers.json",
             Self::Sketches => "sketches",
             Self::Chats => "state/chats.sqlite",
