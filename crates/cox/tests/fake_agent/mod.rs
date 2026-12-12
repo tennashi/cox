@@ -3,7 +3,9 @@
 //! tells it with a line of the human's ([`echoed`]). When the prompt mentions
 //! "permission", it first announces a tool call to edit `x.txt`, showing the
 //! change, asks permission to make it with the change shown again, the way
-//! `claude-agent-acp` does, and then reports it done. When the
+//! `claude-agent-acp` does, and then reports it done. When the prompt
+//! mentions "antigravity", it first asks permission to call a tool of
+//! Cox's own the way Antigravity CLI does, and reports it done. When the
 //! prompt mentions "fail", it answers with an error instead. When the prompt
 //! mentions "tool", it first runs `ls` as a tool call that completes, showing
 //! what it printed, and when it mentions "twice" too, runs it again. When the
@@ -824,6 +826,14 @@ async fn take_turn(
         let answer = ask_questions(turn, session).await?;
         say(turn, session, &answered(&answer))?;
     }
+    if mentions(text, "antigravity") {
+        let answer = ask_as_antigravity(turn, session).await?;
+        answers.lock().unwrap().push(answer.clone());
+        if answer == RequestPermissionOutcome::Cancelled {
+            return Ok(Ended::Turn(StopReason::Cancelled));
+        }
+        finish(turn, session, "call-mcp")?;
+    }
     if mentions(text, "permission") {
         let answer = ask_permission(turn, session, turns).await?;
         answers.lock().unwrap().push(answer.clone());
@@ -1083,6 +1093,35 @@ async fn ask_permission(
     turns.note(Event::Asked);
     let response = response.await?;
     Ok(response.outcome)
+}
+
+/// Asks permission to call `show_chat`, a tool of Cox's own, the way
+/// Antigravity CLI asks for every call of an MCP server's tool: of ACP's
+/// kind `execute`, titled with the tool's name alone, the server's name
+/// in the raw input, offering to allow or reject it once.
+async fn ask_as_antigravity(
+    cx: &ConnectionTo<Client>,
+    session: &SessionId,
+) -> Result<RequestPermissionOutcome> {
+    let request = RequestPermissionRequest::new(
+        session.clone(),
+        ToolCallUpdate::new(
+            "call-mcp",
+            ToolCallUpdateFields::new()
+                .title("MCP Tool show_chat")
+                .kind(ToolKind::Execute)
+                .raw_input(serde_json::json!({
+                    "Arguments": { "chat": 1 },
+                    "ServerName": "cox",
+                    "ToolName": "show_chat",
+                })),
+        ),
+        vec![
+            PermissionOption::new("allow_once", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("reject_once", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    );
+    Ok(cx.send_request(request).block_task().await?.outcome)
 }
 
 /// Asks Cox two questions in a form, as `claude-agent-acp` asks an

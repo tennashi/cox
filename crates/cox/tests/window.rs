@@ -1010,6 +1010,36 @@ async fn a_chat_with_no_terminal_says_it_cannot_log_in_there(cx: &mut TestAppCon
     });
 }
 
+#[gpui::test]
+async fn a_call_of_a_tool_of_coxs_own_is_allowed_without_asking_the_human(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open(cx);
+
+    cx.simulate_input("antigravity");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    assert_eq!(
+        agent.answers(),
+        [RequestPermissionOutcome::Selected(
+            SelectedPermissionOutcome::new("allow_once")
+        )]
+    );
+    view.read_with(cx, |view, _| {
+        let entries = view.conversation().entries();
+        assert!(
+            entries.iter().any(|entry| matches!(
+                entry,
+                Entry::Permission {
+                    chosen: Some(0),
+                    by_setup: true,
+                    ..
+                }
+            )),
+            "{entries:?}"
+        );
+    });
+}
+
 /// A setup whose policy answers requests titled as `reject` says with no,
 /// and as `allow` says with yes, with a context to keep to.
 fn set_up(allow: &[&str], reject: &[&str]) -> Setup {

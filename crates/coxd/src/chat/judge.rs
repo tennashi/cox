@@ -443,6 +443,7 @@ mod tests {
                 title,
                 kind: Some(kind),
                 locations: &[],
+                tool: None,
             })
         };
         assert_eq!(
@@ -468,6 +469,7 @@ mod tests {
                 title,
                 kind: Some(ToolKind::Execute),
                 locations: &[],
+                tool: None,
             })
         };
         let reads = [
@@ -535,6 +537,7 @@ mod tests {
                 title,
                 kind: Some(ToolKind::Execute),
                 locations: &[],
+                tool: None,
             })
         };
         let picked = [

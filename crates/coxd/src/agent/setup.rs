@@ -3,7 +3,7 @@
 //! own tools it gets, whether it gets the tools that drive the stage, and
 //! which of its permission requests Cox answers in the human's place. A
 //! chat the human opens has no setup: its agent gets every tool, and the
-//! human answers every request.
+//! human answers every request but those for Cox's own tools.
 //!
 //! The policy answers the agent's permission requests by what they ask
 //! for: a request that matches a pattern in `allow` is allowed once, one
@@ -27,13 +27,25 @@
 //! another or write a file, such as `find`'s `-exec`, and a command that
 //! runs a project's tests, such as `pytest`, with any argument but those
 //! that pick the tests it runs.
+//!
+//! Whatever the setup, and with none, a call of a tool of Cox's own
+//! servers is allowed, unless a pattern in `reject` matches it, so that
+//! an agent that asks for every call of an MCP server's tool does not
+//! have the human answer for the tools Cox itself gave it. Which tool a
+//! call is of is read off what the agent sends with the request (see
+//! [`McpTool`]), never off the title. The tool that runs a command is
+//! left out: it runs whatever it is given, so it is asked like any
+//! command.
 
 use std::path::{Component, Path, PathBuf};
 
 use cox_acp::ToolKind;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::agent::mcp::RUN_COMMAND;
+use crate::agent::tools::{COX, COXS_OWN};
 use crate::chat::sketch::Sketch;
 
 /// Where a chat sits, which with its setup says what its agent gets:
@@ -131,6 +143,8 @@ pub struct Asked<'a> {
     pub kind: Option<ToolKind>,
     /// The files the call works on, as the agent said.
     pub locations: &'a [PathBuf],
+    /// The tool of an MCP server the call is of, if the agent said.
+    pub tool: Option<McpTool<'a>>,
 }
 
 impl<'a> Asked<'a> {
@@ -141,7 +155,70 @@ impl<'a> Asked<'a> {
             title,
             kind: None,
             locations: &[],
+            tool: None,
         }
+    }
+}
+
+/// The tool of an MCP server a call is of, as the agent says in what it
+/// sends with its permission request. The title says nothing of it to a
+/// policy: a title is the agent's words to the human, and a tool of any
+/// server can be named to read like one of Cox's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct McpTool<'a> {
+    /// The name the agent was handed the server by.
+    pub server: &'a str,
+    /// The tool's name, as the server lists it.
+    pub tool: &'a str,
+}
+
+/// Reads the tool a call is of off the call's raw input and the `_meta`
+/// of the request's tool call, as one agent says it.
+type Reader = for<'a> fn(
+    Option<&'a Value>,
+    Option<&'a serde_json::Map<String, Value>>,
+) -> Option<McpTool<'a>>;
+
+/// The ways agents were seen to say which tool of an MCP server a call
+/// is of, one reader each.
+const READERS: &[Reader] = &[
+    // Antigravity CLI: `rawInput` is
+    // `{"ServerName": "cox", "ToolName": "show_chat", "Arguments": {…}}`.
+    |raw_input, _| {
+        let raw_input = raw_input?;
+        Some(McpTool {
+            server: raw_input.get("ServerName")?.as_str()?,
+            tool: raw_input.get("ToolName")?.as_str()?,
+        })
+    },
+    // `_meta` is
+    // `{"is_mcp_tool_call": true, "mcp": {"server": "cox", "tool": "show_chat"}}`.
+    |_, meta| {
+        let meta = meta?;
+        let mcp = meta.get("mcp")?;
+        (meta.get("is_mcp_tool_call")?.as_bool()?).then_some(McpTool {
+            server: mcp.get("server")?.as_str()?,
+            tool: mcp.get("tool")?.as_str()?,
+        })
+    },
+];
+
+impl<'a> McpTool<'a> {
+    /// The tool the call of a permission request is of, read off the
+    /// call's `raw_input` and the `meta` of the request's tool call, if
+    /// they say it one of the ways of [`READERS`].
+    #[must_use]
+    pub fn read(
+        raw_input: Option<&'a Value>,
+        meta: Option<&'a serde_json::Map<String, Value>>,
+    ) -> Option<Self> {
+        READERS.iter().find_map(|read| read(raw_input, meta))
+    }
+
+    /// Whether it is a tool of one of Cox's own servers that a policy
+    /// allows with no pattern: any but the one that runs a command.
+    fn is_coxs_own(self) -> bool {
+        COXS_OWN.contains(&self.server) && (self.server, self.tool) != (COX, RUN_COMMAND)
     }
 }
 
@@ -275,7 +352,9 @@ impl Setup {
 
 impl Policy {
     /// What the policy says of the permission request `asked`, or `None`
-    /// when it says nothing, and the human is to be asked.
+    /// when it says nothing, and the human is to be asked. A call of a
+    /// tool of Cox's own is allowed whatever `allow` says, and whatever
+    /// kind the agent says it is, once `reject` had its say.
     #[must_use]
     pub fn decide(&self, asked: Asked<'_>) -> Option<Decision> {
         let runs = asked.kind == Some(ToolKind::Execute);
@@ -284,12 +363,14 @@ impl Policy {
             title: command.as_deref().unwrap_or(asked.title),
             ..asked
         };
+        let by_pattern = || {
+            (!runs || command.is_some())
+                && self.allow.iter().any(|pattern| answers(pattern, asked))
+                && self.keeps(asked)
+        };
         if self.reject.iter().any(|pattern| answers(pattern, asked)) {
             Some(Decision::Reject)
-        } else if (!runs || command.is_some())
-            && self.allow.iter().any(|pattern| answers(pattern, asked))
-            && self.keeps(asked)
-        {
+        } else if asked.tool.is_some_and(McpTool::is_coxs_own) || by_pattern() {
             Some(Decision::Allow)
         } else {
             None
@@ -676,6 +757,8 @@ fn matches(pattern: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -760,6 +843,92 @@ mod tests {
         assert_eq!(Policy::default().decide(Asked::titled("anything")), None);
     }
 
+    /// What `policy` says of a call of `tool` of the MCP server `server`,
+    /// as each agent seen to say which tool a call is of asks for it:
+    /// Antigravity CLI, in the call's raw input, and another, in the
+    /// `_meta` of the request's tool call.
+    fn decided_of(policy: &Policy, server: &str, tool: &str) -> [Option<Decision>; 2] {
+        let raw_input = json!({ "Arguments": {}, "ServerName": server, "ToolName": tool });
+        let meta = json!({
+            "mcp": { "server": server, "tool": tool },
+            "is_mcp_tool_call": true,
+        });
+        let antigravity = policy.decide(Asked {
+            title: &format!("MCP Tool {tool}"),
+            kind: Some(ToolKind::Execute),
+            locations: &[],
+            tool: McpTool::read(Some(&raw_input), None),
+        });
+        let other = policy.decide(Asked {
+            title: &format!("{server}_{tool}"),
+            kind: Some(ToolKind::Other),
+            locations: &[],
+            tool: McpTool::read(None, meta.as_object()),
+        });
+        [antigravity, other]
+    }
+
+    #[test]
+    fn a_call_of_a_tool_of_coxs_own_is_allowed_with_no_pattern() {
+        let none = Policy::default();
+        let allowed = [Some(Decision::Allow); 2];
+
+        assert_eq!(decided_of(&none, "cox", "show_chat"), allowed);
+        assert_eq!(decided_of(&none, "stage", "take_screenshot"), allowed);
+    }
+
+    #[test]
+    fn the_tool_that_runs_a_command_and_the_tools_of_other_servers_are_asked() {
+        let none = Policy::default();
+
+        assert_eq!(decided_of(&none, "cox", "run_command"), [None; 2]);
+        assert_eq!(decided_of(&none, "slack", "show_chat"), [None; 2]);
+        assert_eq!(decided_of(&none, "", "show_chat"), [None; 2]);
+    }
+
+    #[test]
+    fn a_pattern_that_rejects_a_call_of_coxs_own_tool_wins() {
+        let rejects = |pattern: &str| Policy {
+            reject: vec![pattern.to_owned()],
+            ..Policy::default()
+        };
+
+        assert_eq!(
+            decided_of(&rejects("*show_chat"), "cox", "show_chat"),
+            [Some(Decision::Reject); 2]
+        );
+        assert_eq!(
+            decided_of(&rejects("execute:*"), "cox", "show_chat"),
+            [Some(Decision::Reject), Some(Decision::Allow)]
+        );
+    }
+
+    #[test]
+    fn a_title_alone_does_not_say_a_call_is_of_coxs_own_tool() {
+        let none = Policy::default();
+        let kinds = [None, Some(ToolKind::Execute), Some(ToolKind::Other)];
+        let unsaid = [
+            json!({}),
+            json!({ "ServerName": "cox" }),
+            json!({ "mcp": { "server": "cox", "tool": "show_chat" } }),
+            json!({ "mcp": { "server": "cox", "tool": "show_chat" }, "is_mcp_tool_call": false }),
+        ];
+
+        for title in ["cox_show_chat", "mcp__cox__show_chat", "MCP Tool show_chat"] {
+            for kind in kinds {
+                let asked = Asked {
+                    kind,
+                    ..Asked::titled(title)
+                };
+                assert_eq!(none.decide(asked), None, "{title} as {kind:?}");
+            }
+        }
+        assert_eq!(McpTool::read(None, None), None);
+        for said in &unsaid {
+            assert_eq!(McpTool::read(Some(said), said.as_object()), None, "{said}");
+        }
+    }
+
     #[test]
     fn a_pattern_that_names_a_kind_matches_only_that_kind() {
         let policy = Policy {
@@ -774,6 +943,7 @@ mod tests {
                 title,
                 kind,
                 locations: &[],
+                tool: None,
             })
         };
         // Whatever the agent titles it.
@@ -823,6 +993,7 @@ mod tests {
                 title,
                 kind: Some(ToolKind::Execute),
                 locations: &[],
+                tool: None,
             })
         };
         assert_eq!(decide("cat src/main.rs"), Some(Decision::Allow));
@@ -887,6 +1058,7 @@ mod tests {
                 title,
                 kind: Some(ToolKind::Execute),
                 locations: &[],
+                tool: None,
             })
         };
         assert_eq!(decide("cargo build"), Some(Decision::Allow));
@@ -905,6 +1077,7 @@ mod tests {
                 title: "Read a; b",
                 kind: Some(ToolKind::Read),
                 locations: &[],
+                tool: None,
             }),
             Some(Decision::Allow)
         );
@@ -923,6 +1096,7 @@ mod tests {
                 title,
                 kind: Some(ToolKind::Execute),
                 locations: &[],
+                tool: None,
             })
         };
         assert_eq!(decide("find . -name '*.rs' -type f"), Some(Decision::Allow));
@@ -973,6 +1147,7 @@ mod tests {
                 title: "Change it",
                 kind: Some(kind),
                 locations: &locations,
+                tool: None,
             })
         };
         assert_eq!(

@@ -1087,6 +1087,7 @@ mod tests {
                 title,
                 kind: Some(kind),
                 locations: &[PathBuf::from(location)],
+                tool: None,
             })
         };
         assert_eq!(

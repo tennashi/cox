@@ -40,7 +40,7 @@ use cox_core::entry::{
 use cox_core::settings::{Choice, Setting};
 
 use crate::agent::instructions::Instructions;
-use crate::agent::setup::{Asked, Decision, Policy, Setup};
+use crate::agent::setup::{Asked, Decision, McpTool, Policy, Setup};
 use crate::agents::{Known, Program, download};
 use crate::chat::mention;
 use crate::process::close_on_exec;
@@ -1361,6 +1361,7 @@ fn decided(policy: &Policy, request: &cox_acp::PermissionRequest) -> Option<usiz
         title: request.title().unwrap_or_default(),
         kind: request.kind(),
         locations: request.locations(),
+        tool: McpTool::read(request.raw_input(), request.meta()),
     };
     let kind = match policy.decide(asked)? {
         Decision::Allow => PermissionKind::AllowOnce,

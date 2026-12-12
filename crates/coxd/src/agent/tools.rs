@@ -16,6 +16,17 @@ use std::path::PathBuf;
 
 use cox_acp::McpServer;
 
+/// The name every agent is handed Cox's own tools by.
+pub const COX: &str = "cox";
+
+/// The name every agent is handed the stage's tools by.
+pub const STAGE: &str = "stage";
+
+/// The names Cox hands every agent its own servers by: `mcp.json` may
+/// list no server by one of them, so a call an agent says is of one is
+/// of Cox's own (see [`crate::agent::setup::McpTool`]).
+pub const COXS_OWN: [&str; 2] = [COX, STAGE];
+
 /// The Chrome `DevTools` MCP server, at the version Cox was tried with.
 const DEVTOOLS_MCP: &str = "chrome-devtools-mcp@1.11.0";
 
@@ -37,7 +48,7 @@ pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
         return None;
     };
     Some(McpServer {
-        name: "stage".to_owned(),
+        name: STAGE.to_owned(),
         command: npx,
         args: vec![
             "-y".to_owned(),
@@ -77,7 +88,7 @@ fn workspaces(cwd: &Path) -> Vec<String> {
 /// runs, as the bridge to the chat's server on `socket`.
 #[must_use]
 pub fn cox(exe: PathBuf, socket: &Path) -> McpServer {
-    bridged("cox", exe, socket)
+    bridged(COX, exe, socket)
 }
 
 /// An MCP server coxd serves on `socket`, as the agent starts it and
