@@ -4,14 +4,15 @@
 //! `settings.json` names, as `{"translation": {"language": "Japanese"}}`
 //! (see [`crate::settings::Translation`]).
 //!
-//! What translates is the human's to choose: a command, as
-//! `["plamo-translate", "--from", "{from}", "--to", "{to}"]`, which reads
-//! the text on its standard input and writes its translation on its
-//! standard output, `{from}` and `{to}` standing for the languages in its
-//! arguments; or else an agent, over ACP, which the human names among the
-//! agents Cox knows, as `"agent": "Codex"`, or the one a new chat talks
-//! to: no chat, as the judge of a goal is not, given no tools, and its
-//! permission requests refused.
+//! What translates is the human's to choose: a server that speaks
+//! `OpenAI`'s chat completions API, as `"server": {"url":
+//! "http://127.0.0.1:1234"}`, which runs already, or which Cox starts
+//! when there is something to translate and stops once there has been
+//! nothing for a while, so that its model is loaded once for a page and
+//! not for each block (see [`server`]); or else an agent, over ACP, which
+//! the human names among the agents Cox knows, as `"agent": "Codex"`, or
+//! the one a new chat talks to: no chat, as the judge of a goal is not,
+//! given no tools, and its permission requests refused.
 //!
 //! Text goes into the human's language when it is in English, and into
 //! English when it is not (see [`Way::of`]). A page of the wiki goes into
@@ -21,7 +22,7 @@
 //! made to translate, and not to keep Markdown, has only prose to
 //! translate (see [`page`]); what the human selects goes whole, ahead of
 //! the pages' blocks, its translation told as far as it has arrived, as
-//! the command or the agent writes it (see [`text`]). Each translation is
+//! the server or the agent writes it (see [`text`]). Each translation is
 //! kept, by what it says, its way and what translated it, in
 //! `cache/translations` where Cox keeps what lasts, so
 //! that a page that changed is translated again only where it changed,
@@ -33,7 +34,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::process::Command as Process;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,22 +46,23 @@ use tokio::sync::mpsc;
 use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::agent::{Agent, AgentEvent, Command, Start};
 use crate::agents::Agents;
-use crate::process::run_with_deadline;
-use crate::settings::Translation;
+use crate::settings::{By, Style, Translation};
 use crate::wiki::told::options;
+
+mod server;
 
 /// The language the agents write in, and that text not in it goes into.
 pub const ENGLISH: &str = "English";
 
-/// How long a translation may take before it is given up, its command
-/// stopped or its agent closed, for the next to go on.
+/// How long a translation may take before it is given up, its server
+/// left or its agent closed, for the next to go on.
 const GIVES_UP_AFTER: Duration = Duration::from_mins(5);
 
 /// The translator, once Cox has started it.
 static TRANSLATOR: OnceLock<Translator> = OnceLock::new();
 
 /// Which way text is translated: from one language into another, by the
-/// names the human gives them, as the command and the agent are told.
+/// names the human gives them, as the server and the agent are told.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Way {
     pub from: String,
@@ -221,6 +222,7 @@ impl Translator {
         let works = Worker {
             agents,
             agent: None,
+            server: None,
             cwd: folder.clone(),
             gives_up_after,
             shared: shared.clone(),
@@ -306,6 +308,9 @@ struct Worker {
     /// The agent that translates, once one has started, until it closes
     /// or the human names another, with the name it was named by.
     agent: Option<(Option<String>, Agent)>,
+    /// The server that translates, once Cox has started one, until it has
+    /// had nothing to translate for too long, or the human names another.
+    server: Option<server::Started>,
     /// Where the agent works.
     cwd: PathBuf,
     /// How long a translation may take before it is given up.
@@ -325,11 +330,24 @@ impl Worker {
                     if let Some(job) = state.jobs.pop_front() {
                         break job;
                     }
-                    state = self
+                    let Some(idle_at) = self.server.as_ref().map(server::Started::idle_at) else {
+                        state = self
+                            .shared
+                            .added
+                            .wait(state)
+                            .expect("no one panics holding it");
+                        continue;
+                    };
+                    let left = idle_at.saturating_duration_since(Instant::now());
+                    let (waited, timed) = self
                         .shared
                         .added
-                        .wait(state)
+                        .wait_timeout(state, left)
                         .expect("no one panics holding it");
+                    state = waited;
+                    if timed.timed_out() && state.jobs.is_empty() {
+                        server::stop(&mut self.server, "it had nothing to translate");
+                    }
                 }
             };
             // Only a selection, which a card shows, is told as it arrives.
@@ -339,14 +357,16 @@ impl Worker {
                     let _ = told.send(Arriving::SoFar(so_far.to_owned()));
                 }
             };
-            let translated = match &job.translation.command {
-                Some(command) => run(command, &job.way, &job.text, self.gives_up_after, so_far),
-                None => self.ask(
-                    job.translation.agent.as_deref(),
+            let translated = match &job.translation.by {
+                By::Server(by) => server::translate(
+                    &mut self.server,
+                    by,
                     &job.way,
                     &job.text,
+                    self.gives_up_after,
                     so_far,
                 ),
+                By::Agent(named) => self.ask(named.as_deref(), &job.way, &job.text, so_far),
             }
             .and_then(|translated| {
                 crate::storage::write_whole(&job.file, &translated)
@@ -517,13 +537,18 @@ fn setup() -> Setup {
 
 /// What the agent is asked, to translate `text` the way `way` says.
 fn prompt(way: &Way, text: &str) -> String {
+    format!("{} Use no tools.\n\n{text}", instructions(way))
+}
+
+/// How a model is told to translate a text the way `way` says, ahead of
+/// the text.
+fn instructions(way: &Way) -> String {
     let Way { from, to } = way;
     format!(
         "Translate this text from {from} into {to}. Answer with the translation alone: no \
          words of your own before or after it, and no code fence around it. Keep any Markdown \
          as it is: links and where they go, the names in [[name]] and [[name|text]] links, of \
-         which you translate only the text after the |, inline code, code, and paths. Use no \
-         tools.\n\n{text}"
+         which you translate only the text after the |, inline code, code, and paths."
     )
 }
 
@@ -547,82 +572,37 @@ fn gave_up(gives_up_after: Duration, what: &str) -> String {
     format!("gave up after {gives_up_after:?}: {what}")
 }
 
-/// What `command` writes for `text`, given on its standard input, with
-/// `{from}` and `{to}` in its arguments standing for the languages of
-/// `way`, telling `so_far` what it has written as it writes it, up to its
-/// last whole character; stopped, with every process it started, when it
-/// takes longer than `gives_up_after`.
-fn run(
-    command: &[String],
-    way: &Way,
-    text: &str,
-    gives_up_after: Duration,
-    mut so_far: impl FnMut(&str),
-) -> Result<String, String> {
-    let words: Vec<String> = command
-        .iter()
-        .map(|word| word.replace("{from}", &way.from).replace("{to}", &way.to))
-        .collect();
-    let (program, arguments) = words.split_first().ok_or("the command is empty")?;
-    let input = format!("{}\n", text.trim_end()).into_bytes();
-    let output = run_with_deadline(
-        Process::new(program).args(arguments),
-        Some(input),
-        gives_up_after,
-        |written| {
-            // A chunk may end inside a character.
-            let whole = match std::str::from_utf8(written) {
-                Ok(whole) => whole,
-                Err(error) => {
-                    std::str::from_utf8(&written[..error.valid_up_to()]).unwrap_or_default()
-                }
-            };
-            if !whole.trim().is_empty() {
-                so_far(whole.trim());
-            }
-        },
-    )
-    .map_err(|error| format!("{program} does not start: {error}"))?;
-    let Some(status) = output.status else {
-        return Err(gave_up(
-            gives_up_after,
-            &format!("{program} did not finish"),
-        ));
-    };
-    if !status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        let said = said.trim().lines().last().unwrap_or_default();
-        return Err(format!("{program} failed ({status}): {said}"));
-    }
-    let translated = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if translated.is_empty() {
-        return Err(format!("{program} wrote nothing"));
-    }
-    Ok(translated)
-}
-
 /// The name of the file the translation of `text` the way `way` says, by
-/// what `translation` translates with, is kept in: another command or
-/// agent translates it again.
+/// what `translation` translates with, is kept in: another server, or
+/// model of it, or agent translates it again.
 fn key(way: &Way, translation: &Translation, text: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(way.from.trim().to_lowercase().as_bytes());
     hash.update(b"\n");
     hash.update(way.to.trim().to_lowercase().as_bytes());
     hash.update(b"\n");
-    match (&translation.command, &translation.agent) {
-        (Some(command), _) => {
-            hash.update(b"command");
-            for word in command {
+    match &translation.by {
+        By::Server(server) => {
+            // As the settings say it, and not the port Cox found, which is
+            // another each time, nor how long the server stays.
+            hash.update(b"server\0");
+            hash.update(server.url.as_bytes());
+            for word in server.start.iter().flat_map(|start| &start.command) {
                 hash.update(b"\0");
                 hash.update(word.as_bytes());
             }
+            hash.update(b"\0model\0");
+            hash.update(server.model.as_deref().unwrap_or_default().as_bytes());
+            hash.update(match server.style {
+                Style::Prompted => b"\0prompted".as_slice(),
+                Style::Plamo => b"\0plamo",
+            });
         }
-        (None, Some(agent)) => {
+        By::Agent(Some(agent)) => {
             hash.update(b"agent\0");
             hash.update(agent.as_bytes());
         }
-        (None, None) => hash.update(b"agent"),
+        By::Agent(None) => hash.update(b"agent"),
     }
     hash.update(b"\n");
     hash.update(text.as_bytes());
@@ -717,8 +697,15 @@ fn rebuilt(body: &str, mut translated: impl FnMut(&str) -> Option<String>) -> St
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream};
+
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::settings::{Server, Start};
     use crate::testing::TempDir;
+    use crate::testing::waits;
 
     const PAGE: &str = "# GPUI layout\n\nHow [[taffy]] lays out `div`s.\n\n\
         Underlined\n----------\n\n- one\n- two\n\n```rust\nlet x = 1;\n```\n\n\
@@ -756,35 +743,76 @@ mod tests {
         assert_eq!(rebuilt(PAGE, |_| None), PAGE);
     }
 
+    /// Into `language`, by `by`.
+    fn translation(language: &str, by: By) -> Translation {
+        Translation {
+            language: language.to_owned(),
+            by,
+        }
+    }
+
+    /// The server at `url`, which someone else runs, asked for no model,
+    /// in words.
+    fn server(url: &str) -> Server {
+        Server {
+            url: url.to_owned(),
+            start: None,
+            model: None,
+            style: Style::Prompted,
+        }
+    }
+
     #[test]
     fn a_translation_is_kept_by_what_it_says_its_way_and_its_translator() {
         let japanese = Way::into("Japanese");
-        let agent = Translation {
-            language: "Japanese".to_owned(),
-            command: None,
-            agent: None,
-        };
+        let agent = translation("Japanese", By::Agent(None));
         let key = |way: &Way, text: &str| key(way, &agent, text);
         assert_eq!(key(&japanese, "a"), key(&Way::into("japanese"), "a"));
         assert_ne!(key(&japanese, "a"), key(&japanese, "b"));
         assert_ne!(key(&japanese, "a"), key(&Way::into("French"), "a"));
         assert_ne!(key(&japanese, "a"), key(&Way::of("あ", "Japanese"), "a"));
-        let codex = Translation {
-            agent: Some("Codex".to_owned()),
-            ..agent.clone()
+        let local = server("http://127.0.0.1:{port}");
+        let start = |idle| Start {
+            command: vec!["llama-server".to_owned()],
+            idle: Duration::from_secs(idle),
         };
-        let plamo = Translation {
-            command: Some(vec!["plamo-translate".to_owned()]),
-            ..agent.clone()
-        };
-        let cat = Translation {
-            command: Some(vec!["cat".to_owned()]),
-            ..agent.clone()
-        };
-        let keys = [&agent, &codex, &plamo, &cat].map(|how| super::key(&japanese, how, "a"));
+        let servers = [
+            local.clone(),
+            server("http://127.0.0.1:1234"),
+            Server {
+                model: Some("gemma".to_owned()),
+                ..local.clone()
+            },
+            Server {
+                style: Style::Plamo,
+                ..local.clone()
+            },
+            Server {
+                start: Some(start(300)),
+                ..local.clone()
+            },
+        ];
+        let mut hows = vec![
+            agent.clone(),
+            translation("Japanese", By::Agent(Some("Codex".to_owned()))),
+        ];
+        hows.extend(servers.map(|server| translation("Japanese", By::Server(server))));
+        let keys: Vec<String> = hows
+            .iter()
+            .map(|how| super::key(&japanese, how, "a"))
+            .collect();
         for (at, one) in keys.iter().enumerate() {
             assert!(!keys[at + 1..].contains(one), "{keys:?}");
         }
+        // How long the server stays changes nothing of what it says.
+        let stays = |idle| {
+            let server = Server {
+                start: Some(start(idle)),
+                ..local.clone()
+            };
+            super::key(&japanese, &translation("Japanese", By::Server(server)), "a")
+        };
+        assert_eq!(stays(300), stays(60));
     }
 
     #[test]
@@ -825,107 +853,271 @@ mod tests {
         }
     }
 
+    /// A server that answers as `OpenAI`'s API does, on a port of its own,
+    /// one request at a time.
+    struct Fake {
+        url: String,
+        /// What each request for a translation said.
+        asked: Arc<Mutex<Vec<Value>>>,
+    }
+
+    impl Fake {
+        /// The server, `answers` writing its answer to each request for a
+        /// translation.
+        fn start(answers: impl Fn(&Value, &mut TcpStream) + Send + 'static) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let heard = asked.clone();
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let Some((asks, body)) = request(&stream) else {
+                        continue;
+                    };
+                    if asks.starts_with("GET /v1/models ") {
+                        answer(&mut stream, "200 OK", "{}");
+                    } else if asks.starts_with("POST /v1/chat/completions ") {
+                        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                        heard.lock().unwrap().push(body.clone());
+                        answers(&body, &mut stream);
+                    } else {
+                        answer(&mut stream, "404 Not Found", "{}");
+                    }
+                }
+            });
+            Self { url, asked }
+        }
+
+        /// A server that says each text in capitals, in two parts, with
+        /// what it thought first.
+        fn shouting() -> Self {
+            Self::start(|asked, stream| {
+                let text = asked["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last())
+                    .and_then(|message| message["content"].as_str())
+                    .unwrap_or_default()
+                    .to_uppercase();
+                let half = text.chars().count() / 2;
+                let (first, rest): (String, String) = (
+                    text.chars().take(half).collect(),
+                    text.chars().skip(half).collect(),
+                );
+                streams(stream);
+                event(
+                    stream,
+                    &json!({"choices": [{"delta": {"reasoning_content": "Hm."}}]}),
+                );
+                delta(stream, &first);
+                delta(stream, &rest);
+                ends(stream);
+            })
+        }
+
+        fn asked(&self) -> Vec<Value> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    /// The first line and the body of the request `stream` brings.
+    fn request(stream: &TcpStream) -> Option<(String, Vec<u8>)> {
+        let mut lines = BufReader::new(stream);
+        let mut asks = String::new();
+        lines.read_line(&mut asks).ok()?;
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            lines.read_line(&mut header).ok()?;
+            let header = header.trim().to_lowercase();
+            if header.is_empty() {
+                break;
+            }
+            if let Some(value) = header.strip_prefix("content-length:") {
+                length = value.trim().parse().ok()?;
+            }
+        }
+        let mut body = vec![0; length];
+        lines.read_exact(&mut body).ok()?;
+        Some((asks, body))
+    }
+
+    /// Answers `status` with `body`, whole.
+    fn answer(stream: &mut TcpStream, status: &str, body: &str) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
+
+    /// Starts an answer that arrives in events, until the connection
+    /// closes.
+    fn streams(stream: &mut TcpStream) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        );
+    }
+
+    fn event(stream: &mut TcpStream, event: &Value) {
+        let _ = write!(stream, "data: {event}\n\n");
+        let _ = stream.flush();
+    }
+
+    /// Says `text` as the next part of the translation.
+    fn delta(stream: &mut TcpStream, text: &str) {
+        event(stream, &json!({"choices": [{"delta": {"content": text}}]}));
+    }
+
+    fn ends(stream: &mut TcpStream) {
+        let _ = stream.write_all(b"data: [DONE]\n\n");
+    }
+
     #[test]
-    fn a_command_translates_the_page_a_block_at_a_time() {
+    fn a_server_translates_the_page_a_block_at_a_time_told_how_in_words() {
         let folder = TempDir::new();
+        let fake = Fake::shouting();
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
-        let shouting = Translation {
-            language: "Shouting".to_owned(),
-            command: Some(vec![
-                "sh".to_owned(),
-                "-c".to_owned(),
-                "printf '%s to %s: ' \"$0\" \"$1\"; tr a-z A-Z".to_owned(),
-                "{from}".to_owned(),
-                "{to}".to_owned(),
-            ]),
-            agent: None,
-        };
+        let shouting = translation(
+            "Shouting",
+            By::Server(Server {
+                model: Some("loud".to_owned()),
+                ..server(&fake.url)
+            }),
+        );
         let page = translated(&translator, "# Hello\n\nA [[link]].\n", &shouting);
         assert_eq!(
             page,
             Translated {
                 language: "Shouting".to_owned(),
-                markdown: "# English to Shouting: HELLO\n\nEnglish to Shouting: A [[LINK]].\n"
-                    .to_owned(),
+                markdown: "# HELLO\n\nA [[LINK]].\n".to_owned(),
                 done: 2,
                 of: 2,
                 error: None,
             }
         );
+        let asked = fake.asked();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(
+            asked[0],
+            json!({
+                "messages": [
+                    {"role": "system", "content": instructions(&Way::into("Shouting"))},
+                    {"role": "user", "content": "Hello"},
+                ],
+                "stream": true,
+                "model": "loud",
+            })
+        );
+        let told = asked[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(told.starts_with("Translate this text from English into Shouting."));
+        assert_eq!(asked[1]["messages"][1]["content"], "A [[link]].");
         // Kept, it is not asked again: a block that changed is.
         let changed = translator.page("# Hello\n\nAnother.\n", &shouting);
         assert_eq!((changed.done, changed.of), (1, 2));
         let changed = translated(&translator, "# Hello\n\nAnother.\n", &shouting);
         assert_eq!((changed.done, changed.of), (2, 2));
+        assert_eq!(fake.asked().len(), 3);
     }
 
     #[test]
-    fn a_command_that_fails_says_why_until_another_is_named() {
+    fn a_plamo_model_is_given_the_text_alone_and_the_language_by_its_code() {
         let folder = TempDir::new();
-        let runs = folder.join("runs");
+        let fake = Fake::shouting();
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
-        let failing = Translation {
-            language: "Japanese".to_owned(),
-            command: Some(vec![
-                "sh".to_owned(),
-                "-c".to_owned(),
-                format!(
-                    "echo ran >> '{}'; echo no model >&2; exit 3",
-                    runs.display()
-                ),
-            ]),
-            agent: None,
-        };
+        let plamo = translation(
+            "Japanese",
+            By::Server(Server {
+                style: Style::Plamo,
+                ..server(&format!("{}/v1/", fake.url))
+            }),
+        );
+        let answer = translator.text("Shrink.", Way::into("Japanese"), plamo);
+        assert_eq!(done(answer), Ok("SHRINK.".to_owned()));
+        assert_eq!(
+            fake.asked(),
+            [json!({
+                "messages": [{"role": "user", "content": "Shrink."}],
+                "chat_template_kwargs": {"target_lang": "ja"},
+                "temperature": 0,
+                "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+                "stream": true,
+            })]
+        );
+    }
+
+    #[test]
+    fn a_server_that_refuses_says_why_until_another_is_named() {
+        let folder = TempDir::new();
+        let refusing = Fake::start(|_, stream| {
+            let body = r#"{"error": {"message": "no such model", "type": "not_found"}}"#;
+            answer(stream, "404 Not Found", body);
+        });
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let failing = translation("Japanese", By::Server(server(&refusing.url)));
         let page = translated(&translator, "Hello.\n", &failing);
         assert_eq!(page.markdown, "Hello.\n");
         assert_eq!(page.done, 0);
-        let error = page.error.unwrap();
-        assert!(error.starts_with("sh failed"), "{error}");
-        assert!(error.ends_with("no model"), "{error}");
+        assert_eq!(
+            page.error.as_deref(),
+            Some("the server answered 404 Not Found: no such model")
+        );
         let _ = translator.page("Hello.\n", &failing);
-        let working = Translation {
-            command: Some(vec!["cat".to_owned()]),
-            ..failing
-        };
+        let working = Fake::shouting();
+        let working = translation("Japanese", By::Server(server(&working.url)));
         let page = translated(&translator, "Hello.\n", &working);
         assert_eq!((page.done, page.error), (1, None));
         assert_eq!(
-            fs::read_to_string(&runs).unwrap(),
-            "ran\n",
-            "the failing command is not run again, though asked before the working one"
+            refusing.asked().len(),
+            1,
+            "the refusing server is not asked again, though asked before the working one"
+        );
+    }
+
+    #[test]
+    fn a_server_that_writes_nothing_or_fails_as_it_writes_translates_nothing() {
+        let folder = TempDir::new();
+        let silent = Fake::start(|asked, stream| {
+            streams(stream);
+            if asked["messages"][1]["content"] == "Fail." {
+                delta(stream, "失");
+                event(stream, &json!({"error": {"message": "out of memory"}}));
+            }
+            ends(stream);
+        });
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let by = translation("Japanese", By::Server(server(&silent.url)));
+        let way = Way::into("Japanese");
+        let answer = translator.text("Shrink.", way.clone(), by.clone());
+        assert_eq!(done(answer), Err("the server wrote nothing".to_owned()));
+        let answer = translator.text("Fail.", way, by);
+        assert_eq!(
+            done(answer),
+            Err("the server failed: out of memory".to_owned())
         );
     }
 
     #[test]
     fn a_selection_is_translated_whole_and_kept() {
         let folder = TempDir::new();
+        let fake = Fake::shouting();
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
-        let marked = Translation {
-            language: "Japanese".to_owned(),
-            command: Some(vec![
-                "sh".to_owned(),
-                "-c".to_owned(),
-                "printf '%s>%s ' \"$0\" \"$1\"; cat".to_owned(),
-                "{from}".to_owned(),
-                "{to}".to_owned(),
-            ]),
-            agent: None,
-        };
-        let text = "縮める。\n\n二つ目。";
-        let way = Way::of(text, &marked.language);
-        let answer = translator.text(text, way.clone(), marked.clone());
-        assert_eq!(
-            done(answer),
-            Ok("Japanese>English 縮める。\n\n二つ目。".to_owned())
-        );
+        let by = translation("Japanese", By::Server(server(&fake.url)));
+        let text = "縮める。\n\nok。";
+        let way = Way::of(text, &by.language);
+        let answer = translator.text(text, way.clone(), by.clone());
+        assert_eq!(done(answer), Ok("縮める。\n\nOK。".to_owned()));
+        let told = fake.asked()[0]["messages"][0]["content"].clone();
+        let told = told.as_str().unwrap();
+        assert!(told.starts_with("Translate this text from Japanese into English."));
         // Kept, it is answered at once.
-        let mut again = translator.text(text, way, marked);
+        let mut again = translator.text(text, way, by);
         assert_eq!(
             again.try_recv(),
-            Ok(Arriving::Done(Ok(
-                "Japanese>English 縮める。\n\n二つ目。".to_owned()
-            )))
+            Ok(Arriving::Done(Ok("縮める。\n\nOK。".to_owned())))
         );
+        assert_eq!(fake.asked().len(), 1);
     }
 
     /// What `answer` comes to, or `None` when it has not come to anything
@@ -936,37 +1128,133 @@ mod tests {
         came.recv_timeout(time).ok()
     }
 
-    #[test]
-    fn a_command_that_does_not_finish_is_given_up_and_the_next_translates() {
-        let folder = TempDir::new();
-        let translator = Translator::start(folder.to_path_buf(), None, Duration::from_secs(1));
-        let stuck_with_a_child = Translation {
-            language: "Japanese".to_owned(),
-            command: Some(vec![
-                "sh".to_owned(),
-                "-c".to_owned(),
-                "cat >/dev/null; sleep 60 & wait".to_owned(),
-            ]),
-            agent: None,
+    /// The address of a port of this machine nothing listens on.
+    fn closed() -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    }
+
+    /// A server Cox starts with `script`, which `sh` runs, to answer at
+    /// `url`, and stops after `idle` with nothing to translate.
+    fn started(url: &str, script: String, idle: Duration) -> Translation {
+        let start = Start {
+            command: vec!["sh".to_owned(), "-c".to_owned(), script],
+            idle,
         };
-        let way = Way::into("Japanese");
-        let answer = translator.text("Shrink.", way.clone(), stuck_with_a_child.clone());
+        let server = Server {
+            start: Some(start),
+            ..server(url)
+        };
+        translation("Shouting", By::Server(server))
+    }
+
+    /// The processes `pids` lists, one a line, once it lists `many`: a
+    /// program is asked as soon as it started, which may be before it
+    /// wrote its line.
+    fn listed(pids: &std::path::Path, many: usize) -> Vec<libc::pid_t> {
+        let mut listed = Vec::new();
+        waits::until("the programs that started are listed", || {
+            let pids = fs::read_to_string(pids).unwrap_or_default();
+            listed = pids.lines().filter_map(|pid| pid.parse().ok()).collect();
+            listed.len() >= many
+        });
+        listed
+    }
+
+    /// Whether the process `pid` is there.
+    fn runs(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only asks whether the process is there.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[test]
+    fn a_server_cox_starts_stays_for_the_texts_that_follow_and_goes_once_idle() {
+        let folder = TempDir::new();
+        let fake = Fake::shouting();
+        let pids = folder.join("pids");
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let by = started(
+            &fake.url,
+            format!("echo $$ >> '{}'; exec sleep 600", pids.display()),
+            Duration::from_millis(200),
+        );
+        let page = translated(&translator, "# Hello\n\nA [[link]].\n\nMore.\n", &by);
+        assert_eq!((page.done, page.of, page.error), (3, 3, None));
+        let first = listed(&pids, 1);
+        assert_eq!(first.len(), 1, "it starts once for the page's blocks");
+        waits::until("the idle server is stopped", || !runs(first[0]));
+
+        let answer = translator.text("Grow.", Way::into("Shouting"), by);
+        assert_eq!(done(answer), Ok("GROW.".to_owned()));
+        let both = listed(&pids, 2);
+        assert_eq!(both.len(), 2, "it starts again for the next text");
+        waits::until("the idle server is stopped again", || !runs(both[1]));
+    }
+
+    #[test]
+    fn a_server_that_ends_as_it_starts_says_what_it_wrote_last() {
+        let folder = TempDir::new();
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let by = started(
+            &closed(),
+            "echo loading >&2; echo no model >&2; exit 3".to_owned(),
+            Duration::from_mins(5),
+        );
+        let answer = translator.text("Shrink.", Way::into("Shouting"), by);
+        assert_eq!(
+            done(answer),
+            Err("sh ended (exit status: 3): no model".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_server_that_does_not_get_ready_is_given_up_and_stopped_and_the_next_translates() {
+        let folder = TempDir::new();
+        let pids = folder.join("pids");
+        let translator = Translator::start(folder.to_path_buf(), None, Duration::from_secs(1));
+        let stuck = started(
+            &closed(),
+            format!("echo $$ >> '{}'; exec sleep 600", pids.display()),
+            Duration::from_mins(5),
+        );
+        let way = Way::into("Shouting");
+        let answer = translator.text("Shrink.", way.clone(), stuck.clone());
         let error = done_within(answer, Duration::from_secs(10))
             .expect("the translation is given up")
             .unwrap_err();
         assert!(error.starts_with("gave up"), "{error}");
-        let mut not_kept = translator.text("Shrink.", way.clone(), stuck_with_a_child);
+        let stuck_pid = listed(&pids, 1)[0];
+        waits::until("the server that never got ready is stopped", || {
+            !runs(stuck_pid)
+        });
+        let mut not_kept = translator.text("Shrink.", way.clone(), stuck);
         assert!(not_kept.try_recv().is_err());
-        let quick = Translation {
-            command: Some(vec!["tr".to_owned(), "a-z".to_owned(), "A-Z".to_owned()]),
-            language: "Japanese".to_owned(),
-            agent: None,
-        };
+        let fake = Fake::shouting();
+        let quick = translation("Shouting", By::Server(server(&fake.url)));
         let answer = translator.text("Grow.", way, quick);
         assert_eq!(
             done_within(answer, Duration::from_secs(20)),
             Some(Ok("GROW.".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_server_that_stops_answering_is_given_up() {
+        let folder = TempDir::new();
+        let (go_on, waits_for) = std::sync::mpsc::channel::<()>();
+        let stalled = Fake::start(move |_, stream| {
+            streams(stream);
+            delta(stream, "縮");
+            let _ = waits_for.recv();
+        });
+        let translator = Translator::start(folder.to_path_buf(), None, Duration::from_secs(1));
+        let by = translation("Japanese", By::Server(server(&stalled.url)));
+        let answer = translator.text("Shrink.", Way::into("Japanese"), by);
+        let error = done_within(answer, Duration::from_secs(10))
+            .expect("the translation is given up")
+            .unwrap_err();
+        assert!(error.starts_with("gave up"), "{error}");
+        drop(go_on);
     }
 
     #[test]
@@ -983,11 +1271,7 @@ mod tests {
         );
         let translator =
             Translator::start(folder.to_path_buf(), Some(silent), Duration::from_secs(1));
-        let asked = Translation {
-            language: "Japanese".to_owned(),
-            command: None,
-            agent: None,
-        };
+        let asked = translation("Japanese", By::Agent(None));
         let answer = translator.text("Shrink.", Way::into("Japanese"), asked);
         let error = done_within(answer, Duration::from_secs(10))
             .expect("the translation is given up")
@@ -1009,29 +1293,22 @@ mod tests {
     #[test]
     fn a_selection_is_told_as_far_as_it_has_arrived() {
         let folder = TempDir::new();
-        let go_on = folder.join("go-on");
+        let (go_on, waits_for) = std::sync::mpsc::channel::<()>();
+        let slow = Fake::start(move |_, stream| {
+            streams(stream);
+            delta(stream, "縮");
+            let _ = waits_for.recv();
+            delta(stream, "める");
+            ends(stream);
+        });
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
-        let slow = Translation {
-            language: "Japanese".to_owned(),
-            command: Some(vec![
-                "sh".to_owned(),
-                "-c".to_owned(),
-                format!(
-                    "cat >/dev/null; printf '縮'; i=0; \
-                     while [ ! -e '{}' ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done; \
-                     printf 'める'",
-                    go_on.display()
-                ),
-            ]),
-            agent: None,
-        };
-        let way = Way::into("Japanese");
-        let mut answer = translator.text("Shrink.", way, slow);
+        let by = translation("Japanese", By::Server(server(&slow.url)));
+        let mut answer = translator.text("Shrink.", Way::into("Japanese"), by);
         assert_eq!(
             answer.blocking_recv(),
             Some(Arriving::SoFar("縮".to_owned()))
         );
-        fs::write(&go_on, "").unwrap();
+        go_on.send(()).unwrap();
         assert_eq!(
             answer.blocking_recv(),
             Some(Arriving::SoFar("縮める".to_owned()))
