@@ -2,10 +2,13 @@
 //! leaves it none of Cox's own files. And how Cox runs a program it waits
 //! on for what it writes, no longer than a deadline, and stops it sooner
 //! when what it does is no longer wanted, or Cox quits (see [`Stop`]).
+//! And how Cox keeps a program running, as a server it asks again and
+//! again, which ends when Cox does, however Cox ends (see [`Kept`]).
 
-use std::io::{self, Read, Write as _};
+use std::collections::VecDeque;
+use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::os::unix::process::CommandExt as _;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,7 +72,8 @@ enum Heard {
 /// What stops a program [`run_stoppable`] runs, with every process it
 /// started, before its deadline: as what it does is no longer wanted
 /// ([`Stop::stop`]), or as Cox quits ([`stop_all`]), as a program that
-/// takes minutes, as an indexer, would otherwise outlive coxd.
+/// takes minutes, as an indexer, would otherwise outlive coxd. A program
+/// Cox keeps running ([`Kept`]) stops as Cox quits the same way.
 #[derive(Clone, Debug, Default)]
 pub struct Stop(Arc<Mutex<Stopping>>);
 
@@ -80,7 +84,8 @@ struct Stopping {
     stopped: bool,
 }
 
-/// What stops each program [`run_stoppable`] runs now.
+/// What stops each program [`run_stoppable`] runs now, and each Cox
+/// keeps running.
 static RUNNING: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
 
 impl Stop {
@@ -107,10 +112,10 @@ impl Stop {
         self.stopping().stopped
     }
 
-    /// Has the program of `group` stop with this from now on, until what
-    /// this answers goes, once it ended: at once, if it was stopped
-    /// before it started.
-    fn running(&self, group: libc::pid_t) -> Running<'_> {
+    /// Has the program of `group` stop with this from now on, until
+    /// [`Stop::ended`] says it ended: at once, if it was stopped before it
+    /// started.
+    fn runs(&self, group: libc::pid_t) {
         let mut stopping = self.stopping();
         stopping.group = Some(group);
         if stopping.stopped {
@@ -121,6 +126,22 @@ impl Stop {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(self.clone());
+    }
+
+    /// Forgets the program's group, which may be another's once the
+    /// program has been waited for.
+    fn ended(&self) {
+        self.stopping().group = None;
+        RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|running| !Arc::ptr_eq(&running.0, &self.0));
+    }
+
+    /// [`Stop::runs`], until what this answers goes, once the program
+    /// ended.
+    fn running(&self, group: libc::pid_t) -> Running<'_> {
+        self.runs(group);
         Running(self)
     }
 }
@@ -130,15 +151,12 @@ struct Running<'a>(&'a Stop);
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        self.0.stopping().group = None;
-        RUNNING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|running| !Arc::ptr_eq(&running.0, &(self.0).0));
+        self.0.ended();
     }
 }
 
-/// Stops every program [`run_stoppable`] runs now, as Cox quits.
+/// Stops every program [`run_stoppable`] runs now, and every one Cox
+/// keeps running, as Cox quits.
 pub fn stop_all() {
     let running = RUNNING
         .lock()
@@ -146,6 +164,139 @@ pub fn stop_all() {
         .clone();
     for stop in running {
         stop.stop();
+    }
+}
+
+/// How many of the last lines a program Cox keeps running wrote on its
+/// standard error are kept.
+const SAID_LINES: usize = 20;
+
+/// What ends the group it leads once Cox has ended: it reads its
+/// standard input, which only Cox holds open, to its end.
+const WATCHDOG: &str = "read -r _; kill -s KILL 0";
+
+/// A program Cox keeps running, as a server it asks again and again,
+/// until this goes: stopped then, with every process it started, as it
+/// is when Cox quits ([`stop_all`]), and when Cox ends any other way.
+#[derive(Debug)]
+pub struct Kept {
+    child: Child,
+    /// What ends the program when Cox ends without stopping it, as when
+    /// Cox is killed: the leader of the program's group.
+    watchdog: Child,
+    /// The watchdog's standard input, which closes as Cox ends.
+    alive: Option<ChildStdin>,
+    group: libc::pid_t,
+    stop: Stop,
+    /// The last lines the program wrote on its standard error.
+    said: Arc<Mutex<VecDeque<String>>>,
+    /// Hears nothing more once the program has written all it will.
+    drained: mpsc::Receiver<()>,
+}
+
+impl Kept {
+    /// Starts `command`, with no input, what it writes on its standard
+    /// output dropped.
+    ///
+    /// # Errors
+    ///
+    /// When the program does not start.
+    pub fn start(command: &mut Command) -> io::Result<Self> {
+        // The watchdog starts first and leads the group, so that the group
+        // is there for the program to join, and its id cannot become
+        // another's while the watchdog lives, even after the program
+        // ended by itself. Nothing tells a program on macOS that the one
+        // that started it died, so the watchdog waits for the end of a
+        // pipe only Cox writes to, which the system closes however Cox
+        // ends.
+        let mut watchdog = Command::new("sh")
+            .args(["-c", WATCHDOG])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        let alive = watchdog.stdin.take();
+        let group = libc::pid_t::try_from(watchdog.id()).map_err(io::Error::other)?;
+        let started = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            // Read to its end below: a server that logs there would wait
+            // on a pipe no one reads.
+            .stderr(Stdio::piped())
+            .process_group(group)
+            .spawn();
+        let mut child = match started {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = watchdog.kill();
+                let _ = watchdog.wait();
+                return Err(error);
+            }
+        };
+        let said = Arc::new(Mutex::new(VecDeque::new()));
+        let (ends, drained) = mpsc::channel();
+        if let Some(stderr) = child.stderr.take() {
+            let said = said.clone();
+            thread::spawn(move || {
+                let mut lines = BufReader::new(stderr);
+                let mut line = Vec::new();
+                while lines
+                    .read_until(b'\n', &mut line)
+                    .is_ok_and(|read| read > 0)
+                {
+                    let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+                    if said.len() == SAID_LINES {
+                        said.pop_front();
+                    }
+                    said.push_back(String::from_utf8_lossy(&line).trim_end().to_owned());
+                    line.clear();
+                }
+                drop(ends);
+            });
+        }
+        let stop = Stop::default();
+        stop.runs(group);
+        Ok(Self {
+            child,
+            watchdog,
+            alive,
+            group,
+            stop,
+            said,
+            drained,
+        })
+    }
+
+    /// How the program ended, if it has, by itself or stopped as Cox
+    /// quits: what it wrote last is all there by then.
+    pub fn ended(&mut self) -> Option<ExitStatus> {
+        let status = self.child.try_wait().ok().flatten()?;
+        // Whatever it started may hold its standard error open for longer.
+        let _ = self.drained.recv_timeout(LINGERS);
+        Some(status)
+    }
+
+    /// The last lines the program wrote on its standard error, the
+    /// latest last.
+    #[must_use]
+    pub fn said(&self) -> Vec<String> {
+        let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        said.iter().cloned().collect()
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        drop(self.alive.take());
+        // SAFETY: this only signals the program's group, which is there
+        // until its leader, the watchdog, is waited for below.
+        unsafe { libc::killpg(self.group, libc::SIGKILL) };
+        // Forgotten before the waits, after which the group's id may be
+        // another's.
+        self.stop.ended();
+        let _ = self.child.wait();
+        let _ = self.watchdog.wait();
     }
 }
 
@@ -308,7 +459,6 @@ fn read_chunks(mut from: impl Read, mut chunk: impl FnMut(Vec<u8>)) -> io::Resul
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
     use std::os::fd::AsRawFd;
 
     use super::*;
@@ -564,11 +714,61 @@ mod tests {
                 (started(&pid_file), runs)
             })
             .collect();
+        let kept_pid = folder.join("kept");
+        let mut kept = Kept::start(&mut long(&kept_pid)).unwrap();
+        let kept_child = started(&kept_pid);
         stop_all();
         for (child, runs) in running {
             assert!(!runs.join().unwrap().unwrap().success());
             gone(child);
         }
+        gone(kept_child);
+        crate::testing::waits::until("the kept program ends", || kept.ended().is_some());
+    }
+
+    #[test]
+    fn a_program_kept_running_stops_with_all_it_started_when_it_goes() {
+        let folder = crate::testing::TempDir::new();
+        let pid_file = folder.join("pid");
+        let mut kept = Kept::start(&mut long(&pid_file)).unwrap();
+        let child = started(&pid_file);
+        assert_eq!(kept.ended(), None);
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0, "it runs on meanwhile");
+        drop(kept);
+        gone(child);
+    }
+
+    #[test]
+    fn a_program_kept_running_ends_when_cox_no_longer_holds_its_watchdog() {
+        let folder = crate::testing::TempDir::new();
+        let pid_file = folder.join("pid");
+        let mut kept = Kept::start(&mut long(&pid_file)).unwrap();
+        let child = started(&pid_file);
+        // As the system does when Cox ends, however it ends.
+        kept.alive = None;
+        gone(child);
+        crate::testing::waits::until("the program ends", || kept.ended().is_some());
+    }
+
+    #[test]
+    fn a_program_kept_running_that_ends_says_how_and_what_it_wrote_last() {
+        let mut kept = Kept::start(Command::new("sh").args([
+            "-c",
+            "i=0; while [ $i -lt 100 ]; do echo line $i >&2; i=$((i+1)); done; \
+             echo no model >&2; exit 3",
+        ]))
+        .unwrap();
+        let mut status = None;
+        crate::testing::waits::until("the program ends", || {
+            status = kept.ended();
+            status.is_some()
+        });
+        assert_eq!(status.and_then(|status| status.code()), Some(3));
+        let said = kept.said();
+        assert_eq!(said.len(), SAID_LINES);
+        assert_eq!(said.last().map(String::as_str), Some("no model"));
+        assert!(Kept::start(&mut Command::new("/no/such/program")).is_err());
     }
 
     #[test]
