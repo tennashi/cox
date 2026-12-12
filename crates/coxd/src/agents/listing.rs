@@ -1,7 +1,9 @@
 //! `agents.json` as the settings screen changes it: each agent's object
 //! whole, so that what Cox does not know of it stays, written back as the
-//! human would write it.
+//! human would write it, for the human alone (mode 0600), since an
+//! agent's `env` may hold a secret.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,16 @@ use serde_json::{Map, Value};
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Listing {
     agents: Vec<Map<String, Value>>,
+}
+
+/// An agent as the settings screen shows it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    pub command: Vec<String>,
+    /// The names of the variables its `env` sets, without their values,
+    /// which may be secrets.
+    pub sets: Vec<String>,
 }
 
 impl Listing {
@@ -34,6 +46,7 @@ impl Listing {
                 return Err(error).with_context(|| format!("reading {}", file.display()));
             }
         };
+        crate::storage::tighten(file);
         let listed: Vec<Value> = serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not a list of agents", file.display()))?;
         let agents = listed
@@ -47,9 +60,9 @@ impl Listing {
     }
 
     /// Each agent's name and command, as the file has them, an agent with
-    /// none having them empty.
+    /// none having them empty, with the names of what its `env` sets.
     #[must_use]
-    pub fn agents(&self) -> Vec<(String, Vec<String>)> {
+    pub fn agents(&self) -> Vec<Listed> {
         self.agents
             .iter()
             .map(|agent| {
@@ -67,9 +80,24 @@ impl Listing {
                             .filter_map(|word| word.as_str().map(str::to_owned))
                             .collect()
                     });
-                (name, command)
+                Listed {
+                    name,
+                    command,
+                    sets: env(agent).into_keys().collect(),
+                }
             })
             .collect()
+    }
+
+    /// `command` with what the `env` of the agent named `name` sets ahead
+    /// of it, as the agent runs it: `command` itself when no agent is
+    /// named so, or it has no `env`.
+    #[must_use]
+    pub fn with_env(&self, name: &str, command: Vec<String>) -> Vec<String> {
+        match self.position(name) {
+            Some(at) => super::with_env(name, &env(&self.agents[at]), command),
+            None => command,
+        }
     }
 
     /// Lists the agent named `was`, or with none, a new one at the end, as
@@ -105,7 +133,7 @@ impl Listing {
         }
     }
 
-    /// Keeps the list as `agents.json`.
+    /// Keeps the list as `agents.json`, for the human alone.
     ///
     /// # Errors
     ///
@@ -116,7 +144,9 @@ impl Listing {
 
     fn keep_in(&self, file: &Path) -> anyhow::Result<()> {
         let listed: Vec<Value> = self.agents.iter().cloned().map(Value::Object).collect();
-        crate::storage::write_json(file, &listed)
+        let mut text = serde_json::to_string_pretty(&listed)?;
+        text.push('\n');
+        crate::storage::keep_secret(file, text.as_bytes())
             .with_context(|| format!("writing {}", file.display()))
     }
 
@@ -125,6 +155,19 @@ impl Listing {
             .iter()
             .position(|agent| agent.get("name").and_then(Value::as_str) == Some(name))
     }
+}
+
+/// What the `env` of `agent` sets, a variable's name and its value: of
+/// what it holds, the values that are text.
+fn env(agent: &Map<String, Value>) -> BTreeMap<String, String> {
+    agent
+        .get("env")
+        .and_then(Value::as_object)
+        .map_or_default(|env| {
+            env.iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect()
+        })
 }
 
 /// Where `agents.json` is.
@@ -140,6 +183,15 @@ mod tests {
 
     fn words(words: &[&str]) -> Vec<String> {
         words.iter().map(|&word| word.to_owned()).collect()
+    }
+
+    /// The agent named `name` that runs `command` and sets nothing.
+    fn listed(name: &str, command: &[&str]) -> Listed {
+        Listed {
+            name: name.to_owned(),
+            command: words(command),
+            sets: Vec::new(),
+        }
     }
 
     /// An `agents.json` in a folder of the test's own that lists Codex
@@ -185,11 +237,8 @@ mod tests {
         assert_eq!(
             listing.agents(),
             [
-                ("Codex".to_owned(), words(&["codex-acp"])),
-                (
-                    "Claude".to_owned(),
-                    words(&["npx", "-y", "claude-agent-acp"])
-                ),
+                listed("Codex", &["codex-acp"]),
+                listed("Claude", &["npx", "-y", "claude-agent-acp"]),
             ]
         );
     }
@@ -206,7 +255,7 @@ mod tests {
 
         assert_eq!(
             listing.agents(),
-            [("Codex CLI".to_owned(), words(&["X=1", "codex-acp"]))]
+            [listed("Codex CLI", &["X=1", "codex-acp"])]
         );
         assert_eq!(listing.agents[0]["note"], "mine");
     }
@@ -241,6 +290,60 @@ mod tests {
         let listing = kept(&file, |listing| listing.remove("Codex"));
 
         assert_eq!(listing.agents(), []);
+    }
+
+    #[test]
+    fn an_agents_env_stays_as_the_agent_changes_and_shows_by_its_names_alone() {
+        let (_folder, file) = listing_file();
+        fs::write(
+            &file,
+            r#"[{"name": "Gemini", "command": ["gemini", "--acp"],
+                 "env": {"GOOGLE_CLOUD_PROJECT": "my-project", "GEMINI_API_KEY": "s3cret"}}]"#,
+        )
+        .unwrap();
+
+        let listing = kept(&file, |listing| {
+            listing
+                .set(Some("Gemini"), "Gemini CLI", &words(&["gemini", "--acp"]))
+                .unwrap();
+        });
+
+        assert_eq!(
+            listing.agents(),
+            [Listed {
+                sets: words(&["GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT"]),
+                ..listed("Gemini CLI", &["gemini", "--acp"])
+            }]
+        );
+        assert_eq!(
+            listing.with_env("Gemini CLI", words(&["gemini", "--acp"])),
+            words(&[
+                "GEMINI_API_KEY=s3cret",
+                "GOOGLE_CLOUD_PROJECT=my-project",
+                "gemini",
+                "--acp"
+            ])
+        );
+        assert_eq!(
+            listing.with_env("Gone", words(&["gemini"])),
+            words(&["gemini"])
+        );
+    }
+
+    #[test]
+    fn the_file_is_kept_and_read_for_the_human_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mode = |file: &Path| fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        let (_folder, file) = listing_file();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let listing = Listing::read_from(&file).unwrap();
+        assert_eq!(mode(&file), 0o600, "read");
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        listing.keep_in(&file).unwrap();
+        assert_eq!(mode(&file), 0o600, "kept");
     }
 
     #[test]

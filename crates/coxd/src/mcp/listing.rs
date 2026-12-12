@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
@@ -24,9 +23,6 @@ pub const REDIRECT: &str = "http://localhost:8271/callback";
 /// How long a server's name is at most: it is part of the path of its
 /// socket, which the system keeps short.
 const NAME_AT_MOST: usize = 32;
-
-/// The bits of a file's mode that let others than its owner at it.
-const OTHERS: u32 = 0o077;
 
 /// The names Cox hands every agent its own servers by.
 const COXS_OWN: [&str; 2] = ["cox", "stage"];
@@ -75,7 +71,7 @@ impl Listing {
                 return Err(error).with_context(|| format!("reading {}", file.display()));
             }
         };
-        tighten(file);
+        crate::storage::tighten(file);
         let mut rest: Map<String, Value> = serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not a list of MCP servers", file.display()))?;
         let servers = match rest.remove("mcpServers") {
@@ -139,21 +135,6 @@ impl Listing {
         text.push('\n');
         crate::storage::keep_secret(file, text.as_bytes())
             .with_context(|| format!("writing {}", file.display()))
-    }
-}
-
-/// Makes `file` the human's alone, when others may read it.
-fn tighten(file: &Path) {
-    let Ok(metadata) = fs::metadata(file) else {
-        return;
-    };
-    let mut permissions = metadata.permissions();
-    if permissions.mode() & OTHERS == 0 {
-        return;
-    }
-    permissions.set_mode(0o600);
-    if let Err(error) = fs::set_permissions(file, permissions) {
-        tracing::warn!("{} stays readable by others: {error}", file.display());
     }
 }
 
@@ -666,6 +647,8 @@ fn file() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
     use crate::testing::TempDir;
 
