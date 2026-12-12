@@ -11,6 +11,13 @@
 //! relay answers in its place, says to ask the human to connect it, and
 //! tells the agent its tools changed once they have.
 //!
+//! An agent that asks permission for a call of a tool of one of them has
+//! the human asked, unless the server's `allow` in `mcp.json` has a
+//! pattern for the tool's name (see [`listing::Allowed`]): each chat's
+//! agent holds an [`Allows`], which answers by what the file says as the
+//! agent asks, so that what the human allows no more is asked again in a
+//! chat that runs.
+//!
 //! Everything stateful lives on one thread, the hub (see `hub`): the
 //! registry of the servers, each remote server's standing (see `grant`),
 //! the authorizations in flight (see `flight`), the sockets and every
@@ -19,7 +26,7 @@
 //! agent's MCP session. The rest of coxd holds [`Mcp`], a handle: what
 //! the human asks goes in ([`Ask`]), and two things come out, both whole
 //! snapshots, never diffs: the [`Offer`]s the launcher hands the agents,
-//! and the [`Row`]s the settings screen shows beside what `mcp.json`
+//! which each chat's [`Allows`] reads too, and the [`Row`]s the settings screen shows beside what `mcp.json`
 //! says.
 //!
 //! What is kept, each with one writer: `mcp.json`, the human's and the
@@ -37,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
-use crate::agent::setup::Seat;
+use crate::agent::setup::{McpTool, Seat};
 
 mod flight;
 mod grant;
@@ -58,7 +65,8 @@ pub struct Mcp {
     /// What the human, through a window, asks of the hub.
     asks: UnboundedSender<Ask>,
     /// What the hub hands the agents now. The hub alone writes it, whole,
-    /// after the sockets it names listen; the launcher only reads it.
+    /// after the sockets it names listen; the launcher, and each chat's
+    /// [`Allows`], only read it.
     offers: Arc<RwLock<Vec<Offer>>>,
     /// How every server stands now, as the hub last told it.
     rows: watch::Receiver<Vec<Row>>,
@@ -114,6 +122,17 @@ impl Mcp {
             .collect()
     }
 
+    /// Which calls of the servers' tools the agent of a chat that sits
+    /// where `seat` says makes without asking, as `mcp.json` says each
+    /// time it is asked.
+    #[must_use]
+    pub fn allows(&self, seat: Seat) -> Allows {
+        Allows {
+            offers: Arc::clone(&self.offers),
+            seat,
+        }
+    }
+
     /// Does what the human asked on the settings screen. Never fails
     /// here: how it went shows in the rows told next.
     pub fn ask(&self, ask: Ask) {
@@ -137,8 +156,47 @@ pub struct Offer {
     pub name: listing::Name,
     /// Which chats are handed it.
     pub chats: listing::Seats,
+    /// Which of its tools those chats' agents call without asking.
+    pub allow: listing::Allowed,
     /// How the agent reaches it.
     pub how: Handed,
+}
+
+/// Which calls of the tools of `mcp.json`'s servers one chat's agent
+/// makes without asking the human: those of a server the chat is handed,
+/// where it sits, that the server's `allow` has a pattern for. It
+/// answers by what `mcp.json` says as it is asked, not as it said when
+/// the agent started. Cheap to clone, and sent to the agent's thread.
+#[derive(Clone)]
+pub struct Allows {
+    offers: Arc<RwLock<Vec<Offer>>>,
+    seat: Seat,
+}
+
+impl Allows {
+    /// Allows nothing: for an agent with no chat, which is handed no
+    /// server of `mcp.json`.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            offers: Arc::default(),
+            seat: Seat::Project,
+        }
+    }
+
+    /// Whether `mcp.json` allows a call of `tool` now.
+    #[must_use]
+    pub fn allows(&self, tool: McpTool<'_>) -> bool {
+        self.offers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|offer| {
+                offer.name.as_str() == tool.server
+                    && offer.chats.has(self.seat)
+                    && offer.allow.allows(tool.tool)
+            })
+    }
 }
 
 /// How an agent reaches a server Cox hands it.
@@ -192,6 +250,35 @@ impl Offer {
                     env: stdio.env.clone().into_iter().collect(),
                 })
             }
+        }
+    }
+}
+
+#[cfg(test)]
+impl Allows {
+    /// What the agent of a chat at `seat` is allowed while `mcp.json`
+    /// lists `servers`, each a program, with no hub.
+    pub(crate) fn listing(servers: &serde_json::Value, seat: Seat) -> Self {
+        let offers = servers
+            .as_object()
+            .expect("the servers by name")
+            .iter()
+            .map(|(name, entry)| {
+                let entry = listing::Entry::parse(name, entry).expect("an entry");
+                let listing::Kind::Stdio(stdio) = entry.kind else {
+                    panic!("{name} is no program");
+                };
+                Offer {
+                    name: entry.name,
+                    chats: entry.chats,
+                    allow: entry.allow,
+                    how: Handed::Run(stdio),
+                }
+            })
+            .collect();
+        Self {
+            offers: Arc::new(RwLock::new(offers)),
+            seat,
         }
     }
 }

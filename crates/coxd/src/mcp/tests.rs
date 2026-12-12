@@ -275,6 +275,38 @@ fn a_chat_started_after_mcp_json_changed_is_handed_what_it_lists_now() {
     });
 }
 
+/// Whether `allows` allows a call of `tool` of the server `server`.
+fn allowed(allows: &Allows, server: &str, tool: &str) -> bool {
+    allows.allows(crate::agent::setup::McpTool { server, tool })
+}
+
+#[test]
+fn a_chat_that_runs_is_allowed_what_mcp_json_allows_now() {
+    let data = data(&json!({
+        "slack": { "command": "slack-mcp", "allow": ["slack_read_*"] },
+    }));
+    let mcp = Mcp::start(OsString::new()).unwrap();
+    let (project, standing) = (mcp.allows(Seat::Project), mcp.allows(Seat::Standing));
+    assert!(allowed(&project, "slack", "slack_read_channel"));
+    assert!(!allowed(&project, "slack", "slack_send_message"));
+
+    list(
+        &data,
+        &json!({
+            "slack": { "command": "slack-mcp", "allow": ["slack_send_*"], "chats": ["standing"] },
+        }),
+    );
+
+    waits::until("the chat is allowed what the file says now", || {
+        allowed(&standing, "slack", "slack_send_message")
+    });
+    assert!(!allowed(&standing, "slack", "slack_read_channel"));
+    assert!(
+        !allowed(&project, "slack", "slack_send_message"),
+        "a chat that would not be handed it now"
+    );
+}
+
 #[test]
 fn a_program_is_handed_as_the_file_found_on_the_path_with_what_it_runs_with() {
     let (bin, notes) = (TempDir::new(), TempDir::new());
@@ -932,6 +964,29 @@ fn an_entry_whose_scopes_changed_keeps_its_connections() {
     let authorize = url::Url::parse(&authorize(&mcp)).unwrap();
     let scope = authorize.query_pairs().find(|(key, _)| key == "scope");
     assert_eq!(scope.unwrap().1, "echo:read");
+}
+
+#[test]
+fn an_entry_whose_allowed_tools_changed_keeps_its_connections() {
+    let (provider, data, mcp) = connected(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+    assert_eq!(agent.echoed("before"), "before");
+    let allows = mcp.allows(Seat::Project);
+    assert!(!allowed(&allows, "fake", "echo"));
+    let mut fake = remote(&provider, ELSEWHERE);
+    fake["allow"] = json!(["echo"]);
+
+    list(&data, &json!({ "fake": fake }));
+    waits::until("the hub reads mcp.json again", || {
+        allowed(&allows, "fake", "echo")
+    });
+
+    assert_eq!(agent.echoed("after"), "after");
+    assert_eq!(provider.sessions(), 1);
+    assert!(matches!(
+        standing(&mcp, "fake"),
+        Some(Standing::Connected { .. })
+    ));
 }
 
 #[test]

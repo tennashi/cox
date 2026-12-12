@@ -97,8 +97,14 @@ pub fn generate(agents: &Agents, id: ProjectId, name: &str, folder: &Path) -> an
         instructions: None,
         setup: Some(drawer()),
     };
-    let mut agent =
-        crate::agent::spawn_known(agents.of(None), folder.to_owned(), Vec::new(), None, start);
+    let mut agent = crate::agent::spawn_known(
+        agents.of(None),
+        folder.to_owned(),
+        Vec::new(),
+        crate::mcp::Allows::none(),
+        None,
+        start,
+    );
     let ask = workflow::ICON_GENERATE.say(&[("name", name)]);
     agent
         .commands

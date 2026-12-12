@@ -9,6 +9,9 @@
 //!    those the human lists in `mcp.json` for a chat that sits where it
 //!    does, a remote one through its relay in coxd ([`crate::agent::spawn_known`], [`Launcher::tools`]), its
 //!    session asked for with Claude Code's options ([`session_meta`]).
+//!    Which of the tools of `mcp.json`'s servers it calls without asking
+//!    is `mcp.json`'s to say, for where the chat sits
+//!    ([`crate::mcp::Mcp::allows`]).
 //!
 //! The window starts the chat's stage, and the relay to it (see
 //! `cox::chat::launcher`), which the door passes on to (see
@@ -26,6 +29,7 @@ use crate::agent::setup::Seat;
 use crate::agent::{Agent, Start};
 use crate::agents::Agents;
 use crate::chat::judge::Starts;
+use crate::mcp::Allows;
 use crate::settings::Subagents;
 
 /// Starts the agents of the chats, each with the agent it talks to: the
@@ -93,6 +97,10 @@ impl Spawns for Launcher {
         let server = self.server(&cwd, only, seat, hands_off, replaces_agent);
         // What the agent gets: the MCP servers it starts to reach both.
         let tools = self.tools(&cwd, door, server.as_ref(), seat);
+        let allows = self
+            .mcp
+            .as_ref()
+            .map_or_else(Allows::none, |mcp| mcp.allows(seat));
         let meta = Some(session_meta(subagents, only, server.is_some()));
         let (stage, asks, chat_requests) = match server {
             Some((_, server)) => (
@@ -107,7 +115,7 @@ impl Spawns for Launcher {
         // its program as installed now, if the human installed it since
         // Cox last looked.
         self.agents.locate();
-        let mut agent = self.spawn(cwd, tools, meta, start, agent);
+        let mut agent = self.spawn(cwd, tools, allows, meta, start, agent);
         agent.tools = asks;
         agent.chat_requests = chat_requests;
         Spawned { agent, stage }
@@ -122,7 +130,7 @@ impl Spawns for Launcher {
         Rc::new(move |cwd, start| {
             let span = tracing::info_span!("judge", cwd = %cwd.display());
             let _entered = span.enter();
-            launcher.spawn(cwd, Vec::new(), None, start, &agent)
+            launcher.spawn(cwd, Vec::new(), Allows::none(), None, start, &agent)
         })
     }
 }
@@ -177,17 +185,19 @@ impl Launcher {
             .collect()
     }
 
-    /// Starts the agent kept as `agent` working in `cwd` with `tools`, its
-    /// session asked for with `meta` if given, as `start` says.
+    /// Starts the agent kept as `agent` working in `cwd` with `tools`,
+    /// those of `mcp.json`'s among them called without asking as `allows`
+    /// says, its session asked for with `meta` if given, as `start` says.
     fn spawn(
         &self,
         cwd: PathBuf,
         tools: Vec<McpServer>,
+        allows: Allows,
         meta: Option<cox_acp::Meta>,
         start: Start,
         agent: &str,
     ) -> Agent {
-        crate::agent::spawn_known(self.agents.of(Some(agent)), cwd, tools, meta, start)
+        crate::agent::spawn_known(self.agents.of(Some(agent)), cwd, tools, allows, meta, start)
     }
 }
 

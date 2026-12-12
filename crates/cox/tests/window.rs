@@ -103,10 +103,22 @@ fn open_agent(
         terminal: false,
         ..Fakes::default()
     };
+    open_over(cx, agent, fakes, stage.then_some(opened))
+}
+
+/// Opens the window over a daemon of `fakes`, on a chat of Cox's own
+/// talking to `agent`, with a stand-in for the stage that notes in
+/// `opened` the links the human opens, when given.
+fn open_over(
+    cx: &mut TestAppContext,
+    agent: FakeAgent,
+    fakes: Fakes,
+    opened: Option<Opened>,
+) -> (Arc<FakeAgent>, Entity<ChatView>, &mut VisualTestContext) {
     fakes.next.borrow_mut().push_back(agent);
     let agents = fakes.agents.clone();
     let stages = FakeStages {
-        opened: stage.then_some(opened),
+        opened,
         opened_on: None,
         made: None,
         keyed: None,
@@ -1035,6 +1047,47 @@ async fn a_call_of_a_tool_of_coxs_own_is_allowed_without_asking_the_human(cx: &m
                     ..
                 }
             )),
+            "{entries:?}"
+        );
+    });
+}
+
+#[gpui::test]
+async fn a_call_of_a_tool_mcp_json_allows_is_allowed_and_another_asks_the_human(
+    cx: &mut TestAppContext,
+) {
+    let listed = serde_json::json!({ "mcpServers": {
+        "slack": { "command": "slack-mcp", "allow": ["slack_read_*"] },
+    } });
+    std::fs::write(scratch::data().join("mcp.json"), listed.to_string()).unwrap();
+    let fakes = Fakes {
+        mcp: Some(coxd::mcp::Mcp::start(std::ffi::OsString::new()).unwrap()),
+        instructions: false,
+        terminal: false,
+        ..Fakes::default()
+    };
+    let (agent, view, cx) = open_over(cx, FakeAgent::default(), fakes, None);
+
+    cx.simulate_input("slackreads");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    assert_eq!(
+        agent.answers(),
+        [RequestPermissionOutcome::Selected(
+            SelectedPermissionOutcome::new("allow_once")
+        )]
+    );
+
+    cx.simulate_input("slacksends");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Asking).await;
+
+    assert_eq!(agent.answers().len(), 1, "the human is to answer");
+    view.read_with(cx, |view, _| {
+        let entries = view.conversation().entries();
+        assert!(
+            matches!(entries.last(), Some(Entry::Permission { chosen: None, .. })),
             "{entries:?}"
         );
     });

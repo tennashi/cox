@@ -144,6 +144,7 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
     let mut by_hand = listed();
     by_hand["version"] = json!(1);
     by_hand["mcpServers"]["slack"]["note"] = json!("mine");
+    by_hand["mcpServers"]["slack"]["allow"] = json!(["slack_read_*"]);
     by_hand["mcpServers"]["slack"]["oauth"]["audience"] = json!("x");
     std::fs::write(file(), by_hand.to_string()).unwrap();
     settings.update(cx, SettingsView::reread);
@@ -165,6 +166,7 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
                 "audience": "x",
             },
             "chats": ["home", "standing"],
+            "allow": ["slack_read_*"],
             "note": "mine",
         } } })
     );

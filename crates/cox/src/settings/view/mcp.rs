@@ -700,6 +700,16 @@ fn entry(fields: &[Field], typed: &Typed, secret: Option<&str>) -> Result<Entry,
     Entry::parse(&typed.name, &Value::Object(said)).map_err(|flaw| flaw.0)
 }
 
+/// The tools `listing` says the server named `name` allows, if it lists
+/// one it can tell.
+fn allow_kept(listing: &Listing, name: &str) -> Option<listing::Allowed> {
+    let (_, entry) = listing
+        .entries()
+        .into_iter()
+        .find(|(listed, _)| listed == name)?;
+    Some(entry.ok()?.allow)
+}
+
 /// The secret `listing` keeps of the client of the server named `name`,
 /// if it keeps one.
 fn secret_kept(listing: &Listing, name: &str) -> Option<String> {
@@ -950,7 +960,14 @@ impl McpSection {
                     .filter(|_| !forgets)
                     .and_then(|was| secret_kept(&listing, was))
             });
-            let entry = entry(&fields, &typed, secret.as_deref()).map_err(anyhow::Error::msg)?;
+            let mut entry =
+                entry(&fields, &typed, secret.as_deref()).map_err(anyhow::Error::msg)?;
+            // The row has no field for the tools allowed, so it keeps
+            // those the file says.
+            entry.allow = was
+                .as_deref()
+                .and_then(|was| allow_kept(&listing, was))
+                .unwrap_or_default();
             listing.set(was.as_deref(), &entry)?;
             listing.keep()?;
             Ok(listing)

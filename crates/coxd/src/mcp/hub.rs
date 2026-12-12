@@ -24,7 +24,7 @@ use tokio::task::JoinSet;
 use super::flight::{self, Aborted, Flight, Listeners, Took};
 use super::grant::{Grant, Server};
 use super::http::Web;
-use super::listing::{Entry, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
+use super::listing::{Allowed, Entry, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
 use super::oauth::{self, Callback, Pkce, Refused, Who};
 use super::{Ask, Handed, Offer, Row, Standing, relay};
 use crate::storage::{Kept, Stamp};
@@ -79,11 +79,20 @@ struct Hub {
 /// One listed server, as the hub holds it.
 enum Listed {
     /// A remote server, relayed.
-    Remote(Serving, Seats),
+    Remote(Serving, Terms),
     /// A program the agents run themselves.
-    Stdio(Stdio, Seats),
+    Stdio(Stdio, Terms),
     /// One `mcp.json` does not say enough of, or Cox cannot serve: why.
     Flawed(Flaw),
+}
+
+/// What `mcp.json` says of handing a server, whatever kind it is: a
+/// change of it changes the offers alone.
+struct Terms {
+    /// Which chats are handed it.
+    chats: Seats,
+    /// Which of its tools those chats' agents call without asking.
+    allow: Allowed,
 }
 
 /// A remote server being relayed on its socket. Dropping it closes the
@@ -133,27 +142,29 @@ impl Hub {
                     Listed::Flawed(flaw)
                 }
                 Ok(Entry {
-                    chats,
-                    kind: Kind::Stdio(stdio),
-                    ..
-                }) => Listed::Stdio(stdio, chats),
-                Ok(Entry {
                     name,
                     chats,
-                    kind: Kind::Remote(remote),
-                }) => match before {
-                    Some(Listed::Remote(serving, _)) if serving.server.is_for(&remote) => {
-                        if serving.server.entry() != remote {
-                            serving.server.update(remote);
+                    allow,
+                    kind,
+                }) => {
+                    let terms = Terms { chats, allow };
+                    match (kind, before) {
+                        (Kind::Stdio(stdio), _) => Listed::Stdio(stdio, terms),
+                        (Kind::Remote(remote), Some(Listed::Remote(serving, _)))
+                            if serving.server.is_for(&remote) =>
+                        {
+                            if serving.server.entry() != remote {
+                                serving.server.update(remote);
+                            }
+                            Listed::Remote(serving, terms)
                         }
-                        Listed::Remote(serving, chats)
+                        (Kind::Remote(remote), before) => {
+                            // Its socket is free before the next listens there.
+                            drop(before);
+                            self.serve(name, remote, terms)
+                        }
                     }
-                    before => {
-                        // Its socket is free before the next listens there.
-                        drop(before);
-                        self.serve(name, remote, chats)
-                    }
-                },
+                }
             };
             self.servers.insert(listed_as, listed);
         }
@@ -175,9 +186,9 @@ impl Hub {
         }
     }
 
-    /// Starts relaying the server `remote` listed as `name`, for the
-    /// chats `chats` says.
-    fn serve(&self, name: Name, remote: Remote, chats: Seats) -> Listed {
+    /// Starts relaying the server `remote` listed as `name`, handed as
+    /// `terms` says.
+    fn serve(&self, name: Name, remote: Remote, terms: Terms) -> Listed {
         let socket = self.sockets.join(name.as_str());
         let listener = crate::agent::mcp::listen(&socket)
             .and_then(|listener| UnixListener::from_std(listener).map_err(anyhow::Error::from));
@@ -201,7 +212,7 @@ impl Hub {
                 socket,
                 _accepting: Aborted(accepting.abort_handle()),
             },
-            chats,
+            terms,
         )
     }
 
@@ -211,19 +222,20 @@ impl Hub {
             .servers
             .iter()
             .filter_map(|(name, listed)| {
-                let (chats, how) = match listed {
-                    Listed::Remote(serving, chats) => (
-                        chats,
+                let (terms, how) = match listed {
+                    Listed::Remote(serving, terms) => (
+                        terms,
                         Handed::Relayed {
                             socket: serving.socket.clone(),
                         },
                     ),
-                    Listed::Stdio(stdio, chats) => (chats, Handed::Run(stdio.clone())),
+                    Listed::Stdio(stdio, terms) => (terms, Handed::Run(stdio.clone())),
                     Listed::Flawed(_) => return None,
                 };
                 Some(Offer {
                     name: Name::parse(name).ok()?,
-                    chats: *chats,
+                    chats: terms.chats,
+                    allow: terms.allow.clone(),
                     how,
                 })
             })
