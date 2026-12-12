@@ -30,7 +30,7 @@ use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::agents::check::{self, Checked};
 use coxd::agents::line;
-use coxd::agents::listing::Listing;
+use coxd::agents::listing::{Listed, Listing};
 use coxd::agents::{Known, Program};
 use coxd::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAILED, FAINT, FOREGROUND, HOVER, LINK,
@@ -42,7 +42,7 @@ pub struct AgentsSection {
     rows: Vec<Row>,
     /// What `agents.json` listed as the rows were made or last kept, to
     /// tell a change of the human's to the file from Cox's own.
-    listed: Option<Vec<(String, Vec<String>)>>,
+    listed: Option<Vec<Listed>>,
     /// Why `agents.json` cannot be read, when it cannot.
     unreadable: Option<String>,
     /// The agent `settings.json` names, by its name.
@@ -73,6 +73,10 @@ struct Row {
     kept: Option<String>,
     /// Its name and its command, as kept, as the inputs show them.
     saved: (String, String),
+    /// The names of the variables its `env` sets in `agents.json`, which
+    /// the human changes there: their values, which may be secrets, are
+    /// not shown.
+    sets: Vec<String>,
     name: Entity<LineInput>,
     command: Entity<LineInput>,
     /// What the line under the row says, and in which color.
@@ -131,8 +135,12 @@ impl AgentsSection {
                 if self.listed.as_ref() != Some(&listed) {
                     self.rows = listed
                         .iter()
-                        .map(|(name, command)| {
-                            self.row(Some(name.clone()), name, &line::joined(command), cx)
+                        .map(|agent| {
+                            let command = line::joined(&agent.command);
+                            let mut row =
+                                self.row(Some(agent.name.clone()), &agent.name, &command, cx);
+                            row.sets.clone_from(&agent.sets);
+                            row
                         })
                         .collect();
                     self.listed = Some(listed);
@@ -198,6 +206,7 @@ impl AgentsSection {
             key,
             kept,
             saved: (name.to_owned(), command.to_owned()),
+            sets: Vec::new(),
             name: name_input,
             command: command_input,
             told: None,
@@ -367,6 +376,11 @@ impl AgentsSection {
             Ok(_) => return self.tell(key, "Give the program the agent runs.", FAILED, cx),
             Err(why) => return self.tell(key, why, FAILED, cx),
         };
+        // As the agent runs: with what its `env` sets in `agents.json`.
+        let command = match (&row.kept, Listing::read()) {
+            (Some(kept), Ok(listing)) => listing.with_env(kept, command),
+            _ => command,
+        };
         let cwd = match coxd::scratch::folder().map(|folder| folder.join("agent-test")) {
             Ok(cwd) => cwd,
             Err(error) => return self.tell(key, error.to_string(), FAILED, cx),
@@ -444,6 +458,11 @@ impl AgentsSection {
                     "○"
                 };
                 let mut line = format!("{mark} {name:?}: {command}");
+                if let Some(sets) = sets(&row.sets) {
+                    line.push_str(" (");
+                    line.push_str(&sets);
+                    line.push(')');
+                }
                 if row.changed(cx) {
                     line.push_str(" (not kept)");
                 }
@@ -560,6 +579,7 @@ impl AgentsSection {
                     .child(test)
                     .child(remove),
             )
+            .children(sets(&row.sets).map(|sets| words.note(&sets, FAINT).pl(px(22.))))
             .children(
                 row.told
                     .as_ref()
@@ -613,8 +633,10 @@ impl AgentsSection {
 
     /// The list of agents to choose for the chats of subagents, under the
     /// button while it is open: the agent of the chat that runs them, then
-    /// every agent Cox knows, the human's first.
-    fn render_choosing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// every agent Cox knows, the human's first, each of the human's with
+    /// its command as `written` has it, the agents of `agents.json`:
+    /// without what its `env` sets, which may be a secret.
+    fn render_choosing(written: &[Listed], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let known: Vec<Known> = cx
             .try_global::<AppAgents>()
             .map_or_default(|agents| agents.0.all())
@@ -649,7 +671,8 @@ impl AgentsSection {
                 let said = if known.listed {
                     coxd::agents::REGISTRY_GROUP.to_owned()
                 } else {
-                    line::joined(&known.command)
+                    let written = written.iter().find(|agent| agent.name == known.id);
+                    line::joined(written.map_or(&known.command, |agent| &agent.command))
                 };
                 choice(
                     format!("subagents-agent-{}", known.id).into(),
@@ -744,6 +767,12 @@ pub(super) fn choice(id: SharedString, name: String, said: String) -> gpui::Stat
                 .truncate()
                 .child(said),
         )
+}
+
+/// What the line under an agent's row says of the variables its `env`
+/// sets in `agents.json`, by their names, when it sets any.
+fn sets(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| format!("Also sets {} (env in agents.json).", names.join(", ")))
 }
 
 /// Whether `word` sets a variable of the environment, as `NAME=value`.
@@ -845,7 +874,10 @@ impl Render for AgentsSection {
                     .when(adding, |section| section.child(self.render_adding(cx)))
             })
             .child(for_subagents)
-            .when(choosing, |section| section.child(Self::render_choosing(cx)))
+            .when(choosing, |section| {
+                let written = self.listed.clone().unwrap_or_default();
+                section.child(Self::render_choosing(&written, cx))
+            })
             .children(not_named_for_subagents)
     }
 }

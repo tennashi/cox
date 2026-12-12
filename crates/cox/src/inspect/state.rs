@@ -767,7 +767,7 @@ fn describe_entry(entry: &Entry) -> String {
                 .collect();
             let failed = failed
                 .as_ref()
-                .map_or_default(|failed| format!("; the last failed: {failed}"));
+                .map_or_default(|failed| format!("; the agent says: {failed}"));
             let chosen = chosen.map_or("none yet".to_owned(), |chosen| (chosen + 1).to_string());
             format!("login: {}; chosen: {chosen}{failed}", options.join(", "))
         }

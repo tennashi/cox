@@ -778,9 +778,20 @@ before the program sets its environment, as on a shell's command line.
 ```json
 [
   {"name": "Claude", "command": ["CLAUDE_CODE_ENABLE_TODO_TOOLS=1", "npx", "-y", "@agentclientprotocol/claude-agent-acp"]},
-  {"name": "Codex", "command": ["npx", "-y", "@agentclientprotocol/codex-acp"]}
+  {"name": "Codex", "command": ["npx", "-y", "@agentclientprotocol/codex-acp"]},
+  {"name": "Gemini", "command": ["npx", "-y", "@google/gemini-cli", "--acp"],
+   "env": {"GOOGLE_CLOUD_PROJECT": "my-project"}}
 ]
 ```
+
+`env` sets the agent's environment too, a value for each variable's
+name. Where the command sets the same variable, the command's value
+holds. The settings screen shows the names of what `env` sets, not the
+values, and you change them in the file.
+
+A value may be a secret, such as an API key, so Cox keeps `agents.json`
+readable by you alone (mode 0600), and makes it so again when it reads
+one that others can read. Cox's logs do not hold the values.
 
 A chat can also switch to an agent of the
 [ACP Registry](https://agentclientprotocol.com/get-started/registry)

@@ -5,7 +5,10 @@
 //!    human chooses another.
 //! 2. The agents the human lists in `agents.json`, where Cox keeps what
 //!    lasts (see [`crate::storage`]), each by its `name`, with its
-//!    `command`, as the command line gives one.
+//!    `command`, as the command line gives one, and, if it has one, its
+//!    `env`, the variables its program runs with. The file is the
+//!    human's alone (mode 0600), as `mcp.json` is: a variable may hold a
+//!    secret.
 //! 3. The agents of the [ACP Registry](https://agentclientprotocol.com),
 //!    which Cox fetches as it starts, and keeps for the runs that cannot,
 //!    of those it runs through `npx` or `uvx`, or whose program it
@@ -394,22 +397,61 @@ impl Agents {
 struct Own {
     name: String,
     command: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
-/// The agents `path` lists, as `[{"name": ..., "command": [...]}]`.
+/// The agents `path` lists, as
+/// `[{"name": ..., "command": [...], "env": {"NAME": "value"}}]`, each
+/// running its command with what its `env` sets (see [`with_env`]). The
+/// file is made the human's alone, when others may read it.
 fn read_own(path: &Path) -> anyhow::Result<Vec<Known>> {
-    let own: Vec<Own> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let text = std::fs::read_to_string(path)?;
+    crate::storage::tighten(path);
+    let own: Vec<Own> = serde_json::from_str(&text)?;
     Ok(own
         .into_iter()
         .filter(|own| !own.command.is_empty())
         .map(|own| Known {
             id: own.name.clone(),
+            command: with_env(&own.name, &own.env, own.command),
             name: own.name,
-            command: own.command,
             listed: false,
             program: Program::Named,
         })
         .collect())
+}
+
+/// `command`, the command of the agent `agents.json` lists as `name`,
+/// with what `env` sets ahead of it, as `NAME=value`: what the command
+/// sets itself comes after, and so stays. A name no shell would take, as
+/// one with a `-`, is left out, since it would read as the program.
+pub(crate) fn with_env(
+    name: &str,
+    env: &BTreeMap<String, String>,
+    command: Vec<String>,
+) -> Vec<String> {
+    let (set, left_out): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        env.iter().partition(|(variable, _)| is_variable(variable));
+    for variable in left_out.keys() {
+        // Its value may be a secret, so only its name is said.
+        tracing::warn!(
+            agent = name,
+            "agents.json sets {variable:?}, which is no name of a variable, and is left out"
+        );
+    }
+    set.into_iter()
+        .map(|(variable, value)| format!("{variable}={value}"))
+        .chain(command)
+        .collect()
+}
+
+/// Whether `name` names a variable of the environment: letters, digits
+/// and `_`, not starting with a digit.
+fn is_variable(name: &str) -> bool {
+    !name.starts_with(|first: char| first.is_ascii_digit())
+        && !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The agents of `command`, the agent of the command line, or with none,
@@ -892,6 +934,34 @@ mod tests {
             located(&listed[0].command, Path::new("/agents/amp/1.0.0")),
             args("AMP_MODE=acp /agents/amp/1.0.0/amp acp")
         );
+    }
+
+    #[test]
+    fn an_agent_runs_with_what_its_env_sets_and_its_file_is_the_humans_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = crate::testing::TempDir::new();
+        let file = folder.join("agents.json");
+        std::fs::write(
+            &file,
+            r#"[{"name": "Gemini", "command": ["REGION=us", "gemini", "--acp"],
+                 "env": {"GOOGLE_CLOUD_PROJECT": "my-project", "REGION": "eu", "NOT-A-NAME": "x"}},
+                {"name": "Codex", "command": ["codex-acp"]}]"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let own = read_own(&file).unwrap();
+
+        // What the command sets itself comes last, which is what holds.
+        assert_eq!(
+            own[0].command,
+            args("GOOGLE_CLOUD_PROJECT=my-project REGION=eu REGION=us gemini --acp")
+        );
+        assert_eq!(program(&own[0].command), Some("gemini"));
+        assert_eq!(own[1].command, args("codex-acp"));
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "a variable may hold a secret");
     }
 
     #[test]

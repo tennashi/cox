@@ -2146,12 +2146,12 @@ impl Conversation {
     }
 }
 
-/// What the card that asks the human to log in says, with why the way
-/// tried last `failed`, if it did.
+/// What the card that asks the human to log in says, with why logging
+/// in `failed`, as the agent said, if it did.
 #[must_use]
 pub fn login_title(failed: Option<&str>) -> String {
     match failed {
-        Some(failed) => format!("The agent asks you to log in again: {failed}"),
+        Some(failed) => format!("The agent asks you to log in: {failed}"),
         None => "The agent asks you to log in.".to_owned(),
     }
 }
@@ -2901,7 +2901,7 @@ mod tests {
         assert_eq!(login_title(None), "The agent asks you to log in.");
         assert_eq!(
             login_title(Some("no key")),
-            "The agent asks you to log in again: no key"
+            "The agent asks you to log in: no key"
         );
     }
 

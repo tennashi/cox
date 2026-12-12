@@ -186,9 +186,11 @@ pub type Meta = serde_json::Map<String, serde_json::Value>;
 /// it resumes it is left out: the session starts from there.
 ///
 /// When the agent asks the human to log in before it opens a session,
-/// `login` is asked how, with the ways the agent offers and why the last
-/// way tried failed, if one did, and the session is asked for again once
-/// the human has logged in, until `login` gives up.
+/// `login` is asked how, with the ways the agent offers and why the human
+/// is not logged in, as far as the agent said: why the last way tried
+/// failed, or else what the agent said as it refused the session. The
+/// session is asked for again once the human has logged in, until `login`
+/// gives up.
 ///
 /// # Errors
 ///
@@ -413,7 +415,8 @@ async fn start(
         match cx.send_request(request).block_task().await {
             Ok(session) => break session,
             Err(error) if error.code == ErrorCode::AuthRequired => {
-                let how = login(login_methods.clone(), failed.take()).await?;
+                let why = failed.take().or_else(|| refusal(&error));
+                let how = login(login_methods.clone(), why).await?;
                 failed = log_in(cx, how)
                     .await
                     .err()
@@ -500,6 +503,36 @@ pub fn needs_login(error: &anyhow::Error) -> bool {
             .downcast_ref::<agent_client_protocol::Error>()
             .is_some_and(|error| error.code == ErrorCode::AuthRequired)
     })
+}
+
+/// Why the agent asks the human to log in, when `error`, its asking, says
+/// more than that they have to: see [`refusal`].
+#[must_use]
+pub fn login_refusal(error: &anyhow::Error) -> Option<String> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<agent_client_protocol::Error>())
+        .and_then(refusal)
+}
+
+/// What `error` says beyond its code's own words, as "Authentication
+/// required": its message, when it is another, and its data. An agent
+/// that lets the human log in and still refuses them says why so, as
+/// Gemini CLI does of an account that needs `GOOGLE_CLOUD_PROJECT`.
+fn refusal(error: &agent_client_protocol::Error) -> Option<String> {
+    let message = error.message.trim();
+    let message = (!message.is_empty() && message != error.code.to_string()).then_some(message);
+    let data = error.data.as_ref().and_then(|data| match data {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.trim().to_owned()),
+        data => Some(data.to_string()),
+    });
+    let said: Vec<&str> = message
+        .into_iter()
+        .chain(data.as_deref())
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!said.is_empty()).then(|| said.join(": "))
 }
 
 /// Whether `error`, which ended a turn, is the agent's saying the account
@@ -1946,6 +1979,31 @@ mod tests {
         assert!(!limited(&other));
         assert!(!limited(&anyhow::anyhow!("lost")));
         assert_eq!(said(&anyhow::anyhow!("lost")), "lost");
+    }
+
+    #[test]
+    fn an_ask_to_log_in_says_why_when_the_agent_says_more_than_its_code() {
+        let asks = |message: &str, data: Option<serde_json::Value>| {
+            let mut error = agent_client_protocol::Error::auth_required();
+            message.clone_into(&mut error.message);
+            error.data = data;
+            login_refusal(&anyhow::Error::new(error).context("the session"))
+        };
+        assert_eq!(asks("Authentication required", None), None);
+        assert_eq!(asks("", None), None);
+        assert_eq!(
+            asks("Set GOOGLE_CLOUD_PROJECT.", None).as_deref(),
+            Some("Set GOOGLE_CLOUD_PROJECT.")
+        );
+        assert_eq!(
+            asks("Authentication required", Some("the key expired".into())).as_deref(),
+            Some("the key expired")
+        );
+        assert_eq!(
+            asks("No account", Some(serde_json::json!({ "plan": "free" }))).as_deref(),
+            Some(r#"No account: {"plan":"free"}"#)
+        );
+        assert_eq!(login_refusal(&anyhow::anyhow!("lost")), None);
     }
 
     #[test]

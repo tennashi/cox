@@ -379,6 +379,26 @@ pub fn keep_secret(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_whole_as(file, bytes, 0o600)
 }
 
+/// Makes `file`, which may hold a secret the human wrote in it, the
+/// human's alone, when others may read it.
+pub fn tighten(file: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// What lets anyone but the human at the file.
+    const OTHERS: u32 = 0o077;
+    let Ok(metadata) = fs::metadata(file) else {
+        return;
+    };
+    let mut permissions = metadata.permissions();
+    if permissions.mode() & OTHERS == 0 {
+        return;
+    }
+    permissions.set_mode(0o600);
+    if let Err(error) = fs::set_permissions(file, permissions) {
+        tracing::warn!("{} stays readable by others: {error}", file.display());
+    }
+}
+
 fn write_whole_as(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;

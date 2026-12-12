@@ -125,8 +125,9 @@ pub enum AgentEvent {
     /// The agent asks the human to log in, one of the ways of `options`,
     /// before it opens the session or goes on with the turn; the agent
     /// side waits for a [`Command::LogIn`], or for a [`Command::Cancel`],
-    /// which gives up. `failed` says why the way tried last failed, when
-    /// one did.
+    /// which gives up. `failed` says why the human is not logged in, as
+    /// far as the agent said: why the way tried last failed, or else what
+    /// the agent said as it refused.
     LoginNeeded {
         options: Vec<LoginOption>,
         failed: Option<String>,
@@ -669,7 +670,7 @@ fn hears(
 }
 
 /// Asks the human to log in, one of the ways of `methods`, telling why
-/// the way tried last `failed`, if it did, and answers how they logged in.
+/// logging in `failed`, if the agent said, and answers how they logged in.
 ///
 /// # Errors
 ///
@@ -965,7 +966,8 @@ async fn take_turn(
             Err(error) if cox_acp::needs_login(&error) => {
                 // Once the human has logged in, the prompt goes again.
                 let methods = session.login_methods().to_vec();
-                match logged_in(&methods, failed.take(), commands, events).await {
+                let why = failed.take().or_else(|| cox_acp::login_refusal(&error));
+                match logged_in(&methods, why, commands, events).await {
                     Ok(how) => {
                         failed = session.log_in(how).await.err().map(|e| format!("{e:#}"));
                     }
