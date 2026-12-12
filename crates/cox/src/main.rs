@@ -37,6 +37,8 @@ fn main() -> ExitCode {
     match Mode::parse(std::env::args().skip(1)) {
         Mode::App(settings) => {
             // First, while Cox has no other thread.
+            #[cfg(target_os = "macos")]
+            let responsible = cox::responsible::own();
             let environment = coxd::login::take_in();
             if let Some(data) = &settings.data {
                 coxd::storage::keep_in(data);
@@ -51,6 +53,12 @@ fn main() -> ExitCode {
             if !helper {
                 cox::telemetry::start();
                 coxd::scratch::sweep();
+            }
+            #[cfg(target_os = "macos")]
+            if let Err(why) = responsible {
+                tracing::warn!(
+                    "macOS holds whoever started Cox responsible for it, not Cox: {why}"
+                );
             }
             match environment {
                 coxd::login::Taken::NotNeeded => {}
