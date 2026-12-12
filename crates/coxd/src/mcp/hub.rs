@@ -245,11 +245,13 @@ impl Hub {
                         None => Standing::Flawed(super::no_program(&stdio.command)),
                     },
                     sessions: 0,
+                    unopened: None,
                 },
                 Listed::Flawed(flaw) => Row {
                     name: name.clone(),
                     standing: Standing::Flawed(flaw.0.clone()),
                     sessions: 0,
+                    unopened: None,
                 },
             })
             .collect();

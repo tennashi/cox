@@ -1044,6 +1044,40 @@ fn a_session_that_could_not_be_opened_is_tried_again() {
 }
 
 #[test]
+fn why_no_session_was_opened_is_told_the_agent_and_the_row_until_one_is() {
+    let provider = Provider::start(
+        Like {
+            open: true,
+            ..Like::default()
+        },
+        "id",
+        "secret",
+    );
+    provider.bar_sessions(Some("App is not enabled for MCP server access."));
+    let _data = data(&json!({ "fake": { "url": provider.url } }));
+    let mcp = Mcp::start(OsString::new()).unwrap();
+    let mut agent = Agent::of(&mcp);
+    let unopened = || mcp.rows().borrow()[0].unopened.clone();
+
+    let hello = agent.hello();
+    let refused = agent.echo("too early");
+
+    let why = "the server answered 400: App is not enabled for MCP server access.";
+    let told = format!("fake cannot be reached just now: {why}");
+    assert_eq!(hello["result"]["instructions"], told);
+    assert_eq!(refused["error"]["message"], told);
+    waits::until("the row says why", || unopened().as_deref() == Some(why));
+    assert_eq!(standing(&mcp, "fake"), Some(Standing::Open));
+
+    provider.bar_sessions(None);
+
+    assert_eq!(agent.tools(), ["echo"]);
+    agent.told_the_tools_changed();
+    assert_eq!(agent.echoed("open"), "open");
+    waits::until("the row says it no more", || unopened().is_none());
+}
+
+#[test]
 fn a_request_the_server_answers_nothing_is_answered_an_error() {
     let provider = Provider::start(
         Like {

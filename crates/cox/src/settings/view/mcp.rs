@@ -517,6 +517,31 @@ fn stands(standing: &Standing) -> Stands {
     }
 }
 
+/// What the row of a server told as `told` says of it, and in which
+/// color: how it stands, how many agents are connected to it, and why
+/// its last session could not be opened, in the color of what failed
+/// however the server stands.
+fn says(told: &coxd::mcp::Row) -> (String, u32) {
+    let shown = stands(&told.standing);
+    let mut said = shown.words;
+    if told.sessions > 0 {
+        let _ = write!(said, " Agents connected to it now: {}.", told.sessions);
+    }
+    match &told.unopened {
+        Some(why) => {
+            said.push_str(&unopened(why));
+            (said, FAILED)
+        }
+        None => (said, shown.color),
+    }
+}
+
+/// What a row says, after how its server stands, of a session that could
+/// not be opened for `why`.
+fn unopened(why: &str) -> String {
+    format!(" Its last session could not be opened: {why}")
+}
+
 /// `seconds` since the epoch as the day and the time of the human's
 /// clock.
 fn at(seconds: u64) -> String {
@@ -1121,6 +1146,9 @@ impl McpSection {
             if !offers.is_empty() {
                 let _ = write!(line, " Offers {}.", offers.join(", "));
             }
+            if let Some(why) = &told.unopened {
+                line.push_str(&unopened(why));
+            }
         }
         if let Some((told, _)) = &row.told {
             line.push_str(" — ");
@@ -1239,10 +1267,7 @@ impl McpSection {
         let key = row.key;
         let told = self.standing(row)?;
         let shown = stands(&told.standing);
-        let mut said = shown.words.clone();
-        if told.sessions > 0 {
-            let _ = write!(said, " Agents connected to it now: {}.", told.sessions);
-        }
+        let (said, color) = says(told);
         let offers = shown.offers.iter().map(|offer| {
             let offer = *offer;
             button((offer.selector(), key), offer.label(), offer.look())
@@ -1254,7 +1279,7 @@ impl McpSection {
             .gap_2()
             .child(
                 words
-                    .note(&said, shown.color)
+                    .note(&said, color)
                     .debug_selector(move || format!("mcp-standing-{key}"))
                     .flex_1()
                     .min_w_0()
@@ -1557,6 +1582,35 @@ mod tests {
                 .contains("Connecting it again failed, so these tokens stay: The provider said no")
         );
         assert_eq!(reconnect_failed.color, ASKING);
+    }
+
+    #[test]
+    fn why_a_session_could_not_be_opened_is_said_after_how_the_server_stands() {
+        let told = |unopened: Option<&str>| coxd::mcp::Row {
+            name: "slack".to_owned(),
+            standing: Standing::Connected {
+                expires: None,
+                scopes: Vec::new(),
+                failed: None,
+            },
+            sessions: 1,
+            unopened: unopened.map(str::to_owned),
+        };
+
+        let refused = says(&told(Some("the server answered 400: App is not enabled.")));
+        let open = says(&told(None));
+
+        assert_eq!(
+            refused.0,
+            "Connected: the token does not run out. Agents connected to it now: 1. Its last \
+             session could not be opened: the server answered 400: App is not enabled."
+        );
+        assert_eq!(refused.1, FAILED);
+        assert_eq!(
+            open.0,
+            "Connected: the token does not run out. Agents connected to it now: 1."
+        );
+        assert_eq!(open.1, ACCENT);
     }
 
     #[test]

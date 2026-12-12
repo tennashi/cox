@@ -231,7 +231,7 @@ pub fn post(web: &Web, url: &url::Url, line: &str, with: &With<'_>) -> anyhow::R
         .read_to_string()
         .with_context(|| format!("reading what {} answered", origin(url)))?;
     if !(200..300).contains(&status) {
-        let said = body.trim().chars().take(SAID_AT_MOST).collect();
+        let said = said(&body);
         return Ok(Reply::Failed { status, said });
     }
     if status == 202 || body.trim().is_empty() {
@@ -245,6 +245,31 @@ pub fn post(web: &Web, url: &url::Url, line: &str, with: &With<'_>) -> anyhow::R
     };
     let _ = heard.send(Ok(line));
     Ok(Reply::Messages { session, lines })
+}
+
+/// What a server said in refusing, in brief, from the `body` it answered
+/// with: the message a JSON body names, as a JSON-RPC error's
+/// `error.message`, an OAuth error's `error_description`, or a `message`
+/// or an `error` that is text; else the body as it is. Either way one
+/// line, of at most [`SAID_AT_MOST`] characters.
+fn said(body: &str) -> String {
+    let json = serde_json::from_str::<Value>(body).ok();
+    let named = json.as_ref().and_then(|json| {
+        let error = &json["error"];
+        let names = [
+            &error["message"],
+            &json["error_description"],
+            &json["message"],
+            error,
+        ];
+        names.into_iter().find_map(Value::as_str)
+    });
+    let words: Vec<&str> = named
+        .unwrap_or(body)
+        .split(|letter: char| letter.is_whitespace() || letter.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ").chars().take(SAID_AT_MOST).collect()
 }
 
 /// Reads the events of `stream` onto `heard`, each as a line, until the
@@ -587,6 +612,43 @@ mod tests {
         };
         assert_eq!(status, 404);
         assert!(said.contains("not_found"), "{said}");
+    }
+
+    #[test]
+    fn what_a_server_said_in_refusing_is_the_message_its_json_names() {
+        let slack = json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {
+                "code": -32600,
+                "message": "App is not enabled for Slack MCP server access. \
+                            Please enable it here: https://api.slack.com/apps/A0123",
+            },
+        });
+        let oauth = json!({ "error": "invalid_request", "error_description": "No such app." });
+
+        assert_eq!(
+            said(&slack.to_string()),
+            "App is not enabled for Slack MCP server access. Please enable it here: \
+             https://api.slack.com/apps/A0123"
+        );
+        assert_eq!(said(&oauth.to_string()), "No such app.");
+        assert_eq!(
+            said(r#"{"message":"Too many requests"}"#),
+            "Too many requests"
+        );
+        assert_eq!(said(r#"{"error":"not_found"}"#), "not_found");
+        assert_eq!(said(r#"{"error":{"code":1}}"#), r#"{"error":{"code":1}}"#);
+    }
+
+    #[test]
+    fn what_a_server_said_in_plain_text_is_told_as_one_line_and_no_longer_than_it_may_be() {
+        let page = "  Bad Gateway\r\n\n\tthe upstream\u{7} is   down\n";
+        let long = "x".repeat(SAID_AT_MOST + 50);
+
+        assert_eq!(said(page), "Bad Gateway the upstream is down");
+        assert_eq!(said(&long).chars().count(), SAID_AT_MOST);
+        assert_eq!(said(""), "");
     }
 
     #[test]

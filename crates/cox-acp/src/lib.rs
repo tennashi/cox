@@ -1823,6 +1823,20 @@ impl PermissionRequest {
         &self.known.locations
     }
 
+    /// What the call is given, as the request itself carries it, in a
+    /// shape of the agent's own: none when the request leaves it out.
+    #[must_use]
+    pub fn raw_input(&self) -> Option<&serde_json::Value> {
+        self.request.tool_call.fields.raw_input.as_ref()
+    }
+
+    /// The `_meta` of the request's tool call, which ACP leaves to each
+    /// agent: none when the request has none.
+    #[must_use]
+    pub fn meta(&self) -> Option<&Meta> {
+        self.request.tool_call.meta.as_ref()
+    }
+
     /// What the tool call is about to do, if the agent tells it here; it
     /// may have told it in the call's [`ToolCall`]s instead.
     #[must_use]

@@ -2882,6 +2882,7 @@ mod tests {
             title: "anything",
             kind: Some(kind),
             locations: &[],
+            tool: None,
         };
 
         assert_eq!(policy.decide(asked(ToolKind::Read)), Some(Decision::Allow));

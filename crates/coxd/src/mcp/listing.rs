@@ -14,6 +14,7 @@ use anyhow::{Context as _, bail};
 use serde_json::{Map, Value, json};
 
 use crate::agent::setup::Seat;
+use crate::agent::tools::COXS_OWN;
 
 /// Where a provider sends the browser back when an entry names no
 /// redirect: one address for every server, so that the human registers
@@ -23,9 +24,6 @@ pub const REDIRECT: &str = "http://localhost:8271/callback";
 /// How long a server's name is at most: it is part of the path of its
 /// socket, which the system keeps short.
 const NAME_AT_MOST: usize = 32;
-
-/// The names Cox hands every agent its own servers by.
-const COXS_OWN: [&str; 2] = ["cox", "stage"];
 
 /// `mcp.json` as it is written: `{ "mcpServers": { "<name>": { … } } }`,
 /// the shape MCP servers' own READMEs give, so that an entry pastes in.

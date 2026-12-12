@@ -273,15 +273,18 @@ impl Waits {
     }
 }
 
-/// How the server answered, as a warning says it: never what it said,
-/// which may hold what is not Cox's to log.
+/// How the server answered where a session was to open, said after who
+/// answered: "it" in a warning, "the server" to the agent and on the
+/// row. A refusal is told with what the server said, in brief, in the
+/// warning too: nothing under `coxd::mcp` is sent with the telemetry.
 fn told(reply: &Reply) -> String {
     match reply {
-        Reply::Taken => "it took the message and answered nothing".to_owned(),
-        Reply::Messages { .. } => "it did not answer `initialize`".to_owned(),
-        Reply::Unauthorized(_) => "it refused the token".to_owned(),
-        Reply::SessionGone => "it forgot the session".to_owned(),
-        Reply::Failed { status, .. } => format!("it answered {status}"),
+        Reply::Taken => "took the message and answered nothing".to_owned(),
+        Reply::Messages { .. } => "did not answer `initialize`".to_owned(),
+        Reply::Unauthorized(_) => "refused the token".to_owned(),
+        Reply::SessionGone => "forgot the session".to_owned(),
+        Reply::Failed { status, said } if said.is_empty() => format!("answered {status}"),
+        Reply::Failed { status, said } => format!("answered {status}: {said}"),
     }
 }
 
@@ -426,13 +429,22 @@ impl Relay {
         *self.link.borrow() == Link::Stub && self.hello.borrow().is_some() && self.server.passes()
     }
 
-    /// Why there is no session upstream, as the agent is told.
+    /// Why there is no session upstream, as the agent is told: with why
+    /// the last one could not be opened, when the server passes.
     fn why(&self) -> String {
-        if self.server.passes() {
-            format!("{} cannot be reached just now.", self.server.name)
-        } else {
-            self.server.unconnected()
+        let name = &self.server.name;
+        match (self.server.passes(), self.server.unopened()) {
+            (true, Some(why)) => format!("{name} cannot be reached just now: {why}"),
+            (true, None) => format!("{name} cannot be reached just now."),
+            (false, _) => self.server.unconnected(),
         }
+    }
+
+    /// Keeps `why` no session was opened, for the agents and the
+    /// server's row, and answers that none is open.
+    fn unopened(&self, why: String) -> bool {
+        self.server.opens(Some(why));
+        false
     }
 
     /// Follows the server's standing as it changes: a stub goes through
@@ -492,7 +504,7 @@ impl Relay {
                             Ok(line) => line,
                             Err(why) => {
                                 tracing::warn!(server = %self.server.name, "no session was opened: {why}");
-                                return false;
+                                return self.unopened(why);
                             }
                         };
                         let answered = self::answers(&line, &id);
@@ -509,7 +521,7 @@ impl Relay {
                         }
                     }
                     let Some(version) = version else {
-                        return false;
+                        return self.unopened("the server did not answer `initialize`".to_owned());
                     };
                     break (session, version, bearer);
                 }
@@ -520,19 +532,23 @@ impl Relay {
                             return false;
                         }
                     }
-                    Some(_) => return false,
+                    Some(_) => {
+                        let why = "the server refused the token again, once renewed";
+                        return self.unopened(why.to_owned());
+                    }
                     None => {
                         self.server.asked_for_one(&challenge);
                         return false;
                     }
                 },
                 Ok(reply) => {
-                    tracing::warn!(server = %self.server.name, "no session was opened: {}", told(&reply));
-                    return false;
+                    let told = told(&reply);
+                    tracing::warn!(server = %self.server.name, "no session was opened: it {told}");
+                    return self.unopened(format!("the server {told}"));
                 }
                 Err(error) => {
                     tracing::warn!(server = %self.server.name, "no session was opened: {error:#}");
-                    return false;
+                    return self.unopened(format!("{error:#}"));
                 }
             }
         };
@@ -542,6 +558,7 @@ impl Relay {
         }
         *self.link.borrow_mut() = link;
         self.opened.set(self.opened.get() + 1);
+        self.server.opens(None);
         true
     }
 
@@ -621,10 +638,15 @@ impl Relay {
                 (Next::Reopen, _) => {
                     tried.reopened = true;
                     if !self.reopen(session).await {
-                        return fail(
-                            INTERNAL_ERROR,
-                            "The server forgot the session, and no other could be opened.",
-                        );
+                        let why = match self.server.unopened() {
+                            Some(why) => format!(
+                                "The server forgot the session, and no other could be opened: \
+                                 {why}"
+                            ),
+                            None => "The server forgot the session, and no other could be opened."
+                                .to_owned(),
+                        };
+                        return fail(INTERNAL_ERROR, &why);
                     }
                 }
                 (Next::Renew, _) => tried.renewed = true,
@@ -825,13 +847,17 @@ mod tests {
     }
 
     #[test]
-    fn a_warning_says_how_the_server_answered_and_not_what_it_said() {
-        let failed = Reply::Failed {
-            status: 500,
-            said: "token=s3cret".to_owned(),
+    fn how_a_server_refused_is_told_with_what_it_said() {
+        let failed = |said: &str| Reply::Failed {
+            status: 400,
+            said: said.to_owned(),
         };
 
-        assert_eq!(told(&failed), "it answered 500");
+        assert_eq!(
+            told(&failed("App is not enabled.")),
+            "answered 400: App is not enabled."
+        );
+        assert_eq!(told(&failed("")), "answered 400");
     }
 
     #[test]

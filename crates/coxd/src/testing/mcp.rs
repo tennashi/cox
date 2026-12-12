@@ -100,6 +100,8 @@ struct State {
     renewals_busy: bool,
     /// How many `initialize` it is still to answer that it is down.
     sessions_refused: usize,
+    /// What it says as it answers every `initialize` a 400, if it does.
+    sessions_barred: Option<String>,
     /// The MCP sessions it has not forgotten.
     sessions: HashSet<String>,
     /// How many sessions it opened, which numbers them.
@@ -143,6 +145,7 @@ impl Provider {
             renewal_takes: Duration::ZERO,
             renewals_busy: false,
             sessions_refused: 0,
+            sessions_barred: None,
             sessions: HashSet::new(),
             opened: 0,
         }));
@@ -262,6 +265,13 @@ impl Provider {
     /// 503, as a server that is down.
     pub fn refuse_sessions(&self, count: usize) {
         self.state().sessions_refused = count;
+    }
+
+    /// Has the MCP server answer every `initialize` with a 400 whose
+    /// JSON-RPC error says `why`, as a server the app is not enabled
+    /// for; or, with `None`, open sessions again.
+    pub fn bar_sessions(&self, why: Option<&str>) {
+        self.state().sessions_barred = why.map(str::to_owned);
     }
 
     /// How many renewals the token endpoint was asked for, as each comes,
@@ -408,9 +418,8 @@ impl State {
         let method = message.get("method").and_then(Value::as_str);
         let result = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
         if method == Some("initialize") {
-            if self.sessions_refused > 0 {
-                self.sessions_refused -= 1;
-                return failed(StatusCode::SERVICE_UNAVAILABLE, &id, -32603, "down");
+            if let Some(refused) = self.session_refused(&id) {
+                return refused;
             }
             self.opened += 1;
             let session = format!("session-{}", self.opened);
@@ -473,6 +482,19 @@ impl State {
             _ => return failed(StatusCode::OK, &id, -32601, "Method not found"),
         };
         said_as(StatusCode::OK, "application/json", said.to_string())
+    }
+
+    /// How the `initialize` of the request `id` is refused, if the
+    /// provider opens no session now.
+    fn session_refused(&mut self, id: &Value) -> Option<Answered> {
+        if let Some(why) = &self.sessions_barred {
+            return Some(failed(StatusCode::BAD_REQUEST, &Value::Null, -32600, why));
+        }
+        if self.sessions_refused > 0 {
+            self.sessions_refused -= 1;
+            return Some(failed(StatusCode::SERVICE_UNAVAILABLE, id, -32603, "down"));
+        }
+        None
     }
 
     /// The metadata at `path`, of the resource or of the authorization

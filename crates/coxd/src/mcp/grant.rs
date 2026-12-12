@@ -226,6 +226,10 @@ pub struct Server {
     /// What the server last asked with a 401, for the next authorization
     /// to find its metadata by.
     challenged: RefCell<Option<Challenge>>,
+    /// Why the last session an agent asked of it could not be opened, in
+    /// brief, if it could not: what each relay tells its agent, and the
+    /// row says.
+    unopened: RefCell<Option<String>>,
     /// Has the hub tell the rows again.
     told: Box<dyn Fn()>,
 }
@@ -252,6 +256,7 @@ impl Server {
             changed: tokio::sync::watch::Sender::new(0),
             links: Cell::new(0),
             challenged: RefCell::new(None),
+            unopened: RefCell::new(None),
             told,
         }
     }
@@ -586,10 +591,29 @@ impl Server {
         });
     }
 
-    /// Stands as `standing`, and tells the relays and the rows.
+    /// Stands as `standing`, and tells the relays and the rows. Why no
+    /// session was opened is forgotten: it was said of the standing
+    /// before, and a relay that fails again says it again.
     fn stand(&self, standing: Standing) {
         *self.standing.borrow_mut() = standing;
+        self.unopened.take();
         self.say();
+    }
+
+    /// Keeps `why` a session could not be opened, or that one was, with
+    /// `None`. The rows are told only when that changes: a relay that
+    /// tries again and fails the same way tells nothing.
+    pub fn opens(&self, why: Option<String>) {
+        if *self.unopened.borrow() == why {
+            return;
+        }
+        *self.unopened.borrow_mut() = why;
+        (self.told)();
+    }
+
+    /// Why the last session could not be opened, if it could not.
+    pub fn unopened(&self) -> Option<String> {
+        self.unopened.borrow().clone()
     }
 
     /// Tells the relays and the rows that the standing changed.
@@ -639,6 +663,7 @@ impl Server {
             name: self.name.as_str().to_owned(),
             standing,
             sessions: self.links.get(),
+            unopened: self.unopened(),
         }
     }
 
