@@ -25,7 +25,7 @@ use super::{Browser, Event, Modifiers, MouseButton, SharedRef, lock};
 /// runs before its own line, once per page.
 const SCRIPT: &str = include_str!("keyboard.js");
 
-/// The name of the world the scripts run in.
+/// The name of the world the stage's scripts run in.
 const WORLD: &str = "cox-keyboard";
 
 /// How far a line scrolls, in logical pixels: as far as an arrow key
@@ -181,9 +181,14 @@ pub(super) fn call(
     }
 }
 
-/// Runs `line` in the stage's world of the page's main frame, after the
-/// script, and hands what it comes to to `reply`.
-fn evaluate(shared: &SharedRef, line: String, reply: impl FnOnce(Option<Value>) + Send + 'static) {
+/// Runs `line` in the stage's world of the page's main frame, after
+/// `script`, and hands what it comes to to `reply`.
+pub(super) fn evaluate(
+    shared: &SharedRef,
+    script: &'static str,
+    line: String,
+    reply: impl FnOnce(Option<Value>) + Send + 'static,
+) {
     let page = Arc::clone(shared);
     call(shared, "Page.getFrameTree", &json!({}), move |tree| {
         let Some(frame) =
@@ -199,7 +204,7 @@ fn evaluate(shared: &SharedRef, line: String, reply: impl FnOnce(Option<Value>) 
                 return reply(None);
             };
             let params = json!({
-                "expression": format!("{SCRIPT}\n{line}"),
+                "expression": format!("{script}\n{line}"),
                 "contextId": context,
                 "returnByValue": true,
             });
@@ -217,12 +222,17 @@ fn evaluate(shared: &SharedRef, line: String, reply: impl FnOnce(Option<Value>) 
     });
 }
 
+/// Runs `line` after `keyboard.js`.
+fn run(shared: &SharedRef, line: String, reply: impl FnOnce(Option<Value>) + Send + 'static) {
+    evaluate(shared, SCRIPT, line, reply);
+}
+
 impl Browser {
     /// Lists what can be clicked or typed in, in sight in the page and its
     /// frames of the same origin: they come as [`Event::Hints`].
     pub fn hints(&self) {
         let events = self.events.clone();
-        evaluate(&self.shared, "coxVim.hints()".to_owned(), move |listed| {
+        run(&self.shared, "coxVim.hints()".to_owned(), move |listed| {
             let hints = listed
                 .and_then(|listed| serde_json::from_value::<Vec<Listed>>(listed).ok())
                 .unwrap_or_default()
@@ -236,7 +246,7 @@ impl Browser {
     /// Draws each label over the hint of its id, of those listed last, in
     /// place of what was drawn before, styled by the CSS `look`.
     pub fn show_hints(&self, labels: &[(u32, String)], look: &str) {
-        evaluate(
+        run(
             &self.shared,
             format!("coxVim.show({}, {})", json!(labels), json!(look)),
             |_| {},
@@ -244,7 +254,7 @@ impl Browser {
     }
 
     pub fn clear_hints(&self) {
-        evaluate(&self.shared, "coxVim.clear()".to_owned(), |_| {});
+        run(&self.shared, "coxVim.clear()".to_owned(), |_| {});
     }
 
     /// Takes `hint`, of those listed last, as `how` says.
@@ -257,20 +267,20 @@ impl Browser {
                 self.mouse_down(x, y, MouseButton::Left, 1, none);
                 self.mouse_up(x, y, MouseButton::Left, 1, none);
             }
-            How::Focus => evaluate(&self.shared, format!("coxVim.focus({})", hint.id), |_| {}),
+            How::Focus => run(&self.shared, format!("coxVim.focus({})", hint.id), |_| {}),
         }
     }
 
     /// Gives the keyboard to the page's first field that takes text, as
     /// far down the page as it is.
     pub fn focus_field(&self) {
-        evaluate(&self.shared, "coxVim.field()".to_owned(), |_| {});
+        run(&self.shared, "coxVim.field()".to_owned(), |_| {});
     }
 
     /// Takes the keyboard from the field that has it, leaving it with the
     /// page.
     pub fn blur_field(&self) {
-        evaluate(&self.shared, "coxVim.blur()".to_owned(), |_| {});
+        run(&self.shared, "coxVim.blur()".to_owned(), |_| {});
     }
 
     pub fn scroll(&self, scroll: Scroll) {
@@ -283,7 +293,7 @@ impl Browser {
             Scroll::HalfPages(halves) => halves.saturating_mul(height / 2),
             Scroll::Top | Scroll::Bottom => {
                 let bottom = scroll == Scroll::Bottom;
-                return evaluate(&self.shared, format!("coxVim.scroll({bottom})"), |_| {});
+                return run(&self.shared, format!("coxVim.scroll({bottom})"), |_| {});
             }
         };
         #[expect(

@@ -215,7 +215,7 @@ fn create(new: NewBrowser) {
         StageLoadHandler::new(Arc::clone(&shared), events.clone()),
         StageDisplayHandler::new(Arc::clone(&shared), events.clone()),
         StageRequestHandler::new(events.clone(), serve),
-        StageContextMenuHandler::new(events.clone()),
+        StageContextMenuHandler::new(Arc::clone(&shared), events.clone()),
         StageFindHandler::new(events),
     );
     let settings = BrowserSettings {
@@ -381,13 +381,15 @@ wrap_find_handler! {
 
 wrap_context_menu_handler! {
     struct StageContextMenuHandler {
+        shared: SharedRef,
         events: UnboundedSender<Event>,
     }
 
     impl ContextMenuHandler {
         /// The human pressed the right button in the page. The browser has
         /// no window to show its menu in, so it shows none; when text is
-        /// selected, the stage offers what to do with it instead.
+        /// selected, the stage offers what to do with it instead, once the
+        /// page said what the text is (see [`crate::selection`]).
         fn on_before_context_menu(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -402,13 +404,14 @@ wrap_context_menu_handler! {
                 return;
             };
             let text = CefString::from(&params.selection_text()).to_string();
-            if !text.trim().is_empty() {
-                let _ = self.events.send(Event::Selected {
-                    x: params.xcoord(),
-                    y: params.ycoord(),
-                    text,
-                });
+            if text.trim().is_empty() {
+                return;
             }
+            let (x, y) = (params.xcoord(), params.ycoord());
+            let events = self.events.clone();
+            crate::selection::read(&self.shared, text, move |selection| {
+                let _ = events.send(Event::Selected { x, y, selection });
+            });
         }
     }
 }

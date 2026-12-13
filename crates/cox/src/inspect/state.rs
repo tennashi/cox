@@ -652,6 +652,12 @@ fn tabs(told: &mut String, view: &ChatView, cx: &App) {
         }
     }
     told.push('\n');
+    for (index, offered) in view
+        .stage()
+        .map_or_default(|stage| stage.read(cx).page_menus(cx))
+    {
+        let _ = writeln!(told, "  The menu of tab {} offers {offered}", index + 1);
+    }
 }
 
 /// What the human handed the chat of `view` to go with their next line,
