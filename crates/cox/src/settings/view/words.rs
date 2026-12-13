@@ -19,6 +19,7 @@ use crate::chat::hand::AddToChat;
 use crate::ui::Copy;
 use crate::ui::text::{Reading, Writer};
 use crate::ui::translation::Translate;
+use crate::ui::translation::Written;
 use coxd::theme::{DIM, FAINT};
 
 /// The words of the whole screen, which the screen and each of its
@@ -91,7 +92,7 @@ impl Words {
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 let text = offered.selected();
                 let handed = Some(of_settings(text.clone()));
-                if crate::ui::translation::offer(&text, handed, window, cx) {
+                if crate::ui::translation::offer(&text, Written::Plain, handed, window, cx) {
                     cx.stop_propagation();
                 }
             })
@@ -117,7 +118,7 @@ impl Words {
                 if text.trim().is_empty() {
                     cx.propagate();
                 } else {
-                    crate::ui::translation::show(&text, window, cx);
+                    crate::ui::translation::show(&text, Written::Plain, window, cx);
                 }
             })
             .on_action(move |_: &AddToChat, _, cx| {

@@ -9,13 +9,18 @@ use gpui::{ClipboardItem, Context, InteractiveElement, Window};
 
 use crate::chat::hand::AddToChat;
 use crate::ui::Copy;
-use crate::ui::translation::Translate;
+use crate::ui::translation::{Translate, Written};
 
 /// A part of the window the human selects text in.
 pub trait Selected: Sized + 'static {
     /// The text that copying and translating take, empty when none is
     /// selected.
     fn chosen_text(&self) -> String;
+
+    /// How the text is written, which its translation is drawn as.
+    fn written(&self) -> Written {
+        Written::Plain
+    }
 
     /// What handing to the chat shown hands: the text, with where it is
     /// from, when there is any.
@@ -61,7 +66,7 @@ pub fn translate<V: Selected>(
         cx.propagate();
         return;
     }
-    crate::ui::translation::show(&text, window, cx);
+    crate::ui::translation::show(&text, view.written(), window, cx);
 }
 
 /// Hands the selection to the chat shown, or with nothing to hand leaves

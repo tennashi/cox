@@ -5,6 +5,10 @@
 //! copies, and closes with Escape, the ×, or a click beside it. The menu
 //! also hands the selection to the chat shown, as [`crate::chat::hand`]
 //! says, where it knows where the selection is from.
+//!
+//! A part says how its selection is [`Written`]: the translation of
+//! Markdown, as the conversation's text is, is drawn as Markdown, with
+//! its code and lists as they were.
 
 use crate::ui::depth::Stand as _;
 use coxd::theme::OVERLAY;
@@ -17,6 +21,8 @@ use gpui::{
 
 use cox_core::entry::Attachment;
 
+use crate::ui::markdown::{self, Block};
+use crate::ui::text::Reading;
 use crate::vim::hints::Hinted as _;
 use coxd::theme::{BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, RAISED};
 use coxd::translate::{Arriving, Way};
@@ -62,24 +68,41 @@ pub struct Shown(pub Option<Entity<TranslationCard>>);
 
 impl Global for Shown {}
 
+/// How the text a part hands over to translate is written, which its
+/// translation is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    /// As it is, as a terminal's lines or code.
+    Plain,
+    /// As Markdown, or as text Markdown was drawn from.
+    Markdown,
+}
+
 /// Shows the translation of `text`, by the mouse, unless it is only
 /// space: the card takes the keyboard until it closes.
-pub fn show(text: &str, window: &mut Window, cx: &mut App) {
-    open(text, None, false, window, cx);
+pub fn show(text: &str, written: Written, window: &mut Window, cx: &mut App) {
+    open(text, written, None, false, window, cx);
 }
 
 /// Offers to translate or copy `text`, the selection the right button
 /// was pressed on, in a menu by the mouse, unless it is only space,
 /// saying whether it does, for the part to keep the press to itself.
 /// The menu offers to hand it to the chat shown as `handed`, when given.
-pub fn offer(text: &str, handed: Option<Attachment>, window: &mut Window, cx: &mut App) -> bool {
-    open(text, handed, true, window, cx)
+pub fn offer(
+    text: &str,
+    written: Written,
+    handed: Option<Attachment>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    open(text, written, handed, true, window, cx)
 }
 
 /// Opens the card on `text`, translating it or `offered`, unless it is
 /// only space.
 fn open(
     text: &str,
+    written: Written,
     handed: Option<Attachment>,
     offered: bool,
     window: &mut Window,
@@ -91,7 +114,7 @@ fn open(
     let at = window.mouse_position();
     let before = window.focused(cx);
     let card = cx.new(|cx| {
-        let mut card = TranslationCard::new(text, handed, at, before, cx);
+        let mut card = TranslationCard::new(text, written, handed, at, before, cx);
         if !offered {
             card.translate(cx);
         }
@@ -120,6 +143,8 @@ pub fn close(window: &mut Window, cx: &mut App) {
 pub struct TranslationCard {
     /// What the human selected.
     text: String,
+    /// How it is written.
+    written: Written,
     /// What the menu hands the chat shown, when the part knows where the
     /// selection is from.
     handed: Option<Attachment>,
@@ -132,6 +157,10 @@ pub struct TranslationCard {
     so_far: Option<String>,
     /// What it came to, once it did.
     translated: Option<Result<String, String>>,
+    /// What arrived last, block by block, when it is drawn as Markdown.
+    blocks: Vec<Block>,
+    /// The blocks as the last frame laid them out.
+    reading: Reading,
     /// Where the mouse was, which the card hangs from.
     at: Point<Pixels>,
     focus: FocusHandle,
@@ -144,6 +173,7 @@ pub struct TranslationCard {
 impl TranslationCard {
     fn new(
         text: &str,
+        written: Written,
         handed: Option<Attachment>,
         at: Point<Pixels>,
         before: Option<FocusHandle>,
@@ -151,11 +181,14 @@ impl TranslationCard {
     ) -> Self {
         Self {
             text: text.trim().to_owned(),
+            written,
             handed,
             offered: true,
             way: None,
             so_far: None,
             translated: None,
+            blocks: Vec::new(),
+            reading: Reading::default(),
             at,
             focus: cx.focus_handle(),
             before,
@@ -177,11 +210,7 @@ impl TranslationCard {
                 let arriving = answer.recv().await;
                 let done = !matches!(arriving, Some(Arriving::SoFar(_)));
                 let updated = card.update(cx, |card, cx| {
-                    match arriving {
-                        Some(Arriving::SoFar(so_far)) => card.so_far = Some(so_far),
-                        Some(Arriving::Done(translated)) => card.translated = Some(translated),
-                        None => card.translated = Some(Err("the translator stopped".to_owned())),
-                    }
+                    card.arrived(arriving);
                     cx.notify();
                 });
                 if done || updated.is_err() {
@@ -192,11 +221,34 @@ impl TranslationCard {
         cx.notify();
     }
 
+    /// Keeps what arrived of the translation, or that it stopped.
+    fn arrived(&mut self, arriving: Option<Arriving>) {
+        let drawn = match arriving {
+            Some(Arriving::SoFar(so_far)) => self.so_far.insert(so_far).as_str(),
+            Some(Arriving::Done(translated)) => {
+                let translated = self.translated.insert(translated);
+                translated.as_deref().unwrap_or_default()
+            }
+            None => {
+                self.translated = Some(Err("the translator stopped".to_owned()));
+                ""
+            }
+        };
+        self.blocks = match self.written {
+            Written::Markdown => markdown::parse(drawn),
+            Written::Plain => Vec::new(),
+        };
+    }
+
     /// What the card says it is at, as `inspect` tells it.
     #[must_use]
     pub fn said(&self) -> String {
+        let text = match self.written {
+            Written::Plain => format!("{:?}", self.text),
+            Written::Markdown => format!("{:?}, written as Markdown", self.text),
+        };
         if self.offered {
-            return format!("{:?}, offered in a menu to translate or copy", self.text);
+            return format!("{text}, offered in a menu to translate or copy");
         }
         let way = self
             .way
@@ -208,7 +260,7 @@ impl TranslationCard {
             (Some(Ok(text)), _) => format!("{text:?}"),
             (Some(Err(error)), _) => format!("failed: {error}"),
         };
-        format!("{:?}, {way}: {at}", self.text)
+        format!("{text}, {way}: {at}")
     }
 }
 
@@ -245,16 +297,32 @@ impl Render for TranslationCard {
             .child(
                 button("translation-close", "×").on_hint_click(|_, window, cx| close(window, cx)),
             );
-        let body = match &self.translated {
-            None => match &self.so_far {
-                None => div().text_color(rgb(DIM)).child("Translating…"),
-                // What has arrived, and a mark that more is to come.
-                Some(so_far) => div()
+        let body = match (&self.translated, &self.so_far, self.written) {
+            (None, None, _) => div().text_color(rgb(DIM)).child("Translating…"),
+            (Some(Err(error)), ..) => div().text_color(rgb(FAILED)).child(error.clone()),
+            // What has arrived, and a mark that more is to come.
+            (None, Some(so_far), Written::Plain) => div()
+                .text_color(rgb(FOREGROUND))
+                .child(format!("{so_far} …")),
+            (Some(Ok(text)), _, Written::Plain) => {
+                div().text_color(rgb(FOREGROUND)).child(text.clone())
+            }
+            (arrived, _, Written::Markdown) => {
+                // The frame lays the text out again.
+                self.reading.clear();
+                let blocks = self.reading.writer(0).blocks(&self.blocks);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .text_color(rgb(FOREGROUND))
-                    .child(format!("{so_far} …")),
-            },
-            Some(Ok(text)) => div().text_color(rgb(FOREGROUND)).child(text.clone()),
-            Some(Err(error)) => div().text_color(rgb(FAILED)).child(error.clone()),
+                    .child(blocks)
+                    // Apart from the text, which may stop inside a block
+                    // of code.
+                    .when(arrived.is_none(), |body| {
+                        body.child(div().text_color(rgb(DIM)).child("…"))
+                    })
+            }
         };
         let card = div()
             .id("translation")
@@ -370,4 +438,66 @@ fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .text_color(rgb(DIM))
         .hover(|style| style.bg(rgb(BUTTON_HOVER)).text_color(rgb(FOREGROUND)))
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use coxd::translate::Arriving;
+    use gpui::{Bounds, Point, TestAppContext, point, px, size};
+
+    use super::{TranslationCard, Written};
+
+    /// What the card draws as Markdown of a translation that arrives as
+    /// `arriving`, of a selection written as `written`.
+    fn drawn(written: Written, arriving: Arriving, cx: &mut TestAppContext) -> String {
+        let (card, cx) = cx.add_window_view(|_, cx| {
+            let mut card =
+                TranslationCard::new("selected", written, None, Point::default(), None, cx);
+            card.offered = false;
+            card
+        });
+        card.update(cx, |card, cx| {
+            card.arrived(Some(arriving));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let everywhere = Bounds::new(point(px(0.), px(0.)), size(px(10_000.), px(10_000.)));
+        card.read_with(cx, |card, _| card.reading.text_within(everywhere))
+    }
+
+    #[gpui::test]
+    fn the_translation_of_markdown_is_drawn_without_its_marks(cx: &mut TestAppContext) {
+        let translated = "**太字** と `37x+q=37x+q`\n\n- 一つ目";
+        let done = Arriving::Done(Ok(translated.to_owned()));
+        assert_eq!(
+            drawn(Written::Markdown, done, cx),
+            "太字 と 37x+q=37x+q\n一つ目"
+        );
+        let so_far = Arriving::SoFar("**太字** と".to_owned());
+        assert_eq!(drawn(Written::Markdown, so_far, cx), "太字 と");
+    }
+
+    #[gpui::test]
+    fn the_translation_of_plain_text_is_drawn_as_it_arrived(cx: &mut TestAppContext) {
+        let done = Arriving::Done(Ok("**太字** と `x`".to_owned()));
+        assert_eq!(drawn(Written::Plain, done, cx), "");
+    }
+
+    #[gpui::test]
+    fn the_card_says_how_the_selection_is_written(cx: &mut TestAppContext) {
+        let said = |written, cx: &mut TestAppContext| {
+            let (card, cx) = cx.add_window_view(|_, cx| {
+                TranslationCard::new("selected", written, None, Point::default(), None, cx)
+            });
+            card.read_with(cx, |card, _| card.said())
+        };
+        assert_eq!(
+            said(Written::Markdown, cx),
+            "\"selected\", written as Markdown, offered in a menu to translate or copy"
+        );
+        assert_eq!(
+            said(Written::Plain, cx),
+            "\"selected\", offered in a menu to translate or copy"
+        );
+    }
 }

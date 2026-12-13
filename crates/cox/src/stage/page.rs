@@ -47,6 +47,7 @@ use crate::chat::region::{self, Described};
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::pointer;
 use crate::stage::tab::Shows;
+use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
 use cox_browser::pointer::{AgentPointer, Look};
 use cox_browser::relay::AgentInput;
@@ -566,7 +567,7 @@ impl Page {
                 item("translate-selection", "Translate").on_hint_click(cx.listener(
                     move |page, _, window, cx| {
                         page.menu = None;
-                        crate::ui::translation::show(&text, window, cx);
+                        crate::ui::translation::show(&text, Written::Plain, window, cx);
                         cx.notify();
                     },
                 )),
