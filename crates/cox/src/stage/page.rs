@@ -18,7 +18,10 @@
 //! [`crate::stage::pointer`]).
 //!
 //! The right button over text selected in the page opens a menu of what
-//! to do with it, "Translate" and "Copy", as the browser shows none.
+//! to do with it, "Translate", "Add to chat" and "Copy", as the browser
+//! shows none. The first two take the text as Markdown, and "Copy" the
+//! text alone, each formula of the page once (see
+//! [`cox_browser::selection`]).
 
 pub mod address;
 mod hints;
@@ -47,10 +50,11 @@ use crate::chat::region::{self, Described};
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::pointer;
 use crate::stage::tab::Shows;
+use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
 use cox_browser::pointer::{AgentPointer, Look};
 use cox_browser::relay::AgentInput;
-use cox_browser::{Browser, Caret, Event, Navigation, TargetId};
+use cox_browser::{Browser, Caret, Event, Navigation, Selection, TargetId};
 use coxd::theme::{BORDER, BUTTON, DISABLED};
 
 pub(crate) const KEY_CONTEXT: &str = "Page";
@@ -87,7 +91,7 @@ pub struct Page {
     pressed: std::rc::Rc<std::cell::Cell<u8>>,
     /// The menu of the text selected in the page, where it opened, while
     /// it is open.
-    menu: Option<(Point<Pixels>, String)>,
+    menu: Option<(Point<Pixels>, Selection)>,
     /// Whether a field of the page has the keyboard, as the page last
     /// said.
     editable: bool,
@@ -153,9 +157,9 @@ impl Page {
                         Event::Popup(url) => cx.emit(Opens::Tab(url)),
                         Event::FileLink(url) => cx.emit(Opens::File(url)),
                         Event::ShowChat(key) => cx.emit(Opens::Chat(key)),
-                        Event::Selected { x, y, text } => {
+                        Event::Selected { x, y, selection } => {
                             let at = page.origin + point(in_window(x), in_window(y));
-                            page.menu = Some((at, text));
+                            page.menu = Some((at, selection));
                         }
                         _ => {}
                     }
@@ -545,11 +549,32 @@ impl Page {
         self.composing = text;
     }
 
+    /// What the menu of the text selected in the page offers, while it
+    /// is open, as `inspect` tells it.
+    #[must_use]
+    pub fn offered(&self) -> Option<String> {
+        let (_, selection) = self.menu.as_ref()?;
+        Some(match &selection.markdown {
+            Some(markdown) => format!(
+                "to copy {:?}, and to translate or add to the chat {markdown:?}, as Markdown",
+                selection.plain
+            ),
+            None => format!(
+                "to copy, translate or add to the chat {:?}, as the browser says it",
+                selection.plain
+            ),
+        })
+    }
+
     /// The menu of the text selected in the page, while it is open.
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (at, text) = self.menu.clone()?;
+        let (at, selection) = self.menu.clone()?;
         let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
-        let copied = text.clone();
+        let copied = selection.plain;
+        let (text, written) = match selection.markdown {
+            Some(markdown) => (markdown, Written::Markdown),
+            None => (copied.clone(), Written::Plain),
+        };
         let handed = Attachment {
             label: self.title(),
             uri: self.navigation.url.clone(),
@@ -566,7 +591,7 @@ impl Page {
                 item("translate-selection", "Translate").on_hint_click(cx.listener(
                     move |page, _, window, cx| {
                         page.menu = None;
-                        crate::ui::translation::show(&text, window, cx);
+                        crate::ui::translation::show(&text, written, window, cx);
                         cx.notify();
                     },
                 )),

@@ -37,6 +37,7 @@ use gpui::{
 
 use self::draft::{Draft, one_line, unix_line_breaks};
 use crate::ui::selected::{self, Selected};
+use crate::ui::translation::Written;
 use coxd::theme::{ACCENT, FAINT, FOREGROUND, SELECTION};
 
 actions!(
@@ -1103,7 +1104,7 @@ impl Render for LineInput {
                 MouseButton::Right,
                 cx.listener(|input, _, window, cx| {
                     let text = input.draft.selected_text().to_owned();
-                    if crate::ui::translation::offer(&text, None, window, cx) {
+                    if crate::ui::translation::offer(&text, Written::Plain, None, window, cx) {
                         cx.stop_propagation();
                     }
                 }),

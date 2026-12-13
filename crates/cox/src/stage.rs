@@ -517,6 +517,19 @@ impl Stage {
         }
     }
 
+    /// What the menu of the text selected in each page offers, where one
+    /// is open, by the page's place among the tabs.
+    #[must_use]
+    pub fn page_menus(&self, cx: &App) -> Vec<(usize, String)> {
+        let offered = |tab: &Tab| match &tab.content {
+            TabContent::Page { page, .. } => page.read(cx).offered(),
+            _ => None,
+        };
+        let tabs = self.tabs.iter().enumerate();
+        tabs.filter_map(|(index, tab)| Some((index, offered(tab)?)))
+            .collect()
+    }
+
     /// How many files changed in the stage's folder, as its bar last
     /// counted them while the stage was open; none until then, or out of
     /// Git.

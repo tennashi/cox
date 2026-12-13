@@ -90,6 +90,7 @@ mod settings;
 pub use settings::{Over, PILL_HEIGHT as SETTINGS_HEIGHT};
 mod snippets;
 
+use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
 use entries::{Folds, disclosure, render_steps};
 
@@ -534,7 +535,8 @@ impl ChatView {
     /// with the text selected, if any is.
     fn offer_selection(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let handed = self.attachment();
-        if crate::ui::translation::offer(&self.selected_text(), handed, window, cx) {
+        let text = self.selected_text();
+        if crate::ui::translation::offer(&text, Written::Markdown, handed, window, cx) {
             cx.stop_propagation();
         }
     }
@@ -1462,6 +1464,10 @@ impl Focusable for ChatView {
 impl Selected for ChatView {
     fn chosen_text(&self) -> String {
         self.selected_text()
+    }
+
+    fn written(&self) -> Written {
+        Written::Markdown
     }
 
     /// The text selected in the conversation, with where it is from.

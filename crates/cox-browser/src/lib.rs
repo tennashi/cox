@@ -25,6 +25,8 @@
 //!   and key events of the stage's, and [`links`] tells which of a
 //!   page's navigations is a link to a file, and [`favicon`] fetches the
 //!   page's icon, which its tab shows.
+//! - [`selection`] reads the text the human selected in a page, with each
+//!   formula once, as plain text and as Markdown.
 //! - [`scheme`] serves the `cox:` addresses a stage's pages read what Cox
 //!   knows from, as the stage [serves](scheme::Serve) them.
 //! - [`macos`] gives CEF what it expects of the app there, and asks the
@@ -44,6 +46,7 @@ pub mod pointer;
 pub mod profile;
 pub mod relay;
 pub mod scheme;
+pub mod selection;
 mod sight;
 mod timeline;
 mod viewport;
@@ -84,6 +87,7 @@ use crate::events::{
 };
 pub use crate::keyboard::{Hint, How, Kind, Rect, Scroll};
 use crate::profile::Profile;
+pub use crate::selection::Selection;
 pub use crate::timeline::{ANSWERED_WITHIN, KeptUp, STUCK_AFTER, Stuck, tell_waits};
 use crate::viewport::{Resizing, StageSize, Viewport};
 
@@ -134,7 +138,11 @@ pub enum Event {
     /// The human pressed the right button over text selected in the page,
     /// at this point of the page, for the stage to offer what to do with
     /// the text: the browser shows no menu of its own.
-    Selected { x: i32, y: i32, text: String },
+    Selected {
+        x: i32,
+        y: i32,
+        selection: Selection,
+    },
     /// What can be clicked or typed in, in sight in the page, as
     /// [`Browser::hints`] asked.
     Hints(Vec<Hint>),

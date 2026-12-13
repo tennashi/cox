@@ -6,6 +6,7 @@ use gpui::{Context, IntoElement, anchored, deferred, prelude::*, px, rgb};
 
 use super::Code;
 use crate::ui::selected::Selected as _;
+use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
 use coxd::theme::{FOREGROUND, RAISED};
 
@@ -58,7 +59,7 @@ impl Code {
                     item("translate-selection", "Translate", translate).on_hint_click(cx.listener(
                         move |code, _, window, cx| {
                             code.menu = None;
-                            crate::ui::translation::show(&selected, window, cx);
+                            crate::ui::translation::show(&selected, Written::Plain, window, cx);
                             cx.notify();
                         },
                     )),

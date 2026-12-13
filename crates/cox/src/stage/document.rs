@@ -27,6 +27,7 @@ use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown::{self, Block};
 use crate::ui::selected::{self, Selected};
 use crate::ui::text::Reading;
+use crate::ui::translation::Written;
 use crate::ui::{Copy, LinkClicked};
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, NextEntry, PreviousEntry};
@@ -252,6 +253,10 @@ impl Selected for Document {
         self.selected_text()
     }
 
+    fn written(&self) -> Written {
+        Written::Markdown
+    }
+
     /// The text selected, with the file it is from.
     fn attachment(&self) -> Option<Attachment> {
         Some(crate::chat::hand::of_file(
@@ -354,7 +359,13 @@ impl Render for Document {
                                 cx.listener(|document, _, window, cx| {
                                     let text = document.selected_text();
                                     let handed = document.attachment();
-                                    if crate::ui::translation::offer(&text, handed, window, cx) {
+                                    if crate::ui::translation::offer(
+                                        &text,
+                                        Written::Markdown,
+                                        handed,
+                                        window,
+                                        cx,
+                                    ) {
                                         cx.stop_propagation();
                                     }
                                 }),
