@@ -136,7 +136,7 @@ mod tests {
     fn a_command_joined_splits_as_it_was() {
         for command in [
             words(&["npx", "-y", "@agentclientprotocol/claude-agent-acp"]),
-            words(&["plamo-translate", "--from", "{from}", "--to", "{to}"]),
+            words(&["llama-server", "-m", "~/models/x.gguf", "--port", "{port}"]),
             words(&["NOTE=a b", "/opt/my agent/bin", "it's", "", "$HOME", "a\"b"]),
         ] {
             assert_eq!(split(&joined(&command)), Ok(command));

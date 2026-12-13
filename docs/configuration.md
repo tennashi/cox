@@ -79,7 +79,12 @@ Every key is optional. Paths may be absolute or start with `~`.
   "raw": "~/notes/raw",
   "translation": {
     "language": "Japanese",
-    "command": ["plamo-translate", "--from", "{from}", "--to", "{to}"]
+    "server": {
+      "start": ["llama-server", "-m", "~/models/plamo-3-translate.gguf", "--host", "127.0.0.1", "--port", "{port}", "--jinja", "--no-prefill-assistant"],
+      "idle": 300,
+      "model": "plamo-3-translate",
+      "style": "plamo"
+    }
   },
   "phone": {"port": 7421, "tailscale": true},
   "telemetry": {"endpoint": "http://127.0.0.1:4318"},
@@ -100,8 +105,13 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `wiki` | Your wiki: Markdown pages the agents write, such as an Obsidian vault or a Git repository. | `wiki` in the home |
 | `raw` | Where agents keep the sources they read (`raw_keep`) in Cox's own chats, or when told to keep them for every project. A project's chats keep theirs in the project's `raw/`. | `raw` in the home |
 | `translation.language` | Your language. Text in English is translated into it, and other text into English. Without it, translation is off. | none |
-| `translation.command` | A command that reads text on standard input and writes its translation on standard output. `{from}` and `{to}` in its arguments stand for the languages. | none |
-| `translation.agent` | The name of an agent to translate with, used when there is no `command`. | the agent a new chat starts |
+| `translation.agent` | The name of an agent to translate with. Cox does not read a `translation` that has both `agent` and `server`. | the agent a new chat starts |
+| `translation.server` | A server to translate with, in place of an agent: one that answers `/v1/chat/completions` as OpenAI's API does, such as `llama-server`, LM Studio or Ollama. It needs `url` or `start`. | none |
+| `translation.server.url` | The server's address, from `http://` or `https://`, with or without a final `/v1`. With `start`, `{port}` in it stands for the port Cox chose. | `http://127.0.0.1:{port}` with `start`, none without |
+| `translation.server.start` | The command that starts the server, as a list of words. `{port}` in a word stands for a free port that Cox chooses on `127.0.0.1`, and a word that starts with `~/` is a path from your home directory. `coxd` runs the command when it first has text to translate, waits until the server answers `/v1/models`, and stops the server when `coxd` ends. Without `start`, Cox only sends requests to `url`, and you run the server. | none |
+| `translation.server.idle` | With `start`, how many seconds the server stays without text to translate before `coxd` stops it. | `300` |
+| `translation.server.model` | The model's name, sent as `model` in each request. | none: the request names no model |
+| `translation.server.style` | `"plamo"` for a PLaMo Translate model: Cox sends the text alone, with the target language's code as `chat_template_kwargs.target_lang`. Without it, Cox tells the model how to translate in a system message. | none |
 | `phone` | `false` turns off the page for the phone, and `true` turns it on for a Cox that is not installed, such as one `cargo xtask run` runs. | on for an installed Cox, off for any other |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after, with the HTML files an agent serves to the phone when you ask it to. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |

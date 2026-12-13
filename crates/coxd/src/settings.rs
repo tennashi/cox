@@ -34,6 +34,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
@@ -325,62 +326,198 @@ impl SearchEngine {
 
 /// How the human reads the wiki, which the agents write in English, and
 /// what they select, in a language of their own, as `settings.json` says
-/// it: `{"language": "Japanese", "command": ["plamo-translate", "--from",
-/// "{from}", "--to", "{to}"]}`, or `{"language": "Japanese", "agent":
-/// "Codex"}` (see [`crate::translate`]).
+/// it: `{"language": "Japanese", "agent": "Codex"}`, or `{"language":
+/// "Japanese", "server": {"url": "http://127.0.0.1:1234"}}` (see
+/// [`crate::translate`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Translation {
     /// The language, as the human names it, which English goes into, and
-    /// the rest into English, as the agent translating is told it, and
-    /// the command gets it for `{from}` or `{to}`.
+    /// the rest into English, as what translates is told it.
     pub language: String,
-    /// The command that translates, reading the text on its standard
-    /// input and writing the translation on its standard output, with
-    /// `{from}` and `{to}` in its arguments standing for the languages;
-    /// or `None` for an agent.
-    pub command: Option<Vec<String>>,
-    /// The agent that translates, when no command does, by the name the
-    /// human knows it by among the agents Cox knows; or `None` for the
-    /// one a new chat talks to.
-    pub agent: Option<String>,
+    /// What translates.
+    pub by: By,
 }
 
+/// What translates.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum By {
+    /// An agent, by the name the human knows it by among the agents Cox
+    /// knows; or `None` for the one a new chat talks to.
+    Agent(Option<String>),
+    /// A server that speaks `OpenAI`'s chat completions API.
+    Server(Server),
+}
+
+/// A server that translates, as `settings.json` says it under
+/// `translation`: one that runs already, as `{"url":
+/// "http://127.0.0.1:1234", "model": "plamo-3-translate"}`, or one Cox
+/// starts when there is something to translate, as `{"start":
+/// ["llama-server", "-m", "~/models/x.gguf", "--port", "{port}"]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Server {
+    /// Its address, with or without the `/v1` its API is under, as the
+    /// human wrote it: [`PORT`] in it stands for the port Cox finds for
+    /// the server it starts.
+    pub url: String,
+    /// How Cox starts it; or `None` for a server someone else runs.
+    pub start: Option<Start>,
+    /// The model it is asked for, if the human names one.
+    pub model: Option<String>,
+    pub style: Style,
+}
+
+/// How Cox starts a server that translates, and how long it keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Start {
+    /// The program and its arguments, [`PORT`] in them standing for the
+    /// port Cox finds, and a leading `~/` already the home directory.
+    pub command: Vec<String>,
+    /// How long the server stays with nothing to translate before Cox
+    /// stops it.
+    pub idle: Duration,
+}
+
+/// How a server's model is asked to translate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Style {
+    /// Told what to do in words, as any model that chats is.
+    Prompted,
+    /// Given the text alone, and the language it goes into by its code,
+    /// as the template of a `PLaMo` Translate model takes them.
+    Plamo,
+}
+
+/// What stands for the port Cox finds for a server it starts, in the
+/// server's address and in the words of its start command.
+pub const PORT: &str = "{port}";
+
+/// How long a server Cox started stays with nothing to translate, unless
+/// the human says.
+pub const IDLE: Duration = Duration::from_mins(5);
+
 impl Translation {
-    /// The translation `value`, as `settings.json` holds it.
+    /// The translation `value`, as `settings.json` would hold it, as the
+    /// settings screen checks what it is about to keep.
     ///
     /// # Errors
     ///
     /// What is wrong with `value`, for the human to read.
-    fn of(value: &Value) -> Result<Self, &'static str> {
+    pub fn read(value: &Value) -> Result<Self, &'static str> {
+        Self::of(value, crate::home::home().as_deref())
+    }
+
+    /// The translation `value`, as `settings.json` holds it, for a human
+    /// whose home directory is `user`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with `value`, for the human to read.
+    fn of(value: &Value, user: Option<&Path>) -> Result<Self, &'static str> {
         let language = value
             .get("language")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|language| !language.is_empty())
             .ok_or("it names no \"language\"")?;
-        let command = match value.get("command") {
-            None | Some(Value::Null) => None,
-            Some(Value::Array(words)) => {
-                let words: Option<Vec<String>> = words
-                    .iter()
-                    .map(|word| word.as_str().map(str::to_owned))
-                    .collect();
-                match words {
-                    Some(words) if !words.is_empty() => Some(words),
-                    _ => return Err("its \"command\" is not a list of words"),
-                }
-            }
-            Some(_) => return Err("its \"command\" is not a list of words"),
-        };
+        if value
+            .get("command")
+            .is_some_and(|command| !command.is_null())
+        {
+            return Err(
+                "its \"command\" is no longer read: name a \"server\", or an \"agent\", instead",
+            );
+        }
         let agent = match value.get("agent") {
             None | Some(Value::Null) => None,
             Some(Value::String(agent)) if !agent.trim().is_empty() => Some(agent.trim().to_owned()),
             Some(_) => return Err("its \"agent\" is not the name of an agent"),
         };
+        let by = match value.get("server") {
+            None | Some(Value::Null) => By::Agent(agent),
+            Some(_) if agent.is_some() => {
+                return Err("it names both an \"agent\" and a \"server\"");
+            }
+            Some(server) => By::Server(Server::of(server, user)?),
+        };
         Ok(Self {
             language: language.to_owned(),
-            command,
-            agent,
+            by,
+        })
+    }
+}
+
+impl Server {
+    /// The server `value`, as `settings.json` holds it, for a human whose
+    /// home directory is `user`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with `value`, for the human to read.
+    fn of(value: &Value, user: Option<&Path>) -> Result<Self, &'static str> {
+        if !value.is_object() {
+            return Err("its \"server\" is not as {\"url\": \"http://127.0.0.1:1234\"}");
+        }
+        let command = match value.get("start") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(words)) if !words.is_empty() => {
+                let words: Option<Vec<&str>> = words.iter().map(Value::as_str).collect();
+                let words = words.ok_or("its \"server.start\" is not a list of words")?;
+                let command: Option<Vec<String>> = words
+                    .into_iter()
+                    .map(|word| {
+                        let path = crate::home::expanded_in(word, user)?;
+                        Some(path.to_string_lossy().into_owned())
+                    })
+                    .collect();
+                Some(command.ok_or(
+                    "there is no home directory for the ~ in its \"server.start\" to stand for",
+                )?)
+            }
+            Some(_) => return Err("its \"server.start\" is not a list of words"),
+        };
+        let idle = match value.get("idle") {
+            None | Some(Value::Null) => IDLE,
+            Some(idle) => idle
+                .as_u64()
+                .filter(|seconds| *seconds > 0)
+                .map(Duration::from_secs)
+                .ok_or("its \"server.idle\" is not a number of seconds")?,
+        };
+        let start = command.map(|command| Start { command, idle });
+        let url = match value.get("url") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(url)) => {
+                let url = url.trim().trim_end_matches('/');
+                if !url.starts_with("http://") && !url.starts_with("https://") {
+                    return Err("its \"server.url\" is not an address from http:// or https://");
+                }
+                Some(url.to_owned())
+            }
+            Some(_) => return Err("its \"server.url\" is not an address from http:// or https://"),
+        };
+        let url = match (url, &start) {
+            (Some(url), None) if url.contains(PORT) => {
+                return Err("its \"server.url\" has a {port}, and no \"start\" to find one for");
+            }
+            (Some(url), _) => url,
+            (None, Some(_)) => format!("http://127.0.0.1:{PORT}"),
+            (None, None) => return Err("its \"server\" has neither a \"url\" nor a \"start\""),
+        };
+        let model = match value.get("model") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(model)) if !model.trim().is_empty() => Some(model.trim().to_owned()),
+            Some(_) => return Err("its \"server.model\" is not the name of a model"),
+        };
+        let style = match value.get("style") {
+            None | Some(Value::Null) => Style::Prompted,
+            Some(Value::String(style)) if style == "plamo" => Style::Plamo,
+            Some(_) => return Err("its \"server.style\" is not \"plamo\""),
+        };
+        Ok(Self {
+            url,
+            start,
+            model,
+            style,
         })
     }
 }
@@ -438,7 +575,7 @@ impl Saved {
         let raw = folder("raw");
         let translation = match value.get("translation") {
             None | Some(Value::Null) => None,
-            Some(translation) => Translation::of(translation)
+            Some(translation) => Translation::of(translation, user)
                 .inspect_err(|why| tracing::error!("\"translation\" cannot be read: {why}"))
                 .ok(),
         };
@@ -797,10 +934,11 @@ pub fn folder_of(text: &str, user: Option<&Path>) -> Result<PathBuf, &'static st
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use super::{
-        MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Subagents, Translation, folder_of,
-        keep_home_in, keep_in,
+        By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Server, Start, Style,
+        Subagents, Translation, folder_of, keep_home_in, keep_in,
     };
     use crate::testing::TempDir;
 
@@ -977,43 +1115,97 @@ mod tests {
     }
 
     #[test]
-    fn the_wiki_is_read_in_a_language_by_a_command_or_an_agent() {
-        let saved = Saved::parse(
-            br#"{"translation": {"language": "Japanese",
-                "command": ["plamo-translate", "--to", "{to}"]}}"#,
-        )
-        .unwrap();
+    fn the_wiki_is_read_in_a_language_by_an_agent_or_a_server() {
+        let read = |translation: &str| {
+            let settings = format!(r#"{{"home": "/work", "translation": {translation}}}"#);
+            let saved = Saved::parse_for(settings.as_bytes(), Some(Path::new("/home/me"))).unwrap();
+            // What is wrong with it is said, and the rest of the file counts.
+            assert_eq!(saved.home, Some(PathBuf::from("/work")));
+            saved.translation
+        };
+        let by = |translation: &str| read(translation).map(|translation| translation.by);
         assert_eq!(
-            saved.translation,
+            read(r#"{"language": " Japanese "}"#),
             Some(Translation {
                 language: "Japanese".to_owned(),
-                command: Some(vec![
-                    "plamo-translate".to_owned(),
-                    "--to".to_owned(),
-                    "{to}".to_owned()
-                ]),
-                agent: None,
+                by: By::Agent(None),
             })
         );
-        let saved = Saved::parse(br#"{"translation": {"language": "Japanese"}}"#).unwrap();
-        assert_eq!(saved.translation.clone().unwrap().command, None);
-        assert_eq!(saved.translation.unwrap().agent, None);
-        let saved = Saved::parse(br#"{"translation": {"language": "Japanese", "agent": "Codex"}}"#)
-            .unwrap();
-        assert_eq!(saved.translation.unwrap().agent.as_deref(), Some("Codex"));
-        // What is wrong with it is said, and the rest of the file counts.
+        assert_eq!(
+            by(r#"{"language": "Japanese", "agent": "Codex"}"#),
+            Some(By::Agent(Some("Codex".to_owned())))
+        );
+        assert_eq!(
+            by(r#"{"language": "ja", "server": {"url": "http://127.0.0.1:1234/v1/"}}"#),
+            Some(By::Server(Server {
+                url: "http://127.0.0.1:1234/v1".to_owned(),
+                start: None,
+                model: None,
+                style: Style::Prompted,
+            }))
+        );
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(
+            by(r#"{"language": "ja", "server": {
+                "start": ["llama-server", "-m", "~/models/x.gguf", "--port", "{port}"],
+                "idle": 60, "model": "plamo-3-translate", "style": "plamo"}}"#),
+            Some(By::Server(Server {
+                url: "http://127.0.0.1:{port}".to_owned(),
+                start: Some(Start {
+                    command: words(&[
+                        "llama-server",
+                        "-m",
+                        "/home/me/models/x.gguf",
+                        "--port",
+                        "{port}"
+                    ]),
+                    idle: Duration::from_mins(1),
+                }),
+                model: Some("plamo-3-translate".to_owned()),
+                style: Style::Plamo,
+            }))
+        );
+        let started = by(r#"{"language": "ja", "server": {
+                "start": ["serve"], "url": "http://localhost:{port}/v1"}}"#);
+        assert_eq!(
+            started,
+            Some(By::Server(Server {
+                url: "http://localhost:{port}/v1".to_owned(),
+                start: Some(Start {
+                    command: words(&["serve"]),
+                    idle: IDLE,
+                }),
+                model: None,
+                style: Style::Prompted,
+            }))
+        );
         for wrong in [
-            br#"{"home": "/work", "translation": {}}"#.as_slice(),
-            br#"{"home": "/work", "translation": {"language": " "}}"#,
-            br#"{"home": "/work", "translation": {"language": "ja", "command": []}}"#,
-            br#"{"home": "/work", "translation": {"language": "ja", "command": "tr"}}"#,
-            br#"{"home": "/work", "translation": "Japanese"}"#,
-            br#"{"home": "/work", "translation": {"language": "ja", "agent": 1}}"#,
+            r"{}",
+            r#"{"language": " "}"#,
+            r#""Japanese""#,
+            r#"{"language": "ja", "agent": 1}"#,
+            r#"{"language": "ja", "command": ["plamo-translate"]}"#,
+            r#"{"language": "ja", "agent": "Codex", "server": {"url": "http://h"}}"#,
+            r#"{"language": "ja", "server": "http://h"}"#,
+            r#"{"language": "ja", "server": {}}"#,
+            r#"{"language": "ja", "server": {"url": "h:1234"}}"#,
+            r#"{"language": "ja", "server": {"url": "http://h:{port}"}}"#,
+            r#"{"language": "ja", "server": {"start": []}}"#,
+            r#"{"language": "ja", "server": {"start": "llama-server"}}"#,
+            r#"{"language": "ja", "server": {"start": ["serve", 1]}}"#,
+            r#"{"language": "ja", "server": {"start": ["serve"], "idle": 0}}"#,
+            r#"{"language": "ja", "server": {"start": ["serve"], "idle": "5m"}}"#,
+            r#"{"language": "ja", "server": {"url": "http://h", "model": 1}}"#,
+            r#"{"language": "ja", "server": {"url": "http://h", "style": "gemma"}}"#,
         ] {
-            let saved = Saved::parse(wrong).unwrap();
-            assert_eq!(saved.translation, None);
-            assert_eq!(saved.home, Some(PathBuf::from("/work")));
+            assert_eq!(read(wrong), None, "{wrong}");
         }
+        // With no home directory, a path from it names nothing.
+        let homeless = Saved::parse_for(
+            br#"{"translation": {"language": "ja", "server": {"start": ["~/bin/serve"]}}}"#,
+            None,
+        );
+        assert_eq!(homeless.unwrap().translation, None);
     }
 
     #[test]
