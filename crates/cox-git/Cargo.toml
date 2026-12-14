@@ -12,5 +12,5 @@ workspace = true
 # Git run as under tests, reading no one's settings: see `src/git.rs`.
 test-support = []
 
-[dev-dependencies]
+[dependencies]
 tempfile = "3.27.0"
