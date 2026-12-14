@@ -330,18 +330,28 @@ impl Maps {
         }))
     }
 
-    /// The map of the project in `root` named `name`, or its first unless
-    /// named, as it can be drawn now, starting to make each index of the
-    /// code checked out that is not made yet, and again one that failed,
-    /// when `again`. The project's maps are those of [`list`].
+    /// The map of the project in `folder` named `name`, or its first
+    /// unless named, as it can be drawn now, starting to make each index
+    /// of the code checked out that is not made yet, and again one that
+    /// failed, when `again`. The project's maps are those of [`list`]: of
+    /// a worktree Cox makes, there or taken away, those of its project
+    /// (see [`project_of`]).
     #[must_use]
-    pub fn told(&self, root: &Path, name: Option<&str>, again: bool) -> Told {
+    pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
         crate::storage::keep_on_this_thread(self.0.data.clone());
+        let (root, directory) = project_of(folder);
         let repositories = crate::repositories::of(root);
         let maps = listed(root, &repositories);
         let named = match name {
             None => maps.first().cloned(),
-            Some(name) => maps.iter().find(|named| named.name == name).cloned(),
+            Some(name) => maps
+                .iter()
+                .find(|named| named.name == name)
+                .or_else(|| {
+                    let name = format!("{}/{name}", directory?);
+                    maps.iter().find(|named| named.name == name)
+                })
+                .cloned(),
         };
         let mut told = Told {
             project: root.file_name().map_or_else(
@@ -789,12 +799,25 @@ impl Maps {
     }
 }
 
-/// The maps of the project in `root`: those of its folder, then those
+/// The maps of the project in `folder`: those of its folder, then those
 /// its repositories keep, each named after its repository, as `cox/use`
-/// (see [`maps::list`]).
+/// (see [`maps::list`]); of a worktree Cox makes, those of its project
+/// (see [`project_of`]).
 #[must_use]
-pub fn list(root: &Path) -> Vec<Named> {
+pub fn list(folder: &Path) -> Vec<Named> {
+    let (root, _) = project_of(folder);
     listed(root, &crate::repositories::of(root))
+}
+
+/// The folder whose maps are those of `folder`, and the directory of the
+/// project it checks out: of a worktree Cox makes, there or taken away,
+/// its project's folder, whose maps the human keeps apart from any
+/// worktree, and the directory, whose maps a chat there may name
+/// without it, as `use` for `app/use`; or else `folder` itself.
+fn project_of(folder: &Path) -> (&Path, Option<&str>) {
+    crate::worktrees::project_of(folder).map_or((folder, None), |(project, directory)| {
+        (project, Some(directory))
+    })
 }
 
 /// The maps of the project in `root`, whose repositories are

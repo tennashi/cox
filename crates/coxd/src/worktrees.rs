@@ -995,11 +995,27 @@ fn place(folder: &Path) -> Option<(&Path, &OsStr, &OsStr)> {
     Some((worktrees.parent()?, directory, name))
 }
 
+/// The project's folder and the directory's name of `folder`, when it is
+/// where Cox makes a worktree (see [`make`]), whether it is there or not.
+#[must_use]
+pub fn project_of(folder: &Path) -> Option<(&Path, &str)> {
+    let (project, directory, _) = place(folder)?;
+    Some((project, directory.to_str()?))
+}
+
 /// Whether `folder` is where Cox makes a worktree, so that a chat that
 /// works there and finds it gone has it made again (see [`remake`]).
 #[must_use]
 pub fn in_worktrees(folder: &Path) -> bool {
     place(folder).is_some()
+}
+
+/// Whether `folder` is where Cox makes a worktree, and nothing is there,
+/// as once Cox took it away, until it makes it again (see [`remake`]):
+/// the chat that works there is shown its project's stage meanwhile.
+#[must_use]
+pub fn taken_away(folder: &Path) -> bool {
+    in_worktrees(folder) && folder.symlink_metadata().is_err()
 }
 
 /// Makes the worktree at `folder` again, once its folder is gone, as it

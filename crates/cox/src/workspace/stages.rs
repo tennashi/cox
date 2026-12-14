@@ -63,10 +63,51 @@ impl Workspace {
                 });
                 Some(tools)
             });
-        self.staged.insert(key, Staged { tools });
+        self.staged.insert(key, Staged { folder: cwd, tools });
         self.sight(cx);
         for asked in self.waiting.remove(&key).unwrap_or_default() {
             self.ask_stage(asked, window, cx);
+        }
+    }
+
+    /// Gives each chat whose stage is not of where it works now the stage
+    /// of where it does: as Cox took away the worktree it works in, its
+    /// project's, and as Cox made it again, the worktree's.
+    pub(super) fn restage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let moved: Vec<u64> = self
+            .staged
+            .iter()
+            .filter(|(key, staged)| {
+                self.chat(**key)
+                    .is_some_and(|chat| self.cwd_of(chat) != staged.folder)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in moved {
+            self.staged.remove(&key);
+            self.stage_where_it_works(key, window, cx);
+        }
+    }
+
+    /// Gives the chat `key` the stage of where it works now, once it is
+    /// made: asked of the daemon, with the tabs it kept of it, unless it
+    /// is made already.
+    pub(super) fn stage_where_it_works(
+        &mut self,
+        key: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self.chat(key).map(|chat| self.cwd_of(chat)) else {
+            return;
+        };
+        if self.folders.contains_key(&folder) {
+            self.make_stage(key, None, window, cx);
+            return;
+        }
+        self.restaging.entry(folder.clone()).or_default().push(key);
+        if self.asked_stages.insert(folder.clone()) {
+            self.tell(ToDaemon::StageOf { folder });
         }
     }
 

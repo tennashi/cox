@@ -463,6 +463,8 @@ impl Chat {
 
 /// A chat's stage, and what it hears of the agent's tools through.
 struct Staged {
+    /// The folder of the stage.
+    folder: PathBuf,
     /// Where the chat's agent's tools ask the stage, when the chat has a
     /// stage.
     tools: Option<UnboundedSender<ToolRequest>>,
@@ -551,6 +553,10 @@ pub struct Workspace {
     /// The folders whose stages the daemon was asked for, to show with no
     /// chat, until they are made.
     asked_stages: HashSet<PathBuf>,
+    /// The chats, by their keys, to give the stage of each folder the
+    /// daemon was asked for, once it is made: of chats that work there
+    /// again, or no more (see [`Self::restage`]).
+    restaging: HashMap<PathBuf, Vec<u64>>,
     /// What the daemon asked of the stages of chats whose stages are not
     /// made yet, by their keys, to carry out once they are.
     waiting: HashMap<u64, Vec<FromDaemon>>,
@@ -702,6 +708,7 @@ impl Workspace {
             staged: HashMap::new(),
             folders: HashMap::new(),
             asked_stages: HashSet::new(),
+            restaging: HashMap::new(),
             waiting: HashMap::new(),
             running: HashMap::new(),
             rail_moving: false,
@@ -787,10 +794,24 @@ impl Workspace {
                 if let Some(view) = view.cloned() {
                     view.update(cx, |view, cx| view.apply(patch, cx));
                 }
+                // Cox tells the chat as it takes its worktree away, and as
+                // it makes it again.
+                self.restage(window, cx);
             }
             FromDaemon::Tabs { key, tabs } => self.make_stage(key, tabs, window, cx),
             FromDaemon::StageOf { folder, tabs } => {
-                self.new_stage(folder, tabs, window, cx);
+                self.new_stage(folder.clone(), tabs, window, cx);
+                for key in self.restaging.remove(&folder).unwrap_or_default() {
+                    // A chat that moved on since asks for where it is now.
+                    if self
+                        .chat(key)
+                        .is_some_and(|chat| self.cwd_of(chat) == folder)
+                    {
+                        self.make_stage(key, None, window, cx);
+                    } else {
+                        self.stage_where_it_works(key, window, cx);
+                    }
+                }
                 self.sight(cx);
                 cx.notify();
             }
@@ -971,6 +992,7 @@ impl Workspace {
         for key in waiting {
             self.view(key, cx);
         }
+        self.restage(window, cx);
         self.stage_chosen();
         self.follow_project_card(cx);
         self.sight(cx);
@@ -1084,8 +1106,6 @@ impl Workspace {
         }
     }
 
-    /// Where `chat` works: the folder of its sketch, or the folder of its
-    /// project it keeps to, or its project's.
     /// What tells the stage of `folder` which files the agents of the
     /// chats working there wrote: of the chats whose conversations are
     /// read, as those the window showed.
@@ -1109,12 +1129,18 @@ impl Workspace {
         })
     }
 
+    /// Where `chat` works, as its stage and its view show it: the folder
+    /// of its sketch or worktree, or the folder of its project it keeps
+    /// to, or its project's; and its project's while Cox has taken away
+    /// the worktree it works in (see [`coxd::worktrees::taken_away`]).
     fn cwd_of(&self, chat: &Chat) -> PathBuf {
+        let project = &self.projects[chat.project].folder;
         chat.setup
             .as_ref()
             .and_then(|setup| setup.folder.clone())
             .or_else(|| chat.folder.clone())
-            .unwrap_or_else(|| self.projects[chat.project].folder.clone())
+            .filter(|cwd| !coxd::worktrees::taken_away(cwd))
+            .unwrap_or_else(|| project.clone())
     }
 
     /// The index in the list of the chat `key`, if it is in the list.

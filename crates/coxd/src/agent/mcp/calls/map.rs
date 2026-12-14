@@ -32,7 +32,8 @@ A project's map is a file in `maps` in the project's folder, named after the map
 `maps/map.json` for the map `map`; or in `maps` in the folder of one of the project's \
 repositories, to keep it with the repository's code, as `directories/app/maps/map.json` for \
 the map `app/map`, whose `files` are from the repository's folder. A chat working in a checkout \
-of the repository has it as `map`. A project may keep several. The file is the map's \
+of the repository has it as `map`; one in a worktree Cox made of it is shown the map as the \
+project's own checkout has it, and its code there, not the worktree's. A project may keep several. The file is the map's \
 vocabulary: what the code cannot say. Cox reads the rest from an index of the code of each \
 commit, which it makes itself, and marks drift where the two disagree. The map is told from \
 whoever starts the project working, its drivers, which its top names: it is shown for one \

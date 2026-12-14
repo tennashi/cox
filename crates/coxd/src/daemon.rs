@@ -346,8 +346,9 @@ pub enum Internal {
     /// The human did `message` on their phone, as they would in the
     /// window (see [`phone`]).
     Act { message: ToDaemon },
-    /// Where the chat `key` works, for the phone to show what changed
-    /// there, told on `answer`, or nothing of a chat there is none of.
+    /// Where the stage of the chat `key` is (see [`Daemon::staged_in`]),
+    /// for the phone to show what changed there, told on `answer`, or
+    /// nothing of a chat there is none of.
     Folder {
         key: u64,
         answer: oneshot::Sender<Option<PathBuf>>,
@@ -1728,6 +1729,18 @@ impl Daemon {
             .unwrap_or_else(|| self.projects[slot.project].folder.clone())
     }
 
+    /// Where the stage of the chat of `slot` is: where it works, or its
+    /// project's folder while Cox has taken away the worktree it works in
+    /// (see [`worktrees::taken_away`]), as the window shows it.
+    fn staged_in(&self, slot: &Slot) -> PathBuf {
+        let cwd = self.cwd(slot);
+        if worktrees::taken_away(&cwd) {
+            self.projects[slot.project].folder.clone()
+        } else {
+            cwd
+        }
+    }
+
     /// Reads the closed chat `key` from what is kept of it, unless it was
     /// read or opened in this run. Once the human sends to it, its agent
     /// starts again, going on with its session if it can.
@@ -1869,7 +1882,7 @@ impl Daemon {
         let patch = chat.watch();
         let tabs = self
             .slot(key)
-            .and_then(|slot| self.stage_in(&self.cwd(slot)));
+            .and_then(|slot| self.stage_in(&self.staged_in(slot)));
         self.window_watches.insert(key);
         self.tell(FromDaemon::Tabs { key, tabs });
         self.tell(FromDaemon::Patch { key, patch });
@@ -2003,11 +2016,12 @@ impl Daemon {
         }))
     }
 
-    /// The folder `of` names: where the chat works, or the project's own,
-    /// or none of a chat or a project there is none of.
+    /// The folder `of` names: where the stage of the chat is (see
+    /// [`Self::staged_in`]), or the project's own, or none of a chat or a
+    /// project there is none of.
     fn folder_of(&self, of: WhoseFolder) -> Option<PathBuf> {
         match of {
-            WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.cwd(slot)),
+            WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.staged_in(slot)),
             WhoseFolder::Project(id) => self
                 .projects
                 .iter()
@@ -3242,7 +3256,9 @@ impl Daemon {
                 answer.send(key).ok();
             }
             Internal::Folder { key, answer } => {
-                answer.send(self.slot(key).map(|slot| self.cwd(slot))).ok();
+                answer
+                    .send(self.slot(key).map(|slot| self.staged_in(slot)))
+                    .ok();
             }
             Internal::Map {
                 of,
@@ -5306,10 +5322,15 @@ impl Daemon {
 
     /// How the chat of `slot` stands, as the window lists it: one whose
     /// project's folder is not there does not start again, until the
-    /// folder is back.
+    /// folder is back. One whose worktree Cox took away does, as a line
+    /// sent to it has Cox make the worktree again first (see
+    /// [`Self::start_again`]).
     fn row(&self, slot: &Slot, agents: &Agents) -> ChatRow {
         let mut row = slot.row(agents, &self.store);
-        row.again &= slot.project == 0 || self.cwd(slot).is_dir();
+        let cwd = self.cwd(slot);
+        row.again &= slot.project == 0
+            || cwd.is_dir()
+            || (worktrees::in_worktrees(&cwd) && self.projects[slot.project].folder.is_dir());
         row.pulls = self.pull_rows(&slot.pulls);
         row
     }
@@ -7621,6 +7642,67 @@ mod tests {
                 after.chat(look).unwrap().conversation().state(),
                 State::Busy
             );
+        });
+    }
+
+    #[test]
+    fn a_chat_whose_worktree_was_taken_away_is_listed_as_taking_a_line() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (number, made) =
+                looked_in_a_worktree_taken_away(&mut daemon, &mut heard, &agents, &home, key).await;
+            let kept = daemon.slot(number).unwrap().kept;
+            let store = Rc::clone(&daemon.store);
+            drop(daemon);
+
+            let (internal, _heard) = unbounded_channel();
+            let spawns: Rc<dyn Spawns> = agents.clone();
+            let after = Daemon::new(home.to_path_buf(), false, store, spawns, internal);
+            let look = after.chats.iter().find(|slot| slot.kept == kept).unwrap();
+            let row = after.row(look, &after.spawns.agents());
+
+            assert!(!made.exists());
+            assert!(
+                row.again,
+                "a line sent makes its worktree again and starts its agent"
+            );
+        });
+    }
+
+    #[test]
+    fn the_phone_is_told_the_stage_and_changes_of_the_project_of_a_chat_whose_worktree_went() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (number, made) =
+                looked_in_a_worktree_taken_away(&mut daemon, &mut heard, &agents, &home, key).await;
+            let shop = home.join("shop");
+            let folder = |daemon: &mut Daemon| {
+                let (answer, mut told) = oneshot::channel();
+                daemon.hear(Internal::Folder {
+                    key: number,
+                    answer,
+                });
+                told.try_recv().unwrap()
+            };
+            let staged = |daemon: &mut Daemon| {
+                let (answer, mut told) = oneshot::channel();
+                daemon.hear(Internal::Tabs {
+                    of: WhoseFolder::Chat(number),
+                    answer,
+                });
+                told.try_recv().unwrap().map(|staged| staged.folder)
+            };
+
+            assert_eq!(folder(&mut daemon), Some(shop.clone()), "taken away");
+            assert_eq!(staged(&mut daemon), Some(shop));
+
+            std::fs::create_dir_all(&made).unwrap();
+            assert_eq!(folder(&mut daemon), Some(made.clone()), "made again");
+            assert_eq!(staged(&mut daemon), Some(made));
         });
     }
 
