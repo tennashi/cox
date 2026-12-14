@@ -1226,6 +1226,34 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
 }
 
 #[test]
+fn the_traces_the_configuration_documents_read_as_it_says() {
+    let document = include_str!("../../../../docs/configuration.md");
+    let (_, traces) = document.split_once("\n### Traces\n").unwrap();
+    let (traces, _) = traces.split_once("\n### ").unwrap();
+    let examples: Vec<&str> = traces
+        .split("```json\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .collect();
+    let [trace, lens] = examples.as_slice() else {
+        panic!("the document has a trace and a lens: {examples:?}");
+    };
+    let project = Project::with(&[
+        ("traces/example.json", trace),
+        ("traces/order-1.itf.json", ITF),
+        ("traces/order.lens.json", lens),
+    ]);
+
+    let example = project.drawn("example");
+    assert_eq!(example.verdict.unwrap().is, Judged::Inconclusive);
+    assert_eq!(example.steps[4].marks, [Mark::Unknown, Mark::Verdict]);
+    // Named by the lens's `for`, as the document says.
+    let through = project.drawn("order-1");
+    assert_eq!(through.form, Form::ItfWithLens);
+    assert_eq!(through.verdict.unwrap().is, Judged::Conformant);
+}
+
+#[test]
 fn the_page_is_the_files_of_its_folder() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/trace");
     let mut files: Vec<String> = std::fs::read_dir(folder)
