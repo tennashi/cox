@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cox_core::address::percent_encoded;
 use cox_editor::map::vocabulary::Vocabulary;
 use serde::Deserialize;
 
@@ -187,19 +188,4 @@ impl Atlas {
             missing: false,
         }
     }
-}
-
-/// `name` as the Map page's hash has it, its characters past ASCII's
-/// letters, digits and `-_.` written as `%` and their bytes, as the
-/// window writes a link to the Map.
-fn percent_encoded(name: &str) -> String {
-    name.bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }

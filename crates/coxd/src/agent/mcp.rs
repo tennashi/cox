@@ -105,6 +105,10 @@ pub enum ToolRequest {
         map: Option<String>,
         at: Vec<String>,
     },
+    /// Show the human the trace named `trace` on a tab of the stage, at
+    /// `step`, a step's number, or as the page opens it when none: one
+    /// that does not read, with its problems.
+    ShowTrace { trace: String, step: Option<usize> },
     /// Run `command` in a terminal on the stage, working in `cwd`, and
     /// answer how it went, or why it could not start, once it ends. The
     /// agent no longer waits for the answer once `answer` is closed: the
@@ -162,6 +166,10 @@ impl ToolRequest {
                     format!("show {which} at {}", at.join(" › "))
                 }
             }
+            Self::ShowTrace { trace, step } => match step {
+                Some(step) => format!("show the trace `{trace}` at step {step}"),
+                None => format!("show the trace `{trace}`"),
+            },
             Self::RunCommand { command, cwd, .. } => {
                 format!("run `{command}` in {}", cwd.display())
             }
@@ -1375,7 +1383,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 34 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 35 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

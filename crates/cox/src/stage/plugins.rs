@@ -22,6 +22,13 @@
 //!   the detail of the type of that id alone. Asked with `?seen=<tag>`,
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]).
+//! - `cox://api/trace`: the traces of the project, in `traces` in its
+//!   folder and its repositories', each glanced at (see
+//!   [`coxd::trace::listed`]); and `cox://api/trace/<name>`, a trace, read
+//!   and drawn, or the problems of one that does not read. Asked with
+//!   `?seen=<tag>`, the tag of the trace the page has, it tells the trace
+//!   again only once its file, its lens or a map changed (see
+//!   [`coxd::trace::told`]).
 //! - `cox://api/wiki`: the human's wiki, its pages, each with what it
 //!   links to, what links to it, where it was used, and what is wrong
 //!   with it; and `cox://api/wiki/<page>`, a page, with its text as HTML,
@@ -119,7 +126,7 @@ pub fn gone(url: &str) -> bool {
     GONE.iter().any(|gone| url.starts_with(gone))
 }
 
-/// What is built into Cox at `cox://<name>/`: the Activity, Map,
+/// What is built into Cox at `cox://<name>/`: the Activity, Map, Traces,
 /// Knowledge and Triggers plugins, with their files.
 const BUILT_IN: &[(&str, Files)] = &[
     (
@@ -138,6 +145,7 @@ const BUILT_IN: &[(&str, Files)] = &[
     ),
     // The phone serves the same files (see [`coxd::map::PAGE`]).
     ("map", coxd::map::PAGE),
+    ("trace", coxd::trace::PAGE),
     (
         "wiki",
         &[
@@ -302,6 +310,17 @@ impl Plugins {
         }
         let json = match what {
             "map" => return self.map(rest, query),
+            "trace" => {
+                let seen = url::form_urlencoded::parse(query.as_bytes())
+                    .find_map(|(name, value)| (name == "seen").then(|| value.into_owned()));
+                let seen = seen.as_deref();
+                if rest.is_empty() {
+                    serde_json::to_value(coxd::trace::listed(&self.root, seen)).ok()?
+                } else {
+                    let told = coxd::trace::told(&self.root, &percent_decoded(rest), seen);
+                    serde_json::to_value(told).ok()?
+                }
+            }
             "wiki" => {
                 let root = coxd::settings::wiki();
                 if rest.is_empty() {
@@ -695,6 +714,7 @@ mod tests {
             "theme.css",
             "media",
             "map",
+            "trace",
             "wiki",
             "triggers",
             "activity",
@@ -865,7 +885,11 @@ mod tests {
         let plugins = Plugins::new(root.to_path_buf());
 
         let theme = coxd::theme::css().into_bytes();
-        for beside in ["cox://map/theme.css", "cox://tour/theme.css"] {
+        for beside in [
+            "cox://map/theme.css",
+            "cox://trace/theme.css",
+            "cox://tour/theme.css",
+        ] {
             let resource = plugins.resource(beside).unwrap();
             assert_eq!(resource.mime, "text/css", "{beside}");
             assert_eq!(resource.body, theme, "{beside}");
@@ -878,23 +902,101 @@ mod tests {
     }
 
     #[test]
-    fn the_map_page_is_its_own_files_alone_as_the_phone_serves_it() {
-        let (_, files) = BUILT_IN.iter().find(|(name, _)| *name == "map").unwrap();
-        for (name, body) in *files {
-            let text = std::str::from_utf8(body).unwrap();
-            // Under `default-src 'self'`, nothing inline runs or styles.
-            assert!(!text.contains("<style"), "{name} has a style element");
-            assert!(!text.contains("style=\""), "{name} has a style attribute");
-            for handler in ["onclick=", "onload=", "onerror=", "href=\"javascript:"] {
-                assert!(!text.contains(handler), "{name} has {handler}");
-            }
-            if mime(name) == "text/html" {
-                assert!(!text.contains("<script>"), "{name} has an inline script");
-                for script in text.split("<script").skip(1) {
-                    assert!(script.contains("src=\"./"), "{name}: {script}");
+    fn the_pages_the_phone_serves_too_are_their_own_files_alone() {
+        for page in ["map", "trace"] {
+            let (_, files) = BUILT_IN.iter().find(|(name, _)| *name == page).unwrap();
+            for (name, body) in *files {
+                let text = std::str::from_utf8(body).unwrap();
+                // Under `default-src 'self'`, nothing inline runs or styles.
+                assert!(
+                    !text.contains("<style"),
+                    "{page}/{name} has a style element"
+                );
+                assert!(
+                    !text.contains("style=\""),
+                    "{page}/{name} has a style attribute"
+                );
+                for handler in ["onclick=", "onload=", "onerror=", "href=\"javascript:"] {
+                    assert!(!text.contains(handler), "{page}/{name} has {handler}");
+                }
+                if mime(name) == "text/html" {
+                    assert!(
+                        !text.contains("<script>"),
+                        "{page}/{name} has an inline script"
+                    );
+                    for script in text.split("<script").skip(1) {
+                        assert!(script.contains("src=\"./"), "{page}/{name}: {script}");
+                    }
+                    // What it links is beside it, not at the stage's
+                    // addresses, which the phone has none of.
+                    assert!(
+                        !text.contains("\"cox:"),
+                        "{page}/{name} links a `cox:` address"
+                    );
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_traces_of_the_project_are_told_as_listed_and_one_as_named() {
+        let root = TempDir::new();
+        std::fs::create_dir_all(root.join("traces")).unwrap();
+        std::fs::write(
+            root.join("traces/my order.json"),
+            r#"{
+              "title": "An order placed",
+              "actors": [{ "id": "api" }],
+              "facts": [{ "id": "order", "effect": "commit" }],
+              "start": { "truth": { "order": "absent" } },
+              "steps": [{ "id": "commit", "by": "api", "does": "COMMIT",
+                          "truth": { "order": "placed" }, "believes": { "order": "placed" } }]
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("traces/broken.json"), "{").unwrap();
+        let serve = Plugins::new(root.to_path_buf()).serve();
+        let asked = |url: &str| {
+            serve(url, Asker::Anyone).map(|resource| {
+                assert_eq!(resource.mime, "application/json");
+                serde_json::from_slice::<serde_json::Value>(&resource.body).unwrap()
+            })
+        };
+
+        let listed = asked("cox://api/trace").unwrap();
+        let names: Vec<&str> = listed["traces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|trace| trace["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["broken", "my order"]);
+        assert_eq!(listed["state"], "listed");
+        assert_eq!(listed["traces"][0]["state"], "invalid");
+        assert_eq!(listed["traces"][1]["title"], "An order placed");
+        let tag = listed["tag"].as_str().unwrap();
+        let same = asked(&format!("cox://api/trace?seen={tag}")).unwrap();
+        assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
+        assert_eq!(asked("cox://api/trace?seen=another").unwrap(), listed);
+        std::fs::write(root.join("traces/broken.json"), "{}").unwrap();
+        let changed = asked(&format!("cox://api/trace?seen={tag}")).unwrap();
+        assert_eq!(changed["state"], "listed");
+        assert_ne!(changed["tag"], listed["tag"]);
+        assert_ne!(changed["traces"][0]["first"], listed["traces"][0]["first"]);
+        std::fs::write(root.join("traces/broken.json"), "{").unwrap();
+
+        let told = asked("cox://api/trace/my%20order").unwrap();
+        assert_eq!(told["state"], "drawn");
+        assert_eq!(told["file"], "traces/my order.json");
+        assert_eq!(told["trace"]["steps"][1]["marks"][0], "commit");
+        let tag = told["tag"].as_str().unwrap();
+        let again = asked(&format!("cox://api/trace/my%20order?seen={tag}")).unwrap();
+        assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
+
+        assert_eq!(asked("cox://api/trace/broken").unwrap()["state"], "invalid");
+        let missing = asked("cox://api/trace/none").unwrap();
+        assert_eq!(missing["state"], "missing");
+        assert_eq!(missing["names"], serde_json::json!(["broken", "my order"]));
     }
 
     #[test]
@@ -1032,13 +1134,17 @@ mod tests {
 
         let listed = plugins.list();
         let names: Vec<&str> = listed.iter().map(|plugin| plugin.name.as_str()).collect();
-        assert_eq!(names, ["activity", "map", "wiki", "triggers", "tour"]);
+        assert_eq!(
+            names,
+            ["activity", "map", "trace", "wiki", "triggers", "tour"]
+        );
         assert_eq!(listed[0].title, "Activity");
         assert_eq!(listed[1].title, "Map");
-        assert_eq!(listed[2].title, "Knowledge");
-        assert_eq!(listed[3].title, "Triggers");
-        assert_eq!(listed[4].title, "A tour");
-        assert_eq!(listed[4].url(), "cox://tour/");
+        assert_eq!(listed[2].title, "Traces");
+        assert_eq!(listed[3].title, "Knowledge");
+        assert_eq!(listed[4].title, "Triggers");
+        assert_eq!(listed[5].title, "A tour");
+        assert_eq!(listed[5].url(), "cox://tour/");
         assert_eq!(
             plugins.resource("cox://tour/").unwrap().body,
             b"<h1>Tour</h1>"

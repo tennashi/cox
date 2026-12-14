@@ -3924,11 +3924,17 @@ impl Daemon {
         {
             chat.show_map(map.clone(), at.clone());
         }
+        if let ToolRequest::ShowTrace { trace, step } = &request
+            && let Some(chat) = self.chat(key)
+        {
+            chat.show_trace(trace.clone(), *step);
+        }
         let ask = match request {
             ToolRequest::ShowMarkdown { path, text } => StageAsk::ShowMarkdown { path, text },
             ToolRequest::ShowFile { path, text, lines } => StageAsk::ShowFile { path, text, lines },
             ToolRequest::ShowChanges { folder } => StageAsk::ShowChanges { folder },
             ToolRequest::ShowMap { map, at } => StageAsk::ShowMap { map, at },
+            ToolRequest::ShowTrace { trace, step } => StageAsk::ShowTrace { trace, step },
             ToolRequest::RunCommand {
                 command,
                 cwd,
@@ -6226,6 +6232,40 @@ mod tests {
             _ => None,
         });
         assert_eq!(shown, Some((key, Some("use".to_owned()), at)));
+    }
+
+    #[test]
+    fn a_trace_shown_is_noted_in_the_conversation_for_the_phone_and_shown_on_the_stage() {
+        let folder = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+
+        daemon.hear(Internal::Stage {
+            key,
+            request: ToolRequest::ShowTrace {
+                trace: "order".to_owned(),
+                step: Some(5),
+            },
+        });
+
+        let entries = daemon.chat(key).unwrap().conversation().entries().to_vec();
+        assert_eq!(
+            entries.last(),
+            Some(&Entry::TraceShown {
+                trace: "order".to_owned(),
+                step: Some(5),
+            })
+        );
+        let shown = std::iter::from_fn(|| told.try_recv().ok()).find_map(|message| match message {
+            FromDaemon::Stage {
+                key: of,
+                ask: StageAsk::ShowTrace { trace, step },
+            } => Some((of, trace, step)),
+            _ => None,
+        });
+        assert_eq!(shown, Some((key, "order".to_owned(), Some(5))));
     }
 
     /// A daemon of `store`, whose home is `home` and whose chats stay

@@ -2312,6 +2312,7 @@ fn opened(entries: Vec<(usize, Entry)>, len: usize, holds: usize) -> (usize, Vec
                 Entry::Media { .. }
                     | Entry::Shown { .. }
                     | Entry::MapShown { .. }
+                    | Entry::TraceShown { .. }
                     | Entry::PlanChanged { .. }
                     | Entry::Checks(_)
                     | Entry::Event { .. }
@@ -3277,6 +3278,52 @@ mod tests {
         .unwrap();
         assert!(after["Patch"]["patch"].get("from").is_none());
         assert_eq!(places(&after).len(), len);
+    }
+
+    #[test]
+    fn tells_a_phone_opening_a_long_chat_the_trace_shown_since_the_human_spoke() {
+        use crate::chat::conversation::{Patch, State};
+        let len = TAIL + 10;
+        let mut entries = vec![
+            (0, Entry::Human("why did the order vanish?".into())),
+            (
+                1,
+                Entry::TraceShown {
+                    trace: "order".into(),
+                    step: Some(5),
+                },
+            ),
+        ];
+        entries.extend((2..len).map(|at| (at, Entry::Reply(format!("{at}")))));
+
+        let opened = for_the_phone(
+            FromDaemon::Patch {
+                key: 7,
+                patch: Patch {
+                    len,
+                    entries,
+                    state: State::Idle,
+                    title: None,
+                    goal: None,
+                    settings: Vec::new(),
+                    commands: Vec::new(),
+                    before_asking: State::Idle,
+                    keeps: true,
+                    steers: false,
+                },
+            },
+            Some(usize::MAX),
+        )
+        .unwrap();
+
+        let told = opened["Patch"]["patch"]["entries"].as_array().unwrap();
+        assert_eq!(opened["Patch"]["patch"]["from"], 10);
+        assert_eq!(told[0][0], 0);
+        assert_eq!(
+            told[1],
+            serde_json::json!([1, { "trace_shown": { "trace": "order", "step": 5 } }])
+        );
+        assert_eq!(told[2][0], 10);
     }
 
     #[tokio::test(flavor = "current_thread")]

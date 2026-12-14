@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cox_core::address::percent_encoded;
 use cox_core::store::ChatId;
 use cox_core::tabs::{Lines, OnBranch};
 use gpui::{Context, EventEmitter, Focusable as _, Subscription, Window, prelude::*};
@@ -186,8 +187,8 @@ impl Stage {
             return;
         }
         // Before a file's, which any link with a `#` reads as.
-        if let Some(fragment) = map_linked(url) {
-            self.show_plugin("map", fragment, window, cx);
+        if let Some((page, fragment)) = page_linked(url) {
+            self.show_plugin(page, fragment, window, cx);
             return;
         }
         if let Some(link) = crate::ui::markdown::file_link(url) {
@@ -487,15 +488,35 @@ impl Stage {
     ) {
         self.show_plugin("map", &map_fragment(map, at), window, cx);
     }
+
+    /// Shows the trace of the project named `trace`, at `step`, a step's
+    /// number, or as the page opens it when none, as the agent asks: on
+    /// the Traces page's tab, or a new one, with the keyboard in it.
+    pub(super) fn show_trace_at(
+        &mut self,
+        trace: &str,
+        step: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_plugin("trace", &trace_fragment(trace, step), window, cx);
+    }
 }
 
 /// The address of the Activity page, which a stage shows first, unless
 /// `--stage` says another.
 pub const ACTIVITY_URL: &str = "cox://activity/";
 
-/// The address of the Map page, which a link to opens on the tab that
-/// shows the page, wherever it has gone (see [`Stage::show_plugin`]).
+/// The pages a link to opens on the tab that shows the page, wherever it
+/// has gone, which goes to the link's hash (see [`Stage::show_plugin`]):
+/// those that are opened at a place by their hash.
+const HASHED: &[&str] = &["map", "trace"];
+
+/// The address of the Map page.
 const MAP_URL: &str = "cox://map/";
+
+/// The address of the Traces page.
+const TRACE_URL: &str = "cox://trace/";
 
 /// The address of the Map page open at the map `map`, or the project's
 /// first, `at`, as the agent showed it (see [`map_fragment`]).
@@ -504,11 +525,35 @@ pub fn map_url(map: Option<&str>, at: &[String]) -> String {
     format!("{MAP_URL}{}", map_fragment(map, at))
 }
 
-/// Where on the map `url` links to, its hash, if it links to the Map
-/// page.
-fn map_linked(url: &str) -> Option<&str> {
-    url.strip_prefix(MAP_URL)
-        .filter(|fragment| fragment.is_empty() || fragment.starts_with('#'))
+/// The page of [`HASHED`] `url` links to, and where on it, its hash, if
+/// it links to one.
+fn page_linked(url: &str) -> Option<(&'static str, &str)> {
+    HASHED.iter().find_map(|page| {
+        url.strip_prefix("cox://")?
+            .strip_prefix(page)?
+            .strip_prefix('/')
+            .filter(|fragment| fragment.is_empty() || fragment.starts_with('#'))
+            .map(|fragment| (*page, fragment))
+    })
+}
+
+/// The address of the Traces page open at the trace `trace`, at `step`,
+/// as the agent showed it (see [`trace_fragment`]).
+#[must_use]
+pub fn trace_url(trace: &str, step: Option<usize>) -> String {
+    format!("{TRACE_URL}{}", trace_fragment(trace, step))
+}
+
+/// The hash of the Traces page open at the trace `trace`, its name
+/// written as [`percent_encoded`] says, as a repository's has a `/` in
+/// it, at `step`: `#order:5`, or `#app%2Forder` where the page chooses
+/// the step, the verdict's or else the start.
+fn trace_fragment(trace: &str, step: Option<usize>) -> String {
+    let trace = percent_encoded(trace);
+    match step {
+        Some(step) => format!("#{trace}:{step}"),
+        None => format!("#{trace}"),
+    }
 }
 
 /// The hash of the Map page open at the map `map`, or the project's
@@ -526,20 +571,6 @@ fn map_fragment(map: Option<&str>, at: &[String]) -> String {
         Some(map) => format!("#{}:{at}", percent_encoded(map)),
         None => format!("#{at}"),
     }
-}
-
-/// `name` as a hash has it, its characters past ASCII's letters, digits
-/// and `-_.` written as `%` and their bytes, as the page decodes them.
-fn percent_encoded(name: &str) -> String {
-    name.bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 impl Stage {
@@ -631,7 +662,7 @@ mod tests {
 
     use cox_core::tabs::Lines;
 
-    use super::{FileTab, linked, map_fragment, map_linked, map_url};
+    use super::{FileTab, linked, map_fragment, map_url, page_linked, trace_url};
 
     #[test]
     fn the_map_page_is_opened_at_a_map_by_its_name() {
@@ -653,14 +684,33 @@ mod tests {
         let url = map_url(Some("use"), &at);
         assert_eq!(url, "cox://map/#use:app/app%2Fserver%2FServer%3A%3Arun");
         assert_eq!(
-            map_linked(&url),
-            Some("#use:app/app%2Fserver%2FServer%3A%3Arun")
+            page_linked(&url),
+            Some(("map", "#use:app/app%2Fserver%2FServer%3A%3Arun"))
         );
         assert!(crate::ui::markdown::file_link(&url).is_some());
         assert_eq!(map_url(None, &[]), "cox://map/#");
-        assert_eq!(map_linked("cox://map/"), Some(""));
-        assert_eq!(map_linked("cox://map/app.js"), None);
-        assert_eq!(map_linked("cox://wiki/#use:a"), None);
+        assert_eq!(page_linked("cox://map/"), Some(("map", "")));
+        assert_eq!(page_linked("cox://map/app.js"), None);
+        assert_eq!(page_linked("cox://wiki/#use:a"), None);
+        assert_eq!(page_linked("cox://maps/#use:a"), None);
+    }
+
+    #[test]
+    fn the_traces_page_is_opened_at_a_trace_by_its_name_and_a_step() {
+        assert_eq!(trace_url("order", Some(5)), "cox://trace/#order:5");
+        assert_eq!(trace_url("order", Some(0)), "cox://trace/#order:0");
+        // One that does not read has no step: the page shows its problems.
+        assert_eq!(trace_url("order", None), "cox://trace/#order");
+        // A repository's trace is named after it, as `app/order`.
+        let url = trace_url("app/order-1", Some(12));
+        assert_eq!(url, "cox://trace/#app%2Forder-1:12");
+        // A row of the conversation, and a link the Traces page's detail
+        // gives, open on the tab that shows the page, though a file's
+        // link reads them too.
+        assert_eq!(page_linked(&url), Some(("trace", "#app%2Forder-1:12")));
+        assert!(crate::ui::markdown::file_link(&url).is_some());
+        assert_eq!(page_linked("cox://trace/"), Some(("trace", "")));
+        assert_eq!(page_linked("cox://trace/app.js"), None);
     }
 
     #[test]

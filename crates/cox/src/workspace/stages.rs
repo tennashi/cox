@@ -372,6 +372,7 @@ impl Workspace {
             StageAsk::ShowFile { path, text, lines } => ToolRequest::ShowFile { path, text, lines },
             StageAsk::ShowChanges { folder } => ToolRequest::ShowChanges { folder },
             StageAsk::ShowMap { map, at } => ToolRequest::ShowMap { map, at },
+            StageAsk::ShowTrace { trace, step } => ToolRequest::ShowTrace { trace, step },
             StageAsk::RunCommand {
                 id,
                 command,
