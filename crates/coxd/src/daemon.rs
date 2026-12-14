@@ -5306,10 +5306,15 @@ impl Daemon {
 
     /// How the chat of `slot` stands, as the window lists it: one whose
     /// project's folder is not there does not start again, until the
-    /// folder is back.
+    /// folder is back. One whose worktree Cox took away does, as a line
+    /// sent to it has Cox make the worktree again first (see
+    /// [`Self::start_again`]).
     fn row(&self, slot: &Slot, agents: &Agents) -> ChatRow {
         let mut row = slot.row(agents, &self.store);
-        row.again &= slot.project == 0 || self.cwd(slot).is_dir();
+        let cwd = self.cwd(slot);
+        row.again &= slot.project == 0
+            || cwd.is_dir()
+            || (worktrees::in_worktrees(&cwd) && self.projects[slot.project].folder.is_dir());
         row.pulls = self.pull_rows(&slot.pulls);
         row
     }
@@ -7620,6 +7625,32 @@ mod tests {
             assert_eq!(
                 after.chat(look).unwrap().conversation().state(),
                 State::Busy
+            );
+        });
+    }
+
+    #[test]
+    fn a_chat_whose_worktree_was_taken_away_is_listed_as_taking_a_line() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (number, made) =
+                looked_in_a_worktree_taken_away(&mut daemon, &mut heard, &agents, &home, key).await;
+            let kept = daemon.slot(number).unwrap().kept;
+            let store = Rc::clone(&daemon.store);
+            drop(daemon);
+
+            let (internal, _heard) = unbounded_channel();
+            let spawns: Rc<dyn Spawns> = agents.clone();
+            let after = Daemon::new(home.to_path_buf(), false, store, spawns, internal);
+            let look = after.chats.iter().find(|slot| slot.kept == kept).unwrap();
+            let row = after.row(look, &after.spawns.agents());
+
+            assert!(!made.exists());
+            assert!(
+                row.again,
+                "a line sent makes its worktree again and starts its agent"
             );
         });
     }
