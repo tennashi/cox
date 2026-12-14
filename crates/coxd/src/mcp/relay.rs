@@ -220,6 +220,21 @@ fn answer_to(message: &Value, id: &Value) -> bool {
     message.get("id") == Some(id) && message.get("method").is_none()
 }
 
+/// What a message of the server's is to the requests that wait, the
+/// most wanted first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Came {
+    /// The answer to one of them.
+    Answer,
+    /// A request or a notification of the server's own, or a line that
+    /// is no JSON, which passes as it is.
+    Own,
+    /// An answer to none of them, as Slack answers a notification with
+    /// an error of no id. It stops at the relay: an agent hangs up on an
+    /// answer to nothing it asked.
+    Unasked,
+}
+
 /// The requests of one message of the agent's that wait for an answer.
 #[derive(Clone, Debug, PartialEq)]
 enum Waits {
@@ -241,21 +256,28 @@ impl Waits {
         }
     }
 
-    /// Whether `line`, a message of the server's, answers any of them.
-    fn answered_by(&self, line: &str) -> bool {
+    /// What `line`, a message of the server's, is to them. A batch is
+    /// what the most wanted of its messages is.
+    fn came(&self, line: &str) -> Came {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return false;
+            return Came::Own;
         };
-        match self {
-            Self::Nothing => false,
-            Self::One(id) => answer_to(&message, id),
-            Self::Batch(ids) => {
-                let answers = |message: &Value| ids.iter().any(|id| answer_to(message, id));
-                match message.as_array() {
-                    Some(batch) => batch.iter().any(answers),
-                    None => answers(&message),
-                }
+        let one = |message: &Value| {
+            let answers = |id: &Value| answer_to(message, id);
+            let answered = match self {
+                Self::Nothing => false,
+                Self::One(id) => answers(id),
+                Self::Batch(ids) => ids.iter().any(answers),
+            };
+            match (answered, message.get("method")) {
+                (true, _) => Came::Answer,
+                (false, Some(_)) => Came::Own,
+                (false, None) => Came::Unasked,
             }
+        };
+        match message.as_array() {
+            Some(batch) => batch.iter().map(one).min().unwrap_or(Came::Unasked),
+            None => one(&message),
         }
     }
 
@@ -606,7 +628,18 @@ impl Relay {
                             }
                             Err(_) => return,
                         };
-                        answered |= waits.answered_by(&line);
+                        match waits.came(&line) {
+                            Came::Answer => answered = true,
+                            Came::Own => {}
+                            Came::Unasked => {
+                                tracing::debug!(
+                                    server = %self.server.name,
+                                    "an answer to nothing the agent asked is dropped: {}",
+                                    brief(&line)
+                                );
+                                continue;
+                            }
+                        }
                         self.tell(&line);
                     }
                     if !answered {
@@ -839,11 +872,39 @@ mod tests {
     fn what_waits_on_a_batch_is_answered_by_any_of_its_answers() {
         let waits = Waits::Batch(vec![json!(1), json!(2)]);
 
-        assert!(waits.answered_by(r#"[{"jsonrpc":"2.0","id":2,"result":{}}]"#));
-        assert!(waits.answered_by(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#));
-        assert!(!waits.answered_by(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#));
+        assert_eq!(
+            waits.came(r#"[{"jsonrpc":"2.0","id":2,"result":{}}]"#),
+            Came::Answer
+        );
+        assert_eq!(
+            waits.came(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+            Came::Answer
+        );
+        assert_eq!(
+            waits.came(r#"{"jsonrpc":"2.0","id":3,"result":{}}"#),
+            Came::Unasked
+        );
         assert_eq!(Waits::Batch(Vec::new()).failed(INTERNAL_ERROR, "x"), None);
         assert_eq!(Waits::Nothing.failed(INTERNAL_ERROR, "x"), None);
+    }
+
+    #[test]
+    fn only_an_answer_to_what_waits_and_the_servers_own_messages_are_for_the_agent() {
+        let unasked = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"no"}}"#;
+        let notified = r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#;
+        let asked = r#"{"jsonrpc":"2.0","id":1,"method":"roots/list"}"#;
+        let one = Waits::One(json!(1));
+
+        assert_eq!(Waits::Nothing.came(unasked), Came::Unasked);
+        assert_eq!(one.came(unasked), Came::Unasked);
+        assert_eq!(Waits::Nothing.came(notified), Came::Own);
+        assert_eq!(one.came(asked), Came::Own);
+        assert_eq!(
+            one.came(&format!("[{unasked},{notified}]")),
+            Came::Own,
+            "a batch passes for the message in it that does"
+        );
+        assert_eq!(one.came("no JSON"), Came::Own);
     }
 
     #[test]

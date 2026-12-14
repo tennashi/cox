@@ -43,6 +43,9 @@ pub struct Like {
     /// Answers `tools/call` as a stream of events, with a notification
     /// before the result.
     pub streams: bool,
+    /// Answers `notifications/roots/list_changed` with 200 and an error
+    /// of no id, as Slack.
+    pub answers_roots_changed: bool,
     /// Where its metadata says the browser authorizes, in place of its
     /// own `/authorize`.
     pub authorizes_at: Option<&'static str>,
@@ -379,6 +382,13 @@ fn failed(status: StatusCode, id: &Value, code: i64, message: &str) -> Answered 
     said_as(status, "application/json", error.to_string())
 }
 
+/// How Slack answers a notification it does not take: 200, and an
+/// error of no id.
+fn unasked() -> Answered {
+    let why = "Request ID must not be null";
+    failed(StatusCode::OK, &Value::Null, -32600, why)
+}
+
 impl State {
     /// The MCP server's answer to the message `body`, sent with
     /// `headers`.
@@ -446,6 +456,9 @@ impl State {
                 -32600,
                 "Unsupported protocol version",
             );
+        }
+        if self.like.answers_roots_changed && method == Some("notifications/roots/list_changed") {
+            return unasked();
         }
         let (Some(method), false) = (method, id.is_null()) else {
             // A notification, or the client's response.

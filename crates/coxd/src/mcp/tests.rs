@@ -601,6 +601,25 @@ fn a_call_answered_as_a_stream_passes_event_by_event() {
 }
 
 #[test]
+fn what_a_server_answers_a_notification_is_kept_from_the_agent() {
+    let (_provider, _data, mcp) = connected(Like {
+        answers_roots_changed: true,
+        ..Like::default()
+    });
+    let mut agent = Agent::greeted(&mcp);
+
+    agent.say(&json!({ "jsonrpc": "2.0", "method": "notifications/roots/list_changed" }));
+
+    assert_eq!(agent.echoed("first"), "first");
+    assert_eq!(agent.echoed("second"), "second");
+    assert_eq!(
+        agent.aside,
+        [] as [Value; 0],
+        "the agent heard an answer to nothing it asked"
+    );
+}
+
+#[test]
 fn calls_at_once_with_an_ended_token_make_one_renewal() {
     let (provider, _data, mcp) = connected(Like::default());
     let mut agent = Agent::greeted(&mcp);
