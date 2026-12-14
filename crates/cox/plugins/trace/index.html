@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Traces</title>
     <!-- The page's own colors first, then the window's, which Cox serves
-         beside the page, on the stage as on the phone. Nothing is inline:
-         the phone serves the page under `default-src 'self'`. -->
+         beside the page. Nothing is inline: the phone serves the page
+         under `default-src 'self'`. -->
     <link rel="stylesheet" href="./trace.css" />
     <link rel="stylesheet" href="./theme.css" />
     <script type="module" src="./app.js"></script>
@@ -14,5 +14,32 @@
     <link rel="modulepreload" href="./timeline.js" />
     <link rel="modulepreload" href="./detail.js" />
   </head>
-  <body></body>
+  <body>
+    <header class="top">
+      <a class="home" id="home" href="#">Traces</a>
+      <span class="sep" id="sep" hidden>›</span>
+      <span class="title" id="title"></span>
+      <span class="grow"></span>
+      <span class="stale" id="stale" hidden>Cox does not answer</span>
+      <span class="about" id="about"></span>
+    </header>
+    <main id="list" class="list" hidden></main>
+    <main id="note" class="note" hidden></main>
+    <main id="trace" class="trace" hidden>
+      <section id="verdict" class="verdict"></section>
+      <div id="tl" class="tl"></div>
+      <div class="scrub">
+        <button id="pm" title="Previous marked step (Shift+←)" aria-label="Previous marked step">⇤</button>
+        <button id="pv" title="Previous step (←)" aria-label="Previous step">‹</button>
+        <input id="sl" type="range" min="0" max="0" step="1" value="0" aria-label="Step" />
+        <button id="nx" title="Next step (→)" aria-label="Next step">›</button>
+        <button id="nm" title="Next marked step (Shift+→)" aria-label="Next marked step">⇥</button>
+        <span class="count" id="ct"></span>
+      </div>
+      <aside id="dt" class="detail">
+        <button class="grip" id="grip" aria-expanded="false"><span class="sum" id="sum"></span></button>
+        <div class="body" id="body"></div>
+      </aside>
+    </main>
+  </body>
 </html>
