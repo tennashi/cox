@@ -59,18 +59,15 @@ fn put_on_macos(path: &Path) -> Result<(), String> {
     let path = &std::path::absolute(path).map_err(|error| error.to_string())?;
     let trash = Path::new("/usr/bin/trash");
     let output = if trash.exists() {
-        Command::new(trash).arg(path).output()
+        crate::process::output(Command::new(trash).arg(path))
     } else {
         let quoted = path
             .to_string_lossy()
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
-        Command::new("osascript")
-            .arg("-e")
-            .arg(format!(
-                "tell application \"Finder\" to delete (POSIX file \"{quoted}\" as alias)"
-            ))
-            .output()
+        crate::process::output(Command::new("osascript").arg("-e").arg(format!(
+            "tell application \"Finder\" to delete (POSIX file \"{quoted}\" as alias)"
+        )))
     }
     .map_err(|error| format!("The trash cannot be reached: {error}"))?;
     if output.status.success() {

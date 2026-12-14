@@ -34,7 +34,6 @@
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -712,28 +711,16 @@ fn git_with(
     env: &[(&str, &OsStr)],
     input: Option<&[u8]>,
 ) -> Result<String, String> {
-    let mut child = cox_git::git::command()
-        .arg("-C")
-        .arg(folder)
-        .args(args)
-        .envs(env.iter().copied())
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot run git: {error}"))?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin
-            .write_all(input)
-            .map_err(|error| format!("cannot write to git: {error}"))?;
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("cannot run git: {error}"))?;
+    let output = cox_git::git::output_given(
+        cox_git::git::command()
+            .arg("-C")
+            .arg(folder)
+            .args(args)
+            .envs(env.iter().copied())
+            .stdin(Stdio::null()),
+        input,
+    )
+    .map_err(|error| format!("cannot run git: {error}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {

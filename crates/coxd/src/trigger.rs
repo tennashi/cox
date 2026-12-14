@@ -1230,12 +1230,13 @@ pub fn tree(folder: &Path) -> Option<String> {
         std::fs::copy(&index, &scratch).ok()?;
     }
     let with = |args: &[&str]| {
-        let output = cox_git::git::command()
-            .args(args)
-            .current_dir(folder)
-            .env("GIT_INDEX_FILE", &scratch)
-            .output()
-            .ok()?;
+        let output = cox_git::git::output(
+            cox_git::git::command()
+                .args(args)
+                .current_dir(folder)
+                .env("GIT_INDEX_FILE", &scratch),
+        )
+        .ok()?;
         output
             .status
             .success()

@@ -17,6 +17,8 @@ use crate::telemetry::Histogram;
 use crate::telemetry::aside::ASIDE;
 use crate::telemetry::instruments::{OTHER, PROGRAM};
 
+pub use cox_git::git::output;
+
 /// How long what a stopped program wrote has to arrive.
 const LINGERS: Duration = Duration::from_secs(1);
 
