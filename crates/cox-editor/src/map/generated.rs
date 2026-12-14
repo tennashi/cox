@@ -6,6 +6,13 @@
 //! first, which the map is drawn from, then the [`Detail`] of each type
 //! the human chooses.
 //!
+//! What the vocabulary says of where the boxes run, and of what they
+//! share, comes with it: each node's place, each line's effect, and for
+//! each state a [`State`], which holds every place in the code that
+//! writes it, by the node that code is in, and whether the vocabulary
+//! lists that writer. A state's id, a place's id and a node's id are the
+//! vocabulary's, and stay the same from one generation to the next.
+//!
 //! Every id is the index's: a module is its package and namespaces, as
 //! `cox/daemon/chat`; a type is its module and its name, as
 //! `cox/daemon/chat/Chat`; a field is its type's id, `.` and its name; a
@@ -15,12 +22,15 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::vocabulary::{Outer, Side};
+use super::vocabulary::{Effect, Outer, Place, Side};
 
 /// The map as generated.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Generated {
     pub says: String,
+    /// Where the boxes run, by id, as the vocabulary has them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, Place>,
     /// The vocabulary's nodes, and a node for each type of a box that
     /// opens, by its type's id.
     pub nodes: BTreeMap<String, Node>,
@@ -45,6 +55,10 @@ pub struct Generated {
     /// map as it is drawn for that driver alone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<Slice>,
+    /// What the boxes share and change, in the order of their ids, each
+    /// with who writes it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<State>,
 }
 
 /// What a page draws a map from before a type is chosen: all of it but
@@ -54,6 +68,8 @@ pub struct Generated {
 #[derive(Clone, Debug, Serialize)]
 pub struct Outline<'m> {
     says: &'m str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    places: &'m BTreeMap<String, Place>,
     nodes: &'m BTreeMap<String, Node>,
     top: &'m Top,
     levels: &'m BTreeMap<String, Level>,
@@ -62,6 +78,8 @@ pub struct Outline<'m> {
     drift: &'m [Drift],
     #[serde(skip_serializing_if = "<[Slice]>::is_empty")]
     slices: &'m [Slice],
+    #[serde(skip_serializing_if = "<[State]>::is_empty")]
+    states: &'m [State],
 }
 
 /// A type as the map draws it: what it is and where, without its detail.
@@ -107,6 +125,7 @@ impl Generated {
     pub fn outline(&self) -> Outline<'_> {
         Outline {
             says: &self.says,
+            places: &self.places,
             nodes: &self.nodes,
             top: &self.top,
             levels: &self.levels,
@@ -118,6 +137,7 @@ impl Generated {
             edges: &self.edges,
             drift: &self.drift,
             slices: &self.slices,
+            states: &self.states,
         }
     }
 
@@ -188,6 +208,11 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub kind: NodeKind,
+    /// The place it runs in, by id, of a node of the vocabulary: its
+    /// own, or that of the nearest box it is inside of. A type is in its
+    /// box's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// What it is to the code, drawn under its name: for a type, what
     /// kind of type, as `struct`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,6 +287,10 @@ pub struct Line {
     /// Whether what a driver sets working ends at `to`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stops: bool,
+    /// What is done once `to` has taken what it carries: a commit, or an
+    /// effect that cannot be taken back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<Effect>,
     /// What draws it, for what a driver sets working to follow: it stays
     /// with whoever drew the map.
     #[serde(skip)]
@@ -398,6 +427,89 @@ pub struct Edge {
     pub count: usize,
 }
 
+/// What several boxes share and change, as the vocabulary declares it,
+/// with every place in the code that writes it.
+///
+/// Its code is the functions of its types, and, when it is kept in a box
+/// rather than picked by a rule, the functions of no type that the box
+/// owns. A function of its code changes it when it writes a field of one
+/// of its types, names one of the names the vocabulary says change it,
+/// or calls a function of its code that does. A write is a place outside
+/// its code, and outside tests, that writes a field of one of its types
+/// or calls a function that changes it. A call the code makes through a
+/// trait or an interface is of the trait's function, not of what
+/// implements it, so a write made that way is not found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct State {
+    pub id: String,
+    pub name: String,
+    /// The box it is kept in.
+    pub node: String,
+    /// The rule that picks its types inside the box, if one does, as
+    /// `uses Transaction`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Its types, by id.
+    pub types: Vec<String>,
+    /// The functions of its code that change it: a function of a type
+    /// by its key, one of no type by its name, as `store::put`.
+    pub changing: Vec<String>,
+    /// Who may write it, as the vocabulary lists them.
+    pub allowed: Vec<Allowed>,
+    /// The drivers that may set a write of it working, if not any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drivers: Option<Vec<String>>,
+    /// Who writes it, by the box, then the node.
+    pub writers: Vec<Writer>,
+}
+
+/// A writer the vocabulary lists for a state: a box, or the types a
+/// rule picks inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Allowed {
+    pub node: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+}
+
+/// The code of one node that writes a state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Writer {
+    /// The node the code is in: a type of the map, by id; or, for a
+    /// function of no type, the box that owns it; or, for code no box
+    /// owns, its module.
+    pub node: String,
+    /// The box that owns the code, if one does.
+    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Whether the vocabulary lists it among the state's writers.
+    pub listed: bool,
+    /// The drivers that reach it, in the top's order: those whose slice
+    /// shows the type, or reaches one of the functions that write.
+    pub drivers: Vec<String>,
+    /// Where it writes, by file and line.
+    pub sites: Vec<Write>,
+}
+
+/// A place in the code that writes a state.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Write {
+    pub file: String,
+    pub line: usize,
+    /// The function it is in, if any, as `Chat::attach`.
+    #[serde(rename = "in", skip_serializing_if = "String::is_empty")]
+    pub within: String,
+    /// The key of that function, if it is one of a type of the map.
+    #[serde(rename = "fn", skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// What it writes or calls: a field of the state's, as `Store.items`,
+    /// or a function that changes it, as `Store::put`.
+    pub writes: String,
+    /// The key of that field or function, if it is of a type of the map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
 /// A place the vocabulary and the code disagree, to talk through: to fix
 /// the vocabulary, change the code, or agree to leave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -433,6 +545,16 @@ pub enum DriftKind {
     Undrawn,
     /// A line's end at a box is a rule that picks none of its types.
     RuleEmpty,
+    /// Code writes a state from a box its vocabulary does not list among
+    /// the state's writers.
+    UnlistedWrite,
+    /// A driver the vocabulary does not list for a state reaches code
+    /// that writes it.
+    UnlistedDriver,
+    /// A state names what the code no longer has: where it is kept
+    /// holds no code, a name that changes it is named nowhere in it, or
+    /// a writer's rule picks no type.
+    StateStale,
     /// An agreement that no drift matches any longer.
     AgreedStale,
 }

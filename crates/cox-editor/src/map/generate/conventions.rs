@@ -292,6 +292,15 @@ pub(super) fn impl_block<'d>(
     ))
 }
 
+/// The name of the type an `impl` block is for, as a person writes it in
+/// a rule: without the parameters rust-analyzer writes it with, as
+/// `Statement<'_>` is `Statement`.
+pub(super) fn bare(type_name: &str) -> &str {
+    type_name
+        .split_once('<')
+        .map_or(type_name, |(name, _)| name.trim_end())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +367,13 @@ mod tests {
         );
         // An older release's module `lib`.
         assert_eq!(modules(false, &["lib", "x"]), "lib/x");
+    }
+
+    #[test]
+    fn an_impl_blocks_type_is_named_without_its_parameters() {
+        assert_eq!(bare("Statement<'_>"), "Statement");
+        assert_eq!(bare("List<T>"), "List");
+        assert_eq!(bare("Store"), "Store");
     }
 
     #[test]

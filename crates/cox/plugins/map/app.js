@@ -46,10 +46,14 @@ import {
   esc,
   fitAll,
   goTo,
+  draw,
   node,
+  nodeIds,
   onDriver,
   parentOf,
+  placeOf,
   placed,
+  placesDrawn,
   render,
   setMap,
   view,
@@ -58,6 +62,7 @@ import {
 } from "./canvas.js";
 import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
 import { setDrift, show as showDrift } from "./drift.js";
+import { setStates, show as showStates } from "./states.js";
 
 // Where the map's JSON is: on the stage, Cox's own address; elsewhere,
 // as on the phone, beside the page, asked with the page's own query,
@@ -75,6 +80,7 @@ const note = document.getElementById("note");
 const empty = document.getElementById("empty");
 const crumb = document.getElementById("crumb");
 const driverBar = document.getElementById("drv");
+const placeBar = document.getElementById("plc");
 
 let told = null;
 let lastText = null;
@@ -164,17 +170,47 @@ driverBar.addEventListener("click", (e) => {
   const id = e.target.closest("[data-driver]")?.dataset.driver;
   if (id) choose(id === driver ? null : id);
 });
-// The drift is of all of the map: its list opens on all of it.
+// The drift is of all of the map, and so are the states: their lists
+// open on all of it, and one at a time.
 document.addEventListener(
   "click",
   (e) => {
-    if (e.target.closest("#dfb") && slices().length && driver !== EVERYTHING) {
+    const list = e.target.closest("#dfb,#stb");
+    if (!list) return;
+    if (list.id === "dfb") showStates(false);
+    else showDrift(false);
+    if (slices().length && driver !== EVERYTHING) {
       drawFor(EVERYTHING);
       stay();
     }
   },
   true,
 );
+
+// The bar of the places, under the drivers': each place the map's boxes
+// run in, with its colour, and what the ring on a line says. A place
+// pointed at, or pressed, lights the boxes that run in it.
+function placesBar() {
+  const all = told?.map ? placesDrawn() : [];
+  placeBar.hidden = !all.length;
+  if (!all.length) return;
+  const html =
+    `<span class="says">Runs in</span>` +
+    all.map((place) => `<button class="place" data-place="${esc(place.id)}"><i class="dot p${place.colour}"></i>${esc(place.name)}</button>`).join("") +
+    `<span class="says"><i class="ring"></i>a line from one place to another</span>`;
+  if (placeBar.innerHTML !== html) placeBar.innerHTML = html;
+}
+function lightPlace(e) {
+  const id = e.target.closest("[data-place]")?.dataset.place;
+  view.mark = new Set(id ? nodeIds().filter((node) => placeOf(node) === id) : []);
+  draw();
+}
+placeBar.addEventListener("pointerover", lightPlace);
+placeBar.addEventListener("click", lightPlace);
+placeBar.addEventListener("pointerleave", () => {
+  view.mark = new Set();
+  draw();
+});
 
 // A part of the hash, decoded; as it is, when it is no encoding.
 const decoded = (part) => {
@@ -400,7 +436,10 @@ function layout() {
   note.innerHTML = lines;
   note.hidden = !lines;
   drivers();
-  const bars = 44 + (driverBar.hidden ? 0 : driverBar.offsetHeight);
+  placesBar();
+  const under = 44 + (driverBar.hidden ? 0 : driverBar.offsetHeight);
+  placeBar.style.top = `${under}px`;
+  const bars = under + (placeBar.hidden ? 0 : placeBar.offsetHeight);
   note.style.top = `${bars}px`;
   const below = bars + (note.hidden ? 0 : note.offsetHeight);
   document.documentElement.style.setProperty("--top", `${below}px`);
@@ -413,13 +452,15 @@ function shown(json) {
   told.maps ??= [];
   empty.hidden = Boolean(told.map);
   if (!told.map) {
-    for (const pane of ["dt", "fl", "dr"]) document.getElementById(pane).classList.remove("on");
+    for (const pane of ["dt", "fl", "dr", "st"]) document.getElementById(pane).classList.remove("on");
     view.sel = null;
     empty.innerHTML = why();
     crumb.innerHTML = told.project ? `<b>${esc(told.project)}</b>` : "";
     note.hidden = true;
     driverBar.hidden = true;
+    placeBar.hidden = true;
     document.getElementById("dfb").hidden = true;
+    document.getElementById("stb").hidden = true;
     drawn = null;
     layout();
     return;
@@ -429,6 +470,7 @@ function shown(json) {
   drawFor(was === told.name ? driver : null);
   setTypes(map, tag, detail, told.root, onStage);
   setDrift(map, relative(told.file), told.state === "ready");
+  setStates(map, relative(told.file), told.state === "ready", told.root, onStage);
   layout();
   if (was !== told.name) {
     // A map drawn first: where the hash says, if it says.
@@ -467,6 +509,7 @@ addEventListener("hashchange", () => {
     load();
   } else if (told?.map) {
     showDrift(false);
+    showStates(false);
     goWhere(at);
   }
 });

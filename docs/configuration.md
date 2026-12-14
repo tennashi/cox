@@ -1244,7 +1244,10 @@ was indexed: code a build leaves out, as a Go file behind a build tag
 or Rust behind a `cfg` the indexer did not set, is not there, nor are
 types a Rust macro makes, as Cox indexes Rust without its procedural
 macros. And it picks types only: a function that is no type's, as many
-a handler or middleware is, is not an end it can reach. The agent's
+a handler or middleware is, is not an end it can reach. A name's part
+that is a type of an `impl` block of Rust is written without the type's
+parameters, as `Statement/execute` for a function of
+`impl Statement<'_>`. The agent's
 `show_map` tool tells it how the vocabulary is written, opens the Map at
 a box or a type, and answers what is there, with the drift. The
 conversation keeps a row for each map the agent showed, which opens it
@@ -1287,6 +1290,86 @@ starts ends at the line's `to`, as from a build task to the app it
 starts: the `to` is shown, closed. The page's address names the driver
 first, as `#user/app/server`, and `*` there is all of the map; the
 agent's `show_map` takes the same as `driver`.
+
+A vocabulary can say where the project's boxes run. Its `places` name
+them, as `{"phone": {"name": "Phone"}, "cloud": {"name": "Cloud"}}`: a
+place is a process, a device or a service, which fails as one. A node
+names the place it is in with `place`; a box that names none is in the
+place of the nearest box it is inside of, so naming it on the box of
+each program is enough. The Map draws each box's edge in its place's
+colour, lists the places under the map's name, and marks with a small
+ring each line whose two ends are in different places: what such a line
+carries can be lost, come twice, or come late. A map with no `places`
+is drawn as before.
+
+A line can say what is done once its `to` end has taken what it
+carries, with `effect`. `"commit"` is a commit point: from there on the
+change is kept, whatever fails after, as when a transaction commits.
+`"irreversible"` is an effect outside the project that cannot be taken
+back, as a message sent or a payment made. The Map marks the line at its
+`to` end, and where the line's end is a rule, the lines the rule draws
+on to the types inside the box are marked too.
+
+```json
+{ "from": { "box": "store", "uses": "Transaction/commit" }, "to": "disk", "effect": "commit" }
+```
+
+And a vocabulary can say what several boxes share and change, in
+`states`, for Cox to tell who writes it:
+
+```json
+"states": {
+  "orders": {
+    "name": "Orders",
+    "in": "store",
+    "changes": ["Connection/execute"],
+    "writers": ["server", { "box": "admin", "uses": "audit" }],
+    "drivers": ["user"]
+  }
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `name` | The state's name, as the Map shows it. |
+| `in` | Where it is kept, written as a line's end is. A box: every type of it and of the boxes inside it is the state's, and so are their functions that are no type's. Or a rule, `{"box", "uses"}` or `{"box", "implements"}`: the types it picks are the state's, and no function of no type is. Use a rule when the box also holds types that are not the state, as the records read from a store. |
+| `changes` | The names that change it where its code writes no field of its types, as a call that runs a statement. Each is written as a rule's name is, and may be a library's. Optional. |
+| `writers` | Who may write it, as ends too: a box lists all the code of it and of the boxes inside it; a rule lists the types it picks. |
+| `drivers` | The drivers that may set a write working. Left out, any may. |
+
+The state's code is the functions of its types, and those of no type
+that `in` brings. A function of that code changes the state when it
+writes a field of one of the state's types, names one of `changes`, or
+calls a function of the state's code that changes it. A write is a place
+outside the state's code, and outside tests, that writes a field of one
+of the state's types or calls a function that changes it; a call of a
+function that only reads is none. The Map's States panel lists each
+state with the nodes that write it, box by box: a type, or, for a
+function that is no type's, its box, with each place, whether `writers`
+lists it, and the drivers that reach it. Choosing a state lights the box
+it is kept in and the boxes that write it.
+
+Where a state's declaration and the code disagree, that is drift:
+
+| Drift | When |
+| --- | --- |
+| `unlisted-write:<state>\|<box>` | Code the box owns writes the state, and `writers` does not list it. One for each box, or for each module no box owns. |
+| `unlisted-driver:<state>\|<driver>` | `drivers` is given, does not list the driver, and the driver reaches a writer. |
+| `state-stale:<state>\|in` | Nothing of the code is where the state is kept. |
+| `state-stale:<state>\|changes\|<name>` | No function of the state's code names the name. |
+| `state-stale:<state>\|writers\|<end>` | A writer's rule picks no type. |
+
+What Cox finds is what the index shows, so it has limits. A call through
+a trait or an interface names the trait's function, not what implements
+it, so a write made that way is not found. Where the indexer does not
+mark writes, whether a reference writes a field is told from the text
+after it, as `=` or `.push(`: a method of another name that changes the
+field is missed, and `.replace(` on a string is taken for a write. A
+variant of an enum is no field to write. Code a build leaves out or a
+macro makes is not indexed. rust-analyzer does not tell the functions of
+an `impl` block of a type with parameters, as `impl<T> List<T>`, as the
+type's: they count as functions of no type of the type's box. So read
+the places a drift names before you list a writer or change the code.
 
 The project's own maps are in `maps` in its folder. To keep a map with
 the code it shows, versioned in the same commits, put it in `maps` in

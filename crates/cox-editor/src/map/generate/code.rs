@@ -188,7 +188,8 @@ pub(super) fn module_parts(module: &str) -> impl Iterator<Item = &str> {
 impl Sym<'_> {
     /// The names it is known by, from its package down, as a rule names
     /// it: its module's parts, then those of what it is in, and its own,
-    /// a method of an `impl` block of rust-analyzer's being its type's.
+    /// a method of an `impl` block of rust-analyzer's being its type's,
+    /// by the type's name without its parameters.
     pub fn names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = module_parts(&self.module).collect();
         let Some(parsed) = &self.parsed else {
@@ -201,7 +202,7 @@ impl Sym<'_> {
         let before = match conventions::impl_block(before) {
             Some((block, type_name, _)) => {
                 names.extend(named(&before[..block]));
-                names.push(type_name);
+                names.push(conventions::bare(type_name));
                 &[]
             }
             None => before,

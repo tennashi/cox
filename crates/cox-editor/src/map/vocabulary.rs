@@ -56,6 +56,48 @@
 //! follows a line from its `from` only. A line with `stops` is followed
 //! to its end and no further: the end is shown, and what is inside it
 //! is not the driver's, as the app a build task starts.
+//!
+//! A vocabulary may also say where the project's boxes run, what cannot
+//! be taken back, and who writes what several of them share:
+//!
+//! ```json
+//! {
+//!   "places": { "phone": { "name": "Phone" }, "cloud": { "name": "Cloud" } },
+//!   "nodes": { "server": { "name": "Server", "place": "cloud", "claims": ["app/server"] } },
+//!   "levels": { "app": { "lines": [
+//!     { "from": "server", "to": "mail", "effect": "irreversible" },
+//!     { "from": { "box": "store", "uses": "Transaction/commit" }, "to": "disk", "effect": "commit" }
+//!   ] } },
+//!   "states": {
+//!     "orders": {
+//!       "name": "Orders",
+//!       "in": "store",
+//!       "changes": ["Connection/execute"],
+//!       "writers": ["server", { "box": "admin", "uses": "audit" }],
+//!       "drivers": ["user"]
+//!     }
+//!   }
+//! }
+//! ```
+//!
+//! - A place is where code runs, and what fails together: a process, a
+//!   device, a service. A node names the place it is in; a box that names
+//!   none is in the place of the nearest box it is inside of. A line
+//!   whose ends are in two places crosses from one to the other: what it
+//!   carries can be lost, come twice, or come late.
+//! - A line's `effect` says what is done once the line's `to` end has
+//!   taken what it carries: `commit`, from where on it is kept, whatever
+//!   fails after; or `irreversible`, an effect outside the project that
+//!   cannot be taken back, as a message sent.
+//! - A state is what several boxes share and change: where it is kept
+//!   (`in`, an end as a line's is written, a box or a rule over a box's
+//!   types), the names that change it where no field's write shows
+//!   (`changes`, as a rule's names are written, the names of what the
+//!   project uses among them), who may write it (`writers`, ends too),
+//!   and, if not every driver may set a write working, which may
+//!   (`drivers`). The map finds every place in the code that writes it
+//!   (see [`super::generate`]), and tells those `writers` does not list
+//!   as drift.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -74,6 +116,10 @@ pub struct Vocabulary {
     /// One line on what the map shows, as against the project's others.
     #[serde(default)]
     pub says: String,
+    /// Where the boxes run, by id: each a process, a device or a service,
+    /// which fails as one.
+    #[serde(default)]
+    pub places: BTreeMap<String, Place>,
     /// The boxes, by id, and the people and systems around them.
     pub nodes: BTreeMap<String, Node>,
     /// The top level: the project in the middle, and what is around it.
@@ -81,9 +127,65 @@ pub struct Vocabulary {
     /// The levels a person placed, by the node each is inside of.
     #[serde(default)]
     pub levels: BTreeMap<String, Level>,
+    /// What several boxes share and change, by id, each with who may
+    /// write it.
+    #[serde(default)]
+    pub states: BTreeMap<String, State>,
     /// The drift talked through and left as it is, each with why.
     #[serde(default)]
     pub agreed: Vec<Agreed>,
+}
+
+/// Where boxes run: a process, a device or a service, which fails as one.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub name: String,
+}
+
+/// What several boxes share and change, as a store's rows or a file of
+/// settings, with who may write it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    pub name: String,
+    /// Where it is kept: a box, for all the types of it and of the boxes
+    /// inside it, and their functions of no type; or a rule over the
+    /// types inside a box, for those it picks.
+    #[serde(rename = "in")]
+    pub within: End,
+    /// The names that change it, where its code changes it by no write
+    /// to a field of its types, as a call that runs a statement: a
+    /// function of its code that names one changes it. Each as a rule's
+    /// name is written (see [`Rule`]); the names of what the project
+    /// uses, as a library's, among them.
+    #[serde(default)]
+    pub changes: Vec<String>,
+    /// Who may write it: a box, for all its code and that of the boxes
+    /// inside it; or a rule, for the types it picks.
+    #[serde(default)]
+    pub writers: Vec<End>,
+    /// The drivers that may set a write of it working; any, unless given.
+    #[serde(default)]
+    pub drivers: Option<Vec<String>>,
+}
+
+/// An end, as a line's is written: a node, or of the types inside a box,
+/// those a rule picks.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "EndText")]
+pub struct End {
+    pub node: String,
+    pub rule: Option<Rule>,
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.rule {
+            Some(rule) => write!(f, "{} ({rule})", self.node),
+            None => f.write_str(&self.node),
+        }
+    }
 }
 
 /// A box of the map, or a person or a system around the project.
@@ -96,6 +198,10 @@ pub struct Node {
     pub icon: Option<String>,
     #[serde(default)]
     pub kind: Kind,
+    /// The place it runs in, by id; that of the nearest box it is inside
+    /// of, unless given.
+    #[serde(default)]
+    pub place: Option<String>,
     /// What it is to the code, drawn under its name, as `cox --daemon`;
     /// its first claim, unless given.
     #[serde(default)]
@@ -241,6 +347,21 @@ pub struct Line {
     /// Whether what a driver sets working ends at `to`: it is shown, and
     /// the walk goes no further into it, nor on from it.
     pub stops: bool,
+    /// What is done once `to` has taken what it carries, if that is to
+    /// be told.
+    pub effect: Option<Effect>,
+}
+
+/// What is done once a line's `to` end has taken what the line carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    /// What it carries is kept from there on, whatever fails after: the
+    /// point a change is definite at.
+    Commit,
+    /// An effect outside the project that cannot be taken back, as a
+    /// message sent or a payment made.
+    Irreversible,
 }
 
 /// Of the types inside a box, those a line to the box goes on to as it
@@ -295,6 +416,8 @@ struct LineText {
     sides: Option<[Side; 2]>,
     #[serde(default)]
     stops: bool,
+    #[serde(default)]
+    effect: Option<Effect>,
 }
 
 /// A line's end, as its file has it: a node's id, or a rule over the
@@ -340,44 +463,50 @@ impl<'de> Deserialize<'de> for EndText {
     }
 }
 
+impl TryFrom<EndText> for End {
+    type Error = String;
+
+    fn try_from(text: EndText) -> Result<Self, String> {
+        let rule = match text {
+            EndText::Node(node) => return Ok(End { node, rule: None }),
+            EndText::Rule(rule) => rule,
+        };
+        let names = |name: &str| {
+            name.split(['/', '.', ':'])
+                .any(|part| !part.trim().is_empty())
+        };
+        let picks = match (rule.implements, rule.uses) {
+            (Some(name), None) if names(&name) => Rule::Implements(name),
+            (None, Some(name)) if names(&name) => Rule::Uses(name),
+            (None, None) | (Some(_), Some(_)) => {
+                return Err(format!(
+                    "the end at `{}` is a rule of one kind: \
+                     `implements` or `uses`",
+                    rule.node
+                ));
+            }
+            _ => return Err(format!("the end at `{}` names nothing", rule.node)),
+        };
+        Ok(End {
+            node: rule.node,
+            rule: Some(picks),
+        })
+    }
+}
+
 impl TryFrom<LineText> for Line {
     type Error = String;
 
     fn try_from(text: LineText) -> Result<Self, String> {
-        let mut ends = [String::new(), String::new()];
-        let mut rules = [None, None];
-        for (at, end) in [text.from, text.to].into_iter().enumerate() {
-            match end {
-                EndText::Node(id) => ends[at] = id,
-                EndText::Rule(rule) => {
-                    let names = |name: &str| {
-                        name.split(['/', '.', ':'])
-                            .any(|part| !part.trim().is_empty())
-                    };
-                    rules[at] = Some(match (rule.implements, rule.uses) {
-                        (Some(name), None) if names(&name) => Rule::Implements(name),
-                        (None, Some(name)) if names(&name) => Rule::Uses(name),
-                        (None, None) | (Some(_), Some(_)) => {
-                            return Err(format!(
-                                "the end at `{}` is a rule of one kind: \
-                                 `implements` or `uses`",
-                                rule.node
-                            ));
-                        }
-                        _ => return Err(format!("the end at `{}` names nothing", rule.node)),
-                    });
-                    ends[at] = rule.node;
-                }
-            }
-        }
-        let [from, to] = ends;
+        let (from, to) = (End::try_from(text.from)?, End::try_from(text.to)?);
         Ok(Line {
-            from,
-            to,
+            from: from.node,
+            to: to.node,
             both: text.both,
             sides: text.sides,
-            rules,
+            rules: [from.rule, to.rule],
             stops: text.stops,
+            effect: text.effect,
         })
     }
 }
@@ -462,6 +591,21 @@ impl Vocabulary {
             .collect()
     }
 
+    /// The place the node `id` is in: its own, or that of the nearest
+    /// node it is inside of that names one.
+    #[must_use]
+    pub fn place_of(&self, id: &str) -> Option<&str> {
+        let inside_of = self.inside_of();
+        let mut at = id;
+        for _ in 0..=inside_of.len() {
+            if let Some(place) = self.nodes.get(at).and_then(|node| node.place.as_deref()) {
+                return Some(place);
+            }
+            at = inside_of.get(at)?;
+        }
+        None
+    }
+
     /// Whether the lines of the node `id` come from the code: it does not
     /// keep its lines by hand, and owns code, or a box inside it does
     /// whose lines come from the code, for which it stands in the levels
@@ -496,33 +640,7 @@ impl Vocabulary {
                 problems.push(format!("{at}: no node `{id}`"));
             }
         };
-        let mut claimed: BTreeMap<(&str, &str), &str> = BTreeMap::new();
-        for (id, node) in &self.nodes {
-            if id.is_empty() || id.contains(['/', '|']) {
-                problems.push(format!(
-                    "nodes.{id}: a node's id is not empty and has no `/` or `|`"
-                ));
-            }
-            if node.name.trim().is_empty() {
-                problems.push(format!("nodes.{id}: no name"));
-            }
-            for (field, owned) in [("claims", &node.claims), ("files", &node.files)] {
-                if node.kind == Kind::Outside && !owned.is_empty() {
-                    problems.push(format!(
-                        "nodes.{id}.{field}: a node outside the project owns none of its code"
-                    ));
-                }
-                for item in owned {
-                    if item.is_empty() {
-                        problems.push(format!("nodes.{id}.{field}: an empty one"));
-                    } else if let Some(other) = claimed.insert((field, item), id) {
-                        problems.push(format!(
-                            "nodes.{id}.{field}: `{item}` is `{other}`'s already"
-                        ));
-                    }
-                }
-            }
-        }
+        self.check_nodes(&mut problems);
         known(&self.top.center, "top.center", &mut problems);
         for id in self.top.around() {
             known(id, "top", &mut problems);
@@ -576,6 +694,12 @@ impl Vocabulary {
                 }
             }
         }
+        for (id, place) in &self.places {
+            if id.is_empty() || place.name.trim().is_empty() {
+                problems.push(format!("places.{id}: a place has an id and a name"));
+            }
+        }
+        self.check_states(&mut problems);
         let mut agreed = BTreeSet::new();
         for (at, agreement) in self.agreed.iter().enumerate() {
             if agreement.id.is_empty() {
@@ -585,6 +709,43 @@ impl Vocabulary {
             }
         }
         problems
+    }
+
+    /// What does not hold of the nodes: each has an id and a name, is in
+    /// a place the vocabulary has, and owns code no other does.
+    fn check_nodes(&self, problems: &mut Vec<String>) {
+        let mut claimed: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+        for (id, node) in &self.nodes {
+            if id.is_empty() || id.contains(['/', '|']) {
+                problems.push(format!(
+                    "nodes.{id}: a node's id is not empty and has no `/` or `|`"
+                ));
+            }
+            if node.name.trim().is_empty() {
+                problems.push(format!("nodes.{id}: no name"));
+            }
+            if let Some(place) = &node.place
+                && !self.places.contains_key(place)
+            {
+                problems.push(format!("nodes.{id}.place: no place `{place}`"));
+            }
+            for (field, owned) in [("claims", &node.claims), ("files", &node.files)] {
+                if node.kind == Kind::Outside && !owned.is_empty() {
+                    problems.push(format!(
+                        "nodes.{id}.{field}: a node outside the project owns none of its code"
+                    ));
+                }
+                for item in owned {
+                    if item.is_empty() {
+                        problems.push(format!("nodes.{id}.{field}: an empty one"));
+                    } else if let Some(other) = claimed.insert((field, item), id) {
+                        problems.push(format!(
+                            "nodes.{id}.{field}: `{item}` is `{other}`'s already"
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     /// What does not hold of the top's drivers: each is a node outside
@@ -615,6 +776,63 @@ impl Vocabulary {
                 "nodes.{EVERYTHING}: a map with drivers keeps `{EVERYTHING}` for all of it, \
                  whoever drives"
             ));
+        }
+    }
+
+    /// What does not hold of the states: each is kept in a part of the
+    /// project, and written by parts of it; its rules pick of boxes that
+    /// show types; and its drivers are the top's.
+    fn check_states(&self, problems: &mut Vec<String>) {
+        for (id, state) in &self.states {
+            let at = format!("states.{id}");
+            if id.is_empty() || id.contains('|') {
+                problems.push(format!("{at}: a state's id is not empty and has no `|`"));
+            }
+            if state.name.trim().is_empty() {
+                problems.push(format!("{at}: no name"));
+            }
+            let ends = std::iter::once((format!("{at}.in"), &state.within)).chain(
+                state
+                    .writers
+                    .iter()
+                    .enumerate()
+                    .map(|(index, writer)| (format!("{at}.writers[{index}]"), writer)),
+            );
+            for (at, end) in ends {
+                let Some(node) = self.nodes.get(&end.node) else {
+                    problems.push(format!("{at}: no node `{}`", end.node));
+                    continue;
+                };
+                if node.kind == Kind::Outside {
+                    problems.push(format!(
+                        "{at}: `{}` is outside the project, whose code the map does not read",
+                        end.node
+                    ));
+                } else if let Some(rule) = &end.rule
+                    && !self.shows_types(&end.node)
+                {
+                    problems.push(format!(
+                        "{at}: `{rule}` picks of the types inside `{}`, \
+                         which shows none: it owns no code, or stays closed",
+                        end.node
+                    ));
+                }
+            }
+            for (index, name) in state.changes.iter().enumerate() {
+                if !name
+                    .split(['/', '.', ':'])
+                    .any(|part| !part.trim().is_empty())
+                {
+                    problems.push(format!("{at}.changes[{index}]: names nothing"));
+                }
+            }
+            for driver in state.drivers.iter().flatten() {
+                if !self.top.drivers.contains(driver) {
+                    problems.push(format!(
+                        "{at}.drivers: `{driver}` is none of the top's drivers"
+                    ));
+                }
+            }
         }
     }
 
@@ -961,6 +1179,96 @@ mod tests {
                 "nodes.*: a map with drivers keeps `*` for all of it, whoever drives",
             ]
         );
+    }
+
+    #[test]
+    fn a_vocabulary_says_where_boxes_run_what_lines_do_and_who_writes_what_is_shared() {
+        let text = A_VOCABULARY
+            .replace(
+                r#""says":"#,
+                r#""places": { "cloud": { "name": "Cloud" }, "mac": { "name": "Mac" } },
+                   "states": { "rows": {
+                     "name": "Rows", "in": "store", "changes": ["Connection/execute"],
+                     "writers": ["server", { "box": "window", "uses": "guard" }],
+                     "drivers": ["user"] } },
+                   "says":"#,
+            )
+            .replace(r#""left": ["user"]"#, r#""drivers": ["user"]"#)
+            .replace(
+                r#""app": { "name": "App" }"#,
+                r#""app": { "name": "App", "place": "cloud" }"#,
+            )
+            .replace(
+                r#""lines": "hand" }"#,
+                r#""lines": "hand", "place": "mac" }"#,
+            )
+            .replace(r#""both": true, "#, r#""both": true, "effect": "commit", "#);
+        let vocabulary = Vocabulary::parse(&text).unwrap();
+        assert_eq!(vocabulary.places["mac"].name, "Mac");
+        // A box is in its own place, or that of the box it is inside of.
+        assert_eq!(vocabulary.place_of("window"), Some("mac"));
+        assert_eq!(vocabulary.place_of("server"), Some("cloud"));
+        assert_eq!(vocabulary.place_of("user"), None);
+        assert_eq!(
+            vocabulary.levels["app"].lines[0].effect,
+            Some(Effect::Commit)
+        );
+        assert_eq!(vocabulary.top.lines[0].effect, None);
+        let rows = &vocabulary.states["rows"];
+        assert_eq!(
+            rows.within,
+            End {
+                node: "store".to_owned(),
+                rule: None
+            }
+        );
+        assert_eq!(rows.changes, ["Connection/execute"]);
+        assert_eq!(rows.writers[1].to_string(), "window (uses guard)");
+        assert_eq!(rows.drivers.as_deref(), Some(&["user".to_owned()][..]));
+        // A map that says none of these reads as it did.
+        let plain = Vocabulary::parse(A_VOCABULARY).unwrap();
+        assert!(plain.places.is_empty() && plain.states.is_empty());
+        assert_eq!(plain.nodes["window"].place, None);
+
+        let text = text
+            .replace(r#""place": "mac""#, r#""place": "moon""#)
+            .replace(r#""in": "store""#, r#""in": "user""#)
+            .replace(r#""writers": ["server""#, r#""writers": ["nobody""#)
+            .replace(
+                r#""uses": "guard""#,
+                r#""uses": "guard" }, { "box": "store", "uses": "x""#,
+            )
+            .replace(
+                r#""changes": ["Connection/execute"]"#,
+                r#""changes": [" / "]"#,
+            )
+            .replace(r#""drivers": ["user"] }"#, r#""drivers": ["server"] }"#)
+            .replace(
+                r#""rows": {"#,
+                r#""a|b": { "name": "", "in": "app" }, "rows": {"#,
+            );
+        assert_eq!(
+            Vocabulary::parse(&text).unwrap_err().problems,
+            [
+                "nodes.window.place: no place `moon`",
+                "states.a|b: a state's id is not empty and has no `|`",
+                "states.a|b: no name",
+                "states.rows.in: `user` is outside the project, whose code the map does not read",
+                "states.rows.writers[0]: no node `nobody`",
+                "states.rows.writers[2]: `uses x` picks of the types inside `store`, \
+                 which shows none: it owns no code, or stays closed",
+                "states.rows.changes[0]: names nothing",
+                "states.rows.drivers: `server` is none of the top's drivers",
+            ]
+        );
+        for (line, said) in [
+            (r#""effect": "undo""#, "unknown variant `undo`"),
+            (r#""effect": "commit", "in": 3"#, "unknown field `in`"),
+        ] {
+            let text = A_VOCABULARY.replace(r#""both": true"#, line);
+            let error = Vocabulary::parse(&text).unwrap_err().to_string();
+            assert!(error.contains(said), "{error}");
+        }
     }
 
     #[test]

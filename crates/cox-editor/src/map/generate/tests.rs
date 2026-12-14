@@ -1722,6 +1722,7 @@ fn a_map_generates_from_what_real_indexers_wrote() {
 }
 
 mod rules;
+mod states;
 
 /// An app two drivers start: a screen, whose view draws by the core and
 /// a helper; a tool, which runs the core and draws the view; the core,

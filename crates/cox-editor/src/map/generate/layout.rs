@@ -107,6 +107,7 @@ pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
                     sides: None,
                     weak: !strong.contains(&(a, b)),
                     stops: false,
+                    effect: None,
                     by: By::Code,
                 });
             }

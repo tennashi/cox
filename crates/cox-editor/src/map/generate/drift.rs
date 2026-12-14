@@ -18,18 +18,21 @@ const SITES: usize = 3;
 /// The drift of `map`, whose levels are `levels` and the ends of whose
 /// lines that are rules are `reaches`: claims the code no longer has,
 /// boxes with no types of their own, code two boxes share that no level
-/// shows, modules no box owns, rules that pick no type, and agreements
-/// no drift matches.
+/// shows, modules no box owns, rules that pick no type, `written`, what
+/// the states' declarations and the code that writes them disagree on
+/// (see `states.rs`), and agreements no drift matches.
 pub(super) fn find(
     map: &Map<'_, '_>,
     levels: &BTreeMap<String, Level>,
     reaches: &[Reach<'_>],
+    written: Vec<Drift>,
 ) -> Vec<Drift> {
     let mut drift = claims(map);
     drift.extend(no_types(map));
     drift.extend(undrawn(map, levels));
     drift.extend(unowned(map));
     drift.extend(rule_empty(map, reaches));
+    drift.extend(written);
     let agreed: BTreeMap<&str, &str> = map
         .vocabulary
         .agreed
@@ -92,7 +95,7 @@ fn rule_empty(map: &Map<'_, '_>, reaches: &[Reach<'_>]) -> Vec<Drift> {
 }
 
 /// The name of the node `node`.
-fn name<'v>(map: &'v Map<'_, '_>, node: &'v str) -> &'v str {
+pub(super) fn name<'v>(map: &'v Map<'_, '_>, node: &'v str) -> &'v str {
     map.vocabulary
         .nodes
         .get(node)

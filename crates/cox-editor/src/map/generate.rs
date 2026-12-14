@@ -22,6 +22,9 @@
 //!   what, and where each name is used;
 //! - inside each box that opens, on its types or on boxes, the lines it
 //!   has closed that go on to none of its parts, to its edge;
+//! - for each state the vocabulary declares, every place in the code
+//!   that writes it (see `states.rs`), by the node that code is in, and
+//!   whether the vocabulary lists that writer;
 //! - where the vocabulary and the code disagree, as drift;
 //! - for each driver the vocabulary's top names, what it sets working
 //!   (see `slices.rs`): the map drawn again with only that, each level
@@ -42,6 +45,7 @@ mod members;
 mod references;
 mod rules;
 mod slices;
+mod states;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -563,9 +567,10 @@ impl<'c, 'a> Map<'c, 'a> {
     fn into_generated(self) -> Generated {
         let reaches = self.reaches();
         let whole = self.drawn(&reaches);
-        let drift = drift::find(&self, &whole.levels, &reaches);
         let vocabulary = self.vocabulary;
         let driven = self.driven(&whole.levels, &whole.top);
+        let (states, written) = self.states(&driven);
+        let drift = drift::find(&self, &whole.levels, &reaches, written);
         let cuts: Vec<Vocabulary> = driven.iter().map(|one| one.cut(vocabulary)).collect();
         // The map, for as long as the cuts are there, which it borrows.
         let mut map: Map<'_, 'a> = self;
@@ -573,7 +578,9 @@ impl<'c, 'a> Map<'c, 'a> {
         map.vocabulary = vocabulary;
         map.inside_of = vocabulary.inside_of();
         map.only = None;
-        map.output(whole, drift, slices)
+        let mut generated = map.output(whole, drift, slices);
+        generated.states = states;
+        generated
     }
 
     fn output(&mut self, whole: Drawn<'_>, drift: Vec<Drift>, slices: Vec<Slice>) -> Generated {
@@ -588,7 +595,11 @@ impl<'c, 'a> Map<'c, 'a> {
             .vocabulary
             .nodes
             .iter()
-            .map(|(id, node)| (id.clone(), drawn(node)))
+            .map(|(id, node)| {
+                let mut drawn = drawn(node);
+                drawn.place = self.vocabulary.place_of(id).map(str::to_owned);
+                (id.clone(), drawn)
+            })
             .collect();
         let top = &self.vocabulary.top;
         let files = self
@@ -610,6 +621,7 @@ impl<'c, 'a> Map<'c, 'a> {
                     name: ty.name.clone(),
                     icon: None,
                     kind: NodeKind::Type,
+                    place: None,
                     code: Some(ty.kind.to_owned()),
                     many: false,
                 },
@@ -619,6 +631,7 @@ impl<'c, 'a> Map<'c, 'a> {
         }
         Generated {
             says: self.vocabulary.says.clone(),
+            places: self.vocabulary.places.clone(),
             nodes,
             top: Top {
                 center: top.center.clone(),
@@ -640,6 +653,7 @@ impl<'c, 'a> Map<'c, 'a> {
             drift,
             files,
             slices,
+            states: Vec::new(),
         }
     }
 
@@ -699,6 +713,7 @@ fn drawn(node: &vocabulary::Node) -> Node {
             vocabulary::Kind::Part => NodeKind::Part,
             vocabulary::Kind::Outside => NodeKind::Outside,
         },
+        place: None,
         code: node
             .code
             .clone()
@@ -715,6 +730,7 @@ fn hand_line(line: &vocabulary::Line) -> Line {
         sides: line.sides,
         weak: false,
         stops: line.stops,
+        effect: line.effect,
         by: By::Hand,
     }
 }

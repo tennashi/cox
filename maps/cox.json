@@ -1,5 +1,25 @@
 {
  "says": "Cox, from whoever sets it working: the people who use it and build it, and the agent that inspects it.",
+ "places": {
+  "window": {
+   "name": "Mac window"
+  },
+  "coxd": {
+   "name": "coxd"
+  },
+  "store": {
+   "name": "Data folder"
+  },
+  "phone": {
+   "name": "Phone"
+  },
+  "helpers": {
+   "name": "Helper processes"
+  },
+  "outside": {
+   "name": "Outside systems"
+  }
+ },
  "nodes": {
   "cox": {
    "name": "Cox",
@@ -20,12 +40,14 @@
   },
   "tailscale": {
    "name": "Tailnet",
+   "place": "outside",
    "icon": "net",
    "kind": "outside",
    "code": "tailscale serve"
   },
   "agents": {
    "name": "Coding agents",
+   "place": "outside",
    "icon": "agent",
    "kind": "outside",
    "many": true,
@@ -33,6 +55,7 @@
   },
   "browsertools": {
    "name": "Browser tools",
+   "place": "outside",
    "icon": "plug",
    "kind": "outside",
    "many": true,
@@ -40,54 +63,63 @@
   },
   "codetools": {
    "name": "Language tools",
+   "place": "outside",
    "icon": "braces",
    "kind": "outside",
    "code": "LSP servers, rust-analyzer scip"
   },
   "git": {
    "name": "Git and GitHub",
+   "place": "outside",
    "icon": "branch",
    "kind": "outside",
    "code": "git, gh"
   },
   "android": {
    "name": "Android emulator",
+   "place": "outside",
    "icon": "android",
    "kind": "outside",
    "code": "emulator gRPC, adb"
   },
   "macos": {
    "name": "macOS",
+   "place": "outside",
    "icon": "gear",
    "kind": "outside",
    "code": "launchd, screen capture, trash"
   },
   "web": {
    "name": "The web",
+   "place": "outside",
    "icon": "globe",
    "kind": "outside",
    "code": "pages, ACP Registry, Web Push"
   },
   "folders": {
    "name": "Project folders",
+   "place": "outside",
    "icon": "folder",
    "kind": "outside",
    "code": "the person's files, and their wiki"
   },
   "window": {
    "name": "Window",
+   "place": "window",
    "icon": "window",
    "code": "cox",
    "lines": "hand"
   },
   "daemon": {
    "name": "Chat daemon",
+   "place": "coxd",
    "icon": "server",
    "code": "cox --daemon (coxd)",
    "lines": "hand"
   },
   "bridge": {
    "name": "Tool bridge",
+   "place": "helpers",
    "icon": "plug",
    "many": true,
    "code": "cox --mcp",
@@ -98,6 +130,7 @@
   },
   "inspectclient": {
    "name": "Inspect client",
+   "place": "helpers",
    "icon": "terminal",
    "code": "cox --inspect",
    "claims": [
@@ -107,6 +140,7 @@
   },
   "pagereader": {
    "name": "Page reader",
+   "place": "helpers",
    "icon": "doc",
    "many": true,
    "code": "cox --read-page",
@@ -117,6 +151,7 @@
   },
   "waiting": {
    "name": "Waiting window",
+   "place": "helpers",
    "icon": "clock",
    "code": "cox --waiting-for-coxd",
    "claims": [
@@ -126,6 +161,7 @@
   },
   "helpers": {
    "name": "Browser helpers",
+   "place": "helpers",
    "icon": "layers",
    "many": true,
    "code": "cox-helper",
@@ -148,7 +184,11 @@
     "coxd/process",
     "coxd/diagram",
     "coxd/media",
-    "coxd/project_icon"
+    "coxd/project_icon",
+    "coxd/tree",
+    "coxd/telemetry",
+    "coxd/telemetry/instruments",
+    "coxd/telemetry/traces"
    ],
    "files": [
     "crates/coxd/src/lib.rs"
@@ -158,7 +198,9 @@
    "name": "Main window",
    "icon": "window",
    "claims": [
-    "cox/workspace"
+    "cox/workspace",
+    "cox/float",
+    "cox/widths"
    ]
   },
   "chatview": {
@@ -343,7 +385,8 @@
    "name": "Tools for agents",
    "icon": "plug",
    "claims": [
-    "coxd/agent/mcp"
+    "coxd/agent/mcp",
+    "coxd/mcp"
    ]
   },
   "catalog": {
@@ -387,6 +430,7 @@
   },
   "store": {
    "name": "Data store",
+   "place": "store",
    "icon": "store",
    "code": "cox-core, and the data folder",
    "lines": "hand"
@@ -569,7 +613,8 @@
     "coxd/daemon/project",
     "coxd/daemon/resolve",
     "coxd/daemon/tidy",
-    "coxd/daemon/launcher"
+    "coxd/daemon/launcher",
+    "coxd/machines"
    ]
   },
   "dchat": {
@@ -744,36 +789,42 @@
   },
   "pwa": {
    "name": "Phone page",
+   "place": "phone",
    "icon": "phone",
    "code": "a PWA, coxd/daemon/phone",
    "lines": "hand"
   },
   "ci": {
    "name": "GitHub Actions",
+   "place": "outside",
    "icon": "cycle",
    "kind": "outside",
    "code": "ci.yml, release.yml"
   },
   "cargo": {
    "name": "Cargo",
+   "place": "outside",
    "icon": "box",
    "kind": "outside",
    "code": "cargo, clippy, rustfmt, nextest"
   },
   "docker": {
    "name": "Docker",
+   "place": "outside",
    "icon": "server",
    "kind": "outside",
    "code": "the container of run --linux"
   },
   "keychain": {
    "name": "macOS keychain",
+   "place": "outside",
    "icon": "gear",
    "kind": "outside",
    "code": "security, codesign"
   },
   "cef": {
    "name": "CEF",
+   "place": "outside",
    "icon": "download",
    "kind": "outside",
    "code": "Chromium, as the cef crate gets it"
@@ -1233,7 +1284,8 @@
     {
      "from": "daemon",
      "to": "store",
-     "both": true
+     "both": true,
+     "effect": "commit"
     },
     {
      "from": "window",
@@ -1800,7 +1852,8 @@
     {
      "from": "phoneserver",
      "to": "web",
-     "both": true
+     "both": true,
+     "effect": "irreversible"
     }
    ]
   },
@@ -1957,7 +2010,8 @@
     {
      "from": "daemon",
      "to": "sqlite",
-     "both": true
+     "both": true,
+     "effect": "commit"
     },
     {
      "from": "daemon",
@@ -1989,6 +2043,35 @@
      "to": "folders",
      "both": true
     }
+   ]
+  }
+ },
+ "states": {
+  "chats": {
+   "name": "Projects and chats",
+   "in": {
+    "box": "sqlite",
+    "uses": "rusqlite/Connection"
+   },
+   "changes": [
+    "Connection/execute",
+    "Connection/execute_batch",
+    "Statement/execute",
+    "Transaction/commit"
+   ],
+   "writers": [
+    "daemon",
+    "sqlite"
+   ]
+  },
+  "settings": {
+   "name": "Settings",
+   "in": "settingsfile",
+   "changes": [
+    "storage/write_json"
+   ],
+   "writers": [
+    "settingsview"
    ]
   }
  }
