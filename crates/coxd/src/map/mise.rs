@@ -42,12 +42,12 @@ fn found(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 /// Whether `mise` trusts the config of `checkout`, as it says itself,
 /// with `home` for the `~` it writes.
 fn trusts(mise: &Path, checkout: &Path, home: Option<&Path>) -> bool {
-    let shown = Command::new(mise)
-        .args(["trust", "--show"])
-        .current_dir(checkout)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let shown = crate::process::output(
+        Command::new(mise)
+            .args(["trust", "--show"])
+            .current_dir(checkout)
+            .stdin(Stdio::null()),
+    );
     shown.is_ok_and(|shown| {
         shown.status.success() && trusted(&String::from_utf8_lossy(&shown.stdout), checkout, home)
     })

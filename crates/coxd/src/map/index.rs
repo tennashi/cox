@@ -143,20 +143,18 @@ pub fn make(
 
 /// Writes the code of `code` into `copy`, as `git archive` gives it.
 fn copied(code: &Code, copy: &Path) -> Result<(), String> {
-    let mut git = cox_git::git::command()
-        .arg("-C")
-        .arg(&code.checkout)
-        .args(["archive", "--format=tar", &code.tree()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Git does not start: {error}"))?;
-    let stdout = git.stdout.take().ok_or("Git gave no output")?;
-    let unpacked = tar::Archive::new(stdout).unpack(copy);
-    let output = git
-        .wait_with_output()
-        .map_err(|error| format!("Git: {error}"))?;
+    // Beside the copy, in the folder that goes once the index is made.
+    let archive = copy.with_extension("tar");
+    let output = cox_git::git::output(
+        cox_git::git::command()
+            .arg("-C")
+            .arg(&code.checkout)
+            .args(["archive", "--format=tar", "--output"])
+            .arg(&archive)
+            .arg(code.tree())
+            .stdin(Stdio::null()),
+    )
+    .map_err(|error| format!("Git does not start: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "git archive {}: {}",
@@ -164,6 +162,9 @@ fn copied(code: &Code, copy: &Path) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+    let unpacked =
+        std::fs::File::open(&archive).and_then(|archive| tar::Archive::new(archive).unpack(copy));
+    let _ = std::fs::remove_file(&archive);
     unpacked.map_err(|error| format!("the code of {} does not unpack: {error}", code.tree()))
 }
 
