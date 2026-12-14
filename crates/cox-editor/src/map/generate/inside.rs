@@ -116,6 +116,7 @@ impl<'c> Map<'c, '_> {
                             sides: None,
                             weak,
                             stops: false,
+                            effect: None,
                             by: By::Code,
                         })
                         .collect(),

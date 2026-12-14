@@ -41,6 +41,8 @@ pub(super) struct Driven {
     pub shown: BTreeSet<String>,
     /// The nodes the walk ended at, shown and not gone into.
     pub ends: BTreeSet<String>,
+    /// The functions of no type of the map that the walk came to.
+    pub functions: BTreeSet<SymbolId>,
 }
 
 /// A line a person drew, or a rule drew on, as the walk follows it.
@@ -467,6 +469,15 @@ impl Map<'_, '_> {
                 Driven {
                     driver: driver.clone(),
                     shown,
+                    functions: walk
+                        .reached
+                        .iter()
+                        .chain(&walk.ends)
+                        .filter_map(|at| match at {
+                            At::Function(id) => Some(*id),
+                            At::Node(_) => None,
+                        })
+                        .collect(),
                     ends: walk
                         .ends
                         .iter()
@@ -509,6 +520,7 @@ impl Driven {
             .collect();
         Vocabulary {
             says: vocabulary.says.clone(),
+            places: vocabulary.places.clone(),
             nodes: vocabulary.nodes.clone(),
             top: vocabulary::Top {
                 center: top.center.clone(),
@@ -525,6 +537,7 @@ impl Driven {
                 lines: kept(&top.lines),
             },
             levels,
+            states: BTreeMap::new(),
             agreed: Vec::new(),
         }
     }

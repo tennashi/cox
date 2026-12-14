@@ -53,7 +53,7 @@ impl Reach<'_> {
 }
 
 /// Whether `names` end in those of `wanted`.
-fn ends_in(names: &[&str], wanted: &[&str]) -> bool {
+pub(super) fn ends_in(names: &[&str], wanted: &[&str]) -> bool {
     !wanted.is_empty() && names.ends_with(wanted)
 }
 
@@ -75,18 +75,7 @@ impl<'c> Map<'c, '_> {
                     continue;
                 };
                 let node = if end == 0 { &line.from } else { &line.to };
-                let inside: BTreeSet<usize> = (0..self.types.len())
-                    .filter(|&index| {
-                        self.shows(index)
-                            && self
-                                .and_around(self.types[index].owner)
-                                .contains(&node.as_str())
-                    })
-                    .collect();
-                let picked = match rule {
-                    Rule::Implements(name) => self.implementing(&inside, name),
-                    Rule::Uses(name) => self.using(&inside, name),
-                };
+                let picked = self.picked(node, rule);
                 reaches.push(Reach {
                     line,
                     end,
@@ -96,6 +85,20 @@ impl<'c> Map<'c, '_> {
             }
         }
         reaches
+    }
+
+    /// The types `rule` picks inside the box `node`, of those drawn, by
+    /// their place in the map's, each with how strongly.
+    pub(super) fn picked(&self, node: &str, rule: &Rule) -> Vec<(usize, usize)> {
+        let inside: BTreeSet<usize> = (0..self.types.len())
+            .filter(|&index| {
+                self.shows(index) && self.and_around(self.types[index].owner).contains(&node)
+            })
+            .collect();
+        match rule {
+            Rule::Implements(name) => self.implementing(&inside, name),
+            Rule::Uses(name) => self.using(&inside, name),
+        }
     }
 
     /// Of the types `inside`, those that implement `name`: whose
@@ -306,6 +309,7 @@ impl<'c> Map<'c, '_> {
                             sides: None,
                             weak: rank >= STRONG,
                             stops: reach.line.stops,
+                            effect: reach.line.effect,
                             by: By::Hand,
                         },
                     ));
