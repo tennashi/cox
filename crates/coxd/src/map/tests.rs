@@ -933,3 +933,53 @@ fn the_code_checked_out_is_the_commit_and_the_folder_within_its_repository() {
     run_git(&empty, &["init", "-q"]).unwrap();
     assert!(index::Code::checked_out(&empty).is_err(), "no commit yet");
 }
+
+#[test]
+fn a_worktree_cox_makes_has_the_maps_of_its_project_there_or_taken_away() {
+    let fake = Fake::new();
+    let project = TempDir::new();
+    let app = project.join(crate::settings::DIRECTORIES).join("app");
+    std::fs::create_dir_all(app.join("maps")).unwrap();
+    std::fs::create_dir_all(app.join(".git")).unwrap();
+    let invalid = r#"{ "nodes": {}, "top": { "center": "x" } }"#;
+    std::fs::write(app.join("maps/use.json"), invalid).unwrap();
+    let worktree = project
+        .join(crate::worktrees::WORKTREES)
+        .join("app")
+        .join("look");
+    let names = |folder: &Path| {
+        list(folder)
+            .into_iter()
+            .map(|named| named.name)
+            .collect::<Vec<_>>()
+    };
+    let told_of = |name: Option<&str>| {
+        let told = fake.maps.told(&worktree, name, false);
+        (told.root, told.name, told.file)
+    };
+    let project_s = (
+        project.to_path_buf(),
+        Some("app/use".to_owned()),
+        Some(app.join("maps/use.json")),
+    );
+
+    assert_eq!(names(&worktree), ["app/use"], "taken away");
+    for name in [None, Some("use"), Some("app/use")] {
+        assert_eq!(told_of(name), project_s, "taken away, asked for {name:?}");
+    }
+
+    std::fs::create_dir_all(worktree.join("maps")).unwrap();
+    std::fs::create_dir_all(worktree.join(".git")).unwrap();
+    std::fs::write(worktree.join("maps/use.json"), invalid).unwrap();
+    std::fs::write(worktree.join("maps/branch.json"), invalid).unwrap();
+    assert_eq!(names(&worktree), ["app/use"], "there, the project's alone");
+    for name in [None, Some("use"), Some("app/use")] {
+        assert_eq!(told_of(name), project_s, "there, asked for {name:?}");
+    }
+    assert_eq!(
+        told_of(Some("branch")).1,
+        None,
+        "no map of the worktree's own"
+    );
+    assert_eq!(fake.runs(), []);
+}
