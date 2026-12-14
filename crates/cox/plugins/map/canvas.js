@@ -11,6 +11,13 @@
 // often; a box's two heaviest are always drawn, the rest, weak, only
 // while one of its ends is chosen or pointed at from a list.
 //
+// A map that says where its boxes run draws each box's edge in the
+// colour of its place, one of a few the page has, given to the places in
+// the order of their ids, and a small ring on each line whose ends are in
+// different places. A line that says what it does once its `to` end has
+// taken what it carries, a commit or what cannot be taken back, says so
+// in a mark at that end.
+//
 // A map whose top names drivers, the people and systems that start the
 // project working, is drawn for one of them at a time: its slice, what
 // that driver sets working, which the map gives laid out on its own; or,
@@ -100,6 +107,20 @@ let levels = {};
 let parents = {};
 let weights = {};
 let heaviest = 10;
+// The map's places, by id, in the order that gives each its colour; the
+// place each node is in, as it was asked; and what the lines that say
+// what they do say, by their ends, as "from>to".
+let places = {};
+let order = [];
+let placeAt = new Map();
+let effects = {};
+// How many colours the page has for places: more places share them.
+const PLACES = 8;
+// What an effect's mark says as it is pointed at.
+const EFFECT = {
+  commit: "A commit point: from here on the change is kept, whatever fails after",
+  irreversible: "Done outside the project, and cannot be taken back",
+};
 
 /// Reads `map`, the map as generated, for drawing, with what `changed`
 /// in its nodes' code: of a map with drivers, the slice of the driver
@@ -139,6 +160,12 @@ export function setMap(map, changed, who = null) {
     };
     for (const part of Object.keys(level.parts)) parents[part] ??= id;
   }
+  places = map.places ?? {};
+  order = Object.keys(places).sort();
+  placeAt = new Map();
+  effects = {};
+  for (const line of [map.top.lines, ...Object.values(map.levels).map((level) => level.lines)].flat())
+    if (line.effect) effects[`${line.from}>${line.to}`] = line.effect;
   weights = Object.fromEntries(map.edges.map((edge) => [pairKey(edge.a, edge.b), edge.count]));
   heaviest = Math.max(10, ...map.edges.map((edge) => edge.count));
   view.changed = changed ?? {};
@@ -158,6 +185,8 @@ const textWidth = (text) => [...text].reduce((w, c) => w + (/[\x20-\x7e]/.test(c
 export const node = (id) => nodes[id] ?? { name: id, kind: "part" };
 const inside = (id) => node(id).kind !== "outside";
 const iconOf = (id) => node(id).icon ?? (node(id).kind === "type" ? "braces" : "box");
+/// The ids of all of the map's nodes.
+export const nodeIds = () => Object.keys(nodes);
 /// The node of the project, in the middle of the top.
 export const center = () => top.center;
 export const canOpen = (id) => Boolean(levels[id]);
@@ -183,6 +212,29 @@ export function chain(f) {
 }
 
 const size = (id) => (inside(id) ? [IW, IH] : [PW, PH]);
+
+/// The map's places, in the order of their colours: the id, the name and
+/// which colour each has.
+export const placesDrawn = () => order.map((id, n) => ({ id, name: places[id].name, colour: n % PLACES }));
+/// The place the node `id` is in, by id: its own, or that of the nearest
+/// box it is inside of that has one; none where the map says none.
+export function placeOf(id) {
+  if (!order.length) return null;
+  if (!placeAt.has(id))
+    placeAt.set(
+      id,
+      chain(id)
+        .reverse()
+        .map((at) => nodes[at]?.place)
+        .find((place) => place in places) ?? null,
+    );
+  return placeAt.get(id);
+}
+// The colour of the place the node `id` is in, if it is in one.
+function tint(id) {
+  const place = placeOf(id);
+  return place ? `var(--place-${order.indexOf(place) % PLACES})` : null;
+}
 
 // The card that stands for the node `id` among those at `r` in the level
 // inside `f`: its own, or that of the nearest box it is inside of which
@@ -376,10 +428,43 @@ function pathBy(a, b, way) {
   const k = (Math.sign(way.to - way.from) * AREA.across) / 2;
   return `M${a.x} ${a.y}C${a.x + k} ${a.y},${way.from - k} ${way.y},${way.from} ${way.y}L${way.to} ${way.y}C${way.to + k} ${way.y},${b.x - k} ${b.y},${b.x} ${b.y}`;
 }
+// How far from its ends a line from `a` to `b` bends.
+const bend = (a, b) => Math.min(130, Math.max(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.42));
 function path(a, b) {
-  const d = Math.hypot(b.x - a.x, b.y - a.y);
-  const k = Math.min(130, Math.max(36, d * 0.42));
+  const k = bend(a, b);
   return `M${a.x} ${a.y}C${a.x + a.n[0] * k} ${a.y + a.n[1] * k},${b.x + b.n[0] * k} ${b.y + b.n[1] * k},${b.x} ${b.y}`;
+}
+// The middle of that line.
+function halfway(a, b) {
+  const k = bend(a, b);
+  return {
+    x: (a.x + 3 * (a.x + a.n[0] * k) + 3 * (b.x + b.n[0] * k) + b.x) / 8,
+    y: (a.y + 3 * (a.y + a.n[1] * k) + 3 * (b.y + b.n[1] * k) + b.y) / 8,
+  };
+}
+// What a line from the node `x` at `a` to the node `y` at `b` says of
+// itself, as faint as the line is: a ring in its middle where its ends
+// are in different places, and at its `to` end what it does there.
+function lineMarks(x, y, a, b, op) {
+  const [from, to] = [placeOf(x), placeOf(y)];
+  const out = [];
+  if (from && to && from !== to) {
+    const at = halfway(a, b);
+    out.push(
+      `<circle class="cross" cx="${at.x}" cy="${at.y}" r="4.5" fill="var(--ground)" stroke="var(--foreground)" stroke-width="1.5" opacity="${op}"><title>From ${esc(places[from].name)} to ${esc(places[to].name)}: what this line carries can be lost, come twice, or come late</title></circle>`,
+    );
+  }
+  const effect = effects[`${x}>${y}`];
+  if (EFFECT[effect]) {
+    const w = Math.ceil(textWidth(effect) * 0.74) + 16;
+    const across = b.n[0] !== 0;
+    const away = 13 + (across ? w / 2 : 9);
+    const [cx, cy] = [b.x + b.n[0] * away, b.y + b.n[1] * away];
+    out.push(
+      `<g class="fx ${effect}" opacity="${Math.max(op, 0.75)}" transform="translate(${cx - w / 2},${cy - 9})"><title>${EFFECT[effect]}</title><rect width="${w}" height="18" rx="9"/><text x="${w / 2}" y="12.5" text-anchor="middle" font-size="10.5" font-weight="600">${effect}</text></g>`,
+    );
+  }
+  return out.join("");
 }
 
 // A card's text is measured as the page draws it, to fit the card.
@@ -482,7 +567,7 @@ function card(id, r, op = 1, appearing = 0) {
   const end = ended
     ? `<title>${p.kind === "type" ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
-  return `<g class="obj${inn ? " in" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="10" fill="var(--raised)" stroke="${on ? "var(--accent)" : inn ? "rgba(111,211,197,.45)" : "var(--border-strong)"}" stroke-width="${on ? 1.8 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
+  return `<g class="obj${inn ? " in" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="10" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "rgba(111,211,197,.45)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
   <rect x="11" y="${(h - 36) / 2}" width="36" height="36" rx="8" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
   <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
   ${text}${open}${anim ? "" : changedTab(id)}${driftBadge(id, w)}</g>`;
@@ -509,8 +594,13 @@ function boundary(id, r, op) {
     !anim && view.stack.indexOf(id) > 0
       ? `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" aria-label="Close ${esc(n.name)}"><title>Close ${esc(n.name)}</title><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g>`
       : "";
-  return `<g opacity="${op}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="rgba(21,44,42,.28)" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="7 5"/>
-  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${esc(n.name)}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut}</g>`;
+  // Its edge in its place's colour, with the place's name after its own.
+  const place = placeOf(id);
+  const runs = place
+    ? `<tspan dx="10" font-size="11.5" font-weight="600" fill="${tint(id)}">${esc(places[place].name)}</tspan>`
+    : "";
+  return `<g opacity="${op}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="rgba(21,44,42,.28)" stroke="${tint(id) ?? "var(--accent)"}" stroke-width="1.6" stroke-dasharray="7 5"/>
+  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${esc(n.name)}${runs}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut}</g>`;
 }
 
 const cv = document.getElementById("cv");
@@ -869,7 +959,10 @@ export function draw() {
     o.push(boundary(b, r, t1));
     if (t1 < 1) o.push(b === center() ? centerCard(b, r, 1 - t1) : card(b, r, 1 - t1));
   }
-  const wire = (d, x, y, back, op = 1) => {
+  // The marks of the lines, over all of the lines: once the drawing
+  // stands still, for a line that goes as the level draws it.
+  const said = [];
+  const wire = (d, x, y, back, op = 1, ends = null) => {
     const lit = isLit(x, y);
     const n = weights[pairKey(x, y)];
     const width = n ? (0.8 + (1.8 * Math.log10(n)) / Math.log10(heaviest)).toFixed(2) : 1.4;
@@ -877,11 +970,12 @@ export function draw() {
     o.push(
       `<path class="${lit ? "lit" : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="${width}" opacity="${op * wireDim(x, y) * faint}" marker-end="url(#${lit ? "hl" : "h"})" ${back ? `marker-start="url(#${lit ? "hl" : "h"})"` : ""}/>`,
     );
+    if (ends && !anim) said.push(lineMarks(x, y, ends[0], ends[1], op * wireDim(x, y) * faint));
   };
   if (t2 === 0) {
     anchors(gA.wires, rect).forEach((P, i) => {
       const [x, y, k] = gA.wires[i];
-      wire(path(P.a, P.b), x, y, k, onlyA(x) || onlyA(y) ? 1 - t1 : 1);
+      wire(path(P.a, P.b), x, y, k, onlyA(x) || onlyA(y) ? 1 - t1 : 1, [P.a, P.b]);
     });
   } else {
     // The lines out of the box slide from its edge to the parts inside.
@@ -895,11 +989,15 @@ export function draw() {
     const E = ext.length;
     const I = int.length;
     const mix = (p, q) => ({ x: lerp(p.x, q.x, t2), y: lerp(p.y, q.y, t2), n: t2 < 0.5 ? p.n : q.n });
-    ext.forEach((e, i) => wire(path(mix(A0[i].a, A1[i].a), mix(A0[i].b, A1[i].b)), e[0], e[1], e[2], onlyB(inB.has(e[0]) ? e[1] : e[0]) ? t2 : 1));
+    const [from, to] = [(i) => mix(A0[i].a, A1[i].a), (i) => mix(A0[i].b, A1[i].b)];
+    ext.forEach((e, i) => wire(path(from(i), to(i)), e[0], e[1], e[2], onlyB(inB.has(e[0]) ? e[1] : e[0]) ? t2 : 1, [from(i), to(i)]));
     oth.forEach((e, j) =>
-      wire(path(mix(A0[E + j].a, A1[E + I + j].a), mix(A0[E + j].b, A1[E + I + j].b)), e[0], e[1], e[2], onlyB(e[0]) || onlyB(e[1]) ? t2 : 1),
+      wire(path(mix(A0[E + j].a, A1[E + I + j].a), mix(A0[E + j].b, A1[E + I + j].b)), e[0], e[1], e[2], onlyB(e[0]) || onlyB(e[1]) ? t2 : 1, [
+        mix(A0[E + j].a, A1[E + I + j].a),
+        mix(A0[E + j].b, A1[E + I + j].b),
+      ]),
     );
-    int.forEach((e, i) => wire(path(A1[E + i].a, A1[E + i].b), e[0], e[1], e[2], t2));
+    int.forEach((e, i) => wire(path(A1[E + i].a, A1[E + i].b), e[0], e[1], e[2], t2, [A1[E + i].a, A1[E + i].b]));
   }
   // What a function chosen calls and uses, and who calls it: a line for
   // each, whether the level draws one between the two or not.
@@ -909,7 +1007,7 @@ export function draw() {
     const op = clamp((act.e - 0.6) / 0.4);
     anchors(lines, rect).forEach((P, i) => {
       const [x, y, both, , way] = lines[i];
-      if (op > 0) wire(way ? pathBy(P.a, P.b, way) : path(P.a, P.b), x, y, both, op);
+      if (op > 0) wire(way ? pathBy(P.a, P.b, way) : path(P.a, P.b), x, y, both, op, way ? null : [P.a, P.b]);
     });
   }
   if (!between)
@@ -921,6 +1019,7 @@ export function draw() {
         `<path d="${path(A.a, A.b)}" fill="none" stroke="var(--drift)" stroke-width="${hot ? 2.4 : 1.4}" stroke-dasharray="5 5" opacity="${view.ghostOn && !hot ? 0.25 : 0.85}"/>`,
       );
     }
+  o.push(...said);
   for (const id in gA.r) {
     if (id === a || id === b) continue;
     const op = (onlyA(id) ? 1 - t1 : 1) * dim(id);
@@ -1066,6 +1165,15 @@ export function fitAll() {
   const w = cv.clientWidth;
   const h = cv.clientHeight;
   if (!w || !h) return;
+  const k = Math.min(1.25, Math.min(w / (world.x1 - world.x0), h / (world.y1 - world.y0)) * 0.94);
+  aim({ k, x: w / 2 - (k * (world.x0 + world.x1)) / 2, y: h / 2 - (k * (world.y0 + world.y1)) / 2 });
+}
+/// Fits what is drawn to what a panel leaves of the drawing's area: one
+/// `right` of it this wide, or, with none, a drawer over its lower half.
+export function fitBeside(right = 0) {
+  const w = cv.clientWidth - right;
+  const h = right ? cv.clientHeight : innerHeight * 0.45 - cv.getBoundingClientRect().top;
+  if (w <= 0 || h <= 0) return;
   const k = Math.min(1.25, Math.min(w / (world.x1 - world.x0), h / (world.y1 - world.y0)) * 0.94);
   aim({ k, x: w / 2 - (k * (world.x0 + world.x1)) / 2, y: h / 2 - (k * (world.y0 + world.y1)) / 2 });
 }

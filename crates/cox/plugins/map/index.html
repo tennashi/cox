@@ -17,14 +17,17 @@
     <link rel="modulepreload" href="./detail.js" />
     <link rel="modulepreload" href="./drift.js" />
     <link rel="modulepreload" href="./icons.js" />
+    <link rel="modulepreload" href="./states.js" />
   </head>
   <body>
     <header class="top" id="top">
       <span class="crumb" id="crumb"></span>
       <span class="grow"></span>
+      <button id="stb" class="states-button" hidden></button>
       <button id="dfb" class="drift-button" hidden></button>
     </header>
     <div id="drv" class="drivers" hidden></div>
+    <div id="plc" class="places" hidden></div>
     <div id="note" class="note" hidden></div>
     <div id="cv">
       <svg id="s">
@@ -39,6 +42,7 @@
     <aside id="fl" class="pane"></aside>
     <aside id="dt" class="pane"></aside>
     <aside id="dr" class="pane"></aside>
+    <aside id="st" class="pane"></aside>
     <!-- After the panes, whose rules move it aside as they open. -->
     <div class="zoom" id="zoom">
       <button data-z="-1" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button><button data-z="1" title="Zoom in">+</button>

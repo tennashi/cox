@@ -15,6 +15,9 @@ const KINDS = [
   ["claim-gone", "Claims the code no longer has"],
   ["no-types", "Boxes that own no types"],
   ["rule-empty", "Lines whose rule picks no type"],
+  ["unlisted-write", "Writes of a state its writers do not list"],
+  ["unlisted-driver", "Drivers that reach a write of a state that does not list them"],
+  ["state-stale", "States whose declaration matches no code"],
   ["agreed-stale", "Agreements nothing matches"],
   ["agreed", "Agreed"],
 ];

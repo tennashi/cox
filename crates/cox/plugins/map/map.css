@@ -34,6 +34,19 @@
   --top: 44px;
   --shut: 1;
 }
+/* The colours of the places a map's boxes run in, given to them in the
+   order of their ids: as light as each other, to read on a dark ground
+   as on a light one, and none of them the accent's or the drift's. */
+:root {
+  --place-0: #4c8fe6;
+  --place-1: #d9822b;
+  --place-2: #a678e2;
+  --place-3: #3fa55b;
+  --place-4: #e0609e;
+  --place-5: #2aa3b8;
+  --place-6: #a88f1c;
+  --place-7: #e0685a;
+}
 
 * {
   box-sizing: border-box;
@@ -155,6 +168,98 @@ button {
 .drivers .count {
   flex: none;
 }
+/* The bar of a map's places, under the drivers': each with its colour,
+   and what the ring on a line says. */
+.places {
+  position: fixed;
+  inset: 44px 0 auto 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  z-index: 6;
+}
+.places::-webkit-scrollbar {
+  display: none;
+}
+.places .says {
+  flex: none;
+  color: var(--faint);
+  margin: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.places .place {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--dim);
+}
+.places .place:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.places .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 2px solid var(--dim);
+}
+.places .dot.p0 {
+  border-color: var(--place-0);
+}
+.places .dot.p1 {
+  border-color: var(--place-1);
+}
+.places .dot.p2 {
+  border-color: var(--place-2);
+}
+.places .dot.p3 {
+  border-color: var(--place-3);
+}
+.places .dot.p4 {
+  border-color: var(--place-4);
+}
+.places .dot.p5 {
+  border-color: var(--place-5);
+}
+.places .dot.p6 {
+  border-color: var(--place-6);
+}
+.places .dot.p7 {
+  border-color: var(--place-7);
+}
+.places .ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--foreground);
+}
+/* What a line does once its `to` end has taken what it carries. */
+svg .fx rect {
+  fill: var(--surface);
+  stroke: var(--accent);
+}
+svg .fx text {
+  fill: var(--accent);
+}
+svg .fx.irreversible rect {
+  stroke: var(--failed);
+}
+svg .fx.irreversible text {
+  fill: var(--failed);
+}
 /* A driver's card, while the drivers alone are drawn, is pressed to
    choose it. */
 svg .pick {
@@ -171,6 +276,23 @@ svg .pick {
 .drift-button.on {
   background: var(--drift);
   color: #1b1408;
+}
+.states-button {
+  flex: none;
+  font-size: 12.5px;
+  padding: 3px 10px;
+  margin-right: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  color: var(--dim);
+}
+.states-button.off {
+  border-color: var(--drift);
+  color: var(--drift);
+}
+.states-button.on {
+  background: var(--selected);
+  color: var(--foreground);
 }
 
 /* How the indexes of the code stand, under the bar, while one is made,
@@ -352,7 +474,8 @@ svg .mono {
 }
 /* A pane open on the right would cover them: they stand beside it. */
 #dt.on ~ .zoom,
-#dr.on ~ .zoom {
+#dr.on ~ .zoom,
+#st.on ~ .zoom {
   right: 436px;
 }
 .zoom button {
@@ -389,14 +512,16 @@ svg .mono {
    keyboard: a phone's browser drew one just off its screen over the
    drawing. */
 #dt,
-#dr {
+#dr,
+#st {
   visibility: hidden;
   transition:
     transform 0.25s ease,
     visibility 0s 0.25s;
 }
 #dt.on,
-#dr.on {
+#dr.on,
+#st.on {
   visibility: visible;
   transition: transform 0.25s ease;
 }
@@ -726,8 +851,9 @@ svg .mono {
   display: inline;
 }
 
-/* The drift. */
-#dr {
+/* The drift, and the states. */
+#dr,
+#st {
   position: fixed;
   top: var(--top);
   right: 0;
@@ -740,7 +866,8 @@ svg .mono {
   transform: translateX(100%);
   font-size: 13px;
 }
-#dr.on {
+#dr.on,
+#st.on {
   transform: none;
 }
 #dr .dk {
@@ -782,18 +909,120 @@ svg .mono {
   font-size: 11.5px;
   color: var(--accent);
 }
-#dr .hd2 {
+.pane .hd2 {
   padding: 16px 18px 8px;
   border-bottom: 1px solid var(--border);
 }
-#dr .hd2 b {
+.pane .hd2 b {
   font-size: 15px;
 }
-#dr .hd2 div {
+.pane .hd2 div {
   font-size: 11.5px;
   color: var(--dim);
   margin-top: 4px;
   line-height: 1.6;
+}
+/* A state: its head, which opens it; where it is kept and who is listed;
+   and its writers, box by box, one not listed marked as drift is. */
+#st .bad {
+  color: var(--drift);
+  font-weight: 600;
+}
+#st .ss {
+  border-bottom: 1px solid var(--border);
+}
+#st .sh {
+  padding: 10px 18px;
+  cursor: pointer;
+}
+#st .sh:hover {
+  background: var(--raised);
+}
+#st .sh b {
+  font-size: 14px;
+  flex: 1;
+}
+#st .sum {
+  font-size: 11.5px;
+  color: var(--dim);
+  line-height: 1.6;
+}
+#st .sl {
+  padding: 0 18px 8px;
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.7;
+}
+#st .sg {
+  padding-bottom: 6px;
+}
+#st .gh {
+  padding: 8px 18px 2px;
+}
+#st .bx {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#st .bx:hover {
+  color: var(--accent);
+}
+#st .bx.none {
+  color: var(--drift);
+  cursor: default;
+}
+#st .sw {
+  margin: 0 0 0 18px;
+  padding: 5px 18px 5px 10px;
+  border-left: 2px solid var(--border);
+  cursor: pointer;
+}
+#st .sw:hover {
+  background: var(--raised);
+}
+#st .sw.off {
+  border-left-color: var(--drift);
+  background: rgba(226, 166, 79, 0.08);
+}
+#st .sw .nm {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+#st .sw .nm.plain {
+  font-family: var(--sans);
+  font-weight: 400;
+  color: var(--dim);
+}
+#st .sw .n {
+  margin-left: auto;
+}
+#st .tag.listed {
+  white-space: nowrap;
+}
+#st .tag.unlisted {
+  white-space: nowrap;
+  background: var(--drift);
+  color: #1b1408;
+  font-weight: 600;
+}
+#st .by,
+#st .at {
+  font-size: 11px;
+  color: var(--dim);
+}
+#st .at {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+#st .at .wr {
+  color: var(--faint);
+}
+#st .more {
+  font-size: 11px;
+  color: var(--accent);
+  padding: 2px 0;
 }
 
 /* A narrow screen: the bar's levels scroll, the detail is a drawer from
@@ -867,7 +1096,8 @@ svg .mono {
   #fl {
     display: none !important;
   }
-  #dr {
+  #dr,
+  #st {
     width: auto;
     left: 0;
     top: 45vh;
@@ -880,7 +1110,8 @@ svg .mono {
     right: 16px;
     bottom: calc(50vh + 12px);
   }
-  #dr.on ~ .zoom {
+  #dr.on ~ .zoom,
+  #st.on ~ .zoom {
     right: 16px;
     bottom: calc(55vh + 12px);
   }

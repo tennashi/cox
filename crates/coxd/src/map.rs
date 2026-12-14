@@ -98,6 +98,10 @@ pub const PAGE: &[(&str, &[u8])] = &[
     ),
     ("drift.js", include_bytes!("../../cox/plugins/map/drift.js")),
     ("icons.js", include_bytes!("../../cox/plugins/map/icons.js")),
+    (
+        "states.js",
+        include_bytes!("../../cox/plugins/map/states.js"),
+    ),
 ];
 
 /// What a page asks of a map: megabytes of a large project's map are the
