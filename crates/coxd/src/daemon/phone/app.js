@@ -166,6 +166,7 @@ const ICONS = {
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
   stage: "M3 5h18v14H3zM3 10h18M9 5v5",
+  trace: "M3 7h3.5M9.5 7H21M3 17h11.5M17.5 17H21M8.94 8.17l6.12 7.66M9.5 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM17.5 17a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z",
 };
 function icon(name, size) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1584,7 +1585,7 @@ function closing(entries, row) {
   for (const entry of entries.slice(from + 1)) {
     if (!entry) continue;
     const [kind, value] = kindOf(entry);
-    if (kind === "media" || kind === "shown" || kind === "map_shown") shown.push([kind, value]);
+    if (["media", "shown", "map_shown", "trace_shown"].includes(kind)) shown.push([kind, value]);
     else if (kind === "plan_changed") drift = value;
     else if (kind === "checks") ended = value;
     else if (kind === "event" && value.on === "goal.met") met.push(value);
@@ -1609,6 +1610,11 @@ function closing(entries, row) {
           return el("button", { type: "button", class: "file", title: mapShownName(one), onclick: () => openMap(one) },
             el("span", { class: "icon" }, icon("map", 18)),
             el("span", { class: "name" }, (one.at || []).at(-1) || mapShownName(one)));
+        }
+        if (kind === "trace_shown") {
+          return el("button", { type: "button", class: "file", title: traceShownName(one), onclick: () => openTrace(one) },
+            el("span", { class: "icon" }, icon("trace", 18)),
+            el("span", { class: "name" }, one.trace));
         }
         const source = `/media/${encodeURIComponent(one.file)}`;
         return el("a", { href: source, target: "_blank", rel: "noopener noreferrer", title: one.caption || one.from },
@@ -2196,6 +2202,8 @@ function entryNode(at, kind, value, asks) {
       return shownRow(value);
     case "map_shown":
       return mapShownRow(value);
+    case "trace_shown":
+      return traceShownRow(value);
     case "permission":
       return permission(at, value, asks);
     case "question":
@@ -2671,28 +2679,62 @@ function mapAddress(shown, whose) {
 // over the chat, where the agent showed it, with the node it opened at.
 function mapShownRow(shown) {
   const last = (shown.at || []).at(-1);
-  return el("button", { type: "button", class: "shown-file map-shown", onclick: () => openMap(shown) },
+  return el("button", { type: "button", class: "shown-file page-shown", onclick: () => openMap(shown) },
     el("span", { class: "icon" }, icon("map", 16)),
     el("span", { class: "name" }, mapShownName(shown)),
     el("span", { class: "path" }, last || ""),
     el("span", { class: "go" }, "›"));
 }
 
-// Shows the Map page over the chat, in a frame, where the agent showed the
-// map, as it is drawn now: it is the window's own page, read beside the
-// phone's, whose taps, drags and pinches move through the map. With
-// nothing shown, as from the head's button or a project's on the list, it
-// opens at the first map, of what `whose` names (see `mapAddress`): where
-// the chat shown works, unless given.
+// Shows the Map page over the chat, where the agent showed the map, as it
+// is drawn now. With nothing shown, as from the head's button or a
+// project's on the list, it opens at the first map, of what `whose` names
+// (see `mapAddress`): where the chat shown works, unless given.
 function openMap(shown, whose = `kept=${chat.kept}`) {
+  openFramed(mapShownName(shown), mapAddress(shown, whose));
+}
+
+// What a trace the agent showed is called: the trace, by its name.
+function traceShownName(shown) {
+  return `Trace ${shown.trace}`;
+}
+
+// Where the phone shows the Traces page, beside its own, open at the trace
+// the agent showed, as the window's stage opens it: the trace's name,
+// encoded, then `:` and the step, unless the trace did not read; of the
+// project where the chat kept as `kept` works.
+function traceAddress(shown, kept) {
+  const step = shown.step == null ? "" : `:${shown.step}`;
+  return `/trace/?kept=${kept}#${encodeURIComponent(shown.trace)}${step}`;
+}
+
+// A trace of the project the agent showed on the stage: a row that opens
+// it over the chat, at the step the agent showed.
+function traceShownRow(shown) {
+  return el("button", { type: "button", class: "shown-file page-shown", onclick: () => openTrace(shown) },
+    el("span", { class: "icon" }, icon("trace", 16)),
+    el("span", { class: "name" }, traceShownName(shown)),
+    el("span", { class: "path" }, shown.step == null ? "" : `step ${shown.step}`),
+    el("span", { class: "go" }, "›"));
+}
+
+// Shows the Traces page over the chat, at the trace and the step the
+// agent showed, as the trace reads now.
+function openTrace(shown) {
+  openFramed(traceShownName(shown), traceAddress(shown, chat.kept));
+}
+
+// Shows a page of the window's stage that coxd serves beside the phone's,
+// at `src`, over the chat, in a frame, under `name`: it is the window's
+// own page, whose taps, drags and pinches are its own.
+function openFramed(name, src) {
   const close = () => shut(viewer);
-  const name = mapShownName(shown);
-  const viewer = el("div", { id: "map", role: "dialog", "aria-label": name },
+  const viewer = el("div", { id: "framed", role: "dialog", "aria-label": name },
     el("div", { class: "bar" },
       el("button", { type: "button", class: "icon-button", "aria-label": chat ? "Back to the chat" : "Back to the chats", onclick: close }, "‹"),
       el("span", { class: "page" }, name)),
-    el("iframe", { src: mapAddress(shown, whose), title: name }));
-  document.getElementById("map")?.remove();
+    el("iframe", { src, title: name }));
+  document.getElementById("framed")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
 }
