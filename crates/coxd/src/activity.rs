@@ -398,6 +398,7 @@ impl Told {
                     .as_ref()
                     .and_then(|setup| setup.folder.clone())
                     .or_else(|| row.folder.clone())
+                    .filter(|cwd| !crate::worktrees::taken_away(cwd))
                     .unwrap_or_else(|| folder_of(row.project)),
                 project: folder_of(row.project),
                 asking: row.state == State::Asking,

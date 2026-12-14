@@ -1010,6 +1010,14 @@ pub fn in_worktrees(folder: &Path) -> bool {
     place(folder).is_some()
 }
 
+/// Whether `folder` is where Cox makes a worktree, and nothing is there,
+/// as once Cox took it away, until it makes it again (see [`remake`]):
+/// the chat that works there is shown its project's stage meanwhile.
+#[must_use]
+pub fn taken_away(folder: &Path) -> bool {
+    in_worktrees(folder) && folder.symlink_metadata().is_err()
+}
+
 /// Makes the worktree at `folder` again, once its folder is gone, as it
 /// was when Cox took it away by itself (see [`tidy`]), and answers what
 /// it did, in a line to tell the chat that works there; or nothing when

@@ -6558,3 +6558,115 @@ async fn what_is_folded_and_opened_in_the_list_is_kept_across_a_restart(cx: &mut
     let again = start_again(cx, family.home.clone(), &family.store, &family.agents);
     assert_eq!(rows(cx, &again), folded);
 }
+
+/// Clicks the link in the chat's last reply, which the line it echoes
+/// has after `see `.
+fn click_the_last_link(cx: &mut VisualTestContext) {
+    let reply = (0..40)
+        .rev()
+        .find_map(|entry| cx.debug_bounds(format!("reply-{entry}").leak()))
+        .expect("a reply is drawn");
+    cx.simulate_click(
+        point(
+            reply.origin.x + gpui::px(14. * 0.6 * 15.5),
+            reply.origin.y + gpui::px(5.),
+        ),
+        Modifiers::none(),
+    );
+}
+
+#[gpui::test]
+async fn a_chat_in_a_worktree_has_its_project_s_stage_while_cox_has_taken_the_worktree_away(
+    cx: &mut TestAppContext,
+) {
+    let home = scratch::folder("worktree-stage-home");
+    let shop = scratch::made("worktree-stage-shop");
+    let app = shop.join("directories").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "--quiet"]);
+    git(&app, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+    let opened = fake_daemon::OpenedOn::default();
+    let fakes = Fakes {
+        instructions: false,
+        ..Fakes::default()
+    };
+    let asks = fakes.asks.clone();
+    let stages = FakeStages {
+        opened_on: Some(opened.clone()),
+        ..FakeStages::default()
+    };
+    let (workspace, cx) = fake_daemon::open_window(cx, home.clone(), Kept::Memory, fakes, stages);
+    settled(cx, &workspace);
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open(Some(shop.clone()), window, cx);
+    });
+    say(cx, &workspace, "hello").await;
+    let project = workspace.read_with(cx, |workspace, _| workspace.chosen());
+    let shop = workspace.read_with(cx, |workspace, _| {
+        workspace.projects()[project].folder().to_owned()
+    });
+    let (answer, made) = tokio::sync::oneshot::channel();
+    asks.borrow()[0]
+        .send(ChatRequest::OpenChat {
+            text: "see https://example.com/look".to_owned(),
+            title: Some("Look".to_owned()),
+            setup: Setup::default(),
+            agent: None,
+            model: None,
+            goal: None,
+            sketch: None,
+            within: Box::new(coxd::agent::mcp::Within::Here {
+                project: None,
+                directory: None,
+                worktree: Some(coxd::worktrees::Asked {
+                    directory: "app".to_owned(),
+                    branch: Some("look".to_owned()),
+                    from: None,
+                }),
+            }),
+            answer,
+        })
+        .unwrap();
+    made.await.unwrap().unwrap();
+    let in_worktree = |chat: &Chat| Some((chat.key(), chat.setup()?.folder.clone()?));
+    cx.condition(&workspace, |workspace, _| {
+        workspace
+            .chats(project)
+            .any(|chat| in_worktree(chat).is_some())
+    })
+    .await;
+    let (key, worktree) = workspace.read_with(cx, |workspace, _| {
+        workspace
+            .chats(project)
+            .find_map(in_worktree)
+            .expect("the subagent works in a worktree")
+    });
+    // Done, its turn over, the subagent's chat holds nothing that is not
+    // elsewhere: Cox takes its worktree away.
+    cx.condition(&workspace, |_, _| !worktree.exists()).await;
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.reveal(key, window, cx);
+    });
+    let view = shown(cx, &workspace);
+    wait_for_turn(cx, &view).await;
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx)));
+    click_the_last_link(cx);
+    let on = |folder: &Path, link: &str| Some((folder.to_owned(), link.to_owned()));
+    assert_eq!(
+        opened.borrow().last().cloned(),
+        on(&shop, "https://example.com/look"),
+        "on its project's stage while its worktree is taken away"
+    );
+
+    // A line sent has Cox make the worktree again first.
+    let link = "https://example.com/made-again";
+    say(cx, &workspace, &format!("see {link}")).await;
+    assert!(worktree.is_dir(), "the worktree is made again");
+    click_the_last_link(cx);
+    assert_eq!(
+        opened.borrow().last().cloned(),
+        on(&worktree, link),
+        "back on its worktree's stage"
+    );
+}
