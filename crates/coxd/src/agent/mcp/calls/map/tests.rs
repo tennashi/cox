@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cox_editor::map::Named;
 use cox_editor::map::generate::generate;
-use cox_editor::map::generated::{Drift, DriftKind, Use};
+use cox_editor::map::generated::{Drift, DriftKind, Use, Write, Writer};
 use cox_editor::map::vocabulary::Vocabulary;
 use cox_editor::scip::Index;
 use prost::Message as _;
@@ -589,4 +589,111 @@ async fn a_driver_that_does_not_reach_what_is_asked_says_who_does() {
         answered.unwrap_err(),
         "the map's top names no drivers, so it is shown whole: leave `driver` out"
     );
+}
+
+/// The map with two places, a line that commits, and a state kept in
+/// the cart, which the vocabulary lists the cart alone to write.
+fn shared() -> Told {
+    let vocabulary = VOCABULARY
+        .replace(
+            r#""says": "The shop","#,
+            r#""says": "The shop",
+               "places": { "cloud": { "name": "Cloud" }, "home": { "name": "Home" },
+                           "spare": { "name": "Spare" } },
+               "states": { "items": { "name": "Items", "in": "cart", "writers": ["cart"] } },"#,
+        )
+        .replace(
+            r#""shop": { "name": "Shop" }"#,
+            r#""shop": { "name": "Shop", "place": "cloud" }"#,
+        )
+        .replace(
+            r#""kind": "outside" }"#,
+            r#""kind": "outside", "place": "home" }"#,
+        )
+        .replace(
+            r#"{ "from": "buyer", "to": "cart" }"#,
+            r#"{ "from": "buyer", "to": "cart", "effect": "commit" }"#,
+        );
+    told_of(&vocabulary, &[])
+}
+
+#[tokio::test]
+async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
+    let (answered, _) = shown(json!({ "at": ["shop"] }), shared()).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "Lines, with how often the code of their ends meets: `buyer` → `cart`, commit\n\
+             Places, where the boxes run, each a process, a device or a service that fails as \
+             one, with the nodes in it, and all inside them:\n\
+             - `cloud` Cloud: `shop`\n\
+             - `home` Home: `buyer`\n\
+             - `spare` Spare: nothing\n\
+             Lines with an effect, what is done once the line's `to` has taken what it \
+             carries: `commit`, kept from there on whatever fails after; `irreversible`, \
+             outside the project and not to be taken back:\n\
+             - `buyer` → `cart`, inside `shop`: commit\n\
+             States, what the boxes share and change, each with every box whose code writes \
+             it: a place outside the state's own code that writes a field of its types, or \
+             calls a function that changes it. A writer the vocabulary's `states` does not \
+             list is drift.\n\
+             - `items` Items, kept in `cart` Cart: 1 type, changed by 1 function; writers \
+             listed: `cart`\n  \
+             - no code outside its own writes it\n\
+             Drift, "
+        ),
+        "{answered}"
+    );
+
+    // Writers are told box by box: how much each writes, whether the
+    // vocabulary lists it, and, of a map with drivers, who reaches it.
+    let mut told = driven();
+    let writer = |node: &str, owner: Option<&str>, listed: bool, drivers: &[&str]| Writer {
+        node: node.to_owned(),
+        owner: owner.map(str::to_owned),
+        listed,
+        drivers: drivers.iter().map(|id| (*id).to_owned()).collect(),
+        sites: vec![Write {
+            file: "src/lib.rs".to_owned(),
+            line: 9,
+            within: "Cart::add".to_owned(),
+            function: None,
+            writes: "Cart.items".to_owned(),
+            key: None,
+        }],
+    };
+    let mut map = Generated::clone(told.map.as_ref().unwrap());
+    let mut state = shared().map.unwrap().states[0].clone();
+    state.rule = Some("uses Cart/add".to_owned());
+    state.drivers = Some(vec!["buyer".to_owned()]);
+    state.writers = vec![
+        writer("shop/util", None, false, &[]),
+        writer("shop/Cart", Some("cart"), true, &["buyer"]),
+        writer("cart", Some("cart"), false, &["clerk", "buyer"]),
+        writer("gone", Some("gone"), false, &[]),
+    ];
+    map.states.push(state);
+    told.map = Some(map.into());
+    told.state = State::Incomplete;
+    let (answered, _) = shown(json!({}), told).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "list is drift. Not all the code is indexed yet, so writers may be missing.\n\
+             - `items` Items, kept in `cart` Cart (uses Cart/add): 1 type, changed by 1 \
+             function; writers listed: `cart`; drivers listed: `buyer`\n  \
+             - `cart` Cart: 2 places in 2 nodes, listed, but for `cart`; reached by `buyer`, \
+             `clerk`\n  \
+             - `gone` Gone: 1 place in 1 node, not listed; reached by no driver\n  \
+             - `shop/util`, which no box owns: 1 place in 1 node, not listed; reached by no \
+             driver"
+        ),
+        "{answered}"
+    );
+    // A map that says none of them tells none.
+    let (answered, _) = shown(json!({ "at": ["shop"] }), self::told(&[])).await;
+    let answered = answered.unwrap();
+    for word in ["Places,", "Lines with an effect", "States,"] {
+        assert!(!answered.contains(word), "{answered}");
+    }
 }

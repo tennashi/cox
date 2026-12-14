@@ -2,16 +2,18 @@
 //! it where the agent talks of, and tells the agent what is there, how
 //! the indexes of the code stand, and the drift, where the map's
 //! vocabulary and the code disagree, for the agent to talk it through
-//! with the human (see [`crate::map`]).
+//! with the human (see [`crate::map`]). Where the vocabulary says them,
+//! it also tells the places the boxes run in, the lines with an effect,
+//! and each state the boxes share with who writes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use cox_editor::map::generated::{
-    CallKind, Function, Generated, Level, Line, Slice, Top, Type, Use,
+    CallKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use, Writer,
 };
-use cox_editor::map::vocabulary::EVERYTHING;
+use cox_editor::map::vocabulary::{EVERYTHING, Effect};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -37,7 +39,7 @@ whoever starts the project working, its drivers, which its top names: it is show
 driver at a time, what that driver sets working. The vocabulary is a JSON object:\n\
 - `says`: one line on what the map shows, as against the project's other maps.\n\
 - `nodes`: the boxes, and the people and systems around them, by id, each `{\"name\", \"icon\", \
-\"kind\", \"code\", \"many\", \"claims\", \"files\", \"open\", \"lines\"}`. `kind` is `part`, \
+\"kind\", \"place\", \"code\", \"many\", \"claims\", \"files\", \"open\", \"lines\"}`. `kind` is `part`, \
 the default, or `outside`. `icon` is one of person, phone, agent, folder, globe, android, apps, \
 run, download, gear, box, window, layers, cycle, plug, store, braces, terminal, branch, net, \
 search, doc, server, clock, chat, check, socket. `code` is what it is to the code, drawn under \
@@ -76,7 +78,7 @@ the nodes above that it is inside of; `parts` are the boxes inside it, each 216 
 box that owns code, Cox lays out its types. A box with too many types to read on one level \
 owns no code itself, and opens on a level of boxes that own it; drawn closed, it stands for \
 them, its lines for theirs.\n\
-- A line is `{\"from\", \"to\", \"both\", \"sides\", \"stops\"}`: `from` is the end that \
+- A line is `{\"from\", \"to\", \"both\", \"sides\", \"stops\", \"effect\"}`: `from` is the end that \
 starts it, as the one that asks, and what a driver sets working follows it from there only; \
 `both: true` draws it both ways, as a request and its answer; `sides` the sides of `from` and \
 of `to` it leaves and meets, unless the nearest; `stops: true` ends what a driver sets working \
@@ -93,6 +95,32 @@ imported under another, with as much of its module before it as tells it from ot
 `tui/Renderer` or `hono-base.ts/Hono`; rust-analyzer's `impl` blocks name a trait by its last \
 part alone. It sees only indexed code, not what a build or a macro leaves out, and reaches \
 types only, not free functions. A rule that picks nothing is drift.\n\
+- `places`, if the project runs in more than one: where its boxes run, by id, each \
+`{\"name\"}`: a process, a device or a service, which fails as one. A node's `place` names the \
+one it is in; a box with none is in that of the nearest box it is inside of. The page draws \
+each place in a colour, and marks a line whose ends are in two places: what it carries can be \
+lost, come twice, or come late.\n\
+- A line's `effect` says what is done once its `to` has taken what it carries: `commit`, from \
+where on a change is kept whatever fails after, as a transaction's commit; or `irreversible`, \
+an effect outside the project that cannot be taken back, as a message sent. End such a line \
+with a rule that names the call, and it goes on to the types that make it.\n\
+- `states`, if several boxes change the same thing: what they share, by id, each `{\"name\", \
+\"in\", \"changes\", \"writers\", \"drivers\"}`. `in` is where it is kept, written as a line's \
+end is: a box, for every type of it and of the boxes inside it, and their functions of no \
+type; or a rule, `{\"box\", \"uses\"}` or `{\"box\", \"implements\"}`, for the types it picks. \
+`changes` are the names that change it where its code writes no field of its types, written as \
+a rule's names are, a library's among them, as `Connection/execute`: a function of its code \
+that names one changes it, as does one that writes a field of its types, or calls one that \
+changes it. `writers` are who may write it, ends too: a box, for all the code of it and the \
+boxes inside it, or a rule, for the types it picks. `drivers` are the drivers that may set a \
+write working: any, when left out. Cox finds every place outside the state's code, and \
+outside tests, that writes a field of its types or calls a function that changes it, and \
+tells who writes it, node by node. A writer `writers` does not list is drift, \
+`unlisted-write:<state>|<box>`; so is a driver `drivers` does not list that reaches a writer, \
+`unlisted-driver:<state>|<driver>`; and what the state names that the code no longer has, \
+`state-stale:<state>|…`. A call through a trait or an interface is not followed to what \
+implements it, and whether a field is written is told from the text after it where the index \
+does not say, so read the places it tells before you trust or dismiss one.\n\
 - `agreed`: the drift talked through and left as it is, each `{\"id\", \"why\"}`, by the id \
 the map gives it.\n\
 Change the vocabulary as you move the code it claims.";
@@ -182,7 +210,11 @@ pub(super) fn tool() -> Value {
             before you talk it through or show the diff: open it at the box or the type you \
             talk of. Answers what the map shows there, how the indexes of the code stand, and \
             the drift, each by its id, to talk through with the human: to fix the vocabulary, \
-            change the code, or agree to leave it. A map whose top names drivers, who \
+            change the code, or agree to leave it. Where the vocabulary says them, it also \
+            answers the places the boxes run in, as processes and devices, the lines that \
+            commit a change or cannot be taken back, and each state the boxes share, with \
+            every box whose code writes it, whether the vocabulary lists that writer, and \
+            the drivers that reach it. A map whose top names drivers, who \
             starts the project working, is shown for one of them at a time, what that \
             driver sets working: name it as `driver`. Write a vocabulary when the project has \
             none, or when the human wants another viewpoint of it, deciding with the human \
@@ -466,6 +498,13 @@ fn told_at(
         let _ = write!(text, "{}", drivers_told(map));
         map.top.left.iter().map(String::as_str).collect()
     };
+    let _ = write!(
+        text,
+        "{}{}{}",
+        places_told(map),
+        effects_told(map),
+        states_told(map, told)
+    );
     let _ = write!(text, "{}", drift(map, told, &file.to_string(), &shown));
     let at: Vec<String> = viewed
         .and_then(|(_, driver)| driver)
@@ -887,13 +926,279 @@ fn lines_told(map: &Generated, lines: &[Line]) -> String {
                 })
                 .map_or_else(String::new, |edge| format!(" ({})", edge.count));
             let weak = if line.weak { ", weak" } else { "" };
-            format!("`{}` {arrow} `{}`{count}{weak}", line.from, line.to)
+            let effect = line
+                .effect
+                .map_or_else(String::new, |effect| format!(", {}", effect_word(effect)));
+            format!("`{}` {arrow} `{}`{count}{weak}{effect}", line.from, line.to)
         })
         .collect();
     format!(
         "\nLines, with how often the code of their ends meets: {}",
         told.join(", ")
     )
+}
+
+/// An effect, in a word.
+fn effect_word(effect: Effect) -> &'static str {
+    match effect {
+        Effect::Commit => "commit",
+        Effect::Irreversible => "irreversible",
+    }
+}
+
+/// A node of `map`, by its id and its name.
+fn named(map: &Generated, id: &str) -> String {
+    match map.nodes.get(id) {
+        Some(node) => format!("`{id}` {}", node.name),
+        None => format!("`{id}`"),
+    }
+}
+
+/// The places of `map`, where its boxes run, as the agent is told them:
+/// each with the nodes in it that are not inside another node in it.
+fn places_told(map: &Generated) -> String {
+    if map.places.is_empty() {
+        return String::new();
+    }
+    let mut inside: BTreeMap<&str, &str> = BTreeMap::new();
+    for (opens, level) in &map.levels {
+        for part in level.parts.keys() {
+            inside.entry(part.as_str()).or_insert(opens.as_str());
+        }
+    }
+    let place = |id: &str| map.nodes.get(id).and_then(|node| node.place.as_deref());
+    let mut text = String::from(
+        "\nPlaces, where the boxes run, each a process, a device or a service that fails as \
+         one, with the nodes in it, and all inside them:",
+    );
+    for (id, named) in &map.places {
+        let nodes: Vec<String> = map
+            .nodes
+            .iter()
+            .filter(|(node, drawn)| {
+                drawn.kind != NodeKind::Type
+                    && drawn.place.as_deref() == Some(id.as_str())
+                    && inside
+                        .get(node.as_str())
+                        .is_none_or(|around| place(around) != Some(id.as_str()))
+            })
+            .map(|(node, _)| format!("`{node}`"))
+            .collect();
+        let _ = write!(
+            text,
+            "\n- `{id}` {}: {}",
+            named.name,
+            if nodes.is_empty() {
+                "nothing".to_owned()
+            } else {
+                nodes.join(", ")
+            }
+        );
+    }
+    text
+}
+
+/// The lines of `map` with an effect, as the agent is told them: those
+/// of the top and of the levels a person placed, each with the types a
+/// rule draws it on to.
+fn effects_told(map: &Generated) -> String {
+    let placed = map
+        .levels
+        .iter()
+        .filter(|(_, level)| level.area.is_some())
+        .flat_map(|(opens, level)| level.lines.iter().map(move |line| (Some(opens), line)));
+    let lines: Vec<(Option<&String>, &Line, Effect)> = map
+        .top
+        .lines
+        .iter()
+        .map(|line| (None, line))
+        .chain(placed)
+        .filter_map(|(opens, line)| Some((opens, line, line.effect?)))
+        // A line a box keeps as it opens is the level above's.
+        .filter(|(opens, line, _)| {
+            opens.is_none_or(|opens| line.from != *opens && line.to != *opens)
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "\nLines with an effect, what is done once the line's `to` has taken what it carries: \
+         `commit`, kept from there on whatever fails after; `irreversible`, outside the \
+         project and not to be taken back:",
+    );
+    for (opens, line, effect) in lines {
+        let within = opens.map_or_else(
+            || "at the top".to_owned(),
+            |opens| format!("inside `{opens}`"),
+        );
+        let _ = write!(
+            text,
+            "\n- `{}` → `{}`, {within}: {}",
+            line.from,
+            line.to,
+            effect_word(effect)
+        );
+        let mut types: Vec<&str> = map
+            .levels
+            .values()
+            .filter(|level| level.size.is_some())
+            .flat_map(|level| &level.lines)
+            .filter(|on| on.effect == Some(effect))
+            .filter_map(|on| {
+                if on.to == line.to && map.types.contains_key(&on.from) {
+                    Some(on.from.as_str())
+                } else if on.from == line.from && map.types.contains_key(&on.to) {
+                    Some(on.to.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        types.sort_unstable();
+        types.dedup();
+        if !types.is_empty() {
+            let shown: Vec<String> = types
+                .iter()
+                .take(SITES)
+                .map(|id| format!("`{id}`"))
+                .collect();
+            let _ = write!(text, "; by {}", shown.join(", "));
+            if types.len() > SITES {
+                let _ = write!(text, " and {} more", types.len() - SITES);
+            }
+        }
+    }
+    text
+}
+
+/// The states of `map`, what its boxes share, as the agent is told
+/// them: each with where it is kept, who its vocabulary lists to write
+/// it, and every box whose code does, with whether it is listed and the
+/// drivers that reach it.
+fn states_told(map: &Generated, told: &Told) -> String {
+    if map.states.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "\nStates, what the boxes share and change, each with every box whose code writes \
+         it: a place outside the state's own code that writes a field of its types, or calls \
+         a function that changes it. A writer the vocabulary's `states` does not list is \
+         drift.",
+    );
+    if told.state != State::Ready {
+        text.push_str(" Not all the code is indexed yet, so writers may be missing.");
+    }
+    for state in &map.states {
+        let _ = write!(
+            text,
+            "\n- `{}` {}, kept in {}",
+            state.id,
+            state.name,
+            named(map, &state.node)
+        );
+        if let Some(rule) = &state.rule {
+            let _ = write!(text, " ({rule})");
+        }
+        let _ = write!(
+            text,
+            ": {}, changed by {}",
+            counted(state.types.len(), "type"),
+            counted(state.changing.len(), "function")
+        );
+        let allowed: Vec<String> = state
+            .allowed
+            .iter()
+            .map(|allowed| match &allowed.rule {
+                Some(rule) => format!("`{}` ({rule})", allowed.node),
+                None => format!("`{}`", allowed.node),
+            })
+            .collect();
+        let _ = write!(
+            text,
+            "; writers listed: {}",
+            if allowed.is_empty() {
+                "none".to_owned()
+            } else {
+                allowed.join(", ")
+            }
+        );
+        if let Some(drivers) = &state.drivers {
+            let drivers: Vec<String> = drivers.iter().map(|id| format!("`{id}`")).collect();
+            let _ = write!(
+                text,
+                "; drivers listed: {}",
+                if drivers.is_empty() {
+                    "none".to_owned()
+                } else {
+                    drivers.join(", ")
+                }
+            );
+        }
+        let mut by_box: BTreeMap<&str, Vec<&Writer>> = BTreeMap::new();
+        for writer in &state.writers {
+            by_box
+                .entry(writer.owner.as_deref().unwrap_or(&writer.node))
+                .or_default()
+                .push(writer);
+        }
+        if by_box.is_empty() {
+            text.push_str("\n  - no code outside its own writes it");
+        }
+        for (owner, writers) in by_box {
+            text.push_str(&writers_told(map, owner, &writers));
+        }
+    }
+    text
+}
+
+/// The code of the box `owner`, or of the module no box owns, that
+/// writes a state, as the agent is told it: its `writers`, node by
+/// node.
+fn writers_told(map: &Generated, owner: &str, writers: &[&Writer]) -> String {
+    let places: usize = writers.iter().map(|writer| writer.sites.len()).sum();
+    let unlisted: Vec<&&Writer> = writers.iter().filter(|writer| !writer.listed).collect();
+    let listed = if unlisted.is_empty() {
+        "listed".to_owned()
+    } else if unlisted.len() == writers.len() {
+        "not listed".to_owned()
+    } else {
+        let nodes: Vec<String> = unlisted
+            .iter()
+            .take(SITES)
+            .map(|writer| format!("`{}`", writer.node))
+            .collect();
+        format!("listed, but for {}", nodes.join(", "))
+    };
+    let mut drivers: Vec<&str> = Vec::new();
+    for driver in writers.iter().flat_map(|writer| &writer.drivers) {
+        if !drivers.contains(&driver.as_str()) {
+            drivers.push(driver);
+        }
+    }
+    let mut text = format!(
+        "\n  - {}: {} in {}, {listed}",
+        if map.nodes.contains_key(owner) {
+            named(map, owner)
+        } else {
+            format!("`{owner}`, which no box owns")
+        },
+        counted(places, "place"),
+        counted(writers.len(), "node"),
+    );
+    if !map.slices.is_empty() {
+        let drivers: Vec<String> = drivers.iter().map(|id| format!("`{id}`")).collect();
+        let _ = write!(
+            text,
+            "; reached by {}",
+            if drivers.is_empty() {
+                "no driver".to_owned()
+            } else {
+                drivers.join(", ")
+            }
+        );
+    }
+    text
 }
 
 /// A type, as the agent is told it: what it is, where, and its members.
