@@ -56,6 +56,18 @@ fn help_prints_the_usage_and_succeeds() {
 }
 
 #[test]
+fn check_checks_as_the_check_does_and_so_as_cox_check() {
+    let home = folder("check");
+    coxd::testing::check::agrees(coxd::check::cli::Program::COX, |project, args| {
+        cox(&home, &["--check"])
+            .args(args)
+            .current_dir(project)
+            .output()
+            .unwrap()
+    });
+}
+
+#[test]
 fn inspect_with_no_cox_running_fails_saying_none_answers() {
     let folder = folder("inspect-none");
     let data = folder.join("data");

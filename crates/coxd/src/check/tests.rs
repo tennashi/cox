@@ -1054,7 +1054,7 @@ fn the_command_line_ends_as_the_verdict_is_and_says_a_refusal_apart() {
     project.write("traces/unbound.json", &unbound.to_string());
     let ran = |line: &str| {
         let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-        cli::ran(&project.0, &args)
+        cli::Program::COX.ran(&project.0, &args)
     };
     let conformant = ran("order-retry");
     assert_eq!((conformant.status, conformant.err.as_str()), (0, ""));
@@ -1116,14 +1116,17 @@ fn the_command_line_ends_as_the_verdict_is_and_says_a_refusal_apart() {
     assert_eq!((wrong.status, wrong.out.as_str()), (2, ""));
     assert_eq!(
         wrong.err,
-        format!("cox: --json is no option\n\n{}\n", cli::USAGE)
+        format!(
+            "cox: --json is no option\n\n{}\n",
+            cli::Program::COX.usage()
+        )
     );
     assert_eq!(project.files(), before);
 
     let usage = ran("--help");
     assert_eq!(
         (usage.status, usage.out, usage.err.as_str()),
-        (0, format!("{}\n", cli::USAGE), "")
+        (0, format!("{}\n", cli::Program::COX.usage()), "")
     );
 }
 
@@ -1562,7 +1565,7 @@ fn a_binding_of_a_fact_or_an_actor_the_trace_has_none_of_is_told_how_one_is_writ
     ]);
     let refused = project.refused(&of("order"));
     assert!(refused.of_binding(), "{refused}");
-    let ran = super::cli::ran(&project.0, &["order".to_owned()]);
+    let ran = super::cli::Program::COX.ran(&project.0, &["order".to_owned()]);
     assert_eq!(ran.status, 2);
     assert!(
         ran.err.starts_with(

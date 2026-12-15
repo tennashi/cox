@@ -1,7 +1,7 @@
-//! `cox --check`: a check from the command line, as a test script or CI
-//! runs it, in the folder it is started in, with no Cox running.
-//! Nothing here is of the window, so that a small program of its own
-//! could call [`run`] as `cox` does.
+//! A check from the command line, as a test script or CI runs it, in
+//! the folder it is started in, with no Cox running: `cox --check`, and
+//! `cox-check`, which has nothing of the window to build or to link.
+//! Both run [`Program::run`], each under its own name.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,14 +9,21 @@ use std::process::ExitCode;
 use super::{Given, MutationAsked, Outcome, TraceAsked};
 use crate::trace::Judged;
 
-/// What begins the command line of a check.
+/// What begins the command line of a check asked of `cox`.
 pub const OPTION: &str = "--check";
 
-/// How a check is asked for.
-pub const USAGE: &str = "\
-Usage: cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
-       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
+/// A program that runs a check, by what it calls itself in what it
+/// prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Program {
+    /// Its name, before why it checked nothing.
+    name: &'static str,
+    /// What the command line of a check begins with.
+    command: &'static str,
+}
 
+/// How a check is asked for, after the lines that name the program.
+const OPTIONS: &str = "\
 Checks a trace of the project in this folder against the contract its `contract` key names,
 and writes what it found: the records of `cox check` in `contracts/<contract>.evidence.json`,
 and `traces/<trace>.check.json`, which the Traces page shows. The same check again changes
@@ -125,7 +132,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
 
 /// What a check printed, and how it ended.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Ran {
+pub(crate) struct Ran {
     /// 0 conformant or recorded, 1 `non_conformant`, 3 inconclusive, 2
     /// refused.
     pub status: u8,
@@ -135,60 +142,90 @@ pub(super) struct Ran {
     pub err: String,
 }
 
-/// Runs what `args` ask for in `folder`.
-pub(super) fn ran(folder: &Path, args: &[String]) -> Ran {
-    let refused = |err: String| Ran {
-        status: 2,
-        out: String::new(),
-        err,
+impl Program {
+    /// `cox --check`, a mode of the app's program.
+    pub const COX: Self = Self {
+        name: "cox",
+        command: "cox --check",
     };
-    match parse(args) {
-        Err(why) => refused(format!("cox: {why}\n\n{USAGE}\n")),
-        Ok(Asked::Help) => Ran {
-            out: format!("{USAGE}\n"),
-            ..Ran::default()
-        },
-        Ok(Asked::Trace(asked)) => match super::trace(folder, &asked) {
-            Ok(checked) => Ran {
-                status: match checked.verdict {
-                    Judged::Conformant => 0,
-                    Judged::NonConformant => 1,
-                    Judged::Inconclusive => 3,
-                },
-                out: checked.to_string(),
-                err: String::new(),
-            },
-            Err(why) if why.of_binding() => {
-                refused(format!("cox: {why}\n\n{}", crate::trace::BINDING))
-            }
-            Err(why) => refused(format!("cox: {why}\n")),
-        },
-        Ok(Asked::Mutation(asked)) => match super::mutation(folder, &asked) {
-            Ok(recorded) => Ran {
-                out: recorded.to_string(),
+
+    /// `cox-check`, the program of the check alone: see
+    /// `src/bin/cox-check.rs`.
+    pub const COX_CHECK: Self = Self {
+        name: "cox-check",
+        command: "cox-check",
+    };
+
+    /// How a check is asked of this program.
+    #[must_use]
+    pub fn usage(self) -> String {
+        let command = self.command;
+        format!(
+            "Usage: {command} <trace> [--history <file>]... [--holds <invariant>]... \
+             [--violates <invariant>]...\n       {command} <contract> --mutation <id> \
+             <killed|survived|not_run> [--failed <test>]...\n\n{OPTIONS}"
+        )
+    }
+
+    /// Runs what `args` ask for in `folder`.
+    pub(crate) fn ran(self, folder: &Path, args: &[String]) -> Ran {
+        let name = self.name;
+        let refused = |err: String| Ran {
+            status: 2,
+            out: String::new(),
+            err,
+        };
+        match parse(args) {
+            Err(why) => refused(format!("{name}: {why}\n\n{}\n", self.usage())),
+            Ok(Asked::Help) => Ran {
+                out: format!("{}\n", self.usage()),
                 ..Ran::default()
             },
-            Err(why) => refused(format!("cox: {why}\n")),
-        },
-    }
-}
-
-/// Runs the check `args`, the command line after [`OPTION`], ask for in
-/// the folder `cox` was started in, and prints its summary: 0
-/// conformant or recorded, 1 `non_conformant`, 3 inconclusive, 2
-/// refused, with why on the standard error.
-pub fn run(args: &[String]) -> ExitCode {
-    let folder = match std::env::current_dir() {
-        Ok(folder) => folder,
-        Err(error) => {
-            eprintln!("cox: the folder to check in cannot be told: {error}");
-            return ExitCode::from(2);
+            Ok(Asked::Trace(asked)) => match super::trace(folder, &asked) {
+                Ok(checked) => Ran {
+                    status: match checked.verdict {
+                        Judged::Conformant => 0,
+                        Judged::NonConformant => 1,
+                        Judged::Inconclusive => 3,
+                    },
+                    out: checked.to_string(),
+                    err: String::new(),
+                },
+                Err(why) if why.of_binding() => {
+                    refused(format!("{name}: {why}\n\n{}", crate::trace::BINDING))
+                }
+                Err(why) => refused(format!("{name}: {why}\n")),
+            },
+            Ok(Asked::Mutation(asked)) => match super::mutation(folder, &asked) {
+                Ok(recorded) => Ran {
+                    out: recorded.to_string(),
+                    ..Ran::default()
+                },
+                Err(why) => refused(format!("{name}: {why}\n")),
+            },
         }
-    };
-    let ran = ran(&folder, args);
-    print!("{}", ran.out);
-    eprint!("{}", ran.err);
-    ExitCode::from(ran.status)
+    }
+
+    /// Runs the check `args`, the command line of the check, ask for in
+    /// the folder the program was started in, and prints its summary: 0
+    /// conformant or recorded, 1 `non_conformant`, 3 inconclusive, 2
+    /// refused, with why on the standard error.
+    pub fn run(self, args: &[String]) -> ExitCode {
+        let folder = match std::env::current_dir() {
+            Ok(folder) => folder,
+            Err(error) => {
+                eprintln!(
+                    "{}: the folder to check in cannot be told: {error}",
+                    self.name
+                );
+                return ExitCode::from(2);
+            }
+        };
+        let ran = self.ran(&folder, args);
+        print!("{}", ran.out);
+        eprint!("{}", ran.err);
+        ExitCode::from(ran.status)
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +245,33 @@ mod tests {
         assert_eq!(asked(&args("--check")), Some(&[][..]));
         assert_eq!(asked(&args("npx --check order")), None);
         assert_eq!(asked(&[]), None);
+    }
+
+    #[test]
+    fn the_programs_differ_in_the_name_they_call_themselves_alone() {
+        let usage = Program::COX.usage();
+        assert!(usage.starts_with("Usage: cox --check <trace> [--history <file>]..."));
+        assert!(usage.contains("\n       cox --check <contract> --mutation <id> "));
+        assert_eq!(
+            Program::COX_CHECK.usage(),
+            usage.replace("cox --check", "cox-check")
+        );
+
+        let nowhere = Path::new("/nowhere");
+        let (cox, alone) = (
+            Program::COX.ran(nowhere, &args("order --json")),
+            Program::COX_CHECK.ran(nowhere, &args("order --json")),
+        );
+        assert!(
+            cox.err
+                .starts_with("cox: --json is no option\n\nUsage: cox --check ")
+        );
+        assert!(
+            alone
+                .err
+                .starts_with("cox-check: --json is no option\n\nUsage: cox-check ")
+        );
+        assert_eq!((cox.status, alone.status), (2, 2));
     }
 
     #[test]
