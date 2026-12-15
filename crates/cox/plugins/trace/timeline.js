@@ -7,7 +7,7 @@
 // it `changed`, or where its `status` or `overdue` is not the cell
 // before's: that is the only comparison made here.
 
-import { MARKS, STATUS, el, markGlyph, named, runText, sentence } from "./detail.js";
+import { MARKS, STATUS, el, markGlyph, markWord, named, runText, sentence } from "./detail.js";
 
 const scroller = document.getElementById("tl");
 const SVG = "http://www.w3.org/2000/svg";
@@ -96,7 +96,7 @@ function heads(steps) {
     const cell = put(marks, el("div", "marklist"), n);
     for (const mark of step.marks) {
       const glyph = el("span", `g m-${mark} v-${trace.verdict?.is ?? "none"}`, markGlyph(mark, trace));
-      glyph.title = MARKS[mark]?.word ?? mark;
+      glyph.title = markWord(mark, trace, n);
       cell.append(glyph);
     }
   });

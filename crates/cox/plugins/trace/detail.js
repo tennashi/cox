@@ -80,6 +80,18 @@ export function verdictChip(is) {
   return el("span", `chip v-${key}`, el("span", "g", said.glyph), said.word);
 }
 
+// The verdict a mark of the check stands for.
+const CHECKED = { kept: "conformant", breach: "non_conformant", doubt: "inconclusive" };
+
+// A mark's words at the step `n`: of a trace bound more than once, with
+// the bindings the check found it through, as coxd names them.
+export function markWord(mark, trace, n) {
+  const word = MARKS[mark]?.word ?? mark;
+  const found = (trace.check?.steps ?? []).filter((found) => found.at === n && found.is === CHECKED[mark] && found.who);
+  const who = [...new Set(found.map((found) => found.who))];
+  return who.length ? `${word} for ${who.join(" and ")}` : word;
+}
+
 // The glyph of a step's mark: the verdict's is the verdict's own.
 export function markGlyph(mark, trace) {
   if (mark === "verdict") return (VERDICTS[trace.verdict?.is] ?? VERDICTS.none).glyph;
@@ -188,25 +200,38 @@ export function outOfDate(stands) {
 }
 
 // The banner's second line: what the check against the contract wrote,
-// which is another judge's word than the trace's own verdict above.
+// which is another judge's word than the trace's own verdict above. Of
+// a trace bound more than once, a line for each binding under it.
 function checked(check, goTo) {
   checkAt.hidden = !check;
   if (!check) return;
   const out = outOfDate(check.stands);
-  checkAt.className = `check v-${check.is ?? "none"}${out ? " out" : ""}`;
+  const several = check.bindings ?? [];
+  checkAt.className = `check v-${check.is ?? "none"}${out ? " out" : ""}${several.length ? " several" : ""}`;
   checkAt.title = check.file;
   const against = check.contract
     ? el("span", "against", "checked against the contract ", el("b", "", check.contract))
-    : el("span", "against", "checked, but its file does not read");
+    : several.length
+      ? el("span", "against", `checked through ${several.length} bindings`)
+      : el("span", "against", "checked, but its file does not read");
+  const go = (at, title) => {
+    if (!Number.isInteger(at)) return null;
+    const go = el("button", "go", `Step ${at}`);
+    go.title = title;
+    go.addEventListener("click", () => goTo(at));
+    return go;
+  };
   const parts = [verdictChip(check.is), against, el("span", "why", check.reason)];
   if (out) parts.push(el("span", "stands", out));
-  if (Number.isInteger(check.at)) {
-    const go = el("button", "go", `Step ${check.at}`);
-    go.title = "Go to the step of the check's verdict";
-    go.addEventListener("click", () => goTo(check.at));
-    parts.push(go);
-  }
-  checkAt.replaceChildren(...parts);
+  parts.push(go(check.at, "Go to the step of the check's verdict"));
+  const lines = several.map((of) => {
+    const whose = el("span", "against", el("b", "", of.who), " against the contract ", el("b", "", of.contract));
+    whose.title = `What ${of.party} believes of ${of.fact}`;
+    const at = go(of.at, `Go to the step of the verdict for ${of.who}`);
+    return el("div", `of v-${of.is}`, verdictChip(of.is), whose, el("span", "why", of.reason), at);
+  });
+  if (lines.length) parts.push(el("div", "through", ...lines));
+  checkAt.replaceChildren(...parts.filter(Boolean));
 }
 
 export function fold(open) {
@@ -251,12 +276,15 @@ function stepHead(trace, n) {
   const marks = step.marks.length ? el("div", "markwords") : null;
   for (const mark of step.marks) {
     marks.append(
-      el("span", `mark m-${mark} v-${trace.verdict?.is ?? "none"}`, el("span", "g", markGlyph(mark, trace)), MARKS[mark]?.word ?? mark),
+      el("span", `mark m-${mark} v-${trace.verdict?.is ?? "none"}`, el("span", "g", markGlyph(mark, trace)), markWord(mark, trace, n)),
     );
   }
   const noted = (trace.check?.steps ?? [])
     .filter((found) => found.at === n)
-    .map((found) => el("p", `found v-${found.is}`, el("span", "g", VERDICTS[found.is]?.glyph), found.says));
+    .map((found) => {
+      const whose = found.who ? el("b", "", `${found.who}: `) : null;
+      return el("p", `found v-${found.is}`, el("span", "g", VERDICTS[found.is]?.glyph), el("span", "", whose, found.says));
+    });
   return el(
     "section",
     "sec stephead",
@@ -437,7 +465,7 @@ function legend() {
 export function show(told, n) {
   const trace = told.trace;
   const step = trace.steps[n];
-  const marks = step.marks.map((mark) => `${markGlyph(mark, trace)} ${MARKS[mark]?.word ?? mark}`);
+  const marks = step.marks.map((mark) => `${markGlyph(mark, trace)} ${markWord(mark, trace, n)}`);
   sum.replaceChildren(el("b", "", String(n)), el("span", "sum-label", named(step.label)), marks.length ? el("span", "sum-marks", marks.join(" · ")) : null);
 
   const kept = body.scrollTop;

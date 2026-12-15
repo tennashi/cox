@@ -514,6 +514,23 @@ ol {
 .check.out .why {
   color: var(--dim);
 }
+/* Of a trace bound more than once: a line for each binding under the
+   trace's, each with its own verdict. */
+.check.several {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.check .through {
+  flex-basis: 100%;
+  display: grid;
+  gap: 3px;
+  padding-left: 12px;
+}
+.check .of {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
 
 /* The timeline: rows of one grid, a column for the names, which stays
    at the left as the rest scrolls, and one for each step. */
@@ -1404,6 +1421,15 @@ span.see {
   }
   .check .go {
     margin-left: auto;
+  }
+  .check .through {
+    order: 5;
+    gap: 6px;
+    padding-left: 0;
+  }
+  .check .of {
+    flex-wrap: wrap;
+    gap: 3px 10px;
   }
   .tl {
     max-height: none;
