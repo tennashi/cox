@@ -27,12 +27,15 @@
 //!   and how each is got.
 //! - [`index`] makes one index, of one commit.
 //! - [`cache`] keeps the indexes.
+//! - [`writers`] keeps who writes each state of a map drawn, for what
+//!   reads that without asking for a drawing.
 
 pub mod cache;
 pub mod index;
 pub mod indexers;
 mod jobs;
 mod mise;
+pub mod writers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -120,6 +123,9 @@ pub enum Part {
     /// The detail of the type of this id (see
     /// [`cox_editor::map::generated::Detail`]).
     Type(String),
+    /// Nothing of it: the map is to be drawn, which keeps who writes its
+    /// states (see [`writers`]), for one who reads that and not the map.
+    Nothing,
 }
 
 impl Default for Part {
@@ -252,6 +258,8 @@ pub struct Maps(Arc<Inner>);
 
 struct Inner {
     cache: Cache,
+    /// Where who writes each map's states is kept (see [`writers`]).
+    writers: PathBuf,
     /// Where an index is made, in a folder of its own: in this run's own
     /// folder, made the first time an index is (see [`crate::scratch`]),
     /// unless given.
@@ -302,9 +310,9 @@ struct Drawing {
 }
 
 impl Maps {
-    /// The maps of this Cox: their indexes kept where Cox keeps what can
-    /// be made again, made in its run's own folder, by the indexers Cox
-    /// knows.
+    /// The maps of this Cox: their indexes, and who writes their states,
+    /// kept where Cox keeps what can be made again, the indexes made in
+    /// its run's own folder, by the indexers Cox knows.
     ///
     /// # Errors
     ///
@@ -312,15 +320,24 @@ impl Maps {
     pub fn of_this_cox() -> anyhow::Result<Self> {
         let cache = crate::storage::path(crate::storage::Kept::Indexes)
             .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the indexes"))?;
-        Ok(Self::new(cache, None, indexers::known()))
+        let writers = writers::folder()
+            .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the maps' writers"))?;
+        Ok(Self::new(cache, writers, None, indexers::known()))
     }
 
-    /// The maps whose indexes are kept in `cache`, made in `scratch`, or
-    /// in this run's own folder, by `indexers`.
+    /// The maps whose indexes are kept in `cache`, and who writes their
+    /// states in `writers`, the indexes made in `scratch`, or in this
+    /// run's own folder, by `indexers`.
     #[must_use]
-    pub fn new(cache: PathBuf, scratch: Option<PathBuf>, indexers: Vec<Indexer>) -> Self {
+    pub fn new(
+        cache: PathBuf,
+        writers: PathBuf,
+        scratch: Option<PathBuf>,
+        indexers: Vec<Indexer>,
+    ) -> Self {
         Self(Arc::new(Inner {
             cache: Cache::new(cache),
+            writers,
             scratch,
             indexers,
             data: crate::storage::kept_on_this_thread(),
@@ -396,6 +413,7 @@ impl Maps {
             let code = self.index_all(root, folder, again, &mut told.indexes, &mut indexes);
             codes.extend(code);
         }
+        let vocabulary_sum = writers::sum(&text);
         let drawing = Drawing {
             vocabulary: text,
             files_from: named.files_from,
@@ -423,6 +441,7 @@ impl Maps {
         told.changed = changed(&map, &changed_files(root));
         told.map = Some(map);
         told.tag = Some(tag);
+        writers::keep(&self.0.writers, &told, &vocabulary_sum);
         told
     }
 
@@ -947,7 +966,8 @@ impl State {
 }
 
 impl Told {
-    /// The `part` of it a page asks for, as JSON: how the map stands,
+    /// The `part` of it a page asks for, as JSON: nothing, as `{}`, for
+    /// one that asked only for the map to be drawn; how the map stands,
     /// then the map's tag, as `"tag"`, and its outline, as `"map"`,
     /// unless the page has the map so tagged; or the detail of a type,
     /// as `"type"` and `"to"`, after the tag of the map it is of, with no
@@ -958,6 +978,7 @@ impl Told {
             serde_json::json!({ "state": "invalid", "problems": [error.to_string()] }).to_string()
         };
         let seen = match part {
+            Part::Nothing => return "{}".to_owned(),
             Part::Outline { seen } => seen,
             Part::Type(id) => {
                 let detail = self.map.as_ref().and_then(|map| map.detail(id));

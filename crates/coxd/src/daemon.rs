@@ -5919,6 +5919,7 @@ mod tests {
         let (mut daemon, _) = daemon_of(store, home);
         daemon.maps = Some(crate::map::Maps::new(
             home.join("indexes"),
+            home.join("state-writers"),
             Some(home.join("scratch")),
             Vec::new(),
         ));

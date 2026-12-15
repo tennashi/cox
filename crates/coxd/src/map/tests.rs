@@ -95,6 +95,7 @@ impl Fake {
         std::fs::create_dir_all(folder.join("scratch")).unwrap();
         let maps = Maps::new(
             folder.join("cache"),
+            folder.join("writers"),
             Some(folder.join("scratch")),
             vec![indexer],
         );
@@ -254,6 +255,7 @@ fn a_map_is_drawn_from_the_index_of_the_commit_checked_out() {
     );
     let again = Maps::new(
         fake.folder.join("cache"),
+        fake.folder.join("writers"),
         Some(fake.folder.join("scratch")),
         fake.maps.0.indexers.clone(),
     );
@@ -695,6 +697,71 @@ fn how_a_map_stands_is_told_as_json() {
     assert_eq!(json["indexes"][0]["indexer"], "fake");
     assert_eq!(json["map"]["top"]["center"], "shop");
     assert!(json["map"]["types"]["shop/Cart"].is_object());
+}
+
+#[test]
+fn who_writes_a_maps_states_is_kept_after_each_drawing_and_only_as_it_changes() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let fake = Fake::new();
+    let root = TempDir::new();
+    let stated = VOCABULARY.replacen(
+        "\"levels\"",
+        "\"states\": { \"items\": { \"name\": \"Items\", \"in\": \"cart\", \"writers\": [] } },\n  \"levels\"",
+        1,
+    );
+    std::fs::create_dir_all(root.join("maps")).unwrap();
+    let kept_in = fake.folder.join("writers");
+    assert_eq!(writers::kept(&kept_in, &root, "shop"), None);
+    let first = repository(&root);
+    std::fs::write(root.join("maps/shop.json"), &stated).unwrap();
+
+    std::fs::write(&fake.gate, "").unwrap();
+    let told = fake.maps.told(&root, Some("shop"), false);
+    assert_eq!(told.state, State::Indexing);
+    let kept = writers::kept(&kept_in, &root, "shop").unwrap();
+    assert_eq!(kept.map, "shop");
+    assert_eq!(kept.vocabulary, writers::sum(&stated));
+    assert!(kept.indexing);
+    assert!(!kept.whole);
+    assert_eq!(kept.of[0].commit.as_deref(), Some(first.as_str()));
+    assert_eq!(kept.of[0].drawn, Vec::<String>::new());
+    std::fs::remove_file(&fake.gate).unwrap();
+
+    fake.settled(&root);
+    let kept = writers::kept(&kept_in, &root, "shop").unwrap();
+    assert!(kept.whole);
+    assert!(!kept.indexing);
+    assert_eq!(kept.of[0].drawn, [first]);
+    assert_eq!(kept.states["items"].name, "Items");
+    assert_eq!(kept.states["items"].writers, []);
+
+    // Told again of the same, the file is the one it was: a reader that
+    // has it by its size and time does not read it again.
+    let file = writers::file(&kept_in, &root, "shop");
+    let before = std::fs::metadata(&file).unwrap().ino();
+    assert_eq!(
+        fake.maps.told(&root, Some("shop"), false).state,
+        State::Ready
+    );
+    assert_eq!(std::fs::metadata(&file).unwrap().ino(), before);
+
+    // A map that stops reading leaves what was kept.
+    std::fs::write(root.join("maps/shop.json"), "{").unwrap();
+    assert_eq!(
+        fake.maps.told(&root, Some("shop"), false).state,
+        State::Invalid
+    );
+    assert_eq!(writers::kept(&kept_in, &root, "shop"), Some(kept));
+}
+
+#[test]
+fn one_who_asks_for_nothing_of_a_map_has_it_drawn_and_is_told_nothing() {
+    let fake = Fake::new();
+    let root = TempDir::new();
+    repository(&root);
+    let told = fake.settled(&root);
+    assert_eq!(told.json(&Part::Nothing), "{}");
 }
 
 #[test]
