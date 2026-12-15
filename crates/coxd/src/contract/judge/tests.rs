@@ -53,6 +53,8 @@ impl Run {
                 files: Vec::new(),
                 binding: binding(),
                 several: false,
+                elsewhere: Vec::new(),
+                fellows: Vec::new(),
                 steps: vec![Seen {
                     label: "start".to_owned(),
                     by: None,

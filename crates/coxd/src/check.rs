@@ -389,6 +389,7 @@ impl Contracts {
     fn judged(&self, observed: &Observations, given: &[Given]) -> Result<Vec<Walk>, Unfit> {
         let (given, mut unfit) = self.given(observed, given);
         unfit.binding = self.said_twice(observed);
+        unfit.binding.extend(observed.named_twice());
         let mut walks = Vec::new();
         for (seen, of) in observed.all().iter().zip(&self.of) {
             match self.all[*of].judge(seen, &given[*of]) {

@@ -875,3 +875,135 @@ fn what_a_check_of_two_contracts_writes_makes_no_record_of_either_stale() {
     project.write("src/orders/service.ts", "export const place = 2;\n");
     assert_eq!(both(&project), ((2, 2, 0), (2, 2, 0)));
 }
+
+const KEYS: &str = include_str!("../../trace/fixtures/one-client-two-keys.json");
+
+/// One client that places an order under each of two keys, bound once
+/// for each key's fact, its steps named by key.
+fn keys() -> Project {
+    Project::with(&[
+        ("contracts/order.json", CONTRACT),
+        ("traces/one-client-two-keys.json", KEYS),
+    ])
+}
+
+#[test]
+fn one_party_bound_to_two_facts_is_judged_by_each_binding_for_its_own_requests_alone() {
+    let project = keys();
+    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    assert_eq!(
+        (ran.status, ran.out.as_str(), ran.err.as_str()),
+        (
+            0,
+            "\
+one-client-two-keys through 2 bindings: conformant
+  2 bindings were checked, each conformant.
+client-a on order-k1 against the contract order: conformant
+  1 item of the contract was exercised, as it says.
+  steps 1–3  place-new  conformant  absent/none on place → placed/placed
+client-a on order-k2 against the contract order: conformant
+  1 item of the contract was exercised, as it says.
+  steps 4–6  place-new  conformant  absent/none on place → placed/placed
+wrote contracts/order.evidence.json: 1 record of cox check for one-client-two-keys (1 new)
+wrote traces/one-client-two-keys.check.json
+",
+            ""
+        )
+    );
+    // Each binding judged its own request and found nothing of the
+    // other's: the step the other binding names is no finding of it.
+    let check = several(&project, "one-client-two-keys");
+    let through: Vec<_> = (check.bindings.iter())
+        .map(|through| {
+            let steps: Vec<_> = through.exercises.iter().map(|e| e.steps).collect();
+            (through.fact.as_str(), steps, through.findings.len())
+        })
+        .collect();
+    assert_eq!(
+        through,
+        [("order-k1", vec![[1, 3]], 0), ("order-k2", vec![[4, 6]], 0)]
+    );
+    let before = project.files();
+    let again = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    assert_eq!(again.status, 0, "{}", again.err);
+    assert_eq!(project.files(), before);
+}
+
+#[test]
+fn two_bindings_of_one_party_that_name_one_step_are_refused_with_where_and_how() {
+    let project = keys();
+    // The same client, its two requests named alike, as the bindings
+    // name them: which key a request is about cannot be told.
+    let alike = KEYS
+        .replace("POST /orders k1", "POST /orders")
+        .replace("POST /orders k2", "POST /orders");
+    project.write("traces/one-client-two-keys.json", &alike);
+    let before = project.files();
+    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{}", ran.err);
+    assert!(
+        ran.err.starts_with(
+            "cox: traces/one-client-two-keys.json does not bind the trace to a contract:
+- contract[0] and contract[1]: both bind client-a and both name step 1 (POST /orders), at \
+             which it sends, so whether its request is about order-k1 or order-k2 cannot be \
+             told: name the steps of each fact apart in the trace, and give each binding \
+             `events` that name its own fact's steps alone
+
+"
+        ),
+        "{}",
+        ran.err
+    );
+    assert_eq!(project.files(), before);
+}
+
+#[test]
+fn a_step_of_a_party_bound_twice_that_no_binding_names_is_a_finding_of_each() {
+    let project = keys();
+    project.write(
+        "traces/one-client-two-keys.json",
+        &KEYS.replace(
+            "\"does\": \"POST /orders k2\", \"at\"",
+            "\"does\": \"GET /orders\", \"at\"",
+        ),
+    );
+    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    assert_eq!(ran.status, 3, "{}{}", ran.out, ran.err);
+    let check = several(&project, "one-client-two-keys");
+    let findings: Vec<_> = (check.bindings.iter())
+        .map(|through| {
+            let says = through.findings.iter().map(|f| f.says.as_str());
+            (
+                through.fact.as_str(),
+                through.verdict.is,
+                says.collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            (
+                "order-k1",
+                Judged::Inconclusive,
+                vec![
+                    "client-a sends at step 4 (GET /orders), which the binding's `events` \
+                     name as no event of the contract"
+                ]
+            ),
+            (
+                "order-k2",
+                Judged::Inconclusive,
+                vec![
+                    "client-a sends at step 4 (GET /orders), which the binding's `events` \
+                     name as no event of the contract"
+                ]
+            ),
+        ]
+    );
+    assert!(
+        !project
+            .text("contracts/order.evidence.json")
+            .contains("non_conformant")
+    );
+}

@@ -1151,8 +1151,11 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     };
     let contract = examples("\n### Contracts\n")[0];
     let checking = examples("\n### Checking traces against contracts\n");
-    let [binding, several, lines] = checking.as_slice() else {
-        panic!("the document has a binding, a list of them and a history: {checking:?}");
+    let [binding, several, keys, lines] = checking.as_slice() else {
+        panic!(
+            "the document has a binding, a list of them, one party's on two facts and a \
+             history: {checking:?}"
+        );
     };
 
     // The binding, in the trace of the order whose answer is lost.
@@ -1193,6 +1196,17 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
         project.checked(&of("two-clients-unkept")).to_string(),
         printed
     );
+
+    // One party on two facts, its steps named by key, is conformant.
+    let keys: serde_json::Value = serde_json::from_str(&format!("{{{keys}}}")).unwrap();
+    let mut trace: serde_json::Value = serde_json::from_str(
+        &include_str!("../trace/fixtures/one-client-two-keys.json").replace("client-a", "client"),
+    )
+    .unwrap();
+    trace["contract"] = keys["contract"].clone();
+    project.write("traces/one-client-two-keys.json", &trace.to_string());
+    let checked = project.checked(&of("one-client-two-keys"));
+    assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
 
     // What it says `cox --check order-retry` prints is what it prints.
     let (_, printed) = document

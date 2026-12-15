@@ -1758,6 +1758,29 @@ says which, as `contract[1].view.of`. A binding is named in the
 summary, on the page and in a record by its party, with its fact when
 the party is bound twice.
 
+One party may be bound to two facts, as one client that places an
+order under each of two keys. Each binding judges the party's requests
+about its own fact alone, and the trace says which fact a request is
+about by its step's name: name each fact's steps apart, and give each
+binding `events` that name its own, as in
+[`one-client-two-keys.json`](../crates/coxd/src/trace/fixtures/one-client-two-keys.json).
+A step that another binding of the same party names is no request of
+this binding's, and no finding of it either. A step that two bindings
+of one party both name, at which the party sends, refuses the check
+(exit 2) before anything is judged, and says which bindings and step,
+since which fact that request is about cannot be told. A step that no
+binding of the party names is a finding of each, which leaves the
+check inconclusive.
+
+```json
+"contract": [
+  { "name": "order", "state": { "fact": "order-k1" }, "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders k1" } } },
+  { "name": "order", "state": { "fact": "order-k2" }, "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders k2" } } }
+]
+```
+
 An invariant is its contract's, not a party's. `--holds <id>` goes to
 the one contract among the bindings that has the id. When two have it,
 say which, as `--holds <contract>:<id>`. `verdict_for` names an
@@ -1920,9 +1943,11 @@ two parties that wait on the same fact at once leave both requests
 inconclusive: the outcome may be the other's doing. And where two
 parties are bound to one fact, a request of one that changes its truth
 is, to the other, a change no request of its own explains, which
-leaves the other's binding inconclusive. Parties that each have a fact
-of their own, as each client's order under its own key, are judged
-whole.
+leaves the other's binding inconclusive; the reason names the other
+party. Parties that each have a fact of their own, as each client's
+order under its own key, are judged whole. One party bound to two facts
+is judged whole too when its steps tell its facts apart, and refused
+when they do not: a check never guesses which fact a request was about.
 
 ### Contracts
 

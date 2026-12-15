@@ -365,6 +365,14 @@ pub(crate) struct Observed {
     /// The trace has other bindings too: this is one asking party of
     /// several.
     pub several: bool,
+    /// How the other bindings of the same party name its steps: a step
+    /// of the party that one of them names, and this binding does not,
+    /// is a request about another fact, none of this binding's.
+    pub elsewhere: Vec<Telling>,
+    /// The other parties bound to the same fact, each with where its
+    /// binding is written: what one of them does to the fact, this
+    /// binding sees as done by no one it judges.
+    pub fellows: Vec<(String, String)>,
     /// 0 is the start.
     pub steps: Vec<Seen>,
     pub messages: Vec<Carried>,
@@ -399,9 +407,67 @@ impl Observations {
     /// The trace through each of `bindings`, as `seen` sees it through
     /// one that is, or is not, one of several.
     pub(super) fn through(bindings: &Bindings, seen: impl Fn(&Binding, bool) -> Observed) -> Self {
-        let several = bindings.all().len() > 1;
-        let all = bindings.all().iter();
-        Self(all.map(|binding| seen(binding, several)).collect())
+        let all = bindings.all();
+        let several = all.len() > 1;
+        Self(
+            all.iter()
+                .map(|binding| {
+                    let others = all.iter().filter(|other| !other.same_as(binding));
+                    let mut observed = seen(binding, several);
+                    observed.elsewhere = (others.clone())
+                        .filter(|other| other.party == binding.party)
+                        .flat_map(|other| other.events.iter().map(|(_, telling)| telling.clone()))
+                        .filter(|telling| matches!(telling, Telling::Does(_)))
+                        .collect();
+                    observed.fellows = others
+                        .filter(|other| other.fact == binding.fact && other.party != binding.party)
+                        .map(|other| (other.party.clone(), other.place.clone()))
+                        .collect();
+                    observed
+                })
+                .collect(),
+        )
+    }
+
+    /// Where two bindings of one party name the same step that the party
+    /// sends at: which fact that request is about cannot be told, so
+    /// neither binding can judge it.
+    pub fn named_twice(&self) -> Vec<String> {
+        let all = &self.0;
+        let mut problems = Vec::new();
+        for (at, seen) in all.iter().enumerate() {
+            let binding = &seen.binding;
+            let names = |binding: &Binding, label: &str| {
+                (binding.events.iter()).any(|(_, telling)| telling.does(label))
+            };
+            for other in &all[at + 1..] {
+                if other.binding.party != binding.party {
+                    continue;
+                }
+                let sends = |n: usize| {
+                    (seen.messages.iter())
+                        .any(|message| message.sent == n && message.from == binding.party)
+                };
+                let twice = (seen.steps.iter().enumerate().skip(1)).find(|(n, step)| {
+                    sends(*n) && names(binding, &step.label) && names(&other.binding, &step.label)
+                });
+                if let Some((n, step)) = twice {
+                    problems.push(format!(
+                        "{} and {}: both bind {} and both name step {n} ({}), at which it \
+                         sends, so whether its request is about {} or {} cannot be told: name \
+                         the steps of each fact apart in the trace, and give each binding \
+                         `events` that name its own fact's steps alone",
+                        binding.place,
+                        other.binding.place,
+                        binding.party,
+                        step.label,
+                        binding.fact,
+                        other.binding.fact,
+                    ));
+                }
+            }
+        }
+        problems
     }
 
     pub fn all(&self) -> &[Observed] {

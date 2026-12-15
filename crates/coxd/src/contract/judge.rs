@@ -455,8 +455,22 @@ impl<'w> Walking<'w> {
         });
     }
 
-    /// The messages the party sends at the step `n`.
+    /// The messages the party sends at the step `n` that are this
+    /// binding's to judge: none at a step that another binding of the
+    /// party names, and this one does not, which is a request about that
+    /// binding's fact.
     fn sends(&self, n: usize) -> Vec<usize> {
+        let label = &self.seen.steps[n].label;
+        let own = self.seen.binding.events.iter().map(|(_, telling)| telling);
+        if !own.into_iter().any(|telling| telling.does(label))
+            && self
+                .seen
+                .elsewhere
+                .iter()
+                .any(|telling| telling.does(label))
+        {
+            return Vec::new();
+        }
         let messages = self.seen.messages.iter().enumerate();
         messages
             .filter(|(_, message)| message.sent == n && message.from == self.party())
