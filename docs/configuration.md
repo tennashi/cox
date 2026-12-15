@@ -1662,11 +1662,11 @@ run it draws. An ITF trace with no lens cannot be checked.
 | `name` | The contract, as `show_contract` names it. A repository's trace names its repository's contract without the repository's name too. |
 | `state` | `fact` is the fact of the trace whose truth is the contract's state. A truth's value is a state's id, or `values` gives it one. `none` is the state of a truth of `null`. |
 | `view` | `of` is the asking party: the actor whose belief of that fact is the contract's view. A claim is a view's id, or `values` gives it one. `none` is the view of a belief of `null`, `unknown` the view of an unknown belief. A pending belief is no view. It says that a request is in flight. |
-| `events` | How the trace shows each event of the contract. `does` is what the step that takes it is called: a step's `does`, or the action in ITF, whole, with `*` for any characters, one or a list. `loses` is for a fault: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen. |
+| `events` | How the trace shows each event of the contract, a fault as well as an operation. `does` is what the step that takes it is called: a step's `does`, or the action in ITF, whole, with `*` for any characters, one or a list. A fault the trace shows as a step, such as a crash or a restart, is told this way. `loses` tells a fault by a lost message instead: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen. |
 | `verdict_for` | The invariants of the contract that the trace's own `verdict` is a verdict of. |
 
-A binding that names a fact, an actor, a state, a view or an event
-that is not there is a problem. The check is refused, with every
+A binding that names a fact or an actor the trace does not have, or a
+state, a view or an event the contract does not have, is a problem. The check is refused, with every
 problem and how a binding is written, and nothing is written.
 
 What is judged is a request of the asking party, not a step. A request
@@ -1679,7 +1679,7 @@ contract's table, and the rule of that cell says where it leads.
 | Verdict | When |
 | --- | --- |
 | `conformant` | Every request led where its rule says, every stay in an unknown situation ended by one of the ways out within its time, and nothing was left that the check could not tell. |
-| `non_conformant` | A request led somewhere else than its rule says, a way out was taken too late, a deadline passed with the party still in the unknown situation, or an invariant was given as violated. |
+| `non_conformant` | A request led somewhere else than its rule says, a way out was taken too late, the deadline of every way out certainly passed with the party still in the unknown situation, or an invariant was given as violated. |
 | `inconclusive` | The trace does not show enough: the run ends while the party waits, a step shows no event of the contract, no rule decides the cell, two requests overlap, or the order of two steps is not known where it matters. |
 
 A way out is timed from the step the party enters the unknown
@@ -1691,7 +1691,12 @@ situation are alternatives: one taken in time is enough.
 
 A check never says more than it saw. A rule no request exercised gets
 no record. A step the check has no cell for makes the run inconclusive
-and is named, but is recorded against no rule.
+and is named, but is recorded against no rule. A stay in an unknown
+situation that an event left which is the `on` of none of its ways out
+gets no record and no finding: the contract says nothing of that exit.
+A request whose message, or whose answer, is lost when the binding's
+`events` show no fault for the loss is inconclusive, and the reason
+names the lost message: the run shows no cell for it.
 
 A model checker says what it found of an invariant, and the check
 cannot see that in one run. Give it with `--holds <id>` or
@@ -1710,13 +1715,15 @@ A check writes two things, in one run:
 
 | File | What is written |
 | --- | --- |
-| `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
+| `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name: its name in `traces` when the trace is of the contract's own place, else its name whole, as `show_trace` takes it. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
 | `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, and the hashes of the trace, its lens and the contract as they were checked. |
 
 The evidence is written first and the check's file last, each whole.
 A check that is cut short leaves files that the same check completes.
 The same check again changes no file, so a check in CI makes no diff
-unless something changed. An evidence file that does not read refuses
+unless something changed. That holds after what it wrote is committed
+too: the commit a record names stays as long as no watched file
+changes, and moves with the first commit that changes one. An evidence file that does not read refuses
 the check: Cox does not write over what it cannot read. It is to be
 `{"records": [...]}` and nothing else.
 
@@ -1724,7 +1731,9 @@ A record says the commit checked out in the repository the contract is
 measured in, and `"dirty": true` when a watched file is not committed.
 A trace that says its own `about.commit` is recorded at that commit:
 it says what the code did then. The files a check writes do not count
-as changes.
+as changes. A trace of the project's folder is not checked against a
+repository's contract: that repository's records name its own traces
+by their names in its `traces`, so no name would tell the two apart.
 
 The Traces page shows the check under the trace's own verdict: the
 verdict, the contract, the reason, and a button to the step. The check
@@ -1749,18 +1758,26 @@ cox --check order-lost-answer --history target/histories/lost-answer.jsonl
 
 The header has every key of a trace but `steps`. Give `--history` once
 for each file when each process wrote its own: one file holds the
-header. The steps are put in an order that keeps each actor's lines as
-it wrote them, and each message sent before it is received or lost.
+header. The steps are put in an order that keeps the lines one actor
+wrote in one file as it wrote them, and each message sent before it is
+received or lost. The order of lines of different actors, or of one
+actor in two files, is not kept: only their times and messages order
+them.
 Where that leaves a choice, the earlier time goes first, then the file
 given first. Every step says `at`, or none does. A last line that is
 cut short, as of a process that was killed, is left out, and the check
 says so. Any other line that does not read refuses the check.
 
 The history is written as `traces/<name>.json`, with the files it is
-from as `about.history`, and with the commit checked out as
-`about.commit` unless the header says one or a watched file is not
-committed. It is then checked as any trace. A trace of that name that
-was not taken in from a history is not written over.
+from as `about.history`, each from the folder that holds `traces`, or
+by its file name alone when it is outside that folder, and with the
+commit checked out as `about.commit` unless the header says one or a
+watched file is not committed. A history taken in again keeps the
+commit it was taken in at while no watched file changes. It is then
+checked as any trace. A trace of that name that was not taken in from
+a history is not written over. A name is the name of the file in
+`traces` without `.json`: not empty, beginning with no `.`, and with no
+space at its start or end.
 
 `cox --check <contract> --mutation <id> <result>` records the result
 of a mutation instead: `killed` when a test failed with the guard
@@ -1774,7 +1791,7 @@ agent's `record_mutation` tool does the same.
 | 0 | `conformant`, or a mutation's result recorded. |
 | 1 | `non_conformant`. |
 | 3 | `inconclusive`. |
-| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, or an option that is wrong. Nothing was written. The reason is on the standard error. |
+| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written: the same check run again completes them. The reason is on the standard error. |
 
 The summary is on the standard output. A script that treats only a
 breach as a failure tests for 1.
@@ -1802,8 +1819,9 @@ What a check cannot say: it judges one run, so a conformant trace
 shows that the rules it exercised held once, not that they always
 hold; it compares situations by their ids, so the trace and the
 contract must be bound word for word; it does not compare an `answer`
-with what the code answered; and it sees a fault only as a lost
-message, so a crash or a delay that loses no message is no event.
+with what the code answered; and it sees a fault only as the binding
+tells it, by a lost message or by a step's name, so a crash or a delay
+the trace shows neither way is no event.
 
 ### Contracts
 
