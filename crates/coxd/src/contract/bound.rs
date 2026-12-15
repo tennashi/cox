@@ -192,11 +192,9 @@ impl Bound {
     /// What a record written now says of the checkout: the commit a
     /// trace `said` it was made at, as it is; else the commit checked
     /// out where the contract is measured, dirty while a file it watches
-    /// is not committed. The files in `own`, which the check writes
-    /// itself, do not count: a check does not make itself dirty. Who
-    /// writes the Map's states is not asked, so that a check with no Cox
-    /// running stamps as one in Cox does.
-    pub fn stamp(&self, said: Option<&str>, own: &[PathBuf]) -> Stamp {
+    /// is not committed. Who writes the Map's states is not asked, so
+    /// that a check with no Cox running stamps as one in Cox does.
+    pub fn stamp(&self, said: Option<&str>) -> Stamp {
         if let Some(commit) = said {
             return Stamp {
                 commit: Some(commit.to_owned()),
@@ -204,7 +202,7 @@ impl Bound {
             };
         }
         let watch = Watch::of(&self.table, &self.measured, None);
-        match fresh::standing(&self.measured, &watch, own) {
+        match fresh::standing(&self.measured, &watch) {
             Some((commit, dirty)) => Stamp {
                 commit: Some(commit),
                 dirty,
@@ -215,12 +213,12 @@ impl Bound {
 
     /// Whether a record of a check made at `commit` still holds of the
     /// checkout as it is now: nothing the contract watches changed since,
-    /// and nothing is uncommitted, but for `own`, the files the check
-    /// writes. A check run again on the commit that committed what it
-    /// wrote keeps what it wrote.
-    pub fn unchanged_since(&self, commit: &str, own: &[PathBuf]) -> bool {
+    /// and nothing is uncommitted. What checks wrote is not watched, so
+    /// a check run again on the commit that committed it keeps what it
+    /// wrote.
+    pub fn unchanged_since(&self, commit: &str) -> bool {
         let watch = Watch::of(&self.table, &self.measured, None);
-        fresh::unchanged_since(&self.measured, &watch, commit, own)
+        fresh::unchanged_since(&self.measured, &watch, commit)
     }
 
     /// The records of what `walk` found, one a target, of the trace the

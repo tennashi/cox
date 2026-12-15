@@ -1578,7 +1578,8 @@ lost, and which messages cross from one place to another; where a
 message retries another; where a belief turns unknown, or starts to
 differ from the truth; where a deadline passed; and the verdict's step.
 Once the trace is checked against its contract, it marks the steps the
-check found a breach at too, and those it could not tell at.
+check judged too: where a request or a way out kept the contract, where
+one broke it, and where the check could not tell.
 A belief that is a value agrees while it equals the fact's truth at the
 same step, and differs while it does not.
 
@@ -1608,7 +1609,9 @@ conversation keeps a row for each trace the agent showed, which opens
 it there again: on the stage, or on the phone, over the chat, where
 coxd serves the page with no window open. On the stage a reference
 opens the Map at what it names, or the code at its line; on the phone
-it is text.
+it is text. A reference to the Map opens on the Map's own tab, and the
+trace stays on its tab as you left it. The Contracts page opens its
+references to the Map and to traces the same way.
 
 What a trace cannot say: a belief is compared with the truth as a text,
 by equality, so the two must use the same words; a lens cannot say that
@@ -1691,7 +1694,9 @@ situation are alternatives: one taken in time is enough.
 
 A check never says more than it saw. A rule no request exercised gets
 no record. A step the check has no cell for makes the run inconclusive
-and is named, but is recorded against no rule. A stay in an unknown
+and is named, but is recorded against no rule. A request that is a cell
+no rule decides is such a step: the check's file names the cell, and
+the Contracts page shows the trace at that cell. A stay in an unknown
 situation that an event left which is the `on` of none of its ways out
 gets no record and no finding: the contract says nothing of that exit.
 A request whose message, or whose answer, is lost when the binding's
@@ -1716,7 +1721,7 @@ A check writes two things, in one run:
 | File | What is written |
 | --- | --- |
 | `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name: its name in `traces` when the trace is of the contract's own place, else its name whole, as `show_trace` takes it. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
-| `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, and the hashes of the trace, its lens and the contract as they were checked. |
+| `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, what had no cell, with the cell's `state/view/event` where no rule decides it, and the hashes of the trace, its lens and the contract as they were checked. |
 
 The evidence is written first and the check's file last, each whole.
 A check that is cut short leaves files that the same check completes.
@@ -1730,13 +1735,16 @@ the check: Cox does not write over what it cannot read. It is to be
 A record says the commit checked out in the repository the contract is
 measured in, and `"dirty": true` when a watched file is not committed.
 A trace that says its own `about.commit` is recorded at that commit:
-it says what the code did then. The files a check writes do not count
-as changes. A trace of the project's folder is not checked against a
+it says what the code did then. The files Cox writes are not watched,
+whatever `paths` say (see [freshness](#contracts)), so no check makes
+its own records, or another check's, dirty or stale. A trace of the project's folder is not checked against a
 repository's contract: that repository's records name its own traces
 by their names in its `traces`, so no name would tell the two apart.
 
 The Traces page shows the check under the trace's own verdict: the
-verdict, the contract, the reason, and a button to the step. The check
+verdict, the contract, the reason, and a button to the step. The list
+of traces shows each trace's check too, as a second, smaller chip under
+the trace's own verdict. The check
 is out of date once the trace, its lens or the contract changes, since
 its hashes no longer match. The page then says which changed, and
 draws the verdict without its color. Check the trace again to renew
@@ -1927,6 +1935,15 @@ which hold 5 of the 13 undecided cells. The summary counts those 5
 apart, and `show_contract` lists them. The page folds the situations
 the rules do not reach behind one line of the table.
 
+An undecided cell matters most once a run did what it leaves open. When
+a check of a trace finds a request that is such a cell, the page marks
+the cell, counts it in the summary, and names the trace, its step and
+what the check said in the cell's detail; `show_contract` tells it too.
+This is read from `traces/<trace>.check.json`, not from the evidence:
+it is evidence of no rule, so no record is of it. It goes away when the
+trace is checked again after a rule decides the cell, and is said to be
+out of date once the trace or the contract changed since the check.
+
 A way out says how the party that is stuck in an unknown view gets out
 of it. `from` is the view, because that party cannot tell which state
 is behind it. Cox therefore checks the way out in every state behind
@@ -2024,6 +2041,27 @@ that write each state of the Map that the contract or the target names
 with `{"state": id}` in `see`. Cox keeps who writes each state when it
 draws the map, so a contract with no `paths` still goes stale when a
 writer of its state changes.
+
+The files Cox writes itself are never watched, even under a folder
+that `paths` names, as with `"paths": ["."]`: an evidence file
+(`contracts/<name>.evidence.json`), a check's file
+(`traces/<name>.check.json`), and a trace taken in from a history (one
+that says `about.history`). They are what was found of the code, not
+the code a record was verified against. So writing them, and
+committing them, leaves every record as fresh as it was. The contract's
+own file, a trace or a lens that a person or a model checker wrote, and
+a history's own files are watched as any other file under `paths`.
+
+The page shows a change to a watched file within a few seconds, and
+asks Git nothing while nothing changes. A contract that watches more
+than 2000 files and folders, as one whose `paths` is `["."]`, is shown
+a change to one past the first 2000 within 30 seconds. They are counted
+in the order the contract names them, its `paths` first as they are
+written, and the files of a folder by name: write what matters most
+first, before a folder of many files. What Git
+ignores, as the folder of a build, is not looked at. A file that is
+committed though a `.gitignore` names it is looked at only when `paths`
+names the file itself.
 
 Drift is where the code and the Map's vocabulary disagree about a state
 the contract names: a part of the code writes the state, and the map

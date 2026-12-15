@@ -59,9 +59,9 @@ use sha2::{Digest as _, Sha256};
 pub(crate) use self::bound::{Bound, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
-    Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
-    Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown, Situations,
-    StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+    Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
+    Named, Next, Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown,
+    Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
@@ -168,7 +168,7 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
 - `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
 - `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
-- `paths`, from the folder that holds `contracts`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. A contract of the project's folder says the `repository` it is measured in.
+- `paths`, from the folder that holds `contracts`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history) is never watched. A contract of the project's folder says the `repository` it is measured in.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
 - Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
@@ -383,6 +383,8 @@ fn glance(project: &Project, named: &File) -> Glance {
             href: None,
             missing: true,
         },
+        // A list reads no trace's check.
+        met: &[],
     });
     let summary = contract.summary;
     Glance::Reads {
@@ -517,6 +519,7 @@ pub(crate) fn told_in(
     let facts = fresh::facts(&measured, &watch, &evidence.commits(), &standing);
     let traces = crate::trace::names(folder);
     let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
+    let met = crate::trace::met_undecided(&project, &named.path);
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.stem),
         table: &table,
@@ -528,6 +531,7 @@ pub(crate) fn told_in(
         atlas: &atlas,
         root: &project.root,
         trace: &trace,
+        met: &met,
     });
     Answer {
         told: Told::Drawn {

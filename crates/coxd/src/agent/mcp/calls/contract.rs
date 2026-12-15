@@ -17,11 +17,11 @@ use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
     Answer, At, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
-    ItemKind, MapIs, MapNote, Mutation, Outcome, PathDrawn, Proof, Record, Row, Rule, Shown, Told,
-    When, Why,
+    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, PathDrawn, Proof, Record, Row, Rule, Shown,
+    Told, When, Why,
 };
 use crate::contract::{FORMAT, Kind};
-use crate::trace::Judged;
+use crate::trace::{Judged, Stands};
 
 pub(super) const SHOW_CONTRACT: &str = "show_contract";
 
@@ -304,6 +304,14 @@ fn counts(contract: &Contract) -> String {
         cells.impossible,
         cells.undecided,
     );
+    if cells.undecided_met > 0 {
+        let _ = write!(
+            text,
+            " A checked trace met {} of the undecided: {}.",
+            cells.undecided_met,
+            met_cells(contract).join(", ")
+        );
+    }
     let _ = write!(text, "\n{}", evidence_counts(contract));
     let _ = write!(text, "\n{}", freshness(contract));
     if !contract.mutations.is_empty() {
@@ -322,6 +330,43 @@ fn counts(contract: &Contract) -> String {
     let _ = write!(text, "\n{}", unknowns(contract));
     if let Some(map) = &contract.map {
         let _ = write!(text, "\n{}", map_said(map, summary.drift));
+    }
+    text
+}
+
+/// The undecided cells a checked trace met, as `at` takes them.
+fn met_cells(contract: &Contract) -> Vec<String> {
+    let matrix = &contract.matrix;
+    let cells = matrix.rows.iter().flat_map(|row| {
+        let cells = row.cells.iter().zip(&matrix.events);
+        cells.filter_map(move |(cell, event)| match cell {
+            Cell::Undecided { met } if !met.is_empty() => {
+                Some(format!("{}/{}/{}", row.state, row.view, event.id))
+            }
+            _ => None,
+        })
+    });
+    cells.collect()
+}
+
+/// The requests of traces their checks found to be an undecided cell,
+/// each with its trace, its step and what the check says of it.
+fn met_said(met: &[Met]) -> String {
+    let mut text = String::new();
+    for met in met {
+        let step = met
+            .step
+            .map_or_else(String::new, |step| format!(" at step {step}"));
+        let stands = match &met.stands {
+            Stands::Current => "",
+            Stands::Stale { .. } => " (its check is out of date)",
+            Stands::Unknown { .. } => " (whether its check still stands is not known)",
+        };
+        let _ = write!(
+            text,
+            "\nThe trace {}{step} met it{stands}: {}.",
+            met.trace.text, met.says
+        );
     }
     text
 }
@@ -728,7 +773,7 @@ fn undecided(contract: &Contract) -> String {
                 .cells
                 .iter()
                 .zip(&matrix.events)
-                .filter(|(cell, _)| **cell == Cell::Undecided)
+                .filter(|(cell, _)| matches!(cell, Cell::Undecided { .. }))
                 .map(|(_, event)| event.id.as_str())
                 .collect();
             (!events.is_empty())
@@ -943,8 +988,9 @@ fn at_shown(contract: &Contract, shown: &Shown<'_>) -> String {
                 row_is(row)
             );
             match (cell, rule) {
-                (Cell::Undecided, _) => {
+                (Cell::Undecided { met }, _) => {
                     text.push_str("undecided: no rule decides it.");
+                    text.push_str(&met_said(met));
                 }
                 (_, Some(rule)) => {
                     let _ = write!(
@@ -1201,7 +1247,15 @@ fn situation_said(contract: &Contract, row: &Row) -> String {
             Cell::Impossible { rule } => {
                 write!(text, "\n- on {}: impossible, by {rule}", event.id)
             }
-            Cell::Undecided => write!(text, "\n- on {}: undecided", event.id),
+            Cell::Undecided { met } => write!(
+                text,
+                "\n- on {}: undecided{}",
+                event.id,
+                match met.len() {
+                    0 => String::new(),
+                    runs => format!(", and met by {}", counted(runs, "request")),
+                }
+            ),
         };
     }
     let unknown = contract

@@ -890,6 +890,7 @@ fn a_project_lists_its_traces_and_its_repositories() {
                     verdict: Some(Judged::NonConformant),
                     steps: 6,
                     made: None,
+                    check: None,
                 },
             },
             Listed {
@@ -903,6 +904,7 @@ fn a_project_lists_its_traces_and_its_repositories() {
                     verdict: Some(Judged::Conformant),
                     steps: 7,
                     made: None,
+                    check: None,
                 },
             },
             Listed {
@@ -926,6 +928,7 @@ fn a_project_lists_its_traces_and_its_repositories() {
                     verdict: Some(Judged::Conformant),
                     steps: 9,
                     made: Some("2026-12-14T09:12:40Z".to_owned()),
+                    check: None,
                 },
             },
         ]

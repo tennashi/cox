@@ -15,6 +15,21 @@ export function el(tag, cls, ...kids) {
   return made;
 }
 
+// A step's name with the places it may break at. An action's name out
+// of a model, as `clientSendRetry` or `client_send_retry`, is one word
+// to the browser, which would break it at any letter: it breaks before
+// each word of the name instead. Nothing is added to the text, so it
+// copies as it is written.
+export function named(text) {
+  const words = text.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[_\-./:])(?=[^\s_\-./:])/);
+  const made = el("span", "named");
+  words.forEach((word, n) => {
+    if (n) made.append(document.createElement("wbr"));
+    made.append(word);
+  });
+  return made;
+}
+
 export const VERDICTS = {
   conformant: { glyph: "✓", word: "Conformant" },
   non_conformant: { glyph: "✗", word: "Non-conformant" },
@@ -33,6 +48,7 @@ export const MARKS = {
   verdict: { glyph: "", word: "the verdict's step" },
   // What the check against the contract found at the step, as its file
   // says: the glyphs of its verdicts.
+  kept: { glyph: "✓", word: "keeps the contract" },
   breach: { glyph: "✗", word: "breaks the contract" },
   doubt: { glyph: "~", word: "the check cannot tell" },
 };
@@ -101,7 +117,12 @@ export function sentence(cell, who) {
 
 function link(see) {
   const where = onStage && see.href ? el("a", "see", see.text) : el("span", "see", see.text);
-  if (where.tagName === "A") where.href = see.href;
+  if (where.tagName === "A") {
+    where.href = see.href;
+    // Another page of the stage opens on its own tab, and this one
+    // stays as it is read. A file's link is the stage's to open.
+    if (!see.href.startsWith("cox://open/")) where.target = "_blank";
+  }
   return see.missing ? el("span", "see-missing", where, el("i", "", " not on the map")) : where;
 }
 
@@ -156,7 +177,7 @@ export function head(told, goTo) {
 }
 
 // Why a check's file no longer stands, in the words coxd gave.
-function outOfDate(stands) {
+export function outOfDate(stands) {
   if (stands?.is === "stale") {
     const changed =
       stands.trace && stands.contract ? "the trace and the contract" : stands.trace ? "the trace" : "the contract";
@@ -240,7 +261,7 @@ function stepHead(trace, n) {
     "section",
     "sec stephead",
     el("div", "nth", `Step ${n} of ${last}`, step.id ? el("code", "", step.id) : null),
-    el("h2", "", step.label),
+    el("h2", "", named(step.label)),
     who,
     when,
     unsure,
@@ -405,6 +426,7 @@ function legend() {
       item(wire("crosses"), "a message between places: it can be lost, come twice, or late"),
       item(wire("inplace"), "a message within one place"),
       item(glyph("m-unsure", "≈"), "order uncertain: the times overlap"),
+      item(glyph("m-kept", MARKS.kept.glyph), "the check against the contract: this step keeps it"),
       item(glyph("m-breach", MARKS.breach.glyph), "the check against the contract: this step breaks it"),
       item(glyph("m-doubt", MARKS.doubt.glyph), "the check against the contract: it cannot tell here"),
     ),
@@ -416,7 +438,7 @@ export function show(told, n) {
   const trace = told.trace;
   const step = trace.steps[n];
   const marks = step.marks.map((mark) => `${markGlyph(mark, trace)} ${MARKS[mark]?.word ?? mark}`);
-  sum.replaceChildren(el("b", "", String(n)), el("span", "sum-label", step.label), marks.length ? el("span", "sum-marks", marks.join(" · ")) : null);
+  sum.replaceChildren(el("b", "", String(n)), el("span", "sum-label", named(step.label)), marks.length ? el("span", "sum-marks", marks.join(" · ")) : null);
 
   const kept = body.scrollTop;
   body.replaceChildren(

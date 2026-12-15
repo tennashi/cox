@@ -1,10 +1,10 @@
 // The decision table: a row for each situation (a state, and what the
-// asking party sees of it), a column for each event, grouped by kind,
-// and in each cell what the rule that decides it says, with a mark for
-// each word that rule's tally has. A cell no rule decides, one a rule
+// asking party sees of it), a column for each event, in the groups by
+// kind the contract is told with, and in each cell what the rule that
+// decides it says, with a mark for each word that rule's tally has. A cell no rule decides, one a rule
 // says cannot happen, and one that leads to an unknown outcome are each
-// drawn their own way. The situations the rules do not reach fold behind
-// one line.
+// drawn their own way, and an undecided cell that a checked trace met
+// says so. The situations the rules do not reach fold behind one line.
 
 import { KINDS, cellAt, count, el, marks, namer, rowAt } from "./detail.js";
 
@@ -16,21 +16,6 @@ let unfolded = false;
 
 export function fold(open) {
   unfolded = open;
-}
-
-// The columns by kind, in the order the kinds are said, whatever order
-// the contract lists its events in.
-function ordered(events) {
-  const kinds = [...Object.keys(KINDS), ...events.map((column) => column.kind)];
-  const seen = new Set();
-  const order = [];
-  for (const kind of kinds) {
-    if (seen.has(kind)) continue;
-    seen.add(kind);
-    const of = events.map((_, n) => n).filter((n) => events[n].kind === kind);
-    if (of.length) order.push({ kind, of });
-  }
-  return order;
 }
 
 function button(cls, where, ...kids) {
@@ -63,15 +48,27 @@ function cellOf(names, rules, row, column, cell) {
     made.title = `${rule?.id ?? cell.rule}: ${rule?.reason ?? "impossible"}`;
     made.setAttribute("aria-label", `${said}: impossible`);
   } else {
-    made = button(`cell undecided${row.reached ? " reached" : ""}`, where, row.reached ? el("span", "to", "undecided") : null);
-    made.title = "No rule decides it";
-    made.setAttribute("aria-label", `${said}: undecided`);
+    const met = cell.met?.length ?? 0;
+    made = button(
+      `cell undecided${row.reached ? " reached" : ""}${met ? " met" : ""}`,
+      where,
+      row.reached || met ? el("span", "to", "undecided") : null,
+      met ? el("span", "vw", el("span", "g", "▸"), `met by ${count(met, "trace")}`) : null,
+    );
+    made.title = met ? "No rule decides it, and a checked trace met it" : "No rule decides it";
+    made.setAttribute("aria-label", `${said}: undecided${met ? `, met by ${count(met, "trace")}` : ""}`);
   }
   if (rule) {
     made.dataset.rule = rule.id;
     made.append(marks(rule));
   }
   return made;
+}
+
+// The columns of each group: `matrix.events` cut as `matrix.groups` says.
+function grouped(matrix) {
+  let from = 0;
+  return matrix.groups.map(({ kind, columns }) => ({ kind, of: Array.from({ length: columns }, () => from++) }));
 }
 
 function heads(matrix, order) {
@@ -104,7 +101,7 @@ export function draw(contract, chosen) {
   const matrix = contract.matrix;
   const names = namer(contract);
   const rules = new Map(contract.rules.map((rule) => [rule.id, rule]));
-  const order = ordered(matrix.events);
+  const order = grouped(matrix);
   if (chosen?.row && !chosen.row.reached) unfolded = true;
 
   const held = at.contains(document.activeElement) ? document.activeElement.dataset.at : null;

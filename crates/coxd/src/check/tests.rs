@@ -303,13 +303,28 @@ fn a_checks_file_says_what_it_was_checked_against_and_what_it_found() {
         (1, 0, 0)
     );
 
-    // The page is told the check, which stands, and marks nothing.
-    let told = project.drawn("order-retry").check.unwrap();
+    // The page is told the check, which stands, and where each request
+    // and the way out showed the contract kept.
+    let trace = project.drawn("order-retry");
+    let told = trace.check.clone().unwrap();
     assert_eq!(told.stands, crate::trace::Stands::Current);
+    assert_eq!((told.is, told.at), (Some(Judged::Conformant), None));
+    let kept: Vec<_> = told
+        .steps
+        .iter()
+        .map(|noted| (noted.at, noted.is))
+        .collect();
     assert_eq!(
-        (told.is, told.at, told.steps.len()),
-        (Some(Judged::Conformant), None, 0)
+        kept,
+        [
+            (10, Judged::Conformant),
+            (18, Judged::Conformant),
+            (18, Judged::Conformant)
+        ]
     );
+    for at in [10, 18] {
+        assert!(trace.steps[at].marks.contains(&crate::trace::Mark::Kept));
+    }
 }
 
 #[test]
@@ -440,7 +455,12 @@ wrote traces/order-late-retry.check.json
         )
     );
     let trace = project.drawn("order-late-retry");
-    assert_eq!(trace.steps[7].marks, [crate::trace::Mark::Breach]);
+    // The retry led where its rule says, and came too late for the way
+    // out: the step is marked for both.
+    assert_eq!(
+        trace.steps[7].marks,
+        [crate::trace::Mark::Kept, crate::trace::Mark::Breach]
+    );
     assert_eq!(
         trace.verdict, None,
         "the trace's own verdict is its own: it says none"
@@ -1219,6 +1239,101 @@ fn the_same_check_after_what_it_wrote_is_committed_writes_nothing() {
     assert_eq!(trace["about"]["commit"], moved.as_str());
 }
 
+/// How many current records the Contracts page counts, and how many of
+/// them it tells stale, or of freshness unknown.
+fn standing(project: &Project) -> (usize, usize, usize) {
+    let summary = contract_drawn(project).summary;
+    let records = summary.records.unwrap();
+    let mutations = summary.mutations.unwrap();
+    (
+        records.conformant + records.non_conformant + records.inconclusive + mutations.killed,
+        records.stale + mutations.stale,
+        records.freshness_unknown + mutations.freshness_unknown,
+    )
+}
+
+#[test]
+fn what_cox_writes_makes_no_record_stale_where_the_whole_checkout_is_watched() {
+    let project = Project::order();
+    project.write(
+        "contracts/order.json",
+        &CONTRACT.replace(r#""paths": ["src/orders/"]"#, r#""paths": ["."]"#),
+    );
+    project.write("src/orders/service.ts", "export const place = 1;\n");
+    run_git(&project.0, &["init", "--quiet"]).unwrap();
+    let made = commit(&project);
+    let asked = [
+        of("order-retry"),
+        given("order-held", "one-order-per-key", true),
+        history("order-lost-answer", &["target/histories/lost-answer.jsonl"]),
+        history("order-late-retry", &["target/histories/late-retry.jsonl"]),
+    ];
+    let killed = MutationAsked {
+        contract: "order".to_owned(),
+        mutation: "skip-key-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: vec!["orders::retry_twice".to_owned()],
+    };
+    let check = |now: &str| {
+        for asked in &asked {
+            project.check(asked, now).unwrap();
+        }
+        mutation_at(&project.0, &killed, now).unwrap();
+    };
+
+    // On a clean checkout, before what the checks wrote is committed.
+    check(NOW);
+    let (records, stale, unknown) = standing(&project);
+    assert!(records > 0);
+    assert_eq!((stale, unknown), (0, 0));
+    assert!(
+        !project
+            .text("contracts/order.evidence.json")
+            .contains("dirty")
+    );
+
+    // As CI does it: commit what was written, and check again. The
+    // records stay fresh, say the commit they were made at, and no file
+    // changes, however often.
+    let written = project.files();
+    for _ in 0..3 {
+        assert_ne!(commit(&project), made);
+        assert_eq!(standing(&project), (records, 0, 0));
+        check(LATER);
+        assert_eq!(project.files(), written);
+        assert_eq!(standing(&project), (records, 0, 0));
+    }
+    assert!(
+        project
+            .records()
+            .iter()
+            .all(|record| record.contains(&format!(r#""commit": "{made}""#))),
+        "{:?}",
+        project.records()
+    );
+
+    // An edit of the code still makes every record stale, committed or
+    // not, until it is checked again.
+    project.write("src/orders/service.ts", "export const place = 2;\n");
+    assert_eq!(standing(&project), (records, records, 0));
+    commit(&project);
+    assert_eq!(standing(&project), (records, records, 0));
+    check(LATER);
+    assert_eq!(standing(&project), (records, 0, 0));
+    commit(&project);
+    assert_eq!(standing(&project), (records, 0, 0));
+
+    // So does an edit of a trace a person wrote, and of the contract's
+    // own file.
+    project.write("traces/order.lens.json", &format!("{LENS}\n"));
+    assert_eq!(standing(&project), (records, records, 0));
+    project.write("traces/order.lens.json", LENS);
+    assert_eq!(standing(&project), (records, 0, 0));
+    let contract = project.text("contracts/order.json");
+    project.write("contracts/order.json", &format!("{contract}\n"));
+    assert_eq!(standing(&project), (records, records, 0));
+}
+
 #[test]
 fn a_history_is_named_from_the_folder_that_holds_traces_from_wherever_it_is_checked() {
     let project = Project::with(&[
@@ -1503,8 +1618,120 @@ fn the_contract_a_check_was_against_is_named_as_show_contract_takes_it() {
     assert_eq!(told.contract.as_deref(), Some("shop/order"));
 }
 
+/// The order contract as the Contracts page is told it.
+fn contract_drawn(project: &Project) -> crate::contract::Contract {
+    match crate::contract::told_in(&project.0, "order", None, None).told {
+        crate::contract::Told::Drawn { contract, .. } => *contract,
+        other => panic!("the contract is not drawn: {other:?}"),
+    }
+}
+
+/// What the Contracts page is told of the cell `placed/unknown/retry`.
+fn retry_cell(contract: &crate::contract::Contract) -> crate::contract::Cell {
+    match contract.at("placed/unknown/retry") {
+        Some(crate::contract::Shown::Cell { cell, .. }) => cell.clone(),
+        other => panic!("it is no cell: {other:?}"),
+    }
+}
+
+#[test]
+fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
+    use crate::contract::Cell;
+    use crate::trace::Stands;
+
+    // The contract before anyone decided what a retry does once the
+    // order is placed.
+    let mut draft: serde_json::Value = serde_json::from_str(CONTRACT).unwrap();
+    let without = |list: &mut serde_json::Value, id: &str| {
+        list.as_array_mut().unwrap().retain(|one| one["id"] != id);
+    };
+    without(&mut draft["rules"], "retry-after-commit");
+    without(&mut draft["mutations"], "skip-key-lookup");
+    let draft = serde_json::to_string_pretty(&draft).unwrap();
+    let project = Project::order();
+    project.write("contracts/order.json", &draft);
+
+    let asked = history("order-lost-answer", &["target/histories/lost-answer.jsonl"]);
+    let checked = project.checked(&asked);
+    assert_eq!(checked.verdict, Judged::Inconclusive);
+    let check = crate::trace::check_before(&project.0.join("traces/order-lost-answer.check.json"));
+    let cells: Vec<_> = check
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|finding| (finding.is, finding.cell))
+        .collect();
+    assert_eq!(
+        cells,
+        [(
+            crate::trace::FindingIs::Undecided,
+            Some("placed/unknown/retry".to_owned())
+        )]
+    );
+    // It is evidence of no rule: no record is of it.
+    assert!(
+        project
+            .records()
+            .iter()
+            .all(|record| !record.contains("retry"))
+    );
+
+    let contract = contract_drawn(&project);
+    let Cell::Undecided { met } = retry_cell(&contract) else {
+        panic!("a rule decides the cell");
+    };
+    assert_eq!(met.len(), 1);
+    assert_eq!(met[0].trace.text, "order-lost-answer");
+    assert_eq!(
+        met[0].trace.href.as_deref(),
+        Some("cox://trace/#order-lost-answer:7")
+    );
+    assert_eq!((met[0].step, &met[0].stands), (Some(7), &Stands::Current));
+    assert!(
+        met[0].says.contains("placed/unknown on retry"),
+        "{}",
+        met[0].says
+    );
+    assert_eq!(contract.summary.cells.undecided_met, 1);
+    // No other undecided cell is said to be met.
+    let all = contract.matrix.rows.iter().flat_map(|row| &row.cells);
+    let met_cells = all.filter(|cell| matches!(cell, Cell::Undecided { met } if !met.is_empty()));
+    assert_eq!(met_cells.count(), 1);
+    let value = serde_json::to_value(retry_cell(&contract)).unwrap();
+    assert_eq!(value["is"], "undecided");
+    assert_eq!(
+        value["met"][0]["stands"],
+        serde_json::json!({ "is": "current" })
+    );
+
+    // The same check again changes nothing of it.
+    let again = project.checked(&asked);
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
+
+    // Once the trace changed, the step is another trace's, and the page
+    // is told the check is out of date.
+    let trace = project.text("traces/order-lost-answer.json");
+    project.write("traces/order-lost-answer.json", &format!("{trace}\n"));
+    let Cell::Undecided { met } = retry_cell(&contract_drawn(&project)) else {
+        panic!("a rule decides the cell");
+    };
+    assert_eq!(met[0].step, None);
+    assert_eq!(
+        met[0].trace.href.as_deref(),
+        Some("cox://trace/#order-lost-answer")
+    );
+    assert!(matches!(met[0].stands, Stands::Stale { trace: true, .. }));
+
+    // Once a rule decides the cell, nothing is met undecided.
+    project.write("contracts/order.json", CONTRACT);
+    let decided = contract_drawn(&project);
+    assert!(matches!(retry_cell(&decided), Cell::Decided { .. }));
+    assert_eq!(decided.summary.cells.undecided_met, 0);
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
-/// for the page's author to draw from without a Cox running:
+/// and of their list, for the page's author to draw from without a Cox
+/// running:
 ///
 /// ```sh
 /// COX_TRACE_DUMP=<folder> cargo test -p coxd check::tests::dump -- --ignored
@@ -1540,10 +1767,17 @@ fn dump_what_the_page_is_told_of_checked_traces() {
     ] {
         write(name, &format!("{name}.json"));
     }
-    // One whose contract changed since.
+    let list = |file: &str| {
+        let listed = crate::trace::listed(&project.0, None);
+        let json = serde_json::to_string_pretty(&listed).unwrap();
+        std::fs::write(into.join(file), json).unwrap();
+    };
+    list("list.json");
+    // One whose contract changed since, and the list with it.
     project.write(
         "contracts/order.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
     write("order-lost-answer", "order-lost-answer.json");
+    list("list-out-of-date.json");
 }

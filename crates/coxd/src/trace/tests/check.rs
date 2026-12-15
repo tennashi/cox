@@ -88,16 +88,26 @@ fn a_check() -> CheckFile {
             Finding {
                 at: Some(6),
                 is: FindingIs::TimeoutWithoutFault,
+                cell: None,
                 says: "The client gave up with no fault seen.".to_owned(),
             },
             Finding {
                 at: None,
                 is: FindingIs::Nothing,
+                cell: None,
                 says: "Of the whole run.".to_owned(),
             },
         ],
     }
 }
+
+/// The marks the check of [`a_check`] leaves on the order trace.
+const CHECKED: [(usize, Mark); 4] = [
+    (6, Mark::Kept),
+    (6, Mark::Doubt),
+    (9, Mark::Breach),
+    (9, Mark::Kept),
+];
 
 fn marks(trace: &Trace) -> Vec<(usize, Mark)> {
     trace
@@ -105,7 +115,7 @@ fn marks(trace: &Trace) -> Vec<(usize, Mark)> {
         .iter()
         .enumerate()
         .flat_map(|(n, step)| step.marks.iter().map(move |mark| (n, *mark)))
-        .filter(|(_, mark)| matches!(mark, Mark::Breach | Mark::Doubt))
+        .filter(|(_, mark)| matches!(mark, Mark::Kept | Mark::Breach | Mark::Doubt))
         .collect()
 }
 
@@ -145,22 +155,32 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
             is: Some(Judged::NonConformant),
             at: Some(9),
             reason: Some("The retry led elsewhere than `retry-after-commit` says.".to_owned()),
-            steps: vec![
-                Noted {
-                    at: 6,
-                    is: Judged::Inconclusive,
-                    says: "The client gave up with no fault seen.".to_owned(),
-                },
-                Noted {
-                    at: 9,
-                    is: Judged::NonConformant,
-                    says: "The rule leads to placed/placed: the run stood at placed/none."
-                        .to_owned(),
-                },
-            ],
+            // What it found conformant is at the step that showed it:
+            // where the party learned, or left the unknown situation.
+            steps: [
+                (6, Judged::Conformant, "As the rule says."),
+                (
+                    6,
+                    Judged::Inconclusive,
+                    "The client gave up with no fault seen."
+                ),
+                (
+                    9,
+                    Judged::NonConformant,
+                    "The rule leads to placed/placed: the run stood at placed/none."
+                ),
+                (9, Judged::Conformant, "Out in time."),
+                (9, Judged::Conformant, "Key k1 holds one order."),
+            ]
+            .map(|(at, is, says)| Noted {
+                at,
+                is,
+                says: says.to_owned(),
+            })
+            .to_vec(),
         })
     );
-    assert_eq!(marks(&trace), [(6, Mark::Doubt), (9, Mark::Breach)]);
+    assert_eq!(marks(&trace), CHECKED);
     // The trace's own verdict is its own still.
     assert_eq!(
         trace.verdict.map(|verdict| verdict.is),
@@ -172,7 +192,7 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
     assert_eq!(value["is"], "non_conformant");
     assert_eq!(
         value["steps"][0],
-        json!({ "at": 6, "is": "inconclusive", "says": "The client gave up with no fault seen." })
+        json!({ "at": 6, "is": "conformant", "says": "As the rule says." })
     );
 }
 
@@ -229,7 +249,7 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
             contract: true
         }
     );
-    assert_eq!(marks(&trace), [(6, Mark::Doubt), (9, Mark::Breach)]);
+    assert_eq!(marks(&trace), CHECKED);
 
     // Both.
     project.write("traces/order.json", &format!("{ORDER}\n"));
@@ -791,4 +811,79 @@ fn a_trace_that_cannot_be_checked_says_why() {
         panic!("broken reads");
     };
     assert_eq!((file.as_str(), problems.len()), ("traces/broken.json", 1));
+}
+
+/// What the list says of the check of `name`.
+#[test]
+fn how_a_binding_is_written_says_both_ways_a_fault_is_told() {
+    let events = BINDING
+        .lines()
+        .find(|line| line.starts_with("- `events`"))
+        .unwrap();
+    assert!(
+        events.contains("A fault the trace shows as a step")
+            && events.contains("is told this way")
+            && events.contains("`loses` tells a fault by a lost message instead"),
+        "{events}"
+    );
+}
+
+fn glimpsed(project: &Project, name: &str) -> Option<Glimpse> {
+    let listing = project.listing();
+    let listed = listing.traces.into_iter().find(|one| one.name == name);
+    match listed.expect("the trace is listed").glance {
+        Glance::Reads { check, .. } => check,
+        Glance::Invalid { .. } => panic!("{name} does not read"),
+    }
+}
+
+#[test]
+fn the_list_says_each_traces_check_beside_its_own_verdict() {
+    let project = checked_project();
+    project.write("traces/lease.json", LEASE);
+    assert_eq!(
+        glimpsed(&project, "order"),
+        Some(Glimpse {
+            is: Some(Judged::NonConformant),
+            stands: Stands::Current,
+        })
+    );
+    assert_eq!(glimpsed(&project, "lease"), None);
+    let listing = serde_json::to_value(project.listing()).unwrap();
+    let order = &listing["traces"][1];
+    // The trace's own verdict stays its own.
+    assert_eq!(order["verdict"], "conformant");
+    assert_eq!(
+        order["check"],
+        json!({ "is": "non_conformant", "stands": { "is": "current" } })
+    );
+    assert_eq!(listing["traces"][0]["check"], Value::Null);
+
+    // A page that has the list is told it again once the contract
+    // changed, and the check is out of date.
+    let tag = project.listing().tag;
+    assert_eq!(
+        listed(&project.0, Some(&tag)),
+        Traces::Same { tag: tag.clone() }
+    );
+    project.write(
+        "contracts/order.json",
+        &CONTRACT.replace("Place an order", "Order"),
+    );
+    assert_ne!(project.listing().tag, tag);
+    assert_eq!(
+        glimpsed(&project, "order"),
+        Some(Glimpse {
+            is: Some(Judged::NonConformant),
+            stands: Stands::Stale {
+                trace: false,
+                contract: true
+            },
+        })
+    );
+
+    project.write("traces/order.check.json", "{");
+    let unread = glimpsed(&project, "order").unwrap();
+    assert_eq!(unread.is, None);
+    assert!(matches!(unread.stands, Stands::Unknown { .. }));
 }

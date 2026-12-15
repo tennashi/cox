@@ -177,6 +177,7 @@ fn the_sample_is_counted_cell_by_cell() {
             impossible: 23,
             undecided: 35,
             undecided_reached: 11,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -233,6 +234,63 @@ fn the_sample_is_counted_cell_by_cell() {
     let rule = rule(&contract, "nothing-in-flight");
     assert_eq!((rule.cells, rule.reached), (8, 4));
     assert!(matches!(rule.decided, Decided::Impossible { .. }));
+}
+
+#[test]
+fn the_columns_are_told_by_kind_whatever_order_the_contract_lists_its_events_in() {
+    let listed = Project::order().drawn("order");
+    let ids = |contract: &Contract| -> Vec<String> {
+        let events = &contract.matrix.events;
+        events.iter().map(|column| column.id.clone()).collect()
+    };
+    assert_eq!(
+        ids(&listed),
+        [
+            "place",
+            "query",
+            "retry",
+            "cancel",
+            "lost-request",
+            "lost-answer"
+        ]
+    );
+    assert_eq!(
+        listed.matrix.groups,
+        [
+            (Kind::Operation, 2),
+            (Kind::Retry, 1),
+            (Kind::Cancel, 1),
+            (Kind::Fault, 2)
+        ]
+        .map(|(kind, columns)| Group { kind, columns })
+    );
+
+    let mixed = edited(ORDER, |contract| {
+        let events = contract["events"].as_array_mut().unwrap();
+        events.reverse();
+    });
+    let mixed = Project::with(&[("contracts/order.json", &mixed)]).drawn("order");
+    assert_eq!(
+        ids(&mixed),
+        [
+            "query",
+            "place",
+            "retry",
+            "cancel",
+            "lost-answer",
+            "lost-request"
+        ]
+    );
+    assert_eq!(mixed.matrix.groups, listed.matrix.groups);
+    for (row, same) in mixed.matrix.rows.iter().zip(&listed.matrix.rows) {
+        for (column, cell) in mixed.matrix.events.iter().zip(&row.cells) {
+            let at = format!("{}/{}/{}", same.state, same.view, column.id);
+            let Some(Shown::Cell { cell: there, .. }) = listed.at(&at) else {
+                panic!("{at} is no cell");
+            };
+            assert_eq!(cell, there, "{at}");
+        }
+    }
 }
 
 #[test]
@@ -351,6 +409,7 @@ fn the_draft_has_an_unknown_with_no_way_out_and_one_with_no_deadline() {
             impossible: 0,
             undecided: 51,
             undecided_reached: 16,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -918,6 +977,126 @@ fn the_tag_moves_on_a_commit_and_on_a_saved_watched_file_and_git_is_asked_once()
     assert_eq!(asked(), before + 3);
 }
 
+/// A project whose folder is a repository whose contract watches all
+/// of it, with `files` and the code committed.
+fn watching_all(files: &[(String, &str)]) -> (Project, String) {
+    let whole = edited(ORDER, |contract| contract["paths"] = json!(["."]));
+    let project = Project::with(&[
+        ("contracts/order.json", &whole),
+        ("src/orders/service.ts", "export const place = 1;\n"),
+    ]);
+    for (file, text) in files {
+        project.write(file, text);
+    }
+    project.init("");
+    let commit = project.commit("");
+    records_of(
+        &project,
+        &json!([{ "for": "place-new", "verdict": "conformant", "commit": commit, "test": "a" }]),
+    );
+    (project, commit)
+}
+
+/// Takes it to be `seconds` later, on this thread.
+fn later(seconds: u64) {
+    fresh::LATER.with(|later| later.set(later.get() + seconds));
+}
+
+#[test]
+fn what_git_ignores_is_not_watched_and_git_is_not_asked_while_nothing_changes() {
+    let mut files = vec![(".gitignore".to_owned(), "/target\n")];
+    files.extend((0..2100).map(|n| (format!("target/debug/{n}.o"), "")));
+    let (project, _) = watching_all(&files);
+    let asked = || fresh::ASKED.with(std::cell::Cell::get);
+    let tag = project.tag("order");
+    let before = asked();
+
+    for _ in 0..3 {
+        later(31);
+        assert_eq!(project.tag("order"), tag);
+    }
+    project.write("target/debug/0.o", "built again");
+    project.write("target/debug/new.o", "built");
+    assert_eq!(project.tag("order"), tag);
+    assert_eq!(asked(), before);
+
+    // A file Git does not ignore is told as soon as it is there, though
+    // it is not committed.
+    project.write("src/new.ts", "export const one = 1;\n");
+    assert_ne!(project.tag("order"), tag);
+    assert_eq!(asked(), before + 1);
+    let Fresh::Stale { why } = fresh(&project, "place-new") else {
+        panic!("a new file leaves the record fresh");
+    };
+    assert!(
+        matches!(&why[..], [Why::Uncommitted { files, .. }] if files.contains(&"src/new.ts".to_owned()))
+    );
+}
+
+#[test]
+fn more_files_than_are_looked_at_each_time_ask_git_only_once_one_changed() {
+    let mut files: Vec<(String, &str)> = (0..2100)
+        .map(|n| (format!("src/a/{n:04}.ts"), "one\n"))
+        .collect();
+    files.push(("src/z.ts".to_owned(), "one\n"));
+    let (project, _) = watching_all(&files);
+    let asked = || fresh::ASKED.with(std::cell::Cell::get);
+    let tag = project.tag("order");
+    let before = asked();
+
+    for _ in 0..3 {
+        later(31);
+        assert_eq!(project.tag("order"), tag);
+    }
+    assert_eq!(asked(), before);
+
+    // One of the files looked at each time is told at once.
+    project.write("src/a/0000.ts", "two two\n");
+    let first = project.tag("order");
+    assert_ne!(first, tag);
+    assert_eq!(asked(), before + 1);
+
+    // One of the rest is told once the rest is looked at again.
+    project.write("src/z.ts", "two two\n");
+    later(31);
+    assert_ne!(project.tag("order"), first);
+    assert_eq!(asked(), before + 2);
+    let Fresh::Stale { why } = fresh(&project, "place-new") else {
+        panic!("a changed file leaves the record fresh");
+    };
+    assert!(
+        matches!(&why[..], [Why::Uncommitted { files, .. }] if files.contains(&"src/z.ts".to_owned()))
+    );
+}
+
+#[test]
+fn what_paths_name_first_is_looked_at_first() {
+    let paths = edited(ORDER, |contract| {
+        contract["paths"] = json!(["src/", "big/"]);
+    });
+    let project = Project::with(&[
+        ("contracts/order.json", &paths),
+        ("src/orders/service.ts", "export const place = 1;\n"),
+    ]);
+    for n in 0..2100 {
+        project.write(&format!("big/{n:04}.txt"), "one\n");
+    }
+    project.init("");
+    project.commit("");
+    let tag = project.tag("order");
+
+    // `big` comes before `src` by name, and has more files than are
+    // looked at each time: `src` is told at once because it is written
+    // first.
+    project.write("src/orders/service.ts", "export const place = 22;\n");
+    let first = project.tag("order");
+    assert_ne!(first, tag);
+    project.write("big/2099.txt", "two two\n");
+    assert_eq!(project.tag("order"), first);
+    later(31);
+    assert_ne!(project.tag("order"), first);
+}
+
 /// A project with a map and a repository, `directories/shop`, that
 /// holds the order contract and the code committed: the project, the
 /// folder the writers are kept in, and the commit.
@@ -1056,13 +1235,14 @@ fn the_kept_writers_tell_the_drift_of_the_states_named_and_what_to_watch() {
         ["unlisted-write:orders|web"]
     );
 
-    // The writers' files are watched as the contract's paths are.
+    // The writers' files are watched as the contract's paths are, and
+    // after them.
     assert_eq!(
         contract.freshness.watched,
         [
+            "src/orders",
             "lib/store.ts",
             "lib/web.ts",
-            "src/orders",
             "src/orders/service.ts"
         ]
     );
@@ -1305,6 +1485,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
                     impossible: 23,
                     undecided: 35,
                     undecided_reached: 11,
+                    undecided_met: 0,
                 },
                 records: Some(Verdicts {
                     conformant: 5,
@@ -1368,7 +1549,7 @@ fn what_is_told_is_what_the_page_reads() {
     let contract = &told["contract"];
     assert_eq!(
         contract["summary"]["cells"],
-        json!({ "all": 72, "decided": 14, "impossible": 23, "undecided": 35, "undecided_reached": 11 })
+        json!({ "all": 72, "decided": 14, "impossible": 23, "undecided": 35, "undecided_reached": 11, "undecided_met": 0 })
     );
     assert_eq!(
         contract["matrix"]["rows"][0],
@@ -1490,7 +1671,7 @@ fn an_item_a_situation_and_a_cell_are_found_by_what_names_them() {
     assert!(matches!(
         contract.at("absent/none/query"),
         Some(Shown::Cell {
-            cell: Cell::Undecided,
+            cell: Cell::Undecided { .. },
             rule: None,
             ..
         })
@@ -1534,6 +1715,7 @@ fn the_format_s_examples_read_as_it_says() {
             impossible: 2,
             undecided: 13,
             undecided_reached: 5,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -1605,6 +1787,7 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
             impossible: 2,
             undecided: 13,
             undecided_reached: 5,
+            undecided_met: 0,
         }
     );
     let reached: Vec<String> = example

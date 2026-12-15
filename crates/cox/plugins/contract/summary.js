@@ -4,7 +4,7 @@
 // one `summary` says. A count that has somewhere to go is a button: to
 // its section, or to the first item it counts.
 
-import { AGES, EXITS, NO_RECORD, RESULTS, VERDICTS, count, el, fill, links } from "./detail.js";
+import { AGES, EXITS, NO_RECORD, RESULTS, VERDICTS, cellAt, count, el, fill, links } from "./detail.js";
 
 const headAt = document.getElementById("head");
 const stripAt = document.getElementById("summary");
@@ -30,6 +30,15 @@ const line = (...kids) => el("div", "figs", ...kids.filter(Boolean));
 const firstWith = (all, key) => all.find((one) => one.tally[key])?.id;
 const to = (id, go) => (id ? { at: id } : { go });
 
+// The first cell of the table that says a trace met it.
+function firstMet(matrix) {
+  for (const row of matrix.rows) {
+    const n = row.cells.findIndex((cell) => cell.met?.length);
+    if (n >= 0) return cellAt(row, matrix.events[n].id);
+  }
+  return null;
+}
+
 function ages(tally, targets, go) {
   return line(
     figure("a-stale", AGES.stale, tally.stale, to(firstWith(targets, "stale"), go)),
@@ -47,6 +56,7 @@ function strip(contract) {
   const table = group(
     "Decision table",
     line(figure("lead undecided", { glyph: "", word: "undecided where the rules reach" }, cells.undecided_reached, { go: "matrix" })),
+    cells.undecided_met ? line(figure("met-fig", { glyph: "▸", word: "undecided that a checked trace met" }, cells.undecided_met, to(firstMet(contract.matrix), "matrix"))) : null,
     el("p", "sub", `${cells.undecided} undecided of ${count(cells.all, "cell")} · ${cells.decided} decided · ${cells.impossible} impossible`),
     el(
       "p",

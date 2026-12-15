@@ -22,8 +22,10 @@ use super::fresh::{Facts, Fresh, Measured, Watch};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
+use cox_core::address::percent_encoded;
+
 use crate::refs::{Atlas, Link, Ref};
-use crate::trace::Judged;
+use crate::trace::{Judged, Stands};
 
 /// How many places a drift names: the rest are counted.
 const SITES: usize = 8;
@@ -105,6 +107,9 @@ pub struct Cells {
     /// The undecided cells of the situations the rules reach: what the
     /// strip leads with.
     pub undecided_reached: usize,
+    /// The undecided cells a check found a request of a trace to be:
+    /// what a run did that no rule decides.
+    pub undecided_met: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -134,10 +139,22 @@ pub struct Matrix {
     pub states: Vec<Named>,
     pub views: Vec<Named>,
     pub start: Vec<At>,
-    /// The columns.
+    /// The columns, those of one kind side by side, the kinds in the
+    /// order [`Kind`] says them, whatever order the contract lists its
+    /// events in.
     pub events: Vec<Column>,
+    /// The kinds the columns are of, each with how many columns it
+    /// has: the columns in order, cut into their groups.
+    pub groups: Vec<Group>,
     /// A row for each state and view, with a cell for each column.
     pub rows: Vec<Row>,
+}
+
+/// The columns of one kind, which the table draws under one heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Group {
+    pub kind: Kind,
+    pub columns: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -172,9 +189,35 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Cell {
-    Decided { rule: String, next: At },
-    Impossible { rule: String },
-    Undecided,
+    Decided {
+        rule: String,
+        next: At,
+    },
+    Impossible {
+        rule: String,
+    },
+    Undecided {
+        /// The requests of traces their checks found to be this cell.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        met: Vec<Met>,
+    },
+}
+
+/// A request of a trace that its check against the contract found to be
+/// a cell no rule decides. It is no evidence of a rule, so no record is
+/// of it: it is read from the check's own file, beside the trace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Met {
+    /// The trace, as a link to it at the step.
+    pub trace: Link,
+    /// The step the asking party learned at, while the trace is as it
+    /// was checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    pub says: String,
+    /// How the check's file stands: one that is out of date may be of a
+    /// contract that did not decide the cell then, or of another run.
+    pub stands: Stands,
 }
 
 /// A situation, by its state's and its view's ids.
@@ -604,7 +647,7 @@ impl Contract {
             cell,
             rule: match cell {
                 Cell::Decided { rule: id, .. } | Cell::Impossible { rule: id } => rule(id),
-                Cell::Undecided => None,
+                Cell::Undecided { .. } => None,
             },
         })
     }
@@ -648,6 +691,9 @@ pub(super) struct Drawing<'d> {
     pub root: &'d Path,
     /// A trace a record names, as a link to it.
     pub trace: &'d dyn Fn(&str) -> Link,
+    /// The cells no rule decides that checks of traces found requests
+    /// to be.
+    pub met: &'d [crate::trace::Met],
 }
 
 /// Draws the contract.
@@ -655,7 +701,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
     let table = drawing.table;
     let reached = table.reached();
     let map = drawing.map.as_ref().map(|mapped| map_note(drawing, mapped));
-    let matrix = matrix(table, &reached);
+    let matrix = matrix(table, &reached, drawing.met);
     let rules: Vec<Rule> = table
         .rules
         .iter()
@@ -778,7 +824,7 @@ fn freshness_note(drawing: &Drawing<'_>) -> FreshnessNote {
             Measured::In(_) => None,
             Measured::Nowhere { why } => Some(why.clone()),
         },
-        watched: drawing.watch.all.iter().cloned().collect(),
+        watched: drawing.watch.all.clone(),
         outside: drawing.watch.outside.iter().cloned().collect(),
     }
 }
@@ -812,28 +858,61 @@ fn when(table: &Table, cover: &Cover) -> When {
     }
 }
 
-fn matrix(table: &Table, reached: &BTreeSet<Situation>) -> Matrix {
+fn matrix(table: &Table, reached: &BTreeSet<Situation>, met: &[crate::trace::Met]) -> Matrix {
+    let met_at = |situation: Situation, event: table::EventIx| -> Vec<Met> {
+        let cell = format!("{}/{}", table.text(situation), table.events[event.0].id);
+        met.iter()
+            .filter(|met| met.cell == cell)
+            .map(|met| Met {
+                trace: Link {
+                    text: met.trace.clone(),
+                    href: Some(format!(
+                        "cox://trace/#{}{}",
+                        percent_encoded(&met.trace),
+                        met.at.map_or_else(String::new, |at| format!(":{at}"))
+                    )),
+                    missing: false,
+                },
+                step: met.at,
+                says: met.says.clone(),
+                stands: met.stands.clone(),
+            })
+            .collect()
+    };
     let named = |named: &table::Named| Named {
         id: named.id.clone(),
         name: named.name.clone(),
         unknown: named.unknown,
     };
+    let mut columns: Vec<table::EventIx> = table.events().collect();
+    columns.sort_by_key(|event| table.events[event.0].kind);
+    let mut groups: Vec<Group> = Vec::new();
+    for event in &columns {
+        let kind = table.events[event.0].kind;
+        match groups.last_mut() {
+            Some(group) if group.kind == kind => group.columns += 1,
+            _ => groups.push(Group { kind, columns: 1 }),
+        }
+    }
     Matrix {
         states: table.states.iter().map(named).collect(),
         views: table.views.iter().map(named).collect(),
         start: table.start.iter().map(|start| at(table, *start)).collect(),
-        events: table
-            .events
+        events: columns
             .iter()
-            .map(|event| Column {
-                id: event.id.clone(),
-                name: event.name.clone(),
-                kind: event.kind,
-                retries: event
-                    .retries
-                    .map(|operation| table.events[operation.0].id.clone()),
+            .map(|event| {
+                let event = &table.events[event.0];
+                Column {
+                    id: event.id.clone(),
+                    name: event.name.clone(),
+                    kind: event.kind,
+                    retries: event
+                        .retries
+                        .map(|operation| table.events[operation.0].id.clone()),
+                }
             })
             .collect(),
+        groups,
         rows: table
             .situations()
             .map(|situation| Row {
@@ -842,10 +921,12 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>) -> Matrix {
                 start: table.start.contains(&situation),
                 reached: reached.contains(&situation),
                 unknown: table.is_unknown(situation),
-                cells: table
-                    .events()
-                    .map(|event| match table.cell(situation, event) {
-                        None => Cell::Undecided,
+                cells: columns
+                    .iter()
+                    .map(|event| match table.cell(situation, *event) {
+                        None => Cell::Undecided {
+                            met: met_at(situation, *event),
+                        },
                         Some(rule) => {
                             let id = table.rules[rule.0].id.clone();
                             match &table.rules[rule.0].decision {
@@ -1233,10 +1314,13 @@ fn summary(
             match cell {
                 Cell::Decided { .. } => cells.decided += 1,
                 Cell::Impossible { .. } => cells.impossible += 1,
-                Cell::Undecided => {
+                Cell::Undecided { met } => {
                     cells.undecided += 1;
                     if row.reached {
                         cells.undecided_reached += 1;
+                    }
+                    if !met.is_empty() {
+                        cells.undecided_met += 1;
                     }
                 }
             }

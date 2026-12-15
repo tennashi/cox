@@ -117,6 +117,29 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
 }
 
 #[tokio::test]
+async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
+    let project = TempDir::new();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    };
+    write(
+        "contracts/order.json",
+        &ORDER.replace(r#""paths": ["src/orders/"]"#, r#""paths": ["./"]"#),
+    );
+    write("src/orders/service.ts", "export const place = 1;\n");
+    run_git(&project, &["init", "--quiet"]).unwrap();
+    run_git(&project, &["add", "--all"]).unwrap();
+    run_git(&project, &["commit", "--quiet", "-m", "c"]).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
+    says(
+        &answered.unwrap(),
+        &[", watching ., src/orders/service.ts."],
+    );
+}
+
+#[tokio::test]
 async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there() {
     let project = order();
     let at = |at: &'static str| {

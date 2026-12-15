@@ -3,13 +3,16 @@
 //! stale once a file its target watches changed since the record's
 //! commit, or is changed and not committed, or the target itself is not
 //! written as it was at that commit. Where that cannot be told, it is
-//! unknown, which is never fresh.
+//! unknown, which is never fresh. The files Cox writes itself are
+//! watched by no target ([`written_by_cox`]), for the page that reads a
+//! record and for the check that writes one alike.
 //!
 //! This is the one place of a contract that touches Git and the files
 //! of the checkout. A page asks every few seconds, so how the checkout
 //! stands is told first with no Git run ([`stamp`]: Git's own files, and
-//! the sizes and times of the files watched), and Git is asked only
-//! once that moved ([`facts`]), its answers kept by what the stamp was.
+//! the sizes and times of the files watched that Git does not ignore),
+//! and Git is asked only once that moved ([`facts`]), its answers kept
+//! by what the stamp was.
 //!
 //! One contract is measured in one repository: a record's commit means
 //! one thing only.
@@ -31,10 +34,14 @@ use crate::named::{Kept, Project};
 use crate::refs::Link;
 use crate::settings::DIRECTORIES;
 
-/// How many files and folders are looked at for the stamp: past that,
-/// the stamp also moves every [`COARSE`] seconds, so that a contract
-/// that watches a huge folder is told again that often, not wrongly.
-const WALKED: usize = 2000;
+/// How many of the files and folders watched are looked at each time
+/// the stamp is made, and how many more once in [`COARSE`] seconds: a
+/// change among the first is told at once, one among the rest within
+/// that long, and what one stamp costs has a bound.
+const LOOKS: Looks = Looks {
+    each: 2000,
+    rest: 50_000,
+};
 const COARSE: u64 = 30;
 
 /// How many of Git's answers are kept, those asked for last.
@@ -198,16 +205,22 @@ impl Measured {
 }
 
 /// What each item of a contract watches: files and folders, from the
-/// top of the checkout it is measured in.
+/// top of the checkout it is measured in, and [`TOP`] for all of it.
 #[derive(Debug, Default)]
 pub(super) struct Watch {
     items: BTreeMap<Item, BTreeSet<String>>,
-    /// All that any item watches.
-    pub all: BTreeSet<String>,
+    /// All that is watched, each once, in the order the contract names
+    /// it: its `paths` first, as they are written. The files watched
+    /// are looked at in this order, so what is written first is among
+    /// those looked at each time ([`LOOKS`]).
+    pub all: Vec<String>,
     /// What the contract names that is not in the checkout it is
     /// measured in, as written: not watched.
     pub outside: BTreeSet<String>,
 }
+
+/// The top of the checkout, as a path from it.
+const TOP: &str = ".";
 
 impl Watch {
     /// An item watches the contract's `paths`, its own, the file a
@@ -244,7 +257,6 @@ impl Watch {
             for file in table.states_named(Some(item)).flat_map(files_of) {
                 watch.take(&mut watched, &sites_from, file);
             }
-            watch.all.extend(watched.iter().cloned());
             watch.items.insert(item, watched);
         }
         watch
@@ -257,16 +269,19 @@ impl Watch {
             .strip_prefix("./")
             .unwrap_or(path)
             .trim_end_matches('/');
-        let tidy = if tidy == "." { "" } else { tidy };
+        let tidy = if tidy.is_empty() { TOP } else { tidy };
         let within = if from.is_empty() {
             Some(tidy)
         } else if tidy == from.trim_end_matches('/') {
-            Some("")
+            Some(TOP)
         } else {
             tidy.strip_prefix(from)
         };
         match within {
             Some(within) => {
+                if !self.all.iter().any(|all| all == within) {
+                    self.all.push(within.to_owned());
+                }
                 watched.insert(within.to_owned());
             }
             None => {
@@ -287,7 +302,7 @@ impl Watch {
 
 /// Whether `file` is `watched`, or in it.
 fn under(file: &str, watched: &str) -> bool {
-    watched.is_empty()
+    watched == TOP
         || file == watched
         || file
             .strip_prefix(watched)
@@ -296,7 +311,13 @@ fn under(file: &str, watched: &str) -> bool {
 
 /// Adds how the checkout and the files watched stand now to `sum`, with
 /// no Git run: what Git's own files say, then each watched file's size
-/// and time, a folder's all the way down.
+/// and time, a folder's all the way down, but for what Git ignores.
+///
+/// What Git ignores is left out because Git says nothing of it either:
+/// a build's folder would otherwise be most of what is looked at, and
+/// would move the stamp as it is built. A file that is committed though
+/// a `.gitignore` names it is left out with the rest, unless the
+/// contract watches it by name.
 pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
     let checkout = match measured {
         Measured::In(checkout) => checkout,
@@ -306,48 +327,128 @@ pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
         }
     };
     sum.update(&checkout.stamp.tag);
-    let mut left = WALKED;
-    for path in &watch.all {
-        walk(sum, &checkout.top.join(path), &mut left);
-    }
-    if left == 0 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |now| now.as_secs());
-        sum.update((now / COARSE).to_le_bytes());
-    }
+    let mut of = Sha256::new();
+    of.update(checkout.top.as_os_str().as_encoded_bytes());
+    of.update(format!("\0{:?}", watch.all));
+    looked(
+        sum,
+        lines(checkout, watch),
+        &format!("{:x}", of.finalize()),
+        now(),
+        LOOKS,
+    );
 }
 
-fn walk(sum: &mut Sha256, path: &Path, left: &mut usize) {
-    if *left == 0 {
-        return;
+/// How many files and folders a stamp looks at.
+#[derive(Clone, Copy)]
+struct Looks {
+    /// Each time.
+    each: usize,
+    /// After those, once in [`COARSE`] seconds.
+    rest: usize,
+}
+
+/// What the files and folders after the first [`Looks::each`] came to
+/// when they were looked at last, and when, by the checkout and what is
+/// watched in it.
+static REST: Mutex<Vec<(String, u64, String)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// How many seconds later than it is this thread takes it to be, for
+    /// the tests.
+    pub(super) static LATER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs());
+    #[cfg(test)]
+    let now = now + LATER.with(std::cell::Cell::get);
+    now
+}
+
+/// Adds `lines`, one for each file and folder watched, to `sum`: the
+/// first [`Looks::each`] as they are now, the rest as they were when
+/// looked at last, which is at most [`COARSE`] seconds ago. With
+/// nothing changed the sum is the same, however many there are: only
+/// past both bounds does it also move every [`COARSE`] seconds, so that
+/// a contract that watches so much is told again that often, not
+/// wrongly.
+fn looked(
+    sum: &mut Sha256,
+    mut lines: impl Iterator<Item = String>,
+    of: &str,
+    now: u64,
+    looks: Looks,
+) {
+    for line in lines.by_ref().take(looks.each) {
+        sum.update(line);
     }
-    *left -= 1;
-    let Ok(stat) = std::fs::symlink_metadata(path) else {
-        sum.update(format!("{}\0-\0", path.display()));
+    let Some(next) = lines.next() else {
         return;
     };
-    if stat.is_dir() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.file_name() != ".git")
-            .map(|entry| entry.path())
-            .collect();
-        entries.sort();
-        sum.update(format!("{}\0{}\0", path.display(), entries.len()));
-        for entry in entries {
-            walk(sum, &entry, left);
-        }
+    let kept = REST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(kept, at, _)| kept == of && (*at..*at + COARSE).contains(&now))
+        .map(|(_, _, rest)| rest.clone());
+    if let Some(rest) = kept {
+        sum.update(rest);
         return;
     }
-    let changed = stat
-        .modified()
-        .ok()
-        .and_then(|changed| changed.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |changed| changed.as_nanos());
-    sum.update(format!("{}\0{}\0{changed}\0", path.display(), stat.len()));
+    let mut rest = Sha256::new();
+    rest.update(next);
+    for line in lines.by_ref().take(looks.rest) {
+        rest.update(line);
+    }
+    if lines.next().is_some() {
+        rest.update((now / COARSE).to_le_bytes());
+    }
+    let rest = format!("{:x}", rest.finalize());
+    sum.update(&rest);
+    let mut memo = REST.lock().unwrap_or_else(PoisonError::into_inner);
+    memo.retain(|(kept, _, _)| kept != of);
+    memo.insert(0, (of.to_owned(), now, rest));
+    memo.truncate(KEPT);
+}
+
+/// A line for each file and folder watched that Git does not ignore, in
+/// one order, what is watched as the contract names it and a folder's
+/// files by name: a file's with its size and time.
+fn lines<'w>(checkout: &'w Checkout, watch: &'w Watch) -> impl Iterator<Item = String> + 'w {
+    watch.all.iter().flat_map(|path| {
+        let path = if path == TOP { "" } else { path };
+        ignore::WalkBuilder::new(checkout.top.join(path))
+            .hidden(false)
+            .require_git(false)
+            .filter_entry(|entry| entry.file_name() != ".git")
+            .sort_by_file_name(Ord::cmp)
+            .build()
+            .map(|entry| {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    // What is watched and is not there, or does not
+                    // read.
+                    Err(error) => return format!("{error}\0-\0"),
+                };
+                let path = entry.path().display();
+                match entry.metadata() {
+                    Ok(stat) if stat.is_dir() => format!("{path}\0/\0"),
+                    Ok(stat) => {
+                        let changed = stat
+                            .modified()
+                            .ok()
+                            .and_then(|changed| changed.duration_since(UNIX_EPOCH).ok())
+                            .map_or(0, |changed| changed.as_nanos());
+                        format!("{path}\0{}\0{changed}\0", stat.len())
+                    }
+                    Err(_) => format!("{path}\0-\0"),
+                }
+            })
+    })
 }
 
 /// What Git says of a checkout, for the records of a contract.
@@ -431,7 +532,24 @@ pub(super) fn facts(
     facts
 }
 
-/// Asks Git.
+/// Whether `file`, from the top of a checkout at `top`, is one Cox writes
+/// itself: a contract's evidence, a check's file, or a trace taken in
+/// from a history. Such a file is what was found of the code, not the
+/// code a record was verified against, so it is never watched, whatever
+/// `paths` say: a check would else make its own records stale by
+/// writing them, and committing them would make them stale again.
+fn written_by_cox(top: &Path, file: &str) -> bool {
+    let Some((folder, name)) = file.split_once('/') else {
+        return false;
+    };
+    match folder {
+        super::FOLDER => name.ends_with(super::EVIDENCE),
+        crate::trace::FOLDER => crate::trace::written_by_a_check(&top.join(folder), name),
+        _ => false,
+    }
+}
+
+/// Asks Git: of the files watched, but for those Cox writes itself.
 fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Facts {
     #[cfg(test)]
     ASKED.with(|asked| asked.set(asked.get() + 1));
@@ -442,11 +560,7 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     // Git is given each path as it is written, not as a pattern, and is
     // kept from refreshing its index as `status` would: the index is of
     // the stamp, and the page would be told again for Cox's own asking.
-    let paths: Vec<&str> = watch
-        .all
-        .iter()
-        .map(|path| if path.is_empty() { "." } else { path })
-        .collect();
+    let paths: Vec<&str> = watch.all.iter().map(String::as_str).collect();
     let with_paths = |args: &[&str]| -> Vec<String> {
         ["--no-optional-locks", "--literal-pathspecs"]
             .into_iter()
@@ -456,6 +570,10 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
             .map(str::to_owned)
             .collect()
     };
+    let watched = |mut files: BTreeSet<String>| {
+        files.retain(|file| !written_by_cox(top, file));
+        files
+    };
     let dirty = if paths.is_empty() {
         Ok(BTreeSet::new())
     } else {
@@ -463,7 +581,7 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
             top,
             &with_paths(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
         )
-        .map(|status| uncommitted(&status))
+        .map(|status| watched(uncommitted(&status)))
     };
     let since = commits
         .iter()
@@ -492,14 +610,12 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
                     let changed = if paths.is_empty() {
                         BTreeSet::new()
                     } else {
-                        git::raw(
+                        let differ = git::raw(
                             top,
                             &with_paths(&["diff", "--name-only", "-z", &full, &head]),
-                        )?
-                        .split('\0')
-                        .filter(|file| !file.is_empty())
-                        .map(str::to_owned)
-                        .collect()
+                        )?;
+                        let differ = differ.split('\0').filter(|file| !file.is_empty());
+                        watched(differ.map(str::to_owned).collect())
                     };
                     // A contract the commit had none of had none of its
                     // items either.
@@ -521,47 +637,28 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
 }
 
 /// The commit checked out where the contract is `measured`, and whether
-/// a file it watches is changed and not committed, but for `own`, the
-/// files a check writes itself: what a record of a check that runs now
-/// is to say. None where no commit can be told. Git is asked each time.
-pub(super) fn standing(
-    measured: &Measured,
-    watch: &Watch,
-    own: &[PathBuf],
-) -> Option<(String, bool)> {
+/// a file it watches is changed and not committed: what a record of a
+/// check that runs now is to say. None where no commit can be told. Git
+/// is asked each time.
+pub(super) fn standing(measured: &Measured, watch: &Watch) -> Option<(String, bool)> {
     let Measured::In(checkout) = measured else {
         return None;
     };
     let facts = asked(checkout, watch, &BTreeSet::new());
     // What Git does not tell is not known to be committed.
-    let dirty = facts.dirty.map_or(true, |files| {
-        files
-            .iter()
-            .any(|file| !own.contains(&checkout.top.join(file)))
-    });
+    let dirty = facts.dirty.map_or(true, |files| !files.is_empty());
     Some((facts.head?, dirty))
 }
 
 /// Whether a record made at `commit` still says what one made now would:
 /// no file the contract watches differs between `commit` and the commit
 /// checked out, none is changed and not committed, and the contract's
-/// items are written as they were then. The files in `own`, which the
-/// check writes itself, do not count. Git is asked each time.
-pub(super) fn unchanged_since(
-    measured: &Measured,
-    watch: &Watch,
-    commit: &str,
-    own: &[PathBuf],
-) -> bool {
+/// items are written as they were then. Git is asked each time.
+pub(super) fn unchanged_since(measured: &Measured, watch: &Watch, commit: &str) -> bool {
     let Measured::In(checkout) = measured else {
         return false;
     };
     let facts = asked(checkout, watch, &BTreeSet::from([commit.to_owned()]));
-    let others = |files: &BTreeSet<String>| {
-        files
-            .iter()
-            .all(|file| own.contains(&checkout.top.join(file)))
-    };
     let Some(Ok(since)) = facts.since.get(commit) else {
         return false;
     };
@@ -569,7 +666,9 @@ pub(super) fn unchanged_since(
         std::fs::read_to_string(checkout.top.join(file))
             .map_or_else(|_| BTreeMap::new(), |now| super::table::written(&now))
     });
-    facts.dirty.as_ref().is_ok_and(others) && others(&since.changed) && since.written == written_now
+    facts.dirty.as_ref().is_ok_and(BTreeSet::is_empty)
+        && since.changed.is_empty()
+        && since.written == written_now
 }
 
 /// Whether `commit` is written as a commit's hash, whole or cut short
@@ -664,5 +763,48 @@ impl Facts {
             );
         }
         Fresh::Fresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// The sum of `count` lines looked at at `now`, and how many of them
+    /// were read.
+    fn sum_of(of: &str, count: usize, now: u64, looks: Looks) -> (String, usize) {
+        let read = Cell::new(0);
+        let lines = (0..count).map(|line| {
+            read.set(read.get() + 1);
+            line.to_string()
+        });
+        let mut sum = Sha256::new();
+        looked(&mut sum, lines, of, now, looks);
+        (format!("{:x}", sum.finalize()), read.get())
+    }
+
+    #[test]
+    fn a_stamp_reads_no_more_than_its_bounds_and_moves_by_the_clock_only_past_them() {
+        let looks = Looks { each: 4, rest: 6 };
+        let later = COARSE + 1;
+
+        let (few, read) = sum_of("few", 4, 0, looks);
+        assert_eq!(read, 4);
+        assert_eq!(sum_of("few", 4, later, looks).0, few);
+
+        let (some, read) = sum_of("some", 10, 0, looks);
+        assert_eq!(read, 10);
+        // The rest is kept for a while, and read again after it.
+        assert_eq!(sum_of("some", 10, 1, looks), (some.clone(), 5));
+        assert_eq!(sum_of("some", 10, later, looks), (some, 10));
+
+        let (many, read) = sum_of("many", 1000, 0, looks);
+        assert_eq!(read, 12);
+        assert_eq!(sum_of("many", 1000, 1, looks), (many.clone(), 5));
+        let (moved, read) = sum_of("many", 1000, later, looks);
+        assert_eq!(read, 12);
+        assert_ne!(moved, many);
     }
 }

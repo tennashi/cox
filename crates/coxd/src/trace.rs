@@ -51,14 +51,14 @@ pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
 pub(crate) use self::checked::{
-    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled,
+    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Met, Ruled,
     Said as CheckSaid, Timed, WayJudged, before as check_before, file_of as check_file, sha256,
     text as check_text,
 };
 use self::checked::{CHECK, Hashed};
 pub use self::drawn::{
-    About, Band, BandKind, Cell, Check, Effect, Form, Is, Judged, Link, Mark, Message, Noted,
-    Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
+    About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
+    Noted, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
 use crate::named::{Project, stamp, stats, tagged};
 use crate::refs;
@@ -190,7 +190,7 @@ pub const BINDING: &str = r#"A trace is checked against the contract its `contra
 - `name` is the contract, as `show_contract` names it; a repository's trace names its repository's contract without the repository's name too.
 - `state.fact` is the fact of the trace whose truth is the contract's state. A truth's value is a state's id, or `values` gives it one; `none` is the state of a truth of `null`.
 - `view.of` is the asking party: the actor whose belief of that fact is the contract's view. A claim is a view's id, or `values` gives it one; `none` is the view of a belief of `null`, `unknown` the view of a belief that is `unknown`. A `pending` belief is no view: it says a request is in flight.
-- `events` says how the trace shows each event of the contract: `does`, what the step that takes it is called (a step's `does`, the action in ITF), whole, `*` for any run of characters, one or a list; or `loses`, for a fault: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen.
+- `events` says how the trace shows each event of the contract, a fault as well as an operation. `does` is what the step that takes it is called (a step's `does`, the action in ITF), whole, `*` for any run of characters, one or a list. A fault the trace shows as a step, such as a crash or a restart, is told this way. `loses` tells a fault by a lost message instead: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen.
 - `verdict_for` lists the invariants the trace's own `verdict` is a verdict of.
 
 What is judged is each request of the asking party, from the step it sends at to the step it learns at how it went: the situation it was sent in, by its event or by the fault that broke it, against where the contract's rule leads. Each stay in an unknown situation is judged against the contract's ways out of it.
@@ -247,7 +247,8 @@ pub struct Listing {
     pub project: String,
     pub traces: Vec<Listed>,
     /// What the page gives back as `seen`, to be told the list again
-    /// only once a file of a trace or a lens changed.
+    /// only once a file of a trace, a lens, a check or a contract
+    /// changed.
     pub tag: String,
 }
 
@@ -282,6 +283,10 @@ pub enum Glance {
         steps: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         made: Option<String>,
+        /// What its check against a contract found, if it was checked:
+        /// a second verdict beside its own, never in its place.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        check: Option<Glimpse>,
     },
     Invalid {
         /// How many problems it has, and the first.
@@ -312,6 +317,12 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
     let mut sum = Sha256::new();
     for place in &project.places {
         stamp(&mut sum, &place.within.join(FOLDER), |_| true);
+        // A check stands against its contract's file, wherever that is.
+        stamp(
+            &mut sum,
+            &place.within.join(crate::contract::FOLDER),
+            |_| true,
+        );
     }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
@@ -333,6 +344,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
                         verdict: sheet.verdict.map(|verdict| verdict.is),
                         steps: sheet.steps.len().saturating_sub(1),
                         made: sheet.about.made,
+                        check: check_of(&project, named, &read.hashed).map(|check| check.glimpse()),
                     },
                     Err(problems) => Glance::Invalid {
                         problems: problems.len(),
@@ -387,12 +399,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 &named.within,
             );
             let mut trace = drawn::finish(sheet, &atlas);
-            let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
-            let shown = project.shown(&check);
-            let contract = |name: &str| {
-                crate::contract::path_named(&project, name, named.repository.as_deref())
-            };
-            if let Some(check) = checked::shown(&check, shown, contract, &read.hashed) {
+            if let Some(check) = check_of(&project, named, &read.hashed) {
                 check.join(&mut trace);
             }
             Told::Drawn {
@@ -404,6 +411,39 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
             }
         }
     }
+}
+
+/// The check of `named`, whose files hashed as `read` when they were read
+/// just now, as its file beside it says it; none of a trace not checked.
+fn check_of(project: &Project, named: &Named, read: &[Hashed]) -> Option<Check> {
+    let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
+    let shown = project.shown(&check);
+    let contract =
+        |name: &str| crate::contract::path_named(project, name, named.repository.as_deref());
+    checked::shown(&check, shown, contract, read)
+}
+
+/// The cells no rule decides that the checks of the project's traces
+/// against the contract in `contract` found requests to be, as each
+/// check's file says it, with how that file stands now. Nothing is
+/// judged again.
+pub(crate) fn met_undecided(project: &Project, contract: &Path) -> Vec<Met> {
+    let all = named(project);
+    all.iter()
+        .flat_map(|named| {
+            let file = checked::file_of(&named.within.join(FOLDER), &named.stem);
+            let against = checked::before(&file).and_then(|check| {
+                let repository = named.repository.as_deref();
+                crate::contract::path_named(project, &check.contract.name, repository)
+            });
+            if against.is_none_or(|(path, _)| path != contract) {
+                return Vec::new();
+            }
+            let read = read(named);
+            check_of(project, named, &read.hashed)
+                .map_or_else(Vec::new, |check| check.met(&file, &named.name))
+        })
+        .collect()
 }
 
 /// The names of the traces of the project in `folder`, as [`told`] takes
@@ -865,24 +905,37 @@ fn taken_before(file: &Path, shown: &str) -> Result<Option<String>, Unobserved> 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(refused(error.to_string())),
         Ok(text) => {
-            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
-            let taken_in = before
-                .as_ref()
-                .is_some_and(|trace| trace.pointer("/about/history").is_some());
-            if !taken_in {
+            let Some(before) = taken_in(&text) else {
                 return Err(refused(
                     "the trace was not taken in from a history (it says no `about.history`): \
                      Cox writes over no trace it did not write. Take the history in under \
                      another name"
                         .to_owned(),
                 ));
-            }
-            Ok(
-                before
-                    .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned)),
-            )
+            };
+            Ok(before
+                .pointer("/about/commit")
+                .and_then(|commit| commit.as_str().map(str::to_owned)))
         }
     }
+}
+
+/// The trace `text` is, if it was taken in from a history, which it says
+/// with `about.history`.
+fn taken_in(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .filter(|trace| trace.pointer("/about/history").is_some())
+}
+
+/// Whether the file `name` of the folder `traces` is one a check writes:
+/// a check's file, or a trace taken in from a history, as the file there
+/// now says. A trace a person or a model checker wrote is not.
+pub(crate) fn written_by_a_check(traces: &Path, name: &str) -> bool {
+    name.ends_with(CHECK)
+        || matches!(traced(name), Some((_, FileForm::Cox)))
+            && std::fs::read_to_string(traces.join(name))
+                .is_ok_and(|text| taken_in(&text).is_some())
 }
 
 /// How a trace taken in from the history at `path` names it: a path

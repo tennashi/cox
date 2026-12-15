@@ -252,7 +252,7 @@ ol {
 }
 .item {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr) auto;
+  grid-template-columns: 176px minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 14px;
   padding: 10px 14px;
@@ -272,6 +272,39 @@ ol {
 }
 .item .chip {
   justify-self: start;
+}
+/* The trace's own verdict, and under it its check's against a contract:
+   a second judge's word, said smaller, which keeps its words and loses
+   its color once it is out of date. */
+.item .verdicts,
+.item .checked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.item .checked {
+  gap: 1px;
+}
+.chip.of-check {
+  padding: 0 8px 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.chip.of-check .g {
+  font-size: 11px;
+}
+.chip.of-check.out {
+  color: var(--dim);
+  border-color: var(--border-strong);
+  border-style: dashed;
+  background: none;
+}
+.item .stands {
+  padding-left: 7px;
+  color: var(--unknown);
+  font-size: 11px;
 }
 .item .main {
   display: flex;
@@ -584,6 +617,8 @@ ol {
   text-align: center;
   overflow: hidden;
 }
+/* A name breaks between its words; only a word longer than the column
+   breaks within. */
 .label span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -663,6 +698,9 @@ ol {
 .g.m-unsure,
 .g.m-doubt {
   color: var(--unknown);
+}
+.g.m-kept {
+  color: var(--ok);
 }
 .g.m-verdict.v-conformant {
   color: var(--ok);
@@ -1071,6 +1109,13 @@ ol {
   margin-top: 8px;
   font-size: 12.5px;
   overflow-wrap: anywhere;
+}
+.found.v-conformant .g,
+.mark.m-kept .g {
+  color: var(--ok);
+}
+.mark.m-kept {
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--ground));
 }
 .found.v-non_conformant .g {
   color: var(--failed);
