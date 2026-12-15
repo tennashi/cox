@@ -48,12 +48,12 @@ use sha2::{Digest as _, Sha256};
 pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed, Telling};
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
-pub(crate) use self::checked::sha256;
-use self::checked::{CHECK, Hashed};
 pub(crate) use self::checked::{
-    Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled, Said as CheckSaid, Timed,
-    WayJudged,
+    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled,
+    Said as CheckSaid, Timed, WayJudged, before as check_before, file_of as check_file, sha256,
+    text as check_text,
 };
+use self::checked::{CHECK, Hashed};
 pub use self::drawn::{
     About, Band, BandKind, Cell, Check, Effect, Form, Is, Judged, Link, Mark, Message, Noted,
     Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
@@ -164,6 +164,32 @@ A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and th
 - `messages.path` is the set or list of messages in flight: one that appears is sent, one that goes is received, or lost at an action of `lost_by`.
 - `verdict` is `{is, reason}` as a trace says it, or is read at the last state from `path`: its value's entry of `values`, else `otherwise`, else inconclusive.
 - Step 0 is the first state, labelled `start` whatever its action is called. With no `title`, and with no lens, the trace is titled by its `#meta.description`, unless that is a tool's stamp (`Created by …`), else by its name. What its `#meta` says is shown under its own keys, as `#meta.source`.
+"#;
+
+/// How a trace is bound to a contract, as a check that cannot be made
+/// for want of a binding that fits is answered.
+pub const BINDING: &str = r#"A trace is checked against the contract its `contract` key names: a key of a trace by hand, of a history's header, or of the lens of an ITF trace.
+
+"contract": {
+  "name": "order",
+  "state": { "fact": "order", "none": "absent", "values": { "o1 placed": "placed" } },
+  "view": { "of": "client", "none": "none", "unknown": "unknown", "values": { "shown": "placed" } },
+  "events": {
+    "place": { "does": ["POST /orders", "clientSend"] },
+    "retry": { "does": "retry *" },
+    "lost-answer": { "loses": "answer" },
+    "lost-request": { "loses": "request" }
+  },
+  "verdict_for": ["one-order-per-key"]
+}
+
+- `name` is the contract, as `show_contract` names it; a repository's trace names its repository's contract without the repository's name too.
+- `state.fact` is the fact of the trace whose truth is the contract's state. A truth's value is a state's id, or `values` gives it one; `none` is the state of a truth of `null`.
+- `view.of` is the asking party: the actor whose belief of that fact is the contract's view. A claim is a view's id, or `values` gives it one; `none` is the view of a belief of `null`, `unknown` the view of a belief that is `unknown`. A `pending` belief is no view: it says a request is in flight.
+- `events` says how the trace shows each event of the contract: `does`, what the step that takes it is called (a step's `does`, the action in ITF), whole, `*` for any run of characters, one or a list; or `loses`, for a fault: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen.
+- `verdict_for` lists the invariants the trace's own `verdict` is a verdict of.
+
+What is judged is each request of the asking party, from the step it sends at to the step it learns at how it went: the situation it was sent in, by its event or by the fault that broke it, against where the contract's rule leads. Each stay in an unknown situation is judged against the contract's ways out of it.
 "#;
 
 /// What the Trace page, and `show_trace`, are told of one trace.
@@ -577,13 +603,6 @@ fn read(named: &Named) -> Read {
 
 /// Why a trace cannot be checked.
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) enum Unobserved {
     /// The project has no trace of the name: the names it has.
     Missing { names: Vec<String> },
@@ -602,13 +621,6 @@ pub(crate) enum Unobserved {
 ///
 /// When there is no such trace, it does not read, or it names no
 /// contract.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobserved> {
     let all = named(project);
     let Some(named) = project.find(&all, name, |named| &named.name) else {
@@ -655,13 +667,6 @@ fn seen(project: &Project, named: &Named, read: Read) -> Result<Observed, Unobse
 }
 
 /// A history read as the trace it is to be, before anything is written.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) struct Taken {
     named: Named,
     history: history::History,
@@ -680,13 +685,6 @@ pub(crate) struct Taken {
 /// name a trace's file can have, and when the trace's file is there and
 /// was not taken in from a history: Cox writes over no trace a person,
 /// or another tool, wrote.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) fn take_in(
     project: &Project,
     name: &str,
@@ -782,13 +780,6 @@ pub(crate) fn take_in(
     })
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 impl Taken {
     /// The trace's file.
     pub fn file(&self) -> &Path {
@@ -808,11 +799,6 @@ impl Taken {
     /// What was left out of it, for the caller to be told.
     pub fn notes(&self) -> &[String] {
         &self.history.notes
-    }
-
-    /// Whether the history says the commit it was made at.
-    pub fn says_commit(&self) -> bool {
-        self.history.says_commit()
     }
 
     /// The trace's text, with `commit` as the commit it was made at

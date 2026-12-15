@@ -4,14 +4,6 @@
 //! nothing: the door of `cox --check` writes what [`super::evidence::replaced`]
 //! answers.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
-
 use std::path::{Path, PathBuf};
 
 use super::evidence::{New, Said};

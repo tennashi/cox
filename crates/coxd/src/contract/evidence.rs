@@ -264,13 +264,6 @@ pub(crate) const BY: &str = "cox check";
 
 /// The records one check writes, and replaces the next time it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) enum Key {
     /// Those of the check of a trace, as the records name it.
     Trace(String),
@@ -391,13 +384,6 @@ fn word(of: impl Serialize) -> String {
 ///
 /// When the text is no `{"records": [...]}` and nothing else: Cox
 /// writes over nothing it cannot read.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) fn replaced(
     text: Option<&str>,
     key: &Key,

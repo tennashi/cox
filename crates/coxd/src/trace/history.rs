@@ -342,7 +342,7 @@ impl History {
     }
 
     /// Whether the header says the commit it was made at.
-    pub fn says_commit(&self) -> bool {
+    fn says_commit(&self) -> bool {
         self.about
             .iter()
             .any(|(key, value)| key == "commit" && value.starts_with('"'))

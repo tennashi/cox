@@ -75,7 +75,6 @@ fn a_history_is_taken_in_as_a_trace_with_its_lines_as_they_were_written() {
     );
     assert_eq!(taken.from(), ["target/histories/lost-answer.jsonl"]);
     assert_eq!((taken.steps(), taken.notes().len()), (7, 0));
-    assert!(!taken.says_commit());
 
     let (text, seen) = taken.observed(&project.of(), Some("9c1e5a0d")).unwrap();
     let lines = lines();
@@ -135,20 +134,15 @@ fn the_same_lines_give_the_same_trace_at_the_commit_the_history_says_or_the_one_
     let project = Project::new();
     let text = |history: &str, commit: Option<&str>| {
         let taken = project.taken("order", &[("h.jsonl", history)]);
-        (
-            taken.says_commit(),
-            taken.observed(&project.of(), commit).unwrap().0,
-        )
+        taken.observed(&project.of(), commit).unwrap().0
     };
     assert_eq!(text(LOST, Some("9c1e5a0d")), text(LOST, Some("9c1e5a0d")));
     let about = |text: &str| serde_json::from_str::<Value>(text).unwrap()["about"].clone();
     // Given none, as where no commit can be told, it says none.
-    assert_eq!(about(&text(LOST, None).1)["commit"], Value::Null);
+    assert_eq!(about(&text(LOST, None))["commit"], Value::Null);
     // The commit a history says is the one it was made at.
     let said = LOST.replacen(r#""about":{"#, r#""about":{"commit":"3a4fe4ef","#, 1);
-    let (says, text) = text(&said, Some("9c1e5a0d"));
-    assert!(says);
-    assert_eq!(about(&text)["commit"], "3a4fe4ef");
+    assert_eq!(about(&text(&said, Some("9c1e5a0d")))["commit"], "3a4fe4ef");
 }
 
 #[test]

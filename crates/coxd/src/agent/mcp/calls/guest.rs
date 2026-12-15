@@ -101,6 +101,8 @@ mod tests {
             "show_markdown",
             "show_trace",
             "show_contract",
+            "check_trace",
+            "record_mutation",
             "mac_window_click",
             "android_tap",
             "no_such_tool",

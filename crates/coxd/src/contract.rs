@@ -53,7 +53,7 @@ use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-pub(crate) use self::bound::path_named;
+pub(crate) use self::bound::{Bound, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
@@ -62,9 +62,12 @@ pub use self::drawn::{
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
+pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced};
 pub use self::evidence::{Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Why};
+pub use self::judge::Given;
+pub(crate) use self::judge::Walk;
 pub use self::recovery::By;
 pub use self::table::Kind;
 use crate::map::writers::{self, Writers};

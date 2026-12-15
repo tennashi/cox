@@ -10,14 +10,6 @@
 //! makes the whole inconclusive and reaches no record: nothing is
 //! conformant unless a decided cell was seen to lead where it says.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that calls the judge comes with `cox --check`"
-    )
-)]
-
 use std::collections::BTreeMap;
 
 use super::recovery::Via;

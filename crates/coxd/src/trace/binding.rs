@@ -232,13 +232,6 @@ fn matches(pattern: &str, text: &str) -> bool {
 /// who else waits on it; the messages; how its times count; and its own
 /// say. There is one only for a trace with a binding.
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) struct Observed {
     /// As `show_trace` names it.
     pub name: String,
@@ -268,13 +261,6 @@ pub(crate) struct Observed {
 impl Observed {
     /// The file that carries the binding: the lens, of a trace seen
     /// through one.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the door that checks a trace comes with `cox --check`"
-        )
-    )]
     pub fn carrier(&self) -> &str {
         self.files.last().map_or("", |file| file.file.as_str())
     }

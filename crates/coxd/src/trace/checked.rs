@@ -27,13 +27,6 @@ pub(crate) fn file_of(traces: &Path, stem: &str) -> PathBuf {
 }
 
 /// The text of a check's file: the same for the same check.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) fn text(check: &CheckFile) -> String {
     let mut text = serde_json::to_string_pretty(check).unwrap_or_default();
     text.push('\n');
@@ -41,13 +34,6 @@ pub(crate) fn text(check: &CheckFile) -> String {
 }
 
 /// The check in `file` as it was written, if there is one that reads.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the door that checks a trace comes with `cox --check`"
-    )
-)]
 pub(crate) fn before(file: &Path) -> Option<CheckFile> {
     serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }
