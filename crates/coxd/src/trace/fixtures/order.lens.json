@@ -63,5 +63,16 @@
       "0": { "is": "inconclusive", "reason": "The run placed no order, so it says nothing of retries." }
     },
     "otherwise": { "is": "non_conformant", "reason": "Key k1 holds more than one order." }
+  },
+  "contract": {
+    "name": "order",
+    "state": { "fact": "order" },
+    "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": {
+      "place": { "does": "clientSend" },
+      "retry": { "does": "clientRetry" },
+      "lost-answer": { "loses": "answer" },
+      "lost-request": { "loses": "request" }
+    }
   }
 }

@@ -408,6 +408,7 @@ fn marks(trace: &Trace, at: usize) -> Vec<String> {
                 _ => None,
             })),
             Mark::Verdict => said.push("the verdict's step".to_owned()),
+            Mark::Breach | Mark::Doubt => {}
         }
     }
     said

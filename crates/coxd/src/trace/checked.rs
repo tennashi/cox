@@ -5,14 +5,199 @@
 //! contract, and of what was given: it says no time and no commit, so
 //! that the same check writes the same file.
 
-#![expect(
-    dead_code,
-    reason = "the file's form, which the check's door writes and the trace's reader reads"
-)]
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
-use super::drawn::Judged;
+use super::drawn::{Judged, Mark, Trace};
+
+/// What a check's file ends in. Never a trace.
+pub(super) const CHECK: &str = ".check.json";
+
+/// The hash of `bytes`, as a check's file writes it.
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// The file of the check of the trace whose file's name, without what
+/// it ends in, is `stem`, in the folder `traces`.
+pub(crate) fn file_of(traces: &Path, stem: &str) -> PathBuf {
+    traces.join(format!("{stem}{CHECK}"))
+}
+
+/// The text of a check's file: the same for the same check.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) fn text(check: &CheckFile) -> String {
+    let mut text = serde_json::to_string_pretty(check).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// The check in `file` as it was written, if there is one that reads.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) fn before(file: &Path) -> Option<CheckFile> {
+    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// What the page, and `show_trace`, are told of a trace's check: what
+/// its file says, and how the file stands against the trace and the
+/// contract as they are now. Nothing of it is worked out again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Check {
+    /// Its file, from the project's folder.
+    pub file: String,
+    pub stands: Stands,
+    /// The contract it was checked against, as the trace names it; none
+    /// of a file that does not read, as the three below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is: Option<Judged>,
+    /// The step of the verdict, while the trace is as it was checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Each step it judged that is not conformant, while the trace is as
+    /// it was checked: a step's number means another step once it is not.
+    pub steps: Vec<Noted>,
+}
+
+/// A step a check found a breach at, or could not tell at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Noted {
+    pub at: usize,
+    pub is: Judged,
+    pub says: String,
+}
+
+/// How a check's file stands against what it was made from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Stands {
+    /// The trace, its lens and the contract are as they were checked.
+    Current,
+    /// One of them changed since.
+    Stale { trace: bool, contract: bool },
+    /// It cannot be told: the file does not read, or the contract's is
+    /// gone.
+    Unknown { why: String },
+}
+
+/// The check in `file`, beside a trace of the folder `within` whose
+/// files hashed as `read` when they were read just now, as the page is
+/// told it; none when there is no such file. `shown` is how the file is
+/// named to the human.
+pub(super) fn shown(file: &Path, shown: String, within: &Path, read: &[Hashed]) -> Option<Check> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => return Some(Check::unreadable(shown, &error)),
+    };
+    let check: CheckFile = match serde_json::from_str(&text) {
+        Ok(check) => check,
+        Err(error) => return Some(Check::unreadable(shown, &error)),
+    };
+    let trace = check.trace != read;
+    let stands = match std::fs::read(within.join(&check.contract.file)) {
+        Ok(bytes) => {
+            let contract = sha256(&bytes) != check.contract.sha256;
+            if trace || contract {
+                Stands::Stale { trace, contract }
+            } else {
+                Stands::Current
+            }
+        }
+        Err(_) => Stands::Unknown {
+            why: format!("{} is gone, or does not read", check.contract.file),
+        },
+    };
+    let judged = check
+        .exercises
+        .iter()
+        .map(|exercise| (exercise.at, exercise.is, &exercise.says))
+        .chain(check.ways.iter().map(|way| (way.at, way.is, &way.says)))
+        .chain(
+            check
+                .given
+                .iter()
+                .map(|given| (given.at, given.is, &given.says)),
+        )
+        .filter(|(_, is, _)| *is != Judged::Conformant);
+    let findings = check
+        .findings
+        .iter()
+        .map(|finding| (finding.at, Judged::Inconclusive, &finding.says));
+    let mut steps: Vec<Noted> = judged
+        .chain(findings)
+        .filter_map(|(at, is, says)| {
+            Some(Noted {
+                at: at?,
+                is,
+                says: says.clone(),
+            })
+        })
+        .collect();
+    steps.sort_by_key(|noted| noted.at);
+    // Step numbers are the checked trace's: of another, they mark nothing.
+    let marks = !trace && !matches!(stands, Stands::Unknown { .. });
+    Some(Check {
+        file: shown,
+        stands,
+        contract: Some(check.contract.name),
+        is: Some(check.verdict.is),
+        at: check.verdict.at.filter(|_| marks),
+        reason: Some(check.verdict.reason),
+        steps: if marks { steps } else { Vec::new() },
+    })
+}
+
+impl Check {
+    fn unreadable(file: String, why: &dyn std::fmt::Display) -> Self {
+        Self {
+            file,
+            stands: Stands::Unknown {
+                why: format!("the check's file does not read: {why}"),
+            },
+            contract: None,
+            is: None,
+            at: None,
+            reason: None,
+            steps: Vec::new(),
+        }
+    }
+
+    /// Joins the check into `trace` as it is drawn: the steps it judged
+    /// are marked, and the page is told the rest as it is.
+    pub(super) fn join(self, trace: &mut Trace) {
+        for noted in &self.steps {
+            let mark = match noted.is {
+                Judged::NonConformant => Mark::Breach,
+                Judged::Inconclusive => Mark::Doubt,
+                Judged::Conformant => continue,
+            };
+            if let Some(step) = trace.steps.get_mut(noted.at)
+                && !step.marks.contains(&mark)
+            {
+                step.marks.push(mark);
+            }
+        }
+        trace.check = Some(self);
+    }
+}
 
 /// What a check found, as its file has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::testing::TempDir;
 
+mod check;
+
 const ORDER: &str = include_str!("fixtures/order-commit-lost.json");
 const LEASE: &str = include_str!("fixtures/lease-takeover.json");
 const ITF: &str = include_str!("fixtures/order.itf.json");

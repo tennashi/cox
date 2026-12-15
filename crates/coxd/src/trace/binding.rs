@@ -5,16 +5,132 @@
 //! The binding's words are the contract's, which the contract's judge
 //! reads (see [`crate::contract`]): here they are still words.
 
-#![expect(
-    dead_code,
-    reason = "what a check's door reads of a trace, which comes with the trace's reader"
-)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use serde::Deserialize;
+
 use super::checked::Hashed;
-use super::drawn::Verdict;
+use super::drawn::{BandKind, Belief, Held, Sheet, Verdict, unordered};
+
+/// A binding, as a trace's or a lens's file has it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BindingSaid {
+    name: String,
+    state: StateSaid,
+    view: ViewSaid,
+    #[serde(default)]
+    events: BTreeMap<String, TellingSaid>,
+    #[serde(default)]
+    verdict_for: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateSaid {
+    fact: String,
+    none: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewSaid {
+    of: String,
+    none: Option<String>,
+    unknown: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TellingSaid {
+    does: Option<Labels>,
+    loses: Option<Lost>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum Labels {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl BindingSaid {
+    /// The fact and the actor the binding is of.
+    pub fn of(&self) -> (&str, &str) {
+        (&self.state.fact, &self.view.of)
+    }
+
+    /// The binding against its trace, which has `facts` and `actors`.
+    ///
+    /// # Errors
+    ///
+    /// Every problem of its form, each with where it is in the file.
+    pub fn read(&self, facts: &[&str], actors: &[&str]) -> Result<Binding, Vec<String>> {
+        let mut problems = Vec::new();
+        if self.name.trim().is_empty() {
+            problems.push("contract.name: a binding names its contract".to_owned());
+        }
+        let (fact, party) = self.of();
+        if !facts.contains(&fact) {
+            problems.push(format!("contract.state.fact: no fact `{fact}`"));
+        }
+        if !actors.contains(&party) {
+            problems.push(format!("contract.view.of: no actor `{party}`"));
+        }
+        let mut events = Vec::new();
+        for (id, said) in &self.events {
+            let telling = match (&said.does, said.loses) {
+                (Some(does), None) => {
+                    let labels = match does {
+                        Labels::One(label) => vec![label.clone()],
+                        Labels::Many(labels) => labels.clone(),
+                    };
+                    if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
+                        problems.push(format!(
+                            "contract.events.{id}.does: say what the step that takes it is \
+                 called, `*` for any run of characters"
+                        ));
+                    }
+                    Telling::Does(labels)
+                }
+                (None, Some(lost)) => Telling::Loses(lost),
+                (does, _) => {
+                    problems.push(format!(
+                        "contract.events.{id}: an event is told by `does` or by `loses`, one of \
+                 them: it says {}",
+                        if does.is_some() { "both" } else { "neither" }
+                    ));
+                    continue;
+                }
+            };
+            events.push((id.clone(), telling));
+        }
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        Ok(Binding {
+            contract: self.name.clone(),
+            fact: fact.to_owned(),
+            party: party.to_owned(),
+            state: Words {
+                none: self.state.none.clone(),
+                values: self.state.values.clone(),
+            },
+            view: ViewWords {
+                none: self.view.none.clone(),
+                unknown: self.view.unknown.clone(),
+                values: self.view.values.clone(),
+            },
+            events,
+            verdict_for: self.verdict_for.clone(),
+        })
+    }
+}
 
 /// A binding read against its trace: the contract's words, still words.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,7 +179,8 @@ pub(crate) enum Telling {
     Loses(Lost),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Lost {
     /// Every message of the request was lost, none delivered.
     Request,
@@ -108,6 +225,13 @@ fn matches(pattern: &str, text: &str) -> bool {
 /// who else waits on it; the messages; how its times count; and its own
 /// say. There is one only for a trace with a binding.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
 pub(crate) struct Observed {
     /// As `show_trace` names it.
     pub name: String,
@@ -137,6 +261,13 @@ pub(crate) struct Observed {
 impl Observed {
     /// The file that carries the binding: the lens, of a trace seen
     /// through one.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the door that checks a trace comes with `cox --check`"
+        )
+    )]
     pub fn carrier(&self) -> &str {
         self.files.last().map_or("", |file| file.file.as_str())
     }
@@ -189,6 +320,101 @@ pub(crate) enum Clock {
     Ticks,
     /// It says no times.
     Untimed,
+}
+
+/// What a check reads of `sheet` through `binding`: its steps, its
+/// messages, and how its times count. The fact and the actor the
+/// binding names are the sheet's: the reader saw to it.
+pub(super) fn observe(sheet: &Sheet, binding: &Binding) -> (Vec<Seen>, Vec<Carried>, Clock) {
+    let steps = sheet.steps.len();
+    let truth = sheet
+        .bands
+        .iter()
+        .filter(|band| band.kind == BandKind::Truth)
+        .flat_map(|band| &band.rows)
+        .find(|row| row.id == binding.fact)
+        .and_then(|row| match &row.held {
+            Held::Values(values) => Some(values.as_slice()),
+            Held::Beliefs(_) => None,
+        });
+    let lanes = || {
+        sheet
+            .bands
+            .iter()
+            .filter(|band| band.kind == BandKind::Lane)
+    };
+    let beliefs_of = |lane: &str| {
+        let rows = lanes()
+            .filter(|band| band.id == lane)
+            .flat_map(|band| &band.rows);
+        let row = rows.into_iter().find(|row| row.id == binding.fact);
+        row.and_then(|row| match &row.held {
+            Held::Beliefs(beliefs) => Some(beliefs.as_slice()),
+            Held::Values(_) => None,
+        })
+    };
+    let believed = beliefs_of(&binding.party);
+    let others: Vec<(&str, &[Belief])> = lanes()
+        .filter(|band| band.id != binding.party)
+        .filter_map(|band| Some((band.id.as_str(), beliefs_of(&band.id)?)))
+        .collect();
+    let timed = sheet.steps.iter().any(|step| step.time.is_some());
+    // A date is counted in seconds. A smaller unit is divided, which
+    // gives the nearest number to what was written: `1003` us is 1.003 ms.
+    let (clock, by, over) = match sheet.unit.as_deref() {
+        Some("tick") => (Clock::Ticks, 1.0, 1.0),
+        Some("s") | None if timed => (Clock::Millis, 1000.0, 1.0),
+        Some("us") => (Clock::Millis, 1.0, 1e3),
+        Some("ns") => (Clock::Millis, 1.0, 1e6),
+        Some(_) => (Clock::Millis, 1.0, 1.0),
+        None => (Clock::Untimed, 1.0, 1.0),
+    };
+    let millis = |at: f64| at * by / over;
+    let seen = (0..steps)
+        .map(|n| {
+            let step = &sheet.steps[n];
+            Seen {
+                label: step.label.clone(),
+                by: step.by.clone(),
+                time: step
+                    .time
+                    .as_ref()
+                    .filter(|_| clock == Clock::Millis)
+                    .map(|time| (millis(time.earliest), millis(time.latest))),
+                unordered: n > 0 && unordered(sheet, n),
+                truth: truth.and_then(|truth| truth.get(n).cloned().flatten()),
+                belief: match believed.and_then(|beliefs| beliefs.get(n)) {
+                    None | Some(Belief::None) => Believed::Nothing,
+                    Some(Belief::Claims(claim)) => Believed::Claims(claim.clone()),
+                    Some(Belief::Pending(_)) => Believed::Pending,
+                    Some(Belief::Unknown(_)) => Believed::Unknown,
+                },
+                waiting: others
+                    .iter()
+                    .filter(|(_, beliefs)| {
+                        matches!(
+                            beliefs.get(n),
+                            Some(Belief::Pending(_) | Belief::Unknown(_))
+                        )
+                    })
+                    .map(|(lane, _)| (*lane).to_owned())
+                    .collect(),
+            }
+        })
+        .collect();
+    let messages = sheet
+        .messages
+        .iter()
+        .map(|message| Carried {
+            id: message.id.clone(),
+            from: message.from.clone(),
+            to: message.to.clone(),
+            sent: message.sent,
+            delivered: message.delivered.clone(),
+            lost: message.lost,
+        })
+        .collect();
+    (seen, messages, clock)
 }
 
 #[cfg(test)]

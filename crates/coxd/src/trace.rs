@@ -29,9 +29,7 @@
 //! points at on the Map and in the code [`crate::refs`]'s, which
 //! contracts share.
 
-#[cfg(test)]
 mod binding;
-#[cfg(test)]
 mod checked;
 mod cox;
 mod drawn;
@@ -46,18 +44,17 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed, Telling};
 #[cfg(test)]
-pub(crate) use self::binding::{
-    Believed, Binding, Carried, Clock, Lost, Observed, Seen, Telling, ViewWords, Words,
-};
-#[cfg(test)]
+pub(crate) use self::binding::{Seen, ViewWords, Words};
+use self::checked::{CHECK, Hashed};
 pub(crate) use self::checked::{
     Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled, Said as CheckSaid, Timed,
     WayJudged,
 };
 pub use self::drawn::{
-    About, Band, BandKind, Cell, Effect, Form, Is, Judged, Link, Mark, Message, Place, Row, Said,
-    Source, Step, Time, Trace, Verdict,
+    About, Band, BandKind, Cell, Check, Effect, Form, Is, Judged, Link, Mark, Message, Noted,
+    Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
 use crate::named::{Project, stamp, stats, tagged};
 use crate::refs;
@@ -357,12 +354,18 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 named.repository.as_deref(),
                 &named.within,
             );
+            let mut trace = drawn::finish(sheet, &atlas);
+            let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
+            let shown = project.shown(&check);
+            if let Some(check) = checked::shown(&check, shown, &named.within, &read.hashed) {
+                check.join(&mut trace);
+            }
             Told::Drawn {
                 name,
                 file,
                 lens,
                 tag,
-                trace: Box::new(drawn::finish(sheet, &atlas)),
+                trace: Box::new(trace),
             }
         }
     }
@@ -405,6 +408,9 @@ enum FileForm {
 struct Read {
     sheet: Result<drawn::Sheet, Vec<String>>,
     lens: Option<PathBuf>,
+    /// The files read, the trace's then its lens's, each from the folder
+    /// that holds `traces`, with the hash of the bytes that were read.
+    hashed: Vec<Hashed>,
 }
 
 /// The project's trace files: its own by name, then each repository's,
@@ -446,13 +452,24 @@ fn named(project: &Project) -> Vec<Named> {
 }
 
 /// The tag of `named` as it is drawn now: another once its file, a file
-/// of its name, a lens of its folder or a map of the project changed. It
-/// is told from the files' sizes and times, with none read.
+/// of its name, a lens of its folder, its check, a contract of the
+/// project or a map of the project changed. It is told from the files'
+/// sizes and times, with none read.
 fn tag(project: &Project, named: &Named) -> String {
     let mut sum = Sha256::new();
     stamp(&mut sum, &named.within.join(FOLDER), |file| {
-        file.ends_with(LENS) || traced(file).is_some_and(|(stem, _)| stem == named.stem)
+        file.ends_with(LENS)
+            || file.strip_suffix(CHECK) == Some(&named.stem)
+            || traced(file).is_some_and(|(stem, _)| stem == named.stem)
     });
+    // A check stands against its contract's file, wherever that is.
+    for place in &project.places {
+        stamp(
+            &mut sum,
+            &place.within.join(crate::contract::FOLDER),
+            |_| true,
+        );
+    }
     project.stamp_maps(&mut sum);
     tagged(sum)
 }
@@ -464,9 +481,10 @@ fn files(within: &Path) -> BTreeMap<String, (u64, u128)> {
 }
 
 /// The trace a file named `file` is, by the name it has within its
-/// folder, and its form; none for a lens, and for what is no JSON.
+/// folder, and its form; none for a lens, for a check's result, and for
+/// what is no JSON.
 fn traced(file: &str) -> Option<(&str, FileForm)> {
-    if file.ends_with(LENS) {
+    if file.ends_with(LENS) || file.ends_with(CHECK) {
         return None;
     }
     let (stem, form) = match file.strip_suffix(ITF) {
@@ -508,8 +526,15 @@ fn lens_of(named: &Named) -> Result<Option<PathBuf>, String> {
 /// Reads `named` into a sheet, with every problem when it does not read:
 /// those of a lens after its file's name.
 fn read(named: &Named) -> Read {
-    let text = |file: &Path| {
-        std::fs::read_to_string(file).map_err(|error| vec![format!("{}: {error}", named_of(file))])
+    let mut hashed = Vec::new();
+    let mut text = |file: &Path| {
+        let text = std::fs::read_to_string(file)
+            .map_err(|error| vec![format!("{}: {error}", named_of(file))])?;
+        hashed.push(Hashed {
+            file: format!("{FOLDER}/{}", named_of(file)),
+            sha256: checked::sha256(text.as_bytes()),
+        });
+        Ok(text)
     };
     let mut lens = None;
     let sheet = match (&named.clash, named.form) {
@@ -541,7 +566,83 @@ fn read(named: &Named) -> Read {
             sheet
         }),
         lens,
+        hashed,
     }
+}
+
+/// Why a trace cannot be checked.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) enum Unobserved {
+    /// The project has no trace of the name: the names it has.
+    Missing { names: Vec<String> },
+    /// Its file, or its lens, does not read: the file, from the
+    /// project's folder, and every problem.
+    Unreadable { file: String, problems: Vec<String> },
+    /// It reads, and says no `contract`: where one is to be written, from
+    /// the project's folder, or none for ITF with no lens.
+    Unbound { file: String, lens: Option<String> },
+}
+
+/// The trace named `name` as a check sees it: through its binding, with
+/// the hashes of the bytes read.
+///
+/// # Errors
+///
+/// When there is no such trace, it does not read, or it names no
+/// contract.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobserved> {
+    let all = named(project);
+    let Some(named) = project.find(&all, name, |named| &named.name) else {
+        return Err(Unobserved::Missing {
+            names: all.into_iter().map(|named| named.name).collect(),
+        });
+    };
+    let read = read(named);
+    let file = project.shown(&named.file);
+    let sheet = read.sheet.map_err(|problems| Unobserved::Unreadable {
+        file: file.clone(),
+        problems,
+    })?;
+    let Some(binding) = sheet.binding.clone() else {
+        return Err(Unobserved::Unbound {
+            file,
+            lens: read.lens.as_deref().map(|lens| project.shown(lens)),
+        });
+    };
+    let (steps, messages, clock) = binding::observe(&sheet, &binding);
+    let status = sheet
+        .about
+        .said
+        .iter()
+        .find(|said| said.name == "#meta.status");
+    Ok(Observed {
+        name: named.name.clone(),
+        local: named.stem.clone(),
+        files: read.hashed,
+        binding,
+        steps,
+        messages,
+        clock,
+        verdict: sheet.verdict,
+        commit: sheet.about.commit,
+        status: status.map(|said| said.value.clone()),
+        within: named.within.clone(),
+        repository: named.repository.clone(),
+    })
 }
 
 /// The name of `file` within its folder.

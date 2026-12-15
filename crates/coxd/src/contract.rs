@@ -37,7 +37,6 @@
 mod drawn;
 mod evidence;
 mod fresh;
-#[cfg(test)]
 mod judge;
 mod recovery;
 mod table;
