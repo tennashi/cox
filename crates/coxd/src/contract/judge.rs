@@ -311,7 +311,10 @@ struct Request {
     /// Its own event's cell is impossible, which was judged as it was
     /// taken.
     judged: bool,
-    /// What the party sent, and what was sent to it since.
+    /// What the party sent, and what was sent to it since by an actor
+    /// that received a message of the request: its answers. What another
+    /// actor sends the party, as a proxy that answers 504 in the place
+    /// of an answer it lost, is no answer of the request.
     requests: Vec<usize>,
     answers: Vec<usize>,
     /// The faults a step told since, each with its step.
@@ -489,12 +492,22 @@ impl<'w> Walking<'w> {
         match std::mem::replace(&mut self.asking, Asking::Idle) {
             Asking::Open(mut request) => {
                 let party = self.party();
-                let to_party = seen.messages.iter().enumerate();
-                request.answers.extend(
-                    to_party
-                        .filter(|(_, message)| message.sent == n && message.to == party)
-                        .map(|(at, _)| at),
-                );
+                let reached = |actor: &str| {
+                    request.requests.iter().any(|at| {
+                        let message = self.message(*at);
+                        message.to == actor && message.delivered.iter().any(|step| *step <= n)
+                    })
+                };
+                let answers: Vec<usize> = seen
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, message)| {
+                        message.sent == n && message.to == party && reached(&message.from)
+                    })
+                    .map(|(at, _)| at)
+                    .collect();
+                request.answers.extend(answers);
                 for (event, telling) in &self.bound.told {
                     if telling.does(&step.label) {
                         request.told.push((*event, n));
@@ -568,17 +581,25 @@ impl<'w> Walking<'w> {
         self.sent += 1;
         let seen = self.seen;
         let step = &seen.steps[n];
-        let before = if step.unordered && self.moved(n - 1) {
+        // A change of the truth just before the send, or just after it,
+        // in an order that is not known, may have been either side of it.
+        let next = n + 1;
+        let uncertain = if step.unordered && self.moved(n - 1) {
+            Some(n - 1)
+        } else if seen.steps.get(next).is_some_and(|after| after.unordered) && self.moved(next) {
+            Some(next)
+        } else {
+            None
+        };
+        let before = if let Some(with) = uncertain {
             Err((
                 FindingIs::BeforeUncertain,
                 format!(
-                    "which of step {n} ({}) and step {} ({}) came first is not known, and step \
-                     {} changes the truth of {}: the situation the request was sent in may be \
-                     either",
+                    "which of step {n} ({}) and step {with} ({}) came first is not known, and \
+                     step {with} changes the truth of {}: the situation the request was sent \
+                     in may be either",
                     step.label,
-                    n - 1,
-                    self.label(n - 1),
-                    n - 1,
+                    self.label(with),
                     seen.binding.fact
                 ),
             ))
@@ -678,9 +699,30 @@ impl<'w> Walking<'w> {
         faults
     }
 
+    /// A loss that kept `request` from going through by the step `c`, as
+    /// the faults of [`Self::faults`] are told, whatever the binding
+    /// says: a message of a request none of whose messages came in, or
+    /// an answer of one none of whose answers came. A lost copy of a
+    /// message that came is no such loss.
+    fn lost_by(&self, request: &Request, c: usize) -> Option<&'w Carried> {
+        let came = |at: &usize| self.message(*at).delivered.iter().any(|step| *step <= c);
+        let lost = |at: &&usize| self.message(**at).lost.is_some_and(|step| step <= c);
+        let lost = if request.requests.iter().any(came) {
+            if request.answers.iter().any(came) {
+                None
+            } else {
+                request.answers.iter().find(lost)
+            }
+        } else {
+            request.requests.iter().find(lost)
+        };
+        lost.map(|at| self.message(*at))
+    }
+
     /// What makes the "after" of `request`, closed at the step `c`,
-    /// doubtful, if anything.
-    fn doubt(&self, request: &Request, c: usize) -> Option<(Ruled, String)> {
+    /// doubtful, if anything. `fault` is the step of the fault that broke
+    /// it, if one did.
+    fn doubt(&self, request: &Request, c: usize, fault: Option<usize>) -> Option<(Ruled, String)> {
         let party = self.party();
         let messages = || request.requests.iter().chain(&request.answers);
         let flying = messages().map(|at| self.message(*at)).find(|message| {
@@ -693,6 +735,19 @@ impl<'w> Walking<'w> {
                 format!(
                     "{party} learns at step {c} while {} is still on its way: what it does \
                      later is no part of the cell",
+                    message.id
+                ),
+            ));
+        }
+        if fault.is_none()
+            && let Some(message) = self.lost_by(request, c)
+        {
+            let lost = message.lost.unwrap_or(c);
+            return Some((
+                Ruled::LostUnbound,
+                format!(
+                    "{} is lost at step {lost}, and the binding's `events` show no fault for \
+                     it: the request is not the cell of its own event",
                     message.id
                 ),
             ));
@@ -740,7 +795,19 @@ impl<'w> Walking<'w> {
         let sent = self.label(s);
         let faults = self.faults(request, c);
         let timed_out = self.seen.steps[c].belief == Believed::Unknown && !self.receives(c);
+        let lost = self.lost_by(request, c);
         let (at, is, says) = match (faults.as_slice(), request.event) {
+            ([], _) if timed_out && lost.is_some() => (
+                c,
+                FindingIs::TimeoutWithoutFault,
+                format!(
+                    "{party} gives up at step {c} ({}) on its request of step {s} ({sent}), and \
+                     {} is lost, but the binding's `events` show no fault for it: the cell is \
+                     not known",
+                    self.label(c),
+                    lost.map_or("", |message| message.id.as_str())
+                ),
+            ),
             ([], _) if timed_out => (
                 c,
                 FindingIs::TimeoutWithoutFault,
@@ -873,7 +940,7 @@ impl<'w> Walking<'w> {
                 let wanted = table.text(expected);
                 let after = self.placed[c].clone();
                 let observed = after.as_ref().ok().map(|after| table.text(*after));
-                let (why, tail) = match (self.doubt(request, c), after) {
+                let (why, tail) = match (self.doubt(request, c, fault), after) {
                     (Some((why, doubt)), _) => (why, doubt),
                     (None, Err(what)) => (
                         Ruled::AfterUnmapped,

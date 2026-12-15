@@ -280,6 +280,10 @@ pub(crate) enum Ruled {
     /// A message of the request was neither delivered nor lost when the
     /// party learned.
     InFlight,
+    /// A message of the request, or an answer of it, was lost, and the
+    /// binding shows no fault for it: the request's own rule is not the
+    /// cell it was.
+    LostUnbound,
     /// The step the party learned at is of uncertain order with one that
     /// changes what is compared.
     CloseUncertain,
@@ -297,9 +301,11 @@ impl Ruled {
         match self {
             Self::AsExpected => Judged::Conformant,
             Self::Impossible | Self::ImpossibleFault | Self::Differs => Judged::NonConformant,
-            Self::InFlight | Self::CloseUncertain | Self::OtherWaits | Self::AfterUnmapped => {
-                Judged::Inconclusive
-            }
+            Self::InFlight
+            | Self::LostUnbound
+            | Self::CloseUncertain
+            | Self::OtherWaits
+            | Self::AfterUnmapped => Judged::Inconclusive,
         }
     }
 }

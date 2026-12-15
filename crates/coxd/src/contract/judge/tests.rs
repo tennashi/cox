@@ -1411,3 +1411,125 @@ fn lengths_of_time_read_as_a_person_writes_them() {
     assert_eq!(between((8000.0, 9000.0)), "8–9 s");
     assert_eq!(between((59_000.0, 61_000.0)), "59 s to 1m 1s");
 }
+
+/// A run with no word in the binding for the loss it shows.
+fn binding_without(id: &str) -> Binding {
+    let mut binding = binding();
+    binding.events.retain(|(event, _)| event != id);
+    binding
+}
+
+#[test]
+fn a_loss_the_binding_shows_no_fault_for_leaves_the_request_inconclusive() {
+    // Every message of the request lost, with no `lost-request`.
+    let mut run = Run::start("absent");
+    run.seen.binding = binding_without("lost-request");
+    run.step("client", "POST /orders")
+        .sends("req1", "api")
+        .believes(Believed::Pending);
+    run.step("", "drop").loses("req1");
+    run.step("client", "give up").believes(Believed::Nothing);
+    let walk = run.judged();
+    assert_eq!(
+        exercises(&walk),
+        ["1-3 absent/none/place place-new lost_unbound @3"]
+    );
+    assert_eq!(targets(&walk), ["place-new inconclusive"]);
+    assert!(
+        walk.exercises[0]
+            .says
+            .ends_with("req1 is lost at step 2, and the binding's `events` show no fault for it: the request is not the cell of its own event."),
+        "{}",
+        walk.exercises[0].says
+    );
+
+    // The answer lost, with no `lost-answer`.
+    let mut run = Run::start("absent");
+    run.seen.binding = binding_without("lost-answer");
+    run.step("client", "POST /orders")
+        .sends("req1", "api")
+        .believes(Believed::Pending);
+    run.step("api", "COMMIT")
+        .receives("req1")
+        .truth("placed")
+        .sends("res1", "client");
+    run.step("", "drop").loses("res1");
+    run.step("client", "give up").believes(Believed::Nothing);
+    let walk = run.judged();
+    assert_eq!(
+        exercises(&walk),
+        ["1-4 absent/none/place place-new lost_unbound @4"]
+    );
+    assert_eq!(targets(&walk), ["place-new inconclusive"]);
+
+    // Given up on as unknown, it is a finding that names the loss.
+    let mut run = Run::lost_answer();
+    run.seen.binding = binding_without("lost-answer");
+    let walk = run.judged();
+    assert_eq!(
+        findings(&walk),
+        ["timeout_without_fault @4", "ends_unknown @4"]
+    );
+    assert!(
+        walk.findings[0].says.contains("res1 is lost"),
+        "{}",
+        walk.findings[0].says
+    );
+    assert_eq!(targets(&walk), Vec::<String>::new());
+}
+
+#[test]
+fn what_another_actor_sends_in_place_of_a_lost_answer_is_no_answer() {
+    // A proxy loses the answer and answers 504 itself.
+    let mut run = Run::start("absent");
+    run.step("client", "POST /orders")
+        .sends("req1", "api")
+        .believes(Believed::Pending);
+    run.step("api", "COMMIT")
+        .receives("req1")
+        .truth("placed")
+        .sends("res1", "client");
+    run.step("proxy", "drop the answer, answer 504")
+        .loses("res1")
+        .sends("gw1", "client");
+    run.step("client", "504: cannot tell")
+        .receives("gw1")
+        .believes(Believed::Unknown);
+    let walk = run.judged();
+    assert_eq!(
+        exercises(&walk),
+        ["1-4 absent/none/lost-answer lost-after-commit as_expected"]
+    );
+    assert_eq!(targets(&walk), ["lost-after-commit conformant"]);
+}
+
+#[test]
+fn a_change_of_the_truth_of_unknown_order_just_after_the_send_leaves_it_unknown() {
+    let mut run = Run::start("absent");
+    run.step("client", "POST /orders")
+        .sends("req1", "api")
+        .believes(Believed::Pending)
+        .time(1000.0, 3000.0);
+    run.step("admin", "insert the order by hand")
+        .truth("placed")
+        .time(1500.0, 1600.0)
+        .unordered();
+    run.step("api", "handle")
+        .receives("req1")
+        .sends("res1", "client")
+        .time(4000.0, 4000.0);
+    run.step("client", "show")
+        .receives("res1")
+        .claims("placed")
+        .time(5000.0, 5000.0);
+    let walk = run.judged();
+    assert_eq!(findings(&walk), ["before_uncertain @1"]);
+    assert!(
+        walk.findings[0]
+            .says
+            .starts_with("which of step 1 (POST /orders) and step 2 (insert the order by hand) came first is not known, and step 2 changes"),
+        "{}",
+        walk.findings[0].says
+    );
+    assert_eq!(verdict(&walk), "inconclusive @1");
+}
