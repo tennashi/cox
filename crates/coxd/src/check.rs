@@ -15,10 +15,11 @@ pub mod cli;
 mod tests;
 mod write;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::contract::{Bound, Key, New, Replaced, Unbound, replaced};
+use crate::contract::{Bound, Key, New, Replaced, Unbound, replaced_keeping};
 pub use crate::contract::{Given, Outcome};
 use crate::named::Project;
 use crate::trace::{Against, CheckFile, Judged, Observed, Taken, Unobserved};
@@ -194,6 +195,7 @@ fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Ref
         records,
         check_file,
         check: &check,
+        own,
     };
     let wrote = found.written(now)?;
     Ok(Checked {
@@ -256,7 +258,14 @@ fn seen(
         contract.evidence(),
     ];
     let stamp = contract.stamp(None, &own);
-    let (text, observed) = taken.observed(project, stamp.made_at()).map_err(unread)?;
+    // The trace taken in before keeps the commit it says while nothing
+    // the contract watches changed since: committing what a check wrote
+    // makes no history newer.
+    let commit = match (taken.kept_commit(), stamp.made_at()) {
+        (Some(kept), Some(_)) if contract.unchanged_since(kept, &own) => Some(kept),
+        (_, made) => made,
+    };
+    let (text, observed) = taken.observed(project, commit).map_err(unread)?;
     Ok((observed, Some((taken, text))))
 }
 
@@ -271,6 +280,8 @@ struct Found<'f> {
     records: Vec<New>,
     check_file: PathBuf,
     check: &'f CheckFile,
+    /// The files the check writes.
+    own: Vec<PathBuf>,
 }
 
 impl Found<'_> {
@@ -292,12 +303,12 @@ impl Found<'_> {
         // that does not read refuses the whole check.
         let before = text_of(&evidence).map_err(io(project, &evidence))?;
         let key = Key::Trace(self.named.clone());
-        let after = replaced(before.as_deref(), &key, &self.records, now).map_err(|problems| {
-            Refused::Unreadable {
+        let mut stands = stands(contract, &self.own);
+        let after = replaced_keeping(before.as_deref(), &key, &self.records, now, &mut stands)
+            .map_err(|problems| Refused::Unreadable {
                 file: contract.evidence_file.clone(),
                 problems,
-            }
-        })?;
+            })?;
         let mut wrote = Vec::new();
         if let Some((taken, text)) = self.taken {
             wrote.push(Wrote {
@@ -349,7 +360,7 @@ impl Found<'_> {
         };
         let Ok(Replaced {
             text: Some(text), ..
-        }) = replaced(Some(&text), &key, &[], now)
+        }) = replaced_keeping(Some(&text), &key, &[], now, &mut |_| false)
         else {
             return Ok(None);
         };
@@ -388,11 +399,17 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     let _lock = write::lock(&contract.folder()).map_err(io(&project, &contract.folder()))?;
     let key = Key::Mutation(asked.mutation.clone());
     let before = text_of(&evidence).map_err(io(&project, &evidence))?;
-    let after = replaced(before.as_deref(), &key, &[record], now).map_err(|problems| {
-        Refused::Unreadable {
-            file: contract.evidence_file.clone(),
-            problems,
-        }
+    let own = [evidence.clone()];
+    let after = replaced_keeping(
+        before.as_deref(),
+        &key,
+        &[record],
+        now,
+        &mut stands(&contract, &own),
+    )
+    .map_err(|problems| Refused::Unreadable {
+        file: contract.evidence_file.clone(),
+        problems,
     })?;
     let changed = match &after.text {
         Some(text) => write::file(&evidence, text).map_err(io(&project, &evidence))?,
@@ -412,6 +429,32 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     })
 }
 
+/// Whether a record of `contract` made at a commit still holds now, but
+/// for the files in `own`: Git is asked once a commit.
+fn stands<'s>(contract: &'s Bound, own: &'s [PathBuf]) -> impl FnMut(&str) -> bool + 's {
+    let mut told: BTreeMap<String, bool> = BTreeMap::new();
+    move |commit| {
+        *told
+            .entry(commit.to_owned())
+            .or_insert_with(|| contract.unchanged_since(commit, own))
+    }
+}
+
+/// `path` with each `.` and `..` taken away, as it is written.
+fn tidy(path: &Path) -> PathBuf {
+    let mut tidy = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                tidy.pop();
+            }
+            part => tidy.push(part),
+        }
+    }
+    tidy
+}
+
 /// The text of `file`, or none when there is no such file.
 fn text_of(file: &Path) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(file) {
@@ -425,15 +468,13 @@ fn text_of(file: &Path) -> std::io::Result<Option<String>> {
 fn taken(project: &Project, folder: &Path, asked: &TraceAsked) -> Result<Taken, Refused> {
     let mut files = Vec::new();
     for file in &asked.history {
-        // As the trace says where it is from: from the folder the check
-        // runs in, which a path given whole would not be on another
-        // machine.
-        let named = file.strip_prefix(folder).unwrap_or(file);
-        let text = std::fs::read_to_string(folder.join(file)).map_err(|error| Refused::Io {
-            file: named.display().to_string(),
+        // Given whole, for the trace to name it from where `traces` is.
+        let path = tidy(&folder.join(file));
+        let text = std::fs::read_to_string(&path).map_err(|error| Refused::Io {
+            file: file.display().to_string(),
             error: error.to_string(),
         })?;
-        files.push((named.display().to_string(), text));
+        files.push((path.to_string_lossy().into_owned(), text));
     }
     crate::trace::take_in(project, &asked.trace, &files)
         .map_err(|why| unobserved(&asked.trace, why))

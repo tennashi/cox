@@ -1158,6 +1158,114 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     );
 }
 
+#[test]
+fn the_same_check_after_what_it_wrote_is_committed_writes_nothing() {
+    // As CI does it: check, commit what was written, check again.
+    let (project, made) = checkout();
+    let asked = [
+        of("order-retry"),
+        history("order-lost-answer", &["target/histories/lost-answer.jsonl"]),
+    ];
+    let killed = MutationAsked {
+        contract: "order".to_owned(),
+        mutation: "skip-key-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: vec!["orders::retry_twice".to_owned()],
+    };
+    for asked in &asked {
+        project.checked(asked);
+    }
+    mutation_at(&project.0, &killed, NOW).unwrap();
+    let committed = commit(&project);
+    assert_ne!(committed, made);
+    let written = project.files();
+    for asked in &asked {
+        let again = project.check(asked, LATER).unwrap();
+        assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
+    }
+    let again = mutation_at(&project.0, &killed, LATER).unwrap();
+    assert!(!again.wrote.changed, "{again}");
+    assert_eq!(project.files(), written);
+    // They say the commit they were made at still.
+    let stamped = format!(r#""commit": "{made}""#);
+    assert_eq!(
+        project
+            .records()
+            .iter()
+            .filter(|record| record.contains(&stamped))
+            .count(),
+        7
+    );
+
+    // Once a watched file changes, the records say the commit it is at.
+    project.write("src/orders/service.ts", "export const place = 2;\n");
+    let moved = commit(&project);
+    for asked in &asked {
+        project.check(asked, LATER).unwrap();
+    }
+    mutation_at(&project.0, &killed, LATER).unwrap();
+    let stamped = format!(r#""commit": "{moved}""#);
+    assert_eq!(
+        project
+            .records()
+            .iter()
+            .filter(|record| record.contains(&stamped))
+            .count(),
+        7
+    );
+    let trace: serde_json::Value =
+        serde_json::from_str(&project.text("traces/order-lost-answer.json")).unwrap();
+    assert_eq!(trace["about"]["commit"], moved.as_str());
+}
+
+#[test]
+fn a_history_is_named_from_the_folder_that_holds_traces_from_wherever_it_is_checked() {
+    let project = Project::with(&[
+        ("directories/shop/contracts/order.json", CONTRACT),
+        ("directories/shop/target/histories/lost-answer.jsonl", LOST),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    // From the project's folder, as an agent's `check_trace` does.
+    let asked = history(
+        "shop/order-lost-answer",
+        &["directories/shop/target/histories/lost-answer.jsonl"],
+    );
+    let checked = project.checked(&asked);
+    assert!(
+        checked.to_string().starts_with(
+            "took in target/histories/lost-answer.jsonl as \
+             directories/shop/traces/order-lost-answer.json: 7 steps\n"
+        ),
+        "{checked}"
+    );
+    let trace = || -> serde_json::Value {
+        serde_json::from_str(&project.text("directories/shop/traces/order-lost-answer.json"))
+            .unwrap()
+    };
+    assert_eq!(
+        trace()["about"]["history"],
+        "target/histories/lost-answer.jsonl"
+    );
+    let written = project.files();
+    // From the repository, as `cox --check` there does.
+    let shop = project.0.join("directories/shop");
+    let asked = history(
+        "order-lost-answer",
+        &["./target/histories/../histories/lost-answer.jsonl"],
+    );
+    let again = trace_at(&shop, &asked, LATER).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
+    assert_eq!(project.files(), written);
+
+    // A file outside that folder is named by its name alone.
+    let outside = TempDir::new();
+    let file = outside.join("lost.jsonl");
+    std::fs::write(&file, LOST).unwrap();
+    let asked = history("shop/order-lost-answer", &[file.to_str().unwrap()]);
+    project.checked(&asked);
+    assert_eq!(trace()["about"]["history"], "lost.jsonl");
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
 /// for the page's author to draw from without a Cox running:
 ///

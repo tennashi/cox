@@ -65,7 +65,7 @@ pub use self::drawn::{
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
-pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced};
+pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
 pub use self::evidence::{Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Why};

@@ -388,11 +388,30 @@ fn word(of: impl Serialize) -> String {
 ///
 /// When the text is no `{"records": [...]}` and nothing else: Cox
 /// writes over nothing it cannot read.
+#[cfg(test)]
 pub(crate) fn replaced(
     text: Option<&str>,
     key: &Key,
     new: &[New],
     now: &str,
+) -> Result<Replaced, Vec<String>> {
+    replaced_keeping(text, key, new, now, &mut |_| false)
+}
+
+/// [`replaced`], keeping whole a record that says what the new one says
+/// but for its `commit` and when it ran, where `stands` says of its
+/// commit that the record still holds there: so that a check run again
+/// on the commit that committed what it wrote writes nothing.
+///
+/// # Errors
+///
+/// As [`replaced`].
+pub(crate) fn replaced_keeping(
+    text: Option<&str>,
+    key: &Key,
+    new: &[New],
+    now: &str,
+    stands: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Replaced, Vec<String>> {
     let kept: Kept = match text {
         None => Kept {
@@ -411,6 +430,12 @@ pub(crate) fn replaced(
         let at = said.as_object_mut()?.remove("at");
         Some((said, at?.as_str()?.to_owned()))
     };
+    // And but for the commit it ran at, with that commit.
+    let but_commit = |said: &Value| {
+        let mut said = said.clone();
+        let commit = said.as_object_mut()?.remove("commit");
+        Some((said, commit?.as_str()?.to_owned()))
+    };
     let mut before = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     let mut place = None;
@@ -418,7 +443,9 @@ pub(crate) fn replaced(
         let own = serde_json::from_str::<Value>(record.get()).is_ok_and(|said| key.wrote(&said));
         if own {
             place.get_or_insert(lines.len());
-            before.extend(but_when(record.get()));
+            if let Some((said, at)) = but_when(record.get()) {
+                before.push((said, at, record.get()));
+            }
         } else {
             lines.push(record.get().to_owned());
         }
@@ -428,13 +455,23 @@ pub(crate) fn replaced(
         .iter()
         .map(|record| {
             let said = but_when(&record.text(now)).map(|(said, _)| said);
-            let was = before
+            if let Some((_, at, _)) = before
                 .iter()
-                .find(|(before, _)| Some(before) == said.as_ref());
-            if was.is_none() {
-                fresh += 1;
+                .find(|(before, ..)| Some(before) == said.as_ref())
+            {
+                return record.text(at);
             }
-            record.text(was.map_or(now, |(_, at)| at.as_str()))
+            let unstamped = said.as_ref().and_then(but_commit).map(|(said, _)| said);
+            let kept = before.iter().find(|(before, ..)| {
+                but_commit(before).is_some_and(|(before, commit)| {
+                    Some(&before) == unstamped.as_ref() && stands(&commit)
+                })
+            });
+            if let Some((.., text)) = kept {
+                return (*text).to_owned();
+            }
+            fresh += 1;
+            record.text(now)
         })
         .collect();
     let place = place.unwrap_or(lines.len());

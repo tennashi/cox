@@ -187,6 +187,16 @@ impl Bound {
         }
     }
 
+    /// Whether a record of a check made at `commit` still holds of the
+    /// checkout as it is now: nothing the contract watches changed since,
+    /// and nothing is uncommitted, but for `own`, the files the check
+    /// writes. A check run again on the commit that committed what it
+    /// wrote keeps what it wrote.
+    pub fn unchanged_since(&self, commit: &str, own: &[PathBuf]) -> bool {
+        let watch = Watch::of(&self.table, &self.measured, None);
+        fresh::unchanged_since(&self.measured, &watch, commit, own)
+    }
+
     /// The records of what `walk` found, one a target, of the trace the
     /// records name `trace`.
     pub fn records(walk: &Walk, stamp: &Stamp, trace: &str) -> Vec<New> {

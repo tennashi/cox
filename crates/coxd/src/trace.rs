@@ -676,10 +676,17 @@ pub(crate) struct Taken {
     history: history::History,
     /// The trace's file, from the project's folder.
     pub shown: String,
+    /// The commit the trace taken in before says it was made at.
+    kept: Option<String>,
 }
 
-/// Reads the history in `files`, each its name, as the trace is to say
-/// it was taken in from, and its text, as the trace `name` of `project`:
+/// Reads the history in `files`, each its path and its text, as the trace
+/// `name` of `project`. A path given whole is named in the trace from the
+/// folder that holds `traces` when it is in it, and else by its file's
+/// name alone: no path of one machine goes into a file that is
+/// committed, and the same history names itself the same from wherever
+/// it is checked. A path not given whole is named as it is. The trace is
+/// `name` of `project`:
 /// its own, or a repository's when `name` begins with the repository's
 /// name, or when the chat works in a checkout of it. Nothing is written.
 ///
@@ -746,12 +753,18 @@ pub(crate) fn take_in(
                 .to_owned(),
         ));
     }
+    let mut kept = None;
     match std::fs::read_to_string(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(refused(shown, error.to_string())),
         Ok(text) => {
-            let taken_in = serde_json::from_str::<serde_json::Value>(&text)
-                .is_ok_and(|trace| trace.pointer("/about/history").is_some());
+            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let taken_in = before
+                .as_ref()
+                .is_some_and(|trace| trace.pointer("/about/history").is_some());
+            kept = before
+                .as_ref()
+                .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned));
             if !taken_in {
                 return Err(refused(
                     shown,
@@ -761,6 +774,11 @@ pub(crate) fn take_in(
             }
         }
     }
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|(path, text)| (history_named(path, &place.within), text.clone()))
+        .collect();
+    let files = files.as_slice();
     let history = history::read(files).map_err(|problems| Unobserved::Unreadable {
         file: files
             .iter()
@@ -781,6 +799,7 @@ pub(crate) fn take_in(
         },
         history,
         shown,
+        kept,
     })
 }
 
@@ -793,6 +812,12 @@ impl Taken {
     /// The files it was taken in from, as the trace names them.
     pub fn from(&self) -> &[String] {
         self.history.from()
+    }
+
+    /// The commit the trace this history was taken in as before says it
+    /// was made at, if it says one.
+    pub fn kept_commit(&self) -> Option<&str> {
+        self.kept.as_deref()
     }
 
     /// How many steps it has.
@@ -833,6 +858,26 @@ impl Taken {
         };
         let observed = seen(project, &self.named, read)?;
         Ok((text, observed))
+    }
+}
+
+/// How a trace taken in from the history at `path` names it: a path
+/// given whole from `within`, the folder that holds `traces`, when it is
+/// in it, else by its file's name; a path not given whole as it is.
+fn history_named(path: &str, within: &Path) -> String {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return path.to_string_lossy().into_owned();
+    }
+    match path.strip_prefix(within) {
+        Ok(inside) => {
+            let parts = inside.components();
+            let parts: Vec<_> = parts
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect();
+            parts.join("/")
+        }
+        Err(_) => named_of(path),
     }
 }
 
