@@ -29,6 +29,10 @@
 //! points at on the Map and in the code [`crate::refs`]'s, which
 //! contracts share.
 
+#[cfg(test)]
+mod binding;
+#[cfg(test)]
+mod checked;
 mod cox;
 mod drawn;
 mod itf;
@@ -42,6 +46,15 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+#[cfg(test)]
+pub(crate) use self::binding::{
+    Believed, Binding, Carried, Clock, Lost, Observed, Seen, Telling, ViewWords, Words,
+};
+#[cfg(test)]
+pub(crate) use self::checked::{
+    Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled, Said as CheckSaid, Timed,
+    WayJudged,
+};
 pub use self::drawn::{
     About, Band, BandKind, Cell, Effect, Form, Is, Judged, Link, Mark, Message, Place, Row, Said,
     Source, Step, Time, Trace, Verdict,
