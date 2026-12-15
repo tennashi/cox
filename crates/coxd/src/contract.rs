@@ -34,6 +34,7 @@
 //! commit, [`Answer::map_wanted`] names the map for the caller to have
 //! drawn, and the contract is told again once it is.
 
+mod bound;
 mod drawn;
 mod evidence;
 mod fresh;
@@ -52,6 +53,7 @@ use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::bound::path_named;
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
@@ -694,7 +696,12 @@ fn read(project: &Project, named: &File) -> Result<table::Table, Vec<String>> {
         let file = named.path.file_name().unwrap_or_default().to_string_lossy();
         vec![format!("{file}: {error}")]
     })?;
-    let table = table::read(&text)?;
+    read_text(project, named, &text)
+}
+
+/// [`read`], of the text `named` has.
+fn read_text(project: &Project, named: &File, text: &str) -> Result<table::Table, Vec<String>> {
+    let table = table::read(text)?;
     let place: &Kept = &project.places[named.place];
     let repositories = || -> Vec<&str> {
         project

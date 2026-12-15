@@ -48,6 +48,7 @@ use sha2::{Digest as _, Sha256};
 pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed, Telling};
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
+pub(crate) use self::checked::sha256;
 use self::checked::{CHECK, Hashed};
 pub(crate) use self::checked::{
     Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled, Said as CheckSaid, Timed,
@@ -358,7 +359,10 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
             let mut trace = drawn::finish(sheet, &atlas);
             let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
             let shown = project.shown(&check);
-            if let Some(check) = checked::shown(&check, shown, &named.within, &read.hashed) {
+            let contract = |name: &str| {
+                crate::contract::path_named(&project, name, named.repository.as_deref())
+            };
+            if let Some(check) = checked::shown(&check, shown, contract, &read.hashed) {
                 check.join(&mut trace);
             }
             Told::Drawn {

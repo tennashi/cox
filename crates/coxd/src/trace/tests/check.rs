@@ -287,7 +287,7 @@ fn a_check_whose_contract_is_gone_or_that_does_not_read_cannot_be_told() {
     assert_eq!(
         check.stands,
         Stands::Unknown {
-            why: "contracts/order.json is gone, or does not read".to_owned()
+            why: "the contract order is gone, or does not read".to_owned()
         }
     );
     // What it found is told, with no step marked.

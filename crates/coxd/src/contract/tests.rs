@@ -8,6 +8,8 @@ use crate::map::writers::{Of, Site, Writer, Written};
 use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
+mod bound;
+
 const ORDER: &str = include_str!("fixtures/order.json");
 const EVIDENCE_OF_ORDER: &str = include_str!("fixtures/order.evidence.json");
 const DRAFT: &str = include_str!("fixtures/order-draft.json");

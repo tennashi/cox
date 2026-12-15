@@ -520,6 +520,28 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     }
 }
 
+/// The commit checked out where the contract is `measured`, and whether
+/// a file it watches is changed and not committed, but for `own`, the
+/// files a check writes itself: what a record of a check that runs now
+/// is to say. None where no commit can be told. Git is asked each time.
+pub(super) fn standing(
+    measured: &Measured,
+    watch: &Watch,
+    own: &[PathBuf],
+) -> Option<(String, bool)> {
+    let Measured::In(checkout) = measured else {
+        return None;
+    };
+    let facts = asked(checkout, watch, &BTreeSet::new());
+    // What Git does not tell is not known to be committed.
+    let dirty = facts.dirty.map_or(true, |files| {
+        files
+            .iter()
+            .any(|file| !own.contains(&checkout.top.join(file)))
+    });
+    Some((facts.head?, dirty))
+}
+
 /// Whether `commit` is written as a commit's hash, whole or cut short
 /// as Git cuts it.
 fn is_hash(commit: &str) -> bool {

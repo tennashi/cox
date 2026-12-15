@@ -97,11 +97,17 @@ pub enum Stands {
     Unknown { why: String },
 }
 
-/// The check in `file`, beside a trace of the folder `within` whose
-/// files hashed as `read` when they were read just now, as the page is
-/// told it; none when there is no such file. `shown` is how the file is
-/// named to the human.
-pub(super) fn shown(file: &Path, shown: String, within: &Path, read: &[Hashed]) -> Option<Check> {
+/// The check in `file`, beside a trace whose files hashed as `read`
+/// when they were read just now, as the page is told it; none when
+/// there is no such file. `shown` is how the file is named to the
+/// human, and `contract` finds the file of the contract the check
+/// names, as a check of the trace would find it now.
+pub(super) fn shown(
+    file: &Path,
+    shown: String,
+    contract: impl Fn(&str) -> Option<PathBuf>,
+    read: &[Hashed],
+) -> Option<Check> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
@@ -112,8 +118,9 @@ pub(super) fn shown(file: &Path, shown: String, within: &Path, read: &[Hashed]) 
         Err(error) => return Some(Check::unreadable(shown, &error)),
     };
     let trace = check.trace != read;
-    let stands = match std::fs::read(within.join(&check.contract.file)) {
-        Ok(bytes) => {
+    let bytes = contract(&check.contract.name).and_then(|file| std::fs::read(file).ok());
+    let stands = match bytes {
+        Some(bytes) => {
             let contract = sha256(&bytes) != check.contract.sha256;
             if trace || contract {
                 Stands::Stale { trace, contract }
@@ -121,8 +128,11 @@ pub(super) fn shown(file: &Path, shown: String, within: &Path, read: &[Hashed]) 
                 Stands::Current
             }
         }
-        Err(_) => Stands::Unknown {
-            why: format!("{} is gone, or does not read", check.contract.file),
+        None => Stands::Unknown {
+            why: format!(
+                "the contract {} is gone, or does not read",
+                check.contract.name
+            ),
         },
     };
     let judged = check
@@ -224,7 +234,8 @@ pub(crate) struct CheckFile {
 pub(crate) struct Against {
     /// As the trace's binding names it.
     pub name: String,
-    /// Its file, from the folder that holds the trace's `traces`.
+    /// Its file, from the folder that holds the trace's `traces` when
+    /// the contract is of that folder too, else from the project's.
     pub file: String,
     pub sha256: String,
 }

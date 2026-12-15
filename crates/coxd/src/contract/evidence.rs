@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::table::{Item, Table};
 use crate::trace::Judged;
@@ -256,4 +257,214 @@ impl Evidence {
             Self::Absent | Self::Unreadable { .. } => std::collections::BTreeSet::new(),
         }
     }
+}
+
+/// Who writes the records of a check Cox ran, as their `by`.
+pub(crate) const BY: &str = "cox check";
+
+/// The records one check writes, and replaces the next time it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) enum Key {
+    /// Those of the check of a trace, as the records name it.
+    Trace(String),
+    /// The one of a mutation's result, which names no trace.
+    Mutation(String),
+}
+
+/// A record a check writes: [`BY`] is its `by`, and when it ran is the
+/// writer's to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct New {
+    pub target: String,
+    pub said: Said,
+    /// The tests that failed under a mutation.
+    pub failed: Vec<String>,
+    pub trace: Option<String>,
+    pub commit: Option<String>,
+    pub dirty: bool,
+    pub reason: Option<String>,
+}
+
+/// An evidence file's text with a check's records replaced.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Replaced {
+    /// The file's new text, or none when it would not change: then no
+    /// file is written.
+    pub text: Option<String>,
+    /// How many records the check has there now.
+    pub records: usize,
+    /// How many of them say something its records before did not.
+    pub new: usize,
+}
+
+/// The evidence file's records, each as its text is, so that what Cox
+/// did not write is written back byte for byte.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept<'t> {
+    #[serde(borrow)]
+    records: Vec<&'t RawValue>,
+}
+
+impl Key {
+    /// Whether `record`, as the file has it, is one this key's check
+    /// wrote.
+    fn wrote(&self, record: &Value) -> bool {
+        let text = |key: &str| record.get(key).and_then(Value::as_str);
+        if text("by") != Some(BY) {
+            return false;
+        }
+        match self {
+            Self::Trace(trace) => text("trace") == Some(trace.as_str()),
+            Self::Mutation(id) => {
+                let named = match record.get("for") {
+                    Some(Value::Array(ids)) => match ids.as_slice() {
+                        [one] => one.as_str(),
+                        _ => None,
+                    },
+                    one => one.and_then(Value::as_str),
+                };
+                record.get("trace").is_none_or(Value::is_null) && named == Some(id.as_str())
+            }
+        }
+    }
+}
+
+impl New {
+    /// The record as the file is to have it, a line, said to have run
+    /// `at`.
+    fn text(&self, at: &str) -> String {
+        let mut keys = vec![("for", Value::from(self.target.as_str()).to_string())];
+        match self.said {
+            Said::Verdict(verdict) => keys.push(("verdict", word(verdict))),
+            Said::Result(result) => {
+                keys.push(("result", word(result)));
+                keys.push(("failed", Value::from(self.failed.clone()).to_string()));
+            }
+        }
+        let texts = [
+            ("trace", self.trace.as_deref()),
+            ("commit", self.commit.as_deref()),
+        ];
+        for (key, text) in texts {
+            if let Some(text) = text {
+                keys.push((key, Value::from(text).to_string()));
+            }
+        }
+        if self.dirty {
+            keys.push(("dirty", "true".to_owned()));
+        }
+        keys.push(("at", Value::from(at).to_string()));
+        keys.push(("by", Value::from(BY).to_string()));
+        if let Some(reason) = &self.reason {
+            keys.push(("reason", Value::from(reason.as_str()).to_string()));
+        }
+        let keys: Vec<String> = keys
+            .into_iter()
+            .map(|(key, value)| format!("\"{key}\": {value}"))
+            .collect();
+        format!("{{ {} }}", keys.join(", "))
+    }
+}
+
+/// A word of the form, as its JSON writes it.
+fn word(of: impl Serialize) -> String {
+    serde_json::to_string(&of).unwrap_or_default()
+}
+
+/// The evidence file's text, `text`, none for no file yet, with the
+/// records of `key` replaced by `new`: where the first of them was, or
+/// at the end. Every other record is kept as its text is, one that does
+/// not read too, and the records are laid out one after another. A new
+/// record that says what one it replaces said, but for when, keeps that
+/// one's `at`, and else ran at `now`: the same check of the same files
+/// changes nothing.
+///
+/// # Errors
+///
+/// When the text is no `{"records": [...]}` and nothing else: Cox
+/// writes over nothing it cannot read.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) fn replaced(
+    text: Option<&str>,
+    key: &Key,
+    new: &[New],
+    now: &str,
+) -> Result<Replaced, Vec<String>> {
+    let kept: Kept = match text {
+        None => Kept {
+            records: Vec::new(),
+        },
+        Some(text) => serde_json::from_str(text).map_err(|error| {
+            vec![format!(
+                "the file is to be `{{\"records\": [...]}}` and nothing else, for Cox to write \
+                 into it: {error}"
+            )]
+        })?,
+    };
+    // What a record says but for when it ran.
+    let but_when = |text: &str| {
+        let mut said: Value = serde_json::from_str(text).ok()?;
+        let at = said.as_object_mut()?.remove("at");
+        Some((said, at?.as_str()?.to_owned()))
+    };
+    let mut before = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut place = None;
+    for record in kept.records {
+        let own = serde_json::from_str::<Value>(record.get()).is_ok_and(|said| key.wrote(&said));
+        if own {
+            place.get_or_insert(lines.len());
+            before.extend(but_when(record.get()));
+        } else {
+            lines.push(record.get().to_owned());
+        }
+    }
+    let mut fresh = 0;
+    let written: Vec<String> = new
+        .iter()
+        .map(|record| {
+            let said = but_when(&record.text(now)).map(|(said, _)| said);
+            let was = before
+                .iter()
+                .find(|(before, _)| Some(before) == said.as_ref());
+            if was.is_none() {
+                fresh += 1;
+            }
+            record.text(was.map_or(now, |(_, at)| at.as_str()))
+        })
+        .collect();
+    let place = place.unwrap_or(lines.len());
+    lines.splice(place..place, written);
+    let after = if lines.is_empty() {
+        "{\n  \"records\": []\n}\n".to_owned()
+    } else {
+        format!(
+            "{{\n  \"records\": [\n    {}\n  ]\n}}\n",
+            lines.join(",\n    ")
+        )
+    };
+    // No file is made to say that nothing was found.
+    let same = match text {
+        Some(text) => text == after,
+        None => lines.is_empty(),
+    };
+    Ok(Replaced {
+        text: (!same).then_some(after),
+        records: new.len(),
+        new: fresh,
+    })
 }
