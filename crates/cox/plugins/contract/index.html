@@ -10,8 +10,36 @@
     <link rel="stylesheet" href="./contract.css" />
     <link rel="stylesheet" href="./theme.css" />
     <script type="module" src="./app.js"></script>
+    <link rel="modulepreload" href="./detail.js" />
+    <link rel="modulepreload" href="./list.js" />
+    <link rel="modulepreload" href="./summary.js" />
+    <link rel="modulepreload" href="./matrix.js" />
+    <link rel="modulepreload" href="./recovery.js" />
+    <link rel="modulepreload" href="./items.js" />
   </head>
   <body>
-    <main id="page"></main>
+    <header class="top">
+      <a class="home" id="home" href="#">Contracts</a>
+      <span class="sep" id="sep" hidden>›</span>
+      <span class="title" id="title"></span>
+      <span class="grow"></span>
+      <span class="stale" id="stale" hidden>Cox does not answer</span>
+      <span class="about" id="about"></span>
+    </header>
+    <main id="list" class="list" hidden></main>
+    <main id="note" class="note" hidden></main>
+    <main id="contract" class="contract" hidden>
+      <div id="sheet" class="sheet">
+        <section id="head" class="head"></section>
+        <section id="summary" class="summary" aria-label="Summary"></section>
+        <section id="matrix" class="part"></section>
+        <section id="recovery" class="part"></section>
+        <section id="invariants" class="part"></section>
+        <section id="mutations" class="part"></section>
+        <section id="map" class="part"></section>
+        <section id="basis" class="part basis"></section>
+      </div>
+      <aside id="detail" class="detail" aria-label="What is chosen"></aside>
+    </main>
   </body>
 </html>

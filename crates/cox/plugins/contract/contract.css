@@ -1,5 +1,1422 @@
 /* The Contracts page. Its colors are the window's, which `theme.css`
-   beside the page gives after this file. */
+   beside the page gives after this file, on the stage as on the phone;
+   these stand in where it gives none, light or dark as the reader's
+   system is. */
 :root {
   color-scheme: light dark;
+  --ground: #fcfcfb;
+  --surface: #f4f4f2;
+  --raised: #ececea;
+  --hover: #eaeae7;
+  --selected: #e4e9e8;
+  --border: #dddcd8;
+  --border-strong: #c6c5c0;
+  --foreground: #1b1b1d;
+  --dim: #54545a;
+  --faint: #6f6f76;
+  --accent: #0e7c70;
+  --accent-ground: #dbf0ed;
+  --link: #0a665c;
+  --failed: #c0332c;
+  --sans: -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0e0e0f;
+    --surface: #151517;
+    --raised: #1f1f23;
+    --hover: #222226;
+    --selected: #2a2a2f;
+    --border: #2c2c31;
+    --border-strong: #36363b;
+    --foreground: #e4e4e6;
+    --dim: #a5a5ab;
+    --faint: #8e8e95;
+    --accent: #6fd3c5;
+    --accent-ground: #152c2a;
+    --link: #a6ebe1;
+    --failed: #ec8580;
+  }
+}
+/* What only a contract has. Each is mixed from the ground and the
+   foreground, whoever gave them, so that it holds on a light ground as
+   on a dark one, and under Cox's theme whatever the system's is. */
+:root {
+  --ok: color-mix(in oklab, #2f9e5b 64%, var(--foreground));
+  --unknown: color-mix(in oklab, #d98e1f 68%, var(--foreground));
+  --quiet-fill: color-mix(in srgb, var(--foreground) 7%, var(--ground));
+  --hatch: color-mix(in srgb, var(--foreground) 24%, var(--ground));
+  --ok-tint: color-mix(in srgb, var(--ok) 11%, var(--ground));
+  --failed-tint: color-mix(in srgb, var(--failed) 11%, var(--ground));
+  --failed-fill: color-mix(in srgb, var(--failed) 30%, var(--ground));
+  --unknown-fill: color-mix(in srgb, var(--unknown) 15%, var(--ground));
+  /* The sizes of the table. */
+  --situation: 208px;
+  --event: 128px;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--foreground);
+  font: 13px/1.5 var(--sans);
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+[hidden] {
+  display: none !important;
+}
+code {
+  font: 0.92em var(--mono);
+}
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+
+/* The bar at the top: the way back to the list, what is shown, and what
+   is known of it. */
+.top {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.top .home {
+  color: var(--dim);
+  font-weight: 600;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 6px;
+}
+.top .home:hover {
+  background: var(--hover);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.top .sep {
+  color: var(--faint);
+}
+.top .title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.top .grow {
+  flex: 1;
+}
+.top .about {
+  display: flex;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.top .said + .said::before {
+  content: "·";
+  margin-right: 8px;
+}
+.top .stale {
+  color: var(--failed);
+  font-size: 12px;
+}
+
+/* A glyph, and what its color says with it: a verdict, a mutation's
+   result, a record's freshness, what an unknown situation comes to. A
+   color never stands alone, and an inconclusive verdict is never the
+   color of a pass. */
+.g {
+  font-family: var(--sans);
+  font-weight: 700;
+}
+.v-conformant .g,
+.r-killed .g {
+  color: var(--ok);
+}
+.v-non_conformant .g,
+.r-survived .g,
+.x-none .g,
+.drifted .g,
+.unread .g {
+  color: var(--failed);
+}
+.v-inconclusive .g,
+.x-no_deadline .g {
+  color: var(--unknown);
+}
+.x-out .g {
+  color: var(--accent);
+}
+.v-none .g,
+.r-not_run .g {
+  color: var(--faint);
+}
+.a-stale .g,
+.a-freshness_unknown .g {
+  color: var(--dim);
+}
+
+/* A count of records beside what they are of. */
+.mks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.mk {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font: 11px/16px var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mk .g {
+  font-size: 11px;
+}
+.mk .w {
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--dim);
+}
+/* Stale is a hatch under its mark, on top of whatever the verdicts say. */
+.mk.a-stale,
+.chip.a-stale {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 9px 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.chip .g {
+  font-size: 12px;
+}
+.chip.v-conformant,
+.chip.r-killed {
+  color: var(--ok);
+  background: var(--ok-tint);
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--ground));
+}
+.chip.v-non_conformant,
+.chip.r-survived {
+  color: var(--foreground);
+  background: var(--failed-fill);
+  border-color: var(--failed);
+}
+.chip.v-inconclusive {
+  color: var(--unknown);
+  border-color: var(--unknown);
+  background: repeating-linear-gradient(135deg, var(--unknown-fill) 0 4px, transparent 4px 8px);
+}
+.chip.r-not_run,
+.chip.a-freshness_unknown {
+  border-style: dashed;
+  background: none;
+}
+.chip.a-stale {
+  padding: 1px 9px 1px 7px;
+  border-radius: 999px;
+  color: var(--foreground);
+}
+.chip.v-invalid {
+  color: var(--failed);
+  border-color: var(--failed);
+}
+.tag {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 15px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.tag.t-unknown {
+  border-color: var(--unknown);
+  color: var(--unknown);
+}
+.quiet {
+  color: var(--faint);
+}
+
+/* A situation: the state, then what the asking party sees of it. */
+.sit {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.sit .st {
+  font-weight: 600;
+}
+.sit .vw::before {
+  content: "·";
+  margin-right: 5px;
+  color: var(--faint);
+}
+.sit.unknown .vw .g {
+  margin-right: 3px;
+  color: var(--unknown);
+}
+
+/* What chooses another part of the contract. */
+.ref {
+  border-bottom: 1px dotted var(--faint);
+  line-height: 1.25;
+}
+.ref:hover {
+  border-bottom-style: solid;
+  border-bottom-color: var(--foreground);
+}
+.sees {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.sees .see {
+  overflow-wrap: anywhere;
+}
+span.see {
+  color: var(--dim);
+}
+.see-missing i {
+  font-style: normal;
+  color: var(--faint);
+}
+.codes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+/* The list of contracts. */
+.list,
+.note {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 24px 40px;
+}
+.list h1,
+.note h1 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.list h1 {
+  margin-bottom: 12px;
+}
+.items {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  max-width: 1080px;
+}
+.item {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  color: var(--foreground);
+  border-top: 1px solid var(--border);
+}
+.item:first-child {
+  border-top: 0;
+}
+.item:hover,
+.item:focus-visible {
+  background: var(--hover);
+  text-decoration: none;
+}
+.item:focus-visible {
+  outline-offset: -2px;
+}
+.item .chip {
+  justify-self: start;
+}
+.item .lead {
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* The count of undecided cells wears the outline of one. */
+.item .lead b,
+.fig.undecided b {
+  display: inline-block;
+  min-width: 28px;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px dashed var(--dim);
+  border-radius: 4px;
+  font: 600 13px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--foreground);
+}
+.item .lead.zero b {
+  border-color: var(--border-strong);
+  color: var(--faint);
+}
+.item .main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.item .name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item .first {
+  color: var(--faint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.item.invalid .first {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.item .first i {
+  font-family: var(--sans);
+  font-style: normal;
+  color: var(--faint);
+}
+.item .meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 16px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.list .empty {
+  color: var(--dim);
+  max-width: 60ch;
+}
+
+/* What stands in for a contract that is not drawn. */
+.note .head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.note .where {
+  color: var(--dim);
+  margin-bottom: 14px;
+}
+.problems {
+  max-width: 980px;
+  display: grid;
+  gap: 6px;
+  counter-reset: problem;
+}
+.problems li {
+  counter-increment: problem;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  padding: 8px 12px 8px 8px;
+  background: var(--failed-tint);
+  border-left: 3px solid var(--failed);
+  border-radius: 0 6px 6px 0;
+  overflow-wrap: anywhere;
+}
+.problems li::before {
+  content: counter(problem);
+  color: var(--failed);
+  font: 600 11.5px/19px var(--mono);
+}
+.problems code {
+  font-size: 12px;
+  line-height: 19px;
+}
+.names {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* A contract: its parts down one sheet, and beside it the panel of what
+   is chosen. */
+.contract {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 384px;
+}
+.sheet {
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 24px 48px;
+}
+.head h1 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.head .about {
+  margin-top: 4px;
+  max-width: 88ch;
+  color: var(--dim);
+}
+.head .sees {
+  margin-top: 8px;
+}
+.part {
+  margin-top: 28px;
+  scroll-margin-top: 12px;
+}
+.part-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.part-head h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.part-head .said {
+  color: var(--faint);
+  font-size: 12px;
+}
+.part > .quiet,
+.part > .notice {
+  max-width: 88ch;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+.notice {
+  padding: 4px 12px;
+  border-left: 3px solid var(--unknown);
+  color: var(--dim);
+}
+
+/* The strip: what the contract comes to, group by group. */
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.group {
+  flex: 1 1 auto;
+  min-width: 168px;
+  padding: 12px 16px;
+  /* A hair at the left and above, which the strip's edge hides where a
+     group is first of its line. */
+  box-shadow: -1px 0 0 var(--border), 0 -1px 0 var(--border);
+}
+.group h3 {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.fig {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+button.fig:hover {
+  background: var(--hover);
+}
+.fig b {
+  font: 600 13px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.fig .g {
+  font-size: 12px;
+}
+.fig .w {
+  font-size: 12px;
+  color: var(--dim);
+}
+.fig.zero b,
+.fig.zero .g,
+.fig.zero .w {
+  color: var(--faint);
+}
+.fig.undecided b {
+  font-size: 16px;
+  line-height: 24px;
+}
+.fig.undecided.zero b {
+  border-color: var(--border-strong);
+}
+.fig.v-non_conformant:not(.zero) b,
+.fig.r-survived:not(.zero) b,
+.fig.x-none:not(.zero) b,
+.fig.drifted:not(.zero) b,
+.fig.unread b {
+  color: var(--failed);
+}
+.fig.x-no_deadline:not(.zero) b {
+  color: var(--unknown);
+}
+.group .sub {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+/* The decision table. The situations stay at the left as the events
+   scroll under them. */
+.mscroll {
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.mx {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+}
+.mx th {
+  font-weight: 400;
+  text-align: left;
+}
+.mx thead th {
+  background: var(--surface);
+  vertical-align: bottom;
+}
+.mx .corner,
+.mx tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--situation);
+  min-width: var(--situation);
+  max-width: var(--situation);
+  border-right: 1px solid var(--border-strong);
+}
+.mx tbody th {
+  padding: 0;
+  background: var(--ground);
+}
+.mx .corner {
+  z-index: 2;
+  padding: 0 8px 8px 12px;
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.rowhead {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+/* The corner's two words stand over the row heads' two columns. */
+.mx .corner .st {
+  display: inline-block;
+  width: 80px;
+}
+.mx .kind {
+  padding: 8px 8px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.mx .events th {
+  width: var(--event);
+  min-width: var(--event);
+  max-width: var(--event);
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.mx .ename {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  overflow-wrap: break-word;
+}
+.mx .events code,
+.mx .retries {
+  display: block;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx .gs {
+  border-left: 1px solid var(--border);
+}
+.mx td {
+  padding: 2px;
+}
+.mx tbody tr.first > * {
+  border-top: 1px solid var(--border);
+}
+.mx tbody tr:first-child > * {
+  border-top: 0;
+}
+.rowhead {
+  width: 100%;
+  height: 48px;
+  padding: 0 8px 0 12px;
+  font-size: 12.5px;
+}
+.rowhead .st {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowhead .st.same {
+  font-weight: 400;
+  color: var(--faint);
+}
+.rowhead .vw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--dim);
+  line-height: 16px;
+}
+.rowhead .vw .g {
+  color: var(--unknown);
+}
+.rowhead:hover {
+  background: var(--hover);
+}
+/* A situation whose outcome the asker cannot tell: a heavy edge, and
+   its glyph. */
+.mx tr.unknown .rowhead {
+  box-shadow: inset 3px 0 0 var(--unknown);
+  background: var(--unknown-fill);
+}
+.mx tr.unknown .rowhead .vw {
+  color: var(--foreground);
+}
+.mx tr.unreached .cell,
+.mx tr.unreached .rowhead > span {
+  opacity: 0.7;
+}
+.mx tr.unreached .cell.undecided,
+.mx tr.unreached .cell.on {
+  opacity: 1;
+}
+
+.cell {
+  display: grid;
+  grid-template:
+    "to to" 18px
+    "vw mks" 16px / minmax(0, 1fr) auto;
+  align-content: center;
+  column-gap: 4px;
+  width: 100%;
+  height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.cell .to {
+  grid-area: to;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell .to .g {
+  margin-right: 4px;
+  font-weight: 400;
+  color: var(--faint);
+}
+.cell .vw {
+  grid-area: vw;
+  color: var(--dim);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell .mks {
+  grid-area: mks;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+/* Decided: a tile with its words. */
+.cell.decided {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+/* It leads to an unknown outcome. */
+.cell.decided.unknown {
+  background: var(--unknown-fill);
+  border-color: var(--unknown);
+}
+.cell.decided.unknown .vw {
+  color: var(--foreground);
+}
+.cell.decided.unknown .vw .g {
+  margin-right: 4px;
+  color: var(--unknown);
+}
+/* Impossible: closed, and quiet. */
+.cell.impossible {
+  background: var(--quiet-fill);
+  color: var(--faint);
+}
+.cell.impossible .to {
+  font-weight: 400;
+}
+/* Undecided: a hole in the table, heavier where the rules reach it. */
+.cell.undecided {
+  border: 1px dashed var(--border-strong);
+}
+.cell.undecided.reached {
+  border-color: var(--dim);
+}
+.cell.undecided .to {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.cell:hover {
+  background-color: var(--hover);
+}
+/* The cells the chosen rule decides, and the one chosen. */
+.cell.tie {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.cell.on,
+.rowhead.on {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.cell:focus-visible,
+.rowhead:focus-visible {
+  outline-offset: -1px;
+  position: relative;
+  z-index: 1;
+}
+.folded {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.folded .g {
+  color: var(--faint);
+  font-weight: 400;
+}
+.folded .do {
+  color: var(--link);
+}
+.folded:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+
+/* Rows of a part: ways out, invariants, mutations, the map's states. */
+.rows,
+.unks {
+  max-width: 1080px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.rowi {
+  display: grid;
+  grid-template-columns: var(--situation) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.rowi:first-child {
+  border-top: 0;
+}
+.rowi:hover {
+  background: var(--hover);
+}
+.rowi.on,
+.unk.on {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.rowi .id {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rowi .id.drifted {
+  display: inline-flex;
+  gap: 6px;
+}
+.rowi .says {
+  min-width: 0;
+}
+.rowi .under {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.rowi .under > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.rowi .under.drifted {
+  color: var(--dim);
+}
+.rowi > .mks {
+  justify-content: flex-end;
+}
+.paths .rowi {
+  grid-template-columns: var(--situation) 168px 96px minmax(0, 1fr) auto;
+}
+.paths .by,
+.paths .within {
+  font-size: 12px;
+  color: var(--dim);
+}
+.paths .within {
+  font-family: var(--mono);
+  color: var(--foreground);
+}
+.paths .within.x-no_deadline {
+  display: inline-flex;
+  gap: 4px;
+  font-family: var(--sans);
+  color: var(--unknown);
+}
+.states .rowi,
+.drifts .rowi {
+  grid-template-columns: var(--situation) minmax(0, 1fr);
+  cursor: default;
+}
+.states .rowi:hover,
+.drifts .rowi:hover {
+  background: none;
+}
+.rows + .rows,
+.rows + .quiet {
+  margin-top: 8px;
+}
+.writers {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+.writers li {
+  display: grid;
+  grid-template-columns: 12px 96px 72px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.writers .g {
+  color: var(--failed);
+}
+.writers .unlisted .quiet {
+  color: var(--foreground);
+}
+
+/* An unknown situation, what it comes to, and what each way out does
+   from it. */
+.unks {
+  margin-bottom: 8px;
+}
+.unk {
+  display: grid;
+  grid-template:
+    "sit exit" auto
+    "sit ways" auto / var(--situation) minmax(0, 1fr);
+  gap: 4px 16px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  cursor: pointer;
+}
+.unk:first-child {
+  border-top: 0;
+}
+.unk.x-no_deadline {
+  border-left-color: var(--unknown);
+}
+.unk.x-none {
+  border-left-color: var(--failed);
+  background: var(--failed-tint);
+}
+.unk-sit {
+  grid-area: sit;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: start;
+  gap: 4px 8px;
+}
+.unk-exit {
+  grid-area: exit;
+}
+.unk .ways,
+.unk > .quiet {
+  grid-area: ways;
+}
+.unk.unreached > * {
+  opacity: 0.7;
+}
+.exit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  font-weight: 600;
+}
+.exit .ref {
+  font-weight: 400;
+}
+.ways {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+.ways li {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.ways li > .ref {
+  justify-self: start;
+}
+.does {
+  color: var(--dim);
+}
+.does .g {
+  display: inline-block;
+  width: 14px;
+  margin-right: 4px;
+  text-align: center;
+  color: var(--faint);
+}
+.does.d-out .g {
+  color: var(--accent);
+}
+.does.d-undecided,
+.does.d-stays_unknown {
+  color: var(--foreground);
+}
+.does.d-stays_unknown .g {
+  color: var(--unknown);
+}
+
+/* What the counts rest on. */
+.basis {
+  max-width: 1080px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.orphans {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.basis .problems {
+  margin-top: 8px;
+}
+.pairs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 12px;
+}
+.pairs dt {
+  color: var(--faint);
+}
+.pairs dd {
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+
+/* The panel of what is chosen. */
+.detail {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px 28px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.sec {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.sec:first-child {
+  border-top: 0;
+}
+.sec h3 {
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.sec > * + * {
+  margin-top: 8px;
+}
+.sec > h3 + * {
+  margin-top: 0;
+}
+.dhead .kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.shut {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--dim);
+}
+.shut:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.dhead h2 {
+  margin-top: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.dhead .on {
+  color: var(--dim);
+  font-size: 12px;
+}
+.dhead .on b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.dhead .says {
+  font-size: 13.5px;
+}
+.state-word {
+  font-size: 12px;
+  color: var(--dim);
+}
+.state-word.c-undecided {
+  display: inline-block;
+  padding: 0 8px;
+  border: 1px dashed var(--dim);
+  border-radius: 4px;
+  color: var(--foreground);
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.leads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.leads .sit {
+  color: var(--foreground);
+}
+.detail .pairs {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+.detail .pairs dd {
+  color: var(--foreground);
+}
+.notep {
+  color: var(--dim);
+}
+.refs,
+.on-events {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.refs li,
+.on-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.refs li.drifted {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+  color: var(--foreground);
+}
+.on-events .c-impossible,
+.on-events .c-undecided {
+  color: var(--faint);
+}
+.detail .ways li {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 4px 0;
+}
+.recs {
+  display: grid;
+  gap: 8px;
+}
+.rec {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--ground);
+}
+.rec > * + * {
+  margin-top: 6px;
+}
+.rec.past {
+  border-style: dashed;
+  background: none;
+}
+.rec.past .chip {
+  background: none;
+  color: var(--dim);
+}
+.rec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.age {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.rec .reason {
+  font-size: 12.5px;
+}
+.whys {
+  padding-left: 8px;
+  border-left: 2px solid var(--hatch);
+  font-size: 12px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.legend {
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.legend li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.legend .mk {
+  justify-content: center;
+  font-size: 13px;
+}
+.legend .mk.a-stale {
+  justify-self: center;
+}
+.cell.sample {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0;
+  font-size: 11px;
+  cursor: default;
+}
+.cell.sample.unknown {
+  color: var(--unknown);
+  font-weight: 700;
+}
+
+/* Not wide enough for the panel beside the sheet: one column, the panel
+   under the part that holds what is chosen. */
+@media (max-width: 1040px) {
+  .contract {
+    display: block;
+    overflow-y: auto;
+  }
+  .sheet {
+    overflow: visible;
+  }
+  .detail {
+    overflow: visible;
+    margin: 12px -24px 0;
+    padding: 4px 24px 16px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .detail.empty {
+    margin-top: 28px;
+  }
+}
+
+/* A narrow screen: the situations keep less of the width, the table
+   scrolls sideways under them, and every row is one column. */
+@media (max-width: 700px) {
+  :root {
+    --situation: 124px;
+    --event: 116px;
+  }
+  .top .about {
+    display: none;
+  }
+  .list,
+  .note {
+    padding: 16px 12px 32px;
+  }
+  .item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .item .meta {
+    justify-content: flex-start;
+  }
+  .sheet {
+    padding: 16px 12px 32px;
+  }
+  .detail {
+    margin: 12px -12px 0;
+    padding: 4px 12px 16px;
+  }
+  .group {
+    flex-basis: 100%;
+    padding: 8px 12px;
+  }
+  .mscroll {
+    width: auto;
+    margin: 0 -12px;
+    border-left: 0;
+    border-right: 0;
+    border-radius: 0;
+  }
+  .mx .corner .st {
+    display: block;
+    width: auto;
+  }
+  .rowhead {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    padding: 0 8px 0 12px;
+  }
+  .rowi,
+  .paths .rowi,
+  .states .rowi,
+  .drifts .rowi {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rowi > .mks {
+    justify-content: flex-start;
+  }
+  .unk {
+    grid-template:
+      "sit" auto
+      "exit" auto
+      "ways" auto / minmax(0, 1fr);
+  }
+  .ways li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 2px 0;
+  }
+  .writers li {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+  }
+  .writers .codes {
+    grid-column: 2 / -1;
+  }
 }
