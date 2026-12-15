@@ -544,7 +544,7 @@ pub fn map_url(map: Option<&str>, at: &[String]) -> String {
 
 /// The page of [`HASHED`] `url` links to, and where on it, its hash, if
 /// it links to one.
-fn page_linked(url: &str) -> Option<(&'static str, &str)> {
+pub(super) fn page_linked(url: &str) -> Option<(&'static str, &str)> {
     HASHED.iter().find_map(|page| {
         url.strip_prefix("cox://")?
             .strip_prefix(page)?

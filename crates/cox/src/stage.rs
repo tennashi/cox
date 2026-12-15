@@ -974,9 +974,15 @@ impl Stage {
                 .find(|tab| tab.content.page() == Some(page))
                 .and_then(|tab| tab.owner);
             stage.acting_for(Acting::showing(owner), |stage| match opens {
-                Opens::Tab(url) => {
-                    stage.open_tab(url, true, window, cx);
-                }
+                // A page of the stage's own has one tab, which goes
+                // to the place the link names: a link to it from
+                // another of them opens no second one.
+                Opens::Tab(url) => match links::page_linked(url) {
+                    Some((page, fragment)) => stage.show_plugin(page, fragment, window, cx),
+                    None => {
+                        stage.open_tab(url, true, window, cx);
+                    }
+                },
                 Opens::File(url) => stage.open(url, window, cx),
                 Opens::Chat(key) => cx.emit(owners::ShowChat(*key)),
             });

@@ -101,7 +101,12 @@ export function sentence(cell, who) {
 
 function link(see) {
   const where = onStage && see.href ? el("a", "see", see.text) : el("span", "see", see.text);
-  if (where.tagName === "A") where.href = see.href;
+  if (where.tagName === "A") {
+    where.href = see.href;
+    // Another page of the stage opens on its own tab, and this one
+    // stays as it is read. A file's link is the stage's to open.
+    if (!see.href.startsWith("cox://open/")) where.target = "_blank";
+  }
   return see.missing ? el("span", "see-missing", where, el("i", "", " not on the map")) : where;
 }
 
