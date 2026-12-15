@@ -671,7 +671,9 @@ fn two_parties_bound_to_one_fact_leave_what_the_other_changes_or_waits_on_inconc
     assert!(
         ran.out.contains(
             "the truth of order-k1 changes from absent to placed at step 2 (COMMIT order o1) \
-             while client-b has no request open: the contract explains no such change"
+             while client-b has no request open, and client-a, bound to order-k1 too by \
+             contract[0], waits on it: likely client-a's doing, which this binding cannot tell: \
+             bind each party to a fact of its own"
         ),
         "{}",
         ran.out
@@ -694,7 +696,8 @@ fn two_parties_bound_to_one_fact_leave_what_the_other_changes_or_waits_on_inconc
         (
             crate::trace::Ruled::OtherWaits,
             "POST /orders at step 1 in absent/none; client-b waits on order-k1 too, at step 2: \
-             the outcome may be its doing."
+             the outcome may be its doing. client-b is bound to order-k1 too, by contract[1]: \
+             bind each party to a fact of its own."
         )
     );
 }

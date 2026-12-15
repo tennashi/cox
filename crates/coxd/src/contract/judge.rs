@@ -582,15 +582,25 @@ impl<'w> Walking<'w> {
         } else {
             return;
         };
-        self.finding(
-            n,
-            FindingIs::Unexplained,
-            format!(
+        // Another party bound to the same fact that waits on it there is
+        // likely who changed it, by a request its own binding judges.
+        let waits = |at: usize| &self.seen.steps[at].waiting;
+        let fellow = (self.seen.fellows.iter())
+            .find(|(other, _)| waits(n).contains(other) || waits(n - 1).contains(other));
+        let says = match fellow {
+            Some((other, place)) => format!(
+                "{what} at step {n} ({}) while {party} has no request open, and {other}, bound \
+                 to {} too by {place}, waits on it: likely {other}'s doing, which this binding \
+                 cannot tell: bind each party to a fact of its own",
+                step.label, words.fact
+            ),
+            None => format!(
                 "{what} at step {n} ({}) while {party} has no request open: the contract \
                  explains no such change",
                 step.label
             ),
-        );
+        };
+        self.finding(n, FindingIs::Unexplained, says);
     }
 
     /// The party sends at the step `n`, with no request open.
@@ -794,13 +804,19 @@ impl<'w> Walking<'w> {
             ));
         }
         request.other.as_ref().map(|(other, at)| {
-            (
-                Ruled::OtherWaits,
-                format!(
-                    "{other} waits on {} too, at step {at}: the outcome may be its doing",
-                    self.seen.binding.fact
+            let fact = &self.seen.binding.fact;
+            let bound = (self.seen.fellows.iter()).find(|(fellow, _)| fellow == other);
+            let says = match bound {
+                Some((_, place)) => format!(
+                    "{other} waits on {fact} too, at step {at}: the outcome may be its doing. \
+                     {other} is bound to {fact} too, by {place}: bind each party to a fact of \
+                     its own"
                 ),
-            )
+                None => format!(
+                    "{other} waits on {fact} too, at step {at}: the outcome may be its doing"
+                ),
+            };
+            (Ruled::OtherWaits, says)
         })
     }
 
