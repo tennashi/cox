@@ -604,6 +604,9 @@ ol {
   font: 10px/12px var(--mono);
   color: var(--dim);
   text-align: center;
+  /* A time longer than its column breaks anywhere rather than run into
+     the next: the whole of it is in the title and the step's detail. */
+  overflow-wrap: anywhere;
 }
 .order {
   height: 17px;
