@@ -29,6 +29,15 @@
 //!   `?seen=<tag>`, the tag of the trace the page has, it tells the trace
 //!   again only once its file, its lens or a map changed (see
 //!   [`coxd::trace::told`]).
+//! - `cox://api/contract`: the contracts of the project, in `contracts`
+//!   in its folder and its repositories', each glanced at (see
+//!   [`coxd::contract::listed`]); and `cox://api/contract/<name>`, a
+//!   contract, read and drawn with its evidence, or the problems of one
+//!   that does not read. Asked with `?seen=<tag>`, the tag of the
+//!   contract the page has, it tells the contract again only once it,
+//!   its evidence, the code it watches or what coxd kept of the Map
+//!   changed. A contract that waits for a map has coxd draw it, without
+//!   waiting (see [`coxd::contract::told`]).
 //! - `cox://api/wiki`: the human's wiki, its pages, each with what it
 //!   links to, what links to it, where it was used, and what is wrong
 //!   with it; and `cox://api/wiki/<page>`, a page, with its text as HTML,
@@ -127,7 +136,7 @@ pub fn gone(url: &str) -> bool {
 }
 
 /// What is built into Cox at `cox://<name>/`: the Activity, Map, Traces,
-/// Knowledge and Triggers plugins, with their files.
+/// Contracts, Knowledge and Triggers plugins, with their files.
 const BUILT_IN: &[(&str, Files)] = &[
     (
         "activity",
@@ -146,6 +155,7 @@ const BUILT_IN: &[(&str, Files)] = &[
     // The phone serves the same files (see [`coxd::map::PAGE`]).
     ("map", coxd::map::PAGE),
     ("trace", coxd::trace::PAGE),
+    ("contract", coxd::contract::PAGE),
     (
         "wiki",
         &[
@@ -311,8 +321,7 @@ impl Plugins {
         let json = match what {
             "map" => return self.map(rest, query),
             "trace" => {
-                let seen = url::form_urlencoded::parse(query.as_bytes())
-                    .find_map(|(name, value)| (name == "seen").then(|| value.into_owned()));
+                let seen = seen(query);
                 let seen = seen.as_deref();
                 if rest.is_empty() {
                     serde_json::to_value(coxd::trace::listed(&self.root, seen)).ok()?
@@ -321,6 +330,7 @@ impl Plugins {
                     serde_json::to_value(told).ok()?
                 }
             }
+            "contract" => self.contract(rest, query, &|map| map::wanted(&self.root, map))?,
             "wiki" => {
                 let root = coxd::settings::wiki();
                 if rest.is_empty() {
@@ -414,6 +424,26 @@ impl Plugins {
             mime: "application/json".to_owned(),
             body: map::told(&self.root, name.as_deref(), again, part).into_bytes(),
         })
+    }
+
+    /// The contracts of the project, or the one `rest` names, as the page
+    /// asks with `query`. A contract that waits for a map (see
+    /// [`coxd::contract::Answer::map_wanted`]) is told as it stands, and
+    /// `draw` is given the map for coxd to draw, at most once every
+    /// while (see [`coxd::contract::map_due`]): the page is told the
+    /// contract again once the drawing is kept.
+    fn contract(&self, rest: &str, query: &str, draw: &dyn Fn(&str)) -> Option<serde_json::Value> {
+        let seen = seen(query);
+        if rest.is_empty() {
+            return serde_json::to_value(coxd::contract::listed(&self.root, seen.as_deref())).ok();
+        }
+        let answer = coxd::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
+        if let Some(map) = &answer.map_wanted
+            && coxd::contract::map_due(&self.root, map)
+        {
+            draw(map);
+        }
+        serde_json::to_value(answer).ok()
     }
 
     /// What goes on in the folder, as `cox://api/activity` tells it, once
@@ -643,6 +673,12 @@ fn acts(url: &str) -> bool {
             .is_some_and(|ask| !ask.starts_with("discussion/") && !ask.starts_with("tried/"))
 }
 
+/// The tag a page's `query` says it has what it asks for as, `seen`.
+fn seen(query: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes())
+        .find_map(|(name, value)| (name == "seen").then(|| value.into_owned()))
+}
+
 /// The media type of a file, by its name.
 fn mime(path: &str) -> &'static str {
     let extension = Path::new(path)
@@ -715,6 +751,7 @@ mod tests {
             "media",
             "map",
             "trace",
+            "contract",
             "wiki",
             "triggers",
             "activity",
@@ -888,6 +925,7 @@ mod tests {
         for beside in [
             "cox://map/theme.css",
             "cox://trace/theme.css",
+            "cox://contract/theme.css",
             "cox://tour/theme.css",
         ] {
             let resource = plugins.resource(beside).unwrap();
@@ -903,7 +941,7 @@ mod tests {
 
     #[test]
     fn the_pages_the_phone_serves_too_are_their_own_files_alone() {
-        for page in ["map", "trace"] {
+        for page in ["map", "trace", "contract"] {
             let (_, files) = BUILT_IN.iter().find(|(name, _)| *name == page).unwrap();
             for (name, body) in *files {
                 let text = std::str::from_utf8(body).unwrap();
@@ -1000,11 +1038,120 @@ mod tests {
     }
 
     #[test]
+    fn the_contracts_of_the_project_are_told_as_listed_and_one_as_named() {
+        let root = TempDir::new();
+        std::fs::create_dir_all(root.join("contracts")).unwrap();
+        std::fs::write(
+            root.join("contracts/my order.json"),
+            include_str!("../../../coxd/src/contract/fixtures/order.json"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("contracts/my order.evidence.json"),
+            include_str!("../../../coxd/src/contract/fixtures/order.evidence.json"),
+        )
+        .unwrap();
+        std::fs::write(root.join("contracts/broken.json"), "{").unwrap();
+        let serve = Plugins::new(root.to_path_buf()).serve();
+        let asked = |url: &str| {
+            serve(url, Asker::Anyone).map(|resource| {
+                assert_eq!(resource.mime, "application/json");
+                serde_json::from_slice::<serde_json::Value>(&resource.body).unwrap()
+            })
+        };
+
+        let listed = asked("cox://api/contract").unwrap();
+        assert_eq!(listed["state"], "listed");
+        let names: Vec<&str> = listed["contracts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|contract| contract["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["broken", "my order"]);
+        assert_eq!(listed["contracts"][0]["state"], "invalid");
+        assert_eq!(listed["contracts"][1]["title"], "Place an order");
+        assert_eq!(
+            listed["contracts"][1]["evidence"],
+            "contracts/my order.evidence.json"
+        );
+        let tag = listed["tag"].as_str().unwrap();
+        let same = asked(&format!("cox://api/contract?seen={tag}")).unwrap();
+        assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
+        assert_eq!(asked("cox://api/contract?seen=another").unwrap(), listed);
+
+        let told = asked("cox://api/contract/my%20order").unwrap();
+        assert_eq!(told["state"], "drawn");
+        assert_eq!(told["file"], "contracts/my order.json");
+        assert_eq!(told["contract"]["summary"]["cells"]["all"], 72);
+        // What is for the caller alone is no part of what the page reads.
+        assert_eq!(told.get("map_wanted"), None);
+        let tag = told["tag"].as_str().unwrap();
+        let again = asked(&format!("cox://api/contract/my%20order?seen={tag}")).unwrap();
+        assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
+
+        let broken = asked("cox://api/contract/broken").unwrap();
+        assert_eq!(broken["state"], "invalid");
+        let missing = asked("cox://api/contract/none").unwrap();
+        assert_eq!(missing["state"], "missing");
+        assert_eq!(missing["names"], serde_json::json!(["broken", "my order"]));
+    }
+
+    #[test]
+    fn a_contract_that_waits_for_a_map_has_it_drawn_once_and_is_told_meanwhile() {
+        let root = TempDir::new();
+        let kept = TempDir::new();
+        coxd::storage::keep_on_this_thread(Some(kept.to_path_buf()));
+        for (file, text) in [
+            (
+                "contracts/order.json",
+                include_str!("../../../coxd/src/contract/fixtures/order.json"),
+            ),
+            (
+                "maps/use.json",
+                r#"{
+                  "nodes": { "shop": { "name": "Shop" }, "orders": { "name": "Orders" } },
+                  "top": { "center": "shop" },
+                  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "orders": [40, 40] } } },
+                  "states": { "orders": { "name": "Orders table", "in": "orders" } }
+                }"#,
+            ),
+        ] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let plugins = Plugins::new(root.to_path_buf());
+        let drawn = std::cell::RefCell::new(Vec::new());
+        let draw = |map: &str| drawn.borrow_mut().push(map.to_owned());
+
+        let told = plugins.contract("order", "", &draw).unwrap();
+
+        // Told at once, as it stands with no map drawn.
+        assert_eq!(told["state"], "drawn");
+        assert_eq!(told["contract"]["map"]["is"], "wanted");
+        assert_eq!(told["contract"]["map"]["drift"], serde_json::Value::Null);
+        assert_eq!(*drawn.borrow(), ["use"]);
+        // The page asks every few seconds: the map is asked for once in
+        // a while, though the contract, unchanged, still waits for it.
+        let tag = told["tag"].as_str().unwrap();
+        let again = plugins
+            .contract("order", &format!("seen={tag}"), &draw)
+            .unwrap();
+        assert_eq!(again["state"], "same");
+        assert_eq!(*drawn.borrow(), ["use"]);
+        // The list asks for no map.
+        plugins.contract("", "", &draw).unwrap();
+        assert_eq!(drawn.borrow().len(), 1);
+        coxd::storage::keep_on_this_thread(None);
+    }
+
+    #[test]
     fn a_map_is_asked_of_coxd_as_named() {
         let root = TempDir::new();
         let plugins = Plugins::new(root.to_path_buf());
         // In the window's place: answers what it was asked.
         let mut asks = map::listen();
+        let (tell, every_ask) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             while let Some(ask) = asks.blocking_recv() {
                 let told = serde_json::json!({
@@ -1013,6 +1160,7 @@ mod tests {
                     "again": ask.again,
                     "part": ask.part,
                 });
+                let _ = tell.send(told.clone());
                 let _ = ask.answer.send(told.to_string());
             }
         });
@@ -1045,6 +1193,14 @@ mod tests {
         assert_eq!(json["part"]["outline"]["seen"], "1f");
         let json = asked("cox://api/map?detail=my+shop%2FCart", Asker::Anyone).unwrap();
         assert_eq!(json["part"]["type"], "my shop/Cart");
+        // A map wanted for what coxd keeps as it draws is asked for with
+        // nothing of it answered, and not waited for.
+        while every_ask.try_recv().is_ok() {}
+        map::wanted(&root, "app/use");
+        let wanted = every_ask.recv().unwrap();
+        assert_eq!(wanted["name"], "app/use");
+        assert_eq!(wanted["again"], false);
+        assert_eq!(wanted["part"], "nothing");
     }
 
     #[test]
@@ -1136,15 +1292,18 @@ mod tests {
         let names: Vec<&str> = listed.iter().map(|plugin| plugin.name.as_str()).collect();
         assert_eq!(
             names,
-            ["activity", "map", "trace", "wiki", "triggers", "tour"]
+            [
+                "activity", "map", "trace", "contract", "wiki", "triggers", "tour"
+            ]
         );
         assert_eq!(listed[0].title, "Activity");
         assert_eq!(listed[1].title, "Map");
         assert_eq!(listed[2].title, "Traces");
-        assert_eq!(listed[3].title, "Knowledge");
-        assert_eq!(listed[4].title, "Triggers");
-        assert_eq!(listed[5].title, "A tour");
-        assert_eq!(listed[5].url(), "cox://tour/");
+        assert_eq!(listed[3].title, "Contracts");
+        assert_eq!(listed[4].title, "Knowledge");
+        assert_eq!(listed[5].title, "Triggers");
+        assert_eq!(listed[6].title, "A tour");
+        assert_eq!(listed[6].url(), "cox://tour/");
         assert_eq!(
             plugins.resource("cox://tour/").unwrap().body,
             b"<h1>Tour</h1>"

@@ -92,6 +92,16 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<usize>,
     },
+    /// A contract of the project the agent showed the human on the
+    /// stage, as `show_contract` does, for the human to open where it
+    /// showed it, on the Mac or on the phone: the `contract`, by its
+    /// name, `at` what the agent named, an item's id, a situation or a
+    /// cell, as it wrote it, if it named one.
+    ContractShown {
+        contract: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
+    },
     /// A tool call, running until it has a result.
     ToolCall {
         id: String,
@@ -1777,6 +1787,27 @@ mod tests {
         let written = serde_json::to_string(&unread).unwrap();
         assert_eq!(written, r#"{"trace_shown":{"trace":"cox/order"}}"#);
         assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), unread);
+    }
+
+    #[test]
+    fn a_contract_shown_is_written_with_where_only_when_the_agent_named_it() {
+        let entry = Entry::ContractShown {
+            contract: "shop/order".to_owned(),
+            at: Some("placed/unknown/retry".to_owned()),
+        };
+        let written = serde_json::to_string(&entry).unwrap();
+        assert_eq!(
+            written,
+            r#"{"contract_shown":{"contract":"shop/order","at":"placed/unknown/retry"}}"#
+        );
+        assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), entry);
+        let whole = Entry::ContractShown {
+            contract: "order".to_owned(),
+            at: None,
+        };
+        let written = serde_json::to_string(&whole).unwrap();
+        assert_eq!(written, r#"{"contract_shown":{"contract":"order"}}"#);
+        assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), whole);
     }
 
     /// What Cox has written of each proposal, as chats on disk and the

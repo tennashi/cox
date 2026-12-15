@@ -3919,15 +3919,10 @@ impl Daemon {
             let markdown = matches!(request, ToolRequest::ShowMarkdown { .. });
             chat.show_file((path, &cwd), text, markdown, lines);
         }
-        if let ToolRequest::ShowMap { map, at } = &request
+        if let Some(shown) = request.page_shown()
             && let Some(chat) = self.chat(key)
         {
-            chat.show_map(map.clone(), at.clone());
-        }
-        if let ToolRequest::ShowTrace { trace, step } = &request
-            && let Some(chat) = self.chat(key)
-        {
-            chat.show_trace(trace.clone(), *step);
+            chat.show_page(shown);
         }
         let ask = match request {
             ToolRequest::ShowMarkdown { path, text } => StageAsk::ShowMarkdown { path, text },
@@ -3935,6 +3930,7 @@ impl Daemon {
             ToolRequest::ShowChanges { folder } => StageAsk::ShowChanges { folder },
             ToolRequest::ShowMap { map, at } => StageAsk::ShowMap { map, at },
             ToolRequest::ShowTrace { trace, step } => StageAsk::ShowTrace { trace, step },
+            ToolRequest::ShowContract { contract, at } => StageAsk::ShowContract { contract, at },
             ToolRequest::RunCommand {
                 command,
                 cwd,
@@ -6267,6 +6263,41 @@ mod tests {
             _ => None,
         });
         assert_eq!(shown, Some((key, "order".to_owned(), Some(5))));
+    }
+
+    #[test]
+    fn a_contract_shown_is_noted_in_the_conversation_for_the_phone_and_shown_on_the_stage() {
+        let folder = TempDir::new();
+        let (store, chat) = one_chat(&folder);
+        let home = TempDir::new();
+        let (mut daemon, mut told) = daemon_of(&store, &home);
+        let key = key_of(&mut daemon, chat);
+        let at = Some("placed/unknown/retry".to_owned());
+
+        daemon.hear(Internal::Stage {
+            key,
+            request: ToolRequest::ShowContract {
+                contract: "shop/order".to_owned(),
+                at: at.clone(),
+            },
+        });
+
+        let entries = daemon.chat(key).unwrap().conversation().entries().to_vec();
+        assert_eq!(
+            entries.last(),
+            Some(&Entry::ContractShown {
+                contract: "shop/order".to_owned(),
+                at: at.clone(),
+            })
+        );
+        let shown = std::iter::from_fn(|| told.try_recv().ok()).find_map(|message| match message {
+            FromDaemon::Stage {
+                key: of,
+                ask: StageAsk::ShowContract { contract, at },
+            } => Some((of, contract, at)),
+            _ => None,
+        });
+        assert_eq!(shown, Some((key, "shop/order".to_owned(), at)));
     }
 
     /// A daemon of `store`, whose home is `home` and whose chats stay

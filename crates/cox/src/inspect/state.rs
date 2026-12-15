@@ -849,6 +849,10 @@ fn describe_entry(entry: &Entry) -> String {
             Some(step) => format!("trace shown: {trace}, at step {step}"),
             None => format!("trace shown: {trace}"),
         },
+        Entry::ContractShown { contract, at } => match at {
+            Some(at) => format!("contract shown: {contract}, at {at}"),
+            None => format!("contract shown: {contract}"),
+        },
         Entry::Plan(steps) => describe_plan(steps),
         Entry::ToolCall {
             title,

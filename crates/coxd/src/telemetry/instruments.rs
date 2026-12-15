@@ -757,6 +757,7 @@ pub const ADDRESS: Label = Label {
         "api/media",
         "api/map",
         "api/trace",
+        "api/contract",
         "api/wiki",
         "api/triggers",
         "api/activity",

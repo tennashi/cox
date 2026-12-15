@@ -2404,6 +2404,7 @@ fn opened(entries: Vec<(usize, Entry)>, len: usize, holds: usize) -> (usize, Vec
                     | Entry::Shown { .. }
                     | Entry::MapShown { .. }
                     | Entry::TraceShown { .. }
+                    | Entry::ContractShown { .. }
                     | Entry::PlanChanged { .. }
                     | Entry::Checks(_)
                     | Entry::Event { .. }
@@ -3413,6 +3414,55 @@ mod tests {
         assert_eq!(
             told[1],
             serde_json::json!([1, { "trace_shown": { "trace": "order", "step": 5 } }])
+        );
+        assert_eq!(told[2][0], 10);
+    }
+
+    #[test]
+    fn tells_a_phone_opening_a_long_chat_the_contract_shown_since_the_human_spoke() {
+        use crate::chat::conversation::{Patch, State};
+        let len = TAIL + 10;
+        let mut entries = vec![
+            (0, Entry::Human("what happens to a retry?".into())),
+            (
+                1,
+                Entry::ContractShown {
+                    contract: "shop/order".into(),
+                    at: Some("placed/unknown/retry".into()),
+                },
+            ),
+        ];
+        entries.extend((2..len).map(|at| (at, Entry::Reply(format!("{at}")))));
+
+        let opened = for_the_phone(
+            FromDaemon::Patch {
+                key: 7,
+                patch: Patch {
+                    len,
+                    entries,
+                    state: State::Idle,
+                    title: None,
+                    goal: None,
+                    settings: Vec::new(),
+                    commands: Vec::new(),
+                    before_asking: State::Idle,
+                    keeps: true,
+                    steers: false,
+                },
+            },
+            Some(usize::MAX),
+        )
+        .unwrap();
+
+        let told = opened["Patch"]["patch"]["entries"].as_array().unwrap();
+        assert_eq!(opened["Patch"]["patch"]["from"], 10);
+        assert_eq!(told[0][0], 0);
+        assert_eq!(
+            told[1],
+            serde_json::json!([
+                1,
+                { "contract_shown": { "contract": "shop/order", "at": "placed/unknown/retry" } }
+            ])
         );
         assert_eq!(told[2][0], 10);
     }

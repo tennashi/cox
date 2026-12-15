@@ -1630,18 +1630,12 @@ impl Chat {
             .show_file(file, shown.display().to_string(), markdown, lines);
     }
 
-    /// Notes in the conversation that the agent showed the human the map
-    /// `map`, or the project's first, open `at`, for the human to open it
-    /// there again, on the phone too.
-    pub fn show_map(&mut self, map: Option<String>, at: Vec<String>) {
-        self.conversation.show_map(map, at);
-    }
-
-    /// Notes in the conversation that the agent showed the human the
-    /// trace `trace`, at `step`, for the human to open it there again, on
-    /// the phone too.
-    pub fn show_trace(&mut self, trace: String, step: Option<usize>) {
-        self.conversation.show_trace(trace, step);
+    /// Notes in the conversation that the agent showed the human a page
+    /// of the stage at a place, `shown` (see
+    /// [`ToolRequest::page_shown`]), for the human to open it there
+    /// again, on the phone too.
+    pub fn show_page(&mut self, shown: Entry) {
+        self.conversation.show_page(shown);
     }
 
     /// Shows the pictures and videos a trigger's command printed as

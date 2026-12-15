@@ -114,6 +114,9 @@ impl Stage {
             ToolRequest::ShowTrace { trace, step } => {
                 stage.show_trace_at(&trace, step, window, cx);
             }
+            ToolRequest::ShowContract { contract, at } => {
+                stage.show_contract_at(&contract, at.as_deref(), window, cx);
+            }
             ToolRequest::RunCommand {
                 command,
                 cwd,

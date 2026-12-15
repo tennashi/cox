@@ -265,11 +265,10 @@ pub struct Stage {
     /// How many files changed in the project, as the bar last counted
     /// them while the stage was open; none until then, or out of Git.
     changed: Option<usize>,
-    /// Whether the project has a map, as the bar last looked while the
-    /// stage was open.
-    mapped: bool,
-    /// Whether the project has a trace, likewise.
-    traced: bool,
+    /// The pages the project has files of, a map, a trace or a
+    /// contract, as the bar last looked while the stage was open (see
+    /// [`bar::owned`]).
+    owned: Vec<&'static str>,
     /// How many chats of the folder wait for the human, as the bar last
     /// counted them while the stage was open.
     waiting: usize,
@@ -333,8 +332,7 @@ impl Stage {
             plugins: Plugins::new(cwd.clone()),
             menu: None,
             changed: None,
-            mapped: false,
-            traced: false,
+            owned: Vec::new(),
             waiting: 0,
             _counting: bar::count_changes(cx),
             strip: column::Strip::default(),

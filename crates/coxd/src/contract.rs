@@ -162,6 +162,7 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - `paths`, from the folder that holds `contracts`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. A contract of the project's folder says the `repository` it is measured in.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
+- Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
 
 Evidence, `contracts/<name>.evidence.json`:
 
@@ -404,12 +405,18 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Answer {
     told_in(folder, name, seen, writers::folder().as_deref())
 }
 
-/// [`told`], with the folder who writes the maps' states is kept in.
+/// [`told`], with the folder who writes the maps' states is kept in,
+/// for a test to keep them in one of its own.
 #[expect(
     clippy::too_many_lines,
     reason = "the one telling of a contract: each thing it is told from, read in turn"
 )]
-fn told_in(folder: &Path, name: &str, seen: Option<&str>, kept_in: Option<&Path>) -> Answer {
+pub(crate) fn told_in(
+    folder: &Path,
+    name: &str,
+    seen: Option<&str>,
+    kept_in: Option<&Path>,
+) -> Answer {
     let project = Project::of(folder);
     let all = named(&project);
     let Some(named) = project.find(&all, name, |named| &named.name) else {

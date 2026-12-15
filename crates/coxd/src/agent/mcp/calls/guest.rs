@@ -100,6 +100,7 @@ mod tests {
         for tool in [
             "show_markdown",
             "show_trace",
+            "show_contract",
             "mac_window_click",
             "android_tap",
             "no_such_tool",

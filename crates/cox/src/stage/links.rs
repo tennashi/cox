@@ -501,6 +501,20 @@ impl Stage {
     ) {
         self.show_plugin("trace", &trace_fragment(trace, step), window, cx);
     }
+
+    /// Shows the contract of the project named `contract`, `at` an
+    /// item's id, a situation or a cell, or at its top when none, as the
+    /// agent asks: on the Contracts page's tab, or a new one, with the
+    /// keyboard in it.
+    pub(super) fn show_contract_at(
+        &mut self,
+        contract: &str,
+        at: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_plugin("contract", &contract_fragment(contract, at), window, cx);
+    }
 }
 
 /// The address of the Activity page, which a stage shows first, unless
@@ -510,13 +524,16 @@ pub const ACTIVITY_URL: &str = "cox://activity/";
 /// The pages a link to opens on the tab that shows the page, wherever it
 /// has gone, which goes to the link's hash (see [`Stage::show_plugin`]):
 /// those that are opened at a place by their hash.
-const HASHED: &[&str] = &["map", "trace"];
+const HASHED: &[&str] = &["map", "trace", "contract"];
 
 /// The address of the Map page.
 const MAP_URL: &str = "cox://map/";
 
 /// The address of the Traces page.
 const TRACE_URL: &str = "cox://trace/";
+
+/// The address of the Contracts page.
+const CONTRACT_URL: &str = "cox://contract/";
 
 /// The address of the Map page open at the map `map`, or the project's
 /// first, `at`, as the agent showed it (see [`map_fragment`]).
@@ -553,6 +570,27 @@ fn trace_fragment(trace: &str, step: Option<usize>) -> String {
     match step {
         Some(step) => format!("#{trace}:{step}"),
         None => format!("#{trace}"),
+    }
+}
+
+/// The address of the Contracts page open at the contract `contract`,
+/// `at` what the agent named there, as it showed it (see
+/// [`contract_fragment`]).
+#[must_use]
+pub fn contract_url(contract: &str, at: Option<&str>) -> String {
+    format!("{CONTRACT_URL}{}", contract_fragment(contract, at))
+}
+
+/// The hash of the Contracts page open at the contract `contract`, `at`
+/// an item's id, a situation or a cell, each written as
+/// [`percent_encoded`] says, as a repository's contract and a cell have
+/// a `/` in them: `#order:retry-after-commit`,
+/// `#shop%2Forder:placed%2Funknown%2Fretry`, or `#order` for its top.
+fn contract_fragment(contract: &str, at: Option<&str>) -> String {
+    let contract = percent_encoded(contract);
+    match at {
+        Some(at) => format!("#{contract}:{}", percent_encoded(at)),
+        None => format!("#{contract}"),
     }
 }
 
@@ -662,7 +700,7 @@ mod tests {
 
     use cox_core::tabs::Lines;
 
-    use super::{FileTab, linked, map_fragment, map_url, page_linked, trace_url};
+    use super::{FileTab, contract_url, linked, map_fragment, map_url, page_linked, trace_url};
 
     #[test]
     fn the_map_page_is_opened_at_a_map_by_its_name() {
@@ -711,6 +749,28 @@ mod tests {
         assert!(crate::ui::markdown::file_link(&url).is_some());
         assert_eq!(page_linked("cox://trace/"), Some(("trace", "")));
         assert_eq!(page_linked("cox://trace/app.js"), None);
+    }
+
+    #[test]
+    fn the_contracts_page_is_opened_at_a_contract_by_its_name_and_an_item() {
+        assert_eq!(
+            contract_url("order", Some("retry-after-commit")),
+            "cox://contract/#order:retry-after-commit"
+        );
+        // One shown at its top, and one that does not read.
+        assert_eq!(contract_url("order", None), "cox://contract/#order");
+        // A repository's contract, at a cell: the `/` of each is the
+        // name's and the cell's own, and the `:` between them the hash's.
+        let url = contract_url("shop/order", Some("placed/unknown/retry"));
+        assert_eq!(url, "cox://contract/#shop%2Forder:placed%2Funknown%2Fretry");
+        assert_eq!(
+            page_linked(&url),
+            Some(("contract", "#shop%2Forder:placed%2Funknown%2Fretry"))
+        );
+        assert!(crate::ui::markdown::file_link(&url).is_some());
+        assert_eq!(page_linked("cox://contract/"), Some(("contract", "")));
+        assert_eq!(page_linked("cox://contract/app.js"), None);
+        assert_eq!(page_linked("cox://contracts/#order"), None);
     }
 
     #[test]

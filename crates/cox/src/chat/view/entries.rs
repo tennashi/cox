@@ -308,12 +308,8 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
     let mut met = Vec::new();
     for (index, entry) in entries.iter().enumerate().skip(from + 1) {
         match entry {
-            Entry::Media { .. }
-            | Entry::Shown { .. }
-            | Entry::MapShown { .. }
-            | Entry::TraceShown { .. } => {
-                closing.shown.push(index);
-            }
+            Entry::Media { .. } | Entry::Shown { .. } => closing.shown.push(index),
+            entry if PageShown::of(entry).is_some() => closing.shown.push(index),
             Entry::PlanChanged { added, removed } => {
                 closing.decided = Some((added.as_slice(), removed.as_slice()));
             }
@@ -1198,11 +1194,11 @@ impl ChatView {
                 lines,
                 ..
             } => render_shown(index, path, *markdown, *lines, cx),
-            Entry::MapShown { map, at } => {
-                render_page_shown(index, PageShown::map(map.as_deref(), at), cx)
-            }
-            Entry::TraceShown { trace, step } => {
-                render_page_shown(index, PageShown::trace(trace, *step), cx)
+            Entry::MapShown { .. } | Entry::TraceShown { .. } | Entry::ContractShown { .. } => {
+                PageShown::of(entry).map_or_else(
+                    || div().into_any_element(),
+                    |shown| render_page_shown(index, shown, cx),
+                )
             }
             Entry::Commits(commits) => render_commits(index, commits, cx),
             Entry::Checks(checks) => self.render_checks(index, "TURN END", checks, &mut writer, cx),
@@ -2435,8 +2431,8 @@ fn render_changed(changed: usize, cx: &mut Context<ChatView>) -> AnyElement {
 }
 
 /// What the agent showed of the work at `index`, `entry`, as a tile of the
-/// card the human closes the work on: a picture, a video, a file, a map
-/// or a trace.
+/// card the human closes the work on: a picture, a video, a file, or a
+/// page shown at a place (see [`PageShown`]).
 fn render_tile(index: usize, entry: &Entry, cx: &mut Context<ChatView>) -> Option<AnyElement> {
     match entry {
         Entry::Media {
@@ -2448,15 +2444,7 @@ fn render_tile(index: usize, entry: &Entry, cx: &mut Context<ChatView>) -> Optio
             lines,
             ..
         } => Some(render_shown_tile(index, path, *markdown, *lines, cx)),
-        Entry::MapShown { map, at } => Some(render_page_tile(
-            index,
-            PageShown::map(map.as_deref(), at),
-            cx,
-        )),
-        Entry::TraceShown { trace, step } => {
-            Some(render_page_tile(index, PageShown::trace(trace, *step), cx))
-        }
-        _ => None,
+        entry => PageShown::of(entry).map(|shown| render_page_tile(index, shown, cx)),
     }
 }
 
@@ -2579,17 +2567,8 @@ fn map_shown_name(map: Option<&str>, at: &[String]) -> (String, Option<String>) 
     (name, at.last().cloned())
 }
 
-/// What a trace the agent showed is called: the trace, by its name, and
-/// the step it opened at, if it reads.
-fn trace_shown_name(trace: &str, step: Option<usize>) -> (String, Option<String>) {
-    (
-        format!("Trace {trace}"),
-        step.map(|step| format!("step {step}")),
-    )
-}
-
 /// A page of the stage the agent showed the human at a place, as the
-/// conversation draws it: a map, or a trace.
+/// conversation draws it: a map, a trace or a contract.
 struct PageShown {
     /// What its row and its tile go by, as `map-shown` and `map-tile`.
     row: &'static str,
@@ -2603,28 +2582,42 @@ struct PageShown {
 }
 
 impl PageShown {
-    fn map(map: Option<&str>, at: &[String]) -> Self {
-        let (name, at_last) = map_shown_name(map, at);
-        Self {
-            row: "map-shown",
-            tile: "map-tile",
-            icon: crate::ui::icons::Icon::Map,
-            name,
-            at: at_last,
-            link: crate::stage::links::map_url(map, at),
-        }
-    }
-
-    fn trace(trace: &str, step: Option<usize>) -> Self {
-        let (name, at) = trace_shown_name(trace, step);
-        Self {
-            row: "trace-shown",
-            tile: "trace-tile",
-            icon: crate::ui::icons::Icon::Trace,
-            name,
-            at,
-            link: crate::stage::links::trace_url(trace, step),
-        }
+    /// What `entry` keeps of a page the agent showed, if it is of one:
+    /// the one place that says what each such page goes by.
+    fn of(entry: &Entry) -> Option<Self> {
+        use crate::stage::links;
+        use crate::ui::icons::Icon;
+        Some(match entry {
+            Entry::MapShown { map, at } => {
+                let (name, at_last) = map_shown_name(map.as_deref(), at);
+                Self {
+                    row: "map-shown",
+                    tile: "map-tile",
+                    icon: Icon::Map,
+                    name,
+                    at: at_last,
+                    link: links::map_url(map.as_deref(), at),
+                }
+            }
+            // The step it opened at, if it reads.
+            Entry::TraceShown { trace, step } => Self {
+                row: "trace-shown",
+                tile: "trace-tile",
+                icon: Icon::Trace,
+                name: format!("Trace {trace}"),
+                at: step.map(|step| format!("step {step}")),
+                link: links::trace_url(trace, *step),
+            },
+            Entry::ContractShown { contract, at } => Self {
+                row: "contract-shown",
+                tile: "contract-tile",
+                icon: Icon::Contract,
+                name: format!("Contract {contract}"),
+                at: at.clone(),
+                link: links::contract_url(contract, at.as_deref()),
+            },
+            _ => return None,
+        })
     }
 }
 
@@ -3423,6 +3416,10 @@ mod tests {
                 trace: "order".to_owned(),
                 step: Some(5),
             },
+            Entry::ContractShown {
+                contract: "order".to_owned(),
+                at: Some("retry-after-commit".to_owned()),
+            },
             Entry::PlanChanged {
                 added: added.clone(),
                 removed: Vec::new(),
@@ -3435,7 +3432,7 @@ mod tests {
         ];
 
         let closing = closing(&entries).expect("the work closes");
-        assert_eq!(closing.shown, [4, 5, 6, 7]);
+        assert_eq!(closing.shown, [4, 5, 6, 7, 8]);
         assert_eq!(closing.decided, Some((added.as_slice(), &[][..])));
         assert_eq!(
             closing

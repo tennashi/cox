@@ -1508,6 +1508,15 @@ fn trace_shown(trace: &str, step: Option<usize>) -> String {
     }
 }
 
+/// That the agent showed the human the contract `contract`, at `at`, as
+/// [`told_so_far`] tells it.
+fn contract_shown(contract: &str, at: Option<&str>) -> String {
+    match at {
+        Some(at) => format!("[you showed the human the contract `{contract}` at {at}]"),
+        None => format!("[you showed the human the contract `{contract}`]"),
+    }
+}
+
 /// Whether `entry` is none of what was said in a chat: Cox's notes, and
 /// what the agent thought, planned or was asked on the way.
 fn unsaid(entry: &Entry) -> bool {
@@ -1590,6 +1599,7 @@ fn said(entries: &[Entry]) -> Option<(String, bool)> {
             Entry::Shown { path, .. } => Some(format!("[you showed the human {path}]")),
             Entry::MapShown { map, at } => Some(map_shown(map.as_deref(), at)),
             Entry::TraceShown { trace, step } => Some(trace_shown(trace, *step)),
+            Entry::ContractShown { contract, at } => Some(contract_shown(contract, at.as_deref())),
             Entry::Commits(commits) => Some(format!(
                 "[you committed: {}]",
                 commits
@@ -1924,6 +1934,32 @@ mod tests {
         );
         assert!(
             told.contains("[you showed the human the trace `broken`]"),
+            "{told}"
+        );
+    }
+
+    #[test]
+    fn a_new_session_is_told_the_contract_it_showed_and_where() {
+        let entries = [
+            Entry::Human("what happens to a retry?".to_owned()),
+            Entry::ContractShown {
+                contract: "shop/order".to_owned(),
+                at: Some("retry-after-commit".to_owned()),
+            },
+            Entry::ContractShown {
+                contract: "broken".to_owned(),
+                at: None,
+            },
+        ];
+
+        let (told, _) = told_so_far(&entries).unwrap();
+
+        assert!(
+            told.contains("[you showed the human the contract `shop/order` at retry-after-commit]"),
+            "{told}"
+        );
+        assert!(
+            told.contains("[you showed the human the contract `broken`]"),
             "{told}"
         );
     }

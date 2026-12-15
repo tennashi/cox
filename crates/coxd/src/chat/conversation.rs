@@ -1210,16 +1210,10 @@ impl Conversation {
         });
     }
 
-    /// Notes that the agent showed the human the map `map`, or the
-    /// project's first, open `at`, from the top down.
-    pub fn show_map(&mut self, map: Option<String>, at: Vec<String>) {
-        self.push(Entry::MapShown { map, at });
-    }
-
-    /// Notes that the agent showed the human the trace `trace`, at
-    /// `step`, if it reads.
-    pub fn show_trace(&mut self, trace: String, step: Option<usize>) {
-        self.push(Entry::TraceShown { trace, step });
+    /// Notes that the agent showed the human a page of the stage at a
+    /// place: `shown`, a map, a trace or a contract shown.
+    pub fn show_page(&mut self, shown: Entry) {
+        self.push(shown);
     }
 
     /// Has the triggers named `names` gather what the human needs to

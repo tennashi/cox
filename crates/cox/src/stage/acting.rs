@@ -36,6 +36,7 @@ impl Acting {
             | ToolRequest::ShowChanges { .. }
             | ToolRequest::ShowMap { .. }
             | ToolRequest::ShowTrace { .. }
+            | ToolRequest::ShowContract { .. }
             | ToolRequest::RunCommand {
                 asks_human: true, ..
             } => Self::Shows(chat),
@@ -135,6 +136,10 @@ mod tests {
             ToolRequest::ShowTrace {
                 trace: "order".to_owned(),
                 step: None,
+            },
+            ToolRequest::ShowContract {
+                contract: "order".to_owned(),
+                at: None,
             },
         ];
         for request in &asked {
