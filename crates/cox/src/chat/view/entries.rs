@@ -2599,7 +2599,6 @@ impl PageShown {
                     link: links::map_url(map.as_deref(), at),
                 }
             }
-            // The step it opened at, if it reads.
             Entry::TraceShown { trace, step } => Self {
                 row: "trace-shown",
                 tile: "trace-tile",

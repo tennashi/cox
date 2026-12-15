@@ -605,12 +605,12 @@ impl Stage {
 /// Counts the files that changed in the project of `cx`'s stage, looks
 /// which of the pages of [`OWN`] it has files of, and counts the chats
 /// of the folder that wait for the human, now and then, while the stage
-/// is open, for the bar to show
-/// "Changes" only in a Git repository, or a project with one among its
-/// directories (see [`coxd::repositories::of`]), with the count of
-/// the files of all of them, each in the checkout its tab of what changed
-/// shows (see [`coxd::repositories::count`]), "Map", "Traces" and
-/// "Contracts" only for a project with one, and the count on "Activity".
+/// is open, for the bar to show "Changes" only in a Git repository, or a
+/// project with one among its directories (see
+/// [`coxd::repositories::of`]), with the count of the files of all of
+/// them, each in the checkout its tab of what changed shows (see
+/// [`coxd::repositories::count`]), "Map", "Traces" and "Contracts" only
+/// for a project with one, and the count on "Activity".
 pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {

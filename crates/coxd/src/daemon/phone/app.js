@@ -2171,6 +2171,7 @@ function reported(reports) {
 
 // What the entry at `at`, of `kind`, holding `value`, shows.
 function entryNode(at, kind, value, asks) {
+  if (PAGES_SHOWN[kind]) return pageShownRow(kind, value);
   switch (kind) {
     case "human":
       return el("div", { class: "human" }, value);
@@ -2194,10 +2195,6 @@ function entryNode(at, kind, value, asks) {
       return media(value);
     case "shown":
       return shownRow(value);
-    case "map_shown":
-    case "trace_shown":
-    case "contract_shown":
-      return pageShownRow(kind, value);
     case "permission":
       return permission(at, value, asks);
     case "question":

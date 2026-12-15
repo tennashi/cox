@@ -2096,9 +2096,9 @@ async fn told_as_json(
 }
 
 /// The file `file` of the page whose files are `page`, as the window's
-/// stage serves it at the page's `cox:` address (see [`FRAMED`]), and the window's colors beside it, as
-/// `theme.css`; the page itself for none. The phone's page shows it in a
-/// frame, over the chat.
+/// stage serves it at the page's `cox:` address (see [`FRAMED`]), and
+/// the window's colors beside it, as `theme.css`; the page itself for
+/// none. The phone's page shows it in a frame, over the chat.
 fn framed_page(page: Files, file: &str) -> Response<Body> {
     let file = if file.is_empty() { "index.html" } else { file };
     let mut response = if file == "theme.css" {
