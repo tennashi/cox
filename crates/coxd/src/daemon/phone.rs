@@ -87,6 +87,14 @@
 //! which asks by the project, `?project=<number>`, for the map of the
 //! project's own folder, not of a worktree one of its chats works in.
 //!
+//! A trace the agent showed opens the same way, at the step it showed:
+//! the window's Traces page, whose files coxd serves at `/trace/` (see
+//! [`crate::trace::PAGE`]), reads the traces of the project where the
+//! chat its query names works at `/trace/api/trace`, and one of them at
+//! `/trace/api/trace/<name>`, as the window's stage tells them at
+//! `cox://api/trace` (see [`trace_asked`]). coxd reads them itself, so
+//! the page opens with no window there.
+//!
 //! What coxd answers the phone as text, as the page's files and the map,
 //! megabytes of JSON, it packs with gzip for a browser that reads it so
 //! (see [`packed`]): over the tailnet, the phone waits for each byte.
@@ -702,6 +710,8 @@ pub async fn serve(
                         page.diagram(&request).await
                     } else if map_asked(request.uri().path()).is_some() {
                         page.map(&request).await
+                    } else if trace_asked(request.uri().path()).is_some() {
+                        page.trace(&request).await
                     } else if matches!(request.uri().path(), "/activity" | "/activity/timeline") {
                         page.activity(&request).await
                     } else if request.uri().path() == "/events" {
@@ -801,7 +811,10 @@ impl Page {
             return project_icon(project);
         }
         if let Some(file) = path.strip_prefix("/map/") {
-            return map_page(file);
+            return framed_page(crate::map::PAGE, file);
+        }
+        if let Some(file) = path.strip_prefix("/trace/") {
+            return framed_page(crate::trace::PAGE, file);
         }
         match FILES.iter().find(|(at, _, _)| *at == path) {
             Some((at, kind, text)) if *at == "/" => {
@@ -1200,6 +1213,51 @@ impl Page {
             return answer(StatusCode::NOT_FOUND, TEXT, "No such chat or project");
         };
         answer(StatusCode::OK, "application/json", told)
+    }
+
+    /// The traces of the project where the chat `request` names works,
+    /// `?kept=<number>`, as JSON, as the window's Traces page is told
+    /// them (see [`crate::trace::listed`]); or the one the path names
+    /// after `api/trace/`, read and drawn (see [`crate::trace::told`]).
+    /// Either is told without the list, or the trace, when the query
+    /// gives the tag of what the page has, `seen=<tag>`, and it is the
+    /// same.
+    async fn trace(&self, request: &Request<Incoming>) -> Response<Body> {
+        if !self.paired(request) {
+            return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
+        }
+        let Some(asked_for) = trace_asked(request.uri().path()) else {
+            return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
+        };
+        let key = match self.chat_named(request).await {
+            Ok(key) => key,
+            Err((status, why)) => return answer(status, TEXT, why),
+        };
+        let (asked, folder) = tokio::sync::oneshot::channel();
+        if self
+            .internal
+            .send(Internal::Folder { key, answer: asked })
+            .is_err()
+        {
+            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
+        }
+        let Ok(Some(folder)) = self.telemetry.waited("folder", folder).await else {
+            return answer(StatusCode::NOT_FOUND, TEXT, "No such chat");
+        };
+        let seen = text_asked(request, "seen");
+        let read = move || match asked_for {
+            TraceAsked::Listed => {
+                serde_json::to_string(&crate::trace::listed(&folder, seen.as_deref()))
+            }
+            TraceAsked::Named(name) => {
+                serde_json::to_string(&crate::trace::told(&folder, &name, seen.as_deref()))
+            }
+        };
+        match blocking(read).await {
+            Ok(Ok(told)) => answer(StatusCode::OK, "application/json", told),
+            Ok(Err(error)) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+            Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+        }
     }
 
     /// How the chats stand, as coxd lists them, and what the agent of
@@ -1918,16 +1976,49 @@ fn map_asked(path: &str) -> Option<(Option<String>, bool)> {
 /// Where the Map page reads its map, beside itself, at `/map/`.
 const MAP_API: &str = "/map/api/map";
 
-/// The file `file` of the Map page, as the window's stage serves it at
-/// `cox://map/` (see [`crate::map::PAGE`]), and the window's colors
-/// beside it, as `theme.css`; the page itself for none. The phone's page
-/// shows it in a frame, over the chat.
-fn map_page(file: &str) -> Response<Body> {
+/// Where the Traces page reads the traces, beside itself, at `/trace/`.
+const TRACE_API: &str = "/trace/api/trace";
+
+/// What the phone's Traces page asks for under [`TRACE_API`].
+#[derive(Debug, PartialEq, Eq)]
+enum TraceAsked {
+    /// The project's traces, each glanced at.
+    Listed,
+    /// The trace of this name, drawn.
+    Named(String),
+}
+
+/// What the phone's Traces page asks for at `path`, as the window's
+/// stage has it at `cox://api/trace[/<name>]`; or nothing of a path that
+/// is not of a trace.
+fn trace_asked(path: &str) -> Option<TraceAsked> {
+    let rest = path.strip_prefix(TRACE_API)?;
+    let name = if rest.is_empty() {
+        rest
+    } else {
+        rest.strip_prefix('/')?
+    };
+    if name.contains('/') {
+        return None;
+    }
+    Some(if name.is_empty() {
+        TraceAsked::Listed
+    } else {
+        TraceAsked::Named(cox_core::address::percent_decoded(name))
+    })
+}
+
+/// The file `file` of the page whose files are `page`, as the window's
+/// stage serves it at the page's `cox:` address (see [`crate::map::PAGE`]
+/// and [`crate::trace::PAGE`]), and the window's colors beside it, as
+/// `theme.css`; the page itself for none. The phone's page shows it in a
+/// frame, over the chat.
+fn framed_page(page: &'static [(&str, &[u8])], file: &str) -> Response<Body> {
     let file = if file.is_empty() { "index.html" } else { file };
     let mut response = if file == "theme.css" {
         answer(StatusCode::OK, "text/css; charset=utf-8", theme::css())
     } else {
-        match crate::map::PAGE.iter().find(|(at, _)| *at == file) {
+        match page.iter().find(|(at, _)| *at == file) {
             Some((at, bytes)) => answer(StatusCode::OK, kind_of(at), Bytes::from_static(bytes)),
             None => return answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
         }
@@ -1948,7 +2039,7 @@ fn kind_of(file: &str) -> &'static str {
 }
 
 /// Lets the phone's own page frame `response`, as it shows the Map page
-/// over the chat; still no other page.
+/// and the Traces page over the chat; still no other page.
 fn frameable(response: &mut Response<Body>) {
     response.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
@@ -2312,6 +2403,7 @@ fn opened(entries: Vec<(usize, Entry)>, len: usize, holds: usize) -> (usize, Vec
                 Entry::Media { .. }
                     | Entry::Shown { .. }
                     | Entry::MapShown { .. }
+                    | Entry::TraceShown { .. }
                     | Entry::PlanChanged { .. }
                     | Entry::Checks(_)
                     | Entry::Event { .. }
@@ -3279,6 +3371,52 @@ mod tests {
         assert_eq!(places(&after).len(), len);
     }
 
+    #[test]
+    fn tells_a_phone_opening_a_long_chat_the_trace_shown_since_the_human_spoke() {
+        use crate::chat::conversation::{Patch, State};
+        let len = TAIL + 10;
+        let mut entries = vec![
+            (0, Entry::Human("why did the order vanish?".into())),
+            (
+                1,
+                Entry::TraceShown {
+                    trace: "order".into(),
+                    step: Some(5),
+                },
+            ),
+        ];
+        entries.extend((2..len).map(|at| (at, Entry::Reply(format!("{at}")))));
+
+        let opened = for_the_phone(
+            FromDaemon::Patch {
+                key: 7,
+                patch: Patch {
+                    len,
+                    entries,
+                    state: State::Idle,
+                    title: None,
+                    goal: None,
+                    settings: Vec::new(),
+                    commands: Vec::new(),
+                    before_asking: State::Idle,
+                    keeps: true,
+                    steers: false,
+                },
+            },
+            Some(usize::MAX),
+        )
+        .unwrap();
+
+        let told = opened["Patch"]["patch"]["entries"].as_array().unwrap();
+        assert_eq!(opened["Patch"]["patch"]["from"], 10);
+        assert_eq!(told[0][0], 0);
+        assert_eq!(
+            told[1],
+            serde_json::json!([1, { "trace_shown": { "trace": "order", "step": 5 } }])
+        );
+        assert_eq!(told[2][0], 10);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn tells_a_paired_phone_the_entries_before_those_it_was_told() {
         let local = tokio::task::LocalSet::new();
@@ -4009,6 +4147,186 @@ mod tests {
             .expect("the page answers in time");
     }
 
+    /// A project whose one trace is `my order`: an order placed, its
+    /// answer lost.
+    fn traced_project() -> crate::testing::TempDir {
+        let project = crate::testing::TempDir::new();
+        std::fs::create_dir_all(project.join("traces")).unwrap();
+        std::fs::write(
+            project.join("traces/my order.json"),
+            include_str!("../trace/fixtures/order-commit-lost.json"),
+        )
+        .unwrap();
+        project
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serves_the_traces_page_to_a_paired_phone_alone() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str, cookie: &str| {
+                format!("GET {path} HTTP/1.1\r\nHost: x\r\n{cookie}Connection: close\r\n\r\n")
+            };
+            let cookie = "Cookie: cox_phone=secret\r\n";
+
+            for path in [
+                "/trace/",
+                "/trace/app.js",
+                "/trace/theme.css",
+                "/trace/api/trace?kept=12",
+                "/trace/api/trace/my%20order?kept=12",
+            ] {
+                let unpaired = ask(port, &get(path, ""), "").await;
+                assert!(unpaired.starts_with("HTTP/1.1 401"), "{path}: {unpaired}");
+            }
+
+            // The files the window's stage serves, and the theme beside
+            // them, which the phone's page may frame, and no other.
+            let page = ask(port, &get("/trace/", cookie), "").await;
+            assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+            assert!(
+                page.contains("content-type: text/html; charset=utf-8"),
+                "{page}"
+            );
+            assert!(
+                page.contains(&format!("content-security-policy: {FRAMED_POLICY}")),
+                "{page}"
+            );
+            assert!(page.contains("href=\"./theme.css\""), "{page}");
+            assert!(
+                !page.contains("\"cox:"),
+                "nothing the phone refuses: {page}"
+            );
+            for (file, bytes) in crate::trace::PAGE {
+                let served = ask(port, &get(&format!("/trace/{file}"), cookie), "").await;
+                assert!(served.starts_with("HTTP/1.1 200"), "{file}: {served}");
+                assert!(served.contains(kind_of(file)), "{file}: {served}");
+                assert!(served.contains(FRAMED_POLICY), "{file}: {served}");
+                assert!(
+                    served.ends_with(std::str::from_utf8(bytes).unwrap()),
+                    "{file} is served as it is"
+                );
+            }
+            let theme = ask(port, &get("/trace/theme.css", cookie), "").await;
+            assert!(theme.contains("text/css"), "{theme}");
+            assert!(theme.contains("--asking-ground: #1e1b15;"), "{theme}");
+            let missing = ask(port, &get("/trace/../app.js", cookie), "").await;
+            assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tells_a_paired_phone_the_traces_of_the_project_its_chat_works_in() {
+        let project = traced_project();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let get = |path: &str, cookie: &str| {
+                format!("GET {path} HTTP/1.1\r\nHost: x\r\n{cookie}Connection: close\r\n\r\n")
+            };
+            let cookie = "Cookie: cox_phone=secret\r\n";
+
+            // Read by coxd itself, as the window's Traces page asks.
+            let unnamed = ask(port, &get("/trace/api/trace", cookie), "").await;
+            assert!(unnamed.starts_with("HTTP/1.1 400"), "{unnamed}");
+            let mut told = async |path: &str| {
+                let request = get(path, cookie);
+                let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+                let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+                    panic!("coxd is not asked the key of the chat kept as 12");
+                };
+                answer.send(Some(7)).unwrap();
+                let Some(Internal::Folder { key: 7, answer }) = heard.recv().await else {
+                    panic!("coxd is not asked where the chat 7 works");
+                };
+                answer.send(Some(project.to_path_buf())).unwrap();
+                let told = told.await.unwrap();
+                assert!(told.starts_with("HTTP/1.1 200"), "{path}: {told}");
+                assert!(told.contains("content-type: application/json"), "{told}");
+                let (_, body) = told.split_once("\r\n\r\n").unwrap();
+                serde_json::from_str::<serde_json::Value>(body).unwrap()
+            };
+            let listed = told("/trace/api/trace?kept=12").await;
+            assert_eq!(listed["traces"][0]["name"], "my order");
+            assert_eq!(listed["state"], "listed");
+            assert_eq!(listed["traces"][0]["verdict"], "conformant");
+            assert_eq!(listed, told("/trace/api/trace/?kept=12").await);
+            let tag = listed["tag"].as_str().unwrap();
+            let same = told(&format!("/trace/api/trace?kept=12&seen={tag}")).await;
+            assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
+            assert_eq!(listed, told("/trace/api/trace?kept=12&seen=another").await);
+            let drawn = told("/trace/api/trace/my%20order?kept=12").await;
+            assert_eq!(drawn["state"], "drawn");
+            assert_eq!(drawn["file"], "traces/my order.json");
+            assert_eq!(drawn["trace"]["steps"].as_array().unwrap().len(), 10);
+            let tag = drawn["tag"].as_str().unwrap();
+            let again = told(&format!("/trace/api/trace/my%20order?kept=12&seen={tag}")).await;
+            assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
+            let other = told("/trace/api/trace/lease?kept=12").await;
+            assert_eq!(other["state"], "missing");
+            assert_eq!(other["names"], serde_json::json!(["my order"]));
+
+            let request = get("/trace/api/trace?kept=13", cookie);
+            let gone = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+            let Some(Internal::Key { number: 13, answer }) = heard.recv().await else {
+                panic!("coxd is not asked the key of the chat kept as 13");
+            };
+            answer.send(None).unwrap();
+            let gone = gone.await.unwrap();
+            assert!(gone.starts_with("HTTP/1.1 404"), "{gone}");
+            let deeper = ask(port, &get("/trace/api/trace/a/b?kept=12", cookie), "").await;
+            assert!(deeper.starts_with("HTTP/1.1 404"), "{deeper}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn packs_a_trace_for_a_phone_that_reads_gzip() {
+        let project = traced_project();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let request = "GET /trace/api/trace/my%20order?kept=12 HTTP/1.1\r\nHost: x\r\n\
+                Cookie: cox_phone=secret\r\nAccept-Encoding: gzip, deflate, br\r\n\
+                Connection: close\r\n\r\n";
+            let told = tokio::task::spawn_local(async move { ask_bytes(port, request).await });
+            let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+                panic!("coxd is not asked the key of the chat kept as 12");
+            };
+            answer.send(Some(7)).unwrap();
+            let Some(Internal::Folder { key: 7, answer }) = heard.recv().await else {
+                panic!("coxd is not asked where the chat 7 works");
+            };
+            answer.send(Some(project.to_path_buf())).unwrap();
+
+            let (top, body) = told.await.unwrap();
+            assert!(top.starts_with("HTTP/1.1 200"), "{top}");
+            assert!(top.contains("content-encoding: gzip"), "{top}");
+            assert!(top.contains("content-type: application/json"), "{top}");
+            let mut plain = String::new();
+            flate2::read::GzDecoder::new(body.as_slice())
+                .read_to_string(&mut plain)
+                .expect("it is gzip");
+            let drawn: serde_json::Value = serde_json::from_str(&plain).unwrap();
+            assert_eq!(drawn["state"], "drawn");
+            assert!(
+                body.len() * 2 < plain.len(),
+                "{} of {}",
+                body.len(),
+                plain.len()
+            );
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
     /// The head of what `request` is answered, and what it holds, as it
     /// was sent.
     async fn ask_bytes(port: u16, request: &str) -> (String, Vec<u8>) {
@@ -4205,6 +4523,25 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
+    }
+
+    #[test]
+    fn reads_which_trace_the_traces_page_asks_for_as_the_stage_has_it() {
+        assert_eq!(trace_asked("/trace/api/trace"), Some(TraceAsked::Listed));
+        assert_eq!(trace_asked("/trace/api/trace/"), Some(TraceAsked::Listed));
+        assert_eq!(
+            trace_asked("/trace/api/trace/order"),
+            Some(TraceAsked::Named("order".to_owned()))
+        );
+        // A repository's trace, named after it, has its `/` encoded.
+        assert_eq!(
+            trace_asked("/trace/api/trace/app%2Forder-1"),
+            Some(TraceAsked::Named("app/order-1".to_owned()))
+        );
+        assert_eq!(trace_asked("/trace/api/traces"), None);
+        assert_eq!(trace_asked("/trace/api/trace/a/b"), None);
+        assert_eq!(trace_asked("/trace/app.js"), None);
+        assert_eq!(trace_asked("/map/api/map"), None);
     }
 
     #[test]

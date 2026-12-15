@@ -24,9 +24,35 @@ pub fn percent_decoded(text: &str) -> String {
     String::from_utf8(decoded).unwrap_or_else(|_| text.to_owned())
 }
 
+/// `name` as the hash of a page's address has it, its characters past
+/// ASCII's letters, digits and `-_.` written as `%` and their bytes, as
+/// names and ids have `/` and `:` in them, which a hash keeps for its
+/// own: what [`percent_decoded`] reads back.
+#[must_use]
+pub fn percent_encoded(name: &str) -> String {
+    name.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::percent_decoded;
+    use super::{percent_decoded, percent_encoded};
+
+    #[test]
+    fn a_name_is_encoded_as_it_is_decoded() {
+        assert_eq!(percent_encoded("app/use"), "app%2Fuse");
+        assert_eq!(percent_encoded("Server::run"), "Server%3A%3Arun");
+        assert_eq!(percent_encoded("my-map_1.2"), "my-map_1.2");
+        let name = "cox/注文 lost";
+        assert_eq!(percent_decoded(&percent_encoded(name)), name);
+    }
 
     #[test]
     fn escapes_are_decoded() {

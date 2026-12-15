@@ -99,6 +99,7 @@ mod tests {
     fn a_tool_the_table_does_not_list_reaches_no_guest() {
         for tool in [
             "show_markdown",
+            "show_trace",
             "mac_window_click",
             "android_tap",
             "no_such_tool",

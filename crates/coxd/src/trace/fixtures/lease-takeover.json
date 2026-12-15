@@ -1,0 +1,31 @@
+{
+  "title": "A paused worker keeps believing it holds the lease",
+  "about": {
+    "source": "history",
+    "cause": "Two shipments sent for order o7 on 2026-12-12; read back from the workers' logs.",
+    "commit": "b37afb23"
+  },
+  "time": { "unit": "ms" },
+  "actors": [
+    { "id": "w1", "name": "Worker 1", "place": "worker-1" },
+    { "id": "w2", "name": "Worker 2", "place": "worker-2" }
+  ],
+  "facts": [
+    { "id": "lease", "name": "Lease on order o7" },
+    { "id": "shipment", "name": "Shipment of o7", "effect": "irreversible" }
+  ],
+  "start": { "truth": { "lease": "nobody", "shipment": "none" } },
+  "steps": [
+    { "by": "w1", "does": "take the lease for 10 s", "at": [0, 4], "truth": { "lease": "w1" }, "believes": { "lease": "w1" } },
+    { "by": "w1", "does": "GC pause", "at": [5, 9] },
+    { "does": "the lease expires", "at": [10004, 10004], "truth": { "lease": "nobody" } },
+    { "by": "w2", "does": "take over the lease", "at": [10050, 10060], "truth": { "lease": "w2" }, "believes": { "lease": "w2" } },
+    { "id": "late", "by": "w1", "does": "wake and ship o7", "at": [12001, 12010], "truth": { "shipment": "sent by w1" } },
+    { "by": "w2", "does": "ship o7", "at": [12005, 12030], "truth": { "shipment": "sent twice" } }
+  ],
+  "verdict": {
+    "is": "non_conformant",
+    "at": "late",
+    "reason": "Worker 1 shipped under a lease that had passed to worker 2: o7 was shipped twice."
+  }
+}

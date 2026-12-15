@@ -1499,6 +1499,15 @@ fn map_shown(map: Option<&str>, at: &[String]) -> String {
     }
 }
 
+/// That the agent showed the human the trace `trace`, at `step`, as
+/// [`told_so_far`] tells it.
+fn trace_shown(trace: &str, step: Option<usize>) -> String {
+    match step {
+        Some(step) => format!("[you showed the human the trace `{trace}` at step {step}]"),
+        None => format!("[you showed the human the trace `{trace}`]"),
+    }
+}
+
 /// Whether `entry` is none of what was said in a chat: Cox's notes, and
 /// what the agent thought, planned or was asked on the way.
 fn unsaid(entry: &Entry) -> bool {
@@ -1580,6 +1589,7 @@ fn said(entries: &[Entry]) -> Option<(String, bool)> {
             }),
             Entry::Shown { path, .. } => Some(format!("[you showed the human {path}]")),
             Entry::MapShown { map, at } => Some(map_shown(map.as_deref(), at)),
+            Entry::TraceShown { trace, step } => Some(trace_shown(trace, *step)),
             Entry::Commits(commits) => Some(format!(
                 "[you committed: {}]",
                 commits
@@ -1889,6 +1899,32 @@ mod tests {
                 "[the human handed you a picture, kept at {}]\n\n[you]\nA red square.",
                 copy.display()
             )
+        );
+    }
+
+    #[test]
+    fn a_new_session_is_told_the_trace_it_showed_and_where() {
+        let entries = [
+            Entry::Human("why did the order vanish?".to_owned()),
+            Entry::TraceShown {
+                trace: "app/order".to_owned(),
+                step: Some(5),
+            },
+            Entry::TraceShown {
+                trace: "broken".to_owned(),
+                step: None,
+            },
+        ];
+
+        let (told, _) = told_so_far(&entries).unwrap();
+
+        assert!(
+            told.contains("[you showed the human the trace `app/order` at step 5]"),
+            "{told}"
+        );
+        assert!(
+            told.contains("[you showed the human the trace `broken`]"),
+            "{told}"
         );
     }
 

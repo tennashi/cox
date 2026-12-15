@@ -222,6 +222,8 @@ pub const ROUTE: Label = Label {
         "/project-icon/*",
         "/map/api/*",
         "/map/*",
+        "/trace/api/*",
+        "/trace/*",
     ]),
 };
 
@@ -754,6 +756,7 @@ pub const ADDRESS: Label = Label {
         "api/theme.css",
         "api/media",
         "api/map",
+        "api/trace",
         "api/wiki",
         "api/triggers",
         "api/activity",
@@ -1249,6 +1252,9 @@ mod tests {
         assert_eq!(route("/media/12/shot.png"), "/media/*");
         assert_eq!(route("/map/api/map/use"), "/map/api/*");
         assert_eq!(route("/map/app.js"), "/map/*");
+        assert_eq!(route("/trace/api/trace/app%2Forder"), "/trace/api/*");
+        assert_eq!(route("/trace/api/trace"), "/trace/api/*");
+        assert_eq!(route("/trace/timeline.js"), "/trace/*");
         assert_eq!(route("/pair"), "/pair");
         assert_eq!(route("/pair/the-secret"), "/pair/*");
         assert_eq!(route("/wp-login.php"), OTHER);

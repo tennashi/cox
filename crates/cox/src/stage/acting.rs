@@ -35,6 +35,7 @@ impl Acting {
             | ToolRequest::ShowFile { .. }
             | ToolRequest::ShowChanges { .. }
             | ToolRequest::ShowMap { .. }
+            | ToolRequest::ShowTrace { .. }
             | ToolRequest::RunCommand {
                 asks_human: true, ..
             } => Self::Shows(chat),
@@ -130,6 +131,10 @@ mod tests {
             ToolRequest::ShowMap {
                 map: None,
                 at: Vec::new(),
+            },
+            ToolRequest::ShowTrace {
+                trace: "order".to_owned(),
+                step: None,
             },
         ];
         for request in &asked {

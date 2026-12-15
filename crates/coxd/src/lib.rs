@@ -41,6 +41,8 @@
 //!   which Cox makes for its chats and takes away once they are done.
 //! - [`map`] is the maps of a project drawn from the indexes of its
 //!   code, which coxd makes and keeps.
+//! - [`trace`] is the traces of a project, what its parts did step by
+//!   step and what each believed meanwhile, read into what a page draws.
 //! - [`media`] is the pictures and files the conversations show, kept as
 //!   they were shown.
 //! - [`theme`] is how Cox looks, which the window and the page coxd
@@ -86,6 +88,7 @@ pub mod terminal;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod theme;
+pub mod trace;
 pub mod translate;
 pub mod trash;
 pub mod tree;

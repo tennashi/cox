@@ -845,6 +845,10 @@ fn describe_entry(entry: &Entry) -> String {
                 None => format!("map shown: {map}"),
             }
         }
+        Entry::TraceShown { trace, step } => match step {
+            Some(step) => format!("trace shown: {trace}, at step {step}"),
+            None => format!("trace shown: {trace}"),
+        },
         Entry::Plan(steps) => describe_plan(steps),
         Entry::ToolCall {
             title,

@@ -268,6 +268,8 @@ pub struct Stage {
     /// Whether the project has a map, as the bar last looked while the
     /// stage was open.
     mapped: bool,
+    /// Whether the project has a trace, likewise.
+    traced: bool,
     /// How many chats of the folder wait for the human, as the bar last
     /// counted them while the stage was open.
     waiting: usize,
@@ -332,6 +334,7 @@ impl Stage {
             menu: None,
             changed: None,
             mapped: false,
+            traced: false,
             waiting: 0,
             _counting: bar::count_changes(cx),
             strip: column::Strip::default(),

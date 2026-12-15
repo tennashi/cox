@@ -111,6 +111,9 @@ impl Stage {
             ToolRequest::ShowMap { map, at } => {
                 stage.show_map_at(map.as_deref(), &at, window, cx);
             }
+            ToolRequest::ShowTrace { trace, step } => {
+                stage.show_trace_at(&trace, step, window, cx);
+            }
             ToolRequest::RunCommand {
                 command,
                 cwd,

@@ -89,10 +89,14 @@ enum View {
 /// The plugin that draws the project's maps.
 const MAP: &str = "map";
 
+/// The name of the Traces plugin, whose button shows only for a project
+/// with a trace.
+const TRACE: &str = "trace";
+
 /// The plugin that shows what goes on in the folder.
 const ACTIVITY: &str = "activity";
 
-/// Which of the views a project may not have it has: a map, or a Git
+/// Which of the views a project may not have it has: a map, a trace, or a Git
 /// repository to show what changed in, its own or among its directories,
 /// or a tab of it open already.
 /// What of each repository of a stage's folder the human chose to see on
@@ -109,6 +113,7 @@ struct Seen {
 #[derive(Clone, Copy)]
 struct Present {
     map: bool,
+    traces: bool,
     changes: bool,
 }
 
@@ -190,6 +195,7 @@ impl Stage {
                 plugins,
                 Present {
                     map: self.mapped || views.contains(&View::Plugin(MAP.to_owned())),
+                    traces: self.traced || views.contains(&View::Plugin(TRACE.to_owned())),
                     changes: self.changed.is_some() || views.contains(&View::Changes),
                 },
                 self.changed,
@@ -230,6 +236,7 @@ impl Stage {
     /// ground, each by its icon, named where the mouse rests, but the one
     /// shown, which is marked and named: "Activity", counting the chats of
     /// the folder that wait for the human, "Map" when the project has one,
+    /// "Traces" when it has a trace,
     /// then "Changes" in a Git repository, or a project with one
     /// among its directories, then the other plugins, "Triggers" last.
     fn render_views(
@@ -247,6 +254,7 @@ impl Stage {
             let glyph = match plugin.name.as_str() {
                 ACTIVITY => Icon::Inbox,
                 MAP => Icon::Map,
+                TRACE => Icon::Trace,
                 "wiki" => Icon::Book,
                 "triggers" => Icon::Bolt,
                 _ => Icon::Plug,
@@ -273,10 +281,14 @@ impl Stage {
         };
         let (ahead, rest): (Vec<Plugin>, Vec<Plugin>) = plugins
             .into_iter()
-            .partition(|plugin| plugin.name == ACTIVITY || plugin.name == MAP);
+            .partition(|plugin| [ACTIVITY, MAP, TRACE].contains(&plugin.name.as_str()));
         let ahead: Vec<_> = ahead
             .into_iter()
-            .filter(|plugin| plugin.name != MAP || present.map)
+            .filter(|plugin| match plugin.name.as_str() {
+                MAP => present.map,
+                TRACE => present.traces,
+                _ => true,
+            })
             .map(&mut plugin)
             .collect();
         let rest: Vec<_> = rest.into_iter().map(&mut plugin).collect();
@@ -553,12 +565,12 @@ impl Stage {
 }
 
 /// Counts the files that changed in the project of `cx`'s stage, looks
-/// whether it has a map, and counts the chats of the folder that wait for
+/// whether it has a map and whether it has a trace, and counts the chats of the folder that wait for
 /// the human, now and then, while the stage is open, for the bar to show
 /// "Changes" only in a Git repository, or a project with one among its
 /// directories (see [`coxd::repositories::of`]), with the count of
 /// the files of all of them, each in the checkout its tab of what changed
-/// shows (see [`coxd::repositories::count`]), "Map" only for a project
+/// shows (see [`coxd::repositories::count`]), "Map" and "Traces" only for a project
 /// with a map, and the count on "Activity".
 pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
     cx.spawn(async move |this, cx| {
@@ -573,10 +585,11 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                 break;
             };
             if let Some((cwd, seen)) = open {
-                let (changed, mapped, waiting) = cx
+                let (changed, (mapped, traced), waiting) = cx
                     .background_executor()
                     .spawn(async move {
                         let mapped = !coxd::map::list(&cwd).is_empty();
+                        let traced = coxd::trace::any(&cwd);
                         let waiting = super::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
                             let (_, base) = seen
@@ -593,13 +606,15 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                             &compared,
                         )
                         .ok();
-                        (changed, mapped, waiting)
+                        (changed, (mapped, traced), waiting)
                     })
                     .await;
                 let counted = this.update(cx, |stage, cx| {
-                    if (stage.changed, stage.mapped, stage.waiting) != (changed, mapped, waiting) {
+                    let had = (stage.changed, (stage.mapped, stage.traced), stage.waiting);
+                    if had != (changed, (mapped, traced), waiting) {
                         stage.changed = changed;
                         stage.mapped = mapped;
+                        stage.traced = traced;
                         stage.waiting = waiting;
                         cx.notify();
                     }

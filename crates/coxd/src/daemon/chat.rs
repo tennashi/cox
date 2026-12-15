@@ -1637,6 +1637,13 @@ impl Chat {
         self.conversation.show_map(map, at);
     }
 
+    /// Notes in the conversation that the agent showed the human the
+    /// trace `trace`, at `step`, for the human to open it there again, on
+    /// the phone too.
+    pub fn show_trace(&mut self, trace: String, step: Option<usize>) {
+        self.conversation.show_trace(trace, step);
+    }
+
     /// Shows the pictures and videos a trigger's command printed as
     /// Markdown does, `![caption](path)`, its paths from the chat's
     /// folder, noting those it cannot.

@@ -308,7 +308,10 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
     let mut met = Vec::new();
     for (index, entry) in entries.iter().enumerate().skip(from + 1) {
         match entry {
-            Entry::Media { .. } | Entry::Shown { .. } | Entry::MapShown { .. } => {
+            Entry::Media { .. }
+            | Entry::Shown { .. }
+            | Entry::MapShown { .. }
+            | Entry::TraceShown { .. } => {
                 closing.shown.push(index);
             }
             Entry::PlanChanged { added, removed } => {
@@ -1195,7 +1198,12 @@ impl ChatView {
                 lines,
                 ..
             } => render_shown(index, path, *markdown, *lines, cx),
-            Entry::MapShown { map, at } => render_map_shown(index, map.as_deref(), at, cx),
+            Entry::MapShown { map, at } => {
+                render_page_shown(index, PageShown::map(map.as_deref(), at), cx)
+            }
+            Entry::TraceShown { trace, step } => {
+                render_page_shown(index, PageShown::trace(trace, *step), cx)
+            }
             Entry::Commits(commits) => render_commits(index, commits, cx),
             Entry::Checks(checks) => self.render_checks(index, "TURN END", checks, &mut writer, cx),
             Entry::Event { on, checks } => {
@@ -2427,7 +2435,8 @@ fn render_changed(changed: usize, cx: &mut Context<ChatView>) -> AnyElement {
 }
 
 /// What the agent showed of the work at `index`, `entry`, as a tile of the
-/// card the human closes the work on: a picture, a video or a file.
+/// card the human closes the work on: a picture, a video, a file, a map
+/// or a trace.
 fn render_tile(index: usize, entry: &Entry, cx: &mut Context<ChatView>) -> Option<AnyElement> {
     match entry {
         Entry::Media {
@@ -2439,7 +2448,14 @@ fn render_tile(index: usize, entry: &Entry, cx: &mut Context<ChatView>) -> Optio
             lines,
             ..
         } => Some(render_shown_tile(index, path, *markdown, *lines, cx)),
-        Entry::MapShown { map, at } => Some(render_map_tile(index, map.as_deref(), at, cx)),
+        Entry::MapShown { map, at } => Some(render_page_tile(
+            index,
+            PageShown::map(map.as_deref(), at),
+            cx,
+        )),
+        Entry::TraceShown { trace, step } => {
+            Some(render_page_tile(index, PageShown::trace(trace, *step), cx))
+        }
         _ => None,
     }
 }
@@ -2563,19 +2579,69 @@ fn map_shown_name(map: Option<&str>, at: &[String]) -> (String, Option<String>) 
     (name, at.last().cloned())
 }
 
-/// A map of the project the agent showed on the stage, as a row, which
-/// a click opens there again, where the agent opened it.
-fn render_map_shown(
-    index: usize,
-    map: Option<&str>,
-    at: &[String],
-    cx: &mut Context<ChatView>,
-) -> AnyElement {
-    let link = crate::stage::links::map_url(map, at);
-    let (name, last) = map_shown_name(map, at);
+/// What a trace the agent showed is called: the trace, by its name, and
+/// the step it opened at, if it reads.
+fn trace_shown_name(trace: &str, step: Option<usize>) -> (String, Option<String>) {
+    (
+        format!("Trace {trace}"),
+        step.map(|step| format!("step {step}")),
+    )
+}
+
+/// A page of the stage the agent showed the human at a place, as the
+/// conversation draws it: a map, or a trace.
+struct PageShown {
+    /// What its row and its tile go by, as `map-shown` and `map-tile`.
+    row: &'static str,
+    tile: &'static str,
+    icon: crate::ui::icons::Icon,
+    name: String,
+    /// Where on it the agent opened it, if anywhere.
+    at: Option<String>,
+    /// The address that opens it there again.
+    link: String,
+}
+
+impl PageShown {
+    fn map(map: Option<&str>, at: &[String]) -> Self {
+        let (name, at_last) = map_shown_name(map, at);
+        Self {
+            row: "map-shown",
+            tile: "map-tile",
+            icon: crate::ui::icons::Icon::Map,
+            name,
+            at: at_last,
+            link: crate::stage::links::map_url(map, at),
+        }
+    }
+
+    fn trace(trace: &str, step: Option<usize>) -> Self {
+        let (name, at) = trace_shown_name(trace, step);
+        Self {
+            row: "trace-shown",
+            tile: "trace-tile",
+            icon: crate::ui::icons::Icon::Trace,
+            name,
+            at,
+            link: crate::stage::links::trace_url(trace, step),
+        }
+    }
+}
+
+/// A page the agent showed on the stage, as a row, which a click opens
+/// there again, where the agent opened it.
+fn render_page_shown(index: usize, shown: PageShown, cx: &mut Context<ChatView>) -> AnyElement {
+    let PageShown {
+        row,
+        icon,
+        name,
+        at,
+        link,
+        ..
+    } = shown;
     div()
-        .id(("map-shown", index))
-        .debug_selector(move || format!("map-shown-{index}"))
+        .id((row, index))
+        .debug_selector(move || format!("{row}-{index}"))
         .flex()
         .items_center()
         .gap_2()
@@ -2585,11 +2651,7 @@ fn render_map_shown(
         .bg(rgb(RAISED))
         .cursor_pointer()
         .hover(|row| row.bg(rgb(HOVER)))
-        .child(crate::ui::icons::icon(
-            crate::ui::icons::Icon::Map,
-            14.,
-            LINK,
-        ))
+        .child(crate::ui::icons::icon(icon, 14., LINK))
         .child(div().flex_none().child(SharedString::from(name)))
         .child(
             div()
@@ -2597,28 +2659,29 @@ fn render_map_shown(
                 .min_w_0()
                 .text_size(px(12.))
                 .text_color(rgb(DIM))
-                .children(last.map(|last| ellipsis(SharedString::from(last)))),
+                .children(at.map(|at| ellipsis(SharedString::from(at)))),
         )
         .on_hint_click(cx.listener(move |view, _, window, cx| view.show_link(&link, window, cx)))
         .into_any_element()
 }
 
-/// A map the agent showed, as a tile of the card the human closes the
+/// A page the agent showed, as a tile of the card the human closes the
 /// work on, beside the pictures, which a click opens on the stage.
-fn render_map_tile(
-    index: usize,
-    map: Option<&str>,
-    at: &[String],
-    cx: &mut Context<ChatView>,
-) -> AnyElement {
-    let link = crate::stage::links::map_url(map, at);
-    let (name, last) = map_shown_name(map, at);
-    let tip = last
+fn render_page_tile(index: usize, shown: PageShown, cx: &mut Context<ChatView>) -> AnyElement {
+    let PageShown {
+        tile,
+        icon,
+        name,
+        at,
+        link,
+        ..
+    } = shown;
+    let tip = at
         .as_ref()
-        .map_or_else(|| name.clone(), |last| format!("{name}: {last}"));
+        .map_or_else(|| name.clone(), |at| format!("{name}: {at}"));
     div()
-        .id(("map-tile", index))
-        .debug_selector(move || format!("map-tile-{index}"))
+        .id((tile, index))
+        .debug_selector(move || format!("{tile}-{index}"))
         .size(px(THUMBNAIL))
         .flex()
         .flex_col()
@@ -2630,18 +2693,14 @@ fn render_map_tile(
         .overflow_hidden()
         .bg(rgb(RAISED))
         .cursor_pointer()
-        .child(crate::ui::icons::icon(
-            crate::ui::icons::Icon::Map,
-            18.,
-            LINK,
-        ))
+        .child(crate::ui::icons::icon(icon, 18., LINK))
         .child(
             div()
                 .w_full()
                 .text_size(px(11.))
                 .text_color(rgb(DIM))
                 .text_center()
-                .child(ellipsis(SharedString::from(last.unwrap_or(name)))),
+                .child(ellipsis(SharedString::from(at.unwrap_or(name)))),
         )
         .tooltip(crate::ui::tip(tip))
         .on_hint_click(cx.listener(move |view, _, window, cx| view.show_link(&link, window, cx)))
@@ -3360,6 +3419,10 @@ mod tests {
                 map: None,
                 at: vec!["shop".to_owned()],
             },
+            Entry::TraceShown {
+                trace: "order".to_owned(),
+                step: Some(5),
+            },
             Entry::PlanChanged {
                 added: added.clone(),
                 removed: Vec::new(),
@@ -3372,7 +3435,7 @@ mod tests {
         ];
 
         let closing = closing(&entries).expect("the work closes");
-        assert_eq!(closing.shown, [4, 5, 6]);
+        assert_eq!(closing.shown, [4, 5, 6, 7]);
         assert_eq!(closing.decided, Some((added.as_slice(), &[][..])));
         assert_eq!(
             closing

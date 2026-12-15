@@ -1105,6 +1105,7 @@ more, so move them up out of it.
 | `wiki/` | The project's own wiki, for what holds only of it. Only its chats see it. |
 | `raw/` | The project's own sources, what its chats read (`raw_keep`), as they read it. Only its chats see them. |
 | `maps/<name>.json` | The project's maps; a repository of the project keeps its own the same way. See [Maps](#maps). |
+| `traces/<name>.json`, `traces/<name>.itf.json` | The project's traces, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
 | `plugins/<name>/` | A [plugin](#plugins): a view of the project's own on the stage. |
 | `servers.json` | Language servers for the project. See [Language servers](#language-servers). |
 
@@ -1414,6 +1415,186 @@ there. Cox keeps the indexes of the commits it drew last in
 runs the build scripts and builds the procedural macros of the code it
 reads, the first time as long as a build: Cox keeps what it builds in
 `cache/index-builds`, so that the next commit builds only what changed.
+
+### Traces
+
+A trace shows what the project's parts did, step by step: what was true,
+what each part believed meanwhile, and the messages between them. It is
+for a run that went wrong, or might have: a model checker's
+counterexample, the log of a test that injects a fault, a history read
+back from production. The stage's Traces page draws each step as a
+column, the truth on top and a lane for each actor under it, so that
+where a belief parts from the truth reads at a glance. Its button is on
+the stage's bar once the project has a trace, and opens the list of
+them.
+
+A trace is a file of `traces` in the project's folder, or in a
+repository's, and is named as a map is: `order` for
+`traces/order.json`, `app/order` for the repository `app`'s. A chat that
+works in a worktree Cox made reads its repository's traces from the
+worktree, so an agent shows the trace it just wrote on its branch. A
+trace has one of three forms:
+
+| File | What it is |
+| --- | --- |
+| `traces/<name>.json` | Cox's own form, which you or an agent write from a test's log or a history. |
+| `traces/<name>.itf.json` | ITF, the Informal Trace Format, as Quint and Apalache write it, read as it is. |
+| `traces/<name>.lens.json` | A lens, which says how the ITF trace of its name is drawn as lanes. It may name more traces of its folder with `for`. |
+
+Two files that are traces of one name, as `order.json` beside
+`order.itf.json`, are one trace that does not read.
+
+A trace of Cox's own form says who acts, what the trace is about, and
+what each step changed:
+
+```json
+{
+  "title": "Order placed, its answer lost",
+  "about": { "source": "fault_injection", "commit": "3a4fe4ef" },
+  "actors": [
+    { "id": "client", "name": "Shop page", "place": "browser" },
+    { "id": "api", "name": "Orders API", "place": "server" }
+  ],
+  "facts": [{ "id": "order", "effect": "commit", "state": "orders" }],
+  "start": { "truth": { "order": "absent" } },
+  "steps": [
+    { "id": "sent", "by": "client", "does": "POST /orders", "at": [997, 1003],
+      "sends": [{ "id": "req1", "to": "api", "says": "POST /orders" }],
+      "believes": { "order": { "pending": { "until": 6000 } } } },
+    { "by": "api", "does": "COMMIT order o1", "at": 1008, "receives": "req1",
+      "truth": { "order": "placed" }, "believes": { "order": "placed" },
+      "sends": [{ "id": "res1", "to": "client", "says": "201 Created" }] },
+    { "does": "the proxy drops the answer", "at": [1013, 1016], "loses": "res1" },
+    { "id": "timeout", "by": "client", "does": "time out", "at": 6000,
+      "believes": { "order": { "unknown": { "until": 36000, "why": "no answer to req1" } } } }
+  ],
+  "verdict": { "is": "inconclusive", "at": "timeout", "reason": "The run ends before the client retries." }
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `title`, `about` | What the trace is, and where it is from: `source` is `model_check`, `fault_injection`, `test`, `history` or `hand`; `cause`, `commit`, `tool` and `made`, a date, are texts. |
+| `actors` | The lanes, in order. `place` is where an actor runs, a place of the map or any name. |
+| `facts` | What the trace is about. Each has a truth, and each actor a belief of it. `effect` is `commit` or `irreversible`, the Map's words for a line. |
+| `start` | The truth and the beliefs before the first step: `truth` is `{fact: value}`, `believes` is `{actor: {fact: belief}}`. |
+| `steps` | What happened, in order. The start is step 0, the first of `steps` step 1, so a trace of 9 steps is drawn as 10 columns, steps 0 to 9: the page's list counts the steps after the start. `id` names a step, for `verdict.at` and `show_trace`. |
+| `time` | `{"unit": ...}`, the unit of the trace's times: `ms` unless given, or `s`, `us`, `ns` or `tick`. |
+| `map` | The map its references are to: the project's first unless given. |
+| `verdict` | What whoever judged the trace says of it. |
+
+A step is what one actor did at once, named by `by`, or what the world
+did, with no `by`, as a loss or a lease that expires. It says only what
+it changed:
+
+- `truth` is `{fact: value}`. A value is a text in your own words, or
+  `null` for none.
+- `believes` is what the step's own actor believes from now on,
+  `{fact: belief}`. A belief changes only at a step of its actor: an
+  actor learns by receiving, timing out or reading, so a trace cannot
+  say that the client knew at the api's commit. A belief is a value, as
+  the actor has it, `{"pending": {"until", "why"}}` while it waits for
+  an answer, `{"unknown": {"until", "why"}}` when it cannot tell how
+  what it asked for went, or `null`.
+- `sends` is `[{id, to, says, retries}]`. The message is received at a
+  later step of the actor it is to, which names it in `receives`, or
+  lost at the step that names it in `loses`, and never both. A message
+  sent again is a message of its own, which `retries` the first.
+- `at` is when: a number in the trace's unit, or `[earliest, latest]`
+  where the clocks do not say more; or RFC 3339 dates throughout.
+  `until` is a deadline, in the same.
+- `see`, which an actor and a fact take too, lists what the step is
+  about beside the trace: `{"node": id}`, `{"line": [from, to]}`,
+  `{"state": id}` or `{"place": id}` of the map, or
+  `{"code": "path:line"}`, from the folder that holds `traces`. A
+  fact's `state` and an actor's `place` name the map's too. A node or
+  a line is a link that opens the map there. A state or a place is
+  named as the map names it, with no link: the Map page opens at
+  nodes. A trace reads without a map, and a reference the map does not
+  have is drawn as its text, marked as not on the map.
+
+A key the form does not have, an id nothing has, or a message received
+before it is sent is a problem. The page shows every problem of a trace
+in its place, each with where it is.
+
+An ITF trace with no lens is drawn as its variables, a row each, with
+those that changed at a step marked. Its first state is step 0,
+labelled `start` as in every trace, whatever its action is called, as
+Quint's `init`. It is titled by its `#meta.description`, unless that is
+the stamp Quint and Apalache write, `Created by …`, else by its name;
+a lens with no `title` leaves it titled so too. What its `#meta` says
+of `source`, the specification's file, `description` and `timestamp`
+is shown under those keys, as `#meta.source`, apart from the `source`
+of `about`. A lens draws it as a trace of
+Cox's own form is drawn. It has the same `title`, `about`, `map`,
+`actors`, `facts` and `verdict`, and paths into each state where a
+trace has steps:
+
+```json
+{
+  "for": ["order-*"],
+  "time": { "path": "clock", "unit": "s" },
+  "steps": { "by": { "clientSend": "client", "clientTimeout": "client", "apiHandle": "api" } },
+  "actors": [
+    { "id": "client", "place": "browser", "believes": { "order": {
+        "path": ["client", "view"], "until": ["client", "deadline"],
+        "values": { "Idle": null, "Waiting": { "pending": {} }, "Unknown": { "unknown": {} }, "Placed": "placed" } } } },
+    { "id": "api", "place": "server" }
+  ],
+  "facts": [{ "id": "order", "effect": "commit", "path": "placed", "values": { "0": "absent", "1": "placed" } }],
+  "messages": { "path": "network", "from": ["src"], "to": ["dst"], "says": ["kind"], "lost_by": ["dropMessage"] },
+  "verdict": { "path": "placed",
+    "values": { "1": { "is": "conformant", "reason": "The key holds one order." } },
+    "otherwise": { "is": "non_conformant", "reason": "The key holds no order, or more than one." } }
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `for` | The ITF traces of the folder the lens draws beside the one of its own name, by name, `*` for any characters. The lens of a trace's own name wins; two lenses that name one trace are a problem of that trace. |
+| `path` | Where a value is in each state: a variable's name, or a list of it and keys, a text for a record's field or a map's key, a number for an index, `"value"` for what a variant holds. A fact's `path` gives its truth; `believes.<fact>.path` an actor's belief, and its `until` the deadline. |
+| `values` | The word in the trace for a value written as Quint writes it (`0`, `Waiting`, `Some(3)`): a truth's value for a fact, a belief for `believes`. A value it does not name stands for itself. |
+| `steps` | `by` gives the actor of each action, by the action's name in `mbt::actionTaken`, or at the path `label` gives. The world takes the others. |
+| `messages` | `path` is the set or list of messages in flight: one that appears is sent, one that goes is received, or lost at an action of `lost_by`. `from`, `to` and `says` are keys into a message. |
+| `time` | `path` gives each state's time, a number in `unit`. |
+| `verdict` | `{is, reason}`, as a trace says it; or `path`, read at the last state, whose value's entry of `values` is the verdict, else `otherwise`, else inconclusive. |
+
+The page marks the steps to look at, and its Shift+arrows stop at them:
+where a fact with an `effect` changed, as a commit; where a message was
+lost, and which messages cross from one place to another; where a
+message retries another; where a belief turns unknown, or starts to
+differ from the truth; where a deadline passed; and the verdict's step.
+A belief that is a value agrees while it equals the fact's truth at the
+same step, and differs while it does not.
+
+Steps are drawn in the order written, equally spaced, whatever their
+times. A time written as `[earliest, latest]` is shown so. A step and
+the one before it are marked "order uncertain" when their times
+overlap, unless one actor took both, or one receives or loses a message
+the other sent, which tells their order. A pending or unknown belief is
+overdue from the first step whose earliest time is past its `until`:
+one that may be past is not drawn as past.
+
+A verdict is `conformant`, `non_conformant` or `inconclusive`, with a
+`reason`, and `at`, a step's number or id. Say `inconclusive` when it
+cannot be told. A trace that says none has no verdict, and the page
+says "No verdict": nothing is conformant unless its file, or its lens,
+says so. Cox works out no verdict itself.
+
+The agent's `show_trace` tool opens a trace on the page at a step, by
+the step's number or its id, the verdict's step unless given, and
+answers what is at that step and which steps are marked; for a trace
+that does not read, its problems, and how a trace is written. The
+conversation keeps a row for each trace the agent showed, which opens
+it there again: on the stage, or on the phone, over the chat, where
+coxd serves the page with no window open. On the stage a reference
+opens the Map at what it names, or the code at its line; on the phone
+it is text.
+
+What a trace cannot say: a belief is compared with the truth as a text,
+by equality, so the two must use the same words; a lens cannot say that
+a message retries another; and a trace is never checked against the
+code or a specification, only drawn.
 
 ### Plugins
 

@@ -1,0 +1,67 @@
+{
+  "for": ["order-*"],
+  "title": "Order with an idempotency key (Quint model)",
+  "about": {
+    "source": "model_check",
+    "cause": "A run of specs/order.qnt in which the network drops the first answer.",
+    "tool": "quint run --mbt --out-itf=traces/order-{seq}.itf.json specs/order.qnt"
+  },
+  "map": "use",
+  "time": { "path": "clock", "unit": "s" },
+  "steps": {
+    "label": "mbt::actionTaken",
+    "by": {
+      "clientSend": "client",
+      "clientTimeout": "client",
+      "clientRetry": "client",
+      "clientReceive": "client",
+      "apiHandle": "api"
+    }
+  },
+  "actors": [
+    {
+      "id": "client",
+      "name": "Shop page",
+      "place": "browser",
+      "believes": {
+        "order": {
+          "path": ["client", "view"],
+          "until": ["client", "deadline"],
+          "values": {
+            "Idle": null,
+            "Waiting": { "pending": {} },
+            "Unknown": { "unknown": { "why": "no answer" } },
+            "Placed": "placed"
+          }
+        }
+      }
+    },
+    { "id": "api", "name": "Orders API", "place": "server" }
+  ],
+  "facts": [
+    {
+      "id": "order",
+      "name": "Order for key k1",
+      "effect": "commit",
+      "state": "orders",
+      "path": "placed",
+      "values": { "0": "absent", "1": "placed" }
+    },
+    { "id": "key", "name": "Idempotency key k1", "state": "orders", "path": "keyState" }
+  ],
+  "messages": {
+    "path": "network",
+    "from": ["src"],
+    "to": ["dst"],
+    "says": ["kind"],
+    "lost_by": ["dropMessage"]
+  },
+  "verdict": {
+    "path": "placed",
+    "values": {
+      "1": { "is": "conformant", "reason": "Key k1 holds one order at the end of the run." },
+      "0": { "is": "inconclusive", "reason": "The run placed no order, so it says nothing of retries." }
+    },
+    "otherwise": { "is": "non_conformant", "reason": "Key k1 holds more than one order." }
+  }
+}

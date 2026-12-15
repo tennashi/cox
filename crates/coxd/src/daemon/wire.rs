@@ -438,6 +438,10 @@ pub enum StageAsk {
         map: Option<String>,
         at: Vec<String>,
     },
+    ShowTrace {
+        trace: String,
+        step: Option<usize>,
+    },
     /// Run `command` in a terminal, in `cwd`, and answer how it went as
     /// [`ToDaemon::Ran`], with `id`.
     RunCommand {

@@ -83,6 +83,15 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         at: Vec<String>,
     },
+    /// A trace of the project the agent showed the human on the stage, as
+    /// `show_trace` does, for the human to open where it showed it, on
+    /// the Mac or on the phone: the `trace`, by its name, at `step`, a
+    /// step's number, unless it does not read.
+    TraceShown {
+        trace: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<usize>,
+    },
     /// A tool call, running until it has a result.
     ToolCall {
         id: String,
@@ -1750,6 +1759,24 @@ mod tests {
             },
             "the project's first map, at its top"
         );
+    }
+
+    #[test]
+    fn a_trace_shown_is_written_with_its_step_only_when_it_has_one() {
+        let entry = Entry::TraceShown {
+            trace: "order".to_owned(),
+            step: Some(5),
+        };
+        let written = serde_json::to_string(&entry).unwrap();
+        assert_eq!(written, r#"{"trace_shown":{"trace":"order","step":5}}"#);
+        assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), entry);
+        let unread = Entry::TraceShown {
+            trace: "cox/order".to_owned(),
+            step: None,
+        };
+        let written = serde_json::to_string(&unread).unwrap();
+        assert_eq!(written, r#"{"trace_shown":{"trace":"cox/order"}}"#);
+        assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), unread);
     }
 
     /// What Cox has written of each proposal, as chats on disk and the

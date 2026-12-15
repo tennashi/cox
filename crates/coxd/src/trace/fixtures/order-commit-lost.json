@@ -1,0 +1,100 @@
+{
+  "title": "Order placed, its answer lost, the client retries with the same key",
+  "about": {
+    "source": "fault_injection",
+    "cause": "Test orders::lost_answer_then_retry drops the answer to the first POST after COMMIT.",
+    "commit": "3a4fe4ef",
+    "made": "2026-12-14T09:12:40Z",
+    "tool": "cargo test -p shop -- lost_answer_then_retry"
+  },
+  "map": "use",
+  "time": { "unit": "ms" },
+  "actors": [
+    { "id": "client", "name": "Shop page", "place": "browser", "see": [{ "node": "web" }] },
+    { "id": "api", "name": "Orders API", "place": "server", "see": [{ "node": "orders" }] }
+  ],
+  "facts": [
+    { "id": "order", "name": "Order for key k1", "effect": "commit", "state": "orders" },
+    { "id": "key", "name": "Idempotency key k1", "state": "orders" }
+  ],
+  "start": {
+    "at": [0, 0],
+    "truth": { "order": "absent", "key": "absent" }
+  },
+  "steps": [
+    {
+      "id": "sent",
+      "by": "client",
+      "does": "POST /orders",
+      "at": [997, 1003],
+      "sends": [{ "id": "req1", "to": "api", "says": "POST /orders  Idempotency-Key: k1" }],
+      "believes": { "order": { "pending": { "until": 6000 } } }
+    },
+    {
+      "by": "api",
+      "does": "claim key k1",
+      "at": [1004, 1006],
+      "receives": "req1",
+      "truth": { "key": "processing" },
+      "see": [{ "code": "src/orders/service.ts:61" }]
+    },
+    {
+      "id": "commit",
+      "by": "api",
+      "does": "COMMIT order o1",
+      "at": [1008, 1010],
+      "truth": { "order": "placed", "key": "done" },
+      "believes": { "order": "placed" },
+      "see": [{ "line": ["orders", "db"] }, { "code": "src/orders/service.ts:88" }]
+    },
+    {
+      "by": "api",
+      "does": "answer 201",
+      "at": [1012, 1014],
+      "sends": [{ "id": "res1", "to": "client", "says": "201 Created  order o1" }]
+    },
+    {
+      "id": "lost",
+      "does": "the proxy drops the answer (injected)",
+      "at": [1013, 1016],
+      "loses": "res1"
+    },
+    {
+      "id": "timeout",
+      "by": "client",
+      "does": "time out after 5 s",
+      "at": [5997, 6003],
+      "believes": { "order": { "unknown": { "until": 36000, "why": "no answer to req1" } } }
+    },
+    {
+      "id": "retry",
+      "by": "client",
+      "does": "retry with the same key",
+      "at": [6997, 7003],
+      "sends": [
+        { "id": "req2", "to": "api", "says": "POST /orders  Idempotency-Key: k1", "retries": "req1" }
+      ]
+    },
+    {
+      "by": "api",
+      "does": "key k1 is done: replay the stored answer",
+      "at": [7004, 7008],
+      "receives": "req2",
+      "sends": [{ "id": "res2", "to": "client", "says": "201 Created  order o1 (replayed)" }],
+      "see": [{ "code": "src/orders/service.ts:44" }]
+    },
+    {
+      "id": "resolved",
+      "by": "client",
+      "does": "show order o1",
+      "at": [7009, 7015],
+      "receives": "res2",
+      "believes": { "order": "placed" }
+    }
+  ],
+  "verdict": {
+    "is": "conformant",
+    "at": "resolved",
+    "reason": "The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order."
+  }
+}

@@ -1216,6 +1216,12 @@ impl Conversation {
         self.push(Entry::MapShown { map, at });
     }
 
+    /// Notes that the agent showed the human the trace `trace`, at
+    /// `step`, if it reads.
+    pub fn show_trace(&mut self, trace: String, step: Option<usize>) {
+        self.push(Entry::TraceShown { trace, step });
+    }
+
     /// Has the triggers named `names` gather what the human needs to
     /// answer the permission request the agent waits on, which shows that
     /// they do until each has said, or [`Self::stop_gathering`].

@@ -29,6 +29,7 @@ mod habits;
 mod mac;
 mod map;
 mod subagent;
+mod trace;
 
 const SHOW_MARKDOWN: &str = "show_markdown";
 const SHOW_FILE: &str = "show_file";
@@ -242,10 +243,10 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
         .collect()
 }
 
-/// Every tool, as the agent learns of it.
-fn all_tools() -> Value {
-    let mut tools = json!([
-    {
+/// The tool that shows the human a Markdown file, as the agent learns of
+/// it.
+fn show_markdown_tool() -> Value {
+    json!({
         "name": SHOW_MARKDOWN,
         "description": "Shows the human a Markdown file, drawn as Markdown, on a tab of the \
             stage beside the conversation, where they read it while you talk. Use it for \
@@ -262,7 +263,13 @@ fn all_tools() -> Value {
             },
             "required": ["path"],
         },
-    },
+    })
+}
+
+/// Every tool, as the agent learns of it.
+fn all_tools() -> Value {
+    let mut tools = json!([
+    show_markdown_tool(),
     {
         "name": SHOW_FILE,
         "description": "Shows the human a file as it is written, such as code, on a tab of \
@@ -295,6 +302,7 @@ fn all_tools() -> Value {
     },
     show_changes_tool(),
     map::tool(),
+    trace::tool(),
     {
         "name": RUN_COMMAND,
         "description": "Runs a shell command in a terminal on the stage beside the \
@@ -1417,6 +1425,7 @@ pub(super) async fn call(
         SHOW_FILE => show_file(arguments, cwd, requests),
         SHOW_CHANGES => show_changes(arguments, cwd, requests),
         map::SHOW_MAP => map::show_map(arguments, cwd, requests, chats).await,
+        trace::SHOW_TRACE => trace::show_trace(arguments, cwd, requests).await,
         RUN_COMMAND => run_command(arguments, cwd, requests).await,
         subagent::AGENT => {
             let kinds = subagent::Kinds::of_claude(cwd);
@@ -2744,6 +2753,7 @@ mod tests {
             "show_file",
             "show_changes",
             "show_map",
+            "show_trace",
             "run_command",
             "agent",
             "agent_report",
@@ -3588,6 +3598,8 @@ mod tests {
             PROPOSE_ICON,
             PROPOSE_GOAL,
             SHOW_MEDIA,
+            map::SHOW_MAP,
+            trace::SHOW_TRACE,
             RUN_COMMAND,
             START_SKETCH,
             MAKE_WORKTREE,
