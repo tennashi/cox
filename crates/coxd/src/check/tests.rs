@@ -303,13 +303,28 @@ fn a_checks_file_says_what_it_was_checked_against_and_what_it_found() {
         (1, 0, 0)
     );
 
-    // The page is told the check, which stands, and marks nothing.
-    let told = project.drawn("order-retry").check.unwrap();
+    // The page is told the check, which stands, and where each request
+    // and the way out showed the contract kept.
+    let trace = project.drawn("order-retry");
+    let told = trace.check.clone().unwrap();
     assert_eq!(told.stands, crate::trace::Stands::Current);
+    assert_eq!((told.is, told.at), (Some(Judged::Conformant), None));
+    let kept: Vec<_> = told
+        .steps
+        .iter()
+        .map(|noted| (noted.at, noted.is))
+        .collect();
     assert_eq!(
-        (told.is, told.at, told.steps.len()),
-        (Some(Judged::Conformant), None, 0)
+        kept,
+        [
+            (10, Judged::Conformant),
+            (18, Judged::Conformant),
+            (18, Judged::Conformant)
+        ]
     );
+    for at in [10, 18] {
+        assert!(trace.steps[at].marks.contains(&crate::trace::Mark::Kept));
+    }
 }
 
 #[test]
@@ -440,7 +455,12 @@ wrote traces/order-late-retry.check.json
         )
     );
     let trace = project.drawn("order-late-retry");
-    assert_eq!(trace.steps[7].marks, [crate::trace::Mark::Breach]);
+    // The retry led where its rule says, and came too late for the way
+    // out: the step is marked for both.
+    assert_eq!(
+        trace.steps[7].marks,
+        [crate::trace::Mark::Kept, crate::trace::Mark::Breach]
+    );
     assert_eq!(
         trace.verdict, None,
         "the trace's own verdict is its own: it says none"
@@ -1504,7 +1524,8 @@ fn the_contract_a_check_was_against_is_named_as_show_contract_takes_it() {
 }
 
 /// Writes what the Traces page is told of the order runs once checked,
-/// for the page's author to draw from without a Cox running:
+/// and of their list, for the page's author to draw from without a Cox
+/// running:
 ///
 /// ```sh
 /// COX_TRACE_DUMP=<folder> cargo test -p coxd check::tests::dump -- --ignored
@@ -1540,10 +1561,17 @@ fn dump_what_the_page_is_told_of_checked_traces() {
     ] {
         write(name, &format!("{name}.json"));
     }
-    // One whose contract changed since.
+    let list = |file: &str| {
+        let listed = crate::trace::listed(&project.0, None);
+        let json = serde_json::to_string_pretty(&listed).unwrap();
+        std::fs::write(into.join(file), json).unwrap();
+    };
+    list("list.json");
+    // One whose contract changed since, and the list with it.
     project.write(
         "contracts/order.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
     write("order-lost-answer", "order-lost-answer.json");
+    list("list-out-of-date.json");
 }

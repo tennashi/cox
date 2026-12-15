@@ -1578,7 +1578,8 @@ lost, and which messages cross from one place to another; where a
 message retries another; where a belief turns unknown, or starts to
 differ from the truth; where a deadline passed; and the verdict's step.
 Once the trace is checked against its contract, it marks the steps the
-check found a breach at too, and those it could not tell at.
+check judged too: where a request or a way out kept the contract, where
+one broke it, and where the check could not tell.
 A belief that is a value agrees while it equals the fact's truth at the
 same step, and differs while it does not.
 
@@ -1739,7 +1740,9 @@ repository's contract: that repository's records name its own traces
 by their names in its `traces`, so no name would tell the two apart.
 
 The Traces page shows the check under the trace's own verdict: the
-verdict, the contract, the reason, and a button to the step. The check
+verdict, the contract, the reason, and a button to the step. The list
+of traces shows each trace's check too, as a second, smaller chip under
+the trace's own verdict. The check
 is out of date once the trace, its lens or the contract changes, since
 its hashes no longer match. The page then says which changed, and
 draws the verdict without its color. Check the trace again to renew

@@ -33,6 +33,7 @@ export const MARKS = {
   verdict: { glyph: "", word: "the verdict's step" },
   // What the check against the contract found at the step, as its file
   // says: the glyphs of its verdicts.
+  kept: { glyph: "✓", word: "keeps the contract" },
   breach: { glyph: "✗", word: "breaks the contract" },
   doubt: { glyph: "~", word: "the check cannot tell" },
 };
@@ -161,7 +162,7 @@ export function head(told, goTo) {
 }
 
 // Why a check's file no longer stands, in the words coxd gave.
-function outOfDate(stands) {
+export function outOfDate(stands) {
   if (stands?.is === "stale") {
     const changed =
       stands.trace && stands.contract ? "the trace and the contract" : stands.trace ? "the trace" : "the contract";
@@ -410,6 +411,7 @@ function legend() {
       item(wire("crosses"), "a message between places: it can be lost, come twice, or late"),
       item(wire("inplace"), "a message within one place"),
       item(glyph("m-unsure", "≈"), "order uncertain: the times overlap"),
+      item(glyph("m-kept", MARKS.kept.glyph), "the check against the contract: this step keeps it"),
       item(glyph("m-breach", MARKS.breach.glyph), "the check against the contract: this step breaks it"),
       item(glyph("m-doubt", MARKS.doubt.glyph), "the check against the contract: it cannot tell here"),
     ),

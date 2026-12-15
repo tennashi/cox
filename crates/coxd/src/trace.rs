@@ -57,8 +57,8 @@ pub(crate) use self::checked::{
 };
 use self::checked::{CHECK, Hashed};
 pub use self::drawn::{
-    About, Band, BandKind, Cell, Check, Effect, Form, Is, Judged, Link, Mark, Message, Noted,
-    Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
+    About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
+    Noted, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
 use crate::named::{Project, stamp, stats, tagged};
 use crate::refs;
@@ -247,7 +247,8 @@ pub struct Listing {
     pub project: String,
     pub traces: Vec<Listed>,
     /// What the page gives back as `seen`, to be told the list again
-    /// only once a file of a trace or a lens changed.
+    /// only once a file of a trace, a lens, a check or a contract
+    /// changed.
     pub tag: String,
 }
 
@@ -282,6 +283,10 @@ pub enum Glance {
         steps: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         made: Option<String>,
+        /// What its check against a contract found, if it was checked:
+        /// a second verdict beside its own, never in its place.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        check: Option<Glimpse>,
     },
     Invalid {
         /// How many problems it has, and the first.
@@ -312,6 +317,12 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
     let mut sum = Sha256::new();
     for place in &project.places {
         stamp(&mut sum, &place.within.join(FOLDER), |_| true);
+        // A check stands against its contract's file, wherever that is.
+        stamp(
+            &mut sum,
+            &place.within.join(crate::contract::FOLDER),
+            |_| true,
+        );
     }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
@@ -333,6 +344,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
                         verdict: sheet.verdict.map(|verdict| verdict.is),
                         steps: sheet.steps.len().saturating_sub(1),
                         made: sheet.about.made,
+                        check: check_of(&project, named, &read.hashed).map(|check| check.glimpse()),
                     },
                     Err(problems) => Glance::Invalid {
                         problems: problems.len(),
@@ -387,12 +399,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 &named.within,
             );
             let mut trace = drawn::finish(sheet, &atlas);
-            let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
-            let shown = project.shown(&check);
-            let contract = |name: &str| {
-                crate::contract::path_named(&project, name, named.repository.as_deref())
-            };
-            if let Some(check) = checked::shown(&check, shown, contract, &read.hashed) {
+            if let Some(check) = check_of(&project, named, &read.hashed) {
                 check.join(&mut trace);
             }
             Told::Drawn {
@@ -404,6 +411,16 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
             }
         }
     }
+}
+
+/// The check of `named`, whose files hashed as `read` when they were read
+/// just now, as its file beside it says it; none of a trace not checked.
+fn check_of(project: &Project, named: &Named, read: &[Hashed]) -> Option<Check> {
+    let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
+    let shown = project.shown(&check);
+    let contract =
+        |name: &str| crate::contract::path_named(project, name, named.repository.as_deref());
+    checked::shown(&check, shown, contract, read)
 }
 
 /// The names of the traces of the project in `folder`, as [`told`] takes

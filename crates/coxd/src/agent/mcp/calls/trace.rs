@@ -456,22 +456,20 @@ fn marks(trace: &Trace, at: usize) -> Vec<String> {
                 _ => None,
             })),
             Mark::Verdict => said.push("the verdict's step".to_owned()),
-            Mark::Breach | Mark::Doubt => {
-                let breach = *mark == Mark::Breach;
+            Mark::Kept | Mark::Breach | Mark::Doubt => {
+                let (is, what) = match mark {
+                    Mark::Kept => (Judged::Conformant, "keeps the contract"),
+                    Mark::Breach => (Judged::NonConformant, "breaks the contract"),
+                    _ => (
+                        Judged::Inconclusive,
+                        "could not be told against the contract",
+                    ),
+                };
                 let noted = trace.check.iter().flat_map(|check| &check.steps);
                 said.extend(
                     noted
-                        .filter(|noted| {
-                            noted.at == at && (noted.is == Judged::NonConformant) == breach
-                        })
-                        .map(|noted| {
-                            let what = if breach {
-                                "breaks the contract"
-                            } else {
-                                "could not be told against the contract"
-                            };
-                            format!("{what}: {}", noted.says)
-                        }),
+                        .filter(|noted| noted.at == at && noted.is == is)
+                        .map(|noted| format!("{what}: {}", noted.says)),
                 );
             }
         }

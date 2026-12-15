@@ -1,13 +1,30 @@
-// The list of the project's traces, each with its verdict as a chip, and
+// The list of the project's traces, each with its verdict as a chip,
+// and under it its check's against a contract, if it was checked; and
 // what stands in for a trace that is not drawn: the problems of a file
 // that does not read, or the names there are.
 
-import { bar, el, formWord, sourceWord, verdictChip } from "./detail.js";
+import { VERDICTS, bar, el, formWord, outOfDate, sourceWord, verdictChip } from "./detail.js";
 
 const listAt = document.getElementById("list");
 const noteAt = document.getElementById("note");
 
 const hashOf = (name) => `#${encodeURIComponent(name)}`;
+
+// How a check that no longer stands is said in a word: the sentence is
+// the chip's title.
+const STANDS = { stale: "out of date", unknown: "may be out of date" };
+
+// A trace's check: a second judge's word, said smaller, and without
+// its color once it is out of date.
+function checkChip(check) {
+  if (!check) return null;
+  const said = VERDICTS[check.is] ?? { glyph: "!", word: "does not read" };
+  const out = outOfDate(check.stands);
+  const chip = el("span", `chip of-check v-${check.is ?? "none"}${out ? " out" : ""}`, el("span", "g", said.glyph), `check: ${said.word.toLowerCase()}`);
+  if (!out) return chip;
+  chip.title = out;
+  return el("span", "checked", chip, el("span", "stands", STANDS[check.stands.is] ?? check.stands.is));
+}
 
 function item(listed) {
   const row = el("a", `item ${listed.state}`);
@@ -29,7 +46,7 @@ function item(listed) {
   const steps = `${listed.steps} step${listed.steps === 1 ? "" : "s"}`;
   const meta = [formWord(listed.form), sourceWord(listed.source), steps, listed.made].filter(Boolean);
   row.append(
-    verdictChip(listed.verdict),
+    el("span", "verdicts", verdictChip(listed.verdict), checkChip(listed.check)),
     el("span", "main", el("span", "name", listed.title), el("span", "first", el("code", "", listed.name))),
     el("span", "meta", meta.join(" · ")),
   );

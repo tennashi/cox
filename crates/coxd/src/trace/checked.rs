@@ -57,12 +57,25 @@ pub struct Check {
     pub at: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Each step it judged that is not conformant, while the trace is as
-    /// it was checked: a step's number means another step once it is not.
+    /// Each step it judged, with what it found there, while the trace is
+    /// as it was checked: a step's number means another step once it is
+    /// not. What it found conformant is at the step that showed it: where
+    /// the asking party learned how its request went, or left an unknown
+    /// situation.
     pub steps: Vec<Noted>,
 }
 
-/// A step a check found a breach at, or could not tell at.
+/// What a list says of a trace's check, with the trace not drawn: its
+/// verdict, and how its file stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Glimpse {
+    /// None of a file that does not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is: Option<Judged>,
+    pub stands: Stands,
+}
+
+/// A step a check judged, and what it found there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Noted {
     pub at: usize,
@@ -126,18 +139,25 @@ pub(super) fn shown(
             ),
         },
     };
+    // What is conformant names no step of its own: it is judged where
+    // it ended.
     let judged = check
         .exercises
         .iter()
-        .map(|exercise| (exercise.at, exercise.is, &exercise.says))
-        .chain(check.ways.iter().map(|way| (way.at, way.is, &way.says)))
+        .map(|exercise| {
+            let at = exercise.at.unwrap_or(exercise.steps[1]);
+            (Some(at), exercise.is, &exercise.says)
+        })
+        .chain(check.ways.iter().map(|way| {
+            let at = way.at.unwrap_or(way.steps[1]);
+            (Some(at), way.is, &way.says)
+        }))
         .chain(
             check
                 .given
                 .iter()
                 .map(|given| (given.at, given.is, &given.says)),
-        )
-        .filter(|(_, is, _)| *is != Judged::Conformant);
+        );
     let findings = check
         .findings
         .iter()
@@ -181,14 +201,22 @@ impl Check {
         }
     }
 
+    /// What a list says of it.
+    pub(super) fn glimpse(&self) -> Glimpse {
+        Glimpse {
+            is: self.is,
+            stands: self.stands.clone(),
+        }
+    }
+
     /// Joins the check into `trace` as it is drawn: the steps it judged
     /// are marked, and the page is told the rest as it is.
     pub(super) fn join(self, trace: &mut Trace) {
         for noted in &self.steps {
             let mark = match noted.is {
+                Judged::Conformant => Mark::Kept,
                 Judged::NonConformant => Mark::Breach,
                 Judged::Inconclusive => Mark::Doubt,
-                Judged::Conformant => continue,
             };
             if let Some(step) = trace.steps.get_mut(noted.at)
                 && !step.marks.contains(&mark)

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::binding::Binding;
-pub use super::checked::{Check, Noted, Stands};
+pub use super::checked::{Check, Glimpse, Noted, Stands};
 use crate::refs::{Atlas, Ref};
 pub use crate::refs::{Link, Place};
 
@@ -91,8 +91,8 @@ pub struct Time {
 }
 
 /// What a step is marked for: where the page's Shift+arrows stop, and what
-/// `show_trace` lists. Each is worked out, never said, but for the two a
-/// check of the trace left beside it.
+/// `show_trace` lists. Each is worked out, never said, but for the three
+/// a check of the trace left beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
@@ -112,6 +112,8 @@ pub enum Mark {
     Overdue,
     /// The verdict's step.
     Verdict,
+    /// Its check against a contract found the contract kept here.
+    Kept,
     /// Its check against a contract found a breach here.
     Breach,
     /// Its check against a contract could not tell here.
