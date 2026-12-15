@@ -7,7 +7,7 @@
 // it `changed`, or where its `status` or `overdue` is not the cell
 // before's: that is the only comparison made here.
 
-import { MARKS, STATUS, el, markGlyph, runText, sentence } from "./detail.js";
+import { MARKS, STATUS, el, markGlyph, named, runText, sentence } from "./detail.js";
 
 const scroller = document.getElementById("tl");
 const SVG = "http://www.w3.org/2000/svg";
@@ -54,7 +54,7 @@ function heads(steps) {
 
   const labels = row("labels");
   steps.forEach((step, n) => {
-    const label = put(labels, el("div", "label", el("span", "", step.label)), n);
+    const label = put(labels, el("div", "label", named(step.label)), n);
     label.title = step.label;
   });
   block.append(labels);

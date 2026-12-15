@@ -617,6 +617,8 @@ ol {
   text-align: center;
   overflow: hidden;
 }
+/* A name breaks between its words; only a word longer than the column
+   breaks within. */
 .label span {
   display: -webkit-box;
   -webkit-box-orient: vertical;

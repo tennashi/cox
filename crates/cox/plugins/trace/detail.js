@@ -15,6 +15,21 @@ export function el(tag, cls, ...kids) {
   return made;
 }
 
+// A step's name with the places it may break at. An action's name out
+// of a model, as `clientSendRetry` or `client_send_retry`, is one word
+// to the browser, which would break it at any letter: it breaks before
+// each word of the name instead. Nothing is added to the text, so it
+// copies as it is written.
+export function named(text) {
+  const words = text.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[_\-./:])(?=[^\s_\-./:])/);
+  const made = el("span", "named");
+  words.forEach((word, n) => {
+    if (n) made.append(document.createElement("wbr"));
+    made.append(word);
+  });
+  return made;
+}
+
 export const VERDICTS = {
   conformant: { glyph: "✓", word: "Conformant" },
   non_conformant: { glyph: "✗", word: "Non-conformant" },
@@ -246,7 +261,7 @@ function stepHead(trace, n) {
     "section",
     "sec stephead",
     el("div", "nth", `Step ${n} of ${last}`, step.id ? el("code", "", step.id) : null),
-    el("h2", "", step.label),
+    el("h2", "", named(step.label)),
     who,
     when,
     unsure,
@@ -423,7 +438,7 @@ export function show(told, n) {
   const trace = told.trace;
   const step = trace.steps[n];
   const marks = step.marks.map((mark) => `${markGlyph(mark, trace)} ${MARKS[mark]?.word ?? mark}`);
-  sum.replaceChildren(el("b", "", String(n)), el("span", "sum-label", step.label), marks.length ? el("span", "sum-marks", marks.join(" · ")) : null);
+  sum.replaceChildren(el("b", "", String(n)), el("span", "sum-label", named(step.label)), marks.length ? el("span", "sum-marks", marks.join(" · ")) : null);
 
   const kept = body.scrollTop;
   body.replaceChildren(
