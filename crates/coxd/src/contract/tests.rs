@@ -1558,9 +1558,13 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
         .skip(1)
         .filter_map(|block| block.split("```").next())
         .collect();
-    let [contract, evidence] = examples.as_slice() else {
-        panic!("the document has a contract and its evidence: {examples:?}");
+    let [contract, evidence, record] = examples.as_slice() else {
+        panic!("the document has a contract, its evidence and a check's record: {examples:?}");
     };
+    // The record of a check is one of the contract's, as Cox signs it.
+    let checked: Value = serde_json::from_str(record).unwrap();
+    assert_eq!(checked["by"], evidence::BY);
+    assert_eq!(checked["for"], "retry-same-key");
     let project = Project::with(&[
         ("contracts/example.json", contract),
         ("contracts/example.evidence.json", evidence),

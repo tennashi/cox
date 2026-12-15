@@ -21,7 +21,9 @@
 //! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
 //! draws what it is told and judges nothing, so that the stage, the
 //! phone and the agent are told the same. No trace is conformant unless
-//! its file, or its lens, says so.
+//! its file, or its lens, says so. What a check against a contract
+//! found ([`crate::check`]) is read from the file the check wrote, and
+//! told beside that verdict, never in its place.
 //!
 //! - [`drawn`] is the one shape, and what is worked out of a trace read.
 //!
@@ -164,6 +166,8 @@ A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and th
 - `messages.path` is the set or list of messages in flight: one that appears is sent, one that goes is received, or lost at an action of `lost_by`.
 - `verdict` is `{is, reason}` as a trace says it, or is read at the last state from `path`: its value's entry of `values`, else `otherwise`, else inconclusive.
 - Step 0 is the first state, labelled `start` whatever its action is called. With no `title`, and with no lens, the trace is titled by its `#meta.description`, unless that is a tool's stamp (`Created by …`), else by its name. What its `#meta` says is shown under its own keys, as `#meta.source`.
+
+A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step a line, is taken in as a trace by `check_trace` with `history`.
 "#;
 
 /// How a trace is bound to a contract, as a check that cannot be made

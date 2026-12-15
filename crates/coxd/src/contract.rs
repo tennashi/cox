@@ -11,8 +11,11 @@
 //!
 //! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
 //! draws what it is told and judges nothing, so that the stage, the
-//! phone and the agent are told the same. Cox works out no verdict: it
-//! reads what the evidence says. What it works out is what the table
+//! phone and the agent are told the same. Reading works out no verdict:
+//! it tells what the evidence says. The one verdict Cox works out is of
+//! a trace checked against its contract ([`crate::check`], judged by
+//! `judge` here), which is written to the evidence as any tool's is.
+//! What reading works out is what the table
 //! decides and leaves undecided, which situations the rules reach,
 //! whether each unknown situation has a way out within a deadline,
 //! whether each record still holds of the code as Git has it, and the
@@ -133,7 +136,7 @@ pub const PAGE: &[(&str, &[u8])] = &[
 
 /// How a contract and its evidence are written, as the agent is told
 /// when it names a contract there is none of, or one that does not read.
-pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. Cox works out no verdict: it shows what the evidence says, and whether the code changed since.
+pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. The page works out no verdict: it shows what the evidence says, and whether the code changed since.
 
 {
   "title": "Place an order",
@@ -181,6 +184,7 @@ Evidence, `contracts/<name>.evidence.json`:
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
 - `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
 - A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.
+- Cox writes records itself, with `"by": "cox check"`, when a trace that names the contract is checked against it (`check_trace`, or `cox --check <trace>` in a shell): one for each rule, invariant and way out the trace showed, with the trace's name and what it saw as `reason`. `record_mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run>`, writes a mutation's result so, once a script ran the tests with the guard broken.
 "#;
 
 /// What a caller is answered of one contract: what the page is told,

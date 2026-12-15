@@ -1106,6 +1106,58 @@ fn the_command_line_ends_as_the_verdict_is_and_says_a_refusal_apart() {
     );
 }
 
+#[test]
+fn the_check_the_configuration_documents_runs_as_it_says() {
+    let document = include_str!("../../../../docs/configuration.md");
+    let examples = |section: &str| -> Vec<&str> {
+        let (_, after) = document.split_once(section).unwrap();
+        let (within, _) = after.split_once("\n### ").unwrap();
+        let blocks = within.split("```json\n").skip(1);
+        blocks
+            .filter_map(|block| block.split("```").next())
+            .collect()
+    };
+    let contract = examples("\n### Contracts\n")[0];
+    let checking = examples("\n### Checking traces against contracts\n");
+    let [binding, lines] = checking.as_slice() else {
+        panic!("the document has a binding and a history: {checking:?}");
+    };
+
+    // The binding, in the trace of the order whose answer is lost.
+    let binding: serde_json::Value = serde_json::from_str(&format!("{{{binding}}}")).unwrap();
+    let mut trace: serde_json::Value = serde_json::from_str(TRACE).unwrap();
+    trace["contract"] = binding["contract"].clone();
+    let project = Project::with(&[
+        ("contracts/order.json", contract),
+        ("traces/order.json", &trace.to_string()),
+        ("target/histories/lost-answer.jsonl", lines),
+    ]);
+    let checked = project.checked(&of("order"));
+    assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
+
+    // The history, which ends before the client learns how it went.
+    let asked = history("order-lost-answer", &["target/histories/lost-answer.jsonl"]);
+    let checked = project.checked(&asked);
+    assert_eq!(
+        (checked.verdict, checked.at),
+        (Judged::Inconclusive, Some(1)),
+        "{checked}"
+    );
+    assert!(checked.to_string().starts_with(
+        "took in target/histories/lost-answer.jsonl as traces/order-lost-answer.json: 2 steps\n"
+    ));
+
+    // What it says `cox --check order-retry` prints is what it prints.
+    let (_, printed) = document
+        .split_once("cox --check order-retry\n```\n\n```\n")
+        .unwrap();
+    let (printed, _) = printed.split_once("```").unwrap();
+    assert_eq!(
+        Project::order().checked(&of("order-retry")).to_string(),
+        printed
+    );
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
 /// for the page's author to draw from without a Cox running:
 ///

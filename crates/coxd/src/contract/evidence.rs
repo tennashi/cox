@@ -5,9 +5,13 @@
 //! told with where it is, and the others still count, so that what one
 //! tool wrote wrongly never blanks what the others found.
 //!
-//! Cox works out no verdict. It reads what each record says, and tells
+//! Reading works out no verdict. It tells what each record says, and
 //! which records are current: of the records one check wrote for one
 //! target, run after run, the last.
+//!
+//! Cox is one of those tools: a check of a trace ([`crate::check`])
+//! writes records of its own here, by [`replaced`], which keeps every
+//! other tool's record byte for byte.
 
 use std::collections::BTreeMap;
 

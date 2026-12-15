@@ -33,8 +33,9 @@ pub(super) fn tool() -> Value {
             if the trace says one. A trace is a file of `traces` in the project's folder or a \
             repository's: Cox's own form, `<name>.json`, which you write from a test's log or \
             a history, or ITF as Quint or Apalache write it, `<name>.itf.json`, drawn as lanes \
-            through a lens, `<name>.lens.json`. Answers what is at the step shown and the \
-            marked steps; for a trace that does not read, its problems and how one is \
+            through a lens, `<name>.lens.json`. Answers what is at the step shown, the \
+            marked steps, and what a check of the trace against its contract found \
+            (`check_trace` makes one); for a trace that does not read, its problems and how one is \
             written, which a name the project has no trace of answers too.",
         "inputSchema": {
             "type": "object",
