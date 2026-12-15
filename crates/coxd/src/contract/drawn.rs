@@ -824,7 +824,7 @@ fn freshness_note(drawing: &Drawing<'_>) -> FreshnessNote {
             Measured::In(_) => None,
             Measured::Nowhere { why } => Some(why.clone()),
         },
-        watched: drawing.watch.all.iter().cloned().collect(),
+        watched: drawing.watch.all.clone(),
         outside: drawing.watch.outside.iter().cloned().collect(),
     }
 }

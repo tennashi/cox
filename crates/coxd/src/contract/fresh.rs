@@ -209,8 +209,11 @@ impl Measured {
 #[derive(Debug, Default)]
 pub(super) struct Watch {
     items: BTreeMap<Item, BTreeSet<String>>,
-    /// All that any item watches.
-    pub all: BTreeSet<String>,
+    /// All that is watched, each once, in the order the contract names
+    /// it: its `paths` first, as they are written. The files watched
+    /// are looked at in this order, so what is written first is among
+    /// those looked at each time ([`LOOKS`]).
+    pub all: Vec<String>,
     /// What the contract names that is not in the checkout it is
     /// measured in, as written: not watched.
     pub outside: BTreeSet<String>,
@@ -254,7 +257,6 @@ impl Watch {
             for file in table.states_named(Some(item)).flat_map(files_of) {
                 watch.take(&mut watched, &sites_from, file);
             }
-            watch.all.extend(watched.iter().cloned());
             watch.items.insert(item, watched);
         }
         watch
@@ -277,6 +279,9 @@ impl Watch {
         };
         match within {
             Some(within) => {
+                if !self.all.iter().any(|all| all == within) {
+                    self.all.push(within.to_owned());
+                }
                 watched.insert(within.to_owned());
             }
             None => {
@@ -411,7 +416,8 @@ fn looked(
 }
 
 /// A line for each file and folder watched that Git does not ignore, in
-/// one order: a file's with its size and time.
+/// one order, what is watched as the contract names it and a folder's
+/// files by name: a file's with its size and time.
 fn lines<'w>(checkout: &'w Checkout, watch: &'w Watch) -> impl Iterator<Item = String> + 'w {
     watch.all.iter().flat_map(|path| {
         let path = if path == TOP { "" } else { path };

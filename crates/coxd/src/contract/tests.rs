@@ -1069,6 +1069,34 @@ fn more_files_than_are_looked_at_each_time_ask_git_only_once_one_changed() {
     );
 }
 
+#[test]
+fn what_paths_name_first_is_looked_at_first() {
+    let paths = edited(ORDER, |contract| {
+        contract["paths"] = json!(["src/", "big/"]);
+    });
+    let project = Project::with(&[
+        ("contracts/order.json", &paths),
+        ("src/orders/service.ts", "export const place = 1;\n"),
+    ]);
+    for n in 0..2100 {
+        project.write(&format!("big/{n:04}.txt"), "one\n");
+    }
+    project.init("");
+    project.commit("");
+    let tag = project.tag("order");
+
+    // `big` comes before `src` by name, and has more files than are
+    // looked at each time: `src` is told at once because it is written
+    // first.
+    project.write("src/orders/service.ts", "export const place = 22;\n");
+    let first = project.tag("order");
+    assert_ne!(first, tag);
+    project.write("big/2099.txt", "two two\n");
+    assert_eq!(project.tag("order"), first);
+    later(31);
+    assert_ne!(project.tag("order"), first);
+}
+
 /// A project with a map and a repository, `directories/shop`, that
 /// holds the order contract and the code committed: the project, the
 /// folder the writers are kept in, and the commit.
@@ -1207,13 +1235,14 @@ fn the_kept_writers_tell_the_drift_of_the_states_named_and_what_to_watch() {
         ["unlisted-write:orders|web"]
     );
 
-    // The writers' files are watched as the contract's paths are.
+    // The writers' files are watched as the contract's paths are, and
+    // after them.
     assert_eq!(
         contract.freshness.watched,
         [
+            "src/orders",
             "lib/store.ts",
             "lib/web.ts",
-            "src/orders",
             "src/orders/service.ts"
         ]
     );

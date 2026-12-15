@@ -2055,7 +2055,10 @@ a history's own files are watched as any other file under `paths`.
 The page shows a change to a watched file within a few seconds, and
 asks Git nothing while nothing changes. A contract that watches more
 than 2000 files and folders, as one whose `paths` is `["."]`, is shown
-a change to one past the first 2000 within 30 seconds. What Git
+a change to one past the first 2000 within 30 seconds. They are counted
+in the order the contract names them, its `paths` first as they are
+written, and the files of a folder by name: write what matters most
+first, before a folder of many files. What Git
 ignores, as the folder of a build, is not looked at. A file that is
 committed though a `.gitignore` names it is looked at only when `paths`
 names the file itself.
