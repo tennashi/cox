@@ -1725,6 +1725,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ignore",
  "image",
  "jiff",
  "libc",

@@ -8,8 +8,9 @@
 //! This is the one place of a contract that touches Git and the files
 //! of the checkout. A page asks every few seconds, so how the checkout
 //! stands is told first with no Git run ([`stamp`]: Git's own files, and
-//! the sizes and times of the files watched), and Git is asked only
-//! once that moved ([`facts`]), its answers kept by what the stamp was.
+//! the sizes and times of the files watched that Git does not ignore),
+//! and Git is asked only once that moved ([`facts`]), its answers kept
+//! by what the stamp was.
 //!
 //! One contract is measured in one repository: a record's commit means
 //! one thing only.
@@ -31,10 +32,14 @@ use crate::named::{Kept, Project};
 use crate::refs::Link;
 use crate::settings::DIRECTORIES;
 
-/// How many files and folders are looked at for the stamp: past that,
-/// the stamp also moves every [`COARSE`] seconds, so that a contract
-/// that watches a huge folder is told again that often, not wrongly.
-const WALKED: usize = 2000;
+/// How many of the files and folders watched are looked at each time
+/// the stamp is made, and how many more once in [`COARSE`] seconds: a
+/// change among the first is told at once, one among the rest within
+/// that long, and what one stamp costs has a bound.
+const LOOKS: Looks = Looks {
+    each: 2000,
+    rest: 50_000,
+};
 const COARSE: u64 = 30;
 
 /// How many of Git's answers are kept, those asked for last.
@@ -296,7 +301,13 @@ fn under(file: &str, watched: &str) -> bool {
 
 /// Adds how the checkout and the files watched stand now to `sum`, with
 /// no Git run: what Git's own files say, then each watched file's size
-/// and time, a folder's all the way down.
+/// and time, a folder's all the way down, but for what Git ignores.
+///
+/// What Git ignores is left out because Git says nothing of it either:
+/// a build's folder would otherwise be most of what is looked at, and
+/// would move the stamp as it is built. A file that is committed though
+/// a `.gitignore` names it is left out with the rest, unless the
+/// contract watches it by name.
 pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
     let checkout = match measured {
         Measured::In(checkout) => checkout,
@@ -306,48 +317,126 @@ pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
         }
     };
     sum.update(&checkout.stamp.tag);
-    let mut left = WALKED;
-    for path in &watch.all {
-        walk(sum, &checkout.top.join(path), &mut left);
-    }
-    if left == 0 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |now| now.as_secs());
-        sum.update((now / COARSE).to_le_bytes());
-    }
+    let mut of = Sha256::new();
+    of.update(checkout.top.as_os_str().as_encoded_bytes());
+    of.update(format!("\0{:?}", watch.all));
+    looked(
+        sum,
+        lines(checkout, watch),
+        &format!("{:x}", of.finalize()),
+        now(),
+        LOOKS,
+    );
 }
 
-fn walk(sum: &mut Sha256, path: &Path, left: &mut usize) {
-    if *left == 0 {
-        return;
+/// How many files and folders a stamp looks at.
+#[derive(Clone, Copy)]
+struct Looks {
+    /// Each time.
+    each: usize,
+    /// After those, once in [`COARSE`] seconds.
+    rest: usize,
+}
+
+/// What the files and folders after the first [`Looks::each`] came to
+/// when they were looked at last, and when, by the checkout and what is
+/// watched in it.
+static REST: Mutex<Vec<(String, u64, String)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// How many seconds later than it is this thread takes it to be, for
+    /// the tests.
+    pub(super) static LATER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs());
+    #[cfg(test)]
+    let now = now + LATER.with(std::cell::Cell::get);
+    now
+}
+
+/// Adds `lines`, one for each file and folder watched, to `sum`: the
+/// first [`Looks::each`] as they are now, the rest as they were when
+/// looked at last, which is at most [`COARSE`] seconds ago. With
+/// nothing changed the sum is the same, however many there are: only
+/// past both bounds does it also move every [`COARSE`] seconds, so that
+/// a contract that watches so much is told again that often, not
+/// wrongly.
+fn looked(
+    sum: &mut Sha256,
+    mut lines: impl Iterator<Item = String>,
+    of: &str,
+    now: u64,
+    looks: Looks,
+) {
+    for line in lines.by_ref().take(looks.each) {
+        sum.update(line);
     }
-    *left -= 1;
-    let Ok(stat) = std::fs::symlink_metadata(path) else {
-        sum.update(format!("{}\0-\0", path.display()));
+    let Some(next) = lines.next() else {
         return;
     };
-    if stat.is_dir() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.file_name() != ".git")
-            .map(|entry| entry.path())
-            .collect();
-        entries.sort();
-        sum.update(format!("{}\0{}\0", path.display(), entries.len()));
-        for entry in entries {
-            walk(sum, &entry, left);
-        }
+    let kept = REST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(kept, at, _)| kept == of && (*at..*at + COARSE).contains(&now))
+        .map(|(_, _, rest)| rest.clone());
+    if let Some(rest) = kept {
+        sum.update(rest);
         return;
     }
-    let changed = stat
-        .modified()
-        .ok()
-        .and_then(|changed| changed.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |changed| changed.as_nanos());
-    sum.update(format!("{}\0{}\0{changed}\0", path.display(), stat.len()));
+    let mut rest = Sha256::new();
+    rest.update(next);
+    for line in lines.by_ref().take(looks.rest) {
+        rest.update(line);
+    }
+    if lines.next().is_some() {
+        rest.update((now / COARSE).to_le_bytes());
+    }
+    let rest = format!("{:x}", rest.finalize());
+    sum.update(&rest);
+    let mut memo = REST.lock().unwrap_or_else(PoisonError::into_inner);
+    memo.retain(|(kept, _, _)| kept != of);
+    memo.insert(0, (of.to_owned(), now, rest));
+    memo.truncate(KEPT);
+}
+
+/// A line for each file and folder watched that Git does not ignore, in
+/// one order: a file's with its size and time.
+fn lines<'w>(checkout: &'w Checkout, watch: &'w Watch) -> impl Iterator<Item = String> + 'w {
+    watch.all.iter().flat_map(|path| {
+        ignore::WalkBuilder::new(checkout.top.join(path))
+            .hidden(false)
+            .require_git(false)
+            .filter_entry(|entry| entry.file_name() != ".git")
+            .sort_by_file_name(Ord::cmp)
+            .build()
+            .map(|entry| {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    // What is watched and is not there, or does not
+                    // read.
+                    Err(error) => return format!("{error}\0-\0"),
+                };
+                let path = entry.path().display();
+                match entry.metadata() {
+                    Ok(stat) if stat.is_dir() => format!("{path}\0/\0"),
+                    Ok(stat) => {
+                        let changed = stat
+                            .modified()
+                            .ok()
+                            .and_then(|changed| changed.duration_since(UNIX_EPOCH).ok())
+                            .map_or(0, |changed| changed.as_nanos());
+                        format!("{path}\0{}\0{changed}\0", stat.len())
+                    }
+                    Err(_) => format!("{path}\0-\0"),
+                }
+            })
+    })
 }
 
 /// What Git says of a checkout, for the records of a contract.
@@ -664,5 +753,48 @@ impl Facts {
             );
         }
         Fresh::Fresh
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// The sum of `count` lines looked at at `now`, and how many of them
+    /// were read.
+    fn sum_of(of: &str, count: usize, now: u64, looks: Looks) -> (String, usize) {
+        let read = Cell::new(0);
+        let lines = (0..count).map(|line| {
+            read.set(read.get() + 1);
+            line.to_string()
+        });
+        let mut sum = Sha256::new();
+        looked(&mut sum, lines, of, now, looks);
+        (format!("{:x}", sum.finalize()), read.get())
+    }
+
+    #[test]
+    fn a_stamp_reads_no_more_than_its_bounds_and_moves_by_the_clock_only_past_them() {
+        let looks = Looks { each: 4, rest: 6 };
+        let later = COARSE + 1;
+
+        let (few, read) = sum_of("few", 4, 0, looks);
+        assert_eq!(read, 4);
+        assert_eq!(sum_of("few", 4, later, looks).0, few);
+
+        let (some, read) = sum_of("some", 10, 0, looks);
+        assert_eq!(read, 10);
+        // The rest is kept for a while, and read again after it.
+        assert_eq!(sum_of("some", 10, 1, looks), (some.clone(), 5));
+        assert_eq!(sum_of("some", 10, later, looks), (some, 10));
+
+        let (many, read) = sum_of("many", 1000, 0, looks);
+        assert_eq!(read, 12);
+        assert_eq!(sum_of("many", 1000, 1, looks), (many.clone(), 5));
+        let (moved, read) = sum_of("many", 1000, later, looks);
+        assert_eq!(read, 12);
+        assert_ne!(moved, many);
     }
 }

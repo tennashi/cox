@@ -2025,6 +2025,14 @@ with `{"state": id}` in `see`. Cox keeps who writes each state when it
 draws the map, so a contract with no `paths` still goes stale when a
 writer of its state changes.
 
+The page shows a change to a watched file within a few seconds, and
+asks Git nothing while nothing changes. A contract that watches more
+than 2000 files and folders, as one whose `paths` is `["."]`, is shown
+a change to one past the first 2000 within 30 seconds. What Git
+ignores, as the folder of a build, is not looked at. A file that is
+committed though a `.gitignore` names it is looked at only when `paths`
+names the file itself.
+
 Drift is where the code and the Map's vocabulary disagree about a state
 the contract names: a part of the code writes the state, and the map
 does not list it as a writer. The page shows each such writer with its

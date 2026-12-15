@@ -975,6 +975,98 @@ fn the_tag_moves_on_a_commit_and_on_a_saved_watched_file_and_git_is_asked_once()
     assert_eq!(asked(), before + 3);
 }
 
+/// A project whose folder is a repository whose contract watches all
+/// of it, with `files` and the code committed.
+fn watching_all(files: &[(String, &str)]) -> (Project, String) {
+    let whole = edited(ORDER, |contract| contract["paths"] = json!(["."]));
+    let project = Project::with(&[
+        ("contracts/order.json", &whole),
+        ("src/orders/service.ts", "export const place = 1;\n"),
+    ]);
+    for (file, text) in files {
+        project.write(file, text);
+    }
+    project.init("");
+    let commit = project.commit("");
+    records_of(
+        &project,
+        &json!([{ "for": "place-new", "verdict": "conformant", "commit": commit, "test": "a" }]),
+    );
+    (project, commit)
+}
+
+/// Takes it to be `seconds` later, on this thread.
+fn later(seconds: u64) {
+    fresh::LATER.with(|later| later.set(later.get() + seconds));
+}
+
+#[test]
+fn what_git_ignores_is_not_watched_and_git_is_not_asked_while_nothing_changes() {
+    let mut files = vec![(".gitignore".to_owned(), "/target\n")];
+    files.extend((0..2100).map(|n| (format!("target/debug/{n}.o"), "")));
+    let (project, _) = watching_all(&files);
+    let asked = || fresh::ASKED.with(std::cell::Cell::get);
+    let tag = project.tag("order");
+    let before = asked();
+
+    for _ in 0..3 {
+        later(31);
+        assert_eq!(project.tag("order"), tag);
+    }
+    project.write("target/debug/0.o", "built again");
+    project.write("target/debug/new.o", "built");
+    assert_eq!(project.tag("order"), tag);
+    assert_eq!(asked(), before);
+
+    // A file Git does not ignore is told as soon as it is there, though
+    // it is not committed.
+    project.write("src/new.ts", "export const one = 1;\n");
+    assert_ne!(project.tag("order"), tag);
+    assert_eq!(asked(), before + 1);
+    let Fresh::Stale { why } = fresh(&project, "place-new") else {
+        panic!("a new file leaves the record fresh");
+    };
+    assert!(
+        matches!(&why[..], [Why::Uncommitted { files, .. }] if files.contains(&"src/new.ts".to_owned()))
+    );
+}
+
+#[test]
+fn more_files_than_are_looked_at_each_time_ask_git_only_once_one_changed() {
+    let mut files: Vec<(String, &str)> = (0..2100)
+        .map(|n| (format!("src/a/{n:04}.ts"), "one\n"))
+        .collect();
+    files.push(("src/z.ts".to_owned(), "one\n"));
+    let (project, _) = watching_all(&files);
+    let asked = || fresh::ASKED.with(std::cell::Cell::get);
+    let tag = project.tag("order");
+    let before = asked();
+
+    for _ in 0..3 {
+        later(31);
+        assert_eq!(project.tag("order"), tag);
+    }
+    assert_eq!(asked(), before);
+
+    // One of the files looked at each time is told at once.
+    project.write("src/a/0000.ts", "two two\n");
+    let first = project.tag("order");
+    assert_ne!(first, tag);
+    assert_eq!(asked(), before + 1);
+
+    // One of the rest is told once the rest is looked at again.
+    project.write("src/z.ts", "two two\n");
+    later(31);
+    assert_ne!(project.tag("order"), first);
+    assert_eq!(asked(), before + 2);
+    let Fresh::Stale { why } = fresh(&project, "place-new") else {
+        panic!("a changed file leaves the record fresh");
+    };
+    assert!(
+        matches!(&why[..], [Why::Uncommitted { files, .. }] if files.contains(&"src/z.ts".to_owned()))
+    );
+}
+
 /// A project with a map and a repository, `directories/shop`, that
 /// holds the order contract and the code committed: the project, the
 /// folder the writers are kept in, and the commit.
