@@ -288,28 +288,42 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
 /// still stands: the page shows the same under the trace's own verdict.
 fn checked(check: &Check) -> String {
     let file = &check.file;
-    let mut text = match (&check.contract, check.is) {
-        (Some(contract), Some(is)) => {
-            let is = match is {
-                Judged::Conformant => "conformant",
-                Judged::NonConformant => "non-conformant",
-                Judged::Inconclusive => "inconclusive",
-            };
-            let at = check
-                .at
-                .map_or_else(String::new, |at| format!(", at step {at}"));
-            let reason = check.reason.as_deref().unwrap_or_default();
-            format!("Checked against the contract {contract} ({file}): {is}{at}: {reason}")
-        }
+    let word = |is: Judged| match is {
+        Judged::Conformant => "conformant",
+        Judged::NonConformant => "non-conformant",
+        Judged::Inconclusive => "inconclusive",
+    };
+    let at = |at: Option<usize>| at.map_or_else(String::new, |at| format!(", at step {at}"));
+    let reason = check.reason.as_deref().unwrap_or_default();
+    let mut text = match (&check.contract, check.is, check.bindings.len()) {
+        (Some(contract), Some(is), _) => format!(
+            "Checked against the contract {contract} ({file}): {}{}: {reason}",
+            word(is),
+            at(check.at)
+        ),
+        (None, Some(is), bindings @ 1..) => format!(
+            "Checked through {bindings} bindings ({file}): {}{}: {reason}",
+            word(is),
+            at(check.at)
+        ),
         _ => format!("Checked ({file}), but what was found cannot be told."),
     };
     let _ = match &check.stands {
         Stands::Current => Ok(()),
-        Stands::Stale { trace, contract } => {
+        Stands::Stale {
+            trace,
+            contract,
+            contracts,
+        } => {
+            let named = match contracts.as_slice() {
+                [] => "the contract".to_owned(),
+                [one] => format!("the contract {one}"),
+                [all @ .., last] => format!("the contracts {} and {last}", all.join(", ")),
+            };
             let changed = match (trace, contract) {
-                (true, true) => "the trace and the contract",
-                (true, false) => "the trace",
-                _ => "the contract",
+                (true, true) => format!("the trace and {named}"),
+                (true, false) => "the trace".to_owned(),
+                _ => named,
             };
             write!(
                 text,
@@ -321,6 +335,17 @@ fn checked(check: &Check) -> String {
             " Whether it still stands cannot be told: {why}. Check it again with `check_trace`."
         ),
     };
+    for of in &check.bindings {
+        let _ = write!(
+            text,
+            "\n- {} against the contract {}: {}{}: {}",
+            of.who,
+            of.contract,
+            word(of.is),
+            at(of.at),
+            of.reason
+        );
+    }
     text
 }
 
@@ -467,9 +492,12 @@ fn marks(trace: &Trace, at: usize) -> Vec<String> {
                 };
                 let noted = trace.check.iter().flat_map(|check| &check.steps);
                 said.extend(
-                    noted
-                        .filter(|noted| noted.at == at && noted.is == is)
-                        .map(|noted| format!("{what}: {}", noted.says)),
+                    noted.filter(|noted| noted.at == at && noted.is == is).map(
+                        |noted| match &noted.who {
+                            Some(who) => format!("{what} for {who}: {}", noted.says),
+                            None => format!("{what}: {}", noted.says),
+                        },
+                    ),
                 );
             }
         }

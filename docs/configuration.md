@@ -1610,8 +1610,8 @@ conversation keeps a row for each trace the agent showed, which opens
 it there again: on the stage, or on the phone, over the chat, where
 coxd serves the page with no window open. On the stage a reference
 opens the Map at what it names, or the code at its line; on the phone
-it is text. A reference to the Map opens on the Map's own tab, and the
-trace stays on its tab as you left it. The Contracts page opens its
+it is text. A reference to the Map or to a contract opens on that
+page's own tab, and the trace stays on its tab as you left it. The Contracts page opens its
 references to the Map and to traces the same way.
 
 What a trace cannot say: a belief is compared with the truth as a text,
@@ -1717,12 +1717,93 @@ The trace's own `verdict` counts as a verdict of the invariants that
 `verdict_for` lists. An invariant given twice, or given and listed
 there, is refused.
 
+A trace in which several parties ask is bound once for each: `contract`
+is then a list of bindings, in a trace, in a history's header and in a
+lens alike. Each binding names its contract, its fact and its party,
+and no two name the same three. A list of one binding is that binding.
+
+```json
+"contract": [
+  { "name": "order", "state": { "fact": "order-k1" }, "view": { "of": "client-a", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders" } } },
+  { "name": "order", "state": { "fact": "order-k2" }, "view": { "of": "client-b", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders" } } }
+]
+```
+
+```sh
+cox --check two-clients-unkept
+```
+
+```
+two-clients-unkept through 2 bindings: non_conformant at step 6
+  client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
+client-a against the contract order: conformant
+  1 item of the contract was exercised, as it says.
+  steps 1–3  place-new  conformant  absent/none on place → placed/placed
+client-b against the contract order: non_conformant at step 6
+  POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
+  steps 4–6  place-new  non_conformant  absent/none on place → absent/placed: the rule leads to placed/placed
+wrote contracts/order.evidence.json: 1 record of cox check for two-clients-unkept (1 new)
+wrote traces/two-clients-unkept.check.json
+```
+
+Each binding is judged alone, by its own contract, as the one binding
+of a trace is. The trace's verdict is the strictest of theirs:
+`non_conformant` when one is, else `inconclusive` when one is, else
+`conformant`. A bound party that sends no request leaves its binding
+inconclusive, whatever is given of an invariant, and so the trace. A
+binding that does not fit refuses the whole check, and the problem
+says which, as `contract[1].view.of`. A binding is named in the
+summary, on the page and in a record by its party, with its fact when
+the party is bound twice.
+
+One party may be bound to two facts, as one client that places an
+order under each of two keys. Each binding judges the party's requests
+about its own fact alone, and the trace says which fact a request is
+about by its step's name: name each fact's steps apart, and give each
+binding `events` that name its own, as in
+[`one-client-two-keys.json`](../crates/coxd/src/trace/fixtures/one-client-two-keys.json).
+A step that another binding of the same party names is no request of
+this binding's, and no finding of it either. A step that two bindings
+of one party both name, at which the party sends, refuses the check
+(exit 2) before anything is judged, and says which bindings and step,
+since which fact that request is about cannot be told. A step that no
+binding of the party names is a finding of each, which leaves the
+check inconclusive.
+
+```json
+"contract": [
+  { "name": "order", "state": { "fact": "order-k1" }, "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders k1" } } },
+  { "name": "order", "state": { "fact": "order-k2" }, "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": { "place": { "does": "POST /orders k2" } } }
+]
+```
+
+An invariant is its contract's, not a party's. `--holds <id>` goes to
+the one contract among the bindings that has the id. When two have it,
+say which, as `--holds <contract>:<id>`. `verdict_for` names an
+invariant in one binding of its contract.
+
 A check writes two things, in one run:
 
 | File | What is written |
 | --- | --- |
 | `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name: its name in `traces` when the trace is of the contract's own place, else its name whole, as `show_trace` takes it. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
 | `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, what had no cell, with the cell's `state/view/event` where no rule decides it, and the hashes of the trace, its lens and the contract as they were checked. |
+
+Of a trace bound more than once, the check's file has another form:
+the hashes of the trace and its lens as `trace`, the trace's `verdict`,
+and `bindings`, which says for each binding its `contract` with that
+file's hash, its `fact`, its `party`, and what the file of a trace
+bound once says: `verdict`, `exercises`, `ways`, `given` and
+`findings`. Each contract's evidence still gets one record for each
+rule, invariant and way out. Where two bindings of one contract met
+the same one, the record says the strictest of the two verdicts, and
+its reason says whose each is: a rule kept for one party and broken
+for another is broken. Records the check left with a contract the
+trace is bound to no more are taken out.
 
 The evidence is written first and the check's file last, each whole.
 A check that is cut short leaves files that the same check completes.
@@ -1743,12 +1824,16 @@ repository's contract: that repository's records name its own traces
 by their names in its `traces`, so no name would tell the two apart.
 
 The Traces page shows the check under the trace's own verdict: the
-verdict, the contract, the reason, and a button to the step. The list
+verdict, the contract, which on the stage opens the Contracts page at
+it, the reason, and a button to the step. Of a
+trace bound more than once it shows a line for each binding under
+that, and a step says whose binding found what there. The list
 of traces shows each trace's check too, as a second, smaller chip under
 the trace's own verdict. The check
 is out of date once the trace, its lens or the contract changes, since
-its hashes no longer match. The page then says which changed, and
-draws the verdict without its color. Check the trace again to renew
+its hashes no longer match. The page then says which changed, and of
+a trace bound to more than one contract which contract, and draws the
+verdict without its color. Check the trace again to renew
 it.
 
 A history is what the real parts logged, taken in as a trace of Cox's
@@ -1784,7 +1869,11 @@ commit checked out as `about.commit` unless the header says one or a
 watched file is not committed. A history taken in again keeps the
 commit it was taken in at while no watched file changes. It is then
 checked as any trace. A trace of that name that was not taken in from
-a history is not written over. A name is the name of the file in
+a history is not written over. Where the header binds the history to
+contracts that are measured in two repositories, or at two commits, no
+one commit is the history's: none is written, and each contract's
+records say the commit checked out where that contract is measured. A
+name is the name of the file in
 `traces` without `.json`: not empty, beginning with no `.`, and with no
 space at its start or end.
 
@@ -1825,8 +1914,9 @@ install it.
 
 The runs of this section are fixtures of Cox's tests, in
 [`crates/coxd/src/trace/fixtures`](../crates/coxd/src/trace/fixtures):
-`order.qnt`, the model, the two runs Quint 0.35.0 wrote of it, and the
-two histories. The contract is
+`order.qnt`, the model, the two runs Quint 0.35.0 wrote of it, the
+two histories, and the traces of two clients, `two-clients*`, written
+by hand. The contract is
 [`order.json`](../crates/coxd/src/contract/fixtures/order.json). The
 runs were made with:
 
@@ -1848,7 +1938,17 @@ hold; it compares situations by their ids, so the trace and the
 contract must be bound word for word; it does not compare an `answer`
 with what the code answered; and it sees a fault only as the binding
 tells it, by a lost message or by a step's name, so a crash or a delay
-the trace shows neither way is no event.
+the trace shows neither way is no event. It judges one asking party
+at a time, by a table that has no word for what another party does. So
+two parties that wait on the same fact at once leave both requests
+inconclusive: the outcome may be the other's doing. And where two
+parties are bound to one fact, a request of one that changes its truth
+is, to the other, a change no request of its own explains, which
+leaves the other's binding inconclusive; the reason names the other
+party. Parties that each have a fact of their own, as each client's
+order under its own key, are judged whole. One party bound to two facts
+is judged whole too when its steps tell its facts apart, and refused
+when they do not: a check never guesses which fact a request was about.
 
 ### Contracts
 

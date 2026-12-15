@@ -1,0 +1,31 @@
+{
+  "title": "Two clients place an order each, the second answered before its order is kept",
+  "about": {
+    "source": "test",
+    "cause": "Test orders::answer_before_commit fails the second COMMIT after its answer was sent.",
+    "tool": "cargo test -p shop -- answer_before_commit"
+  },
+  "time": {"unit": "ms"},
+  "actors": [
+    {"id": "client-a", "name": "Shop page of A", "place": "browser"},
+    {"id": "client-b", "name": "Shop page of B", "place": "browser"},
+    {"id": "api", "name": "Orders API", "place": "server"}
+  ],
+  "facts": [
+    {"id": "order-k1", "name": "Order for key k1", "effect": "commit", "state": "orders"},
+    {"id": "order-k2", "name": "Order for key k2", "effect": "commit", "state": "orders"}
+  ],
+  "start": {"at": [0, 0], "truth": {"order-k1": "absent", "order-k2": "absent"}},
+  "steps": [
+    {"by": "client-a", "does": "POST /orders", "at": [997, 1003], "sends": [{"id": "req-a", "to": "api", "says": "POST /orders  Idempotency-Key: k1"}], "believes": {"order-k1": {"pending": {"until": 6000}}}},
+    {"id": "commit-o1", "by": "api", "does": "COMMIT order o1", "at": [1008, 1010], "receives": "req-a", "truth": {"order-k1": "placed"}, "sends": [{"id": "res-a", "to": "client-a", "says": "201 Created  order o1"}]},
+    {"by": "client-a", "does": "show order o1", "at": [1014, 1018], "receives": "res-a", "believes": {"order-k1": "placed"}},
+    {"by": "client-b", "does": "POST /orders", "at": [2997, 3003], "sends": [{"id": "req-b", "to": "api", "says": "POST /orders  Idempotency-Key: k2"}], "believes": {"order-k2": {"pending": {"until": 8000}}}},
+    {"id": "no-commit", "by": "api", "does": "answer 201 before the COMMIT, which fails", "at": [3008, 3010], "receives": "req-b", "sends": [{"id": "res-b", "to": "client-b", "says": "201 Created  order o2"}]},
+    {"id": "shown-o2", "by": "client-b", "does": "show order o2", "at": [3014, 3018], "receives": "res-b", "believes": {"order-k2": "placed"}}
+  ],
+  "contract": [
+    {"name": "order", "state": {"fact": "order-k1"}, "view": {"of": "client-a", "none": "none", "unknown": "unknown"}, "events": {"place": {"does": "POST /orders"}, "retry": {"does": "retry *"}, "lost-answer": {"loses": "answer"}, "lost-request": {"loses": "request"}}},
+    {"name": "order", "state": {"fact": "order-k2"}, "view": {"of": "client-b", "none": "none", "unknown": "unknown"}, "events": {"place": {"does": "POST /orders"}, "retry": {"does": "retry *"}, "lost-answer": {"loses": "answer"}, "lost-request": {"loses": "request"}}}
+  ]
+}

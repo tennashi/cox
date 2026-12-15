@@ -97,6 +97,7 @@ impl<'b> Resolved<'b> {
     /// The binding's words for states and views, each to the one of the
     /// contract it names.
     fn words(table: &Table, binding: &'b Binding, problems: &mut Vec<String>) -> Self {
+        let place = &binding.place;
         let mut state = |place: String, id: &str| {
             let found = table.states.iter().position(|state| state.id == id);
             if found.is_none() {
@@ -111,13 +112,13 @@ impl<'b> Resolved<'b> {
             .state
             .none
             .as_deref()
-            .and_then(|id| state("contract.state.none".to_owned(), id));
+            .and_then(|id| state(format!("{place}.state.none"), id));
         let states = binding
             .state
             .values
             .iter()
             .filter_map(|(word, id)| {
-                let at = format!("contract.state.values.{word}");
+                let at = format!("{place}.state.values.{word}");
                 Some((word.as_str(), state(at, id)?))
             })
             .collect();
@@ -135,18 +136,18 @@ impl<'b> Resolved<'b> {
             .view
             .none
             .as_deref()
-            .and_then(|id| view("contract.view.none".to_owned(), id));
+            .and_then(|id| view(format!("{place}.view.none"), id));
         let view_unknown = binding
             .view
             .unknown
             .as_deref()
-            .and_then(|id| view("contract.view.unknown".to_owned(), id));
+            .and_then(|id| view(format!("{place}.view.unknown"), id));
         let views = binding
             .view
             .values
             .iter()
             .filter_map(|(word, id)| {
-                let at = format!("contract.view.values.{word}");
+                let at = format!("{place}.view.values.{word}");
                 Some((word.as_str(), view(at, id)?))
             })
             .collect();
@@ -154,7 +155,7 @@ impl<'b> Resolved<'b> {
             && !table.views[unknown].unknown
         {
             problems.push(format!(
-                "contract.view.unknown: `{}` is not marked `unknown` in the contract",
+                "{place}.view.unknown: `{}` is not marked `unknown` in the contract",
                 table.views[unknown].id
             ));
         }
@@ -176,7 +177,7 @@ impl<'b> Resolved<'b> {
     /// any kind, or by what a request lost, for a fault.
     fn events(&mut self, table: &Table, binding: &'b Binding, problems: &mut Vec<String>) {
         for (id, telling) in &binding.events {
-            let place = format!("contract.events.{id}");
+            let place = format!("{}.events.{id}", binding.place);
             let Some(event) = table.events.iter().position(|event| event.id == *id) else {
                 problems.push(format!(
                     "{place}: the contract has no event `{id}`; it has: {}",
@@ -215,16 +216,17 @@ impl<'b> Resolved<'b> {
     fn invariants(&mut self, table: &Table, binding: &Binding, given: &[Given], unfit: &mut Unfit) {
         let invariant = |id: &str| table.invariants.iter().position(|known| known.id == id);
         let known = || ids(table.invariants.iter().map(|invariant| &invariant.id));
+        let place = &binding.place;
         for (index, id) in binding.verdict_for.iter().enumerate() {
             match invariant(id) {
                 Some(at) if self.invariants.iter().any(|(known, _)| *known == at) => {
                     unfit.binding.push(format!(
-                        "contract.verdict_for[{index}]: `{id}` is named twice"
+                        "{place}.verdict_for[{index}]: `{id}` is named twice"
                     ));
                 }
                 Some(at) => self.invariants.push((at, GivenFrom::Verdict)),
                 None => unfit.binding.push(format!(
-                    "contract.verdict_for[{index}]: `{id}` is no invariant of the contract; it \
+                    "{place}.verdict_for[{index}]: `{id}` is no invariant of the contract; it \
                      has: {}",
                     known()
                 )),
@@ -248,7 +250,7 @@ impl<'b> Resolved<'b> {
                 None => self.invariants.push((at, from)),
                 Some((_, GivenFrom::Verdict)) => unfit.asked.push(format!(
                     "`{id}` is given, and the trace's own verdict is of it too \
-                     (`contract.verdict_for`): an invariant has one source in a check"
+                     (`{place}.verdict_for`): an invariant has one source in a check"
                 )),
                 Some((_, other)) if *other == from => {
                     unfit.asked.push(format!("`{id}` is given twice"));
@@ -453,8 +455,22 @@ impl<'w> Walking<'w> {
         });
     }
 
-    /// The messages the party sends at the step `n`.
+    /// The messages the party sends at the step `n` that are this
+    /// binding's to judge: none at a step that another binding of the
+    /// party names, and this one does not, which is a request about that
+    /// binding's fact.
     fn sends(&self, n: usize) -> Vec<usize> {
+        let label = &self.seen.steps[n].label;
+        let own = self.seen.binding.events.iter().map(|(_, telling)| telling);
+        if !own.into_iter().any(|telling| telling.does(label))
+            && self
+                .seen
+                .elsewhere
+                .iter()
+                .any(|telling| telling.does(label))
+        {
+            return Vec::new();
+        }
         let messages = self.seen.messages.iter().enumerate();
         messages
             .filter(|(_, message)| message.sent == n && message.from == self.party())
@@ -566,15 +582,25 @@ impl<'w> Walking<'w> {
         } else {
             return;
         };
-        self.finding(
-            n,
-            FindingIs::Unexplained,
-            format!(
+        // Another party bound to the same fact that waits on it there is
+        // likely who changed it, by a request its own binding judges.
+        let waits = |at: usize| &self.seen.steps[at].waiting;
+        let fellow = (self.seen.fellows.iter())
+            .find(|(other, _)| waits(n).contains(other) || waits(n - 1).contains(other));
+        let says = match fellow {
+            Some((other, place)) => format!(
+                "{what} at step {n} ({}) while {party} has no request open, and {other}, bound \
+                 to {} too by {place}, waits on it: likely {other}'s doing, which this binding \
+                 cannot tell: bind each party to a fact of its own",
+                step.label, words.fact
+            ),
+            None => format!(
                 "{what} at step {n} ({}) while {party} has no request open: the contract \
                  explains no such change",
                 step.label
             ),
-        );
+        };
+        self.finding(n, FindingIs::Unexplained, says);
     }
 
     /// The party sends at the step `n`, with no request open.
@@ -778,13 +804,19 @@ impl<'w> Walking<'w> {
             ));
         }
         request.other.as_ref().map(|(other, at)| {
-            (
-                Ruled::OtherWaits,
-                format!(
-                    "{other} waits on {} too, at step {at}: the outcome may be its doing",
-                    self.seen.binding.fact
+            let fact = &self.seen.binding.fact;
+            let bound = (self.seen.fellows.iter()).find(|(fellow, _)| fellow == other);
+            let says = match bound {
+                Some((_, place)) => format!(
+                    "{other} waits on {fact} too, at step {at}: the outcome may be its doing. \
+                     {other} is bound to {fact} too, by {place}: bind each party to a fact of \
+                     its own"
                 ),
-            )
+                None => format!(
+                    "{other} waits on {fact} too, at step {at}: the outcome may be its doing"
+                ),
+            };
+            (Ruled::OtherWaits, says)
         })
     }
 
@@ -1180,11 +1212,25 @@ impl<'w> Walking<'w> {
             .invariants
             .iter()
             .filter_map(|(invariant, from)| {
+                let id = &self.table.invariants[*invariant].id;
+                // Of several bindings, the verdict's reason may be any
+                // binding's, so it names the invariant; one binding's says
+                // it as it always did.
                 let (is, at, says) = match from {
+                    GivenFrom::Holds if seen.several => (
+                        Judged::Conformant,
+                        None,
+                        format!("{id} holds, as given{status}."),
+                    ),
                     GivenFrom::Holds => (
                         Judged::Conformant,
                         None,
                         format!("Holds, as given{status}."),
+                    ),
+                    GivenFrom::Violates if seen.several => (
+                        Judged::NonConformant,
+                        None,
+                        format!("{id} is violated, as given{status}."),
                     ),
                     GivenFrom::Violates => (
                         Judged::NonConformant,
@@ -1198,7 +1244,7 @@ impl<'w> Walking<'w> {
                     }
                 };
                 Some(GivenJudged {
-                    invariant: self.table.invariants[*invariant].id.clone(),
+                    invariant: id.clone(),
                     is,
                     from: *from,
                     at,
@@ -1211,16 +1257,27 @@ impl<'w> Walking<'w> {
     /// The folds: one verdict a target, and the whole trace's.
     fn done(mut self) -> Walk {
         let given = self.given();
-        if self.sent == 0 && given.is_empty() {
+        // One party of several that asks nothing shows nothing of the
+        // contract, whatever is given of an invariant, which is the
+        // contract's and no party's.
+        if self.sent == 0 && (self.seen.several || given.is_empty()) {
+            let says = if self.seen.several {
+                format!(
+                    "{} sends no request: nothing of the contract happened for it in the trace",
+                    self.party()
+                )
+            } else {
+                format!(
+                    "{} sends no request, and nothing is given of an invariant: nothing of the \
+                     contract happened in the trace",
+                    self.party()
+                )
+            };
             self.findings.push(Finding {
                 at: None,
                 is: FindingIs::Nothing,
                 cell: None,
-                says: format!(
-                    "{} sends no request, and nothing is given of an invariant: nothing of the \
-                     contract happened in the trace",
-                    self.party()
-                ),
+                says,
             });
         }
         let table = self.table;

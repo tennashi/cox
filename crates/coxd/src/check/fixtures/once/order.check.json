@@ -1,0 +1,69 @@
+{
+  "contract": {
+    "name": "order",
+    "file": "contracts/order.json",
+    "sha256": "fef9d89d84d8e6417c2ea3001bba598ac80493557e6e77c01eea5697cfe660f8"
+  },
+  "trace": [
+    {
+      "file": "traces/order.json",
+      "sha256": "e7daf98f32f51c5158802480569a6be98b611ede78eab4efb1554137411d1b4b"
+    }
+  ],
+  "verdict": {
+    "is": "conformant",
+    "reason": "4 items of the contract were exercised, each as it says."
+  },
+  "exercises": [
+    {
+      "steps": [
+        1,
+        6
+      ],
+      "cell": "absent/none/lost-answer",
+      "rule": "lost-after-commit",
+      "is": "conformant",
+      "why": "as_expected",
+      "expected": "placed/unknown",
+      "observed": "placed/unknown",
+      "says": "POST /orders at step 1 in absent/none; its answer lost at step 5; client learns at step 6: placed/unknown, as the rule expects."
+    },
+    {
+      "steps": [
+        7,
+        9
+      ],
+      "cell": "placed/unknown/retry",
+      "rule": "retry-after-commit",
+      "is": "conformant",
+      "why": "as_expected",
+      "expected": "placed/placed",
+      "observed": "placed/placed",
+      "says": "retry with the same key at step 7 in placed/unknown; client learns at step 9: placed/placed, as the rule expects."
+    }
+  ],
+  "ways": [
+    {
+      "steps": [
+        6,
+        9
+      ],
+      "way": "retry-same-key",
+      "is": "conformant",
+      "why": "in_time",
+      "took": "1006–1018 ms",
+      "within": "24h",
+      "says": "client is out of unknown at step 9, 1006–1018 ms after step 6, by retry, within 24h."
+    }
+  ],
+  "given": [
+    {
+      "invariant": "one-order-per-key",
+      "is": "conformant",
+      "from": "verdict",
+      "at": 9,
+      "says": "The trace's own verdict: The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order."
+    }
+  ],
+  "findings": []
+}

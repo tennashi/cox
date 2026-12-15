@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::binding::{Binding, BindingSaid};
+use super::binding::{Bindings, BindingsSaid};
 use super::cox::{self, AboutSaid, BeliefSaid, Times, Unit};
 use super::drawn::{
     BandKind, Belief, Effect, Form, Held, Instant, Judged, Sheet, SheetBand, SheetMessage,
@@ -38,10 +38,10 @@ pub(super) struct Lens {
     facts: Vec<Fact>,
     messages: Option<Messages>,
     verdict: Option<VerdictRead>,
-    contract: Option<BindingSaid>,
+    contract: Option<BindingsSaid>,
     /// The binding, read against the lens's own facts and actors.
     #[serde(skip)]
-    binding: Option<Binding>,
+    binding: Option<Bindings>,
 }
 
 #[derive(Deserialize)]
@@ -241,17 +241,18 @@ pub(super) fn read(text: &str) -> Result<Lens, Vec<String>> {
         }
     }
     let binding = lens.contract.as_ref().and_then(|said| {
-        let (fact, party) = said.of();
-        let believes = |actor: &Actor| actor.id == party && actor.believes.contains_key(fact);
-        if facts.contains(&fact) && actors.contains(&party) && !lens.actors.iter().any(believes) {
-            problems.push(format!(
-                "contract.view.of: the lens reads no belief of `{party}` about `{fact}`: give \
-                 the actor `believes.{fact}`"
-            ));
+        for (place, said) in said.each() {
+            let (fact, party) = said.of();
+            let believes = |actor: &Actor| actor.id == party && actor.believes.contains_key(fact);
+            if facts.contains(&fact) && actors.contains(&party) && !lens.actors.iter().any(believes)
+            {
+                problems.push(format!(
+                    "{place}.view.of: the lens reads no belief of `{party}` about `{fact}`: give \
+                     the actor `believes.{fact}`"
+                ));
+            }
         }
-        said.read(&facts, &actors)
-            .map_err(|found| problems.extend(found))
-            .ok()
+        said.read(&facts, &actors, &mut problems)
     });
     lens.binding = binding;
     if problems.is_empty() {

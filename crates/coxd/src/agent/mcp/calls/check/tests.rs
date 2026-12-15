@@ -13,6 +13,7 @@ const LENS: &str = include_str!("../../../../trace/fixtures/order.lens.json");
 const HELD: &str = include_str!("../../../../trace/fixtures/order-held.itf.json");
 const LATE: &str = include_str!("../../../../trace/fixtures/late-retry.jsonl");
 const TRACE: &str = include_str!("../../../../trace/fixtures/order-commit-lost.json");
+const UNKEPT: &str = include_str!("../../../../trace/fixtures/two-clients-unkept.json");
 
 fn project() -> TempDir {
     let project = TempDir::new();
@@ -131,6 +132,44 @@ async fn what_a_model_checker_found_is_given_by_the_invariants_id() {
             .unwrap()
             .contains("order-held against the contract order: non_conformant")
     );
+}
+
+#[tokio::test]
+async fn a_trace_of_two_clients_is_answered_and_told_for_each_binding() {
+    let project = project();
+    std::fs::write(project.join("traces/two-clients-unkept.json"), UNKEPT).unwrap();
+    // An invariant may name its contract.
+    let arguments = json!({
+        "trace": "two-clients-unkept",
+        "holds": ["order:one-order-per-key"],
+    });
+
+    let (answered, at) = checked(&project, arguments).await;
+
+    assert_eq!(at, [("two-clients-unkept".to_owned(), Some(6))]);
+    let answered = answered.unwrap();
+    for said in [
+        "two-clients-unkept through 2 bindings: non_conformant at step 6\n",
+        "client-a against the contract order: conformant\n",
+        "client-b against the contract order: non_conformant at step 6\n",
+        "wrote contracts/order.evidence.json: 2 records of cox check for two-clients-unkept (2 new)\n",
+    ] {
+        assert!(answered.contains(said), "{said:?} is not in:\n{answered}");
+    }
+
+    let told = shown(&project, json!({ "trace": "two-clients-unkept" })).await;
+    for said in [
+        "\nChecked through 2 bindings (traces/two-clients-unkept.check.json): non-conformant, \
+         at step 6: client-b: POST /orders at step 4 in absent/none; client-b learns at step \
+         6: absent/placed, where the rule expects placed/placed.\n- client-a against the \
+         contract order: conformant: 2 items of the contract were exercised, each as it \
+         says.\n- client-b against the contract order: non-conformant, at step 6: POST \
+         /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where \
+         the rule expects placed/placed.\n",
+        "breaks the contract for client-b: POST /orders at step 4",
+    ] {
+        assert!(told.contains(said), "{said:?} is not in:\n{told}");
+    }
 }
 
 #[tokio::test]

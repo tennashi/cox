@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::binding::Binding;
-pub use super::checked::{Check, Glimpse, Noted, Stands};
+use super::binding::Bindings;
+pub use super::checked::{Check, Glimpse, Noted, OfParty, Stands};
 use crate::refs::{Atlas, Ref};
 pub use crate::refs::{Link, Place};
 
@@ -243,6 +243,19 @@ pub enum Judged {
     Inconclusive,
 }
 
+impl Judged {
+    /// The strictest of `all`: `non_conformant` over inconclusive over
+    /// conformant, which nothing said is not.
+    pub(crate) fn strictest(all: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let rank = |is: &Self| match is {
+            Self::NonConformant => 0,
+            Self::Inconclusive => 1,
+            Self::Conformant => 2,
+        };
+        all.into_iter().min_by_key(rank)
+    }
+}
+
 /// Where a trace is from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct About {
@@ -309,8 +322,9 @@ pub(super) struct Sheet {
     pub bands: Vec<SheetBand>,
     pub messages: Vec<SheetMessage>,
     pub loops_to: Option<usize>,
-    /// How it is checked against a contract, if it says.
-    pub binding: Option<Binding>,
+    /// How it is checked against a contract, if it says: once for each
+    /// asking party.
+    pub binding: Option<Bindings>,
 }
 
 pub(super) struct SheetStep {

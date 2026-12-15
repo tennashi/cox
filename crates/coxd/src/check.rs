@@ -3,9 +3,14 @@
 //! the pages then only read. A trace, or a history taken in as one, is
 //! read through its binding ([`crate::trace`]), judged by its contract
 //! ([`crate::contract`]), and what was found is written in one pass: the
-//! contract's evidence, then `traces/<name>.check.json`. The command
-//! line (`cox --check`, see [`cli`]) and the agent's `check_trace` and
-//! `record_mutation` call [`trace`] and [`mutation`] alike.
+//! contract's evidence, then `traces/<name>.check.json`. A trace bound
+//! more than once, for several asking parties, is judged through each
+//! binding by that binding's contract, one party at a time, and what was
+//! found is folded here: the strictest verdict is the trace's, and a
+//! contract's record of a target several bindings met is the strictest
+//! of theirs. The command line (`cox --check`, see [`cli`]) and the
+//! agent's `check_trace` and `record_mutation` call [`trace`] and
+//! [`mutation`] alike.
 //!
 //! A refusal writes nothing. What is written is a function of the files
 //! read: the same check again changes no byte.
@@ -19,10 +24,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::contract::{Bound, Key, New, Replaced, Unbound, replaced_keeping};
+use crate::contract::{Bound, Key, New, Replaced, Stamp, Unbound, Unfit, Walk, replaced_keeping};
 pub use crate::contract::{Given, Outcome};
 use crate::named::Project;
-use crate::trace::{Against, CheckFile, Judged, Observed, Taken, Unobserved, sha256};
+use crate::trace::{
+    Against, CheckFile, CheckOfSeveral, CheckSaid, Judged, Observations, Observed, Taken, Through,
+    Unobserved, Written, sha256,
+};
 
 /// What a check of a trace is asked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,7 +40,9 @@ pub struct TraceAsked {
     /// The files of a JSON Lines history to take in as that trace
     /// first, each from the folder the check runs in.
     pub history: Vec<PathBuf>,
-    /// What a model checker found of the contract's invariants.
+    /// What a model checker found of the contract's invariants. An
+    /// invariant is named by its id, or as `<contract>:<id>` when the
+    /// trace is bound to two contracts that both have the id.
     pub given: Vec<Given>,
 }
 
@@ -53,8 +63,11 @@ pub struct MutationAsked {
 pub struct Checked {
     /// The trace, as `show_trace` names it.
     pub trace: String,
-    /// The contract, as `show_contract` names it.
-    pub contract: String,
+    /// The contracts it was checked against, as `show_contract` names
+    /// them, each once, in the order the trace binds them.
+    pub contracts: Vec<String>,
+    /// The trace's verdict: of a trace bound more than once, the
+    /// strictest of its bindings'.
     pub verdict: Judged,
     /// The step of the verdict, if it has one.
     pub at: Option<usize>,
@@ -62,11 +75,24 @@ pub struct Checked {
     /// The history taken in, if one was: its files, and what was left
     /// out of it.
     took: Option<(Vec<String>, usize, Vec<String>)>,
-    /// One each: requests, ways out, what was given, what had no cell.
-    lines: Vec<Line>,
+    /// What was found through each binding, in the trace's order.
+    through: Vec<Told>,
     /// The files written, or found as they would have been written, in
     /// the order they were.
     pub wrote: Vec<Wrote>,
+}
+
+/// What was found through one binding, as the summary tells it.
+#[derive(Debug)]
+struct Told {
+    /// What tells the binding from the others; none of a trace bound
+    /// once.
+    who: Option<String>,
+    /// The contract, as `show_contract` names it.
+    contract: String,
+    verdict: CheckSaid,
+    /// One each: requests, ways out, what was given, what had no cell.
+    lines: Vec<Line>,
 }
 
 /// A line of the summary: where, what, and the target and its verdict
@@ -167,71 +193,334 @@ fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Ref
 fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
     let project = Project::of(folder);
     let (observed, taken) = seen(&project, folder, asked)?;
-    let contract = bound(&project, &observed)?;
-    let carrier = project.shown(&observed.within.join(observed.carrier()));
-    let walk = contract.judge(&observed, &asked.given).map_err(|unfit| {
+    let first = observed.first();
+    let carrier = project.shown(&first.within.join(first.carrier()));
+    let unbound = |problems: Vec<String>, asked: Vec<String>| Refused::Unbound {
+        file: carrier.clone(),
+        problems,
+        asked,
+    };
+    let contracts = contracts(&project, &observed)?;
+    let mut walks = contracts.judged(&observed, &asked.given).map_err(|unfit| {
         match unfit.binding.as_slice() {
             [] => Refused::Asked {
                 problems: unfit.asked,
             },
-            _ => Refused::Unbound {
-                file: carrier.clone(),
-                problems: unfit.binding,
-                asked: unfit.asked,
-            },
+            _ => unbound(unfit.binding, unfit.asked),
         }
     })?;
-    let check_file = check_file(&observed);
-    let stamp = contract.stamp(observed.commit.as_deref());
-    let named = contract
-        .trace_named(&observed)
-        .map_err(|problem| Refused::Unbound {
-            file: carrier.clone(),
-            problems: vec![problem],
-            asked: Vec::new(),
-        })?;
-    let records = Bound::records(&walk, &stamp, &named);
-    let lines = lines(&walk);
-    let check = CheckFile {
-        contract: Against {
-            name: observed.binding.contract.clone(),
-            file: contract.file_from(&observed.within),
-            sha256: contract.sha256.clone(),
-        },
-        trace: observed.files.clone(),
-        verdict: walk.verdict,
-        exercises: walk.exercises,
-        ways: walk.ways,
-        given: walk.given,
-        findings: walk.findings,
-    };
-    // The contract the trace's last check was against, when it is bound
-    // to another since.
-    let before = crate::trace::check_before(&check_file)
-        .filter(|before| before.contract.name != check.contract.name)
-        .and_then(|before| {
-            let repository = observed.repository.as_deref();
-            crate::contract::bound(&project, &before.contract.name, repository).ok()
+    let check_file = check_file(first);
+    let who = who(&observed);
+    let mut parts = Vec::new();
+    for (at, contract) in contracts.all.iter().enumerate() {
+        let stamp = contract.stamp(first.commit.as_deref());
+        let named = contract
+            .trace_named(first)
+            .map_err(|problem| unbound(vec![problem], Vec::new()))?;
+        let of = contracts.of.iter().zip(&walks).zip(&who);
+        let walks: Vec<(Option<&str>, &Walk)> = of
+            .filter(|((of, _), _)| **of == at)
+            .map(|((_, walk), who)| (who.as_deref(), walk))
+            .collect();
+        let records = contract.records(&walks, &stamp, &named);
+        parts.push((named, records));
+    }
+    let told = (walks.iter().zip(&contracts.of).zip(&who))
+        .map(|((walk, of), who)| Told {
+            who: who.clone(),
+            contract: contracts.all[*of].name.clone(),
+            verdict: walk.verdict.clone(),
+            lines: lines(walk),
         })
-        .filter(|old| old.evidence() != contract.evidence());
+        .collect();
+    let single = if who == [None] { walks.pop() } else { None };
+    let check = contracts.written(&observed, &who, single, walks);
+    let before = contracts.left(&project, first, &check_file);
+    let parts = (contracts.all.into_iter().zip(parts))
+        .map(|(contract, (named, records))| Part {
+            contract,
+            named,
+            records,
+        })
+        .collect();
     Ok(Found {
         project,
         observed,
         taken,
-        contract,
+        parts,
         before,
-        named,
-        records,
         check_file,
         check,
-        lines,
+        told,
     })
 }
 
-/// The contract `observed` names, from its place.
-fn bound(project: &Project, observed: &Observed) -> Result<Bound, Refused> {
-    let name = &observed.binding.contract;
-    crate::contract::bound(project, name, observed.repository.as_deref()).map_err(unbound)
+/// What tells each binding of `observed` from the others in the words
+/// of a summary and of a record: none of a trace bound once.
+fn who(observed: &Observations) -> Vec<Option<String>> {
+    match observed.all() {
+        [_] => vec![None],
+        all => {
+            let of: Vec<_> = (all.iter().map(|seen| &seen.binding))
+                .map(|binding| (&*binding.contract, &*binding.fact, &*binding.party))
+                .collect();
+            let who = crate::trace::check_who(&of);
+            who.into_iter().map(Some).collect()
+        }
+    }
+}
+
+/// The contracts the bindings of a trace name, each once, in the order
+/// the trace first names them.
+struct Contracts {
+    all: Vec<Bound>,
+    /// Which of them each binding is of, in the trace's order.
+    of: Vec<usize>,
+}
+
+/// The contracts `observed` names, from its place.
+fn contracts(project: &Project, observed: &Observations) -> Result<Contracts, Refused> {
+    let mut all: Vec<Bound> = Vec::new();
+    let mut of = Vec::new();
+    let mut again = Vec::new();
+    for (at, seen) in observed.all().iter().enumerate() {
+        let binding = &seen.binding;
+        let before = &observed.all()[..at];
+        let named = before
+            .iter()
+            .position(|other| other.binding.contract == binding.contract);
+        let contract = if let Some(named) = named {
+            of[named]
+        } else {
+            let repository = seen.repository.as_deref();
+            let bound =
+                crate::contract::bound(project, &binding.contract, repository).map_err(unbound)?;
+            let known = all.iter().position(|known| known.file == bound.file);
+            known.unwrap_or_else(|| {
+                all.push(bound);
+                all.len() - 1
+            })
+        };
+        // Two names of one contract, as `order` and `shop/order` are in
+        // a trace of the repository shop, make no second binding of it.
+        let same = before.iter().zip(&of).find(|(other, of)| {
+            **of == contract
+                && (&other.binding.fact, &other.binding.party) == (&binding.fact, &binding.party)
+        });
+        if let Some((same, _)) = same {
+            again.push(format!(
+                "{}: the contract, the fact and the party of {} again, under another name of \
+                 the contract",
+                binding.place, same.binding.place
+            ));
+        }
+        of.push(contract);
+    }
+    if again.is_empty() {
+        return Ok(Contracts { all, of });
+    }
+    let first = observed.first();
+    Err(Refused::Unbound {
+        file: project.shown(&first.within.join(first.carrier())),
+        problems: again,
+        asked: Vec::new(),
+    })
+}
+
+impl Contracts {
+    /// The bindings of `observed` that are of the contract `at`.
+    fn bound<'o>(
+        &self,
+        observed: &'o Observations,
+        at: usize,
+    ) -> impl Iterator<Item = &'o Observed> + use<'o, '_> {
+        let all = observed.all().iter().zip(&self.of);
+        all.filter(move |(_, of)| **of == at).map(|(seen, _)| seen)
+    }
+
+    /// What is `given`, as each contract is given it: an invariant is
+    /// the one contract's that has it, or the contract's it names as
+    /// `<contract>:<id>`; and what is given that no one contract can be
+    /// told to have. An id no contract has goes to the only contract, if
+    /// the trace has one, which says what it has.
+    fn given(&self, observed: &Observations, given: &[Given]) -> (Vec<Vec<Given>>, Unfit) {
+        let mut to = vec![Vec::new(); self.all.len()];
+        let mut unfit = Unfit::default();
+        for given in given {
+            let id = given.invariant.as_str();
+            let has: Vec<usize> = (0..self.all.len())
+                .filter(|at| self.all[*at].invariants().contains(&id))
+                .collect();
+            // By its name as `show_contract` takes it, or as a binding
+            // of the trace writes it.
+            let named = (0..self.all.len()).find_map(|at| {
+                let names = self.bound(observed, at).map(|seen| &seen.binding.contract);
+                let mut names = names.chain([&self.all[at].name]);
+                let rest = names.find_map(|name| id.strip_prefix(name.as_str())?.strip_prefix(':'));
+                Some((at, rest?))
+            });
+            match (has.as_slice(), named) {
+                ([at], _) => to[*at].push(given.clone()),
+                ([], Some((at, id))) => to[at].push(Given {
+                    invariant: id.to_owned(),
+                    holds: given.holds,
+                }),
+                ([], None) if self.all.len() == 1 => to[0].push(given.clone()),
+                ([], None) => unfit.asked.push(format!(
+                    "`{id}` is no invariant of a contract the trace is bound to: {}",
+                    self.invariants()
+                )),
+                _ => unfit.asked.push(format!(
+                    "`{id}` is an invariant of {}: say which contract's it is, as `{}:{id}`",
+                    has.iter()
+                        .map(|at| self.all[*at].name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" and of "),
+                    self.all[has[0]].name
+                )),
+            }
+        }
+        (to, unfit)
+    }
+
+    /// What each binding of `observed` is found to be by its contract,
+    /// `given` what a model checker found, in the trace's order; or
+    /// every problem of the bindings and of what is given.
+    fn judged(&self, observed: &Observations, given: &[Given]) -> Result<Vec<Walk>, Unfit> {
+        let (given, mut unfit) = self.given(observed, given);
+        unfit.binding = self.said_twice(observed);
+        unfit.binding.extend(observed.named_twice());
+        let mut walks = Vec::new();
+        for (seen, of) in observed.all().iter().zip(&self.of) {
+            match self.all[*of].judge(seen, &given[*of]) {
+                Ok(walk) => walks.push(walk),
+                Err(found) => {
+                    unfit.binding.extend(found.binding);
+                    // What is given of a contract is given to each of its
+                    // bindings, which say the same of it.
+                    for problem in found.asked {
+                        if !unfit.asked.contains(&problem) {
+                            unfit.asked.push(problem);
+                        }
+                    }
+                }
+            }
+        }
+        if unfit.binding.is_empty() && unfit.asked.is_empty() {
+            Ok(walks)
+        } else {
+            Err(unfit)
+        }
+    }
+
+    /// The check file of `observed`: of a trace bound once, `single`, as
+    /// it was before a trace could be bound more than once; of another,
+    /// `walks`, one of each binding, which `who` tells apart.
+    fn written(
+        &self,
+        observed: &Observations,
+        who: &[Option<String>],
+        single: Option<Walk>,
+        walks: Vec<Walk>,
+    ) -> Written {
+        let first = observed.first();
+        let against = |seen: &Observed, of: usize| Against {
+            name: seen.binding.contract.clone(),
+            file: self.all[of].file_from(&first.within),
+            sha256: self.all[of].sha256.clone(),
+        };
+        let trace = first.files.clone();
+        if let Some(walk) = single {
+            return Written::One(CheckFile {
+                contract: against(first, 0),
+                trace,
+                verdict: walk.verdict,
+                exercises: walk.exercises,
+                ways: walk.ways,
+                given: walk.given,
+                findings: walk.findings,
+            });
+        }
+        let through = observed.all().iter().zip(&self.of).zip(walks);
+        let bindings: Vec<Through> = through
+            .map(|((seen, of), walk)| Through {
+                contract: against(seen, *of),
+                fact: seen.binding.fact.clone(),
+                party: seen.binding.party.clone(),
+                verdict: walk.verdict,
+                exercises: walk.exercises,
+                ways: walk.ways,
+                given: walk.given,
+                findings: walk.findings,
+            })
+            .collect();
+        let verdicts: Vec<(&str, &CheckSaid)> = (who.iter().zip(&bindings))
+            .map(|(who, through)| (who.as_deref().unwrap_or_default(), &through.verdict))
+            .collect();
+        Written::Several(CheckOfSeveral {
+            trace,
+            verdict: crate::trace::check_folded(&verdicts),
+            bindings,
+        })
+    }
+
+    /// The contracts the trace's last check, in `check_file`, was
+    /// against that it is bound to no more.
+    fn left(&self, project: &Project, first: &Observed, check_file: &Path) -> Vec<Bound> {
+        let mut left: Vec<Bound> = Vec::new();
+        for old in crate::trace::check_before(check_file)
+            .iter()
+            .flat_map(Written::parts)
+        {
+            let repository = first.repository.as_deref();
+            let Ok(old) = crate::contract::bound(project, &old.contract.name, repository) else {
+                continue;
+            };
+            let evidence = old.evidence();
+            let known = self.all.iter().chain(&left);
+            if !known.into_iter().any(|known| known.evidence() == evidence) {
+                left.push(old);
+            }
+        }
+        left
+    }
+
+    /// The invariants each contract has, in a sentence.
+    fn invariants(&self) -> String {
+        let has = self
+            .all
+            .iter()
+            .map(|contract| match contract.invariants().as_slice() {
+                [] => format!("{} has none", contract.name),
+                ids => format!("{} has {}", contract.name, ids.join(", ")),
+            });
+        has.collect::<Vec<_>>().join("; ")
+    }
+
+    /// Each invariant two bindings of one contract both say the trace's
+    /// own verdict is of, with where the second says it.
+    fn said_twice(&self, observed: &Observations) -> Vec<String> {
+        let mut problems = Vec::new();
+        for at in 0..self.all.len() {
+            let mut said: Vec<(&str, &str)> = Vec::new();
+            for seen in self.bound(observed, at) {
+                let binding = &seen.binding;
+                for (index, id) in binding.verdict_for.iter().enumerate() {
+                    match said.iter().find(|(known, _)| known == id) {
+                        Some((_, place)) if *place != binding.place => problems.push(format!(
+                            "{}.verdict_for[{index}]: `{id}` is named by {place} too: an \
+                             invariant is the contract's, not a party's, and the trace's own \
+                             verdict is of it once",
+                            binding.place
+                        )),
+                        Some(_) => {}
+                        None => said.push((id, &binding.place)),
+                    }
+                }
+            }
+        }
+        problems
+    }
 }
 
 /// The file of the check of `observed`.
@@ -257,81 +546,107 @@ fn seen(
     project: &Project,
     folder: &Path,
     asked: &TraceAsked,
-) -> Result<(Observed, Option<(Taken, String)>), Refused> {
+) -> Result<(Observations, Option<(Taken, String)>), Refused> {
     let unread = |why| unobserved(&asked.trace, why);
     if asked.history.is_empty() {
         let observed = crate::trace::observed(project, &asked.trace).map_err(unread)?;
         return Ok((observed, None));
     }
     let taken = taken(project, folder, asked)?;
-    // Read once to find the contract, which says whether what it
-    // watches is committed: only then is the commit checked out the
-    // one the history was made at.
+    // Read once to find the contracts, which say whether what they
+    // watch is committed: only then is the commit checked out the one
+    // the history was made at.
     let (_, first) = taken.observed(project, None).map_err(unread)?;
-    let contract = bound(project, &first)?;
-    let stamp = contract.stamp(None);
-    // The trace taken in before keeps the commit it says while nothing
-    // the contract watches changed since: committing what a check wrote
-    // makes no history newer.
-    let commit = match (taken.kept_commit(), stamp.made_at()) {
-        (Some(kept), Some(_)) if contract.unchanged_since(kept) => Some(kept),
-        (_, made) => made,
-    };
-    let (text, observed) = taken.observed(project, commit).map_err(unread)?;
+    let contracts = contracts(project, &first)?;
+    let commit = made_at(&contracts.all, taken.kept_commit());
+    let (text, observed) = taken.observed(project, commit.as_deref()).map_err(unread)?;
     Ok((observed, Some((taken, text))))
+}
+
+/// The commit a history taken in now was made at, if it can be told as
+/// one: the commit checked out where each of `contracts` is measured,
+/// with all they watch committed, when that is one commit. Contracts
+/// measured in two repositories, or at two commits, tell none. The trace
+/// taken in before keeps the commit it says, `kept`, while nothing a
+/// contract watches changed since: committing what a check wrote makes
+/// no history newer.
+fn made_at(contracts: &[Bound], kept: Option<&str>) -> Option<String> {
+    let stamps: Vec<Stamp> = (contracts.iter())
+        .map(|contract| contract.stamp(None))
+        .collect();
+    let made = stamps.first()?.made_at()?;
+    if stamps.iter().any(|stamp| stamp.made_at() != Some(made)) {
+        return None;
+    }
+    let unchanged = |kept: &&str| {
+        let mut contracts = contracts.iter();
+        contracts.all(|contract| contract.unchanged_since(kept))
+    };
+    Some(kept.filter(unchanged).unwrap_or(made).to_owned())
+}
+
+/// A contract the trace is bound to, with what the check writes into
+/// its evidence.
+struct Part {
+    contract: Bound,
+    /// The trace, as the contract's records name it.
+    named: String,
+    /// One a target, of all the trace's bindings of the contract.
+    records: Vec<New>,
 }
 
 /// What a check found, to be written.
 struct Found {
     project: Project,
-    observed: Observed,
+    observed: Observations,
     taken: Option<(Taken, String)>,
-    contract: Bound,
-    /// The contract the trace was checked against before, when it is
-    /// bound to another since.
-    before: Option<Bound>,
-    /// The trace, as the contract's records name it.
-    named: String,
-    records: Vec<New>,
+    /// One for each contract the trace is bound to.
+    parts: Vec<Part>,
+    /// The contracts the trace was checked against before that it is
+    /// bound to no more.
+    before: Vec<Bound>,
     check_file: PathBuf,
-    check: CheckFile,
-    lines: Vec<Line>,
+    check: Written,
+    told: Vec<Told>,
 }
 
 impl Found {
     /// Writes what was found, and tells it.
     fn checked(self, now: &str) -> Result<Checked, Refused> {
         let wrote = self.written(now)?;
+        let verdict = self.check.verdict().clone();
         Ok(Checked {
-            trace: self.observed.name,
-            contract: self.contract.name,
-            verdict: self.check.verdict.is,
-            at: self.check.verdict.at,
-            reason: self.check.verdict.reason,
+            trace: self.observed.first().name.clone(),
+            contracts: (self.parts.into_iter())
+                .map(|part| part.contract.name)
+                .collect(),
+            verdict: verdict.is,
+            at: verdict.at,
+            reason: verdict.reason,
             took: self
                 .taken
                 .map(|(taken, _)| (taken.from().to_vec(), taken.steps(), taken.notes().to_vec())),
-            lines: self.lines,
+            through: self.told,
             wrote,
         })
     }
 
     /// Writes what was found, each file whole and only if it changes:
-    /// the trace taken in, the evidence, then the check's file, so that
-    /// a check's file that is there says its records were written. Each
-    /// folder of contracts written is locked first, in one order, so
-    /// that two checks never wait on each other.
+    /// the trace taken in, the evidence of each contract, then the
+    /// check's file, so that a check's file that is there says its
+    /// records were written. Each folder of contracts written is locked
+    /// first, in one order, so that two checks never wait on each other.
     ///
     /// # Errors
     ///
-    /// When the evidence does not read, or the trace changed since it
-    /// was read, with nothing written, and when the disk refuses.
+    /// When evidence does not read, or the trace changed since it was
+    /// read, with nothing written, and when the disk refuses.
     fn written(&self, now: &str) -> Result<Vec<Wrote>, Refused> {
-        let Self {
-            project, contract, ..
-        } = self;
-        let mut folders = vec![contract.folder()];
-        folders.extend(self.before.iter().map(Bound::folder));
+        let Self { project, parts, .. } = self;
+        let mut folders: Vec<PathBuf> = (parts.iter().map(|part| &part.contract))
+            .chain(&self.before)
+            .map(Bound::folder)
+            .collect();
         folders.sort();
         folders.dedup();
         // Held until what is written is written.
@@ -340,17 +655,22 @@ impl Found {
             .map(|folder| write::lock(folder).map_err(io(project, folder)))
             .collect::<Result<_, _>>()?;
         self.unchanged()?;
-        let evidence = contract.evidence();
         // Read under the lock, and before anything is written: evidence
         // that does not read refuses the whole check.
-        let before = text_of(&evidence).map_err(io(project, &evidence))?;
-        let key = Key::Trace(self.named.clone());
-        let mut stands = stands(contract);
-        let after = replaced_keeping(before.as_deref(), &key, &self.records, now, &mut stands)
-            .map_err(|problems| Refused::Unreadable {
-                file: contract.evidence_file.clone(),
-                problems,
-            })?;
+        let mut evidence = Vec::new();
+        for part in parts {
+            let contract = &part.contract;
+            let file = contract.evidence();
+            let before = text_of(&file).map_err(io(project, &file))?;
+            let key = Key::Trace(part.named.clone());
+            let mut stands = stands(contract);
+            let after = replaced_keeping(before.as_deref(), &key, &part.records, now, &mut stands)
+                .map_err(|problems| Refused::Unreadable {
+                    file: contract.evidence_file.clone(),
+                    problems,
+                })?;
+            evidence.push((file, after));
+        }
         let mut wrote = Vec::new();
         if let Some((taken, text)) = &self.taken {
             wrote.push(Wrote {
@@ -359,15 +679,19 @@ impl Found {
                 records: None,
             });
         }
-        wrote.extend(self.unbound_from(now)?);
-        wrote.push(Wrote {
-            file: contract.evidence_file.clone(),
-            changed: match &after.text {
-                Some(text) => write::file(&evidence, text).map_err(io(project, &evidence))?,
-                None => false,
-            },
-            records: Some((self.named.clone(), after.records, after.new)),
-        });
+        for old in &self.before {
+            wrote.extend(self.unbound_from(old, now)?);
+        }
+        for (part, (file, after)) in parts.iter().zip(evidence) {
+            wrote.push(Wrote {
+                file: part.contract.evidence_file.clone(),
+                changed: match &after.text {
+                    Some(text) => write::file(&file, text).map_err(io(project, &file))?,
+                    None => false,
+                },
+                records: Some((part.named.clone(), after.records, after.new)),
+            });
+        }
         wrote.push(Wrote {
             file: project.shown(&self.check_file),
             changed: write::file(&self.check_file, &crate::trace::check_text(&self.check))
@@ -386,8 +710,9 @@ impl Found {
         if self.taken.is_some() {
             return Ok(());
         }
-        for hashed in &self.observed.files {
-            let file = self.observed.within.join(&hashed.file);
+        let observed = self.observed.first();
+        for hashed in &observed.files {
+            let file = observed.within.join(&hashed.file);
             let now = std::fs::read(&file).ok().map(|bytes| sha256(&bytes));
             if now.as_deref() != Some(hashed.sha256.as_str()) {
                 return Err(Refused::Changed {
@@ -398,16 +723,13 @@ impl Found {
         Ok(())
     }
 
-    /// Takes the trace's records out of the evidence of the contract
-    /// its last check was against, when it is bound to another since:
+    /// Takes the trace's records out of the evidence of `old`, a
+    /// contract its last check was against and it is bound to no more:
     /// what that check wrote there is this trace's no more. Evidence
     /// that does not read there is left as it is.
-    fn unbound_from(&self, now: &str) -> Result<Option<Wrote>, Refused> {
-        let Some(old) = &self.before else {
-            return Ok(None);
-        };
+    fn unbound_from(&self, old: &Bound, now: &str) -> Result<Option<Wrote>, Refused> {
         let file = old.evidence();
-        let Ok(named) = old.trace_named(&self.observed) else {
+        let Ok(named) = old.trace_named(self.observed.first()) else {
             return Ok(None);
         };
         let key = Key::Trace(named);
@@ -420,10 +742,11 @@ impl Found {
         else {
             return Ok(None);
         };
+        let named = self.parts.first().map(|part| part.named.clone());
         Ok(Some(Wrote {
             file: old.evidence_file.clone(),
             changed: write::file(&file, &text).map_err(io(&self.project, &file))?,
-            records: Some((self.named.clone(), 0, 0)),
+            records: Some((named.unwrap_or_default(), 0, 0)),
         }))
     }
 }
@@ -656,27 +979,9 @@ fn counted(count: usize, one: &str) -> String {
     }
 }
 
-impl fmt::Display for Checked {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let (Some((from, steps, notes)), Some(wrote)) = (&self.took, self.wrote.first()) {
-            let steps = counted(*steps, "step");
-            writeln!(f, "took in {} as {}: {steps}", from.join(", "), wrote.file)?;
-            for note in notes {
-                writeln!(f, "  {note}")?;
-            }
-        }
-        let at = self
-            .at
-            .map_or_else(String::new, |at| format!(" at step {at}"));
-        writeln!(
-            f,
-            "{} against the contract {}: {}{at}",
-            self.trace,
-            self.contract,
-            word(self.verdict)
-        )?;
-        writeln!(f, "  {}", self.reason)?;
-        // What was found is last: it is as long as it needs to be.
+impl Told {
+    /// What was found, a line each: it is as long as it needs to be.
+    fn listed(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let width = |of: &dyn Fn(&Line) -> usize| self.lines.iter().map(of).max().unwrap_or(0);
         let at = width(&|line| line.at.chars().count());
         let target = width(&|line| line.judged.as_ref().map_or(0, |(id, _)| id.len()));
@@ -692,6 +997,51 @@ impl fmt::Display for Checked {
                 )?,
                 None => writeln!(f, "  {:at$}  {}", line.at, line.says)?,
             }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Checked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let (Some((from, steps, notes)), Some(wrote)) = (&self.took, self.wrote.first()) {
+            let steps = counted(*steps, "step");
+            writeln!(f, "took in {} as {}: {steps}", from.join(", "), wrote.file)?;
+            for note in notes {
+                writeln!(f, "  {note}")?;
+            }
+        }
+        let at = |at: Option<usize>| at.map_or_else(String::new, |at| format!(" at step {at}"));
+        if let [Told { who: Some(_), .. }, ..] = self.through.as_slice() {
+            writeln!(
+                f,
+                "{} through {} bindings: {}{}",
+                self.trace,
+                self.through.len(),
+                word(self.verdict),
+                at(self.at)
+            )?;
+            writeln!(f, "  {}", self.reason)?;
+        }
+        for told in &self.through {
+            writeln!(
+                f,
+                "{} against the contract {}: {}{}",
+                told.who.as_ref().unwrap_or(&self.trace),
+                told.contract,
+                word(told.verdict.is),
+                at(told.verdict.at)
+            )?;
+            // Of one binding of several, a reason that is one of its lines
+            // is said there alone.
+            let listed = told
+                .lines
+                .iter()
+                .any(|line| line.says == told.verdict.reason);
+            if told.who.is_none() || !listed {
+                writeln!(f, "  {}", told.verdict.reason)?;
+            }
+            told.listed(f)?;
         }
         // The trace taken in is told above.
         let rest = usize::from(self.took.is_some());
@@ -759,7 +1109,9 @@ impl Refused {
         match self {
             Self::Unbound { .. } => true,
             Self::Unreadable { problems, .. } => problems.iter().any(|problem| {
-                problem.starts_with("contract.") || problem.starts_with("contract:")
+                ["contract.", "contract:", "contract["]
+                    .iter()
+                    .any(|place| problem.starts_with(place))
             }),
             _ => false,
         }

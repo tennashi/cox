@@ -20,6 +20,7 @@ struct Run {
 fn binding() -> Binding {
     let does = |labels: &[&str]| Telling::Does(labels.iter().map(|&l| l.to_owned()).collect());
     Binding {
+        place: "contract".to_owned(),
         contract: "order".to_owned(),
         fact: "order".to_owned(),
         party: "client".to_owned(),
@@ -51,6 +52,9 @@ impl Run {
                 local: "run".to_owned(),
                 files: Vec::new(),
                 binding: binding(),
+                several: false,
+                elsewhere: Vec::new(),
+                fellows: Vec::new(),
                 steps: vec![Seen {
                     label: "start".to_owned(),
                     by: None,

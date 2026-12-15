@@ -1,7 +1,8 @@
 //! The `contract` key of a Cox trace, a history's header and a lens:
 //! which fact of the trace is the contract's state, whose belief of it
-//! is the view, and how its steps show the contract's events. A trace
-//! seen through its binding is an [`Observed`]: all a check reads of it.
+//! is the view, and how its steps show the contract's events. The key
+//! is one binding, or a list of them, one for each asking party. A trace
+//! seen through a binding is an [`Observed`]: all a check reads of it.
 //! The binding's words are the contract's, which the contract's judge
 //! reads (see [`crate::contract`]): here they are still words.
 
@@ -9,9 +10,103 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 
 use super::checked::Hashed;
 use super::drawn::{BandKind, Belief, Held, Sheet, Verdict, unordered};
+
+/// The `contract` key, as a trace's or a lens's file has it: one
+/// binding, or a list of them.
+#[derive(Clone, Debug)]
+pub(super) enum BindingsSaid {
+    One(Box<BindingSaid>),
+    Many(Vec<BindingSaid>),
+}
+
+// By hand, so that a binding that does not read says where and why, as
+// it did when the key was one binding only: an untagged enum says
+// neither.
+impl<'de> Deserialize<'de> for BindingsSaid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Either;
+        impl<'de> serde::de::Visitor<'de> for Either {
+            type Value = BindingsSaid;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a binding, or a list of bindings")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                Box::deserialize(MapAccessDeserializer::new(map)).map(BindingsSaid::One)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                Vec::deserialize(SeqAccessDeserializer::new(seq)).map(BindingsSaid::Many)
+            }
+        }
+        deserializer.deserialize_any(Either)
+    }
+}
+
+impl BindingsSaid {
+    /// Each binding, with where it is in the file: `contract`, or
+    /// `contract[1]` in a list.
+    pub fn each(&self) -> Vec<(String, &BindingSaid)> {
+        match self {
+            Self::One(one) => vec![("contract".to_owned(), &**one)],
+            Self::Many(many) => {
+                let placed = many.iter().enumerate();
+                placed
+                    .map(|(at, one)| (format!("contract[{at}]"), one))
+                    .collect()
+            }
+        }
+    }
+
+    /// The bindings against their trace, which has `facts` and `actors`;
+    /// none, with every problem added to `problems`, each with where it
+    /// is in the file, when one does not read.
+    pub fn read(
+        &self,
+        facts: &[&str],
+        actors: &[&str],
+        problems: &mut Vec<String>,
+    ) -> Option<Bindings> {
+        let each = self.each();
+        let mut bindings: Vec<Binding> = Vec::new();
+        let mut reads = true;
+        if each.is_empty() {
+            problems.push("contract: a list of bindings has one at least".to_owned());
+            reads = false;
+        }
+        for (place, said) in each {
+            match said.read(&place, facts, actors) {
+                Ok(binding) => {
+                    if let Some(same) = bindings.iter().find(|other| other.same_as(&binding)) {
+                        problems.push(format!(
+                            "{place}: the contract, the fact and the party of {} again: a \
+                             binding is one party's view of one fact by one contract",
+                            same.place
+                        ));
+                        reads = false;
+                    }
+                    bindings.push(binding);
+                }
+                Err(found) => {
+                    problems.extend(found);
+                    reads = false;
+                }
+            }
+        }
+        reads.then_some(Bindings(bindings))
+    }
+}
 
 /// A binding, as a trace's or a lens's file has it.
 #[derive(Clone, Debug, Deserialize)]
@@ -75,22 +170,23 @@ impl BindingSaid {
         (&self.state.fact, &self.view.of)
     }
 
-    /// The binding against its trace, which has `facts` and `actors`.
+    /// The binding, written at `place` in its file, against its trace,
+    /// which has `facts` and `actors`.
     ///
     /// # Errors
     ///
     /// Every problem of its form, each with where it is in the file.
-    pub fn read(&self, facts: &[&str], actors: &[&str]) -> Result<Binding, Vec<String>> {
+    fn read(&self, place: &str, facts: &[&str], actors: &[&str]) -> Result<Binding, Vec<String>> {
         let mut problems = Vec::new();
         if self.name.trim().is_empty() {
-            problems.push("contract.name: a binding names its contract".to_owned());
+            problems.push(format!("{place}.name: a binding names its contract"));
         }
         let (fact, party) = self.of();
         if !facts.contains(&fact) {
-            problems.push(format!("contract.state.fact: no fact `{fact}`"));
+            problems.push(format!("{place}.state.fact: no fact `{fact}`"));
         }
         if !actors.contains(&party) {
-            problems.push(format!("contract.view.of: no actor `{party}`"));
+            problems.push(format!("{place}.view.of: no actor `{party}`"));
         }
         let mut events = Vec::new();
         for (id, said) in &self.events {
@@ -99,7 +195,7 @@ impl BindingSaid {
                     let labels = does.clone().all();
                     if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
                         problems.push(format!(
-                            "contract.events.{id}.does: say what the step that takes it is \
+                            "{place}.events.{id}.does: say what the step that takes it is \
                  called, `*` for any run of characters"
                         ));
                     }
@@ -108,7 +204,7 @@ impl BindingSaid {
                 (None, Some(lost)) => Telling::Loses(lost),
                 (does, _) => {
                     problems.push(format!(
-                        "contract.events.{id}: an event is told by `does` or by `loses`, one of \
+                        "{place}.events.{id}: an event is told by `does` or by `loses`, one of \
                  them: it says {}",
                         if does.is_some() { "both" } else { "neither" }
                     ));
@@ -121,6 +217,7 @@ impl BindingSaid {
             return Err(problems);
         }
         Ok(Binding {
+            place: place.to_owned(),
             contract: self.name.clone(),
             fact: fact.to_owned(),
             party: party.to_owned(),
@@ -142,6 +239,9 @@ impl BindingSaid {
 /// A binding read against its trace: the contract's words, still words.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Binding {
+    /// Where it is written in its file: `contract`, or `contract[1]` in
+    /// a list.
+    pub place: String,
     /// The contract, as the trace names it.
     pub contract: String,
     /// The fact whose truth is the contract's state.
@@ -154,6 +254,25 @@ pub(crate) struct Binding {
     pub events: Vec<(String, Telling)>,
     /// The invariants the trace's own verdict is a verdict of.
     pub verdict_for: Vec<String>,
+}
+
+impl Binding {
+    /// Whether `other` is of the same contract, fact and party: what
+    /// tells one binding of a trace from another.
+    fn same_as(&self, other: &Self) -> bool {
+        (&self.contract, &self.fact, &self.party) == (&other.contract, &other.fact, &other.party)
+    }
+}
+
+/// The bindings of a trace, in the order it lists them: one at least,
+/// and no two of the same contract, fact and party.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Bindings(Vec<Binding>);
+
+impl Bindings {
+    pub fn all(&self) -> &[Binding] {
+        &self.0
+    }
 }
 
 /// The trace's words for the contract's states: one it does not name
@@ -227,10 +346,11 @@ fn matches(pattern: &str, text: &str) -> bool {
     rest.ends_with(last)
 }
 
-/// A trace as a check sees it: every step, with the truth of the one
-/// fact that is the state, what the asking party believes of it, and
-/// who else waits on it; the messages; how its times count; and its own
-/// say. There is one only for a trace with a binding.
+/// A trace as a check sees it through one of its bindings: every step,
+/// with the truth of the one fact that is the state, what the asking
+/// party believes of it, and who else waits on it; the messages; how its
+/// times count; and its own say. There is one only for a trace with a
+/// binding.
 #[derive(Clone, Debug)]
 pub(crate) struct Observed {
     /// As `show_trace` names it.
@@ -242,6 +362,17 @@ pub(crate) struct Observed {
     /// the hash of the bytes read.
     pub files: Vec<Hashed>,
     pub binding: Binding,
+    /// The trace has other bindings too: this is one asking party of
+    /// several.
+    pub several: bool,
+    /// How the other bindings of the same party name its steps: a step
+    /// of the party that one of them names, and this binding does not,
+    /// is a request about another fact, none of this binding's.
+    pub elsewhere: Vec<Telling>,
+    /// The other parties bound to the same fact, each with where its
+    /// binding is written: what one of them does to the fact, this
+    /// binding sees as done by no one it judges.
+    pub fellows: Vec<(String, String)>,
     /// 0 is the start.
     pub steps: Vec<Seen>,
     pub messages: Vec<Carried>,
@@ -263,6 +394,90 @@ impl Observed {
     /// through one.
     pub fn carrier(&self) -> &str {
         self.files.last().map_or("", |file| file.file.as_str())
+    }
+}
+
+/// A trace as a check sees it, once through each of its bindings, in
+/// the order it lists them: one at least. They differ in the binding and
+/// in what each step shows through it, and in nothing else.
+#[derive(Clone, Debug)]
+pub(crate) struct Observations(Vec<Observed>);
+
+impl Observations {
+    /// The trace through each of `bindings`, as `seen` sees it through
+    /// one that is, or is not, one of several.
+    pub(super) fn through(bindings: &Bindings, seen: impl Fn(&Binding, bool) -> Observed) -> Self {
+        let all = bindings.all();
+        let several = all.len() > 1;
+        Self(
+            all.iter()
+                .map(|binding| {
+                    let others = all.iter().filter(|other| !other.same_as(binding));
+                    let mut observed = seen(binding, several);
+                    observed.elsewhere = (others.clone())
+                        .filter(|other| other.party == binding.party)
+                        .flat_map(|other| other.events.iter().map(|(_, telling)| telling.clone()))
+                        .filter(|telling| matches!(telling, Telling::Does(_)))
+                        .collect();
+                    observed.fellows = others
+                        .filter(|other| other.fact == binding.fact && other.party != binding.party)
+                        .map(|other| (other.party.clone(), other.place.clone()))
+                        .collect();
+                    observed
+                })
+                .collect(),
+        )
+    }
+
+    /// Where two bindings of one party name the same step that the party
+    /// sends at: which fact that request is about cannot be told, so
+    /// neither binding can judge it.
+    pub fn named_twice(&self) -> Vec<String> {
+        let all = &self.0;
+        let mut problems = Vec::new();
+        for (at, seen) in all.iter().enumerate() {
+            let binding = &seen.binding;
+            let names = |binding: &Binding, label: &str| {
+                (binding.events.iter()).any(|(_, telling)| telling.does(label))
+            };
+            for other in &all[at + 1..] {
+                if other.binding.party != binding.party {
+                    continue;
+                }
+                let sends = |n: usize| {
+                    (seen.messages.iter())
+                        .any(|message| message.sent == n && message.from == binding.party)
+                };
+                let twice = (seen.steps.iter().enumerate().skip(1)).find(|(n, step)| {
+                    sends(*n) && names(binding, &step.label) && names(&other.binding, &step.label)
+                });
+                if let Some((n, step)) = twice {
+                    problems.push(format!(
+                        "{} and {}: both bind {} and both name step {n} ({}), at which it \
+                         sends, so whether its request is about {} or {} cannot be told: name \
+                         the steps of each fact apart in the trace, and give each binding \
+                         `events` that name its own fact's steps alone",
+                        binding.place,
+                        other.binding.place,
+                        binding.party,
+                        step.label,
+                        binding.fact,
+                        other.binding.fact,
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
+    pub fn all(&self) -> &[Observed] {
+        &self.0
+    }
+
+    /// The first: what is said of the trace whatever binding it is read
+    /// through, as its name and its files, is the same in each.
+    pub fn first(&self) -> &Observed {
+        &self.0[0]
     }
 }
 

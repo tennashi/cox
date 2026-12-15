@@ -24,13 +24,16 @@ pub(super) fn check_trace_tool() -> Value {
             judged against the rule of the situation it was sent in, each stay in an \
             unknown situation against the contract's ways out of it: conformant, \
             non_conformant, or inconclusive when the trace does not show enough to tell. \
+            A trace whose `contract` is a list of bindings is checked for each asking \
+            party, and its verdict is the strictest of theirs. \
             Writes the records of `cox check` into `contracts/<contract>.evidence.json`, \
             leaving every other record as it is, and `traces/<trace>.check.json`, then \
             shows the human the trace at the step of the verdict, where the page says \
             the verdict and marks the steps. With `history`, first takes a JSON Lines \
             history in as the trace: a header line, then a step a line, in one file or \
             one for each process. The same check again changes no file. It is what `cox \
-            --check` does from a test script or CI. Answers the verdict, a line for each \
+            --check` does from a test script or CI. Answers the verdict, for each binding \
+            of several its own, a line for each \
             thing judged, and the files written; for a trace whose binding is missing or \
             does not fit, the problems and how a binding is written, with nothing \
             written.",
@@ -52,12 +55,13 @@ pub(super) fn check_trace_tool() -> Value {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "The invariants of the contract a model checker found \
-                        to hold in this run, by id.",
+                        to hold in this run, by id: `<contract>:<id>` when the trace is \
+                        bound to two contracts that both have the id.",
                 },
                 "violates": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The invariants it found violated, by id.",
+                    "description": "The invariants it found violated, named as in `holds`.",
                 },
             },
             "required": ["trace"],

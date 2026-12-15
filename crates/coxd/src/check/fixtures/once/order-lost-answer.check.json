@@ -1,0 +1,61 @@
+{
+  "contract": {
+    "name": "order",
+    "file": "contracts/order.json",
+    "sha256": "fef9d89d84d8e6417c2ea3001bba598ac80493557e6e77c01eea5697cfe660f8"
+  },
+  "trace": [
+    {
+      "file": "traces/order-lost-answer.json",
+      "sha256": "68b4b485d539ff00ab9db3664c377b161de23845bdf484cc9cfe785c78d601ba"
+    }
+  ],
+  "verdict": {
+    "is": "conformant",
+    "reason": "3 items of the contract were exercised, each as it says."
+  },
+  "exercises": [
+    {
+      "steps": [
+        1,
+        4
+      ],
+      "cell": "absent/none/lost-answer",
+      "rule": "lost-after-commit",
+      "is": "conformant",
+      "why": "as_expected",
+      "expected": "placed/unknown",
+      "observed": "placed/unknown",
+      "says": "POST /orders at step 1 in absent/none; its answer lost at step 3; client learns at step 4: placed/unknown, as the rule expects."
+    },
+    {
+      "steps": [
+        5,
+        7
+      ],
+      "cell": "placed/unknown/retry",
+      "rule": "retry-after-commit",
+      "is": "conformant",
+      "why": "as_expected",
+      "expected": "placed/placed",
+      "observed": "placed/placed",
+      "says": "retry POST /orders at step 5 in placed/unknown; client learns at step 7: placed/placed, as the rule expects."
+    }
+  ],
+  "ways": [
+    {
+      "steps": [
+        4,
+        7
+      ],
+      "way": "retry-same-key",
+      "is": "conformant",
+      "why": "in_time",
+      "took": "1006–1018 ms",
+      "within": "24h",
+      "says": "client is out of unknown at step 7, 1006–1018 ms after step 4, by retry, within 24h."
+    }
+  ],
+  "given": [],
+  "findings": []
+}

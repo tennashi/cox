@@ -1,9 +1,12 @@
 //! `traces/<name>.check.json`: what a check of the trace against a
 //! contract found, written by [`crate::check`] and read here, for the
-//! page and `show_trace`, which judge nothing. Its form is here alone.
-//! It is a function of the bytes of the trace, its lens and the
-//! contract, and of what was given: it says no time and no commit, so
-//! that the same check writes the same file.
+//! page and `show_trace`, which judge nothing. Its form is here alone:
+//! one for a trace bound once ([`CheckFile`]), which is what it always
+//! was, and one for a trace bound more than once ([`CheckOfSeveral`]),
+//! which says what was found through each binding and the strictest of
+//! their verdicts. It is a function of the bytes of the trace, its lens
+//! and the contracts, and of what was given: it says no time and no
+//! commit, so that the same check writes the same file.
 
 use std::path::{Path, PathBuf};
 
@@ -27,15 +30,80 @@ pub(crate) fn file_of(traces: &Path, stem: &str) -> PathBuf {
 }
 
 /// The text of a check's file: the same for the same check.
-pub(crate) fn text(check: &CheckFile) -> String {
-    let mut text = serde_json::to_string_pretty(check).unwrap_or_default();
+pub(crate) fn text(check: &Written) -> String {
+    let mut text = match check {
+        Written::One(check) => serde_json::to_string_pretty(check),
+        Written::Several(check) => serde_json::to_string_pretty(check),
+    }
+    .unwrap_or_default();
     text.push('\n');
     text
 }
 
+/// The check `text` is, in the form it says it has: a file with
+/// `bindings` is of a trace bound more than once.
+fn read(text: &str) -> serde_json::Result<Written> {
+    #[derive(Deserialize)]
+    struct Form {
+        bindings: Option<serde::de::IgnoredAny>,
+    }
+    let form: Form = serde_json::from_str(text)?;
+    Ok(match form.bindings {
+        Some(_) => Written::Several(serde_json::from_str(text)?),
+        None => Written::One(serde_json::from_str(text)?),
+    })
+}
+
 /// The check in `file` as it was written, if there is one that reads.
-pub(crate) fn before(file: &Path) -> Option<CheckFile> {
-    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+pub(crate) fn before(file: &Path) -> Option<Written> {
+    read(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// How each binding of `(contract, fact, party)` is told from the
+/// others in a word: by its party, with its fact when the party is bound
+/// twice, and with its contract when that does not tell either.
+pub(crate) fn who(all: &[(&str, &str, &str)]) -> Vec<String> {
+    let said = all.iter().map(|(contract, fact, party)| {
+        let same = |of: &dyn Fn(&(&str, &str, &str)) -> bool| {
+            all.iter().filter(|other| of(other)).count() > 1
+        };
+        if !same(&|other| other.2 == *party) {
+            (*party).to_owned()
+        } else if !same(&|other| (other.1, other.2) == (*fact, *party)) {
+            format!("{party} on {fact}")
+        } else {
+            format!("{party} on {fact} by {contract}")
+        }
+    });
+    said.collect()
+}
+
+/// The verdict of a trace bound more than once, from each binding's,
+/// with who it is of: the strictest, at the first step a binding of that
+/// verdict names, in that binding's words.
+pub(crate) fn folded(verdicts: &[(&str, &Said)]) -> Said {
+    let is = Judged::strictest(verdicts.iter().map(|(_, said)| said.is));
+    let first = verdicts
+        .iter()
+        .filter(|(_, said)| Some(said.is) == is)
+        .min_by_key(|(_, said)| said.at.unwrap_or(usize::MAX));
+    match (is, first) {
+        (Some(is @ (Judged::NonConformant | Judged::Inconclusive)), Some((who, said))) => Said {
+            is,
+            at: said.at,
+            // A reason that begins with whose it is says so once.
+            reason: if said.reason.starts_with(&format!("{who} ")) {
+                said.reason.clone()
+            } else {
+                format!("{who}: {}", said.reason)
+            },
+        },
+        _ => Said {
+            is: Judged::Conformant,
+            at: None,
+            reason: format!("{} bindings were checked, each conformant.", verdicts.len()),
+        },
+    }
 }
 
 /// What the page, and `show_trace`, are told of a trace's check: what
@@ -46,10 +114,15 @@ pub struct Check {
     /// Its file, from the project's folder.
     pub file: String,
     pub stands: Stands,
-    /// The contract it was checked against, as the trace names it; none
-    /// of a file that does not read, as the three below.
+    /// The contract it was checked against, as `show_contract` takes
+    /// it; none of a file that does not read, as the three below, and of
+    /// a trace bound more than once, whose contracts are in `bindings`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contract: Option<String>,
+    /// Where the Contracts page shows that contract, while the project
+    /// has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_href: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is: Option<Judged>,
     /// The step of the verdict, while the trace is as it was checked.
@@ -63,6 +136,29 @@ pub struct Check {
     /// the asking party learned how its request went, or left an unknown
     /// situation.
     pub steps: Vec<Noted>,
+    /// What was found through each binding, of a trace bound more than
+    /// once: `is` above is the strictest of theirs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<OfParty>,
+}
+
+/// What a check found through one binding of several.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OfParty {
+    /// What tells it from the others, in a word (see [`who`]).
+    pub who: String,
+    pub party: String,
+    pub fact: String,
+    /// As `show_contract` takes it.
+    pub contract: String,
+    /// Where the Contracts page shows it, while the project has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    pub is: Judged,
+    /// The step of its verdict, while the trace is as it was checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
+    pub reason: String,
 }
 
 /// What a list says of a trace's check, with the trace not drawn: its
@@ -81,6 +177,10 @@ pub struct Noted {
     pub at: usize,
     pub is: Judged,
     pub says: String,
+    /// The binding it was found through, of a trace bound more than
+    /// once, as [`OfParty::who`] says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 /// A request a check found to be a cell no rule of its contract decides:
@@ -105,7 +205,14 @@ pub enum Stands {
     /// The trace, its lens and the contract are as they were checked.
     Current,
     /// One of them changed since.
-    Stale { trace: bool, contract: bool },
+    Stale {
+        trace: bool,
+        contract: bool,
+        /// Of a trace bound more than once, the contracts that changed,
+        /// as `show_contract` takes them, each once.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        contracts: Vec<String>,
+    },
     /// It cannot be told: the file does not read, or the contract's is
     /// gone.
     Unknown { why: String },
@@ -114,8 +221,8 @@ pub enum Stands {
 /// The check in `file`, beside a trace whose files hashed as `read`
 /// when they were read just now, as the page is told it; none when
 /// there is no such file. `shown` is how the file is named to the
-/// human, and `contract` finds the file of the contract the check
-/// names, as a check of the trace would find it now.
+/// human, and `contract` finds the file of a contract the check names,
+/// as a check of the trace would find it now.
 pub(super) fn shown(
     file: &Path,
     shown: String,
@@ -127,78 +234,87 @@ pub(super) fn shown(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => return Some(Check::unreadable(shown, &error)),
     };
-    let check: CheckFile = match serde_json::from_str(&text) {
+    let check = match self::read(&text) {
         Ok(check) => check,
         Err(error) => return Some(Check::unreadable(shown, &error)),
     };
-    let trace = check.trace != read;
-    // Named as `show_contract` takes it, as the check told it.
-    let found = contract(&check.contract.name);
-    let named = found
-        .as_ref()
-        .map_or_else(|| check.contract.name.clone(), |(_, name)| name.clone());
-    let bytes = found.and_then(|(file, _)| std::fs::read(file).ok());
-    let stands = match bytes {
-        Some(bytes) => {
-            let contract = sha256(&bytes) != check.contract.sha256;
-            if trace || contract {
-                Stands::Stale { trace, contract }
-            } else {
-                Stands::Current
+    let parts = check.parts();
+    let trace = check.trace() != read;
+    let mut changed = false;
+    let mut contracts: Vec<String> = Vec::new();
+    let mut gone = None;
+    // Named as `show_contract` takes it, as the check told it, with the
+    // Contracts page's address of it when the project has it.
+    let mut named: Vec<(String, Option<String>)> = Vec::new();
+    for part in &parts {
+        let found = contract(&part.contract.name);
+        named.push(match &found {
+            Some((_, name)) => (name.clone(), Some(contract_href(name))),
+            None => (part.contract.name.clone(), None),
+        });
+        match found.and_then(|(file, _)| std::fs::read(file).ok()) {
+            Some(bytes) if sha256(&bytes) != part.contract.sha256 => {
+                changed = true;
+                let name = &named[named.len() - 1].0;
+                if parts.len() > 1 && !contracts.contains(name) {
+                    contracts.push(name.clone());
+                }
             }
+            Some(_) => {}
+            None => gone = gone.or(Some(&part.contract.name)),
         }
-        None => Stands::Unknown {
-            why: format!(
-                "the contract {} is gone, or does not read",
-                check.contract.name
-            ),
+    }
+    let stands = match gone {
+        Some(gone) => Stands::Unknown {
+            why: format!("the contract {gone} is gone, or does not read"),
         },
+        None if trace || changed => Stands::Stale {
+            trace,
+            contract: changed,
+            contracts,
+        },
+        None => Stands::Current,
     };
-    // What is conformant names no step of its own: it is judged where
-    // it ended.
-    let judged = check
-        .exercises
-        .iter()
-        .map(|exercise| {
-            let at = exercise.at.unwrap_or(exercise.steps[1]);
-            (Some(at), exercise.is, &exercise.says)
-        })
-        .chain(check.ways.iter().map(|way| {
-            let at = way.at.unwrap_or(way.steps[1]);
-            (Some(at), way.is, &way.says)
-        }))
-        .chain(
-            check
-                .given
-                .iter()
-                .map(|given| (given.at, given.is, &given.says)),
-        );
-    let findings = check
-        .findings
-        .iter()
-        .map(|finding| (finding.at, Judged::Inconclusive, &finding.says));
-    let mut steps: Vec<Noted> = judged
-        .chain(findings)
-        .filter_map(|(at, is, says)| {
-            Some(Noted {
-                at: at?,
-                is,
-                says: says.clone(),
-            })
-        })
-        .collect();
+    let mut steps: Vec<Noted> = parts.iter().flat_map(Part::noted).collect();
     steps.sort_by_key(|noted| noted.at);
     // Step numbers are the checked trace's: of another, they mark nothing.
     let marks = !trace && !matches!(stands, Stands::Unknown { .. });
+    let bindings = parts.iter().zip(&named).filter_map(|(part, named)| {
+        let (fact, asking) = part.of?;
+        Some(OfParty {
+            who: part.who.clone()?,
+            party: asking.to_owned(),
+            fact: fact.to_owned(),
+            contract: named.0.clone(),
+            href: named.1.clone(),
+            is: part.verdict.is,
+            at: part.verdict.at.filter(|_| marks),
+            reason: part.verdict.reason.clone(),
+        })
+    });
+    let bindings: Vec<OfParty> = bindings.collect();
+    let single = named.into_iter().next().filter(|_| bindings.is_empty());
+    let verdict = check.verdict();
     Some(Check {
         file: shown,
         stands,
-        contract: Some(named),
-        is: Some(check.verdict.is),
-        at: check.verdict.at.filter(|_| marks),
-        reason: Some(check.verdict.reason),
+        contract: single.as_ref().map(|(name, _)| name.clone()),
+        contract_href: single.and_then(|(_, href)| href),
+        is: Some(verdict.is),
+        at: verdict.at.filter(|_| marks),
+        reason: Some(verdict.reason.clone()),
         steps: if marks { steps } else { Vec::new() },
+        bindings,
     })
+}
+
+/// The address of the Contracts page at the contract `name`, as
+/// `show_contract` takes it.
+fn contract_href(name: &str) -> String {
+    format!(
+        "cox://contract/#{}",
+        cox_core::address::percent_encoded(name)
+    )
 }
 
 impl Check {
@@ -212,19 +328,28 @@ impl Check {
         }
     }
 
-    /// The cells no rule decides that the check in `file`, which is this
-    /// one, found requests of the trace named `trace` to be.
-    pub(super) fn met(&self, file: &Path, trace: &str) -> Vec<Met> {
-        let findings = before(file).map_or_else(Vec::new, |check| check.findings);
-        findings
-            .into_iter()
-            .filter_map(|finding| {
-                Some(Met {
-                    trace: trace.to_owned(),
-                    cell: finding.cell?,
-                    at: finding.at.filter(|_| self.steps_stand()),
-                    says: finding.says,
-                    stands: self.stands.clone(),
+    /// The cells no rule decides that `written`, which is this check's
+    /// file, found requests of the trace named `trace` to be, through
+    /// the bindings whose contract, as the file names it, `of` says is
+    /// the one asked about.
+    pub(super) fn met(
+        &self,
+        written: &Written,
+        trace: &str,
+        of: impl Fn(&str) -> bool,
+    ) -> Vec<Met> {
+        let parts = written.parts();
+        let parts = parts.iter().filter(|part| of(&part.contract.name));
+        parts
+            .flat_map(|part| {
+                part.findings.iter().filter_map(|finding| {
+                    Some(Met {
+                        trace: trace.to_owned(),
+                        cell: finding.cell.clone()?,
+                        at: finding.at.filter(|_| self.steps_stand()),
+                        says: part.says(&finding.says),
+                        stands: self.stands.clone(),
+                    })
                 })
             })
             .collect()
@@ -237,10 +362,12 @@ impl Check {
                 why: format!("the check's file does not read: {why}"),
             },
             contract: None,
+            contract_href: None,
             is: None,
             at: None,
             reason: None,
             steps: Vec::new(),
+            bindings: Vec::new(),
         }
     }
 
@@ -271,7 +398,160 @@ impl Check {
     }
 }
 
-/// What a check found, as its file has it.
+/// A check's file, in the form it has.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Written {
+    /// Of a trace bound once.
+    One(CheckFile),
+    /// Of a trace bound more than once.
+    Several(CheckOfSeveral),
+}
+
+/// What a check's file says was found through one binding, whatever the
+/// file's form.
+pub(crate) struct Part<'c> {
+    pub contract: &'c Against,
+    /// The fact and the party, and what tells the binding from the
+    /// others: none of a trace bound once, whose file says neither.
+    pub of: Option<(&'c str, &'c str)>,
+    pub who: Option<String>,
+    pub verdict: &'c Said,
+    exercises: &'c [Exercise],
+    ways: &'c [WayJudged],
+    given: &'c [GivenJudged],
+    pub findings: &'c [Finding],
+}
+
+impl Part<'_> {
+    /// `says`, with whose binding it is of, of a trace bound more than
+    /// once.
+    fn says(&self, says: &str) -> String {
+        match &self.who {
+            Some(who) => format!("{who}: {says}"),
+            None => says.to_owned(),
+        }
+    }
+
+    /// Each step judged through the binding, with what was found there.
+    /// What is conformant names no step of its own: it is judged where
+    /// it ended.
+    fn noted(&self) -> Vec<Noted> {
+        let judged = self
+            .exercises
+            .iter()
+            .map(|exercise| {
+                let at = exercise.at.unwrap_or(exercise.steps[1]);
+                (Some(at), exercise.is, &exercise.says)
+            })
+            .chain(self.ways.iter().map(|way| {
+                let at = way.at.unwrap_or(way.steps[1]);
+                (Some(at), way.is, &way.says)
+            }))
+            .chain(
+                self.given
+                    .iter()
+                    .map(|given| (given.at, given.is, &given.says)),
+            );
+        let findings = self
+            .findings
+            .iter()
+            .map(|finding| (finding.at, Judged::Inconclusive, &finding.says));
+        judged
+            .chain(findings)
+            .filter_map(|(at, is, says)| {
+                Some(Noted {
+                    at: at?,
+                    is,
+                    says: says.clone(),
+                    who: self.who.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+impl Written {
+    /// The trace's file, then its lens's, as they were checked.
+    pub fn trace(&self) -> &[Hashed] {
+        match self {
+            Self::One(check) => &check.trace,
+            Self::Several(check) => &check.trace,
+        }
+    }
+
+    /// The whole trace's verdict.
+    pub fn verdict(&self) -> &Said {
+        match self {
+            Self::One(check) => &check.verdict,
+            Self::Several(check) => &check.verdict,
+        }
+    }
+
+    /// What was found through each binding, in the trace's order.
+    pub fn parts(&self) -> Vec<Part<'_>> {
+        match self {
+            Self::One(check) => vec![Part {
+                contract: &check.contract,
+                of: None,
+                who: None,
+                verdict: &check.verdict,
+                exercises: &check.exercises,
+                ways: &check.ways,
+                given: &check.given,
+                findings: &check.findings,
+            }],
+            Self::Several(check) => {
+                let all: Vec<_> = (check.bindings.iter())
+                    .map(|through| (&*through.contract.name, &*through.fact, &*through.party))
+                    .collect();
+                let parts = check.bindings.iter().zip(who(&all));
+                parts
+                    .map(|(through, who)| Part {
+                        contract: &through.contract,
+                        of: Some((&through.fact, &through.party)),
+                        who: Some(who),
+                        verdict: &through.verdict,
+                        exercises: &through.exercises,
+                        ways: &through.ways,
+                        given: &through.given,
+                        findings: &through.findings,
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+/// What a check of a trace bound more than once found, as its file has
+/// it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckOfSeveral {
+    /// The trace's file, then its lens's.
+    pub trace: Vec<Hashed>,
+    /// The strictest of the bindings' verdicts (see [`folded`]).
+    pub verdict: Said,
+    /// What was found through each binding, in the trace's order.
+    pub bindings: Vec<Through>,
+}
+
+/// What a check found through one binding of several: what
+/// [`CheckFile`] says of a trace's only one, and which it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Through {
+    pub contract: Against,
+    pub fact: String,
+    pub party: String,
+    /// The binding's own verdict.
+    pub verdict: Said,
+    pub exercises: Vec<Exercise>,
+    pub ways: Vec<WayJudged>,
+    pub given: Vec<GivenJudged>,
+    pub findings: Vec<Finding>,
+}
+
+/// What a check of a trace bound once found, as its file has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckFile {
@@ -503,6 +783,7 @@ pub(crate) enum FindingIs {
     /// The run ends in an unknown situation, with no deadline certainly
     /// past.
     EndsUnknown,
-    /// The party sent no request, and nothing was given.
+    /// The party sent no request, and nothing was given, or it is one
+    /// party of several.
     Nothing,
 }
