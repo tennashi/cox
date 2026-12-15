@@ -10,13 +10,12 @@ use gpui::{
     anchored, deferred, div, img, prelude::*, px, rgb,
 };
 
-use super::waits::Wait;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::conversation::State;
+use coxd::needs::Needs;
 use coxd::paths::shortened;
 use coxd::theme::{
     ACCENT, ACCENT_GROUND, ASKING, BORDER_STRONG, FAINT, FOREGROUND, GROUND, HOVER, LINK, SELECTED,
@@ -108,13 +107,13 @@ impl Workspace {
     }
 
     /// The bell at the head of the rail, which counts the chats of every
-    /// project that wait for the human, but the one shown, in amber when
+    /// project that need the human, but the one shown, in amber when
     /// one of them asks, and opens the list of them (see
     /// [`super::waits`]); faint, with nothing to open, while none waits.
     fn render_waits_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let waits = self.waits();
         let count = waits.len();
-        let asks = waits.iter().any(|(_, wait)| *wait == Wait::Asks);
+        let asks = waits.iter().any(|(_, needs)| *needs == Needs::Asks);
         let open = self.waits_open();
         let ink = if count > 0 { FOREGROUND } else { FAINT };
         div()
@@ -285,14 +284,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let chosen = self.chosen == index;
-        let chats = self.chats.iter().filter(|chat| chat.project == index);
-        let asking = chats
-            .clone()
-            .filter(|chat| chat.state == State::Asking)
-            .count();
-        let waiting = chats
-            .filter(|chat| chat.unread || chat.state == State::Asking)
-            .count();
+        let needs: Vec<Needs> = self
+            .rings()
+            .filter(|(chat, _)| chat.project == index)
+            .map(|(_, needs)| needs)
+            .collect();
+        let asking = needs.contains(&Needs::Asks);
+        let waiting = needs.len();
         let label = if chosen { LINK } else { FAINT };
         let folder = shortened(&project.folder);
         let home = project.id.is_none();
@@ -364,7 +362,7 @@ impl Workspace {
                     )
                     .children(self.arc(index))
                     .when(waiting > 0, |square| {
-                        square.child(waiting_badge(index, waiting, asking > 0))
+                        square.child(waiting_badge(index, waiting, asking))
                     })
                     .when(project.missing, |square| square.child(missing_badge(index))),
             )
@@ -476,8 +474,8 @@ fn missing_badge(index: usize) -> Div {
 }
 
 /// The count over the top right of the project's square, on the rail, at
-/// `index`: how many of its chats wait for the human or that they have
-/// not seen, in amber when one of them `asks`.
+/// `index`: how many of its chats need the human, in amber when one of
+/// them `asks`.
 fn waiting_badge(index: usize, waiting: usize, asks: bool) -> Div {
     badge(
         if asks { ASKING } else { ACCENT },

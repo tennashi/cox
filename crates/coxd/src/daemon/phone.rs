@@ -3790,7 +3790,7 @@ mod tests {
             assert_eq!(told["busy"], 1, "{told}");
             let waiting = &told["waiting"][0];
             assert_eq!(waiting["chat"], asking.number(), "{told}");
-            assert_eq!(waiting["why"], "asks you", "{told}");
+            assert_eq!(waiting["needs"], "asks", "{told}");
             assert_eq!(waiting["asks"], "Which way?", "{told}");
             assert_eq!(waiting["where"], "work", "{told}");
             // The plan is read from what coxd keeps, and what the chat

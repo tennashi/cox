@@ -539,24 +539,15 @@ function standing(row) {
   return { dot: "", words: "idle" };
 }
 
-// Whether the chat waits for the human, as the Activity counts it under
-// "Needs you", so that the head's count, the shelf of those that wait
-// and the Activity agree: as coxd told (see `activity.waiting`), or,
-// until it did, by the same rule, from the list: it asks; or, unless
-// the human put it away, its turn ended unseen, or was cut off and it is
-// not at work again, or CI ended unseen on a pull request its agent
-// opened. One marked done never does.
+// Whether the chat needs the human, as coxd told in the list (`needs`),
+// which the Activity puts it under "Needs you" by too, so that the
+// head's count, the shelf of those that wait and the Activity agree.
 function waits(row) {
-  if (activity) return activity.waiting.some((one) => one.key === row.key);
-  if (row.resolved) return false;
-  if (row.state === "Asking") return true;
-  if (listing.archived.includes(row)) return false;
-  const atWork = working(row.state) || (row.state === "Idle" && (row.background || []).length > 0);
-  return row.unread || Boolean(row.cut_off && !atWork) || (row.pulls || []).some((pull) => pull.unseen);
+  return Boolean(row.needs);
 }
 
-// The chats that wait for the human, those put away too, which wait
-// while they ask.
+// The chats that need the human, those put away too, which do while
+// they ask.
 function waiting() {
   return listing ? listing.chats.concat(listing.archived).filter(waits) : [];
 }
@@ -3929,32 +3920,33 @@ function long(from, to) {
 }
 
 // How a chat of the Activity stands, in the words the page uses for it,
-// and the class that colors it, as the window's page has it: at work,
-// cut off, the human's turn, waiting on CI or on its subagents, stopped
-// with its plan not done, or done.
+// and the class that colors it, as the window's page has it: what it
+// needs of the human first, as coxd told it (`needs`), which is all that
+// puts it under "Needs you": cut off, or the human's turn, to answer it
+// or for CI that failed; then at work, waiting on CI or on its
+// subagents, stopped with its plan not done, or done.
 function standsAs(chat) {
+  if (chat.needs === "cut_off") return { as: "cut", says: "cut off" };
+  if (chat.needs === "asks") return { as: "yours", says: "asks you" };
+  if (chat.needs === "ci_failed") return { as: "yours", says: chat.ci_failed };
   if (chat.working) return { as: "work", says: "at work" };
-  if (chat.cut_off) return { as: "cut", says: "cut off" };
-  const waits = chat.waits ?? chat.why;
-  if (waits === "asks you" || waits === "finished a turn") return { as: "yours", says: waits };
+  const waits = chat.waits;
   if (waits === "waits on CI") return { as: "ci", says: waits };
   if (waits === "waits on subagents") return { as: "subs", says: waits };
-  // A chat only waiting, whose CI ended while the human did not look.
-  if (!chat.plans && chat.why) return { as: "yours", says: chat.why };
   if (chat.finished || waits === "finished" || waits === "done") return { as: "done", says: "done" };
   return { as: "stopped", says: "stopped" };
 }
 
 // The chats of the Activity, one each: those with a plan or at work, the
 // subagents under them and the chats above them, and those that only
-// wait for the human, each with how it stands, how far its plan went, as
+// need the human, each with how it stands, how far its plan went, as
 // Cox counted it, the step under way, the subagents its agent opened,
 // and all those under it, at any depth.
 function activityChats() {
-  const all = activity.plans.map((chat) => ({ ...chat, plans: true }));
+  const all = activity.plans.map((chat) => ({ ...chat }));
   for (const waiting of activity.waiting) {
     const planned = all.find((chat) => chat.key === waiting.key);
-    if (planned) Object.assign(planned, { asks: waiting.asks, why: waiting.why });
+    if (planned) planned.asks = waiting.asks;
     else all.push({ ...waiting, plan: [], pulls: [], background: [], depth: 0 });
   }
   const chats = all.map((chat) => {
@@ -3988,6 +3980,7 @@ const busyUnder = (chat) => chat.below.filter((sub) => sub.working).length;
 function doesNow(chat) {
   if (chat.stands.as === "cut") return `Cut off: ${chat.cut_off.says}`;
   if (chat.stands.as === "yours" && chat.asks) return chat.asks;
+  if (chat.needs === "ci_failed") return chat.ci_failed;
   if (chat.running) return `$ ${chat.running.called}`;
   if (chat.stands.as === "work" && chat.under) return chat.under.text;
   if (chat.stands.as === "subs") return `waits on ${many(busyUnder(chat), "subagent", "subagents")} at work`;
@@ -4006,9 +3999,8 @@ function badgeOf(chat) {
     case "cut":
       return { as: "bad", tone: "bad", says: "Cut off", group: "yours" };
     case "yours":
-      if (chat.asks || chat.waits === "asks you" || chat.why === "asks you") return { as: "ask", tone: "ask", says: "Asking", group: "yours" };
-      if (chat.waits === "finished a turn" || chat.why === "finished a turn") return { as: "ask", tone: "ask", says: "Your turn", group: "yours" };
-      return { as: "ask", tone: "ask", says: "CI ended", group: "yours" };
+      if (chat.needs === "asks") return { as: "ask", tone: "ask", says: "Asking", group: "yours" };
+      return { as: "bad", tone: "bad", says: "CI failed", group: "yours" };
     case "work":
       return { as: "busy", tone: "run", says: "Working", group: "busy" };
     case "subs":
@@ -4074,7 +4066,7 @@ function chatAct(chat) {
     }, asked ? "Asked" : "Resume");
   }
   if (chat.stands.as !== "yours" || !href) return null;
-  return el("a", { class: "btn", href }, badgeOf(chat).says === "Asking" ? "Answer" : "Reply");
+  return el("a", { class: "btn", href }, chat.needs === "asks" ? "Answer" : "Reply");
 }
 
 // Asks coxd, at `path`, for what the button pressed as `name` asks, and
@@ -4311,7 +4303,7 @@ function storyEnd(chat, story) {
     case "done":
       if (chat.stands.as === "subs") return line("busy", "◌", "Waits on its subagents", `${busyUnder(chat)} at work · ended its turn ${before}`, when);
       if (chat.finished) return line("done", "✓", "Done", lasted, when);
-      if (chat.stands.as === "yours") return line("yours", "●", "Finished a turn", before, when);
+      if (chat.stands.as === "yours") return line("yours", "●", "CI failed", before, when);
       return line("stopped", "■", chat.progress.of ? `Stopped at ${chat.progress.done}/${chat.progress.of}` : "Stopped", `after ${long(since, ended.at)} · ${before}`, when);
     case "stopped":
       return line("stopped", "■", "Stopped", `after ${long(since, ended.at)} · ${before}`, when);

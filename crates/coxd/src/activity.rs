@@ -6,14 +6,14 @@
 //! [`crate::daemon::phone`]), so that the phone's page shows it while no
 //! window is open.
 //!
-//! On top, how it all stands: how many chats wait for the human, how many
+//! On top, how it all stands: how many chats need the human, how many
 //! are at work, and how many steps got done over each of [`WINDOWS`], as
 //! the human picks one (see [`summaries`]). Then the chats,
-//! one line each: those that ask the human something, with what they ask,
-//! or whose turn was cut off, as by a usage limit, with why, which a
-//! button has go on (see [`resume`]), or whose turn ended while they were
-//! not looking, or CI ended on a pull request their agent opened (see
-//! [`waiting_in`]); and those whose
+//! one line each: those that need the human (see [`Needs`]), as they ask
+//! them something, with what they ask, or their turn was cut off, as by
+//! a usage limit, with why, which a button has go on (see [`resume`]), or
+//! CI failed on a pull request their agent opened (see [`waiting_in`]);
+//! and those whose
 //! agents take a turn, or work in the background once it ended, or wait
 //! on CI, or whose plan, as the agent last sent it over ACP, is not done,
 //! or was done, or marked done, lately (see [`planned`]). Each tells how
@@ -43,7 +43,8 @@
 //!
 //! Whoever tells it says how the chats stand, as a [`Told`]: the window
 //! as its chats change, coxd from its list of them; the window's bar
-//! counts what waits on the Activity's button (see [`waiting`]). What a
+//! counts those that need the human on the Activity's button (see
+//! [`waiting`]). What a
 //! chat does now, and what it asks, come from its conversation, as
 //! whoever holds it reads it (see [`commands::Now`]). The plans are read from the chats
 //! as coxd keeps them (see [`Store::plans`]), so they hold for chats the
@@ -65,6 +66,7 @@ use crate::chat::conversation::State;
 use crate::chat::spent::Spent;
 use crate::daemon::wire::{Listing, OnStepLine, PullRow, in_background};
 use crate::github::CheckState;
+use crate::needs::{Needs, Stands, ci_failed};
 use cox_acp::Microdollars;
 use cox_core::store::ResolvedBy;
 pub use timeline::{Of, OfCommand, command, timeline};
@@ -140,12 +142,16 @@ pub struct Chat {
 }
 
 impl Chat {
-    /// Whether it waits for the human, as the bell counts it.
-    fn waits(&self) -> bool {
-        !self.resolved
-            && (self.asking
-                || (!self.archived
-                    && (self.unread || self.cut().is_some() || !self.ci_ended().is_empty())))
+    /// What it needs of the human, if anything, as the bell counts it.
+    fn needs(&self) -> Option<Needs> {
+        Needs::of(&Stands {
+            asking: self.asking,
+            working: self.working,
+            cut_off: self.cut_off.is_some(),
+            pulls: &self.pulls,
+            resolved: self.resolved,
+            archived: self.archived,
+        })
     }
 
     /// How its last turn was cut off, while it is not at work again, nor
@@ -168,20 +174,13 @@ impl Chat {
         self.pulls.iter().any(PullRow::waits_on_ci)
     }
 
-    /// How CI ended on each pull request its agent opened whose CI ended
-    /// while the human did not look at it, as "CI passed on #423".
-    fn ci_ended(&self) -> Vec<String> {
-        self.pulls
-            .iter()
-            .filter_map(|row| {
-                let outcome = match row.unseen? {
-                    CheckState::Passed => "passed",
-                    CheckState::Failed => "failed",
-                    CheckState::Pending | CheckState::Skipped => "ended",
-                };
-                Some(format!("CI {outcome} on #{}", row.pull.number))
-            })
-            .collect()
+    /// The pull requests its agent opened whose CI failed while the human
+    /// did not look at it, as "CI failed on #423, #424", if any did.
+    fn ci_failed(&self) -> Option<String> {
+        let failed: Vec<String> = ci_failed(&self.pulls)
+            .map(|row| format!("#{}", row.pull.number))
+            .collect();
+        (!failed.is_empty()).then(|| format!("CI failed on {}", failed.join(", ")))
     }
 }
 
@@ -493,13 +492,13 @@ fn project_of(told: &Told, root: &Path) -> PathBuf {
         .unwrap_or_else(|| root.to_owned())
 }
 
-/// Whether `chat` waits for the human and is of the folder `root`, or
-/// of any, when `root` is the home of `told`.
+/// Whether `chat` needs the human and is of the folder `root`, or of
+/// any, when `root` is the home of `told`.
 fn waits_in(told: &Told, chat: &Chat, root: &Path) -> bool {
-    chat.waits() && of_folder(told, chat, root)
+    chat.needs().is_some() && of_folder(told, chat, root)
 }
 
-/// How many chats of `told` wait for the human of those the page of the
+/// How many chats of `told` need the human of those the page of the
 /// stage of `root` tells of (see [`project_of`]), for the bar.
 #[must_use]
 pub fn waiting(told: &Told, root: &Path) -> usize {
@@ -740,7 +739,7 @@ fn cut_off_of(chat: &Chat) -> Value {
 /// What a turn cut off as `how` says, for `why`, as its agent said it,
 /// if it did, is told as, after "Cut off: ": what the agent said of a
 /// limit, as when it resets, or why it failed, as it said.
-pub(crate) fn cut_off_says(how: Ended, why: Option<&str>) -> String {
+pub fn cut_off_says(how: Ended, why: Option<&str>) -> String {
     let why = why.map(str::trim).filter(|why| !why.is_empty());
     match (how, why) {
         (Ended::Limited, Some(why)) => why.to_owned(),
@@ -1023,9 +1022,9 @@ fn where_of(told: &Told, project: &Path) -> Option<String> {
     }
 }
 
-/// The chats of the folder `root` that wait for the human, or of every
-/// folder in the home, each with where it is, and what it asks, as
-/// `now` says, as JSON.
+/// The chats of the folder `root` that need the human, or of every
+/// folder in the home, each with what it needs, in a word, where it is,
+/// and what it asks, as `now` says, as JSON.
 fn waiting_in(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::Now>) -> Vec<Value> {
     told.chats
         .iter()
@@ -1035,15 +1034,8 @@ fn waiting_in(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::No
                 "key": chat.key,
                 "chat": chat.kept,
                 "name": chat.name,
-                "why": if chat.asking {
-                    "asks you".to_owned()
-                } else if chat.cut().is_some() {
-                    "cut off".to_owned()
-                } else if chat.unread {
-                    "finished a turn".to_owned()
-                } else {
-                    chat.ci_ended().join(", ")
-                },
+                "needs": chat.needs(),
+                "ci_failed": chat.ci_failed(),
                 "asks": chat.asking.then(|| now(chat.key).and_then(|now| now.asks)).flatten(),
                 "cut_off": cut_off_of(chat),
                 "resume": chat.resumes(),
@@ -1060,7 +1052,7 @@ fn waiting_in(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::No
 /// the page lists, of `told`: those at work, or with a plan, of `plans`,
 /// not done, or done not [`DONE_SHOWS`] ago, or done while it asks the
 /// human or they did not look, or marked done not as long ago, or
-/// waiting on CI, the subagents that wait for the human, and each chat
+/// waiting on CI, the subagents that need the human, and each chat
 /// above one of them, as far as the chats that opened them show on the
 /// page, are not archived and are of the folder, for each to show under
 /// the chat that opened it.
@@ -1077,9 +1069,7 @@ fn tree_of<'a>(told: &'a Told, root: &Path, plans: &Plans<'_>) -> Vec<&'a Chat> 
                         || plans.at - plan.at < DONE_SHOWS)
             })
             || chat.waits_on_ci()
-            || (chat.parent.is_some()
-                && !chat.resolved
-                && (chat.asking || (!chat.archived && (chat.unread || chat.cut().is_some()))))
+            || (chat.parent.is_some() && chat.needs().is_some())
     };
     let mut tree: Vec<&Chat> = told
         .chats
@@ -1114,9 +1104,9 @@ fn parent_of<'a>(told: &'a Told, chat: &Chat) -> Option<&'a Chat> {
 /// depth: those under no step of its plan, of `plans`, right under it,
 /// then those under each step of it they came from (see [`linked`]), in
 /// the plan's order, and, under a plan, its subagents done too. Each tells
-/// what it does now, as `now` says, how it stands, the steps of its plan
-/// and how far it went, how deep it is, the chat it is under and the
-/// step, by its place in the plan.
+/// what it does now, as `now` says, how it stands, what it needs of the
+/// human, the steps of its plan and how far it went, how deep it is, the
+/// chat it is under and the step, by its place in the plan.
 fn planned(
     told: &Told,
     root: &Path,
@@ -1195,6 +1185,8 @@ fn row_of(
         "depth": depth,
         "working": chat.working,
         "waits": waits_of(told, chat, depth),
+        "needs": chat.needs(),
+        "ci_failed": chat.ci_failed(),
         "cut_off": cut_off_of(chat),
         "resume": chat.resumes(),
         "reported": chat.reported,
@@ -1241,8 +1233,6 @@ fn waits_of(told: &Told, chat: &Chat, depth: usize) -> Option<&'static str> {
         Some("asks you")
     } else if chat.cut().is_some() {
         Some("cut off")
-    } else if chat.unread {
-        Some("finished a turn")
     } else if chat.waits_on_ci() {
         Some("waits on CI")
     } else if works_under(told, chat) {
@@ -1746,11 +1736,18 @@ mod tests {
         let root = TempDir::new();
         let other = root.join("other");
         let sketch = root.join("sketch");
+        let mut cut = chat(3, &sketch, &root, false, false);
+        cut.cut_off = Some(TurnEnd {
+            at: 5,
+            how: Ended::Limited,
+            why: None,
+        });
         let told = Told {
             chats: vec![
                 chat(1, &root, &root, true, false),
-                chat(2, &root, &root, false, false),
-                chat(3, &sketch, &root, false, true),
+                // Its turn ended unseen: it needs nothing of the human.
+                chat(2, &root, &root, false, true),
+                cut,
                 chat(4, &other, &other, true, false),
             ],
             projects: vec![(root.to_path_buf(), "app".to_owned())],
@@ -1761,9 +1758,9 @@ mod tests {
         let waiting = json["waiting"].as_array().unwrap();
         assert_eq!(waiting.len(), 2);
         assert_eq!(waiting[0]["key"], 1);
-        assert_eq!(waiting[0]["why"], "asks you");
+        assert_eq!(waiting[0]["needs"], "asks");
         assert_eq!(waiting[1]["key"], 3);
-        assert_eq!(waiting[1]["why"], "finished a turn");
+        assert_eq!(waiting[1]["needs"], "cut_off");
         assert_eq!(waiting[1]["sketch"], true);
         assert_eq!(waiting[1]["where"], "app");
 
@@ -2037,7 +2034,7 @@ mod tests {
     fn chats_of_one_name_are_told_apart_by_folder_then_parent_then_when_opened() {
         let root = TempDir::new();
         let named = |key: u64, name: &str, cwd: &Path, parent: Option<u64>| {
-            let mut named = chat(key, cwd, &root, false, true);
+            let mut named = chat(key, cwd, &root, true, false);
             named.name = name.to_owned();
             named.parent = parent;
             named.kept = Some(kept(key));
@@ -2187,7 +2184,7 @@ mod tests {
                 "  3 on 0: null",
                 r#"  9 on 1: "finished""#,
                 r#"5: "waits""#,
-                r#"6: "finished a turn""#,
+                r#"6: "waits""#,
                 r#"8: "asks you""#,
                 r#"10: "waits""#,
             ]
@@ -3227,9 +3224,14 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|chat| (chat["key"].as_u64().unwrap(), chat["why"].as_str().unwrap()))
+            .map(|chat| {
+                (
+                    chat["key"].as_u64().unwrap(),
+                    chat["needs"].as_str().unwrap(),
+                )
+            })
             .collect();
-        assert_eq!(waiting, [(1, "cut off"), (3, "cut off"), (7, "asks you")]);
+        assert_eq!(waiting, [(1, "cut_off"), (3, "cut_off"), (7, "asks")]);
         assert_eq!(super::waiting(&told, &root), 3);
         assert_eq!(
             json["waiting"][0]["cut_off"],
@@ -3286,14 +3288,17 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_waiting_on_ci_is_listed_as_such_and_one_whose_ci_ended_unseen_waits() {
+    fn a_chat_waiting_on_ci_is_listed_as_such_and_only_one_whose_ci_failed_unseen_needs_the_human()
+    {
         let root = TempDir::new();
         let mut running = chat(1, &root, &root, false, false);
         running.pulls = vec![pull(423, CheckState::Pending, None)];
         let mut ended = chat(2, &root, &root, false, false);
         ended.pulls = vec![pull(421, CheckState::Failed, Some(CheckState::Failed))];
+        let mut passed = chat(3, &root, &root, false, false);
+        passed.pulls = vec![pull(420, CheckState::Passed, Some(CheckState::Passed))];
         let told = Told {
-            chats: vec![running, ended],
+            chats: vec![running, ended, passed],
             projects: vec![(root.to_path_buf(), "app".to_owned())],
             home: root.join("home"),
             github: Some("gh is not logged in".to_owned()),
@@ -3311,7 +3316,75 @@ mod tests {
         let waiting = json["waiting"].as_array().unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0]["key"], 2);
-        assert_eq!(waiting[0]["why"], "CI failed on #421");
+        assert_eq!(waiting[0]["needs"], "ci_failed");
+        assert_eq!(waiting[0]["ci_failed"], "CI failed on #421");
+        assert_eq!(super::waiting(&told, &root), 1);
         assert_eq!(json["github"], "gh is not logged in");
+    }
+
+    #[test]
+    fn the_chats_the_page_tells_need_the_human_are_those_the_bar_counts() {
+        let root = TempDir::new();
+        let planned = |key: u64| {
+            let mut planned = chat(key, &root, &root, false, false);
+            planned.kept = Some(kept(key));
+            planned
+        };
+        // It asks, with a plan, while something runs in the background.
+        let mut asks = planned(1);
+        asks.asking = true;
+        asks.working = true;
+        // CI passed unseen, with a plan: listed, and needs nothing.
+        let mut passed = planned(2);
+        passed.pulls = vec![pull(420, CheckState::Passed, Some(CheckState::Passed))];
+        let mut failed = planned(3);
+        failed.pulls = vec![pull(421, CheckState::Failed, Some(CheckState::Failed))];
+        // Their turns ended unseen: one with a plan, listed as it stands,
+        // and one with none, not listed.
+        let mut unseen = planned(4);
+        unseen.unread = true;
+        let unlisted = chat(5, &root, &root, false, true);
+        let mut cut = chat(6, &root, &root, false, false);
+        cut.cut_off = Some(TurnEnd {
+            at: 5,
+            how: Ended::Limited,
+            why: None,
+        });
+        let told = Told {
+            chats: vec![asks, passed, failed, unseen, unlisted, cut],
+            projects: vec![(root.to_path_buf(), "app".to_owned())],
+            home: root.join("home"),
+            ..Told::default()
+        };
+        let kept_plans: Vec<KeptPlan> = (1..=4)
+            .map(|chat| KeptPlan {
+                chat: kept(chat),
+                number: 1,
+                steps: vec![step("Ship it", StepState::Pending)],
+                at: 0,
+            })
+            .collect();
+        let plans = Plans {
+            kept: &kept_plans,
+            ..NO_PLANS
+        };
+
+        let json = told_of(&told, &root, &plans, &|_| None);
+        let keys = |chats: &Value, needing: bool| {
+            let mut keys: Vec<u64> = chats
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|chat| !needing || !chat["needs"].is_null())
+                .map(|chat| chat["key"].as_u64().unwrap())
+                .collect();
+            keys.sort_unstable();
+            keys
+        };
+        assert_eq!(keys(&json["waiting"], false), [1, 3, 6]);
+        assert_eq!(keys(&json["waiting"], true), [1, 3, 6]);
+        assert_eq!(keys(&json["plans"], false), [1, 2, 3, 4]);
+        assert_eq!(keys(&json["plans"], true), [1, 3]);
+        assert_eq!(super::waiting(&told, &root), 3);
     }
 }

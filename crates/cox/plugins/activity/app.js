@@ -156,17 +156,18 @@ function long(from, to) {
 const hint = (chat) => (chat.hint ? ` <span class="hint">${esc(chat.hint)}</span>` : "");
 
 /// How a chat stands, in the words the page uses for it everywhere, and
-/// the class that colors it: at work, cut off, the human's turn, waiting
-/// on CI, stopped with its plan not done, or done.
+/// the class that colors it: what it needs of the human first, as Cox
+/// told it (`needs`), which is all that puts it under "Needs you": cut
+/// off, or the human's turn, to answer it or for CI that failed; then at
+/// work, waiting on CI, stopped with its plan not done, or done.
 function standing(chat) {
+  if (chat.needs === "cut_off") return { as: "cut", says: "cut off" };
+  if (chat.needs === "asks") return { as: "yours", says: "asks you" };
+  if (chat.needs === "ci_failed") return { as: "yours", says: chat.ci_failed };
   if (chat.working) return { as: "work", says: "at work" };
-  if (chat.cut_off) return { as: "cut", says: "cut off" };
-  const waits = chat.waits ?? chat.why;
-  if (waits === "asks you" || waits === "finished a turn") return { as: "yours", says: waits };
+  const waits = chat.waits;
   if (waits === "waits on CI") return { as: "ci", says: waits };
   if (waits === "waits on subagents") return { as: "subs", says: waits };
-  // A chat only waiting, whose CI ended while the human did not look.
-  if (!chat.plans && chat.why) return { as: "yours", says: chat.why };
   // Its plan done, a subagent that finished, or a chat marked done.
   if (chat.finished || waits === "finished" || waits === "done") return { as: "done", says: "done" };
   return { as: "stopped", says: "stopped" };
@@ -174,14 +175,14 @@ function standing(chat) {
 
 /// The chats of the page, one each: those with a plan or at work, the
 /// subagents under them and the chats above them, and those that only
-/// wait for the human, each with how it stands, how far its plan went,
+/// need the human, each with how it stands, how far its plan went,
 /// as Cox counted it, the step under way, the subagents its agent opened,
 /// in the order Cox told them, and all those under it, at any depth.
 function chats() {
-  const all = told.plans.map((chat) => ({ ...chat, plans: true }));
+  const all = told.plans.map((chat) => ({ ...chat }));
   for (const waiting of told.waiting) {
     const planned = all.find((chat) => chat.key === waiting.key);
-    if (planned) Object.assign(planned, { asks: waiting.asks, why: waiting.why });
+    if (planned) planned.asks = waiting.asks;
     else all.push({ ...waiting, plan: [], pulls: [], background: [], depth: 0 });
   }
   const chats = all.map((chat) => {
@@ -212,6 +213,7 @@ const busyUnder = (chat) => chat.below.filter((sub) => sub.working).length;
 function now(chat) {
   if (chat.stands.as === "cut") return `Cut off: ${chat.cut_off.says}`;
   if (chat.stands.as === "yours" && chat.asks) return chat.asks;
+  if (chat.needs === "ci_failed") return chat.ci_failed;
   if (chat.running) return `$ ${chat.running.called}`;
   if (chat.stands.as === "work" && chat.under) return chat.under.text;
   if (chat.stands.as === "subs") return `waits on ${many(busyUnder(chat), "subagent", "subagents")} at work`;
@@ -252,9 +254,8 @@ function badge(chat) {
     case "cut":
       return { as: "bad", says: "Cut off", group: "yours" };
     case "yours":
-      if (chat.asks || chat.waits === "asks you" || chat.why === "asks you") return { as: "ask", says: "Asking", group: "yours" };
-      if (chat.waits === "finished a turn" || chat.why === "finished a turn") return { as: "ask", says: "Your turn", group: "yours" };
-      return { as: "ask", says: "CI ended", group: "yours" };
+      if (chat.needs === "asks") return { as: "ask", says: "Asking", group: "yours" };
+      return { as: "bad", says: "CI failed", group: "yours" };
     case "work":
       return { as: "work", says: "Working", group: "work" };
     case "subs":
@@ -269,15 +270,15 @@ function badge(chat) {
 }
 
 /// What `chat` asks of the human, as a button that shows the chat for
-/// them to do it there: to answer what it asks, or to reply once its
-/// turn ended; or, once its turn was cut off, one that has it go on.
+/// them to do it there: to answer what it asks, or to reply once CI
+/// failed; or, once its turn was cut off, one that has it go on.
 function act(chat) {
   if (chat.stands.as === "cut") {
     if (!chat.resume) return "";
     return `<button class="btn bad" data-resume="${esc(JSON.stringify({ key: chat.key }))}" title="sends the chat “${esc(RESUME)}”, as you would">Resume</button>`;
   }
   if (chat.stands.as !== "yours") return "";
-  const says = badge(chat).says === "Asking" ? "Answer" : "Reply";
+  const says = chat.needs === "asks" ? "Answer" : "Reply";
   return `<a class="btn" href="cox://chat/${chat.key}" title="shows the chat, to ${says.toLowerCase()} there">${says}</a>`;
 }
 
@@ -623,7 +624,7 @@ function ending(chat, story, days) {
     case "done":
       if (chat.stands.as === "subs") return line("work", "◌", "Waits on its subagents", `${busyUnder(chat)} at work · ended its turn ${ago}`, ended.clock ?? ended.when);
       if (chat.finished) return line("done", "✓", "Done", took, ended.clock ?? ended.when);
-      if (chat.stands.as === "yours") return line("yours", "●", "Finished a turn", ago, ended.clock ?? ended.when);
+      if (chat.stands.as === "yours") return line("yours", "●", "CI failed", ago, ended.clock ?? ended.when);
       return line("stopped", "■", chat.progress.of ? `Stopped at ${counted(chat.progress)}` : "Stopped", `after ${long(since, ended.at)} · ${ago}`, ended.clock ?? ended.when);
     case "stopped":
       return line("stopped", "■", "Stopped", `after ${long(since, ended.at)} · ${ago}`, ended.clock ?? ended.when);

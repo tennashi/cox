@@ -26,6 +26,7 @@ use sha2::{Digest as _, Sha256};
 use super::super::wire::{Background, ChatRow, Listing, Pill, ProjectRow, PullRow, StandingRow};
 use crate::chat::conversation::{self, State};
 use crate::chat::sketch::Sketch;
+use crate::needs::{Needs, Stands};
 
 /// The list, as the page is told it, under the names the window's goes
 /// by.
@@ -127,6 +128,9 @@ struct Chat<'a> {
     again: bool,
     state: State,
     unread: bool,
+    /// What it needs of the human, which the page counts it by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs: Option<Needs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     goal: Option<&'a Goal>,
     parent: Option<u64>,
@@ -155,7 +159,8 @@ struct Apart<'a> {
 }
 
 impl<'a> Chat<'a> {
-    fn of(row: &'a ChatRow) -> Self {
+    /// The chat of `row`, `archived` or not.
+    fn of(row: &'a ChatRow, archived: bool) -> Self {
         let setup = row.setup.as_ref().map(|setup| Apart {
             folder: setup.folder.as_deref(),
             sketch: setup.sketch,
@@ -169,6 +174,7 @@ impl<'a> Chat<'a> {
             again: row.again,
             state: row.state,
             unread: row.unread,
+            needs: Needs::of(&Stands::of(row, archived)),
             goal: row.goal.as_ref(),
             parent: row.parent,
             setup: setup.filter(|apart| apart.folder.is_some() || apart.sketch.is_some()),
@@ -188,8 +194,16 @@ impl<'a> Chat<'a> {
 pub(super) fn listed(listing: &Listing) -> serde_json::Result<(String, String)> {
     let json = serde_json::to_string(&Listed {
         projects: listing.projects.iter().map(Project::of).collect(),
-        chats: listing.chats.iter().map(Chat::of).collect(),
-        archived: listing.archived.iter().map(Chat::of).collect(),
+        chats: listing
+            .chats
+            .iter()
+            .map(|row| Chat::of(row, false))
+            .collect(),
+        archived: listing
+            .archived
+            .iter()
+            .map(|row| Chat::of(row, true))
+            .collect(),
         agents: &listing.agents,
         standing: listing.standing.as_deref().map(Standing::of),
     })?;
@@ -394,5 +408,42 @@ mod tests {
         busy.state = State::Busy;
         let (_, at_work) = listed(&listing(vec![busy])).unwrap();
         assert_ne!(at_work, before);
+    }
+
+    #[test]
+    fn tells_a_phone_what_a_chat_needs_of_the_human_and_tags_the_list_anew_as_it_changes() {
+        let needs = |listing: &Listing| {
+            let (json, tag) = listed(listing).unwrap();
+            let told: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let of = |chats: &str| told[chats].get(0).map(|chat| chat["needs"].clone());
+            (of("chats"), of("archived"), tag)
+        };
+        let row = opened_by_an_agent();
+        let (at_rest, _, before) = needs(&listing(vec![row.clone()]));
+        assert_eq!(at_rest, Some(serde_json::Value::Null));
+
+        let mut unread = row.clone();
+        unread.unread = true;
+        let (ended_unseen, _, _) = needs(&listing(vec![unread]));
+        assert_eq!(ended_unseen, Some(serde_json::Value::Null));
+
+        let mut cut = row.clone();
+        cut.cut_off = Some(TurnEnd {
+            at: 7,
+            how: cox_core::store::Ended::Limited,
+            why: None,
+        });
+        let (cut_off, _, tag) = needs(&listing(vec![cut.clone()]));
+        assert_eq!(cut_off, Some(serde_json::json!("cut_off")));
+        assert_ne!(tag, before, "a page is told as what a chat needs changes");
+        // The list reads the same but for where the chat is: put away, it
+        // needs nothing, unless it asks.
+        let mut away = listing(Vec::new());
+        away.archived = vec![cut];
+        assert_eq!(needs(&away).1, Some(serde_json::Value::Null));
+        let mut asks = row;
+        asks.state = State::Asking;
+        away.archived = vec![asks];
+        assert_eq!(needs(&away).1, Some(serde_json::json!("asks")));
     }
 }

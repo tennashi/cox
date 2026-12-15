@@ -18,6 +18,7 @@ use crate::ui::{card, keys_edge, tip};
 use crate::vim::hints::{self, Hinted as _, Part};
 use coxd::chat::conversation::State;
 use coxd::daemon::wire::Background;
+use coxd::needs::Needs;
 use coxd::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAINT, FOREGROUND, GAP, GROUND, HOVER,
     LINK, RAISED, SELECTED, chat_color,
@@ -165,23 +166,18 @@ impl Workspace {
     /// The button at the head of the panel that opens the list of the
     /// project's chats, or closes it: the chat shown, as its row in the
     /// list names it, or the input that renames it, and how many of the
-    /// project's other chats wait for the human. A double click renames
+    /// project's other chats need the human, as the bell counts them. A double click renames
     /// the chat shown, and the right button opens its menu.
     fn render_switcher(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = self.chats.shown_index();
-        let shown_key = self.shown().map(Chat::key);
-        let others: Vec<&Chat> = self
-            .chats(self.chosen)
-            .filter(|chat| Some(chat.key) != shown_key)
+        let others: Vec<Needs> = self
+            .waits()
+            .into_iter()
+            .filter(|(chat, _)| chat.project == self.chosen)
+            .map(|(_, needs)| needs)
             .collect();
-        let asking = others
-            .iter()
-            .filter(|chat| chat.state == State::Asking)
-            .count();
-        let waiting = others
-            .iter()
-            .filter(|chat| chat.unread || chat.state == State::Asking)
-            .count();
+        let asking = others.contains(&Needs::Asks);
+        let waiting = others.len();
         let switching = self.switching;
         div()
             .id("chat-switcher")
@@ -253,7 +249,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .rounded(px(9.))
-                        .bg(rgb(if asking > 0 { ASKING } else { ACCENT }))
+                        .bg(rgb(if asking { ASKING } else { ACCENT }))
                         .text_color(rgb(GROUND))
                         .text_size(px(11.))
                         .font_weight(FontWeight::BOLD)
