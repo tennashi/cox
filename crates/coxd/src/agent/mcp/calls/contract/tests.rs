@@ -106,7 +106,7 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
              orders::lost_request_then_retry",
             "Survived:\n- claim-after-commit, which protects one-order-per-key: survived, by \
              mutants, at 3a4fe4ef (2026-12-14T09:30:02Z), orders::concurrent_retries was to \
-             fail and passed: ",
+             fail and passed, the baseline not told: ",
             "Mutations not run:\n- replay-current-order, with no record",
         ],
     );
@@ -209,7 +209,7 @@ async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there(
              orders::lost_answer_then_retry, trace order-commit-lost",
             "\nGuarded by the mutation skip-key-lookup: killed, by mutants, at 3a4fe4ef \
              (2026-12-14T09:30:02Z), caught by orders::lost_answer_then_retry, \
-             orders::retry_twice.",
+             orders::retry_twice, the baseline not told",
             "\nIts freshness watches src/orders.",
         ],
     );
@@ -304,6 +304,40 @@ async fn the_unverified_targets_are_named_up_to_a_bound() {
     let (unverified, _) = unverified.split_once("\nMutations not run:").unwrap();
     assert_eq!(unverified.lines().count(), 13, "{unverified}");
     says(unverified, &["\n- and 5 more, which the page shows"]);
+}
+
+#[tokio::test]
+async fn a_mutations_record_says_the_tests_that_failed_without_it_too() {
+    let records = json!({ "records": [
+        { "for": "skip-key-lookup", "result": "killed", "by": "cox check",
+          "failed": ["orders::retry_twice"], "already_failing": ["net::needs_a_port"] },
+        { "for": "claim-after-commit", "result": "survived", "by": "cox check",
+          "failed": [], "already_failing": [] },
+    ] });
+    let project = project(&[
+        ("order.json", ORDER),
+        ("order.evidence.json", &records.to_string()),
+    ]);
+    let at = |at: &'static str| {
+        let project = &project;
+        async move {
+            let (answered, _) = shown(project, json!({ "contract": "order", "at": at })).await;
+            answered.unwrap()
+        }
+    };
+    says(
+        &at("skip-key-lookup").await,
+        &[
+            "\n- killed, by cox check, caught by orders::retry_twice, orders::lost_answer_then_retry \
+           was to fail and passed, net::needs_a_port failed without the mutation too.",
+        ],
+    );
+    let survived = at("claim-after-commit").await;
+    says(
+        &survived,
+        &["\n- survived, by cox check, orders::concurrent_retries was to fail and passed."],
+    );
+    assert!(!survived.contains("baseline"), "{survived}");
 }
 
 #[tokio::test]

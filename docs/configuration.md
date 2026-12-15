@@ -36,7 +36,7 @@ own, which a CI image builds without what the window needs. See
 
 ```sh
 cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
-cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
+cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... [--baseline-passed]
 ```
 
 ## The data folder
@@ -1884,6 +1884,31 @@ or `not_run`. Cox runs no test and breaks no code. The script that did
 says what it found, and the record is written as a check's is. The
 agent's `record_mutation` tool does the same.
 
+A test that fails without the break too, as one that needs a port the
+machine refuses, is no evidence that the mutation was killed. So the
+script runs the tests once with nothing broken, the baseline, and says
+what failed there: each test as `--baseline-failed <test>`, or
+`--baseline-passed` when none did. The tool takes them as
+`baseline_failed`, a list that is empty when none did. Cox takes those
+tests out of the record's `failed` and keeps the ones that failed both
+times as `already_failing`:
+
+```sh
+cox --check order --mutation skip-key-lookup killed \
+  --failed orders::retry_twice --failed net::needs_a_port \
+  --baseline-failed net::needs_a_port
+```
+
+```json
+{ "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "already_failing": ["net::needs_a_port"], "commit": "3a4fe4ef", "at": "2026-12-16T05:40:12Z", "by": "cox check" }
+```
+
+`killed` is refused, with exit status 2 and nothing written, when every
+test given as failed also failed on the baseline. With neither option
+the record has no `already_failing`, and the page and `show_contract`
+say of it that the baseline was not told. No count changes with what is
+said of the baseline.
+
 | Exit status | Meaning |
 | --- | --- |
 | 0 | `conformant`, or a mutation's result recorded. |
@@ -2107,6 +2132,7 @@ two branches merge:
 | `for` | The id the record is of, or a list of ids. |
 | `verdict` | For a rule, an invariant or a way out: `conformant`, `non_conformant` or `inconclusive`. |
 | `result`, `failed` | For a mutation: `killed`, `survived` or `not_run`, and the tests that failed with the guard broken. |
+| `already_failing` | For a mutation whose tests were also run without the break: the tests that failed both times, `[]` for none. They are not in `failed`, and are no evidence of the mutation. Without the key, the baseline was not told. A Cox older than this key does not read a record that has it: it tells the record as one that does not read, and the other records still count. |
 | `commit`, `dirty` | The commit the check ran at. `"dirty": true` says that it ran on changes that were not committed. |
 | `test`, `trace`, `by` | Where the record is from: the test, a trace of `traces` by name, and the tool. |
 | `at`, `reason` | When, as an RFC 3339 date, and why the record says what it says. |

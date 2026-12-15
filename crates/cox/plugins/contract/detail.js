@@ -255,10 +255,16 @@ function record(rec) {
       ["failed", codes(rec.failed)],
       ["caught", codes(rec.caught)],
       ["missed", codes(rec.missed)],
+      ["failed without it too", codes(rec.baseline?.told)],
+      ["baseline", rec.baseline === "not_told" ? BASELINE_NOT_TOLD : null],
     ]),
     whys,
   );
 }
+
+// Of a mutation's record that does not say which tests failed without
+// the mutation too.
+const BASELINE_NOT_TOLD = "not told: a test listed as failed may have failed without the mutation too";
 
 // What Cox says is owed of a target that has no record to show.
 const OWED = {

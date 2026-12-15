@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use crate::contract::{Baseline, Given, Outcome};
 use crate::contract::{Bound, Key, New, Replaced, Stamp, Unbound, Unfit, Walk, replaced_keeping};
-pub use crate::contract::{Given, Outcome};
 use crate::named::Project;
 use crate::trace::{
     Against, CheckFile, CheckOfSeveral, CheckSaid, Judged, Observations, Observed, Taken, Through,
@@ -55,6 +55,8 @@ pub struct MutationAsked {
     pub result: Outcome,
     /// The tests that failed under it.
     pub failed: Vec<String>,
+    /// The tests that failed without it.
+    pub baseline: Baseline,
 }
 
 /// What a check found and wrote. Its `Display` is the summary the
@@ -111,7 +113,10 @@ pub struct Recorded {
     pub contract: String,
     pub mutation: String,
     pub result: Outcome,
+    /// The tests that failed under it and not without it.
     failed: usize,
+    /// Those that failed without it too, when that was told.
+    already_failing: Option<usize>,
     commit: Option<String>,
     pub wrote: Wrote,
 }
@@ -771,10 +776,21 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     let evidence = contract.evidence();
     let stamp = contract.stamp(None);
     let record = contract
-        .mutation(&asked.mutation, asked.result, &asked.failed, &stamp)
+        .mutation(
+            &asked.mutation,
+            asked.result,
+            &asked.failed,
+            &asked.baseline,
+            &stamp,
+        )
         .map_err(|problem| Refused::Asked {
             problems: vec![problem],
         })?;
+    let failed = record.failed.len();
+    let already_failing = match &record.baseline {
+        Baseline::NotTold => None,
+        Baseline::Told(already) => Some(already.len()),
+    };
     let _lock = write::lock(&contract.folder()).map_err(io(&project, &contract.folder()))?;
     let key = Key::Mutation(asked.mutation.clone());
     let before = text_of(&evidence).map_err(io(&project, &evidence))?;
@@ -797,7 +813,8 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
         contract: contract.name,
         mutation: asked.mutation.clone(),
         result: asked.result,
-        failed: asked.failed.len(),
+        failed,
+        already_failing,
         commit: stamp.commit,
         wrote: Wrote {
             file: contract.evidence_file,
@@ -1063,12 +1080,18 @@ impl fmt::Display for Recorded {
             Some(commit) => format!("at {commit}"),
             None => "at no commit: the contract is measured in no repository".to_owned(),
         };
+        let failed = match self.already_failing {
+            None => format!("{} failed", self.failed),
+            Some(already) => format!(
+                "{} failed, and {already} that failed without the mutation too",
+                self.failed
+            ),
+        };
         writeln!(
             f,
-            "recorded {} of the contract {}: {result} ({} failed), {at}, by {}",
+            "recorded {} of the contract {}: {result} ({failed}), {at}, by {}",
             self.mutation,
             self.contract,
-            self.failed,
             crate::contract::BY
         )?;
         writeln!(f, "{}", self.wrote)

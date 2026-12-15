@@ -11,10 +11,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::check::{Given, MutationAsked, Outcome, TraceAsked};
+use crate::check::{Baseline, Given, MutationAsked, Outcome, TraceAsked};
 
 pub(super) const CHECK_TRACE: &str = "check_trace";
 pub(super) const RECORD_MUTATION: &str = "record_mutation";
+/// The argument of `record_mutation` that lists what failed without the
+/// mutation.
+const BASELINE_FAILED: &str = "baseline_failed";
 
 pub(super) fn check_trace_tool() -> Value {
     json!({
@@ -77,7 +80,12 @@ pub(super) fn record_mutation_tool() -> Value {
             commit checked out: run the tests with the guard the mutation names broken, \
             then say whether one failed. `killed` when a test failed, with the tests in \
             `failed`; `survived` when none did, which says the guard is not tested; \
-            `not_run` when it could not be tried. Replaces the record of that mutation \
+            `not_run` when it could not be tried. Run the tests without the break first, \
+            and give those that failed there as `baseline_failed`, `[]` when none did: a \
+            test that fails without the break too is no evidence of the mutation, so it \
+            is recorded apart, and `killed` by such tests alone is refused, with nothing \
+            written. Without `baseline_failed` the record says that the baseline was not \
+            told. Replaces the record of that mutation \
             `cox check` wrote before, and leaves every other record as it is.",
         "inputSchema": {
             "type": "object",
@@ -98,6 +106,13 @@ pub(super) fn record_mutation_tool() -> Value {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "The tests that failed under the mutation.",
+                },
+                (BASELINE_FAILED): {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The tests that failed with the mutation not applied: \
+                        `[]` when the tests were run so and none failed. Leave it out when \
+                        they were not run so.",
                 },
             },
             "required": ["contract", "mutation", "result"],
@@ -193,6 +208,10 @@ pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<Str
         mutation: string(arguments, "mutation", "a mutation's id")?,
         result,
         failed: strings(arguments, "failed")?,
+        baseline: match arguments.get(BASELINE_FAILED) {
+            None | Some(Value::Null) => Baseline::NotTold,
+            Some(_) => Baseline::Told(strings(arguments, BASELINE_FAILED)?),
+        },
     };
     let folder = cwd.to_owned();
     let recorded = tokio::task::spawn_blocking(move || crate::check::mutation(&folder, &asked))
