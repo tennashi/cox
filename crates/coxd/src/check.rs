@@ -161,7 +161,7 @@ fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Ref
                 problems: unfit.asked,
             },
             _ => Refused::Unbound {
-                file: carrier,
+                file: carrier.clone(),
                 problems: unfit.binding,
             },
         }
@@ -170,7 +170,12 @@ fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Ref
     let mut own = vec![check_file.clone(), contract.evidence()];
     own.extend(taken.iter().map(|(taken, _)| taken.file().to_owned()));
     let stamp = contract.stamp(observed.commit.as_deref(), &own);
-    let named = contract.trace_named(&observed);
+    let named = contract
+        .trace_named(&observed)
+        .map_err(|problem| Refused::Unbound {
+            file: carrier.clone(),
+            problems: vec![problem],
+        })?;
     let records = Bound::records(&walk, &stamp, &named);
     let lines = lines(&walk);
     let check = CheckFile {
@@ -354,7 +359,10 @@ impl Found<'_> {
         if file == self.contract.evidence() {
             return Ok(None);
         }
-        let key = Key::Trace(old.trace_named(self.observed));
+        let Ok(named) = old.trace_named(self.observed) else {
+            return Ok(None);
+        };
+        let key = Key::Trace(named);
         let Ok(Some(text)) = text_of(&file) else {
             return Ok(None);
         };

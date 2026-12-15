@@ -1266,6 +1266,53 @@ fn a_history_is_named_from_the_folder_that_holds_traces_from_wherever_it_is_chec
     assert_eq!(trace()["about"]["history"], "lost.jsonl");
 }
 
+#[test]
+fn a_trace_of_the_project_bound_to_a_repositorys_contract_takes_no_record_of_its_own() {
+    // The repository's trace `order`, and the project's of the same name.
+    let project = Project::with(&[
+        ("directories/shop/contracts/order.json", CONTRACT),
+        ("directories/shop/traces/order.json", TRACE),
+        (
+            "traces/order.json",
+            &TRACE.replace("\"name\": \"order\"", "\"name\": \"shop/order\""),
+        ),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    project.checked(&of("shop/order"));
+    let written = project.files();
+
+    let Refused::Unbound { file, problems } = project.refused(&of("order")) else {
+        panic!("the project's trace is refused otherwise");
+    };
+    assert_eq!(file, "traces/order.json");
+    assert_eq!(
+        problems,
+        [
+            "the trace order is of the project's folder, and the contract shop/order of the \
+          repository shop, whose records name its own traces by their names in its `traces`: \
+          a record could not tell this trace from directories/shop/traces/order.json. Keep the \
+          trace in the repository's `traces`, or bind it to a contract of the project's folder"
+        ]
+    );
+    // The repository's trace's records are all there.
+    assert_eq!(project.files(), written);
+    let evidence = project.text("directories/shop/contracts/order.evidence.json");
+    assert_eq!(evidence.matches(r#""trace": "order""#).count(), 4);
+
+    // A repository's trace bound to the project's contract is named whole.
+    let project = Project::with(&[
+        ("contracts/order.json", CONTRACT),
+        ("traces/order.json", TRACE),
+        ("directories/shop/traces/order.json", TRACE),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    project.checked(&of("order"));
+    project.checked(&of("shop/order"));
+    let evidence = project.text("contracts/order.evidence.json");
+    assert_eq!(evidence.matches(r#""trace": "order""#).count(), 4);
+    assert_eq!(evidence.matches(r#""trace": "shop/order""#).count(), 4);
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
 /// for the page's author to draw from without a Cox running:
 ///

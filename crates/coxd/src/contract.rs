@@ -542,14 +542,15 @@ pub(crate) fn told_in(
 }
 
 /// The trace a record names as `trace`, of those the project has by
-/// `traces`, as a link to it: a record of a repository's contract names
-/// its repository's traces without the repository's name too.
+/// `traces`, as a link to it, as a check names it: a record of a
+/// repository's contract names its repository's traces by their names
+/// in its `traces`, and any other trace by its name whole.
 fn trace_link(traces: &[String], repository: Option<&str>, trace: &str) -> Link {
-    let own = repository.map(|repository| format!("{repository}/{trace}"));
-    let found = traces
-        .iter()
-        .find(|name| *name == trace)
-        .or_else(|| traces.iter().find(|name| Some(*name) == own.as_ref()));
+    let named = match repository {
+        Some(repository) if !trace.contains('/') => format!("{repository}/{trace}"),
+        _ => trace.to_owned(),
+    };
+    let found = traces.iter().find(|name| **name == named);
     match found {
         Some(name) => Link {
             text: name.clone(),

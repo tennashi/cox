@@ -25,8 +25,10 @@ pub(crate) struct Bound {
     /// The hash of the bytes it was read from.
     pub sha256: String,
     stem: String,
-    /// The folder its `contracts` is in.
+    /// The folder its `contracts` is in, and the repository that folder
+    /// is, if it is one.
     within: PathBuf,
+    repository: Option<String>,
     table: Table,
     measured: Measured,
 }
@@ -115,6 +117,7 @@ pub(crate) fn bound(
         sha256: sha256(text.as_bytes()),
         stem: file.stem.clone(),
         within: file.within.clone(),
+        repository: place.repository.clone(),
         table,
         measured,
     })
@@ -142,13 +145,35 @@ impl Bound {
         }
     }
 
-    /// `observed` as a record of this contract names it: without its
-    /// repository's name when the contract is of the same place.
-    pub fn trace_named(&self, observed: &Observed) -> String {
+    /// `observed` as a record of this contract names it: by its name in
+    /// its `traces` when the contract is of the same place, else by its
+    /// name whole, as `show_trace` takes it from the project's folder.
+    ///
+    /// # Errors
+    ///
+    /// For a trace of the project's folder and a contract of a
+    /// repository: a repository's records name its own traces by their
+    /// names in its `traces`, which a trace of the project's folder has
+    /// too, so no name tells the two apart.
+    pub fn trace_named(&self, observed: &Observed) -> Result<String, String> {
         if self.within == observed.within {
-            observed.local.clone()
-        } else {
-            observed.name.clone()
+            return Ok(observed.local.clone());
+        }
+        match (&self.repository, &observed.repository) {
+            (Some(repository), None) => Err(format!(
+                "the trace {} is of the project's folder, and the contract {} of the \
+                 repository {repository}, whose records name its own traces by their names in \
+                 its `traces`: a record could not tell this trace from \
+                 {}/traces/{}.json. Keep the trace in the repository's `traces`, or bind it to \
+                 a contract of the project's folder",
+                observed.name,
+                self.name,
+                self.file
+                    .rsplit_once("/contracts/")
+                    .map_or("", |(at, _)| at),
+                observed.local
+            )),
+            _ => Ok(observed.name.clone()),
         }
     }
 

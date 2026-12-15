@@ -396,7 +396,7 @@ fn what_a_run_showed_is_a_record_for_each_target() {
     let named = of(&project);
     let seen = crate::trace::observed(&named, "order").unwrap();
     let contract = bound(&named, &seen.binding.contract, seen.repository.as_deref()).unwrap();
-    assert_eq!(contract.trace_named(&seen), "order");
+    assert_eq!(contract.trace_named(&seen).unwrap(), "order");
     let walk = contract.judge(&seen, &[]).unwrap();
     assert_eq!(walk.verdict.is, Judged::Conformant, "{walk:?}");
     let stamp = Stamp {
@@ -437,7 +437,7 @@ fn what_a_run_showed_is_a_record_for_each_target() {
     let shops = crate::trace::observed(&named, "shop/order").unwrap();
     let contract = bound(&named, &shops.binding.contract, shops.repository.as_deref()).unwrap();
     assert_eq!(contract.name, "order");
-    assert_eq!(contract.trace_named(&shops), "shop/order");
+    assert_eq!(contract.trace_named(&shops).unwrap(), "shop/order");
 
     // What is given that the contract has none of is refused.
     let given = [Given {
