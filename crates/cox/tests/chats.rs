@@ -35,6 +35,7 @@ use coxd::chat::conversation::{
     Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
 };
 use coxd::chat::sketch::Sketch;
+use coxd::needs::Needs;
 use coxd::settings::Subagents;
 use coxd::terminal::{Program, Running};
 use coxd::workflow;
@@ -3804,6 +3805,93 @@ async fn a_chat_tells_the_human_what_they_do_not_see(cx: &mut TestAppContext) {
     });
     settle_on(cx, &workspace).await;
     assert_eq!(shown(cx, &workspace), first);
+}
+
+#[gpui::test]
+async fn a_number_counts_a_chat_only_while_it_needs_the_human(cx: &mut TestAppContext) {
+    let (agents, workspace, cx) = open_window(cx, scratch::folder("needs"));
+    let recorded = Rc::new(Recorded::default());
+    let notices = Rc::clone(&recorded);
+    cx.update(|window, cx| {
+        cx.set_global(AppNotices(notices));
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    let badges = || {
+        let mut told: Vec<Told> = recorded.0.borrow_mut().drain(..).collect();
+        told.retain(|told| matches!(told, Told::Badge(_)));
+        told
+    };
+    let waits = |cx: &mut VisualTestContext| {
+        settled(cx, &workspace);
+        workspace.read_with(cx, |workspace, _| {
+            let waits = workspace.waits().into_iter();
+            waits
+                .map(|(chat, needs)| (chat.name().to_string(), needs))
+                .collect::<Vec<_>>()
+        })
+    };
+    let numbers = ["waits-count", "chats-waiting", "project-1-waiting"];
+
+    // A turn ends in a chat not shown: its dot says so, and no number.
+    cx.simulate_keystrokes("secondary-n");
+    let unseen = shown(cx, &workspace);
+    cx.simulate_input("slowly");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("secondary-n");
+    let agent = Arc::clone(&agents.borrow()[0]);
+    settle_until(cx, |_| agent.did(&Event::Held)).await;
+    agent.go_on();
+    wait_for_turn(cx, &unseen).await;
+    let key = workspace.read_with(cx, |workspace, _| workspace.chats(0).next().unwrap().key());
+    assert!(unread(cx, &workspace, key));
+    assert_eq!(waits(cx), []);
+    assert_eq!(badges(), []);
+    for number in numbers {
+        assert!(!drawn(cx, number), "{number}");
+    }
+
+    // A turn is cut off, and another chat is shown: every number counts
+    // it.
+    let cut = shown(cx, &workspace);
+    cx.simulate_input("fail");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &cut).await;
+    cx.simulate_keystrokes("secondary-n");
+    assert_eq!(waits(cx), [("fail".to_owned(), Needs::CutOff)]);
+    assert_eq!(badges(), [Told::Badge(1)]);
+    for number in numbers {
+        assert!(drawn(cx, number), "{number}");
+    }
+
+    // A chat that asks comes before it, in the bell's list too.
+    let asking = shown(cx, &workspace);
+    cx.simulate_input("permission");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("secondary-n");
+    wait_until(cx, &asking, |conversation| {
+        conversation.state() == State::Asking
+    })
+    .await;
+    assert_eq!(
+        waits(cx),
+        [
+            ("permission".to_owned(), Needs::Asks),
+            ("fail".to_owned(), Needs::CutOff),
+        ]
+    );
+    assert_eq!(badges(), [Told::Badge(2)]);
+    click(cx, "waits-button");
+    let told = described(cx, &workspace, None);
+    assert!(
+        told.contains("The list of what waits is open beside the rail, over the window, 2 in it:"),
+        "{told}"
+    );
+    assert!(
+        told.contains("\"fail\" of Cox: its turn was cut off, with Open"),
+        "{told}"
+    );
+    assert!(!told.contains("\"slowly\" of Cox:"), "{told}");
 }
 
 #[gpui::test]

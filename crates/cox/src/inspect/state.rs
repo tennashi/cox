@@ -11,12 +11,13 @@ use gpui::{App, Focusable as _, Window};
 
 use crate::chat::view::ChatView;
 use crate::ui::translation::Shown;
-use crate::workspace::{Chat, Gives, Wait, Workspace};
+use crate::workspace::{Chat, Gives, Workspace};
 use coxd::chat::conversation::{
     Answer, Attachment, Check, CheckState, Content, Entry, GOAL_TURNS, Proposal, Proposed, State,
     Step, StepState, ToolCallResult,
 };
 use coxd::daemon::wire::Pill;
+use coxd::needs::Needs;
 
 /// The most of a reply, a thought or a note the state tells; the rest is
 /// counted.
@@ -344,8 +345,8 @@ fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
 }
 
 /// What the bell at the head of the rail counts, and, while its list is
-/// open, what the list shows: each chat that waits, and whether the card
-/// it asks on is drawn there.
+/// open, what the list shows: each chat that needs the human, with what,
+/// and whether the card it asks on is drawn there.
 fn waits(told: &mut String, workspace: &Workspace, cx: &App) {
     let waits = workspace.waits();
     if !workspace.waits_open() {
@@ -359,18 +360,18 @@ fn waits(told: &mut String, workspace: &Workspace, cx: &App) {
         "The list of what waits is open beside the rail, over the window, {} in it:",
         waits.len()
     );
-    for (chat, wait) in waits {
+    for (chat, needs) in waits {
         let project = workspace.projects()[chat.project()].name();
-        let how = match wait {
-            Wait::Asks => match chat
+        let how = match needs {
+            Needs::Asks => match chat
                 .view()
                 .map(|view| view.read(cx).conversation().asked_at())
             {
                 Some(Some(_)) => "asks, its card drawn to answer",
                 _ => "asks, its card not here yet",
             },
-            Wait::Unread => "its turn ended unseen, with Open",
-            Wait::Checked => "CI ended unseen on a pull request it opened, with Open",
+            Needs::CutOff => "its turn was cut off, with Open",
+            Needs::CiFailed => "CI failed unseen on a pull request it opened, with Open",
         };
         let _ = writeln!(
             told,

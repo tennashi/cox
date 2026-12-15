@@ -1,9 +1,11 @@
-//! What waits for the human in the chats they are not looking at, in a
+//! The chats that need the human, of those they are not looking at, in a
 //! list that opens beside the rail, over the window, from the bell at
 //! its head: each chat that asks them something, with the card it asks
-//! on, which they answer there as in the chat, and then each chat whose
-//! turn ended unseen, with the start of its last reply. The chat shown
-//! and its stage stay as they are while they answer; a click on a chat's
+//! on, which they answer there as in the chat, then each whose turn was
+//! cut off, with why, and each with CI that failed on a pull request its
+//! agent opened (see [`Needs`]). A chat whose turn only ended unseen is
+//! not in it: its dot in the list of chats says so. The chat shown and
+//! its stage stay as they are while they answer; a click on a chat's
 //! name, or on Open, shows it.
 
 use gpui::{
@@ -16,9 +18,8 @@ use crate::chat::view::ChatView;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::conversation::{Entry, State};
-use coxd::daemon::wire::Background;
-use coxd::github::CheckState;
+use coxd::chat::conversation::State;
+use coxd::needs::{Needs, Stands, ci_failed};
 use coxd::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
 
 actions!(
@@ -35,138 +36,74 @@ pub(super) const WAITS: &str = "Waits";
 /// How wide the list is.
 const WIDTH: f32 = 420.;
 
-/// How many lines of a chat's last reply the list shows, and how many
-/// characters of them at most.
-const REPLY_LINES: usize = 3;
-const REPLY_CHARACTERS: usize = 240;
-
-/// How a chat waits for the human, the more pressing first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Wait {
-    /// Its agent asks them something, and does nothing until they answer.
-    Asks,
-    /// A turn ended while it was not shown, and it has not been since.
-    Unread,
-    /// CI ended on a pull request its agent opened while it was not
-    /// shown, and it has not been since.
-    Checked,
-}
-
-impl Wait {
-    /// How a chat in `state`, `unread` or not, and `checked` or not, as
-    /// when CI ended unseen, waits for the human, if it does.
-    fn of(state: State, unread: bool, checked: bool) -> Option<Self> {
-        if state == State::Asking {
-            Some(Self::Asks)
-        } else if unread {
-            Some(Self::Unread)
-        } else if checked {
-            Some(Self::Checked)
-        } else {
-            None
-        }
-    }
-}
-
-impl Wait {
-    /// Whether a chat that waits as `wait`, `resolved` or not, `archived`
-    /// or not, rings the bell, and how: one marked done does not, and one
-    /// archived only while its agent asks.
-    fn rings(wait: Option<Self>, resolved: bool, archived: bool) -> Option<Self> {
-        let wait = wait.filter(|_| !resolved)?;
-        (!archived || wait == Self::Asks).then_some(wait)
-    }
-}
-
-/// Those of `chats` that wait, each with how, the more pressing first,
-/// and each kind in the order given.
-fn in_order<T>(chats: impl IntoIterator<Item = (T, Option<Wait>)>) -> Vec<(T, Wait)> {
-    let mut waiting: Vec<(T, Wait)> = chats
+/// Those of `chats` that need the human, each with what, the more
+/// pressing first, and each kind in the order given.
+fn in_order<T>(chats: impl IntoIterator<Item = (T, Option<Needs>)>) -> Vec<(T, Needs)> {
+    let mut needing: Vec<(T, Needs)> = chats
         .into_iter()
-        .filter_map(|(chat, wait)| Some((chat, wait?)))
+        .filter_map(|(chat, needs)| Some((chat, needs?)))
         .collect();
-    waiting.sort_by_key(|&(_, wait)| wait);
-    waiting
-}
-
-/// The start of `reply`: its first lines that say something, as many as
-/// the list shows, cut short where they grow too long.
-fn start_of(reply: &str) -> String {
-    let lines: Vec<&str> = reply
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let mut start = lines
-        .iter()
-        .take(REPLY_LINES)
-        .copied()
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut cut = lines.len() > REPLY_LINES;
-    if let Some((at, _)) = start.char_indices().nth(REPLY_CHARACTERS) {
-        start.truncate(at);
-        cut = true;
-    }
-    if cut {
-        start.push('…');
-    }
-    start
+    needing.sort_by_key(|&(_, needs)| needs);
+    needing
 }
 
 impl Chat {
-    /// How it waits for the human, if it does.
-    fn wait(&self) -> Option<Wait> {
-        Wait::of(self.state, self.unread, !self.ci_ended().is_empty())
+    /// What it needs of the human, `archived` or not, if anything.
+    fn needs(&self, archived: bool) -> Option<Needs> {
+        Needs::of(&Stands {
+            asking: self.state == State::Asking,
+            working: self.at_work(),
+            cut_off: self.cut_off.is_some(),
+            pulls: &self.pulls,
+            resolved: self.is_resolved(),
+            archived,
+        })
     }
 
-    /// How CI ended on each pull request its agent opened whose CI ended
-    /// while it was not shown, as "CI passed on #423 Its title".
-    fn ci_ended(&self) -> Vec<String> {
-        self.pulls
-            .iter()
-            .filter_map(|row| {
-                let outcome = match row.unseen? {
-                    CheckState::Passed => "passed",
-                    CheckState::Failed => "failed",
-                    CheckState::Pending | CheckState::Skipped => "ended",
-                };
+    /// Why its last turn was cut off, as the Activity says it, if it was.
+    fn cut_off_says(&self) -> Option<String> {
+        let end = self.cut_off.as_ref()?;
+        let says = coxd::activity::cut_off_says(end.how, end.why.as_deref());
+        Some(format!("Cut off: {says}"))
+    }
+
+    /// Each pull request its agent opened whose CI failed while it was
+    /// not shown, as "CI failed on #423 Its title".
+    fn ci_failed(&self) -> Vec<String> {
+        ci_failed(&self.pulls)
+            .map(|row| {
                 let title = row
                     .status
                     .as_ref()
                     .map_or("", |status| status.title.as_str());
-                Some(format!("CI {outcome} on #{} {title}", row.pull.number))
+                format!("CI failed on #{} {title}", row.pull.number)
             })
             .collect()
     }
 }
 
 impl Workspace {
-    /// The chats that wait for the human, but the one shown, each with
-    /// how, those that ask first, each kind in the order of the list (see
+    /// The chats that need the human, but the one shown, each with what,
+    /// those that ask first, each kind in the order of the list (see
     /// [`Self::rings`]).
     #[must_use]
-    pub fn waits(&self) -> Vec<(&Chat, Wait)> {
+    pub fn waits(&self) -> Vec<(&Chat, Needs)> {
         let shown = self.shown().map(Chat::key);
         in_order(
             self.rings()
-                .map(|(chat, wait)| (chat, (Some(chat.key) != shown).then_some(wait))),
+                .map(|(chat, needs)| (chat, (Some(chat.key) != shown).then_some(needs))),
         )
     }
 
-    /// The chats that wait for the human, as the bell and the app's icon
-    /// count them, each with how, in the order of the list: an archived
-    /// one only while its agent asks them, which nothing else would show
-    /// them, and one marked done never.
-    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Wait)> {
+    /// The chats that need the human, as every number counts them, each
+    /// with what, in the order of the list, those archived too (see
+    /// [`Needs::of`]).
+    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
         let listed = self.chats.iter().map(|chat| (chat, false));
         let archived = self.archived.iter().map(|chat| (chat, true));
-        listed.chain(archived).filter_map(|(chat, archived)| {
-            Some((
-                chat,
-                Wait::rings(chat.wait(), chat.is_resolved(), archived)?,
-            ))
-        })
+        listed
+            .chain(archived)
+            .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
     }
 
     /// Whether the list of what waits for the human is open.
@@ -175,8 +112,8 @@ impl Workspace {
         self.waits.is_some()
     }
 
-    /// Opens the list of what waits for the human, with the keyboard in
-    /// it, while anything waits.
+    /// Opens the list of the chats that need the human, with the keyboard
+    /// in it, while any does.
     pub(super) fn open_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.waits.is_some() {
             return;
@@ -222,9 +159,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Follows the chats, while the list is open: each that waits gets a
-    /// view, for its card to be drawn, and the list closes once nothing
-    /// waits.
+    /// Follows the chats, while the list is open: each in it gets a view,
+    /// for its card to be drawn, and the list closes once none needs the
+    /// human.
     pub(super) fn follow_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.waits.is_none() {
             return;
@@ -262,11 +199,11 @@ impl Workspace {
             .waits()
             .into_iter()
             .enumerate()
-            .flat_map(|(at, (chat, wait))| {
+            .flat_map(|(at, (chat, needs))| {
                 let parting = (at > 0).then(|| crate::ui::menu::parting().into_any_element());
                 parting
                     .into_iter()
-                    .chain([self.render_waiting(chat, wait, cx)])
+                    .chain([self.render_waiting(chat, needs, cx)])
             })
             .collect();
         let height = window.viewport_size().height - px(GAP * 2.);
@@ -305,10 +242,10 @@ impl Workspace {
         )
     }
 
-    /// The row of `chat`, which waits as `wait` says: its name, which
-    /// shows it, and its project's, over the card it asks on, or the
-    /// start of its last reply and a button that shows it.
-    fn render_waiting(&self, chat: &Chat, wait: Wait, cx: &mut Context<Self>) -> AnyElement {
+    /// The row of `chat`, which needs the human as `needs` says: its
+    /// name, which shows it, and its project's, over the card it asks on,
+    /// or why it needs them and a button that shows it.
+    fn render_waiting(&self, chat: &Chat, needs: Needs, cx: &mut Context<Self>) -> AnyElement {
         let key = chat.key;
         let project = self.projects[chat.project].name.clone();
         let name = div()
@@ -329,12 +266,13 @@ impl Workspace {
             div()
                 .flex_shrink_0()
                 .text_size(px(12.))
-                .text_color(rgb(if wait == Wait::Asks { ASKING } else { DIM }))
+                .text_color(rgb(if needs == Needs::Asks { ASKING } else { DIM }))
                 .child(project),
         );
-        let body = match wait {
-            Wait::Asks => Self::render_asks(chat, cx),
-            Wait::Unread | Wait::Checked => Self::render_unread(chat, wait, cx),
+        let body = match needs {
+            Needs::Asks => Self::render_asks(chat, cx),
+            Needs::CutOff => Self::render_why(chat, chat.cut_off_says().into_iter().collect(), cx),
+            Needs::CiFailed => Self::render_why(chat, chat.ci_failed(), cx),
         };
         div()
             .flex()
@@ -369,36 +307,15 @@ impl Workspace {
         })
     }
 
-    /// The start of the last reply of `chat`, whose turn ended unseen, and
-    /// what it runs in the background still, if anything, and a button
+    /// Why `chat` needs the human, a line each of `why`, and a button
     /// that shows it.
-    fn render_unread(chat: &Chat, wait: Wait, cx: &mut Context<Self>) -> AnyElement {
+    fn render_why(chat: &Chat, why: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
         let key = chat.key;
-        let ci = chat
-            .ci_ended()
-            .into_iter()
-            .enumerate()
-            .map(move |(at, ended)| {
-                div()
-                    .debug_selector(move || format!("waiting-{key}-ci-{at}"))
-                    .text_color(rgb(FOREGROUND))
-                    .child(ended)
-            });
-        let reply = (wait == Wait::Unread).then(|| {
-            chat.view
-                .as_ref()
-                .and_then(|view| {
-                    view.read(cx)
-                        .conversation()
-                        .entries()
-                        .iter()
-                        .rev()
-                        .find_map(|entry| match entry {
-                            Entry::Reply(text) => Some(start_of(text)),
-                            _ => None,
-                        })
-                })
-                .unwrap_or_else(|| "Its turn ended.".to_owned())
+        let why = why.into_iter().enumerate().map(move |(at, why)| {
+            div()
+                .debug_selector(move || format!("waiting-{key}-why-{at}"))
+                .text_color(rgb(FOREGROUND))
+                .child(why)
         });
         let open = div()
             .id(gpui::SharedString::from(format!("waiting-{key}-open")))
@@ -417,16 +334,6 @@ impl Workspace {
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
                 workspace.open_waiting(key, window, cx);
             }));
-        let background = chat.in_background().then(|| {
-            let what: Vec<String> = chat.background().iter().map(Background::labeled).collect();
-            div()
-                .debug_selector(move || format!("waiting-{key}-in-background"))
-                .text_color(rgb(FAINT))
-                .child(format!(
-                    "Still at work in the background: {}",
-                    what.join("; ")
-                ))
-        });
         div()
             .flex()
             .items_end()
@@ -441,9 +348,7 @@ impl Workspace {
                     .text_size(px(12.))
                     .text_color(rgb(DIM))
                     .whitespace_normal()
-                    .children(reply)
-                    .children(ci)
-                    .children(background),
+                    .children(why),
             )
             .child(open)
             .into_any_element()
@@ -455,60 +360,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_chat_that_asks_waits_before_one_unread_then_one_whose_ci_ended_and_one_at_rest_does_not_wait()
-     {
-        assert_eq!(Wait::of(State::Asking, true, true), Some(Wait::Asks));
-        assert_eq!(Wait::of(State::Asking, false, false), Some(Wait::Asks));
-        assert_eq!(Wait::of(State::Idle, true, true), Some(Wait::Unread));
-        assert_eq!(Wait::of(State::Idle, false, true), Some(Wait::Checked));
-        assert_eq!(Wait::of(State::Idle, false, false), None);
-        assert_eq!(Wait::of(State::Busy, false, false), None);
-    }
-
-    #[test]
-    fn a_chat_marked_done_never_rings_and_one_archived_only_while_it_asks() {
-        for wait in [Wait::Asks, Wait::Unread, Wait::Checked] {
-            assert_eq!(Wait::rings(Some(wait), false, false), Some(wait));
-            assert_eq!(Wait::rings(Some(wait), true, false), None, "{wait:?}");
-            assert_eq!(Wait::rings(Some(wait), true, true), None, "{wait:?}");
-        }
-        assert_eq!(Wait::rings(Some(Wait::Asks), false, true), Some(Wait::Asks));
-        assert_eq!(Wait::rings(Some(Wait::Unread), false, true), None);
-        assert_eq!(Wait::rings(Some(Wait::Checked), false, true), None);
-        assert_eq!(Wait::rings(None, false, false), None);
-    }
-
-    #[test]
     fn the_chats_that_ask_come_first_each_kind_in_the_list_s_order() {
         let chats = [
-            ("a", Some(Wait::Unread)),
+            ("a", Some(Needs::CiFailed)),
             ("b", None),
-            ("c", Some(Wait::Asks)),
-            ("d", Some(Wait::Unread)),
-            ("e", Some(Wait::Asks)),
+            ("c", Some(Needs::Asks)),
+            ("d", Some(Needs::CutOff)),
+            ("e", Some(Needs::Asks)),
+            ("f", Some(Needs::CiFailed)),
         ];
         assert_eq!(
             in_order(chats),
             [
-                ("c", Wait::Asks),
-                ("e", Wait::Asks),
-                ("a", Wait::Unread),
-                ("d", Wait::Unread),
+                ("c", Needs::Asks),
+                ("e", Needs::Asks),
+                ("d", Needs::CutOff),
+                ("a", Needs::CiFailed),
+                ("f", Needs::CiFailed),
             ]
-        );
-    }
-
-    #[test]
-    fn the_start_of_a_reply_is_its_first_lines_that_say_something() {
-        assert_eq!(
-            start_of("Done.\n\nThe tests pass."),
-            "Done.\nThe tests pass."
-        );
-        assert_eq!(start_of("one\ntwo\nthree\nfour"), "one\ntwo\nthree…");
-        let long = "x".repeat(REPLY_CHARACTERS + 10);
-        assert_eq!(
-            start_of(&long),
-            format!("{}…", "x".repeat(REPLY_CHARACTERS))
         );
     }
 }

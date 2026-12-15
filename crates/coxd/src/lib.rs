@@ -13,6 +13,8 @@
 //! - [`activity`] is what goes on in the chats, as the Activity page of
 //!   the window's stage and of the phone tells it, and [`commands`] what
 //!   their agents run, as it reads there.
+//! - [`needs`] is what a chat needs of the human, which is all a number
+//!   counts, in the window and on the phone.
 //! - [`trigger`] is what runs, unasked, when something happens in a
 //!   folder.
 //! - [`chat`] is one chat, apart from how the window draws it.
@@ -81,6 +83,7 @@ pub mod map;
 pub mod mcp;
 pub mod media;
 mod named;
+pub mod needs;
 pub mod paths;
 pub mod process;
 pub mod project_icon;

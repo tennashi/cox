@@ -18,11 +18,11 @@
 //!
 //! The stage stays as it is while the human switches between chats that
 //! work in one folder, which share it. The head of the panel names the
-//! chat shown, and counts the project's other chats that wait for the
-//! human; a click on it opens the list of the project's chats, each
-//! telling whether its agent is at work, waits for the human, or finished
+//! chat shown, and counts the project's other chats that need the human
+//! (see [`coxd::needs`]); a click on it opens the list of the project's
+//! chats, each telling whether its agent is at work, waits for the human, or finished
 //! a turn the human has not seen yet, and whether it has a goal, and the
-//! project's button on the rail counts its chats that wait for the human.
+//! project's button on the rail counts its chats that need the human.
 //! The panel folds to the window's right edge, where a dot for each chat
 //! stays, which shows it. The menu of the right button on a chat renames
 //! it, as a double click on the head does, sets or clears its goal, ends
@@ -38,8 +38,8 @@
 //!
 //! A chat that comes to wait for the human, or whose turn ends, while the
 //! human is not looking at it, tells them so (see [`crate::notices`]),
-//! and the app's icon counts the chats that wait for them or that they
-//! have not seen since a turn ended. A click on what a chat told shows it.
+//! and the app's icon counts the chats that need them: a turn that only
+//! ended unseen counts nowhere. A click on what a chat told shows it.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -98,7 +98,6 @@ pub use at_work::arc_file;
 use coxd::workflow;
 pub use project_card::Gives;
 use project_card::{Drawing, ProjectCard, Rename, SetAbout, Standing, ToIcon};
-pub use waits::Wait;
 
 actions!(
     cox,
@@ -1706,9 +1705,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Counts on the app's icon the chats that wait for the human, or that
-    /// they have not seen since a turn ended, and tells the stages' pages
-    /// how the chats stand (see [`crate::stage::activity`]).
+    /// Counts on the app's icon the chats that need the human (see
+    /// [`coxd::needs`]), and tells the stages' pages how the chats stand
+    /// (see [`crate::stage::activity`]).
     fn badge(&mut self, cx: &App) {
         crate::stage::activity::tell(crate::stage::activity::Told {
             chats: self
