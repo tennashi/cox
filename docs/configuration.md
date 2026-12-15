@@ -1688,11 +1688,16 @@ that decide one cell are a problem, unless both say `impossible`. A
 cell that no rule decides is undecided. The example decides 3 cells,
 says that 2 are impossible, and leaves 13 undecided.
 
-Not every undecided cell matters alike. Cox follows the rules from
-`start` and marks the situations they reach. The example reaches
-`absent/none`, `placed/placed` and `placed/unknown`, which hold 5 of
-the 13 undecided cells. The summary counts those 5 apart, and
-`show_contract` lists them.
+Not every undecided cell matters alike. Cox marks the situations the
+rules reach: `start`, every situation a rule with `expect` is about,
+and the situation each such rule leads to from there. A situation
+whose cells are all impossible is left out. This counts too many
+situations rather than too few, so a table that is half written hides
+no unknown. With no `start`, every situation counts as reached. The
+example reaches `absent/none`, `placed/placed` and `placed/unknown`,
+which hold 5 of the 13 undecided cells. The summary counts those 5
+apart, and `show_contract` lists them. The page folds the situations
+the rules do not reach behind one line of the table.
 
 A way out says how the party that is stuck in an unknown view gets out
 of it. `from` is the view, because that party cannot tell which state
@@ -1785,8 +1790,9 @@ writer of its state changes.
 Drift is where the code and the Map's vocabulary disagree about a state
 the contract names: a part of the code writes the state, and the map
 does not list it as a writer. The page shows each such writer with its
-places in the code, unless the map records that the writer was agreed
-on. Drift needs the map drawn of the code as it is. The page never
+places in the code. A writer that the map records as agreed on is shown
+as agreed, and is not counted as drift. Drift needs the map drawn of
+the code as it is. The page never
 waits for that. It says that the map is wanted, has coxd draw it, and
 shows the drift when it asks again. It says so too when the map was
 drawn of another commit, when the code is still indexed, and when the
