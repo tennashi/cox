@@ -9,7 +9,8 @@
 //!
 //! Verdicts are never folded: a target keeps how many of its current
 //! records say each word. A target with no current record is
-//! unverified. Whether a record is stale is a second axis, counted
+//! unverified, and a rule that says impossible is no target
+//! ([`Owed`]). Whether a record is stale is a second axis, counted
 //! beside the words, never as one of them.
 
 use std::collections::BTreeSet;
@@ -56,7 +57,9 @@ pub struct Contract {
 /// below it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Summary {
-    /// The rules, invariants and ways out: what evidence is of.
+    /// What evidence is owed of: the rules that expect something, the
+    /// invariants and the ways out. A rule that says impossible is not
+    /// one ([`Owed::Nothing`]).
     pub targets: usize,
     /// How many current records say each verdict, counted by record;
     /// none when the evidence does not read, which is "not known", not
@@ -277,14 +280,30 @@ pub struct Next {
     pub view: Option<String>,
 }
 
-/// What the evidence says of a target.
+/// Whether evidence is owed of a rule, an invariant or a way out, and
+/// whether there is any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owed {
+    /// A target, with a current record.
+    Recorded,
+    /// A target with none, in evidence that reads.
+    Unverified,
+    /// A target of evidence that does not read: whether a record is of
+    /// it is not known, which is not unverified.
+    NotKnown,
+    /// A rule that says its cells cannot happen: no target, since no
+    /// check can show what never happens, and none writes a record
+    /// until a trace meets one of the cells. Such a record is a breach,
+    /// shown and counted with the others.
+    Nothing,
+}
+
+/// What the evidence says of a rule, an invariant or a way out.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Proof {
     pub tally: Tally,
-    /// Whether no current record is of it, in evidence that reads:
-    /// where the evidence does not read, this is not known, and not
-    /// said.
-    pub unverified: bool,
+    pub owed: Owed,
     /// Its records: the current ones first, then the earlier runs of
     /// the same checks, which are not counted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1024,10 +1043,22 @@ fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
         }
     }
     let named: BTreeSet<&str> = table.states_named(Some(item)).collect();
+    let impossible = matches!(
+        item,
+        Item::Rule(rule) if matches!(table.rules[rule.0].decision, Decision::Impossible { .. })
+    );
+    let owed = if impossible {
+        Owed::Nothing
+    } else if matches!(drawing.evidence, Evidence::Unreadable { .. }) {
+        Owed::NotKnown
+    } else if records.iter().any(|record| record.current) {
+        Owed::Recorded
+    } else {
+        Owed::Unverified
+    };
     Proof {
         tally,
-        unverified: !matches!(drawing.evidence, Evidence::Unreadable { .. })
-            && !records.iter().any(|record| record.current),
+        owed,
         records,
         guarded_by: table
             .mutations
@@ -1346,7 +1377,14 @@ fn summary(
         records.stale += proof.tally.stale;
         records.freshness_unknown += proof.tally.freshness_unknown;
     }
-    let unverified = proofs.iter().filter(|proof| proof.unverified).count();
+    let targets = proofs
+        .iter()
+        .filter(|proof| proof.owed != Owed::Nothing)
+        .count();
+    let unverified = proofs
+        .iter()
+        .filter(|proof| proof.owed == Owed::Unverified)
+        .count();
     let mut outcomes = Outcomes::default();
     for mutation in mutations {
         outcomes.killed += mutation.tally.killed;
@@ -1366,7 +1404,7 @@ fn summary(
     }
     let reads = evidence.is != EvidenceIs::Unreadable;
     Summary {
-        targets: proofs.len(),
+        targets,
         records: reads.then_some(records),
         unverified: reads.then_some(unverified),
         mutations: reads.then_some(outcomes),

@@ -17,8 +17,8 @@ use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
     Answer, At, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
-    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, PathDrawn, Proof, Record, Row, Rule, Shown,
-    Told, When, Why,
+    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record, Row, Rule,
+    Shown, Told, When, Why,
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
@@ -375,7 +375,7 @@ fn evidence_counts(contract: &Contract) -> String {
     let summary = &contract.summary;
     let note = &contract.evidence;
     let targets = format!(
-        "{} (rules, invariants and ways out)",
+        "{} (rules that expect something, invariants and ways out)",
         counted(summary.targets, "target")
     );
     let mut text = match (note.is, summary.records, summary.unverified) {
@@ -1077,10 +1077,14 @@ fn rule_said(rule: &Rule) -> String {
 fn proof_said(contract: &Contract, proof: &Proof) -> String {
     let untold = contract.freshness.unknown.as_deref();
     let mut text = String::new();
-    if contract.summary.records.is_none() {
-        text.push_str("\nNot known: the evidence file does not read.");
-    } else if proof.unverified {
-        text.push_str("\nUnverified: no record is of it.");
+    match proof.owed {
+        Owed::NotKnown => text.push_str("\nNot known: the evidence file does not read."),
+        Owed::Unverified => text.push_str("\nUnverified: no record is of it."),
+        Owed::Nothing if proof.records.is_empty() => text.push_str(
+            "\nNothing to verify: a rule that says impossible is no target, and no checked \
+             trace met a cell of it.",
+        ),
+        Owed::Nothing | Owed::Recorded => {}
     }
     for record in &proof.records {
         let earlier = if record.current {

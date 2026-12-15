@@ -90,7 +90,7 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
             "Matrix: 3 states × 4 views × 6 events = 72 cells: 14 decided, 23 impossible, 35 \
              undecided, 11 of them in the 5 situations the rules reach from absent/none.",
             // Each verdict apart, and what has no record apart from them.
-            "5 conformant, 1 non-conformant, 1 inconclusive; 13 targets unverified, with no \
+            "5 conformant, 1 non-conformant, 1 inconclusive; 10 targets unverified, with no \
              record; 7 records of freshness unknown.",
             "Freshness is not told: ",
             "Mutations: 1 killed, 1 survived, 1 not run; 2 results of freshness unknown.",
@@ -254,6 +254,29 @@ async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there(
 }
 
 #[tokio::test]
+async fn a_rule_that_says_impossible_is_told_as_nothing_to_verify() {
+    let project = order();
+    let (answered, _) = shown(
+        &project,
+        json!({ "contract": "order", "at": "retry-needs-a-first" }),
+    )
+    .await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "Evidence of 17 targets (rules that expect something, invariants and ways out)",
+            "\nNothing to verify: a rule that says impossible is no target, and no checked trace \
+             met a cell of it.",
+        ],
+    );
+    assert!(
+        !told.contains("\nUnverified: no record is of it."),
+        "{told}"
+    );
+}
+
+#[tokio::test]
 async fn a_contract_is_shown_at_a_situation_or_a_cell_of_its_matrix() {
     let project = order();
     let at = |at: &'static str| {
@@ -339,8 +362,8 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
         &[
             "(contracts/order-draft.json, no evidence file) at its top.",
             "51 undecided, 16 of them in the 5 situations the rules reach from absent/none.",
-            "Evidence: there is no evidence file, so all of the 8 targets (rules, invariants \
-             and ways out) are unverified.",
+            "Evidence: there is no evidence file, so all of the 8 targets (rules that expect \
+             something, invariants and ways out) are unverified.",
             "Unknown situations the rules reach: 2; 1 with no way out, 1 with a way out but no \
              deadline:\n- absent/unknown: no way out: retry-same-key takes retry, which no rule \
              decides here\n- placed/unknown: a way out with no deadline, by retry-same-key\nWays \
@@ -359,8 +382,9 @@ async fn evidence_that_does_not_read_is_told_as_not_known() {
     says(
         &told,
         &[
-            "Evidence: the evidence file does not read, so what is verified of the 20 targets \
-             (rules, invariants and ways out) is not known, which is not unverified.\n- \
+            "Evidence: the evidence file does not read, so what is verified of the 17 targets \
+             (rules that expect something, invariants and ways out) is not known, which is not \
+             unverified.\n- \
              evidence problem: ",
             "Mutations: how they ended is not known.",
         ],

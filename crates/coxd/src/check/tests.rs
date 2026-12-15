@@ -469,6 +469,55 @@ wrote traces/order-late-retry.check.json
 }
 
 #[test]
+fn a_trace_that_meets_an_impossible_cell_is_a_non_conformant_record_of_a_rule_that_is_no_target() {
+    let retried_first = r#"{
+      "title": "A retry with nothing sent before",
+      "actors": [{ "id": "client" }, { "id": "api" }],
+      "facts": [{ "id": "order", "effect": "commit" }],
+      "start": { "truth": { "order": "absent" } },
+      "contract": { "name": "order", "state": { "fact": "order" },
+        "view": { "of": "client", "none": "none", "unknown": "unknown" },
+        "events": { "retry": { "does": "retry *" } } },
+      "steps": [
+        { "by": "client", "does": "retry POST /orders",
+          "sends": [{ "id": "req1", "to": "api", "says": "POST /orders" }], "believes": { "order": { "pending": {} } } }
+      ]
+    }"#;
+    let project = Project::with(&[
+        ("contracts/order.json", CONTRACT),
+        ("traces/retried-first.json", retried_first),
+    ]);
+    let drawn = || match crate::contract::told_in(&project.0, "order", None, None).told {
+        crate::contract::Told::Drawn { contract, .. } => *contract,
+        other => panic!("the contract is not drawn: {other:?}"),
+    };
+    let before = drawn().summary;
+
+    let checked = project.checked(&of("retried-first"));
+
+    assert_eq!(checked.verdict, Judged::NonConformant);
+    assert!(
+        project.records()[0].starts_with(
+            r#"{ "for": "retry-needs-a-first", "verdict": "non_conformant", "trace": "retried-first""#
+        ),
+        "{:?}",
+        project.records()
+    );
+    let contract = drawn();
+    // The breach is counted, and the rule is still nothing to verify.
+    assert_eq!(contract.summary.targets, before.targets);
+    assert_eq!(contract.summary.unverified, before.unverified);
+    assert_eq!(contract.summary.records.unwrap().non_conformant, 1);
+    let rule = contract
+        .rules
+        .iter()
+        .find(|rule| rule.id == "retry-needs-a-first")
+        .unwrap();
+    assert_eq!(rule.proof.owed, crate::contract::Owed::Nothing);
+    assert_eq!(rule.proof.records.len(), 1);
+}
+
+#[test]
 fn the_same_check_again_writes_no_file() {
     let project = Project::order();
     project.write("contracts/order.evidence.json", EVIDENCE);

@@ -2114,9 +2114,15 @@ two branches merge:
 A record's verdict or result is a finding: it is what a check found,
 and Cox shows it as written. A `non_conformant` record is a finding,
 not a problem, and the contract is drawn with it. Write `inconclusive`
-when a check cannot tell, and write no record rather than guess. A rule,
-an invariant or a way out with no record is unverified, and a mutation
-with no record counts as not run. A record that does not read, or that
+when a check cannot tell, and write no record rather than guess. The
+targets of evidence are the rules that `expect` something, the
+invariants and the ways out. A target with no record is unverified, and
+a mutation with no record counts as not run. A rule that says
+`impossible` is not a target, because no check can show what never
+happens: it is counted neither among the targets nor as unverified. A
+checked trace that meets one of its cells writes a `non_conformant`
+record for the rule, and that record is shown and counted as any
+other. A record that does not read, or that
 is for an id the contract does not have, is told with where it is, and
 the other records still count. When the whole file does not read, the
 page says that the evidence is not known. It does not say that every

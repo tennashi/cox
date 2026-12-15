@@ -189,12 +189,16 @@ fn the_sample_is_counted_cell_by_cell() {
             started: true,
         }
     );
-    assert_eq!(summary.targets, 20);
-    assert_eq!(summary.unverified, Some(13));
+    // The three rules that say impossible are no targets.
+    assert_eq!(summary.targets, 17);
+    assert_eq!(summary.unverified, Some(10));
     // Each target says whether it is one of them: a rule with a record,
     // and one with none.
-    assert!(!rule(&contract, "place-new").proof.unverified);
-    assert!(rule(&contract, "cancel-placed").proof.unverified);
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::Recorded);
+    assert_eq!(
+        rule(&contract, "cancel-placed").proof.owed,
+        Owed::Unverified
+    );
     // In no repository, no record is known to be fresh.
     assert_eq!(
         summary.records,
@@ -543,7 +547,7 @@ fn every_verdict_of_a_target_is_kept_apart() {
     );
     // The record for two ids counts for each.
     assert_eq!(contract.summary.records.unwrap().non_conformant, 3);
-    assert_eq!(contract.summary.unverified, Some(18));
+    assert_eq!(contract.summary.unverified, Some(15));
     assert_eq!(
         serde_json::to_value(&proof.records[0]).unwrap(),
         json!({
@@ -646,7 +650,7 @@ fn records_that_do_not_read_and_orphans_are_told_and_the_rest_counts() {
         );
     }
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
-    assert_eq!(contract.summary.unverified, Some(19));
+    assert_eq!(contract.summary.unverified, Some(16));
 }
 
 #[test]
@@ -661,7 +665,7 @@ fn evidence_that_does_not_read_is_not_known_not_unverified() {
     assert_eq!(contract.summary.records, None);
     assert_eq!(contract.summary.unverified, None);
     assert_eq!(contract.summary.mutations, None);
-    assert!(!rule(&contract, "place-new").proof.unverified);
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::NotKnown);
     // What the contract says alone is told all the same.
     assert_eq!(contract.summary.cells.all, 72);
     let Glance::Reads {
@@ -872,6 +876,34 @@ fn freshness_that_cannot_be_told_is_unknown() {
     assert!(
         matches!(fresh(&project, "place-new"), Fresh::Unknown { ref why } if why.starts_with("nothing is watched"))
     );
+}
+
+#[test]
+fn a_rule_that_says_impossible_is_no_target() {
+    let contract = order_with(&json!([]));
+    let impossible: Vec<&Rule> = contract
+        .rules
+        .iter()
+        .filter(|rule| matches!(rule.decided, Decided::Impossible { .. }))
+        .collect();
+    assert_eq!(impossible.len(), 3);
+    assert!(
+        impossible
+            .iter()
+            .all(|rule| rule.proof.owed == Owed::Nothing)
+    );
+    let targets = contract.rules.len() - impossible.len()
+        + contract.invariants.len()
+        + contract.recovery.paths.len();
+    assert_eq!(contract.summary.targets, targets);
+    assert_eq!(contract.summary.unverified, Some(targets));
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::Unverified);
+
+    let recorded = order_with(&json!([
+        { "for": "place-new", "verdict": "conformant", "test": "a" }
+    ]));
+    assert_eq!(recorded.summary.unverified, Some(targets - 1));
+    assert_eq!(rule(&recorded, "place-new").proof.owed, Owed::Recorded);
 }
 
 #[test]
@@ -1585,7 +1617,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
                     non_conformant: 1,
                     inconclusive: 1,
                 }),
-                unverified: Some(13),
+                unverified: Some(10),
                 unknowns: Unknowns {
                     reached: 2,
                     out: 2,
@@ -1823,8 +1855,8 @@ fn the_format_s_examples_read_as_it_says() {
     assert_eq!(contract.evidence.records, 2);
     assert_eq!(contract.evidence.problems, Vec::<String>::new());
     assert_eq!(contract.evidence.orphans, Vec::new());
-    assert_eq!(contract.summary.targets, 6);
-    assert_eq!(contract.summary.unverified, Some(5));
+    assert_eq!(contract.summary.targets, 5);
+    assert_eq!(contract.summary.unverified, Some(4));
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
     assert_eq!(contract.summary.mutations.unwrap().killed, 1);
     assert_eq!(
@@ -1918,7 +1950,7 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
     assert_eq!(example.evidence.problems, [] as [String; 0]);
     let records = summary.records.unwrap();
     assert_eq!((records.conformant, records.inconclusive), (1, 1));
-    assert_eq!(summary.unverified, Some(4));
+    assert_eq!(summary.unverified, Some(3));
     assert_eq!(summary.mutations.unwrap().killed, 1);
 }
 
