@@ -1529,6 +1529,53 @@ fn the_format_s_examples_read_as_it_says() {
 }
 
 #[test]
+fn the_contract_the_configuration_documents_reads_as_it_says() {
+    let document = include_str!("../../../../docs/configuration.md");
+    let (_, contracts) = document.split_once("\n### Contracts\n").unwrap();
+    let (contracts, _) = contracts.split_once("\n### ").unwrap();
+    let examples: Vec<&str> = contracts
+        .split("```json\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+        .collect();
+    let [contract, evidence] = examples.as_slice() else {
+        panic!("the document has a contract and its evidence: {examples:?}");
+    };
+    let project = Project::with(&[
+        ("contracts/example.json", contract),
+        ("contracts/example.evidence.json", evidence),
+    ]);
+
+    let example = project.drawn("example");
+    let summary = &example.summary;
+    // The counts the document gives of it.
+    assert_eq!(
+        summary.cells,
+        Cells {
+            all: 18,
+            decided: 3,
+            impossible: 2,
+            undecided: 13,
+            undecided_reached: 5,
+        }
+    );
+    let reached: Vec<String> = example
+        .matrix
+        .rows
+        .iter()
+        .filter(|row| row.reached)
+        .map(|row| format!("{}/{}", row.state, row.view))
+        .collect();
+    assert_eq!(reached, ["absent/none", "placed/unknown", "placed/placed"]);
+    assert_eq!(example.evidence.is, EvidenceIs::Read);
+    assert_eq!(example.evidence.problems, [] as [String; 0]);
+    let records = summary.records.unwrap();
+    assert_eq!((records.conformant, records.inconclusive), (1, 1));
+    assert_eq!(summary.unverified, Some(4));
+    assert_eq!(summary.mutations.unwrap().killed, 1);
+}
+
+#[test]
 fn the_page_is_the_files_of_its_folder() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/contract");
     let mut files: Vec<String> = std::fs::read_dir(folder)
