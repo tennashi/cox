@@ -132,6 +132,13 @@ fn order_with(records: &Value) -> Contract {
     .drawn("order")
 }
 
+fn node(id: &str, name: &str) -> Node {
+    Node {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
 fn rule<'c>(contract: &'c Contract, id: &str) -> &'c Rule {
     match contract.at(id) {
         Some(Shown::Rule(rule)) => rule,
@@ -175,11 +182,16 @@ fn the_sample_is_counted_cell_by_cell() {
         Situations {
             all: 12,
             reached: 5,
+            unreached: 7,
             started: true,
         }
     );
     assert_eq!(summary.targets, 20);
     assert_eq!(summary.unverified, Some(13));
+    // Each target says whether it is one of them: a rule with a record,
+    // and one with none.
+    assert!(!rule(&contract, "place-new").proof.unverified);
+    assert!(rule(&contract, "cancel-placed").proof.unverified);
     // In no repository, no record is known to be fresh.
     assert_eq!(
         summary.records,
@@ -256,6 +268,7 @@ fn the_rules_reach_the_situations_they_lead_to() {
         Situations {
             all: 12,
             reached: 12,
+            unreached: 0,
             started: false,
         }
     );
@@ -396,6 +409,7 @@ fn a_way_out_is_checked_in_every_state_behind_the_view() {
             to: Some(At {
                 state: "absent".to_owned(),
                 view: "none".to_owned(),
+                unknown: false,
             }),
         }
     );
@@ -586,6 +600,7 @@ fn evidence_that_does_not_read_is_not_known_not_unverified() {
     assert_eq!(contract.summary.records, None);
     assert_eq!(contract.summary.unverified, None);
     assert_eq!(contract.summary.mutations, None);
+    assert!(!rule(&contract, "place-new").proof.unverified);
     // What the contract says alone is told all the same.
     assert_eq!(contract.summary.cells.all, 72);
     let Glance::Reads {
@@ -991,14 +1006,14 @@ fn the_kept_writers_tell_the_drift_of_the_states_named_and_what_to_watch() {
             name: "Orders table".to_owned(),
             writers: vec![
                 WriterNote {
-                    node: "orders".to_owned(),
-                    owner: Some("orders".to_owned()),
+                    node: node("orders", "Orders service"),
+                    owner: Some(node("orders", "Orders service")),
                     listed: true,
                     files: vec!["directories/shop/lib/store.ts".to_owned()],
                 },
                 WriterNote {
-                    node: "web".to_owned(),
-                    owner: Some("web".to_owned()),
+                    node: node("web", "Web page"),
+                    owner: Some(node("web", "Web page")),
                     listed: false,
                     files: vec!["directories/shop/lib/web.ts".to_owned()],
                 },
@@ -1360,9 +1375,9 @@ fn what_is_told_is_what_the_page_reads() {
                 { "is": "impossible", "rule": "retry-needs-a-first" },
                 { "is": "undecided" },
                 { "is": "decided", "rule": "lost-before-commit",
-                  "next": { "state": "absent", "view": "unknown" }, "unknown": true },
+                  "next": { "state": "absent", "view": "unknown", "unknown": true } },
                 { "is": "decided", "rule": "lost-after-commit",
-                  "next": { "state": "placed", "view": "unknown" }, "unknown": true }
+                  "next": { "state": "placed", "view": "unknown", "unknown": true } }
             ]
         })
     );

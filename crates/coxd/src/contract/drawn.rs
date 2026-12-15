@@ -111,6 +111,8 @@ pub struct Cells {
 pub struct Situations {
     pub all: usize,
     pub reached: usize,
+    /// Those the rules do not reach, which the table folds away.
+    pub unreached: usize,
     /// Whether the contract says where it starts: without, every
     /// situation counts as reached.
     pub started: bool,
@@ -170,16 +172,8 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Cell {
-    Decided {
-        rule: String,
-        next: At,
-        /// It leads to an unknown situation.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        unknown: bool,
-    },
-    Impossible {
-        rule: String,
-    },
+    Decided { rule: String, next: At },
+    Impossible { rule: String },
     Undecided,
 }
 
@@ -188,6 +182,9 @@ pub enum Cell {
 pub struct At {
     pub state: String,
     pub view: String,
+    /// Whether the asking party cannot tell there how its request went.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
 }
 
 /// The situations a rule or a way out is about: what is left out is
@@ -241,6 +238,10 @@ pub struct Next {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Proof {
     pub tally: Tally,
+    /// Whether no current record is of it, in evidence that reads:
+    /// where the evidence does not read, this is not known, and not
+    /// said.
+    pub unverified: bool,
     /// Its records: the current ones first, then the earlier runs of
     /// the same checks, which are not counted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -395,7 +396,7 @@ pub struct Mutation {
     pub protects: Vec<Protected>,
     /// The tests that should fail with the guard broken.
     pub fail: Vec<String>,
-    /// Whether a current record says how it ended.
+    /// Whether a current record is of it: one may say `not_run` too.
     pub run: bool,
     pub tally: Outcomes,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -502,11 +503,19 @@ pub struct StateNote {
     pub writers: Vec<WriterNote>,
 }
 
+/// A node of the Map: its id, and its name as the Map names it, or
+/// its id again where the Map's vocabulary does not read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Node {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WriterNote {
-    pub node: String,
+    pub node: Node,
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
+    pub owner: Option<Node>,
     pub listed: bool,
     /// The files it writes the state in, as the Map has them, from the
     /// project's folder.
@@ -782,6 +791,7 @@ fn at(table: &Table, at: Situation) -> At {
     At {
         state: table.states[at.state.0].id.clone(),
         view: table.views[at.view.0].id.clone(),
+        unknown: table.is_unknown(at),
     }
 }
 
@@ -844,7 +854,6 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>) -> Matrix {
                                     Cell::Decided {
                                         rule: id,
                                         next: at(table, next),
-                                        unknown: table.is_unknown(next),
                                     }
                                 }
                                 Decision::Impossible { .. } => Cell::Impossible { rule: id },
@@ -930,6 +939,8 @@ fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
     let named: BTreeSet<&str> = table.states_named(Some(item)).collect();
     Proof {
         tally,
+        unverified: !matches!(drawing.evidence, Evidence::Unreadable { .. })
+            && !records.iter().any(|record| record.current),
         records,
         guarded_by: table
             .mutations
@@ -1114,11 +1125,15 @@ fn map_note(drawing: &Drawing<'_>, mapped: &Mapped<'_>) -> MapNote {
             Some(StateNote {
                 id: (*id).to_owned(),
                 name: state.name.clone(),
-                writers: state.writers.iter().map(writer_note).collect(),
+                writers: state
+                    .writers
+                    .iter()
+                    .map(|writer| writer_note(drawing.atlas, writer))
+                    .collect(),
             })
         })
         .collect();
-    let told = matches!(mapped.is, MapIs::Current | MapIs::Behind | MapIs::NoState);
+    let told = matches!(mapped.is, MapIs::Current | MapIs::Behind);
     let drift = told.then(|| {
         let mut all: Vec<Drift> = Vec::new();
         for id in &named {
@@ -1177,12 +1192,16 @@ fn map_note(drawing: &Drawing<'_>, mapped: &Mapped<'_>) -> MapNote {
     }
 }
 
-fn writer_note(writer: &crate::map::writers::Writer) -> WriterNote {
+fn writer_note(atlas: &Atlas, writer: &crate::map::writers::Writer) -> WriterNote {
     let mut files: Vec<String> = writer.sites.iter().map(|site| site.file.clone()).collect();
     files.dedup();
+    let named = |id: &String| Node {
+        id: id.clone(),
+        name: atlas.node(id).unwrap_or(id).to_owned(),
+    };
     WriterNote {
-        node: writer.node.clone(),
-        owner: writer.owner.clone(),
+        node: named(&writer.node),
+        owner: writer.owner.as_ref().map(named),
         listed: writer.listed,
         files,
     }
@@ -1230,17 +1249,14 @@ fn summary(
         .chain(recovery.paths.iter().map(|path| &path.proof))
         .collect();
     let mut records = Tally::default();
-    let mut unverified = 0;
     for proof in &proofs {
         records.conformant += proof.tally.conformant;
         records.non_conformant += proof.tally.non_conformant;
         records.inconclusive += proof.tally.inconclusive;
         records.stale += proof.tally.stale;
         records.freshness_unknown += proof.tally.freshness_unknown;
-        if !proof.records.iter().any(|record| record.current) {
-            unverified += 1;
-        }
     }
+    let unverified = proofs.iter().filter(|proof| proof.unverified).count();
     let mut outcomes = Outcomes::default();
     for mutation in mutations {
         outcomes.killed += mutation.tally.killed;
@@ -1268,6 +1284,7 @@ fn summary(
         situations: Situations {
             all: matrix.rows.len(),
             reached: matrix.rows.iter().filter(|row| row.reached).count(),
+            unreached: matrix.rows.iter().filter(|row| !row.reached).count(),
             started,
         },
         unknowns,

@@ -1019,7 +1019,7 @@ fn proof_said(contract: &Contract, proof: &Proof) -> String {
     let mut text = String::new();
     if contract.summary.records.is_none() {
         text.push_str("\nNot known: the evidence file does not read.");
-    } else if proof.records.iter().all(|record| !record.current) {
+    } else if proof.unverified {
         text.push_str("\nUnverified: no record is of it.");
     }
     for record in &proof.records {
@@ -1186,16 +1186,16 @@ fn situation_said(contract: &Contract, row: &Row) -> String {
     );
     for (cell, event) in row.cells.iter().zip(&contract.matrix.events) {
         let _ = match cell {
-            Cell::Decided {
-                rule,
-                next,
-                unknown,
-            } => write!(
+            Cell::Decided { rule, next } => write!(
                 text,
                 "\n- on {}: {rule}, then {}{}",
                 event.id,
                 situation(next),
-                if *unknown { ", which is unknown" } else { "" }
+                if next.unknown {
+                    ", which is unknown"
+                } else {
+                    ""
+                }
             ),
             Cell::Impossible { rule } => {
                 write!(text, "\n- on {}: impossible, by {rule}", event.id)
