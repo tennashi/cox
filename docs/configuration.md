@@ -30,7 +30,8 @@ cox [--stage <url>] [--home <dir>] [--data <dir>] [<agent command>]
 
 `cox --check` opens no window and needs no Cox running. It checks a
 trace of the project in the folder it is started in, as a test script
-or CI runs it. See
+or CI runs it. `cox-check` is the same check as a small program of its
+own, which a CI image builds without what the window needs. See
 [Checking traces against contracts](#checking-traces-against-contracts).
 
 ```sh
@@ -1795,6 +1796,24 @@ agent's `record_mutation` tool does the same.
 
 The summary is on the standard output. A script that treats only a
 breach as a failure tests for 1.
+
+`cox-check` is the same check as a program of its own, for a machine
+that only checks, as a CI image. It takes what follows `--check`,
+prints the same summary, writes the same files and ends with the same
+status. Only the name it calls itself by differs, in its usage and
+before the reason of a refusal. It is built from the `coxd` crate
+alone, so the machine that builds it needs Rust and a C compiler, and
+none of the system libraries the window links, nor CEF. In a checkout
+of Cox:
+
+```sh
+cargo install --locked --path crates/coxd --bin cox-check
+cox-check order-retry
+```
+
+`cargo build --release -p coxd --bin cox-check` builds it as
+`target/release/cox-check` instead. `cargo xtask install` does not
+install it.
 
 The runs of this section are fixtures of Cox's tests, in
 [`crates/coxd/src/trace/fixtures`](../crates/coxd/src/trace/fixtures):

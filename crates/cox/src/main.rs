@@ -119,7 +119,7 @@ fn main() -> ExitCode {
         // `coxd::raw::page`), which keeps no file.
         Mode::ReadPage(url) => coxd::raw::page::run(&url),
         // In the folder it is started in, with no window and no coxd.
-        Mode::Check(args) => coxd::check::cli::run(&args),
+        Mode::Check(args) => coxd::check::cli::Program::COX.run(&args),
         Mode::Waiting { behind } => cox::waiting::run(behind),
         Mode::Usage => {
             println!("{}", app::USAGE);
