@@ -213,3 +213,22 @@ async fn only_the_first_marked_steps_are_told_with_how_many_more_the_page_marks(
     assert!(told.contains(" more, which the page marks"), "{told}");
     assert!(listed > MARKS_TOLD, "{told}");
 }
+
+#[tokio::test]
+async fn a_first_step_at_the_starts_time_is_in_a_known_order() {
+    let trace = r#"{
+      "title": "t",
+      "time": { "unit": "ms" },
+      "actors": [{ "id": "a", "name": "A" }],
+      "facts": [{ "id": "f", "name": "F" }],
+      "start": { "at": 0, "truth": { "f": "x" } },
+      "steps": [{ "by": "a", "does": "first", "at": 0 }]
+    }"#;
+    let project = project(&[("same.json", trace)]);
+    let (answered, _) = shown(&project, json!({ "trace": "same" })).await;
+    let told = answered.unwrap();
+    assert!(
+        !told.contains("Order uncertain"),
+        "the start is before every step:\n{told}"
+    );
+}

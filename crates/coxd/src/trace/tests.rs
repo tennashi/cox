@@ -1326,3 +1326,27 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
         &told(&alone.0, "order-alone", None),
     );
 }
+
+#[test]
+fn the_start_is_before_a_first_step_of_the_same_time() {
+    let trace = r#"{
+      "title": "t",
+      "time": { "unit": "ms" },
+      "actors": [{ "id": "a", "name": "A" }, { "id": "b", "name": "B" }],
+      "facts": [{ "id": "f", "name": "F" }],
+      "start": { "at": 0, "truth": { "f": "x" } },
+      "steps": [
+        { "by": "a", "does": "first", "at": 0 },
+        { "by": "b", "does": "second", "at": 0 }
+      ]
+    }"#;
+    let project = Project::with(&[("traces/same.json", trace)]);
+    let drawn = project.drawn("same");
+    let uncertain: Vec<&[usize]> = drawn
+        .steps
+        .iter()
+        .map(|step| step.uncertain_with.as_slice())
+        .collect();
+    assert_eq!(uncertain, [&[][..], &[2], &[1]]);
+    assert!(!drawn.steps[0].uncertain);
+}

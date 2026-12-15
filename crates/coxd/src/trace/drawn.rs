@@ -567,7 +567,7 @@ pub(super) fn finish(sheet: Sheet, atlas: &Atlas) -> Trace {
 /// mark it for.
 fn steps(sheet: &Sheet, bands: &[Band], atlas: &Atlas) -> Vec<Step> {
     let unordered: Vec<bool> = (0..sheet.steps.len())
-        .map(|n| n > 0 && unordered(sheet, n))
+        .map(|n| unordered(sheet, n))
         .collect();
     sheet
         .steps
@@ -697,8 +697,12 @@ fn believed(belief: &Belief, truth: Option<Truth<'_>>, time: Option<&Interval>) 
 /// Whether which of the step `n` and the step before it came first is
 /// not known: both have times, which overlap, and nothing else orders
 /// them, as one actor taking both does, or a message one sends that the
-/// other receives or loses.
+/// other receives or loses. The start, step 0, is before every step,
+/// whatever its time.
 pub(super) fn unordered(sheet: &Sheet, n: usize) -> bool {
+    if n < 2 {
+        return false;
+    }
     let (before, step) = (&sheet.steps[n - 1], &sheet.steps[n]);
     let (Some(earlier), Some(later)) = (&before.time, &step.time) else {
         return false;

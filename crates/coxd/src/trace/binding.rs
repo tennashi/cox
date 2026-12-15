@@ -589,7 +589,7 @@ pub(super) fn observe(sheet: &Sheet, binding: &Binding) -> (Vec<Seen>, Vec<Carri
                     .as_ref()
                     .filter(|_| clock == Clock::Millis)
                     .map(|time| (millis(time.earliest), millis(time.latest))),
-                unordered: n > 0 && unordered(sheet, n),
+                unordered: unordered(sheet, n),
                 truth: truth.and_then(|truth| truth.get(n).cloned().flatten()),
                 belief: match believed.and_then(|beliefs| beliefs.get(n)) {
                     None | Some(Belief::None) => Believed::Nothing,
