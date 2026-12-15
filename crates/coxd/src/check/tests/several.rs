@@ -1047,3 +1047,31 @@ two-clients through 2 bindings: non_conformant
         .collect();
     assert_eq!(reasons, ["one-order-per-key is violated, as given."; 2]);
 }
+
+#[test]
+fn a_check_out_of_date_names_the_contracts_that_changed_of_several() {
+    let project = two_contracts();
+    project.checked(&of("two-clients"));
+    let stands = || project.drawn("two-clients").check.unwrap().stands;
+    assert_eq!(stands(), crate::trace::Stands::Current);
+
+    let refund = project.text("contracts/refund.json");
+    project.write("contracts/refund.json", &format!("{refund}\n"));
+    assert_eq!(
+        stands(),
+        crate::trace::Stands::Stale {
+            trace: false,
+            contract: true,
+            contracts: vec!["refund".to_owned()],
+        }
+    );
+    project.write("contracts/order.json", &format!("{CONTRACT}\n"));
+    assert_eq!(
+        stands(),
+        crate::trace::Stands::Stale {
+            trace: false,
+            contract: true,
+            contracts: vec!["order".to_owned(), "refund".to_owned()],
+        }
+    );
+}

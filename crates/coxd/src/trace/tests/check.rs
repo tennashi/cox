@@ -232,7 +232,8 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
         check.stands,
         Stands::Stale {
             trace: true,
-            contract: false
+            contract: false,
+            contracts: Vec::new(),
         }
     );
     assert_eq!(check.is, Some(Judged::NonConformant));
@@ -255,7 +256,8 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
         trace.check.as_ref().unwrap().stands,
         Stands::Stale {
             trace: false,
-            contract: true
+            contract: true,
+            contracts: Vec::new(),
         }
     );
     assert_eq!(marks(&trace), CHECKED);
@@ -266,7 +268,8 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
         stands(&project),
         Stands::Stale {
             trace: true,
-            contract: true
+            contract: true,
+            contracts: Vec::new(),
         }
     );
 }
@@ -305,7 +308,8 @@ fn a_check_seen_through_a_lens_is_stale_once_the_lens_changed() {
         project.drawn("order-retry").check.unwrap().stands,
         Stands::Stale {
             trace: true,
-            contract: false
+            contract: false,
+            contracts: Vec::new(),
         }
     );
 }
@@ -900,7 +904,8 @@ fn the_list_says_each_traces_check_beside_its_own_verdict() {
             is: Some(Judged::NonConformant),
             stands: Stands::Stale {
                 trace: false,
-                contract: true
+                contract: true,
+                contracts: Vec::new(),
             },
         })
     );

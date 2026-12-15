@@ -310,11 +310,20 @@ fn checked(check: &Check) -> String {
     };
     let _ = match &check.stands {
         Stands::Current => Ok(()),
-        Stands::Stale { trace, contract } => {
+        Stands::Stale {
+            trace,
+            contract,
+            contracts,
+        } => {
+            let named = match contracts.as_slice() {
+                [] => "the contract".to_owned(),
+                [one] => format!("the contract {one}"),
+                [all @ .., last] => format!("the contracts {} and {last}", all.join(", ")),
+            };
             let changed = match (trace, contract) {
-                (true, true) => "the trace and the contract",
-                (true, false) => "the trace",
-                _ => "the contract",
+                (true, true) => format!("the trace and {named}"),
+                (true, false) => "the trace".to_owned(),
+                _ => named,
             };
             write!(
                 text,

@@ -200,10 +200,17 @@ export function head(told, goTo) {
 }
 
 // Why a check's file no longer stands, in the words coxd gave.
+/** `a`, `a and b`, `a, b and c`. */
+function listed(all) {
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0];
+}
+
 export function outOfDate(stands) {
   if (stands?.is === "stale") {
-    const changed =
-      stands.trace && stands.contract ? "the trace and the contract" : stands.trace ? "the trace" : "the contract";
+    const named = stands.contracts?.length
+      ? `the contract${stands.contracts.length > 1 ? "s" : ""} ${listed(stands.contracts)}`
+      : "the contract";
+    const changed = stands.trace && stands.contract ? `the trace and ${named}` : stands.trace ? "the trace" : named;
     return `Out of date: ${changed} changed since. Check it again.`;
   }
   if (stands?.is === "unknown") return `Whether it still stands cannot be told: ${stands.why}.`;

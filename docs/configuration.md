@@ -1831,8 +1831,9 @@ that, and a step says whose binding found what there. The list
 of traces shows each trace's check too, as a second, smaller chip under
 the trace's own verdict. The check
 is out of date once the trace, its lens or the contract changes, since
-its hashes no longer match. The page then says which changed, and
-draws the verdict without its color. Check the trace again to renew
+its hashes no longer match. The page then says which changed, and of
+a trace bound to more than one contract which contract, and draws the
+verdict without its color. Check the trace again to renew
 it.
 
 A history is what the real parts logged, taken in as a trace of Cox's

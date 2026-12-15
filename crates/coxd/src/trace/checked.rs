@@ -205,7 +205,14 @@ pub enum Stands {
     /// The trace, its lens and the contract are as they were checked.
     Current,
     /// One of them changed since.
-    Stale { trace: bool, contract: bool },
+    Stale {
+        trace: bool,
+        contract: bool,
+        /// Of a trace bound more than once, the contracts that changed,
+        /// as `show_contract` takes them, each once.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        contracts: Vec<String>,
+    },
     /// It cannot be told: the file does not read, or the contract's is
     /// gone.
     Unknown { why: String },
@@ -234,6 +241,7 @@ pub(super) fn shown(
     let parts = check.parts();
     let trace = check.trace() != read;
     let mut changed = false;
+    let mut contracts: Vec<String> = Vec::new();
     let mut gone = None;
     // Named as `show_contract` takes it, as the check told it, with the
     // Contracts page's address of it when the project has it.
@@ -245,7 +253,14 @@ pub(super) fn shown(
             None => (part.contract.name.clone(), None),
         });
         match found.and_then(|(file, _)| std::fs::read(file).ok()) {
-            Some(bytes) => changed |= sha256(&bytes) != part.contract.sha256,
+            Some(bytes) if sha256(&bytes) != part.contract.sha256 => {
+                changed = true;
+                let name = &named[named.len() - 1].0;
+                if parts.len() > 1 && !contracts.contains(name) {
+                    contracts.push(name.clone());
+                }
+            }
+            Some(_) => {}
             None => gone = gone.or(Some(&part.contract.name)),
         }
     }
@@ -256,6 +271,7 @@ pub(super) fn shown(
         None if trace || changed => Stands::Stale {
             trace,
             contract: changed,
+            contracts,
         },
         None => Stands::Current,
     };

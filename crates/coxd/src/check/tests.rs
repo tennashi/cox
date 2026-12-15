@@ -623,7 +623,8 @@ fn a_check_stands_until_its_trace_or_its_contract_changes() {
         stands(),
         Stands::Stale {
             trace: false,
-            contract: true
+            contract: true,
+            contracts: Vec::new(),
         }
     );
     let trace = project.text("traces/order-late-retry.json");
@@ -635,7 +636,8 @@ fn a_check_stands_until_its_trace_or_its_contract_changes() {
         stands(),
         Stands::Stale {
             trace: true,
-            contract: true
+            contract: true,
+            contracts: Vec::new(),
         }
     );
     // Checked again, as it is kept now, it stands again.
