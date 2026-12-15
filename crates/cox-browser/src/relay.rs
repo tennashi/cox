@@ -41,7 +41,7 @@ mod driven;
 mod scope;
 mod seen;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -59,7 +59,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use self::devtools::{browser_endpoint, config, find_tab};
+use self::devtools::{browser_endpoint, config, find_tabs};
 pub use self::driven::Drives;
 use self::driven::{Driven, STILL_EVERY};
 use self::scope::{Ask, Reply, Request, Said, Scope, let_go};
@@ -129,12 +129,32 @@ pub struct Known {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct KnownPage {
     pub(super) page: String,
-    /// The tab that holds the page, if the browser has tabs.
-    pub(super) tab: Option<String>,
+    pub(super) tab: Tab,
     /// Whether the page was open before it was the chat's, as one the
     /// human hands to the chat: the browser told of it then, so the
     /// relay tells the agent of it itself.
     pub(super) handed: bool,
+}
+
+/// The tab that holds a page, as the relay knows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Tab {
+    /// Not found yet, as when the browser did not answer in time: the
+    /// relay searches again now and then, for as long as the page is the
+    /// chat's.
+    Searching,
+    /// The browser has no tabs: the agent reaches the page itself.
+    None,
+    Is(String),
+}
+
+impl Tab {
+    pub(super) fn id(&self) -> Option<&String> {
+        match self {
+            Self::Is(tab) => Some(tab),
+            Self::Searching | Self::None => None,
+        }
+    }
 }
 
 impl Known {
@@ -275,8 +295,15 @@ const ASK_EVERY: Duration = Duration::from_millis(250);
 /// on the agent's connection.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long the relay looks for the tab that holds the page.
+/// How long the relay looks for the tabs that hold the pages, each time.
 const TAB_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the relay waits to search again for the tabs it did not find,
+/// at first; it waits twice as long each time after, up to
+/// [`SEARCH_AGAIN_AT_MOST`].
+const SEARCH_AGAIN: Duration = Duration::from_millis(250);
+
+const SEARCH_AGAIN_AT_MOST: Duration = Duration::from_secs(8);
 
 /// How long the relay waits to know the pages that are opening.
 const OPENING_TIMEOUT: Duration = PAGE_TIMEOUT.saturating_add(TAB_TIMEOUT);
@@ -343,6 +370,8 @@ async fn serve(
     mut stopped: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::from_std(listener)?;
+    let (named, to_search) = unbounded_channel();
+    tokio::spawn(search_tabs(devtools_port, Arc::clone(&known), to_search));
     loop {
         tokio::select! {
             _ = &mut stopped => return Ok(()),
@@ -357,51 +386,125 @@ async fn serve(
                     }
                 });
             }
-            Some(Find { page, handed }) = to_find.recv() => {
+            Some(find) = to_find.recv() => {
                 let known = Arc::clone(&known);
+                let named = named.clone();
                 tokio::spawn(async move {
-                    let found = find_page(devtools_port, page).await;
-                    known.send_modify(|known| {
-                        if !handed {
-                            known.opening -= 1;
+                    let Find { page, handed } = find;
+                    match name(page).await {
+                        Some(page) => {
+                            let _ = named.send(Named { page, handed });
                         }
-                        known.pages.extend(
-                            found.map(|(page, tab)| KnownPage { page, tab, handed }),
-                        );
-                    });
+                        None if !handed => known.send_modify(|known| known.opening -= 1),
+                        None => {}
+                    }
                 });
             }
         }
     }
 }
 
-/// The page `page` turns out to be once CEF has named it, with the tab
-/// that holds it, or `None` when CEF named none in time.
-async fn find_page(devtools_port: u16, mut page: TargetId) -> Option<(String, Option<String>)> {
-    let page = match tokio::time::timeout(PAGE_TIMEOUT, page.wait_for(Option::is_some)).await {
-        Ok(Ok(page)) => page.clone()?,
-        Ok(Err(_)) => return None,
+/// The page `page` turns out to be once CEF has named it, or `None` when
+/// CEF named none in time.
+async fn name(mut page: TargetId) -> Option<String> {
+    match tokio::time::timeout(PAGE_TIMEOUT, page.wait_for(Option::is_some)).await {
+        Ok(Ok(page)) => page.clone(),
+        Ok(Err(_)) => None,
         Err(_) => {
             tracing::warn!("CEF did not name a page in time, so its agent does not see it");
-            return None;
-        }
-    };
-    let tab = tokio::time::timeout(TAB_TIMEOUT, async {
-        find_tab(&browser_endpoint(devtools_port).await?, &page).await
-    })
-    .await;
-    let tab = match tab {
-        Ok(Ok(tab)) => tab,
-        Ok(Err(error)) => {
-            tracing::warn!("no tab found for a page, so its agent gets the page alone: {error:#}");
             None
         }
-        Err(_) => {
-            tracing::warn!("no tab found for a page in time, so its agent gets the page alone");
-            None
+    }
+}
+
+/// A page CEF named, which the relay does not know yet.
+struct Named {
+    page: String,
+    /// Whether it is handed to the chat, rather than opening.
+    handed: bool,
+}
+
+/// Searches for the tabs that hold the pages `named`, and those the relay
+/// knows whose tabs it has not found yet, all at once, on one connection:
+/// a page named is known from the first search on, found or not, and the
+/// relay searches again, ever more seldom, until each is found or gone.
+async fn search_tabs(
+    devtools_port: u16,
+    known: Arc<watch::Sender<Known>>,
+    mut named: UnboundedReceiver<Named>,
+) {
+    let mut new = Vec::new();
+    let mut again = SEARCH_AGAIN;
+    let mut failing = false;
+    loop {
+        let searching = known
+            .borrow()
+            .pages
+            .iter()
+            .any(|known| known.tab == Tab::Searching);
+        if new.is_empty() {
+            if searching {
+                tokio::select! {
+                    () = tokio::time::sleep(again) => {
+                        again = (again * 2).min(SEARCH_AGAIN_AT_MOST);
+                    }
+                    Some(page) = named.recv() => new.push(page),
+                }
+            } else {
+                let Some(page) = named.recv().await else {
+                    return;
+                };
+                new.push(page);
+                again = SEARCH_AGAIN;
+            }
         }
-    };
-    Some((page, tab))
+        while let Ok(page) = named.try_recv() {
+            new.push(page);
+        }
+        let pages: HashSet<String> = known
+            .borrow()
+            .pages
+            .iter()
+            .filter(|known| known.tab == Tab::Searching)
+            .map(|known| known.page.clone())
+            .chain(new.iter().map(|named| named.page.clone()))
+            .collect();
+        let found = tokio::time::timeout(TAB_TIMEOUT, async {
+            find_tabs(&browser_endpoint(devtools_port).await?, &pages).await
+        })
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the browser did not answer in time")));
+        let tab = |page: &str| match &found {
+            Ok(None) => Tab::None,
+            Ok(Some(tabs)) => tabs
+                .get(page)
+                .map_or(Tab::Searching, |tab| Tab::Is(tab.clone())),
+            Err(_) => Tab::Searching,
+        };
+        known.send_modify(|known| {
+            for page in &mut known.pages {
+                if page.tab == Tab::Searching {
+                    page.tab = tab(&page.page);
+                }
+            }
+            for Named { page, handed } in new.drain(..) {
+                if !handed {
+                    known.opening -= 1;
+                }
+                let tab = tab(&page);
+                known.pages.push(KnownPage { page, tab, handed });
+            }
+        });
+        // Said once a run of failed searches starts, not at each of them.
+        if let Err(error) = &found
+            && !failing
+        {
+            tracing::warn!(
+                "no tabs found for the stage's pages, so the relay searches again: {error:#}"
+            );
+        }
+        failing = found.is_err();
+    }
 }
 
 /// The scope of one connection, and the chat's pages it learns from.
@@ -828,9 +931,18 @@ mod tests {
     /// The same, with the relay telling `drives` the pages the agent
     /// drives.
     async fn connect_telling(drives: Drives) -> (Agent, Relay, watch::Sender<Option<String>>) {
+        connect_to(0, drives).await
+    }
+
+    /// The same, in front of a fake browser that hangs up on the first
+    /// `hang_ups` connections to its endpoint.
+    async fn connect_to(
+        hang_ups: usize,
+        drives: Drives,
+    ) -> (Agent, Relay, watch::Sender<Option<String>>) {
         let browser = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let devtools_port = browser.local_addr().unwrap().port();
-        tokio::spawn(fake_browser(browser));
+        tokio::spawn(fake_browser(browser, hang_ups));
         let relay = start(devtools_port, drives).unwrap();
         let (named, page) = watch::channel(Some("PAGE".to_owned()));
         relay.pages.opening().is(page);
@@ -1101,6 +1213,47 @@ mod tests {
         );
     }
 
+    /// The browser hangs up on the relay's search for the tab of `PAGE`, as
+    /// it may while the relay searches for the tabs of many pages at once:
+    /// the agent is attached to the page's tab all the same, as its tools
+    /// reach a page through its tab, and list no page without one.
+    #[tokio::test]
+    async fn the_agent_reaches_a_page_through_its_tab_though_the_first_search_for_the_tab_failed() {
+        let (mut agent, _relay, _named) = connect_to(1, Arc::new(|_: &str| {})).await;
+        assert_eq!(
+            ask(
+                &mut agent,
+                r#"{"id":0,"method":"Target.setDiscoverTargets","params":{"discover":true}}"#,
+                2
+            )
+            .await,
+            json(&[
+                r#"{"method":"Target.targetCreated","params":{"targetInfo":{"targetId":"PAGE","type":"page"}}}"#,
+                r#"{"id":0,"result":{}}"#,
+            ])
+        );
+        agent
+            .send(Message::text(
+                r#"{"id":1,"method":"Target.setAutoAttach","params":{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true}}"#,
+            ))
+            .await
+            .unwrap();
+        // The tab may be found before the agent asks or after, when the
+        // agent hears of it first.
+        let attached = json(&[
+            r#"{"method":"Target.attachedToTarget","params":{"sessionId":"s-TAB","targetInfo":{"targetId":"TAB","type":"tab"},"waitingForDebugger":false}}"#,
+        ])
+        .remove(0);
+        let mut heard = Vec::new();
+        while !heard.contains(&attached) {
+            heard.extend(hear(&mut agent, 1).await);
+        }
+        assert!(
+            heard.contains(&json(&[r#"{"id":1,"result":{}}"#])[0]),
+            "{heard:?}"
+        );
+    }
+
     /// A browser's connection, and what makes it say each message.
     fn browser_saying() -> (
         UnboundedSender<Message>,
@@ -1221,14 +1374,19 @@ mod tests {
     /// browser does, and serves each connection to the endpoint it named:
     /// the tabs `TAB`, `OTHER-TAB` and `NEW-TAB` hold the pages `PAGE`,
     /// `OTHER` and `NEW`. It answers what the relay and the agent ask about
-    /// them, and echoes the rest.
-    async fn fake_browser(listener: TcpListener) {
+    /// them, and echoes the rest. It hangs up on the first `hang_ups`
+    /// connections to its endpoint.
+    async fn fake_browser(listener: TcpListener, mut hang_ups: usize) {
         let port = listener.local_addr().unwrap().port();
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 1024];
             let peeked = socket.peek(&mut request).await.unwrap();
             if !request[..peeked].starts_with(b"GET /json/version") {
+                if hang_ups > 0 {
+                    hang_ups -= 1;
+                    continue;
+                }
                 tokio::spawn(fake_endpoint(socket));
                 continue;
             }
@@ -1340,10 +1498,14 @@ mod tests {
                 }
             }
             for message in sent {
-                socket
+                // The relay hangs up once it found what it searched for.
+                if socket
                     .send(Message::text(message.to_string()))
                     .await
-                    .unwrap();
+                    .is_err()
+                {
+                    return;
+                }
             }
         }
     }

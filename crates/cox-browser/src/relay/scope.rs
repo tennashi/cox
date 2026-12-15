@@ -113,23 +113,26 @@ impl Scope {
         self.locked.clone_from(&known.locked);
         for known in &known.pages {
             let page = &known.page;
-            if !self.pages.insert(page.clone()) {
-                continue;
-            }
+            // A tab found after its page was learned, as when the browser
+            // did not answer in time, the browser told of then, as of a
+            // page handed to the chat.
+            let late = !self.pages.insert(page.clone());
+            let tells = known.handed || late;
             // The tab first, as the browser tells of it.
-            for target in [known.tab.as_ref(), Some(page)].into_iter().flatten() {
+            for target in [known.tab.id(), Some(page)].into_iter().flatten() {
+                if self.targets.contains_key(target) {
+                    continue;
+                }
                 self.targets.insert(target.clone(), Some(page.clone()));
                 self.own.insert(target.clone(), page.clone());
-                if known.handed
-                    && let Some(info) = self.infos.get(target)
-                {
+                if tells && let Some(info) = self.infos.get(target) {
                     said.push(Said::ToAgent(
                         json!({ "method": "Target.targetCreated", "params": { "targetInfo": info } })
                             .to_string(),
                     ));
                 }
+                handed |= tells;
             }
-            handed |= known.handed;
         }
         // The browser attaches to the targets it is not attached to yet,
         // the handed page among them, as it was asked to.
@@ -493,13 +496,13 @@ pub(super) fn let_go(session: &str, waiting: bool, mut own_id: impl FnMut() -> u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::relay::KnownPage;
+    use crate::relay::{KnownPage, Tab};
 
     /// The page `page` in the tab `tab`, handed to the chat if `handed`.
     fn known(page: &str, tab: &str, handed: bool) -> KnownPage {
         KnownPage {
             page: page.to_owned(),
-            tab: Some(tab.to_owned()),
+            tab: Tab::Is(tab.to_owned()),
             handed,
         }
     }

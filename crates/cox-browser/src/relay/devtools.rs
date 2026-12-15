@@ -2,7 +2,7 @@
 //! the endpoint the browser names, and the tab that holds a page, which
 //! nothing but attaching to the tab tells.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::ops::Range;
 
@@ -64,11 +64,15 @@ fn body(response: &[u8]) -> Option<Range<usize>> {
     (response.len() >= start + length).then_some(start..start + length)
 }
 
-/// The tab that holds `page`, if the browser has tabs: Chromium puts each
-/// page in a tab target, and the agent's tools reach pages through their
-/// tabs. Nothing links a tab to its page but attaching to the tab, so the
-/// relay does that on a connection of its own, which it then drops.
-pub(super) async fn find_tab(endpoint: &str, page: &str) -> anyhow::Result<Option<String>> {
+/// The tabs that hold those of `pages` that are in one, each by its
+/// page, or `None` if the browser has no tabs: Chromium puts each page in
+/// a tab target, and the agent's tools reach pages through their tabs.
+/// Nothing links a tab to its page but attaching to the tab, so the relay
+/// does that on a connection of its own, which it then drops.
+pub(super) async fn find_tabs(
+    endpoint: &str,
+    pages: &HashSet<String>,
+) -> anyhow::Result<Option<HashMap<String, String>>> {
     let (browser, _) =
         tokio_tungstenite::connect_async_with_config(endpoint, Some(config()), true).await?;
     let (mut to_browser, mut from_browser) = browser.split();
@@ -87,23 +91,24 @@ pub(super) async fn find_tab(endpoint: &str, page: &str) -> anyhow::Result<Optio
             json!({ "filter": [{ "type": "tab" }] }),
         ))
         .await?;
-    // Attach to every tab; once attached, ask each for its pages.
+    // Attach to every tab; once attached, ask each for its pages, which
+    // the browser attaches before it answers.
     let mut tabs = Vec::new();
     // The tab attached in each session.
     let mut sessions = HashMap::new();
+    let mut found = HashMap::new();
+    // The tabs that told of their pages, or that closed meanwhile.
+    let mut told = 0;
     while let Some(message) = from_browser.next().await {
         let Message::Text(text) = message? else {
             continue;
         };
         let message: Value = serde_json::from_str(text.as_str())?;
-        if let Some(error) = message.get("error") {
-            anyhow::bail!("the browser refused: {error}");
-        }
-        let result = &message["result"];
-        match message["id"]
+        let id = message["id"]
             .as_u64()
-            .and_then(|id| usize::try_from(id).ok())
-        {
+            .and_then(|id| usize::try_from(id).ok());
+        let result = &message["result"];
+        match id {
             Some(0) => {
                 tabs = result["targetInfos"]
                     .as_array()
@@ -121,6 +126,12 @@ pub(super) async fn find_tab(endpoint: &str, page: &str) -> anyhow::Result<Optio
                         .await?;
                 }
             }
+            // A tab that closed since the browser named it.
+            Some(attached)
+                if attached >= 1 && attached <= tabs.len() && message.get("error").is_some() =>
+            {
+                told += 1;
+            }
             Some(attached) if attached >= 1 && attached <= tabs.len() => {
                 let session = result["sessionId"].as_str().context("no session")?;
                 sessions.insert(session.to_owned(), tabs[attached - 1].clone());
@@ -134,16 +145,28 @@ pub(super) async fn find_tab(endpoint: &str, page: &str) -> anyhow::Result<Optio
                     .send(request(id, Some(session), "Target.setAutoAttach", params))
                     .await?;
             }
-            _ if message["method"] == "Target.attachedToTarget"
-                && message["params"]["targetInfo"]["targetId"] == page =>
-            {
+            Some(asked) if asked > tabs.len() && asked <= 2 * tabs.len() => {
+                told += 1;
+            }
+            _ if message.get("error").is_some() => {
+                anyhow::bail!("the browser refused: {}", message["error"]);
+            }
+            _ if message["method"] == "Target.attachedToTarget" => {
                 // Attached to in the session of its tab.
+                let page = message["params"]["targetInfo"]["targetId"].as_str();
                 let tab = message["sessionId"]
                     .as_str()
                     .and_then(|session| sessions.get(session));
-                return Ok(tab.cloned());
+                if let (Some(page), Some(tab)) = (page, tab)
+                    && pages.contains(page)
+                {
+                    found.insert(page.to_owned(), tab.clone());
+                }
             }
             _ => {}
+        }
+        if !tabs.is_empty() && (told == tabs.len() || found.len() == pages.len()) {
+            return Ok(Some(found));
         }
     }
     anyhow::bail!("the browser hung up")
