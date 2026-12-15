@@ -236,6 +236,63 @@ fn the_sample_is_counted_cell_by_cell() {
 }
 
 #[test]
+fn the_columns_are_told_by_kind_whatever_order_the_contract_lists_its_events_in() {
+    let listed = Project::order().drawn("order");
+    let ids = |contract: &Contract| -> Vec<String> {
+        let events = &contract.matrix.events;
+        events.iter().map(|column| column.id.clone()).collect()
+    };
+    assert_eq!(
+        ids(&listed),
+        [
+            "place",
+            "query",
+            "retry",
+            "cancel",
+            "lost-request",
+            "lost-answer"
+        ]
+    );
+    assert_eq!(
+        listed.matrix.groups,
+        [
+            (Kind::Operation, 2),
+            (Kind::Retry, 1),
+            (Kind::Cancel, 1),
+            (Kind::Fault, 2)
+        ]
+        .map(|(kind, columns)| Group { kind, columns })
+    );
+
+    let mixed = edited(ORDER, |contract| {
+        let events = contract["events"].as_array_mut().unwrap();
+        events.reverse();
+    });
+    let mixed = Project::with(&[("contracts/order.json", &mixed)]).drawn("order");
+    assert_eq!(
+        ids(&mixed),
+        [
+            "query",
+            "place",
+            "retry",
+            "cancel",
+            "lost-answer",
+            "lost-request"
+        ]
+    );
+    assert_eq!(mixed.matrix.groups, listed.matrix.groups);
+    for (row, same) in mixed.matrix.rows.iter().zip(&listed.matrix.rows) {
+        for (column, cell) in mixed.matrix.events.iter().zip(&row.cells) {
+            let at = format!("{}/{}/{}", same.state, same.view, column.id);
+            let Some(Shown::Cell { cell: there, .. }) = listed.at(&at) else {
+                panic!("{at} is no cell");
+            };
+            assert_eq!(cell, there, "{at}");
+        }
+    }
+}
+
+#[test]
 fn the_rules_reach_the_situations_they_lead_to() {
     let contract = Project::order().drawn("order");
     let reached: Vec<(&str, &str)> = contract

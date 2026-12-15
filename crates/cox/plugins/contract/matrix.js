@@ -1,7 +1,7 @@
 // The decision table: a row for each situation (a state, and what the
-// asking party sees of it), a column for each event, grouped by kind,
-// and in each cell what the rule that decides it says, with a mark for
-// each word that rule's tally has. A cell no rule decides, one a rule
+// asking party sees of it), a column for each event, in the groups by
+// kind the contract is told with, and in each cell what the rule that
+// decides it says, with a mark for each word that rule's tally has. A cell no rule decides, one a rule
 // says cannot happen, and one that leads to an unknown outcome are each
 // drawn their own way. The situations the rules do not reach fold behind
 // one line.
@@ -16,21 +16,6 @@ let unfolded = false;
 
 export function fold(open) {
   unfolded = open;
-}
-
-// The columns by kind, in the order the kinds are said, whatever order
-// the contract lists its events in.
-function ordered(events) {
-  const kinds = [...Object.keys(KINDS), ...events.map((column) => column.kind)];
-  const seen = new Set();
-  const order = [];
-  for (const kind of kinds) {
-    if (seen.has(kind)) continue;
-    seen.add(kind);
-    const of = events.map((_, n) => n).filter((n) => events[n].kind === kind);
-    if (of.length) order.push({ kind, of });
-  }
-  return order;
 }
 
 function button(cls, where, ...kids) {
@@ -74,6 +59,12 @@ function cellOf(names, rules, row, column, cell) {
   return made;
 }
 
+// The columns of each group: `matrix.events` cut as `matrix.groups` says.
+function grouped(matrix) {
+  let from = 0;
+  return matrix.groups.map(({ kind, columns }) => ({ kind, of: Array.from({ length: columns }, () => from++) }));
+}
+
 function heads(matrix, order) {
   const corner = el("th", "corner", el("span", "st", "State"), el("span", "vw", "What the asker sees"));
   corner.rowSpan = 2;
@@ -104,7 +95,7 @@ export function draw(contract, chosen) {
   const matrix = contract.matrix;
   const names = namer(contract);
   const rules = new Map(contract.rules.map((rule) => [rule.id, rule]));
-  const order = ordered(matrix.events);
+  const order = grouped(matrix);
   if (chosen?.row && !chosen.row.reached) unfolded = true;
 
   const held = at.contains(document.activeElement) ? document.activeElement.dataset.at : null;

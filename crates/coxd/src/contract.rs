@@ -59,9 +59,9 @@ use sha2::{Digest as _, Sha256};
 pub(crate) use self::bound::{Bound, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
-    Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
-    Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown, Situations,
-    StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+    Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named,
+    Next, Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown,
+    Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;

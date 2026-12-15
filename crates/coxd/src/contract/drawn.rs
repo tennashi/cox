@@ -134,10 +134,22 @@ pub struct Matrix {
     pub states: Vec<Named>,
     pub views: Vec<Named>,
     pub start: Vec<At>,
-    /// The columns.
+    /// The columns, those of one kind side by side, the kinds in the
+    /// order [`Kind`] says them, whatever order the contract lists its
+    /// events in.
     pub events: Vec<Column>,
+    /// The kinds the columns are of, each with how many columns it
+    /// has: the columns in order, cut into their groups.
+    pub groups: Vec<Group>,
     /// A row for each state and view, with a cell for each column.
     pub rows: Vec<Row>,
+}
+
+/// The columns of one kind, which the table draws under one heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Group {
+    pub kind: Kind,
+    pub columns: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -818,22 +830,35 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>) -> Matrix {
         name: named.name.clone(),
         unknown: named.unknown,
     };
+    let mut columns: Vec<table::EventIx> = table.events().collect();
+    columns.sort_by_key(|event| table.events[event.0].kind);
+    let mut groups: Vec<Group> = Vec::new();
+    for event in &columns {
+        let kind = table.events[event.0].kind;
+        match groups.last_mut() {
+            Some(group) if group.kind == kind => group.columns += 1,
+            _ => groups.push(Group { kind, columns: 1 }),
+        }
+    }
     Matrix {
         states: table.states.iter().map(named).collect(),
         views: table.views.iter().map(named).collect(),
         start: table.start.iter().map(|start| at(table, *start)).collect(),
-        events: table
-            .events
+        events: columns
             .iter()
-            .map(|event| Column {
-                id: event.id.clone(),
-                name: event.name.clone(),
-                kind: event.kind,
-                retries: event
-                    .retries
-                    .map(|operation| table.events[operation.0].id.clone()),
+            .map(|event| {
+                let event = &table.events[event.0];
+                Column {
+                    id: event.id.clone(),
+                    name: event.name.clone(),
+                    kind: event.kind,
+                    retries: event
+                        .retries
+                        .map(|operation| table.events[operation.0].id.clone()),
+                }
             })
             .collect(),
+        groups,
         rows: table
             .situations()
             .map(|situation| Row {
@@ -842,9 +867,9 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>) -> Matrix {
                 start: table.start.contains(&situation),
                 reached: reached.contains(&situation),
                 unknown: table.is_unknown(situation),
-                cells: table
-                    .events()
-                    .map(|event| match table.cell(situation, event) {
+                cells: columns
+                    .iter()
+                    .map(|event| match table.cell(situation, *event) {
                         None => Cell::Undecided,
                         Some(rule) => {
                             let id = table.rules[rule.0].id.clone();
