@@ -1,7 +1,7 @@
 //! A check's side of a contract: found from a trace's place, stamped,
 //! and its records written into the evidence.
 
-use super::super::bound::{Bound, Stamp, Unbound, bound};
+use super::super::bound::{Stamp, Unbound, bound};
 use super::super::evidence::{self, BY, Key, New, Said, replaced};
 use super::super::judge::Given;
 use super::*;
@@ -383,15 +383,16 @@ fn what_a_run_showed_is_a_record_for_each_target() {
     project.write("directories/shop/traces/order.json", TRACE);
     let named = of(&project);
     let seen = crate::trace::observed(&named, "order").unwrap();
+    let seen = seen.first();
     let contract = bound(&named, &seen.binding.contract, seen.repository.as_deref()).unwrap();
-    assert_eq!(contract.trace_named(&seen).unwrap(), "order");
-    let walk = contract.judge(&seen, &[]).unwrap();
+    assert_eq!(contract.trace_named(seen).unwrap(), "order");
+    let walk = contract.judge(seen, &[]).unwrap();
     assert_eq!(walk.verdict.is, Judged::Conformant, "{walk:?}");
     let stamp = Stamp {
         commit: Some("3a4fe4ef".to_owned()),
         dirty: true,
     };
-    let records = Bound::records(&walk, &stamp, "order");
+    let records = contract.records(&[(None, &walk)], &stamp, "order");
     let said: Vec<_> = records
         .iter()
         .map(|record| (record.target.as_str(), record.said))
@@ -423,16 +424,17 @@ fn what_a_run_showed_is_a_record_for_each_target() {
 
     // A repository's trace is named whole in the project's contract.
     let shops = crate::trace::observed(&named, "shop/order").unwrap();
+    let shops = shops.first();
     let contract = bound(&named, &shops.binding.contract, shops.repository.as_deref()).unwrap();
     assert_eq!(contract.name, "order");
-    assert_eq!(contract.trace_named(&shops).unwrap(), "shop/order");
+    assert_eq!(contract.trace_named(shops).unwrap(), "shop/order");
 
     // What is given that the contract has none of is refused.
     let given = [Given {
         invariant: "no-such".to_owned(),
         holds: true,
     }];
-    let unfit = contract.judge(&shops, &given).unwrap_err();
+    let unfit = contract.judge(shops, &given).unwrap_err();
     assert_eq!((unfit.binding.len(), unfit.asked.len()), (0, 1));
 }
 

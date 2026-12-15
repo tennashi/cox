@@ -23,7 +23,10 @@ fn checked_project() -> Project {
         ("traces/order.json", ORDER),
         ("contracts/order.json", CONTRACT),
     ]);
-    project.write("traces/order.check.json", &checked::text(&a_check()));
+    project.write(
+        "traces/order.check.json",
+        &checked::text(&Written::One(a_check())),
+    );
     project
 }
 
@@ -133,7 +136,10 @@ fn a_checks_file_is_no_trace() {
 
     // Alone, it is no trace of the project either.
     let alone = Project::new();
-    alone.write("traces/order.check.json", &checked::text(&a_check()));
+    alone.write(
+        "traces/order.check.json",
+        &checked::text(&Written::One(a_check())),
+    );
     assert!(!any(&alone.0));
     assert_eq!(alone.listing().traces, []);
     assert!(matches!(
@@ -176,8 +182,10 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
                 at,
                 is,
                 says: says.to_owned(),
+                who: None,
             })
             .to_vec(),
+            bindings: Vec::new(),
         })
     );
     assert_eq!(marks(&trace), CHECKED);
@@ -279,7 +287,10 @@ fn a_check_seen_through_a_lens_is_stale_once_the_lens_changed() {
         ("traces/order-retry.itf.json", RETRY),
         ("traces/order.lens.json", LENS),
         ("contracts/order.json", CONTRACT),
-        ("traces/order-retry.check.json", &checked::text(&check)),
+        (
+            "traces/order-retry.check.json",
+            &checked::text(&Written::One(check.clone())),
+        ),
     ]);
     assert_eq!(
         project.drawn("order-retry").check.unwrap().stands,
@@ -355,11 +366,17 @@ fn a_page_that_has_a_trace_is_told_it_again_once_its_check_or_a_contract_changed
             tag: unchecked.clone()
         }
     );
-    project.write("traces/order.check.json", &checked::text(&a_check()));
+    project.write(
+        "traces/order.check.json",
+        &checked::text(&Written::One(a_check())),
+    );
     let checked = project.tag("order");
     assert_ne!(checked, unchecked);
     // Another trace's check is not this one's.
-    project.write("traces/other.check.json", &checked::text(&a_check()));
+    project.write(
+        "traces/other.check.json",
+        &checked::text(&Written::One(a_check())),
+    );
     assert_eq!(project.tag("order"), checked);
     project.write(
         "contracts/order.json",
@@ -374,13 +391,13 @@ fn a_page_that_has_a_trace_is_told_it_again_once_its_check_or_a_contract_changed
 #[test]
 fn a_check_is_written_as_it_reads_and_the_same_each_time() {
     let check = a_check();
-    let text = checked::text(&check);
+    let text = checked::text(&Written::One(check.clone()));
     assert!(text.ends_with("}\n"));
-    assert_eq!(text, checked::text(&check.clone()));
+    assert_eq!(text, checked::text(&Written::One(check.clone())));
     let project = Project::new();
     project.write("traces/order.check.json", &text);
     let file = checked::file_of(&project.0.join("traces"), "order");
-    assert_eq!(checked::before(&file), Some(check));
+    assert_eq!(checked::before(&file), Some(Written::One(check)));
     // What is not there is left out, not null.
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(

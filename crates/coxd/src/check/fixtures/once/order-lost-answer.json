@@ -1,0 +1,18 @@
+{
+  "title": "Order placed, its answer lost, the client retries",
+  "about": {"source":"fault_injection","cause":"orders::lost_answer_then_retry drops the first answer after COMMIT.","tool":"cargo test -p shop -- lost_answer_then_retry","history":"target/histories/lost-answer.jsonl"},
+  "time": {"unit":"ms"},
+  "actors": [{"id":"client","place":"browser"},{"id":"api","place":"server"}],
+  "facts": [{"id":"order","effect":"commit","state":"orders"}],
+  "start": {"at":0,"truth":{"order":"absent"}},
+  "contract": {"name":"order","state":{"fact":"order"},"view":{"of":"client","none":"none","unknown":"unknown"},"events":{"place":{"does":"POST /orders"},"retry":{"does":"retry POST /orders"},"lost-answer":{"loses":"answer"},"lost-request":{"loses":"request"}}},
+  "steps": [
+    {"by":"client","does":"POST /orders","at":[997,1003],"sends":[{"id":"req1","to":"api","says":"POST /orders  Idempotency-Key: k1"}],"believes":{"order":{"pending":{"until":6000}}}},
+    {"by":"api","does":"COMMIT order o1","at":[1008,1010],"receives":"req1","truth":{"order":"placed"},"sends":[{"id":"res1","to":"client","says":"201 Created"}]},
+    {"does":"drop the answer (injected)","at":[1013,1016],"loses":"res1"},
+    {"by":"client","does":"time out","at":[5997,6003],"believes":{"order":{"unknown":{"until":36000,"why":"no answer to req1"}}}},
+    {"by":"client","does":"retry POST /orders","at":[6997,7003],"sends":[{"id":"req2","to":"api","says":"POST /orders  Idempotency-Key: k1","retries":"req1"}],"believes":{"order":{"pending":{"until":12000}}}},
+    {"by":"api","does":"replay the stored answer","at":[7004,7008],"receives":"req2","sends":[{"id":"res2","to":"client","says":"200 OK  order o1"}]},
+    {"by":"client","does":"show order o1","at":[7009,7015],"receives":"res2","believes":{"order":"placed"}}
+  ]
+}

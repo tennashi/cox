@@ -27,11 +27,13 @@ const OPTIONS: &str = "\
 Checks a trace of the project in this folder against the contract its `contract` key names,
 and writes what it found: the records of `cox check` in `contracts/<contract>.evidence.json`,
 and `traces/<trace>.check.json`, which the Traces page shows. The same check again changes
-no file.
+no file. A trace whose `contract` is a list is checked for each asking party, and ends as
+the strictest of their verdicts.
 
   --history <file>   A JSON Lines history to take in as the trace first: a header, then a
                      step a line. Give it once for each file when each process wrote its own.
-  --holds <id>       An invariant of the contract a model checker found to hold in this run.
+  --holds <id>       An invariant of the contract a model checker found to hold in this run:
+                     <contract>:<id> when the trace is bound to two contracts that have it.
   --violates <id>    An invariant it found violated.
   --mutation <id> <result>
                      Records the result of a mutation of the contract instead: whether a

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::binding::{BindingSaid, Labels};
+use super::binding::{BindingsSaid, Labels};
 use super::drawn::{
     About, BandKind, Belief, Effect, Form, Held, Instant, Interval, Judged, START, Sheet,
     SheetBand, SheetMessage, SheetRow, SheetStep, Source, Verdict, Waiting,
@@ -33,7 +33,7 @@ struct Trace {
     start: Start,
     steps: Vec<Step>,
     verdict: Option<VerdictSaid>,
-    contract: Option<BindingSaid>,
+    contract: Option<BindingsSaid>,
 }
 
 /// Where a trace is from, as a trace or a lens says it.
@@ -366,9 +366,7 @@ pub(super) fn read(text: &str) -> Result<Sheet, Vec<String>> {
     let binding = trace.contract.as_ref().and_then(|said| {
         let actors: Vec<&str> = trace.actors.iter().map(|actor| actor.id.as_str()).collect();
         let facts: Vec<&str> = trace.facts.iter().map(|fact| fact.id.as_str()).collect();
-        said.read(&facts, &actors)
-            .map_err(|problems| reading.problems.extend(problems))
-            .ok()
+        said.read(&facts, &actors, &mut reading.problems)
     });
     if !reading.problems.is_empty() {
         return Err(reading.problems);

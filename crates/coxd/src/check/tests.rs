@@ -13,6 +13,7 @@ const HELD: &str = include_str!("../trace/fixtures/order-held.itf.json");
 const LOST: &str = include_str!("../trace/fixtures/lost-answer.jsonl");
 const LATE: &str = include_str!("../trace/fixtures/late-retry.jsonl");
 const TRACE: &str = include_str!("../trace/fixtures/order-commit-lost.json");
+const UNKEPT: &str = include_str!("../trace/fixtures/two-clients-unkept.json");
 
 const NOW: &str = "2026-12-15T05:40:12Z";
 const LATER: &str = "2026-12-16T08:00:00Z";
@@ -176,11 +177,11 @@ fn a_quint_run_through_its_lens_is_checked_and_what_it_showed_is_written() {
     assert_eq!(
         (
             checked.trace.as_str(),
-            checked.contract.as_str(),
+            checked.contracts.join(" "),
             checked.verdict,
             checked.at
         ),
-        ("order-retry", "order", Judged::Conformant, None)
+        ("order-retry", "order".to_owned(), Judged::Conformant, None)
     );
     assert_eq!(
         checked.to_string(),
@@ -1012,7 +1013,7 @@ fn a_repositorys_trace_is_checked_against_its_repositorys_contract() {
     std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
     let checked = project.checked(&of("shop/order"));
     assert_eq!(
-        (checked.trace.as_str(), checked.contract.as_str()),
+        (checked.trace.as_str(), checked.contracts.join(" ").as_str()),
         ("shop/order", "shop/order")
     );
     assert_eq!(
@@ -1143,8 +1144,8 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     };
     let contract = examples("\n### Contracts\n")[0];
     let checking = examples("\n### Checking traces against contracts\n");
-    let [binding, lines] = checking.as_slice() else {
-        panic!("the document has a binding and a history: {checking:?}");
+    let [binding, several, lines] = checking.as_slice() else {
+        panic!("the document has a binding, a list of them and a history: {checking:?}");
     };
 
     // The binding, in the trace of the order whose answer is lost.
@@ -1170,6 +1171,21 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     assert!(checked.to_string().starts_with(
         "took in target/histories/lost-answer.jsonl as traces/order-lost-answer.json: 2 steps\n"
     ));
+
+    // The list of bindings, in the trace of two clients, and what it
+    // says the check of that trace prints.
+    let several: serde_json::Value = serde_json::from_str(&format!("{{{several}}}")).unwrap();
+    let mut trace: serde_json::Value = serde_json::from_str(UNKEPT).unwrap();
+    trace["contract"] = several["contract"].clone();
+    project.write("traces/two-clients-unkept.json", &trace.to_string());
+    let (_, printed) = document
+        .split_once("cox --check two-clients-unkept\n```\n\n```\n")
+        .unwrap();
+    let (printed, _) = printed.split_once("```").unwrap();
+    assert_eq!(
+        project.checked(&of("two-clients-unkept")).to_string(),
+        printed
+    );
 
     // What it says `cox --check order-retry` prints is what it prints.
     let (_, printed) = document
@@ -1658,11 +1674,10 @@ fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
     let checked = project.checked(&asked);
     assert_eq!(checked.verdict, Judged::Inconclusive);
     let check = crate::trace::check_before(&project.0.join("traces/order-lost-answer.check.json"));
-    let cells: Vec<_> = check
-        .unwrap()
-        .findings
-        .into_iter()
-        .map(|finding| (finding.is, finding.cell))
+    let check = check.unwrap();
+    let cells: Vec<_> = (check.parts().iter())
+        .flat_map(|part| part.findings)
+        .map(|finding| (finding.is, finding.cell.clone()))
         .collect();
     assert_eq!(
         cells,
@@ -1757,6 +1772,13 @@ fn dump_what_the_page_is_told_of_checked_traces() {
         "order-late-retry",
         &["target/histories/late-retry.jsonl"],
     ));
+    // Two bound more than once: one kept for both clients, one broken
+    // for the second.
+    let two = include_str!("../trace/fixtures/two-clients.json");
+    project.write("traces/two-clients.json", two);
+    project.write("traces/two-clients-unkept.json", UNKEPT);
+    project.checked(&of("two-clients"));
+    project.checked(&of("two-clients-unkept"));
     let write = |name: &str, file: &str| {
         let told = crate::trace::told(&project.0, name, None);
         let json = serde_json::to_string_pretty(&told).unwrap();
@@ -1767,6 +1789,8 @@ fn dump_what_the_page_is_told_of_checked_traces() {
         "order-commit-lost",
         "order-held",
         "order-late-retry",
+        "two-clients",
+        "two-clients-unkept",
     ] {
         write(name, &format!("{name}.json"));
     }
@@ -1782,5 +1806,58 @@ fn dump_what_the_page_is_told_of_checked_traces() {
         &CONTRACT.replace("Place an order", "Order"),
     );
     write("order-lost-answer", "order-lost-answer.json");
+    write("two-clients-unkept", "two-clients-out-of-date.json");
     list("list-out-of-date.json");
 }
+
+/// What the checks of the sample traces bound once say and write, each
+/// file by its name: the summaries, each check's file, each trace taken
+/// in, and the evidence.
+fn bound_once() -> Vec<(String, String)> {
+    let project = Project::order();
+    project.write("traces/order.json", TRACE);
+    let lost = "target/histories/lost-answer.jsonl";
+    let late = "target/histories/late-retry.jsonl";
+    let asked = [
+        of("order-retry"),
+        given("order-held", "one-order-per-key", true),
+        history("order-lost-answer", &[lost]),
+        history("order-late-retry", &[late]),
+        of("order"),
+    ];
+    let mut said = String::new();
+    for asked in &asked {
+        match project.check(asked, NOW) {
+            Ok(checked) => said.push_str(&checked.to_string()),
+            Err(why) => {
+                said.push_str(&why.to_string());
+                said.push('\n');
+            }
+        }
+    }
+    let mut files = vec![("summaries.txt".to_owned(), said)];
+    for asked in &asked {
+        let file = format!("{}.check.json", asked.trace);
+        files.push((file.clone(), project.text(&format!("traces/{file}"))));
+    }
+    for taken in ["order-lost-answer.json", "order-late-retry.json"] {
+        files.push((taken.to_owned(), project.text(&format!("traces/{taken}"))));
+    }
+    let evidence = "order.evidence.json";
+    files.push((
+        evidence.to_owned(),
+        project.text(&format!("contracts/{evidence}")),
+    ));
+    files
+}
+
+#[test]
+fn a_trace_bound_once_is_checked_and_written_byte_for_byte_as_before_a_list_could_be() {
+    let made = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/check/fixtures/once");
+    for (name, text) in bound_once() {
+        let before = std::fs::read_to_string(made.join(&name)).unwrap();
+        assert_eq!(text, before, "{name}");
+    }
+}
+
+mod several;

@@ -55,9 +55,9 @@ impl Project {
         crate::named::Project::of(&self.0)
     }
 
-    /// The trace `name` as a check sees it.
+    /// The trace `name` as a check sees it through its first binding.
     fn observed(&self, name: &str) -> Result<Observed, Unobserved> {
-        observed(&self.of(), name)
+        observed(&self.of(), name).map(|seen| seen.first().clone())
     }
 
     fn listing(&self) -> Listing {

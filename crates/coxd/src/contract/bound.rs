@@ -4,15 +4,16 @@
 //! nothing: the door of `cox --check` writes what [`super::evidence::replaced`]
 //! answers.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::evidence::{New, Said};
 use super::fresh::{self, Measured, Watch};
-use super::judge::{self, Given, Unfit, Walk};
+use super::judge::{self, Given, Target, Unfit, Walk};
 use super::table::{Item, Table};
 use super::{EVIDENCE, FOLDER, File, Outcome, named, read_text};
 use crate::named::Project;
-use crate::trace::{Observed, sha256};
+use crate::trace::{Judged, Observed, sha256};
 
 /// A contract a check is to judge by.
 pub(crate) struct Bound {
@@ -221,19 +222,70 @@ impl Bound {
         fresh::unchanged_since(&self.measured, &watch, commit)
     }
 
-    /// The records of what `walk` found, one a target, of the trace the
-    /// records name `trace`.
-    pub fn records(walk: &Walk, stamp: &Stamp, trace: &str) -> Vec<New> {
-        let records = walk.targets.iter().map(|target| New {
-            target: target.id.clone(),
-            said: Said::Verdict(target.is),
+    /// The ids of its invariants.
+    pub fn invariants(&self) -> Vec<&str> {
+        let invariants = self.table.invariants.iter();
+        invariants.map(|invariant| invariant.id.as_str()).collect()
+    }
+
+    /// The records of what `walks` found, one a target, of the trace
+    /// the records name `trace`: each walk is of one binding of the
+    /// contract, with who it is of when the trace has several. A target
+    /// several bindings met has one record still, of the strictest of
+    /// their verdicts, which says whose each is: a rule kept for one
+    /// party and broken for another is broken.
+    pub fn records(&self, walks: &[(Option<&str>, &Walk)], stamp: &Stamp, trace: &str) -> Vec<New> {
+        let record = |target: &str, is: Judged, reason: String| New {
+            target: target.to_owned(),
+            said: Said::Verdict(is),
             failed: Vec::new(),
             trace: Some(trace.to_owned()),
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,
-            reason: Some(target.reason.clone()),
+            reason: Some(reason),
+        };
+        if let [(None, walk)] = walks {
+            let targets = walk.targets.iter();
+            return targets
+                .map(|target| record(&target.id, target.is, target.reason.clone()))
+                .collect();
+        }
+        // In the contract's order: rules, invariants, ways out.
+        let mut said: BTreeMap<Item, Vec<(&str, &Target)>> = BTreeMap::new();
+        for (who, walk) in walks {
+            for target in &walk.targets {
+                if let Some(item) = self.table.item(&target.id) {
+                    let who = who.unwrap_or_default();
+                    said.entry(item).or_default().push((who, target));
+                }
+            }
+        }
+        let folded = said.into_iter().filter_map(|(item, said)| {
+            let is = Judged::strictest(said.iter().map(|(_, target)| target.is))?;
+            let (decisive, others): (Vec<_>, Vec<_>) =
+                said.iter().partition(|(_, target)| target.is == is);
+            // An invariant is the contract's: what is said of it is said
+            // once, whichever binding carried it.
+            let reason = if matches!(item, Item::Invariant(_)) {
+                decisive.first().map(|(_, target)| target.reason.clone())?
+            } else {
+                let mut parts: Vec<String> = decisive
+                    .iter()
+                    .map(|(who, target)| format!("{who}: {}", target.reason))
+                    .collect();
+                parts.extend(others.iter().map(|(who, target)| {
+                    let word = match target.is {
+                        Judged::Conformant => "conformant",
+                        Judged::NonConformant => "non_conformant",
+                        Judged::Inconclusive => "inconclusive",
+                    };
+                    format!("{who}: {word}.")
+                }));
+                parts.join(" ")
+            };
+            Some(record(self.table.id(item), is, reason))
         });
-        records.collect()
+        folded.collect()
     }
 
     /// The record of the `result` of the mutation `id`, under which the

@@ -47,18 +47,20 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed, Telling};
+pub(crate) use self::binding::{
+    Believed, Binding, Carried, Clock, Lost, Observations, Observed, Telling,
+};
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
 pub(crate) use self::checked::{
-    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Met, Ruled,
-    Said as CheckSaid, Timed, WayJudged, before as check_before, file_of as check_file, sha256,
-    text as check_text,
+    Against, CheckFile, CheckOfSeveral, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Met,
+    Ruled, Said as CheckSaid, Through, Timed, WayJudged, Written, before as check_before,
+    file_of as check_file, folded as check_folded, sha256, text as check_text, who as check_who,
 };
 use self::checked::{CHECK, Hashed};
 pub use self::drawn::{
     About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
-    Noted, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
+    Noted, OfParty, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
 use crate::named::{Project, stamp, stats, tagged};
 use crate::refs;
@@ -167,7 +169,7 @@ A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and th
 - `verdict` is `{is, reason}` as a trace says it, or is read at the last state from `path`: its value's entry of `values`, else `otherwise`, else inconclusive.
 - Step 0 is the first state, labelled `start` whatever its action is called. With no `title`, and with no lens, the trace is titled by its `#meta.description`, unless that is a tool's stamp (`Created by …`), else by its name. What its `#meta` says is shown under its own keys, as `#meta.source`.
 
-A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step a line, is taken in as a trace by `check_trace` with `history`.
+A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's, or a list of such bindings, one for each asking party. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step a line, is taken in as a trace by `check_trace` with `history`.
 "#;
 
 /// How a trace is bound to a contract, as a check that cannot be made
@@ -194,6 +196,8 @@ pub const BINDING: &str = r#"A trace is checked against the contract its `contra
 - `verdict_for` lists the invariants the trace's own `verdict` is a verdict of.
 
 What is judged is each request of the asking party, from the step it sends at to the step it learns at how it went: the situation it was sent in, by its event or by the fault that broke it, against where the contract's rule leads. Each stay in an unknown situation is judged against the contract's ways out of it.
+
+A trace in which several parties ask says a list of bindings, `"contract": [{...}, {...}]`, one for each party: each names its contract, its fact and its party, and no two the same three. Each is judged alone, and the trace's verdict is the strictest of theirs; a bound party that sends no request leaves the check inconclusive. A problem of a list says which binding, as `contract[1].view.of`. Two parties bound to one fact see each other's changes of it as unexplained, which is inconclusive: bind each to a fact of its own where it has one.
 "#;
 
 /// What the Trace page, and `show_trace`, are told of one trace.
@@ -432,16 +436,20 @@ pub(crate) fn met_undecided(project: &Project, contract: &Path) -> Vec<Met> {
     all.iter()
         .flat_map(|named| {
             let file = checked::file_of(&named.within.join(FOLDER), &named.stem);
-            let against = checked::before(&file).and_then(|check| {
+            let Some(written) = checked::before(&file) else {
+                return Vec::new();
+            };
+            let of = |name: &str| {
                 let repository = named.repository.as_deref();
-                crate::contract::path_named(project, &check.contract.name, repository)
-            });
-            if against.is_none_or(|(path, _)| path != contract) {
+                crate::contract::path_named(project, name, repository)
+                    .is_some_and(|(path, _)| path == contract)
+            };
+            if !written.parts().iter().any(|part| of(&part.contract.name)) {
                 return Vec::new();
             }
             let read = read(named);
             check_of(project, named, &read.hashed)
-                .map_or_else(Vec::new, |check| check.met(&file, &named.name))
+                .map_or_else(Vec::new, |check| check.met(&written, &named.name, of))
         })
         .collect()
 }
@@ -658,14 +666,14 @@ pub(crate) enum Unobserved {
     Unbound { file: String, lens: Option<String> },
 }
 
-/// The trace named `name` as a check sees it: through its binding, with
-/// the hashes of the bytes read.
+/// The trace named `name` as a check sees it: through each of its
+/// bindings, with the hashes of the bytes read.
 ///
 /// # Errors
 ///
 /// When there is no such trace, it does not read, or it names no
 /// contract.
-pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobserved> {
+pub(crate) fn observed(project: &Project, name: &str) -> Result<Observations, Unobserved> {
     let all = named(project);
     let Some(named) = project.find(&all, name, |named| &named.name) else {
         return Err(Unobserved::Missing {
@@ -676,38 +684,41 @@ pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobse
 }
 
 /// What a check sees of `named`, read as `read`.
-fn seen(project: &Project, named: &Named, read: Read) -> Result<Observed, Unobserved> {
+fn seen(project: &Project, named: &Named, read: Read) -> Result<Observations, Unobserved> {
     let file = project.shown(&named.file);
     let sheet = read.sheet.map_err(|problems| Unobserved::Unreadable {
         file: file.clone(),
         problems,
     })?;
-    let Some(binding) = sheet.binding.clone() else {
+    let Some(bindings) = sheet.binding.clone() else {
         return Err(Unobserved::Unbound {
             file,
             lens: read.lens.as_deref().map(|lens| project.shown(lens)),
         });
     };
-    let (steps, messages, clock) = binding::observe(&sheet, &binding);
     let status = sheet
         .about
         .said
         .iter()
         .find(|said| said.name == "#meta.status");
-    Ok(Observed {
-        name: named.name.clone(),
-        local: named.stem.clone(),
-        files: read.hashed,
-        binding,
-        steps,
-        messages,
-        clock,
-        verdict: sheet.verdict,
-        commit: sheet.about.commit,
-        status: status.map(|said| said.value.clone()),
-        within: named.within.clone(),
-        repository: named.repository.clone(),
-    })
+    Ok(Observations::through(&bindings, |binding, several| {
+        let (steps, messages, clock) = binding::observe(&sheet, binding);
+        Observed {
+            name: named.name.clone(),
+            local: named.stem.clone(),
+            files: read.hashed.clone(),
+            binding: binding.clone(),
+            several,
+            steps,
+            messages,
+            clock,
+            verdict: sheet.verdict.clone(),
+            commit: sheet.about.commit.clone(),
+            status: status.map(|said| said.value.clone()),
+            within: named.within.clone(),
+            repository: named.repository.clone(),
+        }
+    }))
 }
 
 /// A history read as the trace it is to be, before anything is written.
@@ -869,7 +880,7 @@ impl Taken {
         &self,
         project: &Project,
         commit: Option<&str>,
-    ) -> Result<(String, Observed), Unobserved> {
+    ) -> Result<(String, Observations), Unobserved> {
         let text = self.history.text(commit);
         let read = Read {
             sheet: cox::read(&text).map(|mut sheet| {

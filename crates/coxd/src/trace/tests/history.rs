@@ -77,6 +77,7 @@ fn a_history_is_taken_in_as_a_trace_with_its_lines_as_they_were_written() {
     assert_eq!((taken.steps(), taken.notes().len()), (7, 0));
 
     let (text, seen) = taken.observed(&project.of(), Some("9c1e5a0d")).unwrap();
+    let seen = seen.first().clone();
     let lines = lines();
     // The API's commit landed in the file before the client's send.
     let steps = [3, 2, 4, 5, 6, 7, 8].map(|line| format!("    {}", lines[line - 1]));
@@ -150,6 +151,7 @@ fn dates_order_a_history_as_numbers_do() {
     let project = Project::new();
     let taken = project.taken("order-late-retry", &[("late-retry.jsonl", LATE)]);
     let (text, seen) = taken.observed(&project.of(), None).unwrap();
+    let seen = seen.first().clone();
     assert_eq!(does(&text), IN_ORDER);
     let at = |step: usize| seen.steps[step].time.unwrap().0;
     // From the timeout to the answer: a day, 14 minutes and 55 seconds.
@@ -203,6 +205,7 @@ fn a_clock_that_runs_behind_does_not_put_a_receipt_before_its_send() {
     let project = Project::new();
     let taken = project.taken("order", &[("h.jsonl", &skewed)]);
     let (text, seen) = taken.observed(&project.of(), None).unwrap();
+    let seen = seen.first().clone();
     assert_eq!(does(&text), IN_ORDER);
     // Its times stay as it wrote them.
     assert_eq!(seen.steps[2].time, Some((8.0, 10.0)));
@@ -233,6 +236,7 @@ fn a_history_that_says_no_time_is_ordered_by_its_lines_and_its_messages() {
     let project = Project::new();
     let taken = project.taken("order", &[("h.jsonl", &untimed)]);
     let (text, seen) = taken.observed(&project.of(), None).unwrap();
+    let seen = seen.first().clone();
     // The commit, line 2, waits for the send it receives, line 3.
     assert_eq!(does(&text), IN_ORDER);
     assert_eq!(seen.clock, Clock::Untimed);
@@ -365,6 +369,7 @@ fn a_history_is_taken_in_where_its_name_says() {
     let taken = project.taken("shop/order", &history);
     assert_eq!(taken.shown, "directories/shop/traces/order.json");
     let (_, seen) = taken.observed(&project.of(), None).unwrap();
+    let seen = seen.first().clone();
     assert_eq!(
         (
             seen.name.as_str(),
