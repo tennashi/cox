@@ -31,6 +31,13 @@
 //! - `cox_browser::scheme`: how long each answer at a `cox:` address took,
 //!   at `trace`; a warning at 100 ms or more.
 //! - `cox::busy`: each time the window's thread was busy for 100 ms or more.
+//! - `cox::app`: on macOS, a gap of 1 s or more between CEF's turns on
+//!   the window's thread, at most one line in 30 s, with how many went
+//!   unsaid between.
+//! - `cox_browser::sight`: a page an agent asked something of that gave
+//!   no answer for 10 s, once for each thing asked, with its address and
+//!   how its pictures stand: the size and age of its last, the resize it
+//!   waits for, and who sees it.
 //! - `cox::hang`: each time it was stuck for 3 s or more, once it is free,
 //!   with the files `sample` wrote of what Cox's threads were doing then,
 //!   `<run>-hang-<time>.txt` beside the run's log.

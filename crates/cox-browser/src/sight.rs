@@ -39,6 +39,7 @@ use cef::sys::cef_thread_id_t;
 use cef::{ImplBrowserHost as _, ThreadId};
 
 use super::{Browser, BrowsersRef, SharedRef, handlers, lock};
+use crate::relay::Stalled;
 
 /// How long a page is seen after an agent last asked something of it.
 pub(crate) const DRIVEN_FOR: Duration = Duration::from_secs(30);
@@ -136,8 +137,9 @@ pub(crate) fn tell(shared: &SharedRef) {
 /// An agent asked something of the page `page`, as `DevTools` names it,
 /// or waits for an answer from it: it is seen from now on, for
 /// [`DRIVEN_FOR`]. CEF hears of it before anything sent to it after this
-/// returns reaches the page.
-pub(crate) fn driven(browsers: &BrowsersRef, page: &str) {
+/// returns reaches the page. When the page `stalled`, one line says how
+/// it stands, for whoever debugs a page that answers nothing.
+pub(crate) fn driven(browsers: &BrowsersRef, page: &str, stalled: Option<Stalled<'_>>) {
     // Held throughout, so that CEF does not shut down meanwhile (see
     // `Cef::shutdown`).
     let browsers = lock(browsers);
@@ -152,6 +154,19 @@ pub(crate) fn driven(browsers: &BrowsersRef, page: &str) {
                 continue;
             }
             shared.sight.driven_until = Some(now + DRIVEN_FOR);
+            if let Some(Stalled { method, waited }) = stalled {
+                let since_painted = shared.painted_at.map(|at| now.duration_since(at));
+                tracing::warn!(
+                    url = %shared.navigation.url,
+                    method,
+                    ?waited,
+                    painted = ?shared.painted,
+                    ?since_painted,
+                    resizing = ?shared.resizing,
+                    sight = ?shared.sight,
+                    "an agent waits for an answer from a page that gives none"
+                );
+            }
             shared.host.is_some() && shared.sight.has_news(now)
         };
         if news {

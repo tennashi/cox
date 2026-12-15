@@ -60,8 +60,8 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use self::devtools::{browser_endpoint, config, find_tabs};
-pub use self::driven::Drives;
 use self::driven::{Driven, STILL_EVERY};
+pub use self::driven::{Drives, Stalled};
 use self::scope::{Ask, Reply, Request, Said, Scope, let_go};
 use self::seen::{Answer, OWN_IDS, answer, ask_focused, observe};
 use crate::TargetId;
@@ -608,8 +608,9 @@ impl Ends {
             .as_str()
             .and_then(|session| scope.page_of(session));
         if let Some(page) = page {
+            let method = request["method"].as_str().unwrap_or_default();
             self.driven()
-                .asked(request["id"].as_u64(), page, Instant::now());
+                .asked(request["id"].as_u64(), method, page, Instant::now());
         }
     }
 
@@ -925,7 +926,7 @@ mod tests {
     /// The relay of a chat whose stage opened the page `PAGE`, in front of
     /// the fake browser, with the agent connected to it.
     async fn connect() -> (Agent, Relay, watch::Sender<Option<String>>) {
-        connect_telling(Arc::new(|_: &str| {})).await
+        connect_telling(Arc::new(|_: &str, _: Option<Stalled<'_>>| {})).await
     }
 
     /// The same, with the relay telling `drives` the pages the agent
@@ -1001,10 +1002,11 @@ mod tests {
     async fn the_relay_says_which_page_the_agent_drives_as_it_asks_something_of_it() {
         let driven = Arc::new(Mutex::new(Vec::new()));
         let telling = Arc::clone(&driven);
-        let (mut agent, _relay, _named) = connect_telling(Arc::new(move |page: &str| {
-            telling.lock().unwrap().push(page.to_owned());
-        }))
-        .await;
+        let (mut agent, _relay, _named) =
+            connect_telling(Arc::new(move |page: &str, _: Option<Stalled<'_>>| {
+                telling.lock().unwrap().push(page.to_owned());
+            }))
+            .await;
         let driven = || std::mem::take(&mut *driven.lock().unwrap());
 
         ask(&mut agent, r#"{"id":1,"method":"Target.attachToTarget","params":{"targetId":"PAGE","flatten":true}}"#, 2).await;
@@ -1219,7 +1221,8 @@ mod tests {
     /// reach a page through its tab, and list no page without one.
     #[tokio::test]
     async fn the_agent_reaches_a_page_through_its_tab_though_the_first_search_for_the_tab_failed() {
-        let (mut agent, _relay, _named) = connect_to(1, Arc::new(|_: &str| {})).await;
+        let (mut agent, _relay, _named) =
+            connect_to(1, Arc::new(|_: &str, _: Option<Stalled<'_>>| {})).await;
         assert_eq!(
             ask(
                 &mut agent,
