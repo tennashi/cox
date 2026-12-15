@@ -174,7 +174,7 @@ async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them()
         &[
             ", watching directories/shop/src/mail, directories/shop/src/orders/service.ts; \
              outside that checkout, so not watched: notes/; written from the repository's top, \
-             so not watched: src/orders/ (write directories/shop/src/orders/).",
+             so not read: src/orders/ (write directories/shop/src/orders/).",
             "stale: directories/shop/src/mail/send.ts has changes not committed.",
         ],
     );

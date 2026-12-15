@@ -2204,8 +2204,9 @@ made a record stale, and where a drifting writer is are each written as
 the contract would write them. A path that is not in the repository the
 contract is measured in is not watched, and is listed as outside it. A
 path that was written from the repository's top by mistake, as
-`src/orders/` in the contract above, is not watched either: Cox lists
-it apart, with what to write instead.
+`src/orders/` in the contract above, is not read either: Cox lists
+it apart, with what to write instead. A file under it is still watched
+when something else names it, as a mutation's `at` does.
 
 The files Cox writes itself are never watched, even under a folder
 that `paths` names, as with `"paths": ["."]`: an evidence file

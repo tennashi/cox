@@ -520,7 +520,7 @@ pub struct FreshnessNote {
     /// What it names that is outside that checkout, and so not watched.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,
-    /// What it names from the repository's top, and so not watched
+    /// What it names from the repository's top, and so not read
     /// either, each with what to write for it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub misplaced: Vec<Misplaced>,

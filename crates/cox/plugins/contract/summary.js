@@ -130,7 +130,7 @@ function basis(told) {
     freshness.outside?.length && ["outside", el("span", "codes", ...freshness.outside.map((path) => el("code", "", path)), " not in the checkout, so not watched")],
     freshness.misplaced?.length && [
       "misplaced",
-      el("span", "codes", ...freshness.misplaced.map((path) => el("span", "", el("code", "", path.written), " write ", el("code", "", path.write))), " written from the repository's top, so not watched"),
+      el("span", "codes", ...freshness.misplaced.map((path) => el("span", "", el("code", "", path.written), " write ", el("code", "", path.write))), " written from the repository's top, so not read"),
     ],
   ].filter(Boolean);
   const list = el("dl", "pairs");

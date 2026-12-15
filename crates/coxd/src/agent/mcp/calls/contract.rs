@@ -463,7 +463,7 @@ fn freshness(contract: &Contract) -> String {
             .map(|path| format!("{} (write {})", path.written, path.write))
             .collect();
         format!(
-            "; written from the repository's top, so not watched: {}",
+            "; written from the repository's top, so not read: {}",
             all.join(", ")
         )
     };

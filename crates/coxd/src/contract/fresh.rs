@@ -260,7 +260,7 @@ pub(super) struct Watch {
     /// What the contract names that is not in the checkout it is
     /// measured in, as written: not watched.
     pub outside: BTreeSet<String>,
-    /// What it names that is not watched either, and would be if it
+    /// What it names that is not read either, and would be watched if it
     /// were written from the folder that holds `contracts`.
     pub misplaced: BTreeSet<Misplaced>,
 }
