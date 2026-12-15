@@ -18,7 +18,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::evidence::{self, Evidence, Orphan, Outcome, Said};
-use super::fresh::{Facts, Fresh, Measured, Watch};
+use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
@@ -295,8 +295,7 @@ pub struct Proof {
     /// The drift of the states it names, by id (see [`MapNote::drift`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift: Vec<String>,
-    /// What its records' freshness watches, from the top of the
-    /// repository it is measured in.
+    /// What its records' freshness watches, as the contract names it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub watches: Vec<String>,
 }
@@ -496,11 +495,16 @@ pub struct FreshnessNote {
     /// Why no record's freshness is told, when none is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unknown: Option<String>,
-    /// All that the contract's items watch, from the checkout's top.
+    /// All that the contract's items watch, each as the contract names
+    /// it: from the folder that holds `contracts`.
     pub watched: Vec<String>,
     /// What it names that is outside that checkout, and so not watched.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,
+    /// What it names from the repository's top, and so not watched
+    /// either, each with what to write for it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub misplaced: Vec<Misplaced>,
 }
 
 /// What the Map says of the states a contract names, as coxd kept it
@@ -824,8 +828,9 @@ fn freshness_note(drawing: &Drawing<'_>) -> FreshnessNote {
             Measured::In(_) => None,
             Measured::Nowhere { why } => Some(why.clone()),
         },
-        watched: drawing.watch.all.clone(),
+        watched: drawing.watch.told(),
         outside: drawing.watch.outside.iter().cloned().collect(),
+        misplaced: drawing.watch.misplaced.iter().cloned().collect(),
     }
 }
 
@@ -988,7 +993,8 @@ fn records<F: Copy>(
                 missed: of_fail(false),
                 fresh: drawing.facts.of(
                     record,
-                    drawing.watch.of_item(item),
+                    drawing.watch,
+                    item,
                     table.id(item),
                     table.written_of(item),
                 ),
@@ -1036,7 +1042,7 @@ fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
             .filter(|drift| named.contains(drift.state.as_str()))
             .map(|drift| drift.id.clone())
             .collect(),
-        watches: drawing.watch.of_item(item).map(str::to_owned).collect(),
+        watches: drawing.watch.told_of(item),
     }
 }
 
@@ -1086,7 +1092,7 @@ fn mutation(drawing: &Drawing<'_>, index: usize) -> Mutation {
         run: records.iter().any(|record| record.current),
         tally,
         records,
-        watches: drawing.watch.of_item(item).map(str::to_owned).collect(),
+        watches: drawing.watch.told_of(item),
     }
 }
 

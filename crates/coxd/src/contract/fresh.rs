@@ -71,7 +71,7 @@ pub enum Fresh {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Why {
     /// Files its target watches differ between its commit and the one
-    /// checked out: each from the repository's top.
+    /// checked out: each as the contract would name it ([`Base`]).
     Changed {
         files: Vec<String>,
         /// How many more there are than `files` names.
@@ -82,6 +82,47 @@ pub enum Why {
     /// Its target is not written in the contract as it was at its
     /// commit.
     Rewritten,
+}
+
+/// A path the contract names that is not in the checkout as it is
+/// written, and is when read from the checkout's top: it was written
+/// from the repository, not from the folder that holds `contracts`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Misplaced {
+    pub written: String,
+    /// What to write for it to be watched.
+    pub write: String,
+}
+
+/// What the paths of a checkout start with, as some folder above it
+/// names them: empty when the folder is the checkout's top, or as
+/// `directories/shop/`. The contract's `paths` are read through the
+/// base of the folder that holds `contracts`, and every path Cox tells
+/// of the checkout is told through that same base, so a person reads
+/// the paths they wrote. Git's own answers are from the top.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Base(String);
+
+impl Base {
+    /// `written` from the checkout's top, if it is in the checkout.
+    fn within<'p>(&self, written: &'p str) -> Option<&'p str> {
+        if self.0.is_empty() {
+            Some(written)
+        } else if written == self.0.trim_end_matches('/') {
+            Some(TOP)
+        } else {
+            written.strip_prefix(self.0.as_str())
+        }
+    }
+
+    /// `within`, from the checkout's top, as the folder names it.
+    fn named(&self, within: &str) -> String {
+        match (self.0.is_empty(), within == TOP) {
+            (true, _) => within.to_owned(),
+            (false, true) => self.0.trim_end_matches('/').to_owned(),
+            (false, false) => format!("{}{within}", self.0),
+        }
+    }
 }
 
 /// Where a contract is measured.
@@ -107,10 +148,9 @@ pub(super) struct Checkout {
     /// this is still its repository's.
     pub directory: String,
     pub stamp: Stamp,
-    /// What the contract's `paths` start with that is this checkout,
-    /// from the folder that holds `contracts`: empty, or as
-    /// `directories/shop/` for a contract of the project's folder.
-    paths_from: String,
+    /// The checkout from the folder that holds `contracts`: empty, or
+    /// as `directories/shop/` for a contract of the project's folder.
+    paths: Base,
     /// The contract's file from `top`, if it is in this checkout.
     contract: Option<String>,
 }
@@ -122,7 +162,7 @@ impl Measured {
     /// or the project's folder itself when that is a checkout.
     pub fn of(project: &Project, place: &Kept, file: &Path, repository: Option<&str>) -> Self {
         let within = match (&place.repository, repository) {
-            (Some(own), _) => Some((own.as_str(), place.within.clone(), String::new())),
+            (Some(own), _) => Some((own.as_str(), place.within.clone(), Base::default())),
             (None, Some(named)) => project
                 .places
                 .iter()
@@ -131,13 +171,13 @@ impl Measured {
                     (
                         named,
                         place.within.clone(),
-                        format!("{DIRECTORIES}/{named}/"),
+                        Base(format!("{DIRECTORIES}/{named}/")),
                     )
                 }),
             (None, None) => None,
         };
-        let (top, directory, paths_from) = match within {
-            Some((name, top, paths_from)) => (top, format!("{DIRECTORIES}/{name}"), paths_from),
+        let (top, directory, paths) = match within {
+            Some((name, top, paths)) => (top, format!("{DIRECTORIES}/{name}"), paths),
             None if repository.is_some() => {
                 return Self::Nowhere {
                     why: format!(
@@ -146,7 +186,7 @@ impl Measured {
                     ),
                 };
             }
-            None => (project.root.clone(), String::new(), String::new()),
+            None => (project.root.clone(), String::new(), Base::default()),
         };
         let shown = match project.shown(&top) {
             shown if shown.is_empty() => ".".to_owned(),
@@ -162,7 +202,7 @@ impl Measured {
                 shown,
                 directory,
                 stamp,
-                paths_from,
+                paths,
             }),
             None if place.repository.is_none() && repository.is_none() => Self::Nowhere {
                 why: "the contract is the project's folder's and names no `repository` to be \
@@ -180,10 +220,11 @@ impl Measured {
     /// contract is measured in, the worktree for a chat that works in
     /// one, where the file is of it.
     pub fn opened(&self, root: &Path, file: &str, line: usize) -> Link {
-        let sites_from = self.sites_from();
-        let (text, path) = match (self, file.strip_prefix(&sites_from)) {
-            (Self::In(checkout), Some(within)) => (within, checkout.top.join(within)),
-            _ => (file, root.join(file)),
+        let (text, path) = match (self, self.sites().within(file)) {
+            (Self::In(checkout), Some(within)) => {
+                (checkout.paths.named(within), checkout.top.join(within))
+            }
+            _ => (file.to_owned(), root.join(file)),
         };
         Link {
             text: format!("{text}:{line}"),
@@ -192,20 +233,21 @@ impl Measured {
         }
     }
 
-    /// What the Map's sites start with that is this checkout, from the
-    /// project's folder.
-    fn sites_from(&self) -> String {
+    /// The checkout from the project's folder, which the Map's sites
+    /// are from.
+    fn sites(&self) -> Base {
         match self {
             Self::In(checkout) if !checkout.directory.is_empty() => {
-                format!("{}/", checkout.directory)
+                Base(format!("{}/", checkout.directory))
             }
-            Self::In(_) | Self::Nowhere { .. } => String::new(),
+            Self::In(_) | Self::Nowhere { .. } => Base::default(),
         }
     }
 }
 
-/// What each item of a contract watches: files and folders, from the
-/// top of the checkout it is measured in, and [`TOP`] for all of it.
+/// What each item of a contract watches: files and folders, kept from
+/// the top of the checkout it is measured in, as Git names them, with
+/// [`TOP`] for all of it, and told as the contract names them.
 #[derive(Debug, Default)]
 pub(super) struct Watch {
     items: BTreeMap<Item, BTreeSet<String>>,
@@ -213,10 +255,14 @@ pub(super) struct Watch {
     /// it: its `paths` first, as they are written. The files watched
     /// are looked at in this order, so what is written first is among
     /// those looked at each time ([`LOOKS`]).
-    pub all: Vec<String>,
+    all: Vec<String>,
+    paths: Base,
     /// What the contract names that is not in the checkout it is
     /// measured in, as written: not watched.
     pub outside: BTreeSet<String>,
+    /// What it names that is not watched either, and would be if it
+    /// were written from the folder that holds `contracts`.
+    pub misplaced: BTreeSet<Misplaced>,
 }
 
 /// The top of the checkout, as a path from it.
@@ -227,12 +273,20 @@ impl Watch {
     /// mutation breaks, and the files of who writes each state of the
     /// Map that the contract or the item names, as `writers` has them.
     pub fn of(table: &Table, measured: &Measured, writers: Option<&Writers>) -> Self {
-        let mut watch = Self::default();
-        let paths_from = match measured {
-            Measured::In(checkout) => checkout.paths_from.clone(),
-            Measured::Nowhere { .. } => String::new(),
+        let (paths, top) = match measured {
+            Measured::In(checkout) => (checkout.paths.clone(), Some(checkout.top.as_path())),
+            Measured::Nowhere { .. } => (Base::default(), None),
         };
-        let sites_from = measured.sites_from();
+        let mut watch = Self {
+            paths: paths.clone(),
+            ..Self::default()
+        };
+        let written = Written { base: &paths, top };
+        let sites = measured.sites();
+        let site = Written {
+            base: &sites,
+            top: None,
+        };
         let files_of = |state: &str| -> Vec<&str> {
             writers
                 .and_then(|writers| writers.states.get(state))
@@ -244,45 +298,42 @@ impl Watch {
         };
         let mut shared = BTreeSet::new();
         for path in &table.paths {
-            watch.take(&mut shared, &paths_from, path);
+            watch.take(&mut shared, &written, path);
         }
         for file in table.states_named(None).flat_map(files_of) {
-            watch.take(&mut shared, &sites_from, file);
+            watch.take(&mut shared, &site, file);
         }
         for item in table.items() {
             let mut watched = shared.clone();
             for path in table.paths_of(item) {
-                watch.take(&mut watched, &paths_from, path);
+                watch.take(&mut watched, &written, path);
             }
             for file in table.states_named(Some(item)).flat_map(files_of) {
-                watch.take(&mut watched, &sites_from, file);
+                watch.take(&mut watched, &site, file);
             }
             watch.items.insert(item, watched);
         }
         watch
     }
 
-    /// Adds `path`, which is from a folder the checkout is `from` in, to
-    /// `watched`, or to what is outside the checkout.
-    fn take(&mut self, watched: &mut BTreeSet<String>, from: &str, path: &str) {
-        let tidy = path
-            .strip_prefix("./")
-            .unwrap_or(path)
-            .trim_end_matches('/');
+    /// Adds `path`, as `from` says it is written, to `watched`, or to
+    /// what is not watched.
+    fn take(&mut self, watched: &mut BTreeSet<String>, from: &Written<'_>, path: &str) {
+        let plain = path.strip_prefix("./").unwrap_or(path);
+        let tidy = plain.trim_end_matches('/');
         let tidy = if tidy.is_empty() { TOP } else { tidy };
-        let within = if from.is_empty() {
-            Some(tidy)
-        } else if tidy == from.trim_end_matches('/') {
-            Some(TOP)
-        } else {
-            tidy.strip_prefix(from)
-        };
-        match within {
+        match from.base.within(tidy) {
             Some(within) => {
                 if !self.all.iter().any(|all| all == within) {
                     self.all.push(within.to_owned());
                 }
                 watched.insert(within.to_owned());
+            }
+            None if from.top.is_some_and(|top| top.join(tidy).exists()) => {
+                self.misplaced.insert(Misplaced {
+                    written: path.to_owned(),
+                    write: from.base.named(plain),
+                });
             }
             None => {
                 self.outside.insert(path.to_owned());
@@ -290,14 +341,34 @@ impl Watch {
         }
     }
 
-    /// What `item` watches.
-    pub fn of_item(&self, item: Item) -> impl Iterator<Item = &str> {
+    /// All that is watched, as the contract names it.
+    pub fn told(&self) -> Vec<String> {
+        self.all.iter().map(|all| self.paths.named(all)).collect()
+    }
+
+    /// What `item` watches, as the contract names it.
+    pub fn told_of(&self, item: Item) -> Vec<String> {
+        self.of_item(item)
+            .map(|watched| self.paths.named(watched))
+            .collect()
+    }
+
+    /// What `item` watches, from the checkout's top.
+    fn of_item(&self, item: Item) -> impl Iterator<Item = &str> {
         self.items
             .get(&item)
             .into_iter()
             .flatten()
             .map(String::as_str)
     }
+}
+
+/// How paths are written: from the folder `base` is of, and, for those
+/// a person wrote, the top of the checkout they may have been written
+/// from by mistake.
+struct Written<'w> {
+    base: &'w Base,
+    top: Option<&'w Path>,
 }
 
 /// Whether `file` is `watched`, or in it.
@@ -330,6 +401,8 @@ pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
     let mut of = Sha256::new();
     of.update(checkout.top.as_os_str().as_encoded_bytes());
     of.update(format!("\0{:?}", watch.all));
+    // Whether a path is misplaced or elsewhere is read from the files.
+    sum.update(format!("{:?}", watch.misplaced));
     looked(
         sum,
         lines(checkout, watch),
@@ -697,12 +770,13 @@ fn uncommitted(status: &str) -> BTreeSet<String> {
 }
 
 impl Facts {
-    /// How `record` stands, for a target that watches `watched` and is
-    /// written now as `now`.
-    pub fn of<'w>(
+    /// How `record` stands, for the target `item`, named `id`, which
+    /// watches what `watch` says and is written now as `now`.
+    pub fn of(
         &self,
         record: &Record,
-        watched: impl Iterator<Item = &'w str>,
+        watch: &Watch,
+        item: Item,
         id: &str,
         now: Option<&str>,
     ) -> Fresh {
@@ -721,12 +795,12 @@ impl Facts {
             Some(Err(why)) => return unknown(why.clone()),
             None => return unknown(format!("the commit `{commit}` was not looked up")),
         };
-        let watched: Vec<&str> = watched.collect();
+        let watched: Vec<&str> = watch.of_item(item).collect();
         let of_target = |files: &BTreeSet<String>| -> Vec<String> {
             files
                 .iter()
                 .filter(|file| watched.iter().any(|watched| under(file, watched)))
-                .cloned()
+                .map(|file| watch.paths.named(file))
                 .collect()
         };
         let named = |mut files: Vec<String>| {

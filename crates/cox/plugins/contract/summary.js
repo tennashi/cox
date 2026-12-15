@@ -128,6 +128,10 @@ function basis(told) {
     freshness.unknown && ["freshness", el("span", "a-freshness_unknown", `${AGES.freshness_unknown.glyph} not told: ${freshness.unknown}`)],
     ["watched", freshness.watched.length ? el("span", "codes", ...freshness.watched.map((path) => el("code", "", path))) : "nothing: no item says what to watch"],
     freshness.outside?.length && ["outside", el("span", "codes", ...freshness.outside.map((path) => el("code", "", path)), " not in the checkout, so not watched")],
+    freshness.misplaced?.length && [
+      "misplaced",
+      el("span", "codes", ...freshness.misplaced.map((path) => el("span", "", el("code", "", path.written), " write ", el("code", "", path.write))), " written from the repository's top, so not watched"),
+    ],
   ].filter(Boolean);
   const list = el("dl", "pairs");
   for (const [name, value] of rows) list.append(el("dt", "", name), el("dd", "", value));

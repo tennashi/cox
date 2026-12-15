@@ -2023,7 +2023,7 @@ writes evidence, as a test runner is. See
 | `invariants` | What always holds, each an `id` and what it `says`. |
 | `recovery` | The ways out of the unknown views. |
 | `mutations` | Deliberate breaks of the code that the tests are to catch. |
-| `paths` | The files and folders whose change makes the evidence stale, from the folder that holds `contracts`. A rule and an invariant take `paths` of their own too. |
+| `paths` | The files and folders whose change makes the evidence stale. A rule and an invariant take `paths` of their own too. See [the paths of a contract](#the-paths-of-a-contract). |
 | `repository` | For a contract of the project's folder, the repository its evidence is measured in. |
 | `map`, `see` | `see` lists what the contract is about beside it, as a trace's does: `{"node"}`, `{"line": [from, to]}`, `{"state"}` or `{"place"}` of the map `map` names, the project's first unless given, or `{"code": "path:line"}`. A rule, an invariant and a way out take `see` too. |
 
@@ -2160,6 +2160,46 @@ that write each state of the Map that the contract or the target names
 with `{"state": id}` in `see`. Cox keeps who writes each state when it
 draws the map, so a contract with no `paths` still goes stale when a
 writer of its state changes.
+
+#### The paths of a contract
+
+Every path in a contract is written from the folder that holds
+`contracts`: the contract's `paths`, the `paths` of a rule or an
+invariant, the file a mutation breaks `at`, and `{"code": "path:line"}`
+in `see`. For a repository's contract that folder is the repository's
+top, so its paths read `src/orders/`. For a contract of the project's
+folder it is the project's folder, so a path of the repository it names
+starts with `directories/<repository>/`:
+
+```json
+{
+  "title": "Place an order",
+  "repository": "shop",
+  "paths": ["directories/shop/src/orders/"],
+  "states": ["absent", "placed"],
+  "views": ["none", "placed"],
+  "events": [{ "id": "place", "kind": "operation" }],
+  "rules": [
+    { "id": "place-new", "when": { "state": "absent", "view": "none" }, "on": "place",
+      "expect": { "answer": "201", "next": { "state": "placed", "view": "placed" } },
+      "paths": ["directories/shop/src/web/cart.ts"],
+      "see": [{ "code": "directories/shop/src/orders/service.ts:40" }] }
+  ],
+  "mutations": [
+    { "id": "skip-key-lookup", "breaks": "Insert without looking the key up.",
+      "at": "directories/shop/src/orders/service.ts:44", "protects": ["place-new"], "fail": ["orders::retry_twice"] }
+  ]
+}
+```
+
+The page and `show_contract` tell paths the same way: what is watched,
+what each rule, invariant, way out and mutation watches, the files that
+made a record stale, and where a drifting writer is are each written as
+the contract would write them. A path that is not in the repository the
+contract is measured in is not watched, and is listed as outside it. A
+path that was written from the repository's top by mistake, as
+`src/orders/` in the contract above, is not watched either: Cox lists
+it apart, with what to write instead.
 
 The files Cox writes itself are never watched, even under a folder
 that `paths` names, as with `"paths": ["."]`: an evidence file

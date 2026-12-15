@@ -140,6 +140,54 @@ async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
 }
 
 #[tokio::test]
+async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them() {
+    let project = TempDir::new();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    };
+    let mut contract: Value = serde_json::from_str(ORDER).unwrap();
+    contract["repository"] = json!("shop");
+    // The first from the repository's top, which the person is told.
+    contract["paths"] = json!(["src/orders/", "directories/shop/src/mail/", "notes/"]);
+    for mutation in contract["mutations"].as_array_mut().unwrap() {
+        mutation["at"] = json!("directories/shop/src/orders/service.ts:1");
+    }
+    write("contracts/order.json", &contract.to_string());
+    write("directories/shop/src/orders/service.ts", "one\n");
+    write("directories/shop/src/mail/send.ts", "one\n");
+    let shop = project.join("directories/shop");
+    run_git(&shop, &["init", "--quiet"]).unwrap();
+    run_git(&shop, &["add", "--all"]).unwrap();
+    run_git(&shop, &["commit", "--quiet", "-m", "c"]).unwrap();
+    let commit = run_git(&shop, &["rev-parse", "HEAD"]).unwrap();
+    let records = json!({ "records": [
+        { "for": "place-new", "verdict": "conformant", "commit": commit.trim(), "test": "a" }
+    ] });
+    write("contracts/order.evidence.json", &records.to_string());
+    write("directories/shop/src/mail/send.ts", "two two\n");
+
+    let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            ", watching directories/shop/src/mail, directories/shop/src/orders/service.ts; \
+             outside that checkout, so not watched: notes/; written from the repository's top, \
+             so not watched: src/orders/ (write directories/shop/src/orders/).",
+            "stale: directories/shop/src/mail/send.ts has changes not committed.",
+        ],
+    );
+    assert_eq!(told.matches(" src/orders/").count(), 1, "{told}");
+
+    let (answered, _) = shown(&project, json!({ "contract": "order", "at": "place-new" })).await;
+    says(
+        &answered.unwrap(),
+        &["Its freshness watches directories/shop/src/mail."],
+    );
+}
+
+#[tokio::test]
 async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there() {
     let project = order();
     let at = |at: &'static str| {

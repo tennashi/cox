@@ -910,15 +910,33 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
         contract.freshness.repository.as_deref(),
         Some("directories/shop")
     );
-    assert_eq!(contract.freshness.watched, ["src/orders"]);
-    // Its mutations break files named from the project's folder too.
+    // What is watched is told as the contract writes it, from the
+    // folder that holds `contracts`.
+    assert_eq!(contract.freshness.watched, ["directories/shop/src/orders"]);
     assert_eq!(
-        contract.freshness.outside,
-        ["directories/api/src/", "src/orders/service.ts"]
+        rule(&contract, "place-new").proof.watches,
+        ["directories/shop/src/orders"]
+    );
+    assert_eq!(contract.freshness.outside, ["directories/api/src/"]);
+    // The sample's mutation breaks a file it names from the repository.
+    assert_eq!(
+        contract.freshness.misplaced,
+        [Misplaced {
+            written: "src/orders/service.ts".to_owned(),
+            write: "directories/shop/src/orders/service.ts".to_owned(),
+        }]
     );
     assert_eq!(fresh(&project, "place-new"), Fresh::Fresh);
     project.write("directories/shop/src/orders/service.ts", "two two\n");
-    assert!(matches!(fresh(&project, "place-new"), Fresh::Stale { .. }));
+    assert_eq!(
+        fresh(&project, "place-new"),
+        Fresh::Stale {
+            why: vec![Why::Uncommitted {
+                files: vec!["directories/shop/src/orders/service.ts".to_owned()],
+                more: 0,
+            }],
+        }
+    );
 
     let elsewhere = edited(ORDER, |contract| contract["repository"] = json!("api"));
     project.write("contracts/order.json", &elsewhere);
@@ -929,6 +947,81 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     // A repository's contract is measured in it, and may not say so.
     project.write("directories/shop/contracts/order.json", &of_shop);
     assert!(project.problems("shop/order")[0].starts_with("repository:"));
+}
+
+#[test]
+fn a_path_written_from_the_repository_is_named_with_what_to_write_and_never_as_watched_too() {
+    let from_shop = edited(ORDER, |contract| {
+        contract["repository"] = json!("shop");
+        contract["paths"] = json!(["src/orders/", "directories/shop"]);
+        for mutation in contract["mutations"].as_array_mut().unwrap() {
+            mutation["at"] = json!("directories/shop/src/orders/service.ts:1");
+        }
+    });
+    let project = Project::with(&[
+        ("contracts/order.json", &from_shop),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+    ]);
+    project.init("directories/shop");
+    project.commit("directories/shop");
+    let freshness = project.drawn("order").freshness;
+    // The checkout whole, as the contract writes it.
+    assert_eq!(
+        freshness.watched,
+        ["directories/shop", "directories/shop/src/orders/service.ts"]
+    );
+    assert_eq!(
+        freshness.misplaced,
+        [Misplaced {
+            written: "src/orders/".to_owned(),
+            write: "directories/shop/src/orders/".to_owned(),
+        }]
+    );
+    assert_eq!(freshness.outside, Vec::<String>::new());
+    let told = serde_json::to_string(&freshness).unwrap();
+    assert_eq!(told.matches("\"src/orders/\"").count(), 1, "{told}");
+}
+
+#[test]
+fn a_repositorys_own_contract_tells_its_paths_from_the_repositorys_top() {
+    let project = Project::with(&[
+        ("directories/shop/contracts/order.json", ORDER),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+    ]);
+    project.init("directories/shop");
+    let first = project.commit("directories/shop");
+    project.write(
+        "directories/shop/contracts/order.evidence.json",
+        &json!({ "records": [
+            { "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }
+        ] })
+        .to_string(),
+    );
+    project.write("directories/shop/src/orders/service.ts", "two two\n");
+    let contract = project.drawn("shop/order");
+    assert_eq!(
+        contract.freshness.watched,
+        ["src/orders", "src/orders/service.ts"]
+    );
+    assert_eq!(contract.freshness.outside, Vec::<String>::new());
+    assert_eq!(contract.freshness.misplaced, Vec::<Misplaced>::new());
+    let place = rule(&contract, "place-new");
+    assert_eq!(place.proof.watches, ["src/orders"]);
+    assert_eq!(
+        contract.mutations[0].watches,
+        ["src/orders", "src/orders/service.ts"]
+    );
+    assert_eq!(
+        place.proof.records[0].fresh,
+        Fresh::Stale {
+            why: vec![Why::Uncommitted {
+                files: vec!["src/orders/service.ts".to_owned()],
+                more: 0,
+            }],
+        }
+    );
+    let told = serde_json::to_string(&contract.freshness).unwrap();
+    assert!(!told.contains("misplaced"), "{told}");
 }
 
 #[test]
@@ -1764,9 +1857,32 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
         .skip(1)
         .filter_map(|block| block.split("```").next())
         .collect();
-    let [contract, evidence, record] = examples.as_slice() else {
-        panic!("the document has a contract, its evidence and a check's record: {examples:?}");
+    let [contract, evidence, record, of_project] = examples.as_slice() else {
+        panic!(
+            "the document has a contract, its evidence, a check's record and a contract of \
+             the project's folder: {examples:?}"
+        );
     };
+    // Each path the contract of the project's folder writes is told as
+    // it is written.
+    let shop = Project::with(&[
+        ("contracts/example.json", of_project),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+        ("directories/shop/src/web/cart.ts", "one\n"),
+    ]);
+    shop.init("directories/shop");
+    shop.commit("directories/shop");
+    let of_shop = shop.drawn("example");
+    assert_eq!(
+        of_shop.freshness.watched,
+        [
+            "directories/shop/src/orders",
+            "directories/shop/src/web/cart.ts",
+            "directories/shop/src/orders/service.ts",
+        ]
+    );
+    assert_eq!(of_shop.freshness.outside, Vec::<String>::new());
+    assert_eq!(of_shop.freshness.misplaced, Vec::<Misplaced>::new());
     // The record of a check is one of the contract's, as Cox signs it.
     let checked: Value = serde_json::from_str(record).unwrap();
     assert_eq!(checked["by"], evidence::BY);

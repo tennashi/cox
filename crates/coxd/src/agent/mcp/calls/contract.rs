@@ -453,7 +453,20 @@ fn freshness(contract: &Contract) -> String {
             note.outside.join(", ")
         )
     };
-    format!("Freshness is told against {against}, {watching}{outside}.")
+    let misplaced = if note.misplaced.is_empty() {
+        String::new()
+    } else {
+        let all: Vec<String> = note
+            .misplaced
+            .iter()
+            .map(|path| format!("{} (write {})", path.written, path.write))
+            .collect();
+        format!(
+            "; written from the repository's top, so not watched: {}",
+            all.join(", ")
+        )
+    };
+    format!("Freshness is told against {against}, {watching}{outside}{misplaced}.")
 }
 
 fn short(commit: &str) -> &str {
