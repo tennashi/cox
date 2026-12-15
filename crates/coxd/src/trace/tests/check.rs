@@ -814,6 +814,20 @@ fn a_trace_that_cannot_be_checked_says_why() {
 }
 
 /// What the list says of the check of `name`.
+#[test]
+fn how_a_binding_is_written_says_both_ways_a_fault_is_told() {
+    let events = BINDING
+        .lines()
+        .find(|line| line.starts_with("- `events`"))
+        .unwrap();
+    assert!(
+        events.contains("A fault the trace shows as a step")
+            && events.contains("is told this way")
+            && events.contains("`loses` tells a fault by a lost message instead"),
+        "{events}"
+    );
+}
+
 fn glimpsed(project: &Project, name: &str) -> Option<Glimpse> {
     let listing = project.listing();
     let listed = listing.traces.into_iter().find(|one| one.name == name);
