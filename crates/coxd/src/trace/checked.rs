@@ -114,6 +114,10 @@ pub struct Check {
     /// a trace bound more than once, whose contracts are in `bindings`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contract: Option<String>,
+    /// Where the Contracts page shows that contract, while the project
+    /// has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_href: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is: Option<Judged>,
     /// The step of the verdict, while the trace is as it was checked.
@@ -142,6 +146,9 @@ pub struct OfParty {
     pub fact: String,
     /// As `show_contract` takes it.
     pub contract: String,
+    /// Where the Contracts page shows it, while the project has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
     pub is: Judged,
     /// The step of its verdict, while the trace is as it was checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,15 +230,15 @@ pub(super) fn shown(
     let trace = check.trace() != read;
     let mut changed = false;
     let mut gone = None;
-    // Named as `show_contract` takes it, as the check told it.
-    let mut named = Vec::new();
+    // Named as `show_contract` takes it, as the check told it, with the
+    // Contracts page's address of it when the project has it.
+    let mut named: Vec<(String, Option<String>)> = Vec::new();
     for part in &parts {
         let found = contract(&part.contract.name);
-        named.push(
-            found
-                .as_ref()
-                .map_or_else(|| part.contract.name.clone(), |(_, name)| name.clone()),
-        );
+        named.push(match &found {
+            Some((_, name)) => (name.clone(), Some(contract_href(name))),
+            None => (part.contract.name.clone(), None),
+        });
         match found.and_then(|(file, _)| std::fs::read(file).ok()) {
             Some(bytes) => changed |= sha256(&bytes) != part.contract.sha256,
             None => gone = gone.or(Some(&part.contract.name)),
@@ -257,24 +264,36 @@ pub(super) fn shown(
             who: part.who.clone()?,
             party: asking.to_owned(),
             fact: fact.to_owned(),
-            contract: named.clone(),
+            contract: named.0.clone(),
+            href: named.1.clone(),
             is: part.verdict.is,
             at: part.verdict.at.filter(|_| marks),
             reason: part.verdict.reason.clone(),
         })
     });
     let bindings: Vec<OfParty> = bindings.collect();
+    let single = named.into_iter().next().filter(|_| bindings.is_empty());
     let verdict = check.verdict();
     Some(Check {
         file: shown,
         stands,
-        contract: named.into_iter().next().filter(|_| bindings.is_empty()),
+        contract: single.as_ref().map(|(name, _)| name.clone()),
+        contract_href: single.and_then(|(_, href)| href),
         is: Some(verdict.is),
         at: verdict.at.filter(|_| marks),
         reason: Some(verdict.reason.clone()),
         steps: if marks { steps } else { Vec::new() },
         bindings,
     })
+}
+
+/// The address of the Contracts page at the contract `name`, as
+/// `show_contract` takes it.
+fn contract_href(name: &str) -> String {
+    format!(
+        "cox://contract/#{}",
+        cox_core::address::percent_encoded(name)
+    )
 }
 
 impl Check {
@@ -322,6 +341,7 @@ impl Check {
                 why: format!("the check's file does not read: {why}"),
             },
             contract: None,
+            contract_href: None,
             is: None,
             at: None,
             reason: None,

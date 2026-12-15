@@ -226,6 +226,14 @@ fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_findin
             ),
         ]
     );
+    // Each line's contract leads to the Contracts page at it.
+    let hrefs: Vec<_> = (told.bindings.iter())
+        .map(|of| of.href.as_deref())
+        .collect();
+    assert_eq!(
+        hrefs,
+        [Some("cox://contract/#order"), Some("cox://contract/#order")]
+    );
     let noted: Vec<_> = told
         .steps
         .iter()
@@ -825,6 +833,19 @@ fn what_a_check_of_two_contracts_writes_makes_no_record_of_either_stale() {
     let taken: serde_json::Value =
         serde_json::from_str(&project.text("traces/two-clients-history.json")).unwrap();
     assert_eq!(taken["about"]["commit"], made.as_str());
+
+    // The page links each binding's line to its own contract.
+    let told = project.drawn("two-clients").check.unwrap();
+    let hrefs: Vec<_> = (told.bindings.iter())
+        .map(|of| (of.contract.as_str(), of.href.as_deref()))
+        .collect();
+    assert_eq!(
+        hrefs,
+        [
+            ("order", Some("cox://contract/#order")),
+            ("refund", Some("cox://contract/#refund"))
+        ]
+    );
 
     // Check, commit, check: no file changes, and the records still say
     // the commit they were made at.

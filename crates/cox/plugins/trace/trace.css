@@ -469,6 +469,9 @@ ol {
   color: var(--foreground);
   font-weight: 600;
 }
+.check .against a.contract b {
+  color: var(--link);
+}
 .check .why {
   flex: 1;
   min-width: 0;

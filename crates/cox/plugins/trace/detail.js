@@ -129,13 +129,24 @@ export function sentence(cell, who) {
 
 function link(see) {
   const where = onStage && see.href ? el("a", "see", see.text) : el("span", "see", see.text);
-  if (where.tagName === "A") {
-    where.href = see.href;
-    // Another page of the stage opens on its own tab, and this one
-    // stays as it is read. A file's link is the stage's to open.
-    if (!see.href.startsWith("cox://open/")) where.target = "_blank";
-  }
+  if (where.tagName === "A") goes(where, see.href);
   return see.missing ? el("span", "see-missing", where, el("i", "", " not on the map")) : where;
+}
+
+function goes(a, href) {
+  a.href = href;
+  // Another page of the stage opens on its own tab, and this one stays
+  // as it is read. A file's link is the stage's to open.
+  if (!href.startsWith("cox://open/")) a.target = "_blank";
+}
+
+/** A contract's name, a link to the Contracts page at it on the stage. */
+function contractNamed(name, href) {
+  const named = el("b", "", name);
+  if (!onStage || !href) return named;
+  const a = el("a", "contract", named);
+  goes(a, href);
+  return a;
 }
 
 function links(all) {
@@ -209,8 +220,9 @@ function checked(check, goTo) {
   const several = check.bindings ?? [];
   checkAt.className = `check v-${check.is ?? "none"}${out ? " out" : ""}${several.length ? " several" : ""}`;
   checkAt.title = check.file;
-  const against = check.contract
-    ? el("span", "against", "checked against the contract ", el("b", "", check.contract))
+  const contract = check.contract && contractNamed(check.contract, check.contract_href);
+  const against = contract
+    ? el("span", "against", "checked against the contract ", contract)
     : several.length
       ? el("span", "against", `checked through ${several.length} bindings`)
       : el("span", "against", "checked, but its file does not read");
@@ -225,7 +237,7 @@ function checked(check, goTo) {
   if (out) parts.push(el("span", "stands", out));
   parts.push(go(check.at, "Go to the step of the check's verdict"));
   const lines = several.map((of) => {
-    const whose = el("span", "against", el("b", "", of.who), " against the contract ", el("b", "", of.contract));
+    const whose = el("span", "against", el("b", "", of.who), " against the contract ", contractNamed(of.contract, of.href));
     whose.title = `What ${of.party} believes of ${of.fact}`;
     const at = go(of.at, `Go to the step of the verdict for ${of.who}`);
     return el("div", `of v-${of.is}`, verdictChip(of.is), whose, el("span", "why", of.reason), at);

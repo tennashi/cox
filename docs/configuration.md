@@ -1610,8 +1610,8 @@ conversation keeps a row for each trace the agent showed, which opens
 it there again: on the stage, or on the phone, over the chat, where
 coxd serves the page with no window open. On the stage a reference
 opens the Map at what it names, or the code at its line; on the phone
-it is text. A reference to the Map opens on the Map's own tab, and the
-trace stays on its tab as you left it. The Contracts page opens its
+it is text. A reference to the Map or to a contract opens on that
+page's own tab, and the trace stays on its tab as you left it. The Contracts page opens its
 references to the Map and to traces the same way.
 
 What a trace cannot say: a belief is compared with the truth as a text,
@@ -1801,7 +1801,8 @@ repository's contract: that repository's records name its own traces
 by their names in its `traces`, so no name would tell the two apart.
 
 The Traces page shows the check under the trace's own verdict: the
-verdict, the contract, the reason, and a button to the step. Of a
+verdict, the contract, which on the stage opens the Contracts page at
+it, the reason, and a button to the step. Of a
 trace bound more than once it shows a line for each binding under
 that, and a step says whose binding found what there. The list
 of traces shows each trace's check too, as a second, smaller chip under

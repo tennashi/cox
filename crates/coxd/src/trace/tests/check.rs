@@ -158,6 +158,7 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
             file: "traces/order.check.json".to_owned(),
             stands: Stands::Current,
             contract: Some("order".to_owned()),
+            contract_href: Some("cox://contract/#order".to_owned()),
             is: Some(Judged::NonConformant),
             at: Some(9),
             reason: Some("The retry led elsewhere than `retry-after-commit` says.".to_owned()),
@@ -321,8 +322,13 @@ fn a_check_whose_contract_is_gone_or_that_does_not_read_cannot_be_told() {
             why: "the contract order is gone, or does not read".to_owned()
         }
     );
-    // What it found is told, with no step marked.
+    // What it found is told, with no step marked, and the contract it
+    // names leads nowhere.
     assert_eq!(check.is, Some(Judged::NonConformant));
+    assert_eq!(
+        (check.contract.as_deref(), check.contract_href),
+        (Some("order"), None)
+    );
     assert_eq!((check.at, check.steps.len()), (None, 0));
     assert_eq!(marks(&trace), []);
 

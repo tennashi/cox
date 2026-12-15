@@ -1027,6 +1027,13 @@ fn a_repositorys_trace_is_checked_against_its_repositorys_contract() {
             wrote("directories/shop/traces/order.check.json", true, None),
         ]
     );
+    // The Traces page links the contract to the Contracts page, by the
+    // name that page has it under.
+    let check = project.drawn("shop/order").check.unwrap();
+    assert_eq!(
+        (check.contract.as_deref(), check.contract_href.as_deref()),
+        (Some("shop/order"), Some("cox://contract/#shop%2Forder"))
+    );
     // As a check in the repository alone writes them: CI and Cox agree.
     let text = project.text("directories/shop/traces/order.check.json");
     assert!(text.contains("\"file\": \"contracts/order.json\""));
