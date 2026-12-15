@@ -2244,8 +2244,8 @@ The agent's `show_contract` tool opens a contract on the page. It takes
 the contract's name and, as `at`, where to open it: the id of a rule,
 an invariant, a way out or a mutation, a situation as `placed/unknown`,
 or a cell as `placed/unknown/retry`. It answers what the page shows:
-the counts of the matrix, the evidence by record, the freshness and its
-reasons, the unknown situations and their ways out, the drift, and what
+the counts of the matrix, the evidence by record, the targets that are
+unverified by id, the freshness and its reasons, the unknown situations and their ways out, the drift, and what
 is at `at`. When the map is wanted, the tool waits for the drawing
 once, for at most 20 seconds, and says so if the drift is still not
 known. For a contract that does not read, it answers the problems and

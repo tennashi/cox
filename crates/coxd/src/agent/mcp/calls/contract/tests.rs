@@ -277,6 +277,66 @@ async fn a_rule_that_says_impossible_is_told_as_nothing_to_verify() {
 }
 
 #[tokio::test]
+async fn the_unverified_targets_are_named_up_to_a_bound() {
+    let (answered, _) = shown(&order(), json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "\nUnverified:\n- lost-before-commit\n",
+            "\n- cancel-placed\n",
+            "\n- hand-to-support\nNon-conformant:\n",
+        ],
+    );
+    let (_, unverified) = told.split_once("\nUnverified:\n").unwrap();
+    let (unverified, _) = unverified.split_once("\nNon-conformant:").unwrap();
+    assert_eq!(unverified.lines().count(), 10, "{unverified}");
+    // A rule that says impossible is none of them.
+    assert!(!unverified.contains("retry-needs-a-first"), "{unverified}");
+
+    let none = project(&[
+        ("order.json", ORDER),
+        ("order.evidence.json", r#"{ "records": [] }"#),
+    ]);
+    let (answered, _) = shown(&none, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    let (_, unverified) = told.split_once("\nUnverified:\n").unwrap();
+    let (unverified, _) = unverified.split_once("\nMutations not run:").unwrap();
+    assert_eq!(unverified.lines().count(), 13, "{unverified}");
+    says(unverified, &["\n- and 5 more, which the page shows"]);
+}
+
+#[tokio::test]
+async fn a_reason_every_record_of_unknown_freshness_shares_is_said_once() {
+    let project = TempDir::new();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    };
+    write("contracts/order.json", ORDER);
+    write("src/orders/service.ts", "export const place = 1;\n");
+    let records = json!({ "records": [
+        { "for": "place-new", "verdict": "conformant", "commit": "0123abcd", "test": "a" },
+        { "for": "cancel-placed", "verdict": "conformant", "commit": "0123abcd", "test": "b" }
+    ] });
+    write("contracts/order.evidence.json", &records.to_string());
+    run_git(&project, &["init", "--quiet"]).unwrap();
+    run_git(&project, &["add", "--all"]).unwrap();
+    run_git(&project, &["commit", "--quiet", "-m", "c"]).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "\nFreshness unknown, . has no commit `0123abcd`:\n- place-new: conformant, test a, \
+           at 0123abcd.\n- cancel-placed: conformant, test b, at 0123abcd.",
+        ],
+    );
+    assert_eq!(told.matches("has no commit").count(), 1, "{told}");
+}
+
+#[tokio::test]
 async fn a_contract_is_shown_at_a_situation_or_a_cell_of_its_matrix() {
     let project = order();
     let at = |at: &'static str| {
