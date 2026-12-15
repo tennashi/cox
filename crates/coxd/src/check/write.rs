@@ -7,6 +7,10 @@
 use std::fs::File;
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How many files this process began to write.
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
 
 /// The lock on a folder of contracts, held until it is dropped, or the
 /// process ends.
@@ -29,8 +33,10 @@ pub(super) fn file(file: &Path, text: &str) -> std::io::Result<bool> {
     let folder = file.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(folder)?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    // No name a trace's file or a contract's has, should it be left.
-    let beside = folder.join(format!(".{name}.{}.tmp", std::process::id()));
+    // No name a trace's file or a contract's has, should it be left; and
+    // one of its own for each writing, of this process and of others.
+    let nth = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let beside = folder.join(format!(".{name}.{}-{nth}.tmp", std::process::id()));
     let written = File::create(&beside).and_then(|mut new| {
         new.write_all(text.as_bytes())?;
         new.sync_all()

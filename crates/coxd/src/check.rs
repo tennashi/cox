@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::contract::{Bound, Key, New, Replaced, Unbound, replaced_keeping};
 pub use crate::contract::{Given, Outcome};
 use crate::named::Project;
-use crate::trace::{Against, CheckFile, Judged, Observed, Taken, Unobserved};
+use crate::trace::{Against, CheckFile, Judged, Observed, Taken, Unobserved, sha256};
 
 /// What a check of a trace is asked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,6 +122,10 @@ pub enum Refused {
     Asked { problems: Vec<String> },
     /// The disk refused: what, and why.
     Io { file: String, error: String },
+    /// A file of the trace changed between the check's reading it and
+    /// its writing what it found: another check, or a history taken in
+    /// at the same moment.
+    Changed { file: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +155,11 @@ fn now() -> String {
 
 /// [`trace`], run at `now`.
 fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Refused> {
+    found(folder, asked)?.checked(now)
+}
+
+/// What a check of `asked` finds, before anything is written.
+fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
     let project = Project::of(folder);
     let (observed, taken) = seen(&project, folder, asked)?;
     let contract = bound(&project, &observed)?;
@@ -191,28 +200,27 @@ fn trace_at(folder: &Path, asked: &TraceAsked, now: &str) -> Result<Checked, Ref
         given: walk.given,
         findings: walk.findings,
     };
-    let found = Found {
-        project: &project,
-        observed: &observed,
-        taken: taken.as_ref(),
-        contract: &contract,
+    // The contract the trace's last check was against, when it is bound
+    // to another since.
+    let before = crate::trace::check_before(&check_file)
+        .filter(|before| before.contract.name != check.contract.name)
+        .and_then(|before| {
+            let repository = observed.repository.as_deref();
+            crate::contract::bound(&project, &before.contract.name, repository).ok()
+        })
+        .filter(|old| old.evidence() != contract.evidence());
+    Ok(Found {
+        project,
+        observed,
+        taken,
+        contract,
+        before,
         named,
         records,
         check_file,
-        check: &check,
+        check,
         own,
-    };
-    let wrote = found.written(now)?;
-    Ok(Checked {
-        trace: observed.name,
-        contract: contract.name,
-        verdict: check.verdict.is,
-        at: check.verdict.at,
-        reason: check.verdict.reason,
-        took: taken
-            .map(|(taken, _)| (taken.from().to_vec(), taken.steps(), taken.notes().to_vec())),
         lines,
-        wrote,
     })
 }
 
@@ -275,35 +283,67 @@ fn seen(
 }
 
 /// What a check found, to be written.
-struct Found<'f> {
-    project: &'f Project,
-    observed: &'f Observed,
-    taken: Option<&'f (Taken, String)>,
-    contract: &'f Bound,
+struct Found {
+    project: Project,
+    observed: Observed,
+    taken: Option<(Taken, String)>,
+    contract: Bound,
+    /// The contract the trace was checked against before, when it is
+    /// bound to another since.
+    before: Option<Bound>,
     /// The trace, as the contract's records name it.
     named: String,
     records: Vec<New>,
     check_file: PathBuf,
-    check: &'f CheckFile,
+    check: CheckFile,
     /// The files the check writes.
     own: Vec<PathBuf>,
+    lines: Vec<Line>,
 }
 
-impl Found<'_> {
+impl Found {
+    /// Writes what was found, and tells it.
+    fn checked(self, now: &str) -> Result<Checked, Refused> {
+        let wrote = self.written(now)?;
+        Ok(Checked {
+            trace: self.observed.name,
+            contract: self.contract.name,
+            verdict: self.check.verdict.is,
+            at: self.check.verdict.at,
+            reason: self.check.verdict.reason,
+            took: self
+                .taken
+                .map(|(taken, _)| (taken.from().to_vec(), taken.steps(), taken.notes().to_vec())),
+            lines: self.lines,
+            wrote,
+        })
+    }
+
     /// Writes what was found, each file whole and only if it changes:
     /// the trace taken in, the evidence, then the check's file, so that
-    /// a check's file that is there says its records were written.
+    /// a check's file that is there says its records were written. Each
+    /// folder of contracts written is locked first, in one order, so
+    /// that two checks never wait on each other.
     ///
     /// # Errors
     ///
-    /// When the evidence does not read, with nothing written, and when
-    /// the disk refuses.
+    /// When the evidence does not read, or the trace changed since it
+    /// was read, with nothing written, and when the disk refuses.
     fn written(&self, now: &str) -> Result<Vec<Wrote>, Refused> {
         let Self {
             project, contract, ..
         } = self;
+        let mut folders = vec![contract.folder()];
+        folders.extend(self.before.iter().map(Bound::folder));
+        folders.sort();
+        folders.dedup();
+        // Held until what is written is written.
+        let locks: Vec<write::Lock> = folders
+            .iter()
+            .map(|folder| write::lock(folder).map_err(io(project, folder)))
+            .collect::<Result<_, _>>()?;
+        self.unchanged()?;
         let evidence = contract.evidence();
-        let _lock = write::lock(&contract.folder()).map_err(io(project, &contract.folder()))?;
         // Read under the lock, and before anything is written: evidence
         // that does not read refuses the whole check.
         let before = text_of(&evidence).map_err(io(project, &evidence))?;
@@ -315,7 +355,7 @@ impl Found<'_> {
                 problems,
             })?;
         let mut wrote = Vec::new();
-        if let Some((taken, text)) = self.taken {
+        if let Some((taken, text)) = &self.taken {
             wrote.push(Wrote {
                 file: taken.shown.clone(),
                 changed: write::file(taken.file(), text).map_err(io(project, taken.file()))?,
@@ -333,11 +373,32 @@ impl Found<'_> {
         });
         wrote.push(Wrote {
             file: project.shown(&self.check_file),
-            changed: write::file(&self.check_file, &crate::trace::check_text(self.check))
+            changed: write::file(&self.check_file, &crate::trace::check_text(&self.check))
                 .map_err(io(project, &self.check_file))?,
             records: None,
         });
+        drop(locks);
         Ok(wrote)
+    }
+
+    /// Refuses when a file the trace was read from does not hold what
+    /// was judged any more: once the lock is held, no other check writes
+    /// it until this one is done. A trace taken in is this check's own
+    /// to write.
+    fn unchanged(&self) -> Result<(), Refused> {
+        if self.taken.is_some() {
+            return Ok(());
+        }
+        for hashed in &self.observed.files {
+            let file = self.observed.within.join(&hashed.file);
+            let now = std::fs::read(&file).ok().map(|bytes| sha256(&bytes));
+            if now.as_deref() != Some(hashed.sha256.as_str()) {
+                return Err(Refused::Changed {
+                    file: self.project.shown(&file),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Takes the trace's records out of the evidence of the contract
@@ -345,21 +406,11 @@ impl Found<'_> {
     /// what that check wrote there is this trace's no more. Evidence
     /// that does not read there is left as it is.
     fn unbound_from(&self, now: &str) -> Result<Option<Wrote>, Refused> {
-        let before = crate::trace::check_before(&self.check_file)
-            .filter(|before| before.contract.name != self.check.contract.name);
-        let Some(before) = before else {
-            return Ok(None);
-        };
-        let repository = self.observed.repository.as_deref();
-        let Ok(old) = crate::contract::bound(self.project, &before.contract.name, repository)
-        else {
+        let Some(old) = &self.before else {
             return Ok(None);
         };
         let file = old.evidence();
-        if file == self.contract.evidence() {
-            return Ok(None);
-        }
-        let Ok(named) = old.trace_named(self.observed) else {
+        let Ok(named) = old.trace_named(&self.observed) else {
             return Ok(None);
         };
         let key = Key::Trace(named);
@@ -374,7 +425,7 @@ impl Found<'_> {
         };
         Ok(Some(Wrote {
             file: old.evidence_file.clone(),
-            changed: write::file(&file, &text).map_err(io(self.project, &file))?,
+            changed: write::file(&file, &text).map_err(io(&self.project, &file))?,
             records: Some((self.named.clone(), 0, 0)),
         }))
     }
@@ -746,6 +797,11 @@ impl fmt::Display for Refused {
                 listed(f, problems)
             }
             Self::Io { file, error } => write!(f, "{file}: {error}"),
+            Self::Changed { file } => write!(
+                f,
+                "{file} changed while it was checked, and nothing was written: run the check \
+                 again"
+            ),
         }
     }
 }

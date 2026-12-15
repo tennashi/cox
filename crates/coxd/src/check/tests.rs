@@ -1313,6 +1313,91 @@ fn a_trace_of_the_project_bound_to_a_repositorys_contract_takes_no_record_of_its
     assert_eq!(evidence.matches(r#""trace": "shop/order""#).count(), 4);
 }
 
+#[test]
+fn a_trace_changed_after_it_was_judged_is_written_nothing_of() {
+    let project = Project::order();
+    let found = found(&project.0, &of("order-retry")).unwrap();
+    // A history taken in as it, or another check, wrote it meanwhile.
+    project.write("traces/order-retry.itf.json", HELD);
+    let before = project.files();
+    let Err(why) = found.checked(NOW) else {
+        panic!("what was judged of an older trace is written");
+    };
+    assert_eq!(
+        why,
+        Refused::Changed {
+            file: "traces/order-retry.itf.json".to_owned()
+        }
+    );
+    assert_eq!(
+        why.to_string(),
+        "traces/order-retry.itf.json changed while it was checked, and nothing was written: run \
+         the check again"
+    );
+    assert_eq!(project.files(), before);
+}
+
+#[test]
+fn a_check_that_takes_records_out_of_another_contract_waits_for_its_lock() {
+    // The repository's trace, bound to the project's contract `orders`,
+    // then to the repository's own.
+    let project = Project::with(&[
+        ("contracts/orders.json", CONTRACT),
+        ("directories/shop/contracts/order.json", CONTRACT),
+        (
+            "directories/shop/traces/order.json",
+            &TRACE.replace("\"name\": \"order\"", "\"name\": \"orders\""),
+        ),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    project.checked(&of("shop/order"));
+    let first = project.text("contracts/orders.evidence.json");
+    assert_eq!(first.matches("cox check").count(), 4);
+    project.write("directories/shop/traces/order.json", TRACE);
+
+    let held = write::lock(&project.0.join("contracts")).unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let check = scope.spawn(|| {
+            let checked = trace_at(&project.0, &of("shop/order"), NOW);
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            checked
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            !done.load(std::sync::atomic::Ordering::SeqCst),
+            "it wrote without the lock"
+        );
+        assert_eq!(project.text("contracts/orders.evidence.json"), first);
+        drop(held);
+        check.join().unwrap().unwrap();
+    });
+    let after = project.text("contracts/orders.evidence.json");
+    assert_eq!(after.matches("cox check").count(), 0, "{after}");
+}
+
+#[test]
+fn files_written_at_once_in_one_process_each_end_whole() {
+    let project = Project::order();
+    let file = project.0.join("contracts/at-once.json");
+    let texts: Vec<String> = (0..12).map(|n| format!("{n}\n").repeat(4096)).collect();
+    std::thread::scope(|scope| {
+        for text in &texts {
+            let file = &file;
+            scope.spawn(move || {
+                for _ in 0..40 {
+                    write::file(file, text).unwrap();
+                }
+            });
+        }
+    });
+    let left = std::fs::read_to_string(&file).unwrap();
+    assert!(texts.contains(&left));
+    // No temporary file is left behind.
+    let names = project.names();
+    assert!(!names.iter().any(|name| name.contains(".tmp")), "{names:?}");
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
 /// for the page's author to draw from without a Cox running:
 ///
