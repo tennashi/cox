@@ -1397,7 +1397,9 @@ function drawChat() {
   }
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const agent = (row && listing.agents && listing.agents[row.agent]) || "Agent";
-  const nodes = [pill(row)];
+  // Before the chats are listed there is no pill: nothing stands for it.
+  const pills = pill(row);
+  const nodes = pills ? [pills] : [];
   // How the standing thread stands, before its agent, whose pill gives
   // way to it: when it wakes next.
   if (chat.thread && row) {
