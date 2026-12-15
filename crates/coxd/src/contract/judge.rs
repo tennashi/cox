@@ -1212,11 +1212,25 @@ impl<'w> Walking<'w> {
             .invariants
             .iter()
             .filter_map(|(invariant, from)| {
+                let id = &self.table.invariants[*invariant].id;
+                // Of several bindings, the verdict's reason may be any
+                // binding's, so it names the invariant; one binding's says
+                // it as it always did.
                 let (is, at, says) = match from {
+                    GivenFrom::Holds if seen.several => (
+                        Judged::Conformant,
+                        None,
+                        format!("{id} holds, as given{status}."),
+                    ),
                     GivenFrom::Holds => (
                         Judged::Conformant,
                         None,
                         format!("Holds, as given{status}."),
+                    ),
+                    GivenFrom::Violates if seen.several => (
+                        Judged::NonConformant,
+                        None,
+                        format!("{id} is violated, as given{status}."),
                     ),
                     GivenFrom::Violates => (
                         Judged::NonConformant,
@@ -1230,7 +1244,7 @@ impl<'w> Walking<'w> {
                     }
                 };
                 Some(GivenJudged {
-                    invariant: self.table.invariants[*invariant].id.clone(),
+                    invariant: id.clone(),
                     is,
                     from: *from,
                     at,

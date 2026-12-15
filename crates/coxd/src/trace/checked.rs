@@ -91,7 +91,12 @@ pub(crate) fn folded(verdicts: &[(&str, &Said)]) -> Said {
         (Some(is @ (Judged::NonConformant | Judged::Inconclusive)), Some((who, said))) => Said {
             is,
             at: said.at,
-            reason: format!("{who}: {}", said.reason),
+            // A reason that begins with whose it is says so once.
+            reason: if said.reason.starts_with(&format!("{who} ")) {
+                said.reason.clone()
+            } else {
+                format!("{who}: {}", said.reason)
+            },
         },
         _ => Said {
             is: Judged::Conformant,

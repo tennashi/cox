@@ -1032,7 +1032,15 @@ impl fmt::Display for Checked {
                 word(told.verdict.is),
                 at(told.verdict.at)
             )?;
-            writeln!(f, "  {}", told.verdict.reason)?;
+            // Of one binding of several, a reason that is one of its lines
+            // is said there alone.
+            let listed = told
+                .lines
+                .iter()
+                .any(|line| line.says == told.verdict.reason);
+            if told.who.is_none() || !listed {
+                writeln!(f, "  {}", told.verdict.reason)?;
+            }
             told.listed(f)?;
         }
         // The trace taken in is told above.

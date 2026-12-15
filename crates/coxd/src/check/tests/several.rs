@@ -300,14 +300,26 @@ fn a_bound_party_that_asks_nothing_leaves_the_whole_check_inconclusive() {
     for line in ["one-asks", "one-asks --holds one-order-per-key"] {
         let ran = cli::Program::COX.ran(&project.0, &args(line));
         assert_eq!(ran.status, 3, "{line}: {}{}", ran.out, ran.err);
+        // The party is named once, and its reason said once under the
+        // trace's verdict and once as its binding's line.
         assert!(
             ran.out.starts_with(
                 "\
 one-asks through 2 bindings: inconclusive
-  client-b: client-b sends no request: nothing of the contract happened for it in the trace
+  client-b sends no request: nothing of the contract happened for it in the trace
 client-a against the contract order: conformant
 "
             ),
+            "{line}: {}",
+            ran.out
+        );
+        let idle = "client-b against the contract order: inconclusive\n  the run  client-b \
+                    sends no request: nothing of the contract happened for it in the trace\n";
+        let given = "client-b against the contract order: inconclusive\n  given    \
+                     one-order-per-key  conformant  one-order-per-key holds, as given.\n  the run  client-b sends \
+                     no request: nothing of the contract happened for it in the trace\n";
+        assert!(
+            ran.out.contains(idle) || ran.out.contains(given),
             "{line}: {}",
             ran.out
         );
@@ -335,7 +347,7 @@ client-a against the contract order: conformant
             (
                 "one-order-per-key".to_owned(),
                 "conformant".to_owned(),
-                "Holds, as given.".to_owned()
+                "one-order-per-key holds, as given.".to_owned()
             ),
         ]
     );
@@ -1009,4 +1021,29 @@ fn a_step_of_a_party_bound_twice_that_no_binding_names_is_a_finding_of_each() {
             .text("contracts/order.evidence.json")
             .contains("non_conformant")
     );
+}
+
+#[test]
+fn a_verdict_given_of_a_trace_bound_more_than_once_names_its_invariant() {
+    let project = two();
+    let ran = cli::Program::COX.ran(
+        &project.0,
+        &args("two-clients --violates one-order-per-key"),
+    );
+    assert_eq!(ran.status, 1, "{}{}", ran.out, ran.err);
+    assert!(
+        ran.out.starts_with(
+            "\
+two-clients through 2 bindings: non_conformant
+  client-a: one-order-per-key is violated, as given.
+"
+        ),
+        "{}",
+        ran.out
+    );
+    let check = several(&project, "two-clients");
+    let reasons: Vec<_> = (check.bindings.iter())
+        .map(|through| through.verdict.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["one-order-per-key is violated, as given."; 2]);
 }
