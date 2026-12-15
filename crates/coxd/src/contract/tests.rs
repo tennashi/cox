@@ -770,6 +770,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
             { "for": "place-new", "verdict": "conformant", "commit": "0123456789abcdef", "test": "a" },
             { "for": "retry-done", "verdict": "conformant", "commit": first, "dirty": true, "test": "a" },
             { "for": "cancel-placed", "verdict": "conformant", "test": "a" },
+            { "for": "retry-after-cancel", "verdict": "conformant", "commit": "HEAD", "test": "a" },
         ]),
     );
     let why = |id: &str| match fresh(&project, id) {
@@ -782,6 +783,8 @@ fn freshness_that_cannot_be_told_is_unknown() {
         "its check ran on changes that were not committed"
     );
     assert_eq!(why("cancel-placed"), "it names no commit");
+    // A name that moves with the checkout says nothing of when.
+    assert_eq!(why("retry-after-cancel"), "`HEAD` is no commit's hash");
     assert_eq!(
         project
             .drawn("order")
@@ -789,7 +792,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
             .records
             .unwrap()
             .freshness_unknown,
-        3
+        4
     );
 
     // With nothing watched, nothing says a record still holds.

@@ -468,37 +468,47 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     let since = commits
         .iter()
         .map(|commit| {
-            let since = git::run(
-                top,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("{commit}^{{commit}}"),
-                ],
-            )
-            .map_err(|_| format!("{} has no commit `{commit}`", checkout.shown))
-            .and_then(|full| {
-                let changed = if paths.is_empty() {
-                    BTreeSet::new()
-                } else {
-                    git::raw(
+            // A branch or `HEAD` would follow the checkout, and never
+            // be older than it.
+            let hash = if is_hash(commit) {
+                Ok(commit)
+            } else {
+                Err(format!("`{commit}` is no commit's hash"))
+            };
+            let since = hash
+                .and_then(|commit| {
+                    git::run(
                         top,
-                        &with_paths(&["diff", "--name-only", "-z", &full, &head]),
-                    )?
-                    .split('\0')
-                    .filter(|file| !file.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-                };
-                // A contract the commit had none of had none of its
-                // items either.
-                let written = checkout.contract.as_ref().map(|file| {
-                    git::raw(top, &["show", &format!("{full}:{file}")])
-                        .map_or_else(|_| BTreeMap::new(), |then| super::table::written(&then))
+                        &[
+                            "rev-parse",
+                            "--verify",
+                            "--quiet",
+                            &format!("{commit}^{{commit}}"),
+                        ],
+                    )
+                    .map_err(|_| format!("{} has no commit `{commit}`", checkout.shown))
+                })
+                .and_then(|full| {
+                    let changed = if paths.is_empty() {
+                        BTreeSet::new()
+                    } else {
+                        git::raw(
+                            top,
+                            &with_paths(&["diff", "--name-only", "-z", &full, &head]),
+                        )?
+                        .split('\0')
+                        .filter(|file| !file.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                    };
+                    // A contract the commit had none of had none of its
+                    // items either.
+                    let written = checkout.contract.as_ref().map(|file| {
+                        git::raw(top, &["show", &format!("{full}:{file}")])
+                            .map_or_else(|_| BTreeMap::new(), |then| super::table::written(&then))
+                    });
+                    Ok(Since { changed, written })
                 });
-                Ok(Since { changed, written })
-            });
             (commit.clone(), since)
         })
         .collect();
@@ -508,6 +518,12 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
         dirty,
         since,
     }
+}
+
+/// Whether `commit` is written as a commit's hash, whole or cut short
+/// as Git cuts it.
+fn is_hash(commit: &str) -> bool {
+    (4..=64).contains(&commit.len()) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The files `git status --porcelain=v1 -z` tells of: for one renamed
