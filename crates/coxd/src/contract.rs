@@ -11,8 +11,11 @@
 //!
 //! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
 //! draws what it is told and judges nothing, so that the stage, the
-//! phone and the agent are told the same. Cox works out no verdict: it
-//! reads what the evidence says. What it works out is what the table
+//! phone and the agent are told the same. Reading works out no verdict:
+//! it tells what the evidence says. The one verdict Cox works out is of
+//! a trace checked against its contract ([`crate::check`], judged by
+//! `judge` here), which is written to the evidence as any tool's is.
+//! What reading works out is what the table
 //! decides and leaves undecided, which situations the rules reach,
 //! whether each unknown situation has a way out within a deadline,
 //! whether each record still holds of the code as Git has it, and the
@@ -34,9 +37,11 @@
 //! commit, [`Answer::map_wanted`] names the map for the caller to have
 //! drawn, and the contract is told again once it is.
 
+mod bound;
 mod drawn;
 mod evidence;
 mod fresh;
+mod judge;
 mod recovery;
 mod table;
 #[cfg(test)]
@@ -51,6 +56,7 @@ use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::bound::{Bound, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
@@ -59,9 +65,12 @@ pub use self::drawn::{
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
+pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
 pub use self::evidence::{Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Why};
+pub use self::judge::Given;
+pub(crate) use self::judge::Walk;
 pub use self::recovery::By;
 pub use self::table::Kind;
 use crate::map::writers::{self, Writers};
@@ -127,7 +136,7 @@ pub const PAGE: &[(&str, &[u8])] = &[
 
 /// How a contract and its evidence are written, as the agent is told
 /// when it names a contract there is none of, or one that does not read.
-pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. Cox works out no verdict: it shows what the evidence says, and whether the code changed since.
+pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. The page works out no verdict: it shows what the evidence says, and whether the code changed since.
 
 {
   "title": "Place an order",
@@ -175,6 +184,7 @@ Evidence, `contracts/<name>.evidence.json`:
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
 - `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
 - A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.
+- Cox writes records itself, with `"by": "cox check"`, when a trace that names the contract is checked against it (`check_trace`, or `cox --check <trace>` in a shell): one for each rule, invariant and way out the trace showed, with the trace's name and what it saw as `reason`. `record_mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run>`, writes a mutation's result so, once a script ran the tests with the guard broken.
 "#;
 
 /// What a caller is answered of one contract: what the page is told,
@@ -532,14 +542,15 @@ pub(crate) fn told_in(
 }
 
 /// The trace a record names as `trace`, of those the project has by
-/// `traces`, as a link to it: a record of a repository's contract names
-/// its repository's traces without the repository's name too.
+/// `traces`, as a link to it, as a check names it: a record of a
+/// repository's contract names its repository's traces by their names
+/// in its `traces`, and any other trace by its name whole.
 fn trace_link(traces: &[String], repository: Option<&str>, trace: &str) -> Link {
-    let own = repository.map(|repository| format!("{repository}/{trace}"));
-    let found = traces
-        .iter()
-        .find(|name| *name == trace)
-        .or_else(|| traces.iter().find(|name| Some(*name) == own.as_ref()));
+    let named = match repository {
+        Some(repository) if !trace.contains('/') => format!("{repository}/{trace}"),
+        _ => trace.to_owned(),
+    };
+    let found = traces.iter().find(|name| **name == named);
     match found {
         Some(name) => Link {
             text: name.clone(),
@@ -693,7 +704,12 @@ fn read(project: &Project, named: &File) -> Result<table::Table, Vec<String>> {
         let file = named.path.file_name().unwrap_or_default().to_string_lossy();
         vec![format!("{file}: {error}")]
     })?;
-    let table = table::read(&text)?;
+    read_text(project, named, &text)
+}
+
+/// [`read`], of the text `named` has.
+fn read_text(project: &Project, named: &File, text: &str) -> Result<table::Table, Vec<String>> {
+    let table = table::read(text)?;
     let place: &Kept = &project.places[named.place];
     let repositories = || -> Vec<&str> {
         project

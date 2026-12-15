@@ -8,6 +8,8 @@ use crate::map::writers::{Of, Site, Writer, Written};
 use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
+mod bound;
+
 const ORDER: &str = include_str!("fixtures/order.json");
 const EVIDENCE_OF_ORDER: &str = include_str!("fixtures/order.evidence.json");
 const DRAFT: &str = include_str!("fixtures/order-draft.json");
@@ -1430,6 +1432,30 @@ fn what_is_told_is_what_the_page_reads() {
 }
 
 #[test]
+fn a_repositorys_record_links_the_trace_a_check_named_and_no_other() {
+    let links = |trace: &str| {
+        let traces = [
+            "order".to_owned(),
+            "shop/order".to_owned(),
+            "app/run".to_owned(),
+        ];
+        (
+            trace_link(&traces, Some("shop"), trace),
+            trace_link(&traces, None, trace),
+        )
+    };
+    let href = |link: &Link| link.href.clone().unwrap_or_default();
+    // Of the repository's contract, `order` is the repository's own.
+    let (of_shop, of_project) = links("order");
+    assert_eq!(href(&of_shop), "cox://trace/#shop%2Forder");
+    assert_eq!(href(&of_project), "cox://trace/#order");
+    // Another repository's trace is named whole, from either.
+    let (of_shop, of_project) = links("app/run");
+    assert_eq!(href(&of_shop), "cox://trace/#app%2Frun");
+    assert_eq!(href(&of_project), "cox://trace/#app%2Frun");
+}
+
+#[test]
 fn an_item_a_situation_and_a_cell_are_found_by_what_names_them() {
     let contract = Project::order().drawn("order");
     assert!(matches!(contract.at("place-new"), Some(Shown::Rule(rule)) if rule.id == "place-new"));
@@ -1556,9 +1582,13 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
         .skip(1)
         .filter_map(|block| block.split("```").next())
         .collect();
-    let [contract, evidence] = examples.as_slice() else {
-        panic!("the document has a contract and its evidence: {examples:?}");
+    let [contract, evidence, record] = examples.as_slice() else {
+        panic!("the document has a contract, its evidence and a check's record: {examples:?}");
     };
+    // The record of a check is one of the contract's, as Cox signs it.
+    let checked: Value = serde_json::from_str(record).unwrap();
+    assert_eq!(checked["by"], evidence::BY);
+    assert_eq!(checked["for"], "retry-same-key");
     let project = Project::with(&[
         ("contracts/example.json", contract),
         ("contracts/example.evidence.json", evidence),

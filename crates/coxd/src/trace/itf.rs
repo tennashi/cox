@@ -21,8 +21,10 @@ const PICKS: &str = "mbt::nondetPicks";
 const QUINT: &str = "mbt::";
 /// What of `#meta` is shown as where the trace is from, each under its
 /// key there after `#meta.`: its `source` is the specification's file,
-/// not what a trace's own `about.source` is.
-const META: &[&str] = &["source", "description", "timestamp"];
+/// not what a trace's own `about.source` is, and its `status` is what
+/// the tool that ran the specification found, of an invariant the file
+/// does not name.
+const META: &[&str] = &["source", "status", "description", "timestamp"];
 /// What the description Quint and Apalache stamp a trace with starts
 /// with, as "Created by Quint on Mon Dec 14 2026": it says nothing of
 /// the trace.
@@ -364,5 +366,6 @@ pub(super) fn alone(itf: &Itf) -> Sheet {
         }],
         messages: Vec::new(),
         loops_to: itf.loops_to,
+        binding: None,
     }
 }

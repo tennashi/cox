@@ -14,7 +14,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::ask;
 use crate::agent::mcp::ToolRequest;
 use crate::trace::{
-    Band, BandKind, Cell, Effect, FORMAT, Form, Is, Judged, Mark, Row, Source, Step, Told, Trace,
+    Band, BandKind, Cell, Check, Effect, FORMAT, Form, Is, Judged, Mark, Row, Source, Stands, Step,
+    Told, Trace,
 };
 
 pub(super) const SHOW_TRACE: &str = "show_trace";
@@ -32,8 +33,9 @@ pub(super) fn tool() -> Value {
             if the trace says one. A trace is a file of `traces` in the project's folder or a \
             repository's: Cox's own form, `<name>.json`, which you write from a test's log or \
             a history, or ITF as Quint or Apalache write it, `<name>.itf.json`, drawn as lanes \
-            through a lens, `<name>.lens.json`. Answers what is at the step shown and the \
-            marked steps; for a trace that does not read, its problems and how one is \
+            through a lens, `<name>.lens.json`. Answers what is at the step shown, the \
+            marked steps, and what a check of the trace against its contract found \
+            (`check_trace` makes one); for a trace that does not read, its problems and how one is \
             written, which a name the project has no trace of answers too.",
         "inputSchema": {
             "type": "object",
@@ -47,7 +49,8 @@ pub(super) fn tool() -> Value {
                 "step": {
                     "type": ["integer", "string"],
                     "description": "Where to open it: a step's number, 0 for the start, or \
-                        its `id`. The verdict's step when not given, else the start.",
+                        its `id`. The verdict's step when not given, else its check's, \
+                        else the start.",
                 },
             },
             "required": ["trace"],
@@ -131,7 +134,7 @@ pub(super) async fn show_trace(
 }
 
 /// The step `asked` names of the trace `name`, by its number or its id:
-/// with none asked for, the verdict's, else the start.
+/// with none asked for, the verdict's, else its check's, else the start.
 ///
 /// # Errors
 ///
@@ -140,10 +143,12 @@ fn step_of(name: &str, trace: &Trace, asked: Option<&Value>) -> Result<usize, St
     let last = trace.steps.len().saturating_sub(1);
     let found = match asked {
         None | Some(Value::Null) => {
+            let checked = trace.check.as_ref().and_then(|check| check.at);
             return Ok(trace
                 .verdict
                 .as_ref()
                 .and_then(|verdict| verdict.at)
+                .or(checked)
                 .unwrap_or(0));
         }
         Some(Value::Number(number)) => number
@@ -217,6 +222,9 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
              conformant nor not."
         ),
     };
+    if let Some(check) = &trace.check {
+        let _ = write!(text, "\n{}", checked(check));
+    }
     let _ = write!(text, "\n{}", drawn_as(trace));
     let marked: Vec<(usize, &Step)> = trace
         .steps
@@ -273,6 +281,46 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
         );
     }
     let _ = write!(text, "\n{}", at_step(trace, step));
+    text
+}
+
+/// What a trace's check found, as its file says, and whether the file
+/// still stands: the page shows the same under the trace's own verdict.
+fn checked(check: &Check) -> String {
+    let file = &check.file;
+    let mut text = match (&check.contract, check.is) {
+        (Some(contract), Some(is)) => {
+            let is = match is {
+                Judged::Conformant => "conformant",
+                Judged::NonConformant => "non-conformant",
+                Judged::Inconclusive => "inconclusive",
+            };
+            let at = check
+                .at
+                .map_or_else(String::new, |at| format!(", at step {at}"));
+            let reason = check.reason.as_deref().unwrap_or_default();
+            format!("Checked against the contract {contract} ({file}): {is}{at}: {reason}")
+        }
+        _ => format!("Checked ({file}), but what was found cannot be told."),
+    };
+    let _ = match &check.stands {
+        Stands::Current => Ok(()),
+        Stands::Stale { trace, contract } => {
+            let changed = match (trace, contract) {
+                (true, true) => "the trace and the contract",
+                (true, false) => "the trace",
+                _ => "the contract",
+            };
+            write!(
+                text,
+                " Out of date: {changed} changed since. Check it again with `check_trace`."
+            )
+        }
+        Stands::Unknown { why } => write!(
+            text,
+            " Whether it still stands cannot be told: {why}. Check it again with `check_trace`."
+        ),
+    };
     text
 }
 
@@ -408,6 +456,24 @@ fn marks(trace: &Trace, at: usize) -> Vec<String> {
                 _ => None,
             })),
             Mark::Verdict => said.push("the verdict's step".to_owned()),
+            Mark::Breach | Mark::Doubt => {
+                let breach = *mark == Mark::Breach;
+                let noted = trace.check.iter().flat_map(|check| &check.steps);
+                said.extend(
+                    noted
+                        .filter(|noted| {
+                            noted.at == at && (noted.is == Judged::NonConformant) == breach
+                        })
+                        .map(|noted| {
+                            let what = if breach {
+                                "breaks the contract"
+                            } else {
+                                "could not be told against the contract"
+                            };
+                            format!("{what}: {}", noted.says)
+                        }),
+                );
+            }
         }
     }
     said

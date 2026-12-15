@@ -1,0 +1,430 @@
+//! The `contract` key of a Cox trace, a history's header and a lens:
+//! which fact of the trace is the contract's state, whose belief of it
+//! is the view, and how its steps show the contract's events. A trace
+//! seen through its binding is an [`Observed`]: all a check reads of it.
+//! The binding's words are the contract's, which the contract's judge
+//! reads (see [`crate::contract`]): here they are still words.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+
+use super::checked::Hashed;
+use super::drawn::{BandKind, Belief, Held, Sheet, Verdict, unordered};
+
+/// A binding, as a trace's or a lens's file has it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BindingSaid {
+    name: String,
+    state: StateSaid,
+    view: ViewSaid,
+    #[serde(default)]
+    events: BTreeMap<String, TellingSaid>,
+    #[serde(default)]
+    verdict_for: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateSaid {
+    fact: String,
+    none: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewSaid {
+    of: String,
+    none: Option<String>,
+    unknown: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TellingSaid {
+    does: Option<Labels>,
+    loses: Option<Lost>,
+}
+
+/// One text, or a list of them.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Labels {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Labels {
+    pub fn all(self) -> Vec<String> {
+        match self {
+            Self::One(one) => vec![one],
+            Self::Many(many) => many,
+        }
+    }
+}
+
+impl BindingSaid {
+    /// The fact and the actor the binding is of.
+    pub fn of(&self) -> (&str, &str) {
+        (&self.state.fact, &self.view.of)
+    }
+
+    /// The binding against its trace, which has `facts` and `actors`.
+    ///
+    /// # Errors
+    ///
+    /// Every problem of its form, each with where it is in the file.
+    pub fn read(&self, facts: &[&str], actors: &[&str]) -> Result<Binding, Vec<String>> {
+        let mut problems = Vec::new();
+        if self.name.trim().is_empty() {
+            problems.push("contract.name: a binding names its contract".to_owned());
+        }
+        let (fact, party) = self.of();
+        if !facts.contains(&fact) {
+            problems.push(format!("contract.state.fact: no fact `{fact}`"));
+        }
+        if !actors.contains(&party) {
+            problems.push(format!("contract.view.of: no actor `{party}`"));
+        }
+        let mut events = Vec::new();
+        for (id, said) in &self.events {
+            let telling = match (&said.does, said.loses) {
+                (Some(does), None) => {
+                    let labels = does.clone().all();
+                    if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
+                        problems.push(format!(
+                            "contract.events.{id}.does: say what the step that takes it is \
+                 called, `*` for any run of characters"
+                        ));
+                    }
+                    Telling::Does(labels)
+                }
+                (None, Some(lost)) => Telling::Loses(lost),
+                (does, _) => {
+                    problems.push(format!(
+                        "contract.events.{id}: an event is told by `does` or by `loses`, one of \
+                 them: it says {}",
+                        if does.is_some() { "both" } else { "neither" }
+                    ));
+                    continue;
+                }
+            };
+            events.push((id.clone(), telling));
+        }
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        Ok(Binding {
+            contract: self.name.clone(),
+            fact: fact.to_owned(),
+            party: party.to_owned(),
+            state: Words {
+                none: self.state.none.clone(),
+                values: self.state.values.clone(),
+            },
+            view: ViewWords {
+                none: self.view.none.clone(),
+                unknown: self.view.unknown.clone(),
+                values: self.view.values.clone(),
+            },
+            events,
+            verdict_for: self.verdict_for.clone(),
+        })
+    }
+}
+
+/// A binding read against its trace: the contract's words, still words.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Binding {
+    /// The contract, as the trace names it.
+    pub contract: String,
+    /// The fact whose truth is the contract's state.
+    pub fact: String,
+    /// The asking party: the actor whose belief of the fact is the view.
+    pub party: String,
+    pub state: Words,
+    pub view: ViewWords,
+    /// Each event of the contract the trace shows, by its id.
+    pub events: Vec<(String, Telling)>,
+    /// The invariants the trace's own verdict is a verdict of.
+    pub verdict_for: Vec<String>,
+}
+
+/// The trace's words for the contract's states: one it does not name
+/// stands for itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Words {
+    /// The state of no truth.
+    pub none: Option<String>,
+    pub values: BTreeMap<String, String>,
+}
+
+/// The trace's words for the contract's views. A pending belief is never
+/// a view.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ViewWords {
+    /// The view of no belief.
+    pub none: Option<String>,
+    /// The view of a belief that cannot tell.
+    pub unknown: Option<String>,
+    pub values: BTreeMap<String, String>,
+}
+
+/// How a trace shows an event of the contract.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Telling {
+    /// A step whose label one of these matches whole, `*` for any run of
+    /// characters.
+    Does(Vec<String>),
+    /// A request of the asking party broke so.
+    Loses(Lost),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Lost {
+    /// Every message of the request was lost, none delivered.
+    Request,
+    /// The request was delivered, an answer to it was lost, and the
+    /// party received none.
+    Answer,
+}
+
+impl Telling {
+    /// Whether a step labelled `label` shows the event.
+    pub fn does(&self, label: &str) -> bool {
+        match self {
+            Self::Does(patterns) => patterns.iter().any(|pattern| matches(pattern, label)),
+            Self::Loses(_) => false,
+        }
+    }
+}
+
+/// Whether `pattern` is `text`, whole, with `*` for any run of
+/// characters and nothing else special.
+fn matches(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
+}
+
+/// A trace as a check sees it: every step, with the truth of the one
+/// fact that is the state, what the asking party believes of it, and
+/// who else waits on it; the messages; how its times count; and its own
+/// say. There is one only for a trace with a binding.
+#[derive(Clone, Debug)]
+pub(crate) struct Observed {
+    /// As `show_trace` names it.
+    pub name: String,
+    /// As a record of its place's contract names it: without its
+    /// repository's name.
+    pub local: String,
+    /// The trace's file, and its lens's, each from [`Self::within`], with
+    /// the hash of the bytes read.
+    pub files: Vec<Hashed>,
+    pub binding: Binding,
+    /// 0 is the start.
+    pub steps: Vec<Seen>,
+    pub messages: Vec<Carried>,
+    pub clock: Clock,
+    /// What the trace, or its lens, says of itself.
+    pub verdict: Option<Verdict>,
+    /// The commit the trace says it was made at.
+    pub commit: Option<String>,
+    /// ITF's `#meta.status`, as Quint wrote it.
+    pub status: Option<String>,
+    /// The folder that holds its `traces`, and its repository, if any:
+    /// where its binding's contract is looked for first.
+    pub within: PathBuf,
+    pub repository: Option<String>,
+}
+
+impl Observed {
+    /// The file that carries the binding: the lens, of a trace seen
+    /// through one.
+    pub fn carrier(&self) -> &str {
+        self.files.last().map_or("", |file| file.file.as_str())
+    }
+}
+
+/// A step, as a check sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Seen {
+    pub label: String,
+    pub by: Option<String>,
+    /// Earliest and latest, in milliseconds; none for a step with no
+    /// time, and for every step of a trace that counts ticks.
+    pub time: Option<(f64, f64)>,
+    /// Its order with the step before is not known, as the page marks it.
+    pub unordered: bool,
+    /// The truth of the fact that is the state.
+    pub truth: Option<String>,
+    /// What the asking party believes of it.
+    pub belief: Believed,
+    /// The other actors that wait on the fact here, pending or unknown.
+    pub waiting: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Believed {
+    Nothing,
+    Claims(String),
+    Pending,
+    Unknown,
+}
+
+/// A message: who sent it to whom, and the steps it was sent, came in
+/// and was lost at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Carried {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub sent: usize,
+    pub delivered: Vec<usize>,
+    pub lost: Option<usize>,
+}
+
+/// How a trace's times count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Clock {
+    /// In a unit that has milliseconds, or as dates.
+    Millis,
+    /// In ticks, which have none: no deadline can be measured.
+    Ticks,
+    /// It says no times.
+    Untimed,
+}
+
+/// What a check reads of `sheet` through `binding`: its steps, its
+/// messages, and how its times count. The fact and the actor the
+/// binding names are the sheet's: the reader saw to it.
+pub(super) fn observe(sheet: &Sheet, binding: &Binding) -> (Vec<Seen>, Vec<Carried>, Clock) {
+    let steps = sheet.steps.len();
+    let truth = sheet
+        .bands
+        .iter()
+        .filter(|band| band.kind == BandKind::Truth)
+        .flat_map(|band| &band.rows)
+        .find(|row| row.id == binding.fact)
+        .and_then(|row| match &row.held {
+            Held::Values(values) => Some(values.as_slice()),
+            Held::Beliefs(_) => None,
+        });
+    let lanes = || {
+        sheet
+            .bands
+            .iter()
+            .filter(|band| band.kind == BandKind::Lane)
+    };
+    let beliefs_of = |lane: &str| {
+        let rows = lanes()
+            .filter(|band| band.id == lane)
+            .flat_map(|band| &band.rows);
+        let row = rows.into_iter().find(|row| row.id == binding.fact);
+        row.and_then(|row| match &row.held {
+            Held::Beliefs(beliefs) => Some(beliefs.as_slice()),
+            Held::Values(_) => None,
+        })
+    };
+    let believed = beliefs_of(&binding.party);
+    let others: Vec<(&str, &[Belief])> = lanes()
+        .filter(|band| band.id != binding.party)
+        .filter_map(|band| Some((band.id.as_str(), beliefs_of(&band.id)?)))
+        .collect();
+    let timed = sheet.steps.iter().any(|step| step.time.is_some());
+    // A date is counted in seconds. A smaller unit is divided, which
+    // gives the nearest number to what was written: `1003` us is 1.003 ms.
+    let (clock, by, over) = match sheet.unit.as_deref() {
+        Some("tick") => (Clock::Ticks, 1.0, 1.0),
+        Some("s") | None if timed => (Clock::Millis, 1000.0, 1.0),
+        Some("us") => (Clock::Millis, 1.0, 1e3),
+        Some("ns") => (Clock::Millis, 1.0, 1e6),
+        Some(_) => (Clock::Millis, 1.0, 1.0),
+        None => (Clock::Untimed, 1.0, 1.0),
+    };
+    let millis = |at: f64| at * by / over;
+    let seen = (0..steps)
+        .map(|n| {
+            let step = &sheet.steps[n];
+            Seen {
+                label: step.label.clone(),
+                by: step.by.clone(),
+                time: step
+                    .time
+                    .as_ref()
+                    .filter(|_| clock == Clock::Millis)
+                    .map(|time| (millis(time.earliest), millis(time.latest))),
+                unordered: n > 0 && unordered(sheet, n),
+                truth: truth.and_then(|truth| truth.get(n).cloned().flatten()),
+                belief: match believed.and_then(|beliefs| beliefs.get(n)) {
+                    None | Some(Belief::None) => Believed::Nothing,
+                    Some(Belief::Claims(claim)) => Believed::Claims(claim.clone()),
+                    Some(Belief::Pending(_)) => Believed::Pending,
+                    Some(Belief::Unknown(_)) => Believed::Unknown,
+                },
+                waiting: others
+                    .iter()
+                    .filter(|(_, beliefs)| {
+                        matches!(
+                            beliefs.get(n),
+                            Some(Belief::Pending(_) | Belief::Unknown(_))
+                        )
+                    })
+                    .map(|(lane, _)| (*lane).to_owned())
+                    .collect(),
+            }
+        })
+        .collect();
+    let messages = sheet
+        .messages
+        .iter()
+        .map(|message| Carried {
+            id: message.id.clone(),
+            from: message.from.clone(),
+            to: message.to.clone(),
+            sent: message.sent,
+            delivered: message.delivered.clone(),
+            lost: message.lost,
+        })
+        .collect();
+    (seen, messages, clock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches;
+
+    #[test]
+    fn a_pattern_matches_a_label_whole_with_stars_for_any_run() {
+        assert!(matches("POST /orders", "POST /orders"));
+        assert!(!matches("POST /orders", "retry POST /orders"));
+        assert!(matches("retry *", "retry POST /orders"));
+        assert!(matches("DELETE /orders/*", "DELETE /orders/o1"));
+        assert!(matches("*", ""));
+        assert!(matches("a*b*c", "a-b-b-c"));
+        assert!(!matches("a*b*c", "a-c"));
+        assert!(!matches("a*b", "ab-"));
+        assert!(matches("GET /orders?key=[k1]", "GET /orders?key=[k1]"));
+        assert!(!matches("GET /orders?key=k1", "GET /ordersXkey=k1"));
+    }
+}

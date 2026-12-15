@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use super::binding::{Binding, BindingSaid};
 use super::cox::{self, AboutSaid, BeliefSaid, Times, Unit};
 use super::drawn::{
     BandKind, Belief, Effect, Form, Held, Instant, Judged, Sheet, SheetBand, SheetMessage,
@@ -37,6 +38,10 @@ pub(super) struct Lens {
     facts: Vec<Fact>,
     messages: Option<Messages>,
     verdict: Option<VerdictRead>,
+    contract: Option<BindingSaid>,
+    /// The binding, read against the lens's own facts and actors.
+    #[serde(skip)]
+    binding: Option<Binding>,
 }
 
 #[derive(Deserialize)]
@@ -185,7 +190,7 @@ pub(super) fn claims(text: &str, name: &str) -> bool {
 /// Every problem of it that no trace is needed to tell, each with where
 /// it is.
 pub(super) fn read(text: &str) -> Result<Lens, Vec<String>> {
-    let lens: Lens = serde_json::from_str(text).map_err(|error| vec![error.to_string()])?;
+    let mut lens: Lens = serde_json::from_str(text).map_err(|error| vec![error.to_string()])?;
     let mut problems = Vec::new();
     for (index, glob) in lens.claims.iter().enumerate() {
         if let Err(error) = globset::Glob::new(glob) {
@@ -235,6 +240,20 @@ pub(super) fn read(text: &str) -> Result<Lens, Vec<String>> {
             problems.push(format!("{at}.reason: a verdict says why"));
         }
     }
+    let binding = lens.contract.as_ref().and_then(|said| {
+        let (fact, party) = said.of();
+        let believes = |actor: &Actor| actor.id == party && actor.believes.contains_key(fact);
+        if facts.contains(&fact) && actors.contains(&party) && !lens.actors.iter().any(believes) {
+            problems.push(format!(
+                "contract.view.of: the lens reads no belief of `{party}` about `{fact}`: give \
+                 the actor `believes.{fact}`"
+            ));
+        }
+        said.read(&facts, &actors)
+            .map_err(|found| problems.extend(found))
+            .ok()
+    });
+    lens.binding = binding;
     if problems.is_empty() {
         Ok(lens)
     } else {
@@ -320,6 +339,7 @@ pub(super) fn apply(lens: &Lens, itf: &Itf) -> Result<Sheet, Vec<String>> {
         bands,
         messages,
         loops_to: itf.loops_to,
+        binding: lens.binding.clone(),
     })
 }
 

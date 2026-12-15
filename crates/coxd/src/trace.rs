@@ -21,7 +21,9 @@
 //! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
 //! draws what it is told and judges nothing, so that the stage, the
 //! phone and the agent are told the same. No trace is conformant unless
-//! its file, or its lens, says so.
+//! its file, or its lens, says so. What a check against a contract
+//! found ([`crate::check`]) is read from the file the check wrote, and
+//! told beside that verdict, never in its place.
 //!
 //! - [`drawn`] is the one shape, and what is worked out of a trace read.
 //!
@@ -29,8 +31,11 @@
 //! points at on the Map and in the code [`crate::refs`]'s, which
 //! contracts share.
 
+mod binding;
+mod checked;
 mod cox;
 mod drawn;
+mod history;
 mod itf;
 mod lens;
 #[cfg(test)]
@@ -42,9 +47,18 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed, Telling};
+#[cfg(test)]
+pub(crate) use self::binding::{Seen, ViewWords, Words};
+pub(crate) use self::checked::{
+    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled,
+    Said as CheckSaid, Timed, WayJudged, before as check_before, file_of as check_file, sha256,
+    text as check_text,
+};
+use self::checked::{CHECK, Hashed};
 pub use self::drawn::{
-    About, Band, BandKind, Cell, Effect, Form, Is, Judged, Link, Mark, Message, Place, Row, Said,
-    Source, Step, Time, Trace, Verdict,
+    About, Band, BandKind, Cell, Check, Effect, Form, Is, Judged, Link, Mark, Message, Noted,
+    Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
 use crate::named::{Project, stamp, stats, tagged};
 use crate::refs;
@@ -152,6 +166,34 @@ A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and th
 - `messages.path` is the set or list of messages in flight: one that appears is sent, one that goes is received, or lost at an action of `lost_by`.
 - `verdict` is `{is, reason}` as a trace says it, or is read at the last state from `path`: its value's entry of `values`, else `otherwise`, else inconclusive.
 - Step 0 is the first state, labelled `start` whatever its action is called. With no `title`, and with no lens, the trace is titled by its `#meta.description`, unless that is a tool's stamp (`Created by …`), else by its name. What its `#meta` says is shown under its own keys, as `#meta.source`.
+
+A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step a line, is taken in as a trace by `check_trace` with `history`.
+"#;
+
+/// How a trace is bound to a contract, as a check that cannot be made
+/// for want of a binding that fits is answered.
+pub const BINDING: &str = r#"A trace is checked against the contract its `contract` key names: a key of a trace by hand, of a history's header, or of the lens of an ITF trace.
+
+"contract": {
+  "name": "order",
+  "state": { "fact": "order", "none": "absent", "values": { "o1 placed": "placed" } },
+  "view": { "of": "client", "none": "none", "unknown": "unknown", "values": { "shown": "placed" } },
+  "events": {
+    "place": { "does": ["POST /orders", "clientSend"] },
+    "retry": { "does": "retry *" },
+    "lost-answer": { "loses": "answer" },
+    "lost-request": { "loses": "request" }
+  },
+  "verdict_for": ["one-order-per-key"]
+}
+
+- `name` is the contract, as `show_contract` names it; a repository's trace names its repository's contract without the repository's name too.
+- `state.fact` is the fact of the trace whose truth is the contract's state. A truth's value is a state's id, or `values` gives it one; `none` is the state of a truth of `null`.
+- `view.of` is the asking party: the actor whose belief of that fact is the contract's view. A claim is a view's id, or `values` gives it one; `none` is the view of a belief of `null`, `unknown` the view of a belief that is `unknown`. A `pending` belief is no view: it says a request is in flight.
+- `events` says how the trace shows each event of the contract: `does`, what the step that takes it is called (a step's `does`, the action in ITF), whole, `*` for any run of characters, one or a list; or `loses`, for a fault: `request` when every message of the party's request was lost, `answer` when the request came in and its answer was lost. An event left out is not seen.
+- `verdict_for` lists the invariants the trace's own `verdict` is a verdict of.
+
+What is judged is each request of the asking party, from the step it sends at to the step it learns at how it went: the situation it was sent in, by its event or by the fault that broke it, against where the contract's rule leads. Each stay in an unknown situation is judged against the contract's ways out of it.
 "#;
 
 /// What the Trace page, and `show_trace`, are told of one trace.
@@ -344,12 +386,21 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 named.repository.as_deref(),
                 &named.within,
             );
+            let mut trace = drawn::finish(sheet, &atlas);
+            let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
+            let shown = project.shown(&check);
+            let contract = |name: &str| {
+                crate::contract::path_named(&project, name, named.repository.as_deref())
+            };
+            if let Some(check) = checked::shown(&check, shown, contract, &read.hashed) {
+                check.join(&mut trace);
+            }
             Told::Drawn {
                 name,
                 file,
                 lens,
                 tag,
-                trace: Box::new(drawn::finish(sheet, &atlas)),
+                trace: Box::new(trace),
             }
         }
     }
@@ -392,6 +443,9 @@ enum FileForm {
 struct Read {
     sheet: Result<drawn::Sheet, Vec<String>>,
     lens: Option<PathBuf>,
+    /// The files read, the trace's then its lens's, each from the folder
+    /// that holds `traces`, with the hash of the bytes that were read.
+    hashed: Vec<Hashed>,
 }
 
 /// The project's trace files: its own by name, then each repository's,
@@ -433,13 +487,24 @@ fn named(project: &Project) -> Vec<Named> {
 }
 
 /// The tag of `named` as it is drawn now: another once its file, a file
-/// of its name, a lens of its folder or a map of the project changed. It
-/// is told from the files' sizes and times, with none read.
+/// of its name, a lens of its folder, its check, a contract of the
+/// project or a map of the project changed. It is told from the files'
+/// sizes and times, with none read.
 fn tag(project: &Project, named: &Named) -> String {
     let mut sum = Sha256::new();
     stamp(&mut sum, &named.within.join(FOLDER), |file| {
-        file.ends_with(LENS) || traced(file).is_some_and(|(stem, _)| stem == named.stem)
+        file.ends_with(LENS)
+            || file.strip_suffix(CHECK) == Some(&named.stem)
+            || traced(file).is_some_and(|(stem, _)| stem == named.stem)
     });
+    // A check stands against its contract's file, wherever that is.
+    for place in &project.places {
+        stamp(
+            &mut sum,
+            &place.within.join(crate::contract::FOLDER),
+            |_| true,
+        );
+    }
     project.stamp_maps(&mut sum);
     tagged(sum)
 }
@@ -451,9 +516,10 @@ fn files(within: &Path) -> BTreeMap<String, (u64, u128)> {
 }
 
 /// The trace a file named `file` is, by the name it has within its
-/// folder, and its form; none for a lens, and for what is no JSON.
+/// folder, and its form; none for a lens, for a check's result, and for
+/// what is no JSON.
 fn traced(file: &str) -> Option<(&str, FileForm)> {
-    if file.ends_with(LENS) {
+    if file.ends_with(LENS) || file.ends_with(CHECK) {
         return None;
     }
     let (stem, form) = match file.strip_suffix(ITF) {
@@ -495,8 +561,15 @@ fn lens_of(named: &Named) -> Result<Option<PathBuf>, String> {
 /// Reads `named` into a sheet, with every problem when it does not read:
 /// those of a lens after its file's name.
 fn read(named: &Named) -> Read {
-    let text = |file: &Path| {
-        std::fs::read_to_string(file).map_err(|error| vec![format!("{}: {error}", named_of(file))])
+    let mut hashed = Vec::new();
+    let mut text = |file: &Path| {
+        let text = std::fs::read_to_string(file)
+            .map_err(|error| vec![format!("{}: {error}", named_of(file))])?;
+        hashed.push(Hashed {
+            file: format!("{FOLDER}/{}", named_of(file)),
+            sha256: checked::sha256(text.as_bytes()),
+        });
+        Ok(text)
     };
     let mut lens = None;
     let sheet = match (&named.clash, named.form) {
@@ -528,6 +601,307 @@ fn read(named: &Named) -> Read {
             sheet
         }),
         lens,
+        hashed,
+    }
+}
+
+/// Why a trace cannot be checked.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unobserved {
+    /// The project has no trace of the name: the names it has.
+    Missing { names: Vec<String> },
+    /// Its file, or its lens, does not read: the file, from the
+    /// project's folder, and every problem.
+    Unreadable { file: String, problems: Vec<String> },
+    /// It reads, and says no `contract`: where one is to be written, from
+    /// the project's folder, or none for ITF with no lens.
+    Unbound { file: String, lens: Option<String> },
+}
+
+/// The trace named `name` as a check sees it: through its binding, with
+/// the hashes of the bytes read.
+///
+/// # Errors
+///
+/// When there is no such trace, it does not read, or it names no
+/// contract.
+pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobserved> {
+    let all = named(project);
+    let Some(named) = project.find(&all, name, |named| &named.name) else {
+        return Err(Unobserved::Missing {
+            names: all.into_iter().map(|named| named.name).collect(),
+        });
+    };
+    seen(project, named, read(named))
+}
+
+/// What a check sees of `named`, read as `read`.
+fn seen(project: &Project, named: &Named, read: Read) -> Result<Observed, Unobserved> {
+    let file = project.shown(&named.file);
+    let sheet = read.sheet.map_err(|problems| Unobserved::Unreadable {
+        file: file.clone(),
+        problems,
+    })?;
+    let Some(binding) = sheet.binding.clone() else {
+        return Err(Unobserved::Unbound {
+            file,
+            lens: read.lens.as_deref().map(|lens| project.shown(lens)),
+        });
+    };
+    let (steps, messages, clock) = binding::observe(&sheet, &binding);
+    let status = sheet
+        .about
+        .said
+        .iter()
+        .find(|said| said.name == "#meta.status");
+    Ok(Observed {
+        name: named.name.clone(),
+        local: named.stem.clone(),
+        files: read.hashed,
+        binding,
+        steps,
+        messages,
+        clock,
+        verdict: sheet.verdict,
+        commit: sheet.about.commit,
+        status: status.map(|said| said.value.clone()),
+        within: named.within.clone(),
+        repository: named.repository.clone(),
+    })
+}
+
+/// A history read as the trace it is to be, before anything is written.
+pub(crate) struct Taken {
+    named: Named,
+    history: history::History,
+    /// The trace's file, from the project's folder.
+    pub shown: String,
+    /// The commit the trace taken in before says it was made at.
+    kept: Option<String>,
+}
+
+/// Reads the history in `files`, each its path and its text, as the trace
+/// `name` of `project`. A path given whole is named in the trace from the
+/// folder that holds `traces` when it is in it, and else by its file's
+/// name alone: no path of one machine goes into a file that is
+/// committed, and the same history names itself the same from wherever
+/// it is checked. A path not given whole is named as it is. The trace is
+/// `name` of `project`:
+/// its own, or a repository's when `name` begins with the repository's
+/// name, or when the chat works in a checkout of it. Nothing is written.
+///
+/// # Errors
+///
+/// When the history does not read (see [`history`]), when `name` is no
+/// name a trace's file can have, and when the trace's file is there and
+/// was not taken in from a history: Cox writes over no trace a person,
+/// or another tool, wrote.
+pub(crate) fn take_in(
+    project: &Project,
+    name: &str,
+    files: &[(String, String)],
+) -> Result<Taken, Unobserved> {
+    let all = named(project);
+    let known = project.find(&all, name, |named| &named.name);
+    let (place, stem) = if let Some(known) = known {
+        let place = project.places.iter();
+        (
+            place.into_iter().find(|place| place.within == known.within),
+            known.stem.as_str(),
+        )
+    } else {
+        let of_repository = project.places.iter().find_map(|place| {
+            let stem = name.strip_prefix(place.repository.as_deref()?)?;
+            Some((place, stem.strip_prefix('/')?))
+        });
+        let own = project
+            .places
+            .iter()
+            .find(|place| place.repository.is_some() && place.repository == project.directory);
+        match of_repository {
+            Some((place, stem)) => (Some(place), stem),
+            None => (own.or(project.places.first()), name),
+        }
+    };
+    let file_name = format!("{stem}.json");
+    let refused = |file: String, problem: String| Unobserved::Unreadable {
+        file,
+        problems: vec![problem],
+    };
+    if stem.is_empty() || stem.starts_with('.') || stem.trim() != stem {
+        return Err(refused(
+            format!("`{name}`"),
+            "a trace's name is the name of its file in `traces` without `.json`: not empty, \
+             beginning with no `.`, and with no space at its start or end"
+                .to_owned(),
+        ));
+    }
+    let (Some(place), Some((_, FileForm::Cox))) = (place, traced(&file_name)) else {
+        return Err(refused(
+            name.to_owned(),
+            "a history is taken in as a trace of Cox's own form, `traces/<name>.json`: no lens, no ITF, no check's file"
+                .to_owned(),
+        ));
+    };
+    let file = place.within.join(FOLDER).join(&file_name);
+    let shown = project.shown(&file);
+    if stem.contains(['/', '\\']) {
+        return Err(refused(
+            name.to_owned(),
+            "a trace is a file of `traces`, not of a folder in it".to_owned(),
+        ));
+    }
+    if let Some(clash) = known.and_then(|known| known.clash.clone()) {
+        return Err(refused(shown, clash));
+    }
+    if known.is_some_and(|known| known.form != FileForm::Cox) {
+        return Err(refused(
+            project.shown(&known.map_or(file, |known| known.file.clone())),
+            "the trace is ITF, as a model checker wrote it: a history is taken in under another name"
+                .to_owned(),
+        ));
+    }
+    let kept = taken_before(&file, &shown)?;
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|(path, text)| (history_named(path, &place.within), text.clone()))
+        .collect();
+    let files = files.as_slice();
+    let history = history::read(files).map_err(|problems| Unobserved::Unreadable {
+        file: files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        problems,
+    })?;
+    Ok(Taken {
+        named: Named {
+            name: place.name(stem),
+            stem: stem.to_owned(),
+            file,
+            form: FileForm::Cox,
+            within: place.within.clone(),
+            repository: place.repository.clone(),
+            clash: None,
+        },
+        history,
+        shown,
+        kept,
+    })
+}
+
+impl Taken {
+    /// The trace's file.
+    pub fn file(&self) -> &Path {
+        &self.named.file
+    }
+
+    /// The files it was taken in from, as the trace names them.
+    pub fn from(&self) -> &[String] {
+        self.history.from()
+    }
+
+    /// The commit the trace this history was taken in as before says it
+    /// was made at, if it says one.
+    pub fn kept_commit(&self) -> Option<&str> {
+        self.kept.as_deref()
+    }
+
+    /// How many steps it has.
+    pub fn steps(&self) -> usize {
+        self.history.steps()
+    }
+
+    /// What was left out of it, for the caller to be told.
+    pub fn notes(&self) -> &[String] {
+        &self.history.notes
+    }
+
+    /// The trace's text, with `commit` as the commit it was made at
+    /// unless the history says one, and what a check sees of that text,
+    /// read as its file will be once it is written.
+    ///
+    /// # Errors
+    ///
+    /// When the text is no trace that reads, or names no contract.
+    pub fn observed(
+        &self,
+        project: &Project,
+        commit: Option<&str>,
+    ) -> Result<(String, Observed), Unobserved> {
+        let text = self.history.text(commit);
+        let read = Read {
+            sheet: cox::read(&text).map(|mut sheet| {
+                if sheet.title.trim().is_empty() {
+                    sheet.title.clone_from(&self.named.stem);
+                }
+                sheet
+            }),
+            lens: None,
+            hashed: vec![Hashed {
+                file: format!("{FOLDER}/{}", named_of(&self.named.file)),
+                sha256: checked::sha256(text.as_bytes()),
+            }],
+        };
+        let observed = seen(project, &self.named, read)?;
+        Ok((text, observed))
+    }
+}
+
+/// The commit the trace taken in before as `file`, shown as `shown`,
+/// says it was made at, if it is there and says one.
+///
+/// # Errors
+///
+/// When `file` is there and was not taken in from a history: Cox writes
+/// over no trace a person, or another tool, wrote.
+fn taken_before(file: &Path, shown: &str) -> Result<Option<String>, Unobserved> {
+    let refused = |problem: String| Unobserved::Unreadable {
+        file: shown.to_owned(),
+        problems: vec![problem],
+    };
+    match std::fs::read_to_string(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(refused(error.to_string())),
+        Ok(text) => {
+            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let taken_in = before
+                .as_ref()
+                .is_some_and(|trace| trace.pointer("/about/history").is_some());
+            if !taken_in {
+                return Err(refused(
+                    "the trace was not taken in from a history (it says no `about.history`): \
+                     Cox writes over no trace it did not write. Take the history in under \
+                     another name"
+                        .to_owned(),
+                ));
+            }
+            Ok(
+                before
+                    .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned)),
+            )
+        }
+    }
+}
+
+/// How a trace taken in from the history at `path` names it: a path
+/// given whole from `within`, the folder that holds `traces`, when it is
+/// in it, else by its file's name; a path not given whole as it is.
+fn history_named(path: &str, within: &Path) -> String {
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return path.to_string_lossy().into_owned();
+    }
+    match path.strip_prefix(within) {
+        Ok(inside) => {
+            let parts = inside.components();
+            let parts: Vec<_> = parts
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect();
+            parts.join("/")
+        }
+        Err(_) => named_of(path),
     }
 }
 

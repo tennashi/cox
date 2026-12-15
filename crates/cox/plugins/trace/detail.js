@@ -31,6 +31,10 @@ export const MARKS = {
   differs: { glyph: "≠", word: "a belief starts to differ from the truth" },
   overdue: { glyph: "◷", word: "a deadline is passed" },
   verdict: { glyph: "", word: "the verdict's step" },
+  // What the check against the contract found at the step, as its file
+  // says: the glyphs of its verdicts.
+  breach: { glyph: "✗", word: "breaks the contract" },
+  doubt: { glyph: "~", word: "the check cannot tell" },
 };
 
 export const STATUS = {
@@ -112,6 +116,7 @@ const titleAt = document.getElementById("title");
 const sep = document.getElementById("sep");
 const about = document.getElementById("about");
 const banner = document.getElementById("verdict");
+const checkAt = document.getElementById("check");
 const pane = document.getElementById("dt");
 const grip = document.getElementById("grip");
 const sum = document.getElementById("sum");
@@ -147,6 +152,40 @@ export function head(told, goTo) {
     parts.push(go);
   }
   banner.replaceChildren(...parts);
+  checked(trace.check, goTo);
+}
+
+// Why a check's file no longer stands, in the words coxd gave.
+function outOfDate(stands) {
+  if (stands?.is === "stale") {
+    const changed =
+      stands.trace && stands.contract ? "the trace and the contract" : stands.trace ? "the trace" : "the contract";
+    return `Out of date: ${changed} changed since. Check it again.`;
+  }
+  if (stands?.is === "unknown") return `Whether it still stands cannot be told: ${stands.why}.`;
+  return null;
+}
+
+// The banner's second line: what the check against the contract wrote,
+// which is another judge's word than the trace's own verdict above.
+function checked(check, goTo) {
+  checkAt.hidden = !check;
+  if (!check) return;
+  const out = outOfDate(check.stands);
+  checkAt.className = `check v-${check.is ?? "none"}${out ? " out" : ""}`;
+  checkAt.title = check.file;
+  const against = check.contract
+    ? el("span", "against", "checked against the contract ", el("b", "", check.contract))
+    : el("span", "against", "checked, but its file does not read");
+  const parts = [verdictChip(check.is), against, el("span", "why", check.reason)];
+  if (out) parts.push(el("span", "stands", out));
+  if (Number.isInteger(check.at)) {
+    const go = el("button", "go", `Step ${check.at}`);
+    go.title = "Go to the step of the check's verdict";
+    go.addEventListener("click", () => goTo(check.at));
+    parts.push(go);
+  }
+  checkAt.replaceChildren(...parts);
 }
 
 export function fold(open) {
@@ -194,6 +233,9 @@ function stepHead(trace, n) {
       el("span", `mark m-${mark} v-${trace.verdict?.is ?? "none"}`, el("span", "g", markGlyph(mark, trace)), MARKS[mark]?.word ?? mark),
     );
   }
+  const noted = (trace.check?.steps ?? [])
+    .filter((found) => found.at === n)
+    .map((found) => el("p", `found v-${found.is}`, el("span", "g", VERDICTS[found.is]?.glyph), found.says));
   return el(
     "section",
     "sec stephead",
@@ -203,6 +245,7 @@ function stepHead(trace, n) {
     when,
     unsure,
     marks,
+    ...noted,
     step.note ? el("p", "notep", step.note) : null,
   );
 }
@@ -362,6 +405,8 @@ function legend() {
       item(wire("crosses"), "a message between places: it can be lost, come twice, or late"),
       item(wire("inplace"), "a message within one place"),
       item(glyph("m-unsure", "≈"), "order uncertain: the times overlap"),
+      item(glyph("m-breach", MARKS.breach.glyph), "the check against the contract: this step breaks it"),
+      item(glyph("m-doubt", MARKS.doubt.glyph), "the check against the contract: it cannot tell here"),
     ),
   );
 }

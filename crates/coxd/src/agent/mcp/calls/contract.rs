@@ -44,7 +44,8 @@ pub(super) fn tool() -> Value {
             with each verdict counted apart, what is unverified, and what is stale against \
             Git. A contract is a file of `contracts` in the project's folder or a \
             repository's, `<name>.json`, which you draft with the human, with what tools \
-            found beside it in `<name>.evidence.json`. Answers what the page says: the \
+            found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
+            trace showed, `record_mutation` a mutation's result. Answers what the page says: the \
             counts, the undecided cells of the situations the rules reach, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \

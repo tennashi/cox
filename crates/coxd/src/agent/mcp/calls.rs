@@ -24,6 +24,7 @@ use crate::chat::sketch::Sketch;
 use crate::{raw, wiki, worktrees};
 
 mod android;
+mod check;
 mod contract;
 pub(super) mod guest;
 mod habits;
@@ -305,6 +306,8 @@ fn all_tools() -> Value {
     map::tool(),
     trace::tool(),
     contract::tool(),
+    check::check_trace_tool(),
+    check::record_mutation_tool(),
     {
         "name": RUN_COMMAND,
         "description": "Runs a shell command in a terminal on the stage beside the \
@@ -1429,6 +1432,8 @@ pub(super) async fn call(
         map::SHOW_MAP => map::show_map(arguments, cwd, requests, chats).await,
         trace::SHOW_TRACE => trace::show_trace(arguments, cwd, requests).await,
         contract::SHOW_CONTRACT => contract::show_contract(arguments, cwd, requests, chats).await,
+        check::CHECK_TRACE => check::check_trace(arguments, cwd, requests).await,
+        check::RECORD_MUTATION => check::record_mutation(arguments, cwd).await,
         RUN_COMMAND => run_command(arguments, cwd, requests).await,
         subagent::AGENT => {
             let kinds = subagent::Kinds::of_claude(cwd);
@@ -2758,6 +2763,8 @@ mod tests {
             "show_map",
             "show_trace",
             "show_contract",
+            "check_trace",
+            "record_mutation",
             "run_command",
             "agent",
             "agent_report",
@@ -3605,6 +3612,8 @@ mod tests {
             map::SHOW_MAP,
             trace::SHOW_TRACE,
             contract::SHOW_CONTRACT,
+            check::CHECK_TRACE,
+            check::RECORD_MUTATION,
             RUN_COMMAND,
             START_SKETCH,
             MAKE_WORKTREE,

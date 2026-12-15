@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::binding::Binding;
+pub use super::checked::{Check, Noted, Stands};
 use crate::refs::{Atlas, Ref};
 pub use crate::refs::{Link, Place};
 
@@ -36,6 +38,10 @@ pub struct Trace {
     /// ITF's `loop`: the step the last one goes back to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loops_to: Option<usize>,
+    /// What a check of the trace against a contract found, as the file
+    /// beside it says, if there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
 }
 
 /// What kind of file a trace was read from.
@@ -85,7 +91,8 @@ pub struct Time {
 }
 
 /// What a step is marked for: where the page's Shift+arrows stop, and what
-/// `show_trace` lists. Each is worked out, never said.
+/// `show_trace` lists. Each is worked out, never said, but for the two a
+/// check of the trace left beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
@@ -105,6 +112,10 @@ pub enum Mark {
     Overdue,
     /// The verdict's step.
     Verdict,
+    /// Its check against a contract found a breach here.
+    Breach,
+    /// Its check against a contract could not tell here.
+    Doubt,
 }
 
 /// Rows drawn together: the truth, an actor's lane, or the state of an
@@ -243,6 +254,9 @@ pub struct About {
     pub made: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// The files of the history Cox took it in from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
     /// What an ITF file's `#meta` says, as it says it, each named by its
     /// key there after `#meta.`, as `#meta.source`, the specification's
     /// file, which is not `source`.
@@ -293,6 +307,8 @@ pub(super) struct Sheet {
     pub bands: Vec<SheetBand>,
     pub messages: Vec<SheetMessage>,
     pub loops_to: Option<usize>,
+    /// How it is checked against a contract, if it says.
+    pub binding: Option<Binding>,
 }
 
 pub(super) struct SheetStep {
@@ -527,6 +543,7 @@ pub(super) fn finish(sheet: Sheet, atlas: &Atlas) -> Trace {
         bands,
         messages,
         loops_to: sheet.loops_to,
+        check: None,
     }
 }
 
@@ -665,7 +682,7 @@ fn believed(belief: &Belief, truth: Option<Truth<'_>>, time: Option<&Interval>) 
 /// not known: both have times, which overlap, and nothing else orders
 /// them, as one actor taking both does, or a message one sends that the
 /// other receives or loses.
-fn unordered(sheet: &Sheet, n: usize) -> bool {
+pub(super) fn unordered(sheet: &Sheet, n: usize) -> bool {
     let (before, step) = (&sheet.steps[n - 1], &sheet.steps[n]);
     let (Some(earlier), Some(later)) = (&before.time, &step.time) else {
         return false;

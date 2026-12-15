@@ -520,6 +520,58 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     }
 }
 
+/// The commit checked out where the contract is `measured`, and whether
+/// a file it watches is changed and not committed, but for `own`, the
+/// files a check writes itself: what a record of a check that runs now
+/// is to say. None where no commit can be told. Git is asked each time.
+pub(super) fn standing(
+    measured: &Measured,
+    watch: &Watch,
+    own: &[PathBuf],
+) -> Option<(String, bool)> {
+    let Measured::In(checkout) = measured else {
+        return None;
+    };
+    let facts = asked(checkout, watch, &BTreeSet::new());
+    // What Git does not tell is not known to be committed.
+    let dirty = facts.dirty.map_or(true, |files| {
+        files
+            .iter()
+            .any(|file| !own.contains(&checkout.top.join(file)))
+    });
+    Some((facts.head?, dirty))
+}
+
+/// Whether a record made at `commit` still says what one made now would:
+/// no file the contract watches differs between `commit` and the commit
+/// checked out, none is changed and not committed, and the contract's
+/// items are written as they were then. The files in `own`, which the
+/// check writes itself, do not count. Git is asked each time.
+pub(super) fn unchanged_since(
+    measured: &Measured,
+    watch: &Watch,
+    commit: &str,
+    own: &[PathBuf],
+) -> bool {
+    let Measured::In(checkout) = measured else {
+        return false;
+    };
+    let facts = asked(checkout, watch, &BTreeSet::from([commit.to_owned()]));
+    let others = |files: &BTreeSet<String>| {
+        files
+            .iter()
+            .all(|file| own.contains(&checkout.top.join(file)))
+    };
+    let Some(Ok(since)) = facts.since.get(commit) else {
+        return false;
+    };
+    let written_now = checkout.contract.as_ref().map(|file| {
+        std::fs::read_to_string(checkout.top.join(file))
+            .map_or_else(|_| BTreeMap::new(), |now| super::table::written(&now))
+    });
+    facts.dirty.as_ref().is_ok_and(others) && others(&since.changed) && since.written == written_now
+}
+
 /// Whether `commit` is written as a commit's hash, whole or cut short
 /// as Git cuts it.
 fn is_hash(commit: &str) -> bool {

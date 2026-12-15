@@ -70,6 +70,7 @@ pub mod agent;
 pub mod agents;
 pub mod awake;
 pub mod chat;
+pub mod check;
 pub mod commands;
 pub mod contract;
 pub mod daemon;

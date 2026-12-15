@@ -64,7 +64,9 @@ function address(name, asks) {
 }
 
 const last = () => told.trace.steps.length - 1;
-const opening = () => (Number.isInteger(told.trace.verdict?.at) ? told.trace.verdict.at : 0);
+// The step of the trace's own verdict, else of its check's, else the start.
+const opening = () =>
+  [told.trace.verdict?.at, told.trace.check?.at].find((at) => Number.isInteger(at)) ?? 0;
 
 function choose(n) {
   if (told?.state !== "drawn") return;

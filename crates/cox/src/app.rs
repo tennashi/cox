@@ -45,6 +45,8 @@ Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
        cox [--data <dir>] --inspect [<tool> [<arguments>...]]
        cox [--data <dir>] --phone-link
        cox --read-page <url>
+       cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
+       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
        cox --build-version";
 
 /// What the command line says to be coxd, after `--data <dir>`.
@@ -80,6 +82,11 @@ pub enum Mode {
     /// The reader of the web page at the URL given, for `raw_keep`, as
     /// `cox --read-page <url>` (see [`coxd::raw::page`]).
     ReadPage(String),
+    /// A check of a trace against its contract, or a mutation's result
+    /// to record, in the folder `cox` is started in, with no Cox
+    /// running, as `cox --check <trace> ...`: what follows `--check`
+    /// (see [`coxd::check::cli`]).
+    Check(Vec<String>),
     /// The window that shows a window waiting for coxd, as `cox
     /// [--behind] --waiting-for-coxd`, which that window starts (see
     /// [`crate::waiting`]).
@@ -129,6 +136,9 @@ impl Mode {
         }
         if let Some(url) = coxd::raw::page::reading(&args) {
             return Self::ReadPage(url.to_owned());
+        }
+        if let Some(asked) = coxd::check::cli::asked(&args) {
+            return Self::Check(asked.to_vec());
         }
         let settings = Settings::parse(args);
         if settings.command.first().map(String::as_str) == Some(crate::inspect::OPTION) {
@@ -680,6 +690,23 @@ mod tests {
         assert_eq!(
             parse(&["--read-page", "https://example.com/"]),
             Mode::ReadPage("https://example.com/".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_check_is_asked_for_with_all_that_follows_it() {
+        assert_eq!(
+            parse(&["--check", "order", "--holds", "one-order-per-key"]),
+            Mode::Check(vec![
+                "order".to_owned(),
+                "--holds".to_owned(),
+                "one-order-per-key".to_owned()
+            ])
+        );
+        // Its own help, not the window's.
+        assert_eq!(
+            parse(&["--check", "--help"]),
+            Mode::Check(vec!["--help".to_owned()])
         );
     }
 

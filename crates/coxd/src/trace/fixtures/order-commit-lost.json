@@ -96,5 +96,17 @@
     "is": "conformant",
     "at": "resolved",
     "reason": "The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order."
+  },
+  "contract": {
+    "name": "order",
+    "state": { "fact": "order" },
+    "view": { "of": "client", "none": "none", "unknown": "unknown" },
+    "events": {
+      "place": { "does": "POST /orders" },
+      "retry": { "does": "retry *" },
+      "lost-answer": { "loses": "answer" },
+      "lost-request": { "loses": "request" }
+    },
+    "verdict_for": ["one-order-per-key"]
   }
 }
