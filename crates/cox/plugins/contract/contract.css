@@ -854,6 +854,45 @@ button.fig:hover {
   font-weight: 400;
   color: var(--dim);
 }
+/* A run did what no rule decides: the hole is no longer only on paper. */
+.cell.undecided.met {
+  border-color: var(--unknown);
+  background: var(--unknown-fill);
+}
+.cell.undecided.met .to,
+.cell.undecided.met .vw {
+  color: var(--foreground);
+}
+.cell.undecided.met .vw .g {
+  margin-right: 4px;
+  color: var(--unknown);
+}
+.fig.met-fig .g {
+  color: var(--unknown);
+}
+/* The requests of traces that were an undecided cell. */
+.met-by {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  list-style: none;
+}
+.met-by .from {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.met-by p {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.met-by .stands {
+  color: var(--unknown);
+}
+.met-by .out > p:not(.stands) {
+  color: var(--dim);
+}
 .cell:hover {
   background-color: var(--hover);
 }

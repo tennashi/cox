@@ -51,7 +51,7 @@ pub(crate) use self::binding::{Believed, Binding, Carried, Clock, Lost, Observed
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
 pub(crate) use self::checked::{
-    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Ruled,
+    Against, CheckFile, Exercise, Finding, FindingIs, GivenFrom, GivenJudged, Met, Ruled,
     Said as CheckSaid, Timed, WayJudged, before as check_before, file_of as check_file, sha256,
     text as check_text,
 };
@@ -421,6 +421,29 @@ fn check_of(project: &Project, named: &Named, read: &[Hashed]) -> Option<Check> 
     let contract =
         |name: &str| crate::contract::path_named(project, name, named.repository.as_deref());
     checked::shown(&check, shown, contract, read)
+}
+
+/// The cells no rule decides that the checks of the project's traces
+/// against the contract in `contract` found requests to be, as each
+/// check's file says it, with how that file stands now. Nothing is
+/// judged again.
+pub(crate) fn met_undecided(project: &Project, contract: &Path) -> Vec<Met> {
+    let all = named(project);
+    all.iter()
+        .flat_map(|named| {
+            let file = checked::file_of(&named.within.join(FOLDER), &named.stem);
+            let against = checked::before(&file).and_then(|check| {
+                let repository = named.repository.as_deref();
+                crate::contract::path_named(project, &check.contract.name, repository)
+            });
+            if against.is_none_or(|(path, _)| path != contract) {
+                return Vec::new();
+            }
+            let read = read(named);
+            check_of(project, named, &read.hashed)
+                .map_or_else(Vec::new, |check| check.met(&file, &named.name))
+        })
+        .collect()
 }
 
 /// The names of the traces of the project in `folder`, as [`told`] takes

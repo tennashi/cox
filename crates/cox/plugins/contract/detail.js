@@ -333,6 +333,37 @@ function ruleShown(contract, names, rule) {
   ];
 }
 
+// How a check that no longer stands is said, in the words coxd gave.
+function standsWord(stands) {
+  if (stands.is === "stale") {
+    const what = stands.trace && stands.contract ? "the trace and the contract" : stands.trace ? "the trace" : "the contract";
+    return `Its check is out of date: ${what} changed since.`;
+  }
+  return stands.is === "unknown" ? `Whether its check still stands cannot be told: ${stands.why}.` : null;
+}
+
+// The requests of traces that their checks found to be this cell,
+// which no rule decides: each with its trace, its step and what the
+// check says.
+function metShown(met) {
+  if (!met?.length) return null;
+  const items = met.map((one) => {
+    const out = standsWord(one.stands);
+    return el(
+      "li",
+      out ? "out" : "",
+      el("div", "from", link(one.trace, "no such trace"), Number.isInteger(one.step) ? el("span", "quiet", `step ${one.step}`) : null),
+      el("p", "", one.says),
+      out ? el("p", "stands", out) : null,
+    );
+  });
+  return section(
+    "Met by a trace",
+    el("p", "quiet", "A check of a trace found a request that is this cell. No rule says what it is to do, so the check could not tell."),
+    el("ul", "met-by", ...items),
+  );
+}
+
 function cellShown(contract, names, { row, column, cell, rule }) {
   const said = {
     decided: "A rule decides it",
@@ -358,6 +389,7 @@ function cellShown(contract, names, { row, column, cell, rule }) {
             : "The rules do not reach this situation.",
         ),
       ),
+      metShown(cell.met),
     ];
   }
   const next = cell.next
@@ -501,6 +533,7 @@ function legend() {
       item(sample("decided", "→"), "decided: a rule says the answer and where it leads"),
       item(sample("decided unknown", "?"), "it leads to an unknown outcome: the asker cannot tell what happened"),
       item(sample("undecided reached"), "undecided: no rule says what happens"),
+      item(sample("undecided reached met", "▸"), "undecided, and a checked trace met it: a run did what no rule decides"),
       item(sample("impossible", "—"), "impossible: a rule says it cannot happen"),
       item(glyph("v-conformant", VERDICTS.conformant), "records that say conformant"),
       item(glyph("v-non_conformant", VERDICTS.non_conformant), "records that say non-conformant"),

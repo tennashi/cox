@@ -88,11 +88,13 @@ fn a_check() -> CheckFile {
             Finding {
                 at: Some(6),
                 is: FindingIs::TimeoutWithoutFault,
+                cell: None,
                 says: "The client gave up with no fault seen.".to_owned(),
             },
             Finding {
                 at: None,
                 is: FindingIs::Nothing,
+                cell: None,
                 says: "Of the whole run.".to_owned(),
             },
         ],

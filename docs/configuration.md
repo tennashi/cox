@@ -1695,7 +1695,9 @@ situation are alternatives: one taken in time is enough.
 
 A check never says more than it saw. A rule no request exercised gets
 no record. A step the check has no cell for makes the run inconclusive
-and is named, but is recorded against no rule. A stay in an unknown
+and is named, but is recorded against no rule. A request that is a cell
+no rule decides is such a step: the check's file names the cell, and
+the Contracts page shows the trace at that cell. A stay in an unknown
 situation that an event left which is the `on` of none of its ways out
 gets no record and no finding: the contract says nothing of that exit.
 A request whose message, or whose answer, is lost when the binding's
@@ -1720,7 +1722,7 @@ A check writes two things, in one run:
 | File | What is written |
 | --- | --- |
 | `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name: its name in `traces` when the trace is of the contract's own place, else its name whole, as `show_trace` takes it. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
-| `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, and the hashes of the trace, its lens and the contract as they were checked. |
+| `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, what had no cell, with the cell's `state/view/event` where no rule decides it, and the hashes of the trace, its lens and the contract as they were checked. |
 
 The evidence is written first and the check's file last, each whole.
 A check that is cut short leaves files that the same check completes.
@@ -1932,6 +1934,15 @@ example reaches `absent/none`, `placed/placed` and `placed/unknown`,
 which hold 5 of the 13 undecided cells. The summary counts those 5
 apart, and `show_contract` lists them. The page folds the situations
 the rules do not reach behind one line of the table.
+
+An undecided cell matters most once a run did what it leaves open. When
+a check of a trace finds a request that is such a cell, the page marks
+the cell, counts it in the summary, and names the trace, its step and
+what the check said in the cell's detail; `show_contract` tells it too.
+This is read from `traces/<trace>.check.json`, not from the evidence:
+it is evidence of no rule, so no record is of it. It goes away when the
+trace is checked again after a rule decides the cell, and is said to be
+out of date once the trace or the contract changed since the check.
 
 A way out says how the party that is stuck in an unknown view gets out
 of it. `from` is the view, because that party cannot tell which state

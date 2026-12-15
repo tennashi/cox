@@ -448,6 +448,7 @@ impl<'w> Walking<'w> {
         self.findings.push(Finding {
             at: Some(at),
             is,
+            cell: None,
             says,
         });
     }
@@ -913,15 +914,16 @@ impl<'w> Walking<'w> {
         let table = self.table;
         let event_id = &table.events[event.0].id;
         let Some(rule) = table.cell(before, event) else {
-            self.finding(
-                c,
-                FindingIs::Undecided,
-                format!(
-                    "the request of step {s} ({sent}) is {} on {event_id}, which no rule of the \
-                     contract decides",
-                    table.text(before)
+            let situation = table.text(before);
+            self.findings.push(Finding {
+                at: Some(c),
+                is: FindingIs::Undecided,
+                cell: Some(format!("{situation}/{event_id}")),
+                says: format!(
+                    "the request of step {s} ({sent}) is {situation} on {event_id}, which no \
+                     rule of the contract decides"
                 ),
-            );
+            });
             return None;
         };
         let head = self.head(request, before, event, fault);
@@ -1213,6 +1215,7 @@ impl<'w> Walking<'w> {
             self.findings.push(Finding {
                 at: None,
                 is: FindingIs::Nothing,
+                cell: None,
                 says: format!(
                     "{} sends no request, and nothing is given of an invariant: nothing of the \
                      contract happened in the trace",

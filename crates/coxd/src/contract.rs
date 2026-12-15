@@ -59,8 +59,8 @@ use sha2::{Digest as _, Sha256};
 pub(crate) use self::bound::{Bound, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
-    Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named,
-    Next, Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown,
+    Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
+    Named, Next, Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown,
     Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
@@ -383,6 +383,8 @@ fn glance(project: &Project, named: &File) -> Glance {
             href: None,
             missing: true,
         },
+        // A list reads no trace's check.
+        met: &[],
     });
     let summary = contract.summary;
     Glance::Reads {
@@ -517,6 +519,7 @@ pub(crate) fn told_in(
     let facts = fresh::facts(&measured, &watch, &evidence.commits(), &standing);
     let traces = crate::trace::names(folder);
     let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
+    let met = crate::trace::met_undecided(&project, &named.path);
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.stem),
         table: &table,
@@ -528,6 +531,7 @@ pub(crate) fn told_in(
         atlas: &atlas,
         root: &project.root,
         trace: &trace,
+        met: &met,
     });
     Answer {
         told: Told::Drawn {

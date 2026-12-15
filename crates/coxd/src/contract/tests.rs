@@ -177,6 +177,7 @@ fn the_sample_is_counted_cell_by_cell() {
             impossible: 23,
             undecided: 35,
             undecided_reached: 11,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -408,6 +409,7 @@ fn the_draft_has_an_unknown_with_no_way_out_and_one_with_no_deadline() {
             impossible: 0,
             undecided: 51,
             undecided_reached: 16,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -1454,6 +1456,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
                     impossible: 23,
                     undecided: 35,
                     undecided_reached: 11,
+                    undecided_met: 0,
                 },
                 records: Some(Verdicts {
                     conformant: 5,
@@ -1517,7 +1520,7 @@ fn what_is_told_is_what_the_page_reads() {
     let contract = &told["contract"];
     assert_eq!(
         contract["summary"]["cells"],
-        json!({ "all": 72, "decided": 14, "impossible": 23, "undecided": 35, "undecided_reached": 11 })
+        json!({ "all": 72, "decided": 14, "impossible": 23, "undecided": 35, "undecided_reached": 11, "undecided_met": 0 })
     );
     assert_eq!(
         contract["matrix"]["rows"][0],
@@ -1639,7 +1642,7 @@ fn an_item_a_situation_and_a_cell_are_found_by_what_names_them() {
     assert!(matches!(
         contract.at("absent/none/query"),
         Some(Shown::Cell {
-            cell: Cell::Undecided,
+            cell: Cell::Undecided { .. },
             rule: None,
             ..
         })
@@ -1683,6 +1686,7 @@ fn the_format_s_examples_read_as_it_says() {
             impossible: 2,
             undecided: 13,
             undecided_reached: 5,
+            undecided_met: 0,
         }
     );
     assert_eq!(
@@ -1754,6 +1758,7 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
             impossible: 2,
             undecided: 13,
             undecided_reached: 5,
+            undecided_met: 0,
         }
     );
     let reached: Vec<String> = example

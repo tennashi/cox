@@ -3,8 +3,8 @@
 // kind the contract is told with, and in each cell what the rule that
 // decides it says, with a mark for each word that rule's tally has. A cell no rule decides, one a rule
 // says cannot happen, and one that leads to an unknown outcome are each
-// drawn their own way. The situations the rules do not reach fold behind
-// one line.
+// drawn their own way, and an undecided cell that a checked trace met
+// says so. The situations the rules do not reach fold behind one line.
 
 import { KINDS, cellAt, count, el, marks, namer, rowAt } from "./detail.js";
 
@@ -48,9 +48,15 @@ function cellOf(names, rules, row, column, cell) {
     made.title = `${rule?.id ?? cell.rule}: ${rule?.reason ?? "impossible"}`;
     made.setAttribute("aria-label", `${said}: impossible`);
   } else {
-    made = button(`cell undecided${row.reached ? " reached" : ""}`, where, row.reached ? el("span", "to", "undecided") : null);
-    made.title = "No rule decides it";
-    made.setAttribute("aria-label", `${said}: undecided`);
+    const met = cell.met?.length ?? 0;
+    made = button(
+      `cell undecided${row.reached ? " reached" : ""}${met ? " met" : ""}`,
+      where,
+      row.reached || met ? el("span", "to", "undecided") : null,
+      met ? el("span", "vw", el("span", "g", "▸"), `met by ${count(met, "trace")}`) : null,
+    );
+    made.title = met ? "No rule decides it, and a checked trace met it" : "No rule decides it";
+    made.setAttribute("aria-label", `${said}: undecided${met ? `, met by ${count(met, "trace")}` : ""}`);
   }
   if (rule) {
     made.dataset.rule = rule.id;

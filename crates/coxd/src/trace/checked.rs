@@ -83,6 +83,21 @@ pub struct Noted {
     pub says: String,
 }
 
+/// A request a check found to be a cell no rule of its contract decides:
+/// what the Contracts page shows at that cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Met {
+    /// The trace, as `show_trace` takes it.
+    pub trace: String,
+    /// `state/view/event`, by their ids.
+    pub cell: String,
+    /// The step the party learned at, while the trace is as it was
+    /// checked.
+    pub at: Option<usize>,
+    pub says: String,
+    pub stands: Stands,
+}
+
 /// How a check's file stands against what it was made from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
@@ -187,6 +202,34 @@ pub(super) fn shown(
 }
 
 impl Check {
+    /// Whether the steps the check names are the trace's still: step
+    /// numbers are the checked trace's, and of another they mark nothing.
+    fn steps_stand(&self) -> bool {
+        match self.stands {
+            Stands::Current => true,
+            Stands::Stale { trace, .. } => !trace,
+            Stands::Unknown { .. } => false,
+        }
+    }
+
+    /// The cells no rule decides that the check in `file`, which is this
+    /// one, found requests of the trace named `trace` to be.
+    pub(super) fn met(&self, file: &Path, trace: &str) -> Vec<Met> {
+        let findings = before(file).map_or_else(Vec::new, |check| check.findings);
+        findings
+            .into_iter()
+            .filter_map(|finding| {
+                Some(Met {
+                    trace: trace.to_owned(),
+                    cell: finding.cell?,
+                    at: finding.at.filter(|_| self.steps_stand()),
+                    says: finding.says,
+                    stands: self.stands.clone(),
+                })
+            })
+            .collect()
+    }
+
     fn unreadable(file: String, why: &dyn std::fmt::Display) -> Self {
         Self {
             file,
@@ -424,6 +467,11 @@ pub(crate) struct Finding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
     pub is: FindingIs,
+    /// The cell a request was that no rule decides, `state/view/event`
+    /// by their ids, as `show_contract` takes it: of
+    /// [`FindingIs::Undecided`] alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<String>,
     pub says: String,
 }
 

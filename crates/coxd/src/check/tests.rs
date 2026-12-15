@@ -1523,6 +1523,117 @@ fn the_contract_a_check_was_against_is_named_as_show_contract_takes_it() {
     assert_eq!(told.contract.as_deref(), Some("shop/order"));
 }
 
+/// The order contract as the Contracts page is told it.
+fn contract_drawn(project: &Project) -> crate::contract::Contract {
+    match crate::contract::told_in(&project.0, "order", None, None).told {
+        crate::contract::Told::Drawn { contract, .. } => *contract,
+        other => panic!("the contract is not drawn: {other:?}"),
+    }
+}
+
+/// What the Contracts page is told of the cell `placed/unknown/retry`.
+fn retry_cell(contract: &crate::contract::Contract) -> crate::contract::Cell {
+    match contract.at("placed/unknown/retry") {
+        Some(crate::contract::Shown::Cell { cell, .. }) => cell.clone(),
+        other => panic!("it is no cell: {other:?}"),
+    }
+}
+
+#[test]
+fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
+    use crate::contract::Cell;
+    use crate::trace::Stands;
+
+    // The contract before anyone decided what a retry does once the
+    // order is placed.
+    let mut draft: serde_json::Value = serde_json::from_str(CONTRACT).unwrap();
+    let without = |list: &mut serde_json::Value, id: &str| {
+        list.as_array_mut().unwrap().retain(|one| one["id"] != id);
+    };
+    without(&mut draft["rules"], "retry-after-commit");
+    without(&mut draft["mutations"], "skip-key-lookup");
+    let draft = serde_json::to_string_pretty(&draft).unwrap();
+    let project = Project::order();
+    project.write("contracts/order.json", &draft);
+
+    let asked = history("order-lost-answer", &["target/histories/lost-answer.jsonl"]);
+    let checked = project.checked(&asked);
+    assert_eq!(checked.verdict, Judged::Inconclusive);
+    let check = crate::trace::check_before(&project.0.join("traces/order-lost-answer.check.json"));
+    let cells: Vec<_> = check
+        .unwrap()
+        .findings
+        .into_iter()
+        .map(|finding| (finding.is, finding.cell))
+        .collect();
+    assert_eq!(
+        cells,
+        [(
+            crate::trace::FindingIs::Undecided,
+            Some("placed/unknown/retry".to_owned())
+        )]
+    );
+    // It is evidence of no rule: no record is of it.
+    assert!(
+        project
+            .records()
+            .iter()
+            .all(|record| !record.contains("retry"))
+    );
+
+    let contract = contract_drawn(&project);
+    let Cell::Undecided { met } = retry_cell(&contract) else {
+        panic!("a rule decides the cell");
+    };
+    assert_eq!(met.len(), 1);
+    assert_eq!(met[0].trace.text, "order-lost-answer");
+    assert_eq!(
+        met[0].trace.href.as_deref(),
+        Some("cox://trace/#order-lost-answer:7")
+    );
+    assert_eq!((met[0].step, &met[0].stands), (Some(7), &Stands::Current));
+    assert!(
+        met[0].says.contains("placed/unknown on retry"),
+        "{}",
+        met[0].says
+    );
+    assert_eq!(contract.summary.cells.undecided_met, 1);
+    // No other undecided cell is said to be met.
+    let all = contract.matrix.rows.iter().flat_map(|row| &row.cells);
+    let met_cells = all.filter(|cell| matches!(cell, Cell::Undecided { met } if !met.is_empty()));
+    assert_eq!(met_cells.count(), 1);
+    let value = serde_json::to_value(retry_cell(&contract)).unwrap();
+    assert_eq!(value["is"], "undecided");
+    assert_eq!(
+        value["met"][0]["stands"],
+        serde_json::json!({ "is": "current" })
+    );
+
+    // The same check again changes nothing of it.
+    let again = project.checked(&asked);
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
+
+    // Once the trace changed, the step is another trace's, and the page
+    // is told the check is out of date.
+    let trace = project.text("traces/order-lost-answer.json");
+    project.write("traces/order-lost-answer.json", &format!("{trace}\n"));
+    let Cell::Undecided { met } = retry_cell(&contract_drawn(&project)) else {
+        panic!("a rule decides the cell");
+    };
+    assert_eq!(met[0].step, None);
+    assert_eq!(
+        met[0].trace.href.as_deref(),
+        Some("cox://trace/#order-lost-answer")
+    );
+    assert!(matches!(met[0].stands, Stands::Stale { trace: true, .. }));
+
+    // Once a rule decides the cell, nothing is met undecided.
+    project.write("contracts/order.json", CONTRACT);
+    let decided = contract_drawn(&project);
+    assert!(matches!(retry_cell(&decided), Cell::Decided { .. }));
+    assert_eq!(decided.summary.cells.undecided_met, 0);
+}
+
 /// Writes what the Traces page is told of the order runs once checked,
 /// and of their list, for the page's author to draw from without a Cox
 /// running:
