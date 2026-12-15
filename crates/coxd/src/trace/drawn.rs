@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::refs::{Atlas, Ref};
+use crate::refs::{Atlas, Ref};
+pub use crate::refs::{Link, Place};
 
 /// A trace as the Trace page draws it, whatever file it was read from:
 /// steps as columns, from the start, step 0; bands of rows, each with a
@@ -127,17 +128,6 @@ pub enum BandKind {
     Truth,
     Lane,
     State,
-}
-
-/// Where an actor runs: what fails as one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Place {
-    pub id: String,
-    pub name: String,
-    /// Which of the page's `--place-<n>` colours it has: the one the Map
-    /// page gives the place, for one on the map the trace names.
-    pub colour: usize,
-    pub on_map: bool,
 }
 
 /// What a band says of one fact, or of one ITF variable, step by step.
@@ -282,20 +272,6 @@ pub enum Effect {
 pub struct Said {
     pub name: String,
     pub value: String,
-}
-
-/// A reference, resolved: its text, and where it goes on the stage, as
-/// `cox://map/#use:app/orders` or `cox://open/<absolute path>#L88`. The
-/// phone shows the text alone.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Link {
-    pub text: String,
-    /// None for what is missing, and for a state or a place the Map has:
-    /// the Map page opens at a node, and has no address for those.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub href: Option<String>,
-    /// It names an id the Map does not have, or there is no Map.
-    pub missing: bool,
 }
 
 /// What step 0 is labelled in every form: what holds before any step.

@@ -15,6 +15,7 @@ pub enum Icon {
     Changes,
     Close,
     Code,
+    Contract,
     Document,
     Earlier,
     Files,
@@ -39,13 +40,14 @@ pub enum Icon {
 }
 
 impl Icon {
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 28] = [
         Self::Bell,
         Self::Bolt,
         Self::Book,
         Self::Changes,
         Self::Close,
         Self::Code,
+        Self::Contract,
         Self::Document,
         Self::Earlier,
         Self::Files,
@@ -78,6 +80,7 @@ impl Icon {
             Self::Changes => "icons/changes.svg",
             Self::Close => "icons/close.svg",
             Self::Code => "icons/code.svg",
+            Self::Contract => "icons/contract.svg",
             Self::Document => "icons/document.svg",
             Self::Earlier => "icons/earlier.svg",
             Self::Files => "icons/files.svg",
@@ -111,6 +114,7 @@ impl Icon {
             Self::Changes => include_bytes!("../../assets/icons/changes.svg"),
             Self::Close => include_bytes!("../../assets/icons/close.svg"),
             Self::Code => include_bytes!("../../assets/icons/code.svg"),
+            Self::Contract => include_bytes!("../../assets/icons/contract.svg"),
             Self::Document => include_bytes!("../../assets/icons/document.svg"),
             Self::Earlier => include_bytes!("../../assets/icons/earlier.svg"),
             Self::Files => include_bytes!("../../assets/icons/files.svg"),

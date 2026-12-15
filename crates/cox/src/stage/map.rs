@@ -52,6 +52,30 @@ pub fn listen() -> UnboundedReceiver<Ask> {
 pub fn told(root: &Path, name: Option<&str>, again: bool, part: Part) -> String {
     let unanswered =
         |why: &str| serde_json::json!({ "state": "unanswered", "problems": [why] }).to_string();
+    let Some(answered) = asked(root, name, again, part) else {
+        return unanswered("no window asks coxd for maps");
+    };
+    answered
+        .recv_timeout(PATIENCE)
+        .unwrap_or_else(|_| unanswered("coxd did not answer in time"))
+}
+
+/// Has coxd draw the map of the project in `root` named `name`, without
+/// waiting for it and with nothing of it answered: for a page that reads
+/// what coxd keeps as it draws a map, who writes its states, and not the
+/// map (see [`coxd::contract::Answer::map_wanted`]).
+pub fn wanted(root: &Path, name: &str) {
+    drop(asked(root, Some(name), false, Part::Nothing));
+}
+
+/// Asks the window for a map, answering where coxd's answer comes; none
+/// when no window listens.
+fn asked(
+    root: &Path,
+    name: Option<&str>,
+    again: bool,
+    part: Part,
+) -> Option<std::sync::mpsc::Receiver<String>> {
     let (answer, answered) = std::sync::mpsc::channel();
     let ask = Ask {
         folder: root.to_owned(),
@@ -60,14 +84,6 @@ pub fn told(root: &Path, name: Option<&str>, again: bool, part: Part) -> String 
         part,
         answer,
     };
-    let asked = ASKS
-        .lock()
-        .ok()
-        .and_then(|asks| asks.as_ref()?.send(ask).ok());
-    if asked.is_none() {
-        return unanswered("no window asks coxd for maps");
-    }
-    answered
-        .recv_timeout(PATIENCE)
-        .unwrap_or_else(|_| unanswered("coxd did not answer in time"))
+    ASKS.lock().ok()?.as_ref()?.send(ask).ok()?;
+    Some(answered)
 }

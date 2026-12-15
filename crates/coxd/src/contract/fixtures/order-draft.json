@@ -1,0 +1,31 @@
+{
+  "title": "Place an order (first draft)",
+  "states": ["absent", "placed", "cancelled"],
+  "views": ["none", { "id": "unknown", "unknown": true }, "placed", "cancelled"],
+  "start": { "state": "absent", "view": "none" },
+  "events": [
+    { "id": "place", "kind": "operation" }, { "id": "retry", "kind": "retry", "retries": "place" },
+    { "id": "cancel", "kind": "cancel" },
+    { "id": "lost-request", "kind": "fault" }, { "id": "lost-answer", "kind": "fault" }
+  ],
+  "rules": [
+    { "id": "place-new", "when": { "state": "absent", "view": "none" }, "on": "place",
+      "expect": { "answer": "201 Created", "next": { "state": "placed", "view": "placed" } } },
+    { "id": "lost-before-commit", "when": { "state": "absent", "view": "none" }, "on": "lost-request",
+      "expect": { "answer": "none: timeout", "next": { "view": "unknown" } } },
+    { "id": "lost-after-commit", "when": { "state": "absent", "view": "none" }, "on": "lost-answer",
+      "expect": { "answer": "201, lost", "next": { "state": "placed", "view": "unknown" } } },
+    { "id": "retry-after-commit", "when": { "state": "placed", "view": "unknown" }, "on": "retry",
+      "expect": { "answer": "200 OK: the stored answer", "next": { "view": "placed" } } },
+    { "id": "lost-again", "when": { "state": ["absent", "placed"], "view": "unknown" }, "on": "lost-request",
+      "expect": { "answer": "none: timeout again" } },
+    { "id": "retry-answer-lost", "when": { "state": ["absent", "placed"], "view": "unknown" }, "on": "lost-answer",
+      "expect": { "answer": "lost after its commit", "next": { "state": "placed" } } },
+    { "id": "cancel-placed", "when": { "state": "placed", "view": "placed" }, "on": "cancel",
+      "expect": { "answer": "200 OK", "next": { "state": "cancelled", "view": "cancelled" } } }
+  ],
+  "recovery": [
+    { "id": "retry-same-key", "from": { "view": "unknown" }, "by": "retry", "on": "retry",
+      "says": "The client resends with the same key." }
+  ]
+}

@@ -16,7 +16,7 @@ use super::drawn::{
     SheetRow, SheetStep, Verdict,
 };
 use super::itf::{self, Itf, Path};
-use super::refs::Ref;
+use crate::refs::Ref;
 
 /// A lens, as its file has it.
 #[derive(Deserialize)]

@@ -24,21 +24,21 @@
 //! its file, or its lens, says so.
 //!
 //! - [`drawn`] is the one shape, and what is worked out of a trace read.
-//! - [`refs`] is what a trace points at on the Map and in the code.
+//!
+//! How its files are found is [`crate::named`]'s, and what a trace
+//! points at on the Map and in the code [`crate::refs`]'s, which
+//! contracts share.
 
 mod cox;
 mod drawn;
 mod itf;
 mod lens;
-mod refs;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
-use cox_editor::map::MAPS_FOLDER;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
@@ -46,6 +46,8 @@ pub use self::drawn::{
     About, Band, BandKind, Cell, Effect, Form, Is, Judged, Link, Mark, Message, Place, Row, Said,
     Source, Step, Time, Trace, Verdict,
 };
+use crate::named::{Project, stamp, stats, tagged};
+use crate::refs;
 
 /// Where a project keeps its traces, under its folder and each
 /// repository's: a file each, as `traces/order.json` for the trace named
@@ -273,8 +275,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
     if seen == Some(tag.as_str()) {
         return Traces::Same { tag };
     }
-    let traces = project
-        .named()
+    let traces = named(&project)
         .iter()
         .map(|named| {
             let read = read(named);
@@ -300,10 +301,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
         })
         .collect();
     Traces::Listed(Listing {
-        project: project.root.file_name().map_or_else(
-            || project.root.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        ),
+        project: project.name(),
         traces,
         tag,
     })
@@ -316,22 +314,14 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
 #[must_use]
 pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     let project = Project::of(folder);
-    let all = project.named();
-    let own = project
-        .directory
-        .as_ref()
-        .map(|directory| format!("{directory}/{name}"));
-    let found = all
-        .iter()
-        .find(|named| named.name == name)
-        .or_else(|| all.iter().find(|named| Some(&named.name) == own.as_ref()));
-    let Some(named) = found else {
+    let all = named(&project);
+    let Some(named) = project.find(&all, name, |named| &named.name) else {
         return Told::Missing {
             name: name.to_owned(),
             names: all.into_iter().map(|named| named.name).collect(),
         };
     };
-    let tag = project.tag(named);
+    let tag = tag(&project, named);
     if seen == Some(tag.as_str()) {
         return Told::Same { tag };
     }
@@ -365,20 +355,14 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     }
 }
 
-/// A project, as its traces are found: its folder, and each folder that
-/// may hold a [`FOLDER`] of them.
-struct Project {
-    root: PathBuf,
-    /// Of a chat in a worktree Cox made, the repository it is of.
-    directory: Option<String>,
-    places: Vec<Kept>,
-}
-
-/// A folder that may hold traces: the project's, or a repository's
-/// checkout.
-struct Kept {
-    within: PathBuf,
-    repository: Option<String>,
+/// The names of the traces of the project in `folder`, as [`told`] takes
+/// them, with no file read: for what names a trace to link to it, as a
+/// record of a contract's evidence.
+pub(crate) fn names(folder: &Path) -> Vec<String> {
+    named(&Project::of(folder))
+        .into_iter()
+        .map(|named| named.name)
+        .collect()
 }
 
 /// A trace file of the project, before it is read.
@@ -410,144 +394,60 @@ struct Read {
     lens: Option<PathBuf>,
 }
 
-impl Project {
-    /// The project `folder` is of: of a worktree Cox made, its project,
-    /// with the worktree in place of the checkout of its repository
-    /// while it is there.
-    fn of(folder: &Path) -> Self {
-        let worktree = crate::worktrees::project_of(folder);
-        let root = worktree.map_or(folder, |(project, _)| project);
-        let directory = worktree.map(|(_, directory)| directory.to_owned());
-        let mut places = vec![Kept {
-            within: root.to_owned(),
-            repository: None,
-        }];
-        for (name, checkout) in crate::repositories::of(root) {
-            let Some(name) = name else {
+/// The project's trace files: its own by name, then each repository's,
+/// named after the repository too. Two files that are traces of one
+/// name, as `order.json` beside `order.itf.json`, are one trace, which
+/// does not read.
+fn named(project: &Project) -> Vec<Named> {
+    let mut all = Vec::new();
+    for place in &project.places {
+        let mut stems: BTreeMap<String, Vec<(FileForm, String)>> = BTreeMap::new();
+        for file in files(&place.within).into_keys() {
+            if let Some((stem, form)) = traced(&file) {
+                stems.entry(stem.to_owned()).or_default().push((form, file));
+            }
+        }
+        for (stem, mut forms) in stems {
+            forms.sort();
+            let clash = match forms.as_slice() {
+                [(_, one), (_, other), ..] => {
+                    Some(format!("two traces are named {stem}: {one} and {other}"))
+                }
+                _ => None,
+            };
+            let Some((form, file)) = forms.into_iter().next() else {
                 continue;
             };
-            let within = if directory.as_ref() == Some(&name) && folder.is_dir() {
-                folder.to_owned()
-            } else {
-                checkout
-            };
-            places.push(Kept {
-                within,
-                repository: Some(name),
+            all.push(Named {
+                name: place.name(&stem),
+                stem,
+                file: place.within.join(FOLDER).join(file),
+                form,
+                within: place.within.clone(),
+                repository: place.repository.clone(),
+                clash,
             });
         }
-        Self {
-            root: root.to_owned(),
-            directory,
-            places,
-        }
     }
+    all
+}
 
-    /// The project's trace files: its own by name, then each
-    /// repository's, named after the repository too. Two files that are
-    /// traces of one name, as `order.json` beside `order.itf.json`, are
-    /// one trace, which does not read.
-    fn named(&self) -> Vec<Named> {
-        let mut all = Vec::new();
-        for place in &self.places {
-            let mut stems: BTreeMap<String, Vec<(FileForm, String)>> = BTreeMap::new();
-            for file in files(&place.within).into_keys() {
-                if let Some((stem, form)) = traced(&file) {
-                    stems.entry(stem.to_owned()).or_default().push((form, file));
-                }
-            }
-            for (stem, mut forms) in stems {
-                forms.sort();
-                let clash = match forms.as_slice() {
-                    [(_, one), (_, other), ..] => {
-                        Some(format!("two traces are named {stem}: {one} and {other}"))
-                    }
-                    _ => None,
-                };
-                let Some((form, file)) = forms.into_iter().next() else {
-                    continue;
-                };
-                all.push(Named {
-                    name: match &place.repository {
-                        Some(repository) => format!("{repository}/{stem}"),
-                        None => stem.clone(),
-                    },
-                    stem,
-                    file: place.within.join(FOLDER).join(file),
-                    form,
-                    within: place.within.clone(),
-                    repository: place.repository.clone(),
-                    clash,
-                });
-            }
-        }
-        all
-    }
-
-    /// `file` from the project's folder, as the human reads it.
-    fn shown(&self, file: &Path) -> String {
-        file.strip_prefix(&self.root)
-            .unwrap_or(file)
-            .display()
-            .to_string()
-    }
-
-    /// The tag of `named` as it is drawn now: another once its file, a
-    /// file of its name, a lens of its folder or a map of the project
-    /// changed. It is told from the files' sizes and times, with none
-    /// read.
-    fn tag(&self, named: &Named) -> String {
-        let mut sum = Sha256::new();
-        stamp(&mut sum, &named.within.join(FOLDER), |file| {
-            file.ends_with(LENS) || traced(file).is_some_and(|(stem, _)| stem == named.stem)
-        });
-        // The maps are the project's, and its repositories' as their own
-        // checkouts have them, for a chat in a worktree too.
-        stamp(&mut sum, &self.root.join(MAPS_FOLDER), |_| true);
-        for (name, checkout) in crate::repositories::of(&self.root) {
-            if name.is_some() {
-                stamp(&mut sum, &checkout.join(MAPS_FOLDER), |_| true);
-            }
-        }
-        tagged(sum)
-    }
+/// The tag of `named` as it is drawn now: another once its file, a file
+/// of its name, a lens of its folder or a map of the project changed. It
+/// is told from the files' sizes and times, with none read.
+fn tag(project: &Project, named: &Named) -> String {
+    let mut sum = Sha256::new();
+    stamp(&mut sum, &named.within.join(FOLDER), |file| {
+        file.ends_with(LENS) || traced(file).is_some_and(|(stem, _)| stem == named.stem)
+    });
+    project.stamp_maps(&mut sum);
+    tagged(sum)
 }
 
 /// The files of the [`FOLDER`] in `within`, by name, each with its size
 /// and when it changed.
 fn files(within: &Path) -> BTreeMap<String, (u64, u128)> {
     stats(&within.join(FOLDER))
-}
-
-/// The files of `folder`, by name, each with its size and when it
-/// changed.
-fn stats(folder: &Path) -> BTreeMap<String, (u64, u128)> {
-    std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let stat = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
-            let changed = stat.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-            let name = entry.file_name().into_string().ok()?;
-            Some((name, (stat.len(), changed.as_nanos())))
-        })
-        .collect()
-}
-
-/// Adds the files of `folder` that `counts` takes, by name, as they are
-/// now, to `sum`.
-fn stamp(sum: &mut Sha256, folder: &Path, counts: impl Fn(&str) -> bool) {
-    for (name, (size, changed)) in stats(folder) {
-        if counts(&name) {
-            sum.update(format!("{}/{name}\0{size}\0{changed}\0", folder.display()));
-        }
-    }
-}
-
-fn tagged(sum: Sha256) -> String {
-    let sum = format!("{:x}", sum.finalize());
-    sum[..16].to_owned()
 }
 
 /// The trace a file named `file` is, by the name it has within its

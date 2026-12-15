@@ -1,0 +1,189 @@
+// The decision table: a row for each situation (a state, and what the
+// asking party sees of it), a column for each event, grouped by kind,
+// and in each cell what the rule that decides it says, with a mark for
+// each word that rule's tally has. A cell no rule decides, one a rule
+// says cannot happen, and one that leads to an unknown outcome are each
+// drawn their own way. The situations the rules do not reach fold behind
+// one line.
+
+import { KINDS, cellAt, count, el, marks, namer, rowAt } from "./detail.js";
+
+const at = document.getElementById("matrix");
+
+// Whether the unreached situations are shown: kept as the contract is
+// read again.
+let unfolded = false;
+
+export function fold(open) {
+  unfolded = open;
+}
+
+// The columns by kind, in the order the kinds are said, whatever order
+// the contract lists its events in.
+function ordered(events) {
+  const kinds = [...Object.keys(KINDS), ...events.map((column) => column.kind)];
+  const seen = new Set();
+  const order = [];
+  for (const kind of kinds) {
+    if (seen.has(kind)) continue;
+    seen.add(kind);
+    const of = events.map((_, n) => n).filter((n) => events[n].kind === kind);
+    if (of.length) order.push({ kind, of });
+  }
+  return order;
+}
+
+function button(cls, where, ...kids) {
+  const made = el("button", cls, ...kids);
+  made.type = "button";
+  made.dataset.at = where;
+  made.tabIndex = -1;
+  return made;
+}
+
+function cellOf(names, rules, row, column, cell) {
+  const where = cellAt(row, column.id);
+  const rule = cell.rule ? rules.get(cell.rule) : null;
+  const said = `${names.state(row.state)}, ${names.view(row.view)}, on ${column.name}`;
+  let made;
+  if (cell.is === "decided") {
+    made = button(
+      `cell decided${cell.next.unknown ? " unknown" : ""}`,
+      where,
+      el("span", "to", el("span", "g", "→"), names.state(cell.next.state)),
+      el("span", "vw", cell.next.unknown ? el("span", "g", "?") : null, names.view(cell.next.view)),
+    );
+    made.title = `${rule?.id ?? cell.rule}: ${rule?.answer ?? ""}`;
+    made.setAttribute(
+      "aria-label",
+      `${said}: decided, leads to ${names.state(cell.next.state)}, ${names.view(cell.next.view)}${cell.next.unknown ? ", an unknown outcome" : ""}`,
+    );
+  } else if (cell.is === "impossible") {
+    made = button("cell impossible", where, el("span", "to", "—"));
+    made.title = `${rule?.id ?? cell.rule}: ${rule?.reason ?? "impossible"}`;
+    made.setAttribute("aria-label", `${said}: impossible`);
+  } else {
+    made = button(`cell undecided${row.reached ? " reached" : ""}`, where, row.reached ? el("span", "to", "undecided") : null);
+    made.title = "No rule decides it";
+    made.setAttribute("aria-label", `${said}: undecided`);
+  }
+  if (rule) {
+    made.dataset.rule = rule.id;
+    made.append(marks(rule));
+  }
+  return made;
+}
+
+function heads(matrix, order) {
+  const corner = el("th", "corner", el("span", "st", "State"), el("span", "vw", "What the asker sees"));
+  corner.rowSpan = 2;
+  corner.scope = "col";
+  const kinds = el("tr", "kinds", corner);
+  const events = el("tr", "events");
+  for (const { kind, of } of order) {
+    const group = el("th", "kind gs", KINDS[kind] ?? kind);
+    group.colSpan = of.length;
+    group.scope = "colgroup";
+    kinds.append(group);
+    of.forEach((n, nth) => {
+      const column = matrix.events[n];
+      const retries = column.retries ? el("span", "retries", `↻ ${column.retries}`) : null;
+      const head = el("th", nth ? "" : "gs", el("span", "ename", column.name), el("code", "", column.id), retries);
+      head.scope = "col";
+      head.title = column.name;
+      events.append(head);
+    });
+  }
+  return el("thead", "", kinds, events);
+}
+
+// Draws the table. `chosen` is what the page's address names, as
+// `detail.find` found it: its row is shown though the rules do not reach
+// it.
+export function draw(contract, chosen) {
+  const matrix = contract.matrix;
+  const names = namer(contract);
+  const rules = new Map(contract.rules.map((rule) => [rule.id, rule]));
+  const order = ordered(matrix.events);
+  if (chosen?.row && !chosen.row.reached) unfolded = true;
+
+  const held = at.contains(document.activeElement) ? document.activeElement.dataset.at : null;
+
+  const body = el("tbody");
+  const { situations } = contract.summary;
+  let before = null;
+  for (const row of matrix.rows) {
+    if (!row.reached && !unfolded) continue;
+    const line = el("tr", `${row.reached ? "" : "unreached"}${row.unknown ? " unknown" : ""}${before !== row.state ? " first" : ""}`);
+    const head = el(
+      "th",
+      "",
+      button(
+        "rowhead",
+        rowAt(row),
+        el("span", `st${before === row.state ? " same" : ""}`, names.state(row.state)),
+        el("span", "vw", row.unknown ? el("span", "g", "?") : null, names.view(row.view), row.start ? el("span", "tag", "start") : null),
+      ),
+    );
+    head.scope = "row";
+    line.append(head);
+    for (const { of } of order) {
+      of.forEach((n, nth) => line.append(el("td", nth ? "" : "gs", cellOf(names, rules, row, matrix.events[n], row.cells[n]))));
+    }
+    body.append(line);
+    before = row.state;
+  }
+
+  const table = el("table", "mx", heads(matrix, order), body);
+  const kids = [
+    el("header", "part-head", el("h2", "", "Decision table"), el("span", "said", `${count(situations.all, "situation")} × ${count(matrix.events.length, "event")}`)),
+    el("div", "mscroll", table),
+  ];
+  if (situations.unreached) {
+    const toggle = el(
+      "button",
+      "folded",
+      el("span", "g", unfolded ? "▾" : "▸"),
+      `${count(situations.unreached, "situation")} the rules do not reach`,
+      el("span", "do", unfolded ? "Hide" : "Show"),
+    );
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(unfolded));
+    toggle.addEventListener("click", () => {
+      unfolded = !unfolded;
+      draw(contract, null);
+      at.dispatchEvent(new CustomEvent("redrawn", { bubbles: true }));
+    });
+    kids.push(toggle);
+  }
+  at.replaceChildren(...kids);
+  if (held) buttons().find((one) => one.dataset.at === held)?.focus();
+}
+
+const buttons = () => [...at.querySelectorAll("tbody button")];
+
+// One button of the table takes the Tab key: the one chosen, else the
+// first cell.
+export function rest() {
+  const all = buttons();
+  const on = all.find((one) => one.classList.contains("on")) ?? all.find((one) => one.classList.contains("cell"));
+  for (const one of all) one.tabIndex = one === on ? 0 : -1;
+}
+
+// The arrows move the focus from cell to cell; Enter, the button's own,
+// chooses.
+at.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
+  const from = event.target.closest?.("tbody button");
+  if (!by || !from) return;
+  event.preventDefault();
+  const lines = [...at.querySelectorAll("tbody tr")].map((line) => [...line.querySelectorAll("button")]);
+  const y = lines.findIndex((line) => line.includes(from));
+  const x = lines[y].indexOf(from);
+  const to = lines[y + by[0]]?.[x + by[1]];
+  if (!to) return;
+  from.tabIndex = -1;
+  to.tabIndex = 0;
+  to.focus();
+});

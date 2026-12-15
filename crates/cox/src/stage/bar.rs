@@ -9,7 +9,7 @@
 
 use crate::ui::depth::Stand as _;
 use coxd::theme::OVERLAY;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{
@@ -86,19 +86,57 @@ enum View {
     Plugin(String),
 }
 
-/// The plugin that draws the project's maps.
-const MAP: &str = "map";
-
-/// The name of the Traces plugin, whose button shows only for a project
-/// with a trace.
-const TRACE: &str = "trace";
-
 /// The plugin that shows what goes on in the folder.
 const ACTIVITY: &str = "activity";
 
-/// Which of the views a project may not have it has: a map, a trace, or a Git
-/// repository to show what changed in, its own or among its directories,
-/// or a tab of it open already.
+/// A page that draws files a project may not have, whose button shows
+/// only for a project that has them, or with a tab of the page open.
+struct Own {
+    /// The plugin's name.
+    name: &'static str,
+    icon: Icon,
+    /// Whether the project in a folder has a file of it: a look cheap
+    /// enough to take every few seconds.
+    any: fn(&Path) -> bool,
+}
+
+/// Those pages, in the order of their buttons: the Map, Traces and
+/// Contracts.
+const OWN: [Own; 3] = [
+    Own {
+        name: "map",
+        icon: Icon::Map,
+        any: |folder| !coxd::map::list(folder).is_empty(),
+    },
+    Own {
+        name: "trace",
+        icon: Icon::Trace,
+        any: coxd::trace::any,
+    },
+    Own {
+        name: "contract",
+        icon: Icon::Contract,
+        any: coxd::contract::any,
+    },
+];
+
+/// The pages of [`OWN`] the project in `folder` has files of.
+fn owned(folder: &Path) -> Vec<&'static str> {
+    OWN.iter()
+        .filter(|own| (own.any)(folder))
+        .map(|own| own.name)
+        .collect()
+}
+
+/// The pages of [`OWN`] whose buttons show: those the project has files
+/// of, `owned`, and those with a tab open, among `views`.
+fn shown_of(owned: &[&'static str], views: &[View]) -> Vec<&'static str> {
+    OWN.iter()
+        .map(|own| own.name)
+        .filter(|name| owned.contains(name) || views.contains(&View::Plugin((*name).to_owned())))
+        .collect()
+}
+
 /// What of each repository of a stage's folder the human chose to see on
 /// its tab of what changed (see [`Stage::seen_on_changes`]).
 #[derive(Default)]
@@ -110,10 +148,11 @@ struct Seen {
     compared: Vec<(Option<String>, Option<String>)>,
 }
 
-#[derive(Clone, Copy)]
+/// Which of the views a project may not have it has: the pages of
+/// [`OWN`], and a Git repository to show what changed in, its own or
+/// among its directories, or a tab of each open already.
 struct Present {
-    map: bool,
-    traces: bool,
+    pages: Vec<&'static str>,
     changes: bool,
 }
 
@@ -193,9 +232,8 @@ impl Stage {
             .child(Self::render_views(
                 shown.as_ref(),
                 plugins,
-                Present {
-                    map: self.mapped || views.contains(&View::Plugin(MAP.to_owned())),
-                    traces: self.traced || views.contains(&View::Plugin(TRACE.to_owned())),
+                &Present {
+                    pages: shown_of(&self.owned, &views),
                     changes: self.changed.is_some() || views.contains(&View::Changes),
                 },
                 self.changed,
@@ -235,14 +273,14 @@ impl Stage {
     /// The buttons of the views of the project, side by side in one
     /// ground, each by its icon, named where the mouse rests, but the one
     /// shown, which is marked and named: "Activity", counting the chats of
-    /// the folder that wait for the human, "Map" when the project has one,
-    /// "Traces" when it has a trace,
+    /// the folder that wait for the human, "Map", "Traces" and "Contracts"
+    /// when the project has one (see [`OWN`]),
     /// then "Changes" in a Git repository, or a project with one
     /// among its directories, then the other plugins, "Triggers" last.
     fn render_views(
         shown: Option<&View>,
         plugins: Vec<Plugin>,
-        present: Present,
+        present: &Present,
         changed: Option<usize>,
         waiting: usize,
         cx: &mut Context<Self>,
@@ -251,14 +289,16 @@ impl Stage {
             view_button(shown == Some(&view), id, label, glyph)
         };
         let mut plugin = |plugin: Plugin| {
-            let glyph = match plugin.name.as_str() {
-                ACTIVITY => Icon::Inbox,
-                MAP => Icon::Map,
-                TRACE => Icon::Trace,
-                "wiki" => Icon::Book,
-                "triggers" => Icon::Bolt,
-                _ => Icon::Plug,
-            };
+            let own = OWN.iter().find(|own| own.name == plugin.name);
+            let glyph = own.map_or_else(
+                || match plugin.name.as_str() {
+                    ACTIVITY => Icon::Inbox,
+                    "wiki" => Icon::Book,
+                    "triggers" => Icon::Bolt,
+                    _ => Icon::Plug,
+                },
+                |own| own.icon,
+            );
             let name = plugin.name.clone();
             let counted = (plugin.name == ACTIVITY && waiting > 0).then(|| {
                 div()
@@ -279,15 +319,13 @@ impl Stage {
                 stage.show_plugin(&name, "", window, cx);
             }))
         };
-        let (ahead, rest): (Vec<Plugin>, Vec<Plugin>) = plugins
-            .into_iter()
-            .partition(|plugin| [ACTIVITY, MAP, TRACE].contains(&plugin.name.as_str()));
+        let (ahead, rest): (Vec<Plugin>, Vec<Plugin>) = plugins.into_iter().partition(|plugin| {
+            plugin.name == ACTIVITY || OWN.iter().any(|own| own.name == plugin.name)
+        });
         let ahead: Vec<_> = ahead
             .into_iter()
-            .filter(|plugin| match plugin.name.as_str() {
-                MAP => present.map,
-                TRACE => present.traces,
-                _ => true,
+            .filter(|plugin| {
+                plugin.name == ACTIVITY || present.pages.contains(&plugin.name.as_str())
             })
             .map(&mut plugin)
             .collect();
@@ -565,13 +603,14 @@ impl Stage {
 }
 
 /// Counts the files that changed in the project of `cx`'s stage, looks
-/// whether it has a map and whether it has a trace, and counts the chats of the folder that wait for
-/// the human, now and then, while the stage is open, for the bar to show
-/// "Changes" only in a Git repository, or a project with one among its
-/// directories (see [`coxd::repositories::of`]), with the count of
-/// the files of all of them, each in the checkout its tab of what changed
-/// shows (see [`coxd::repositories::count`]), "Map" and "Traces" only for a project
-/// with a map, and the count on "Activity".
+/// which of the pages of [`OWN`] it has files of, and counts the chats
+/// of the folder that wait for the human, now and then, while the stage
+/// is open, for the bar to show "Changes" only in a Git repository, or a
+/// project with one among its directories (see
+/// [`coxd::repositories::of`]), with the count of the files of all of
+/// them, each in the checkout its tab of what changed shows (see
+/// [`coxd::repositories::count`]), "Map", "Traces" and "Contracts" only
+/// for a project with one, and the count on "Activity".
 pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
@@ -585,11 +624,10 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                 break;
             };
             if let Some((cwd, seen)) = open {
-                let (changed, (mapped, traced), waiting) = cx
+                let (changed, owned, waiting) = cx
                     .background_executor()
                     .spawn(async move {
-                        let mapped = !coxd::map::list(&cwd).is_empty();
-                        let traced = coxd::trace::any(&cwd);
+                        let owned = owned(&cwd);
                         let waiting = super::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
                             let (_, base) = seen
@@ -606,15 +644,14 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                             &compared,
                         )
                         .ok();
-                        (changed, (mapped, traced), waiting)
+                        (changed, owned, waiting)
                     })
                     .await;
                 let counted = this.update(cx, |stage, cx| {
-                    let had = (stage.changed, (stage.mapped, stage.traced), stage.waiting);
-                    if had != (changed, (mapped, traced), waiting) {
+                    let had = (stage.changed, &stage.owned, stage.waiting);
+                    if had != (changed, &owned, waiting) {
                         stage.changed = changed;
-                        stage.mapped = mapped;
-                        stage.traced = traced;
+                        stage.owned = owned;
                         stage.waiting = waiting;
                         cx.notify();
                     }
@@ -669,4 +706,43 @@ fn view_button(
                 button.tooltip(tip(label))
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use coxd::testing::TempDir;
+
+    use super::{View, owned, shown_of};
+
+    #[test]
+    fn a_page_of_the_project_s_own_files_has_a_button_only_with_a_file_or_a_tab_of_it() {
+        let project = TempDir::new();
+        assert_eq!(owned(&project), [] as [&str; 0]);
+
+        let write = |file: &str, text: &str| {
+            let file = project.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // A file of evidence alone is no contract.
+        write("contracts/order.evidence.json", "{}");
+        assert_eq!(owned(&project), [] as [&str; 0]);
+        write("contracts/order.json", "{}");
+        assert_eq!(owned(&project), ["contract"]);
+        write("traces/order.json", "{}");
+        assert_eq!(owned(&project), ["trace", "contract"]);
+        write("maps/use.json", "{}");
+        assert_eq!(owned(&project), ["map", "trace", "contract"]);
+
+        // A tab of a page shows its button with no file of it, and no
+        // other tab does.
+        let tabs = [
+            View::Changes,
+            View::Plugin("wiki".to_owned()),
+            View::Plugin("contract".to_owned()),
+        ];
+        assert_eq!(shown_of(&[], &tabs), ["contract"]);
+        assert_eq!(shown_of(&["map"], &tabs), ["map", "contract"]);
+        assert_eq!(shown_of(&["trace"], &[]), ["trace"]);
+    }
 }

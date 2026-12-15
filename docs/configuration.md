@@ -1106,6 +1106,7 @@ more, so move them up out of it.
 | `raw/` | The project's own sources, what its chats read (`raw_keep`), as they read it. Only its chats see them. |
 | `maps/<name>.json` | The project's maps; a repository of the project keeps its own the same way. See [Maps](#maps). |
 | `traces/<name>.json`, `traces/<name>.itf.json` | The project's traces, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
+| `contracts/<name>.json` | The project's contracts, and `contracts/<name>.evidence.json`, what tests, traces and checks found of each; a repository of the project keeps its own the same way. See [Contracts](#contracts). |
 | `plugins/<name>/` | A [plugin](#plugins): a view of the project's own on the stage. |
 | `servers.json` | Language servers for the project. See [Language servers](#language-servers). |
 
@@ -1595,6 +1596,229 @@ What a trace cannot say: a belief is compared with the truth as a text,
 by equality, so the two must use the same words; a lens cannot say that
 a message retries another; and a trace is never checked against the
 code or a specification, only drawn.
+
+### Contracts
+
+A contract says what one resource's operations are to do in every
+situation: when the request is new, when it is sent again, when it is
+cancelled, and when the request or its answer is lost. It is for the
+cases a list of tests leaves out, because nobody thought of them. The
+contract is a table, so a case that nobody decided is an empty cell,
+and the stage's Contracts page shows it as one. The page's button is on
+the stage's bar once the project has a contract, and opens the list of
+them.
+
+A contract is two files of `contracts` in the project's folder, or in a
+repository's. It is named as a map is: `order` for
+`contracts/order.json`, `shop/order` for the repository `shop`'s. A
+chat that works in a worktree Cox made reads its repository's contracts
+from the worktree.
+
+| File | What it is |
+| --- | --- |
+| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. |
+| `contracts/<name>.evidence.json` | The evidence: what tests, traces and checks found. The tools that ran them write it. |
+
+The two are apart so that a tool never rewrites what people agreed on.
+Cox works out no verdict. It shows what the evidence says, and whether
+the code changed since.
+
+```json
+{
+  "title": "Place an order",
+  "paths": ["src/orders/"],
+  "see": [{ "state": "orders" }],
+  "states": ["absent", "placed"],
+  "views": ["none", { "id": "unknown", "unknown": true }, "placed"],
+  "start": { "state": "absent", "view": "none" },
+  "events": [
+    { "id": "place", "kind": "operation" },
+    { "id": "retry", "kind": "retry", "retries": "place" },
+    { "id": "lost-answer", "kind": "fault" }
+  ],
+  "rules": [
+    { "id": "place-new", "when": { "state": "absent", "view": "none" }, "on": "place",
+      "expect": { "answer": "201 Created", "next": { "state": "placed", "view": "placed" } } },
+    { "id": "lost-after-commit", "when": { "state": "absent", "view": "none" }, "on": "lost-answer",
+      "expect": { "answer": "201, lost", "next": { "state": "placed", "view": "unknown" } } },
+    { "id": "retry-after-commit", "when": { "state": "placed", "view": "unknown" }, "on": "retry",
+      "expect": { "answer": "200 OK: the stored answer", "next": { "view": "placed" } } },
+    { "id": "retry-needs-a-first", "when": { "view": "none" }, "on": "retry",
+      "impossible": "A retry resends a request the client sent." }
+  ],
+  "invariants": [{ "id": "one-order-per-key", "says": "A key holds at most one order." }],
+  "recovery": [
+    { "id": "retry-same-key", "from": { "view": "unknown" }, "by": "retry", "on": "retry", "within": "24h" }
+  ],
+  "mutations": [
+    { "id": "skip-key-lookup", "breaks": "Insert without looking the key up.",
+      "at": "src/orders/service.ts:44", "protects": ["one-order-per-key"], "fail": ["orders::retry_twice"] }
+  ]
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `title`, `about` | What the contract is of, and a paragraph on it. |
+| `states` | What is true of the resource. Each is an id, or `{id, name}`. |
+| `views` | What the party that asks can tell of the resource from the answers it got. `{"id": ..., "unknown": true}` is a view in which that party cannot tell how its request went. |
+| `start` | The situation the resource starts in, `{state, view}`, or a list of them. |
+| `events` | What can happen. `kind` is `operation`, `retry`, `cancel` or `fault`. A retry may name the operation it `retries`. |
+| `rules` | What is to happen in which cells. |
+| `invariants` | What always holds, each an `id` and what it `says`. |
+| `recovery` | The ways out of the unknown views. |
+| `mutations` | Deliberate breaks of the code that the tests are to catch. |
+| `paths` | The files and folders whose change makes the evidence stale, from the folder that holds `contracts`. A rule and an invariant take `paths` of their own too. |
+| `repository` | For a contract of the project's folder, the repository its evidence is measured in. |
+| `map`, `see` | `see` lists what the contract is about beside it, as a trace's does: `{"node"}`, `{"line": [from, to]}`, `{"state"}` or `{"place"}` of the map `map` names, the project's first unless given, or `{"code": "path:line"}`. A rule, an invariant and a way out take `see` too. |
+
+A situation is a state and a view together, as `placed/unknown`: the
+order is placed, and the client does not know. A cell is a situation and
+an event. The matrix is every state, at every view, at every event, so
+the example has 2 × 3 × 3 = 18 cells.
+
+A rule decides cells. `when` names the states and the views, each an
+id, a list of ids, or left out for all of them, and `on` names the
+events the same way. The rule then says one of two things. `expect`
+gives the `answer`, in your own words, and `next`, the situation
+afterwards, where what `next` leaves out stays as it was. `impossible`
+gives the reason the event cannot happen there. A rule on a fault says
+what holds after the request sent in that situation broke so. Two rules
+that decide one cell are a problem, unless both say `impossible`. A
+cell that no rule decides is undecided. The example decides 3 cells,
+says that 2 are impossible, and leaves 13 undecided.
+
+Not every undecided cell matters alike. Cox marks the situations the
+rules reach: `start`, every situation a rule with `expect` is about,
+and the situation each such rule leads to from there. A situation
+whose cells are all impossible is left out. This counts too many
+situations rather than too few, so a table that is half written hides
+no unknown. With no `start`, every situation counts as reached. The
+example reaches `absent/none`, `placed/placed` and `placed/unknown`,
+which hold 5 of the 13 undecided cells. The summary counts those 5
+apart, and `show_contract` lists them. The page folds the situations
+the rules do not reach behind one line of the table.
+
+A way out says how the party that is stuck in an unknown view gets out
+of it. `from` is the view, because that party cannot tell which state
+is behind it. Cox therefore checks the way out in every state behind
+the view. `by` is `query`, `retry`, `takeover`, `wait` or `person`.
+`on` is the event the party takes. The rules must decide that event
+there, and it must lead to a view that is not unknown, or to another
+unknown situation that has a way out. A way out `by` a `person` with no
+`on` hands the situation to a person. `within` is the deadline, as
+`500ms`, `30s`, `5m`, `24h` or `2d`. Every unknown situation the rules
+reach is to have a way out within a deadline. Cox tells which of them
+has no way out, and which has ways out with no deadline.
+
+A mutation is a break of one guard in the code, which a tool such as a
+mutation tester makes to see whether the tests notice. `breaks` says
+what is broken and `at` where, `protects` names the rules, the
+invariants or the ways out the guard is for, and `fail` names the tests
+that are to fail while the guard is broken.
+
+The ids of rules, invariants, ways out and mutations are letters,
+digits, `-`, `_` and `.`, and no two of them are the same. A key the
+form does not have, an id nothing has, or two rules on one cell is a
+problem. A contract with a problem is not drawn. The page shows every
+problem instead, each with where it is in the file.
+
+The evidence is a list of records, one a line, so that the changes of
+two branches merge:
+
+```json
+{ "records": [
+  { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
+    "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+  { "for": "one-order-per-key", "verdict": "inconclusive", "test": "orders::concurrent_retries",
+    "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test",
+    "reason": "The test sends its two requests one after the other." },
+  { "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"],
+    "commit": "3a4fe4ef", "at": "2026-12-14T09:30:02Z", "by": "mutants" }
+] }
+```
+
+| Key | What it says |
+| --- | --- |
+| `for` | The id the record is of, or a list of ids. |
+| `verdict` | For a rule, an invariant or a way out: `conformant`, `non_conformant` or `inconclusive`. |
+| `result`, `failed` | For a mutation: `killed`, `survived` or `not_run`, and the tests that failed with the guard broken. |
+| `commit`, `dirty` | The commit the check ran at. `"dirty": true` says that it ran on changes that were not committed. |
+| `test`, `trace`, `by` | Where the record is from: the test, a trace of `traces` by name, and the tool. |
+| `at`, `reason` | When, as an RFC 3339 date, and why the record says what it says. |
+
+A record's verdict or result is a finding: it is what a check found,
+and Cox shows it as written. A `non_conformant` record is a finding,
+not a problem, and the contract is drawn with it. Write `inconclusive`
+when a check cannot tell, and write no record rather than guess. A rule,
+an invariant or a way out with no record is unverified, and a mutation
+with no record counts as not run. A record that does not read, or that
+is for an id the contract does not have, is told with where it is, and
+the other records still count. When the whole file does not read, the
+page says that the evidence is not known. It does not say that every
+rule is unverified.
+
+Verdicts are never folded into one. An invariant with one conformant
+record and one non-conformant record is shown with both, and the
+summary counts records by word. Of the records with the same `test`,
+`trace` and `by` for one id, the last by `at` is the current one. The
+earlier records are kept, and shown as earlier runs. A tool that writes
+evidence replaces the records with its own `by` and leaves the others.
+
+Freshness is a second question beside the verdict: does the record
+still hold of the code as it is now? Each record is fresh, stale or
+unknown, and unknown is never counted as fresh.
+
+| Freshness | When |
+| --- | --- |
+| Stale | A watched file differs between the record's `commit` and the commit checked out; a watched file has changes that are not committed; or the record's rule, invariant, way out or mutation is not written in the contract as it was at that commit. Cox names the files. |
+| Unknown | The record has no `commit`, or says `dirty`; the repository does not have that commit; nothing is watched; or the contract is measured in no repository. Cox gives the reason. |
+| Fresh | None of the above. |
+
+A contract is measured in one repository, so that a record's `commit`
+means one thing. A repository's contract is measured in that
+repository, as the chat has it checked out. A contract of the project's
+folder is measured in the `repository` it names. With none, the
+freshness of all its records is unknown, unless the project's folder is
+itself a Git checkout. A record's target watches the contract's
+`paths`, its own `paths`, the file a mutation breaks, and the files
+that write each state of the Map that the contract or the target names
+with `{"state": id}` in `see`. Cox keeps who writes each state when it
+draws the map, so a contract with no `paths` still goes stale when a
+writer of its state changes.
+
+Drift is where the code and the Map's vocabulary disagree about a state
+the contract names: a part of the code writes the state, and the map
+does not list it as a writer. The page shows each such writer with its
+places in the code. A writer that the map records as agreed on is shown
+as agreed, and is not counted as drift. Drift needs the map drawn of
+the code as it is. The page never
+waits for that. It says that the map is wanted, has coxd draw it, and
+shows the drift when it asks again. It says so too when the map was
+drawn of another commit, when the code is still indexed, and when the
+map has none of the states named. A contract reads in a project with no
+map: `see` is then drawn as its text.
+
+The agent's `show_contract` tool opens a contract on the page. It takes
+the contract's name and, as `at`, where to open it: the id of a rule,
+an invariant, a way out or a mutation, a situation as `placed/unknown`,
+or a cell as `placed/unknown/retry`. It answers what the page shows:
+the counts of the matrix, the evidence by record, the freshness and its
+reasons, the unknown situations and their ways out, the drift, and what
+is at `at`. When the map is wanted, the tool waits for the drawing
+once, for at most 20 seconds, and says so if the drift is still not
+known. For a contract that does not read, it answers the problems and
+how a contract is written, so an agent drafts a contract by showing it
+and reading the answer. The conversation keeps a row for each contract
+the agent showed, which opens it there again: on the stage, or on the
+phone, over the chat, where coxd serves the page with no window open.
+
+What a contract cannot say: an `answer` is text that Cox does not
+compare with what the code answers; a contract has one resource and one
+asking party, so two clients that see different things need two
+contracts; a deadline is written, never timed; and Cox runs no test and
+no mutation, so a contract with no evidence file shows what was
+decided, and nothing about whether the code does it.
 
 ### Plugins
 

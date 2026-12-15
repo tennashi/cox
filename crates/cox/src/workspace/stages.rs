@@ -373,6 +373,7 @@ impl Workspace {
             StageAsk::ShowChanges { folder } => ToolRequest::ShowChanges { folder },
             StageAsk::ShowMap { map, at } => ToolRequest::ShowMap { map, at },
             StageAsk::ShowTrace { trace, step } => ToolRequest::ShowTrace { trace, step },
+            StageAsk::ShowContract { contract, at } => ToolRequest::ShowContract { contract, at },
             StageAsk::RunCommand {
                 id,
                 command,

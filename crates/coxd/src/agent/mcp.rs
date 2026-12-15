@@ -109,6 +109,14 @@ pub enum ToolRequest {
     /// `step`, a step's number, or as the page opens it when none: one
     /// that does not read, with its problems.
     ShowTrace { trace: String, step: Option<usize> },
+    /// Show the human the contract named `contract` on a tab of the
+    /// stage, `at` an item's id, a situation or a cell, as the agent
+    /// named it, or at its top when none: one that does not read, with
+    /// its problems.
+    ShowContract {
+        contract: String,
+        at: Option<String>,
+    },
     /// Run `command` in a terminal on the stage, working in `cwd`, and
     /// answer how it went, or why it could not start, once it ends. The
     /// agent no longer waits for the answer once `answer` is closed: the
@@ -140,6 +148,29 @@ pub enum ToolRequest {
 }
 
 impl ToolRequest {
+    /// What the conversation keeps of a page of the stage it asks to be
+    /// shown at a place, a map, a trace or a contract, for the human to
+    /// open it there again, on the phone too.
+    #[must_use]
+    pub fn page_shown(&self) -> Option<cox_core::entry::Entry> {
+        use cox_core::entry::Entry;
+        match self {
+            Self::ShowMap { map, at } => Some(Entry::MapShown {
+                map: map.clone(),
+                at: at.clone(),
+            }),
+            Self::ShowTrace { trace, step } => Some(Entry::TraceShown {
+                trace: trace.clone(),
+                step: *step,
+            }),
+            Self::ShowContract { contract, at } => Some(Entry::ContractShown {
+                contract: contract.clone(),
+                at: at.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     /// What is asked, in a few words, as the log says it: "show the map
     /// at cox › stage", "run `cargo test` in /work".
     #[must_use]
@@ -169,6 +200,10 @@ impl ToolRequest {
             Self::ShowTrace { trace, step } => match step {
                 Some(step) => format!("show the trace `{trace}` at step {step}"),
                 None => format!("show the trace `{trace}`"),
+            },
+            Self::ShowContract { contract, at } => match at {
+                Some(at) => format!("show the contract `{contract}` at {at}"),
+                None => format!("show the contract `{contract}`"),
             },
             Self::RunCommand { command, cwd, .. } => {
                 format!("run `{command}` in {}", cwd.display())
@@ -1383,7 +1418,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 35 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 36 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

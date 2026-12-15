@@ -442,6 +442,10 @@ pub enum StageAsk {
         trace: String,
         step: Option<usize>,
     },
+    ShowContract {
+        contract: String,
+        at: Option<String>,
+    },
     /// Run `command` in a terminal, in `cwd`, and answer how it went as
     /// [`ToDaemon::Ran`], with `id`.
     RunCommand {
