@@ -66,7 +66,7 @@ alacritty_terminal = "0.26.0"
 # Drawing the Mermaid diagrams in Markdown: see `src/diagram.rs`.
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 # What Cox says of itself, and what others say through `log`, on standard

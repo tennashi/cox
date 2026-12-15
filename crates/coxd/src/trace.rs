@@ -33,6 +33,7 @@ mod binding;
 mod checked;
 mod cox;
 mod drawn;
+mod history;
 mod itf;
 mod lens;
 #[cfg(test)]
@@ -611,7 +612,11 @@ pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobse
             names: all.into_iter().map(|named| named.name).collect(),
         });
     };
-    let read = read(named);
+    seen(project, named, read(named))
+}
+
+/// What a check sees of `named`, read as `read`.
+fn seen(project: &Project, named: &Named, read: Read) -> Result<Observed, Unobserved> {
     let file = project.shown(&named.file);
     let sheet = read.sheet.map_err(|problems| Unobserved::Unreadable {
         file: file.clone(),
@@ -643,6 +648,198 @@ pub(crate) fn observed(project: &Project, name: &str) -> Result<Observed, Unobse
         within: named.within.clone(),
         repository: named.repository.clone(),
     })
+}
+
+/// A history read as the trace it is to be, before anything is written.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) struct Taken {
+    named: Named,
+    history: history::History,
+    /// The trace's file, from the project's folder.
+    pub shown: String,
+}
+
+/// Reads the history in `files`, each its name, as the trace is to say
+/// it was taken in from, and its text, as the trace `name` of `project`:
+/// its own, or a repository's when `name` begins with the repository's
+/// name, or when the chat works in a checkout of it. Nothing is written.
+///
+/// # Errors
+///
+/// When the history does not read (see [`history`]), when `name` is no
+/// name a trace's file can have, and when the trace's file is there and
+/// was not taken in from a history: Cox writes over no trace a person,
+/// or another tool, wrote.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+pub(crate) fn take_in(
+    project: &Project,
+    name: &str,
+    files: &[(String, String)],
+) -> Result<Taken, Unobserved> {
+    let all = named(project);
+    let known = project.find(&all, name, |named| &named.name);
+    let (place, stem) = if let Some(known) = known {
+        let place = project.places.iter();
+        (
+            place.into_iter().find(|place| place.within == known.within),
+            known.stem.as_str(),
+        )
+    } else {
+        let of_repository = project.places.iter().find_map(|place| {
+            let stem = name.strip_prefix(place.repository.as_deref()?)?;
+            Some((place, stem.strip_prefix('/')?))
+        });
+        let own = project
+            .places
+            .iter()
+            .find(|place| place.repository.is_some() && place.repository == project.directory);
+        match of_repository {
+            Some((place, stem)) => (Some(place), stem),
+            None => (own.or(project.places.first()), name),
+        }
+    };
+    let file_name = format!("{stem}.json");
+    let refused = |file: String, problem: String| Unobserved::Unreadable {
+        file,
+        problems: vec![problem],
+    };
+    let (Some(place), Some((_, FileForm::Cox))) = (place, traced(&file_name)) else {
+        return Err(refused(
+            name.to_owned(),
+            "a history is taken in as a trace of Cox's own form, `traces/<name>.json`: no              lens, no ITF, no check's file"
+                .to_owned(),
+        ));
+    };
+    let file = place.within.join(FOLDER).join(&file_name);
+    let shown = project.shown(&file);
+    if stem.contains(['/', '\\']) {
+        return Err(refused(
+            name.to_owned(),
+            "a trace is a file of `traces`, not of a folder in it".to_owned(),
+        ));
+    }
+    if let Some(clash) = known.and_then(|known| known.clash.clone()) {
+        return Err(refused(shown, clash));
+    }
+    if known.is_some_and(|known| known.form != FileForm::Cox) {
+        return Err(refused(
+            project.shown(&known.map_or(file, |known| known.file.clone())),
+            "the trace is ITF, as a model checker wrote it: a history is taken in under              another name"
+                .to_owned(),
+        ));
+    }
+    match std::fs::read_to_string(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(refused(shown, error.to_string())),
+        Ok(text) => {
+            let taken_in = serde_json::from_str::<serde_json::Value>(&text)
+                .is_ok_and(|trace| trace.pointer("/about/history").is_some());
+            if !taken_in {
+                return Err(refused(
+                    shown,
+                    "the trace was not taken in from a history (it says no `about.history`):                      Cox writes over no trace it did not write. Take the history in under                      another name"
+                        .to_owned(),
+                ));
+            }
+        }
+    }
+    let history = history::read(files).map_err(|problems| Unobserved::Unreadable {
+        file: files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        problems,
+    })?;
+    Ok(Taken {
+        named: Named {
+            name: place.name(stem),
+            stem: stem.to_owned(),
+            file,
+            form: FileForm::Cox,
+            within: place.within.clone(),
+            repository: place.repository.clone(),
+            clash: None,
+        },
+        history,
+        shown,
+    })
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the door that checks a trace comes with `cox --check`"
+    )
+)]
+impl Taken {
+    /// The trace's file.
+    pub fn file(&self) -> &Path {
+        &self.named.file
+    }
+
+    /// The files it was taken in from, as the trace names them.
+    pub fn from(&self) -> &[String] {
+        self.history.from()
+    }
+
+    /// How many steps it has.
+    pub fn steps(&self) -> usize {
+        self.history.steps()
+    }
+
+    /// What was left out of it, for the caller to be told.
+    pub fn notes(&self) -> &[String] {
+        &self.history.notes
+    }
+
+    /// Whether the history says the commit it was made at.
+    pub fn says_commit(&self) -> bool {
+        self.history.says_commit()
+    }
+
+    /// The trace's text, with `commit` as the commit it was made at
+    /// unless the history says one, and what a check sees of that text,
+    /// read as its file will be once it is written.
+    ///
+    /// # Errors
+    ///
+    /// When the text is no trace that reads, or names no contract.
+    pub fn observed(
+        &self,
+        project: &Project,
+        commit: Option<&str>,
+    ) -> Result<(String, Observed), Unobserved> {
+        let text = self.history.text(commit);
+        let read = Read {
+            sheet: cox::read(&text).map(|mut sheet| {
+                if sheet.title.trim().is_empty() {
+                    sheet.title.clone_from(&self.named.stem);
+                }
+                sheet
+            }),
+            lens: None,
+            hashed: vec![Hashed {
+                file: format!("{FOLDER}/{}", named_of(&self.named.file)),
+                sha256: checked::sha256(text.as_bytes()),
+            }],
+        };
+        let observed = seen(project, &self.named, read)?;
+        Ok((text, observed))
+    }
 }
 
 /// The name of `file` within its folder.

@@ -8,10 +8,6 @@ const HELD: &str = include_str!("../fixtures/order-held.itf.json");
 const CONTRACT: &str = include_str!("../../contract/fixtures/order.json");
 
 impl Project {
-    fn observed(&self, name: &str) -> Result<Observed, Unobserved> {
-        observed(&crate::named::Project::of(&self.0), name)
-    }
-
     fn tag(&self, name: &str) -> String {
         match told(&self.0, name, None) {
             Told::Drawn { tag, .. } | Told::Invalid { tag, .. } => tag,

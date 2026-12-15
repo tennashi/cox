@@ -254,9 +254,9 @@ pub struct About {
     pub made: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
-    /// The history it was taken in from, by Cox.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub history: Option<String>,
+    /// The files of the history Cox took it in from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
     /// What an ITF file's `#meta` says, as it says it, each named by its
     /// key there after `#meta.`, as `#meta.source`, the specification's
     /// file, which is not `source`.

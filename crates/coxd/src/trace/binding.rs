@@ -52,11 +52,21 @@ struct TellingSaid {
     loses: Option<Lost>,
 }
 
+/// One text, or a list of them.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
-enum Labels {
+pub(super) enum Labels {
     One(String),
     Many(Vec<String>),
+}
+
+impl Labels {
+    pub fn all(self) -> Vec<String> {
+        match self {
+            Self::One(one) => vec![one],
+            Self::Many(many) => many,
+        }
+    }
 }
 
 impl BindingSaid {
@@ -86,10 +96,7 @@ impl BindingSaid {
         for (id, said) in &self.events {
             let telling = match (&said.does, said.loses) {
                 (Some(does), None) => {
-                    let labels = match does {
-                        Labels::One(label) => vec![label.clone()],
-                        Labels::Many(labels) => labels.clone(),
-                    };
+                    let labels = does.clone().all();
                     if labels.is_empty() || labels.iter().any(|label| label.trim().is_empty()) {
                         problems.push(format!(
                             "contract.events.{id}.does: say what the step that takes it is \

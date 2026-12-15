@@ -6,6 +6,7 @@ use super::*;
 use crate::testing::TempDir;
 
 mod check;
+mod history;
 
 const ORDER: &str = include_str!("fixtures/order-commit-lost.json");
 const LEASE: &str = include_str!("fixtures/lease-takeover.json");
@@ -47,6 +48,16 @@ impl Project {
         let file = self.0.join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
+    }
+
+    /// The project, as its files are found.
+    fn of(&self) -> crate::named::Project {
+        crate::named::Project::of(&self.0)
+    }
+
+    /// The trace `name` as a check sees it.
+    fn observed(&self, name: &str) -> Result<Observed, Unobserved> {
+        observed(&self.of(), name)
     }
 
     fn listing(&self) -> Listing {

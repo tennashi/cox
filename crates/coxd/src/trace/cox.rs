@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::binding::BindingSaid;
+use super::binding::{BindingSaid, Labels};
 use super::drawn::{
     About, BandKind, Belief, Effect, Form, Held, Instant, Interval, Judged, START, Sheet,
     SheetBand, SheetMessage, SheetRow, SheetStep, Source, Verdict, Waiting,
@@ -45,7 +45,8 @@ pub(super) struct AboutSaid {
     commit: Option<String>,
     made: Option<String>,
     tool: Option<String>,
-    history: Option<String>,
+    /// The files Cox took it in from: one, or several.
+    history: Option<Labels>,
 }
 
 impl AboutSaid {
@@ -56,7 +57,7 @@ impl AboutSaid {
             commit: self.commit.clone(),
             made: self.made.clone(),
             tool: self.tool.clone(),
-            history: self.history.clone(),
+            history: self.history.clone().map_or_else(Vec::new, Labels::all),
             said: Vec::new(),
         }
     }
