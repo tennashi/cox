@@ -1736,8 +1736,9 @@ the check: Cox does not write over what it cannot read. It is to be
 A record says the commit checked out in the repository the contract is
 measured in, and `"dirty": true` when a watched file is not committed.
 A trace that says its own `about.commit` is recorded at that commit:
-it says what the code did then. The files a check writes do not count
-as changes. A trace of the project's folder is not checked against a
+it says what the code did then. The files Cox writes are not watched,
+whatever `paths` say (see [freshness](#contracts)), so no check makes
+its own records, or another check's, dirty or stale. A trace of the project's folder is not checked against a
 repository's contract: that repository's records name its own traces
 by their names in its `traces`, so no name would tell the two apart.
 
@@ -2041,6 +2042,16 @@ that write each state of the Map that the contract or the target names
 with `{"state": id}` in `see`. Cox keeps who writes each state when it
 draws the map, so a contract with no `paths` still goes stale when a
 writer of its state changes.
+
+The files Cox writes itself are never watched, even under a folder
+that `paths` names, as with `"paths": ["."]`: an evidence file
+(`contracts/<name>.evidence.json`), a check's file
+(`traces/<name>.check.json`), and a trace taken in from a history (one
+that says `about.history`). They are what was found of the code, not
+the code a record was verified against. So writing them, and
+committing them, leaves every record as fresh as it was. The contract's
+own file, a trace or a lens that a person or a model checker wrote, and
+a history's own files are watched as any other file under `paths`.
 
 The page shows a change to a watched file within a few seconds, and
 asks Git nothing while nothing changes. A contract that watches more

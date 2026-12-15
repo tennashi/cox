@@ -1239,6 +1239,101 @@ fn the_same_check_after_what_it_wrote_is_committed_writes_nothing() {
     assert_eq!(trace["about"]["commit"], moved.as_str());
 }
 
+/// How many current records the Contracts page counts, and how many of
+/// them it tells stale, or of freshness unknown.
+fn standing(project: &Project) -> (usize, usize, usize) {
+    let summary = contract_drawn(project).summary;
+    let records = summary.records.unwrap();
+    let mutations = summary.mutations.unwrap();
+    (
+        records.conformant + records.non_conformant + records.inconclusive + mutations.killed,
+        records.stale + mutations.stale,
+        records.freshness_unknown + mutations.freshness_unknown,
+    )
+}
+
+#[test]
+fn what_cox_writes_makes_no_record_stale_where_the_whole_checkout_is_watched() {
+    let project = Project::order();
+    project.write(
+        "contracts/order.json",
+        &CONTRACT.replace(r#""paths": ["src/orders/"]"#, r#""paths": ["."]"#),
+    );
+    project.write("src/orders/service.ts", "export const place = 1;\n");
+    run_git(&project.0, &["init", "--quiet"]).unwrap();
+    let made = commit(&project);
+    let asked = [
+        of("order-retry"),
+        given("order-held", "one-order-per-key", true),
+        history("order-lost-answer", &["target/histories/lost-answer.jsonl"]),
+        history("order-late-retry", &["target/histories/late-retry.jsonl"]),
+    ];
+    let killed = MutationAsked {
+        contract: "order".to_owned(),
+        mutation: "skip-key-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: vec!["orders::retry_twice".to_owned()],
+    };
+    let check = |now: &str| {
+        for asked in &asked {
+            project.check(asked, now).unwrap();
+        }
+        mutation_at(&project.0, &killed, now).unwrap();
+    };
+
+    // On a clean checkout, before what the checks wrote is committed.
+    check(NOW);
+    let (records, stale, unknown) = standing(&project);
+    assert!(records > 0);
+    assert_eq!((stale, unknown), (0, 0));
+    assert!(
+        !project
+            .text("contracts/order.evidence.json")
+            .contains("dirty")
+    );
+
+    // As CI does it: commit what was written, and check again. The
+    // records stay fresh, say the commit they were made at, and no file
+    // changes, however often.
+    let written = project.files();
+    for _ in 0..3 {
+        assert_ne!(commit(&project), made);
+        assert_eq!(standing(&project), (records, 0, 0));
+        check(LATER);
+        assert_eq!(project.files(), written);
+        assert_eq!(standing(&project), (records, 0, 0));
+    }
+    assert!(
+        project
+            .records()
+            .iter()
+            .all(|record| record.contains(&format!(r#""commit": "{made}""#))),
+        "{:?}",
+        project.records()
+    );
+
+    // An edit of the code still makes every record stale, committed or
+    // not, until it is checked again.
+    project.write("src/orders/service.ts", "export const place = 2;\n");
+    assert_eq!(standing(&project), (records, records, 0));
+    commit(&project);
+    assert_eq!(standing(&project), (records, records, 0));
+    check(LATER);
+    assert_eq!(standing(&project), (records, 0, 0));
+    commit(&project);
+    assert_eq!(standing(&project), (records, 0, 0));
+
+    // So does an edit of a trace a person wrote, and of the contract's
+    // own file.
+    project.write("traces/order.lens.json", &format!("{LENS}\n"));
+    assert_eq!(standing(&project), (records, records, 0));
+    project.write("traces/order.lens.json", LENS);
+    assert_eq!(standing(&project), (records, 0, 0));
+    let contract = project.text("contracts/order.json");
+    project.write("contracts/order.json", &format!("{contract}\n"));
+    assert_eq!(standing(&project), (records, records, 0));
+}
+
 #[test]
 fn a_history_is_named_from_the_folder_that_holds_traces_from_wherever_it_is_checked() {
     let project = Project::with(&[

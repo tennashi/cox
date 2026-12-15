@@ -3,7 +3,9 @@
 //! stale once a file its target watches changed since the record's
 //! commit, or is changed and not committed, or the target itself is not
 //! written as it was at that commit. Where that cannot be told, it is
-//! unknown, which is never fresh.
+//! unknown, which is never fresh. The files Cox writes itself are
+//! watched by no target ([`written_by_cox`]), for the page that reads a
+//! record and for the check that writes one alike.
 //!
 //! This is the one place of a contract that touches Git and the files
 //! of the checkout. A page asks every few seconds, so how the checkout
@@ -520,7 +522,24 @@ pub(super) fn facts(
     facts
 }
 
-/// Asks Git.
+/// Whether `file`, from the top of a checkout at `top`, is one Cox writes
+/// itself: a contract's evidence, a check's file, or a trace taken in
+/// from a history. Such a file is what was found of the code, not the
+/// code a record was verified against, so it is never watched, whatever
+/// `paths` say: a check would else make its own records stale by
+/// writing them, and committing them would make them stale again.
+fn written_by_cox(top: &Path, file: &str) -> bool {
+    let Some((folder, name)) = file.split_once('/') else {
+        return false;
+    };
+    match folder {
+        super::FOLDER => name.ends_with(super::EVIDENCE),
+        crate::trace::FOLDER => crate::trace::written_by_a_check(&top.join(folder), name),
+        _ => false,
+    }
+}
+
+/// Asks Git: of the files watched, but for those Cox writes itself.
 fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Facts {
     #[cfg(test)]
     ASKED.with(|asked| asked.set(asked.get() + 1));
@@ -545,6 +564,10 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
             .map(str::to_owned)
             .collect()
     };
+    let watched = |mut files: BTreeSet<String>| {
+        files.retain(|file| !written_by_cox(top, file));
+        files
+    };
     let dirty = if paths.is_empty() {
         Ok(BTreeSet::new())
     } else {
@@ -552,7 +575,7 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
             top,
             &with_paths(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
         )
-        .map(|status| uncommitted(&status))
+        .map(|status| watched(uncommitted(&status)))
     };
     let since = commits
         .iter()
@@ -581,14 +604,12 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
                     let changed = if paths.is_empty() {
                         BTreeSet::new()
                     } else {
-                        git::raw(
+                        let differ = git::raw(
                             top,
                             &with_paths(&["diff", "--name-only", "-z", &full, &head]),
-                        )?
-                        .split('\0')
-                        .filter(|file| !file.is_empty())
-                        .map(str::to_owned)
-                        .collect()
+                        )?;
+                        let differ = differ.split('\0').filter(|file| !file.is_empty());
+                        watched(differ.map(str::to_owned).collect())
                     };
                     // A contract the commit had none of had none of its
                     // items either.
@@ -610,47 +631,28 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
 }
 
 /// The commit checked out where the contract is `measured`, and whether
-/// a file it watches is changed and not committed, but for `own`, the
-/// files a check writes itself: what a record of a check that runs now
-/// is to say. None where no commit can be told. Git is asked each time.
-pub(super) fn standing(
-    measured: &Measured,
-    watch: &Watch,
-    own: &[PathBuf],
-) -> Option<(String, bool)> {
+/// a file it watches is changed and not committed: what a record of a
+/// check that runs now is to say. None where no commit can be told. Git
+/// is asked each time.
+pub(super) fn standing(measured: &Measured, watch: &Watch) -> Option<(String, bool)> {
     let Measured::In(checkout) = measured else {
         return None;
     };
     let facts = asked(checkout, watch, &BTreeSet::new());
     // What Git does not tell is not known to be committed.
-    let dirty = facts.dirty.map_or(true, |files| {
-        files
-            .iter()
-            .any(|file| !own.contains(&checkout.top.join(file)))
-    });
+    let dirty = facts.dirty.map_or(true, |files| !files.is_empty());
     Some((facts.head?, dirty))
 }
 
 /// Whether a record made at `commit` still says what one made now would:
 /// no file the contract watches differs between `commit` and the commit
 /// checked out, none is changed and not committed, and the contract's
-/// items are written as they were then. The files in `own`, which the
-/// check writes itself, do not count. Git is asked each time.
-pub(super) fn unchanged_since(
-    measured: &Measured,
-    watch: &Watch,
-    commit: &str,
-    own: &[PathBuf],
-) -> bool {
+/// items are written as they were then. Git is asked each time.
+pub(super) fn unchanged_since(measured: &Measured, watch: &Watch, commit: &str) -> bool {
     let Measured::In(checkout) = measured else {
         return false;
     };
     let facts = asked(checkout, watch, &BTreeSet::from([commit.to_owned()]));
-    let others = |files: &BTreeSet<String>| {
-        files
-            .iter()
-            .all(|file| own.contains(&checkout.top.join(file)))
-    };
     let Some(Ok(since)) = facts.since.get(commit) else {
         return false;
     };
@@ -658,7 +660,9 @@ pub(super) fn unchanged_since(
         std::fs::read_to_string(checkout.top.join(file))
             .map_or_else(|_| BTreeMap::new(), |now| super::table::written(&now))
     });
-    facts.dirty.as_ref().is_ok_and(others) && others(&since.changed) && since.written == written_now
+    facts.dirty.as_ref().is_ok_and(BTreeSet::is_empty)
+        && since.changed.is_empty()
+        && since.written == written_now
 }
 
 /// Whether `commit` is written as a commit's hash, whole or cut short

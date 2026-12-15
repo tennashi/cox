@@ -1,8 +1,6 @@
 //! A check's side of a contract: found from a trace's place, stamped,
 //! and its records written into the evidence.
 
-use std::path::PathBuf;
-
 use super::super::bound::{Bound, Stamp, Unbound, bound};
 use super::super::evidence::{self, BY, Key, New, Said, replaced};
 use super::super::judge::Given;
@@ -338,39 +336,31 @@ fn a_trace_names_the_contract_of_its_own_place_first() {
 #[test]
 fn a_record_is_stamped_with_the_commit_checked_out_and_whether_what_is_watched_is_committed() {
     let (project, commit) = checkout();
-    let stamp = |own: &[PathBuf]| {
-        bound(&of(&project), "order", None)
-            .unwrap()
-            .stamp(None, own)
-    };
+    let stamp = || bound(&of(&project), "order", None).unwrap().stamp(None);
     let clean = Stamp {
         commit: Some(commit.clone()),
         dirty: false,
     };
-    assert_eq!(stamp(&[]), clean);
+    assert_eq!(stamp(), clean);
     assert_eq!(clean.made_at(), Some(commit.as_str()));
 
     // What the contract does not watch does not count.
     project.write("src/mail/send.ts", "export const send = 2;\n");
     project.write("traces/order.json", TRACE);
-    assert_eq!(stamp(&[]), clean);
+    assert_eq!(stamp(), clean);
 
     project.write("src/orders/service.ts", "export const place = 2;\n");
-    let dirty = stamp(&[]);
+    let dirty = stamp();
     assert_eq!(
         (dirty.commit.as_deref(), dirty.dirty),
         (Some(commit.as_str()), true)
     );
     assert_eq!(dirty.made_at(), None);
-    // A file the check writes itself does not make it dirty.
-    assert_eq!(stamp(&[project.0.join("src/orders/service.ts")]), clean);
-    project.write("src/orders/new.ts", "");
-    assert!(stamp(&[project.0.join("src/orders/service.ts")]).dirty);
 
     // The commit a trace says it was made at is the record's, as it is.
     let said = bound(&of(&project), "order", None)
         .unwrap()
-        .stamp(Some("3a4fe4ef"), &[]);
+        .stamp(Some("3a4fe4ef"));
     assert_eq!(
         (said.commit.as_deref(), said.dirty),
         (Some("3a4fe4ef"), false)
@@ -378,9 +368,7 @@ fn a_record_is_stamped_with_the_commit_checked_out_and_whether_what_is_watched_i
 
     // Measured nowhere, a record says no commit.
     let nowhere = Project::order();
-    let stamp = bound(&of(&nowhere), "order", None)
-        .unwrap()
-        .stamp(None, &[]);
+    let stamp = bound(&of(&nowhere), "order", None).unwrap().stamp(None);
     assert_eq!(stamp, Stamp::default());
     assert_eq!(stamp.made_at(), None);
 }

@@ -182,9 +182,7 @@ fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
         }
     })?;
     let check_file = check_file(&observed);
-    let mut own = vec![check_file.clone(), contract.evidence()];
-    own.extend(taken.iter().map(|(taken, _)| taken.file().to_owned()));
-    let stamp = contract.stamp(observed.commit.as_deref(), &own);
+    let stamp = contract.stamp(observed.commit.as_deref());
     let named = contract
         .trace_named(&observed)
         .map_err(|problem| Refused::Unbound {
@@ -226,7 +224,6 @@ fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
         records,
         check_file,
         check,
-        own,
         lines,
     })
 }
@@ -272,17 +269,12 @@ fn seen(
     // one the history was made at.
     let (_, first) = taken.observed(project, None).map_err(unread)?;
     let contract = bound(project, &first)?;
-    let own = [
-        taken.file().to_owned(),
-        check_file(&first),
-        contract.evidence(),
-    ];
-    let stamp = contract.stamp(None, &own);
+    let stamp = contract.stamp(None);
     // The trace taken in before keeps the commit it says while nothing
     // the contract watches changed since: committing what a check wrote
     // makes no history newer.
     let commit = match (taken.kept_commit(), stamp.made_at()) {
-        (Some(kept), Some(_)) if contract.unchanged_since(kept, &own) => Some(kept),
+        (Some(kept), Some(_)) if contract.unchanged_since(kept) => Some(kept),
         (_, made) => made,
     };
     let (text, observed) = taken.observed(project, commit).map_err(unread)?;
@@ -303,8 +295,6 @@ struct Found {
     records: Vec<New>,
     check_file: PathBuf,
     check: CheckFile,
-    /// The files the check writes.
-    own: Vec<PathBuf>,
     lines: Vec<Line>,
 }
 
@@ -355,7 +345,7 @@ impl Found {
         // that does not read refuses the whole check.
         let before = text_of(&evidence).map_err(io(project, &evidence))?;
         let key = Key::Trace(self.named.clone());
-        let mut stands = stands(contract, &self.own);
+        let mut stands = stands(contract);
         let after = replaced_keeping(before.as_deref(), &key, &self.records, now, &mut stands)
             .map_err(|problems| Refused::Unreadable {
                 file: contract.evidence_file.clone(),
@@ -456,7 +446,7 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     let contract = crate::contract::bound(&project, &asked.contract, project.directory.as_deref())
         .map_err(unbound)?;
     let evidence = contract.evidence();
-    let stamp = contract.stamp(None, std::slice::from_ref(&evidence));
+    let stamp = contract.stamp(None);
     let record = contract
         .mutation(&asked.mutation, asked.result, &asked.failed, &stamp)
         .map_err(|problem| Refused::Asked {
@@ -465,13 +455,12 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     let _lock = write::lock(&contract.folder()).map_err(io(&project, &contract.folder()))?;
     let key = Key::Mutation(asked.mutation.clone());
     let before = text_of(&evidence).map_err(io(&project, &evidence))?;
-    let own = [evidence.clone()];
     let after = replaced_keeping(
         before.as_deref(),
         &key,
         &[record],
         now,
-        &mut stands(&contract, &own),
+        &mut stands(&contract),
     )
     .map_err(|problems| Refused::Unreadable {
         file: contract.evidence_file.clone(),
@@ -495,14 +484,14 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
     })
 }
 
-/// Whether a record of `contract` made at a commit still holds now, but
-/// for the files in `own`: Git is asked once a commit.
-fn stands<'s>(contract: &'s Bound, own: &'s [PathBuf]) -> impl FnMut(&str) -> bool + 's {
+/// Whether a record of `contract` made at a commit still holds now: Git
+/// is asked once a commit.
+fn stands(contract: &Bound) -> impl FnMut(&str) -> bool + '_ {
     let mut told: BTreeMap<String, bool> = BTreeMap::new();
     move |commit| {
         *told
             .entry(commit.to_owned())
-            .or_insert_with(|| contract.unchanged_since(commit, own))
+            .or_insert_with(|| contract.unchanged_since(commit))
     }
 }
 

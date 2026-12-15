@@ -905,24 +905,37 @@ fn taken_before(file: &Path, shown: &str) -> Result<Option<String>, Unobserved> 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(refused(error.to_string())),
         Ok(text) => {
-            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
-            let taken_in = before
-                .as_ref()
-                .is_some_and(|trace| trace.pointer("/about/history").is_some());
-            if !taken_in {
+            let Some(before) = taken_in(&text) else {
                 return Err(refused(
                     "the trace was not taken in from a history (it says no `about.history`): \
                      Cox writes over no trace it did not write. Take the history in under \
                      another name"
                         .to_owned(),
                 ));
-            }
-            Ok(
-                before
-                    .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned)),
-            )
+            };
+            Ok(before
+                .pointer("/about/commit")
+                .and_then(|commit| commit.as_str().map(str::to_owned)))
         }
     }
+}
+
+/// The trace `text` is, if it was taken in from a history, which it says
+/// with `about.history`.
+fn taken_in(text: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .filter(|trace| trace.pointer("/about/history").is_some())
+}
+
+/// Whether the file `name` of the folder `traces` is one a check writes:
+/// a check's file, or a trace taken in from a history, as the file there
+/// now says. A trace a person or a model checker wrote is not.
+pub(crate) fn written_by_a_check(traces: &Path, name: &str) -> bool {
+    name.ends_with(CHECK)
+        || matches!(traced(name), Some((_, FileForm::Cox)))
+            && std::fs::read_to_string(traces.join(name))
+                .is_ok_and(|text| taken_in(&text).is_some())
 }
 
 /// How a trace taken in from the history at `path` names it: a path
