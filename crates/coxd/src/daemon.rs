@@ -6835,6 +6835,26 @@ mod tests {
         }
     }
 
+    impl NamedRelay {
+        /// Stops listening, and returns once its port refuses. A child
+        /// that another test starts just then holds the listening socket
+        /// until it runs its program, and whoever connects until then is
+        /// let in and hung up on, not refused.
+        async fn goes(self) {
+            let to = (std::net::Ipv4Addr::LOCALHOST, self.port);
+            drop(self);
+            let refuses = async {
+                while tokio::net::TcpStream::connect(to).await.is_ok() {
+                    // allow-sleep: polls the port until the deadline below
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            };
+            tokio::time::timeout(crate::testing::waits::GIVEN_UP, refuses)
+                .await
+                .expect("the port of a relay that went refuses");
+        }
+    }
+
     /// A window the test plays: it answers each relay the daemon asks it
     /// for with the one it has, and counts them.
     struct PlayedWindow {
@@ -6888,8 +6908,6 @@ mod tests {
     ) -> Option<String> {
         use tokio::io::AsyncReadExt as _;
 
-        // A relay dropped just now stops listening once its task is let go.
-        pump(daemon, heard).await;
         let mut reading = tokio::task::spawn_local(async move {
             let to = (std::net::Ipv4Addr::LOCALHOST, port);
             let mut stream = tokio::net::TcpStream::connect(to).await.ok()?;
@@ -6970,7 +6988,8 @@ mod tests {
                 "the same port reaches the window that came"
             );
 
-            second.relay = Some(named_relay("second window, again"));
+            let went = second.relay.replace(named_relay("second window, again"));
+            went.expect("the window had a relay").goes().await;
             let read = reads_through(port, &mut daemon, &mut heard, Some(&mut second)).await;
             assert_eq!(
                 read.as_deref(),
