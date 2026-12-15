@@ -1,0 +1,600 @@
+//! Whether a record still holds of the code as it is: a second axis
+//! beside its verdict, and three-valued as a verdict is. A record is
+//! stale once a file its target watches changed since the record's
+//! commit, or is changed and not committed, or the target itself is not
+//! written as it was at that commit. Where that cannot be told, it is
+//! unknown, which is never fresh.
+//!
+//! This is the one place of a contract that touches Git and the files
+//! of the checkout. A page asks every few seconds, so how the checkout
+//! stands is told first with no Git run ([`stamp`]: Git's own files, and
+//! the sizes and times of the files watched), and Git is asked only
+//! once that moved ([`facts`]), its answers kept by what the stamp was.
+//!
+//! One contract is measured in one repository: a record's commit means
+//! one thing only.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cox_git::git;
+use cox_git::stamp::Stamp;
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+
+use super::evidence::Record;
+use super::table::{Item, Table};
+use crate::map::writers::Writers;
+use crate::named::{Kept, Project};
+use crate::refs::Link;
+use crate::settings::DIRECTORIES;
+
+/// How many files and folders are looked at for the stamp: past that,
+/// the stamp also moves every [`COARSE`] seconds, so that a contract
+/// that watches a huge folder is told again that often, not wrongly.
+const WALKED: usize = 2000;
+const COARSE: u64 = 30;
+
+/// How many of Git's answers are kept, those asked for last.
+const KEPT: usize = 64;
+
+/// How many files a reason names: the rest are counted.
+const FILES: usize = 12;
+
+/// How a record stands against the code checked out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Fresh {
+    Fresh,
+    Stale {
+        why: Vec<Why>,
+    },
+    /// It cannot be told: the contract is measured in no repository, the
+    /// repository has not the record's commit, the record names none or
+    /// says its check ran on uncommitted changes, or nothing is watched.
+    Unknown {
+        why: String,
+    },
+}
+
+/// Why a record is stale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Why {
+    /// Files its target watches differ between its commit and the one
+    /// checked out: each from the repository's top.
+    Changed {
+        files: Vec<String>,
+        /// How many more there are than `files` names.
+        more: usize,
+    },
+    /// Files its target watches are changed and not committed.
+    Uncommitted { files: Vec<String>, more: usize },
+    /// Its target is not written in the contract as it was at its
+    /// commit.
+    Rewritten,
+}
+
+/// Where a contract is measured.
+#[derive(Debug)]
+pub(super) enum Measured {
+    In(Checkout),
+    /// In no repository: every record's freshness is unknown, for this
+    /// reason.
+    Nowhere {
+        why: String,
+    },
+}
+
+/// The checkout a contract is measured in.
+#[derive(Debug)]
+pub(super) struct Checkout {
+    pub top: PathBuf,
+    /// The checkout from the project's folder, as the human reads it.
+    pub shown: String,
+    /// The repository's own checkout from the project's folder, as the
+    /// Map names it: `directories/shop`, or empty for the project's
+    /// folder. A chat in a worktree is measured in the worktree, and
+    /// this is still its repository's.
+    pub directory: String,
+    pub stamp: Stamp,
+    /// What the contract's `paths` start with that is this checkout,
+    /// from the folder that holds `contracts`: empty, or as
+    /// `directories/shop/` for a contract of the project's folder.
+    paths_from: String,
+    /// The contract's file from `top`, if it is in this checkout.
+    contract: Option<String>,
+}
+
+impl Measured {
+    /// Where the contract in `file`, of `place`, is measured: its
+    /// repository's checkout, the worktree for a chat that works in one;
+    /// for a contract of the project's folder, the repository it names,
+    /// or the project's folder itself when that is a checkout.
+    pub fn of(project: &Project, place: &Kept, file: &Path, repository: Option<&str>) -> Self {
+        let within = match (&place.repository, repository) {
+            (Some(own), _) => Some((own.as_str(), place.within.clone(), String::new())),
+            (None, Some(named)) => project
+                .places
+                .iter()
+                .find(|place| place.repository.as_deref() == Some(named))
+                .map(|place| {
+                    (
+                        named,
+                        place.within.clone(),
+                        format!("{DIRECTORIES}/{named}/"),
+                    )
+                }),
+            (None, None) => None,
+        };
+        let (top, directory, paths_from) = match within {
+            Some((name, top, paths_from)) => (top, format!("{DIRECTORIES}/{name}"), paths_from),
+            None if repository.is_some() => {
+                return Self::Nowhere {
+                    why: format!(
+                        "the project has no repository `{}`",
+                        repository.unwrap_or_default()
+                    ),
+                };
+            }
+            None => (project.root.clone(), String::new(), String::new()),
+        };
+        let shown = match project.shown(&top) {
+            shown if shown.is_empty() => ".".to_owned(),
+            shown => shown,
+        };
+        match cox_git::stamp::of(&top).filter(|stamp| stamp.top == top) {
+            Some(stamp) => Self::In(Checkout {
+                contract: file
+                    .strip_prefix(&top)
+                    .ok()
+                    .map(|file| file.to_string_lossy().into_owned()),
+                top,
+                shown,
+                directory,
+                stamp,
+                paths_from,
+            }),
+            None if place.repository.is_none() && repository.is_none() => Self::Nowhere {
+                why: "the contract is the project's folder's and names no `repository` to be \
+                      measured in"
+                    .to_owned(),
+            },
+            None => Self::Nowhere {
+                why: format!("{shown} is no Git checkout"),
+            },
+        }
+    }
+
+    /// A place the Map names, `file` from the project's folder `root`
+    /// and `line`, as a link that opens it: in the checkout the
+    /// contract is measured in, the worktree for a chat that works in
+    /// one, where the file is of it.
+    pub fn opened(&self, root: &Path, file: &str, line: usize) -> Link {
+        let sites_from = self.sites_from();
+        let (text, path) = match (self, file.strip_prefix(&sites_from)) {
+            (Self::In(checkout), Some(within)) => (within, checkout.top.join(within)),
+            _ => (file, root.join(file)),
+        };
+        Link {
+            text: format!("{text}:{line}"),
+            href: Some(format!("cox://open{}#L{line}", path.display())),
+            missing: false,
+        }
+    }
+
+    /// What the Map's sites start with that is this checkout, from the
+    /// project's folder.
+    fn sites_from(&self) -> String {
+        match self {
+            Self::In(checkout) if !checkout.directory.is_empty() => {
+                format!("{}/", checkout.directory)
+            }
+            Self::In(_) | Self::Nowhere { .. } => String::new(),
+        }
+    }
+}
+
+/// What each item of a contract watches: files and folders, from the
+/// top of the checkout it is measured in.
+#[derive(Debug, Default)]
+pub(super) struct Watch {
+    items: BTreeMap<Item, BTreeSet<String>>,
+    /// All that any item watches.
+    pub all: BTreeSet<String>,
+    /// What the contract names that is not in the checkout it is
+    /// measured in, as written: not watched.
+    pub outside: BTreeSet<String>,
+}
+
+impl Watch {
+    /// An item watches the contract's `paths`, its own, the file a
+    /// mutation breaks, and the files of who writes each state of the
+    /// Map that the contract or the item names, as `writers` has them.
+    pub fn of(table: &Table, measured: &Measured, writers: Option<&Writers>) -> Self {
+        let mut watch = Self::default();
+        let paths_from = match measured {
+            Measured::In(checkout) => checkout.paths_from.clone(),
+            Measured::Nowhere { .. } => String::new(),
+        };
+        let sites_from = measured.sites_from();
+        let files_of = |state: &str| -> Vec<&str> {
+            writers
+                .and_then(|writers| writers.states.get(state))
+                .into_iter()
+                .flat_map(|state| &state.writers)
+                .flat_map(|writer| &writer.sites)
+                .map(|site| site.file.as_str())
+                .collect()
+        };
+        let mut shared = BTreeSet::new();
+        for path in &table.paths {
+            watch.take(&mut shared, &paths_from, path);
+        }
+        for file in table.states_named(None).flat_map(files_of) {
+            watch.take(&mut shared, &sites_from, file);
+        }
+        for item in table.items() {
+            let mut watched = shared.clone();
+            for path in table.paths_of(item) {
+                watch.take(&mut watched, &paths_from, path);
+            }
+            for file in table.states_named(Some(item)).flat_map(files_of) {
+                watch.take(&mut watched, &sites_from, file);
+            }
+            watch.all.extend(watched.iter().cloned());
+            watch.items.insert(item, watched);
+        }
+        watch
+    }
+
+    /// Adds `path`, which is from a folder the checkout is `from` in, to
+    /// `watched`, or to what is outside the checkout.
+    fn take(&mut self, watched: &mut BTreeSet<String>, from: &str, path: &str) {
+        let tidy = path
+            .strip_prefix("./")
+            .unwrap_or(path)
+            .trim_end_matches('/');
+        let tidy = if tidy == "." { "" } else { tidy };
+        let within = if from.is_empty() {
+            Some(tidy)
+        } else if tidy == from.trim_end_matches('/') {
+            Some("")
+        } else {
+            tidy.strip_prefix(from)
+        };
+        match within {
+            Some(within) => {
+                watched.insert(within.to_owned());
+            }
+            None => {
+                self.outside.insert(path.to_owned());
+            }
+        }
+    }
+
+    /// What `item` watches.
+    pub fn of_item(&self, item: Item) -> impl Iterator<Item = &str> {
+        self.items
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+}
+
+/// Whether `file` is `watched`, or in it.
+fn under(file: &str, watched: &str) -> bool {
+    watched.is_empty()
+        || file == watched
+        || file
+            .strip_prefix(watched)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Adds how the checkout and the files watched stand now to `sum`, with
+/// no Git run: what Git's own files say, then each watched file's size
+/// and time, a folder's all the way down.
+pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
+    let checkout = match measured {
+        Measured::In(checkout) => checkout,
+        Measured::Nowhere { why } => {
+            sum.update(why);
+            return;
+        }
+    };
+    sum.update(&checkout.stamp.tag);
+    let mut left = WALKED;
+    for path in &watch.all {
+        walk(sum, &checkout.top.join(path), &mut left);
+    }
+    if left == 0 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs());
+        sum.update((now / COARSE).to_le_bytes());
+    }
+}
+
+fn walk(sum: &mut Sha256, path: &Path, left: &mut usize) {
+    if *left == 0 {
+        return;
+    }
+    *left -= 1;
+    let Ok(stat) = std::fs::symlink_metadata(path) else {
+        sum.update(format!("{}\0-\0", path.display()));
+        return;
+    };
+    if stat.is_dir() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name() != ".git")
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        sum.update(format!("{}\0{}\0", path.display(), entries.len()));
+        for entry in entries {
+            walk(sum, &entry, left);
+        }
+        return;
+    }
+    let changed = stat
+        .modified()
+        .ok()
+        .and_then(|changed| changed.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |changed| changed.as_nanos());
+    sum.update(format!("{}\0{}\0{changed}\0", path.display(), stat.len()));
+}
+
+/// What Git says of a checkout, for the records of a contract.
+#[derive(Debug)]
+pub(super) struct Facts {
+    /// Why nothing is told, if nothing is.
+    untold: Option<String>,
+    /// The commit checked out, by its full name.
+    pub head: Option<String>,
+    /// What is changed and not committed, untracked files too, of the
+    /// files watched.
+    dirty: Result<BTreeSet<String>, String>,
+    /// By each commit the records name: the files watched that differ
+    /// between it and the commit checked out, and the contract's items
+    /// as it had them, if the contract is in the checkout; or why the
+    /// commit cannot be compared.
+    since: BTreeMap<String, Result<Since, String>>,
+}
+
+#[derive(Debug)]
+struct Since {
+    changed: BTreeSet<String>,
+    written: Option<BTreeMap<String, String>>,
+}
+
+/// Git's answers, by what [`stamp`] made of the checkout they are of.
+static MEMO: Mutex<Vec<(String, Arc<Facts>)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread asked Git, for the tests.
+    pub(super) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Facts {
+    /// The facts of a contract whose freshness is not told, for `why`.
+    pub fn untold(why: &str) -> Self {
+        Self {
+            untold: Some(why.to_owned()),
+            head: None,
+            dirty: Ok(BTreeSet::new()),
+            since: BTreeMap::new(),
+        }
+    }
+}
+
+/// What Git says of where the contract is `measured`, for records that
+/// name `commits`: asked once for each way the checkout stands, as
+/// `standing` tells it, and kept.
+pub(super) fn facts(
+    measured: &Measured,
+    watch: &Watch,
+    commits: &BTreeSet<String>,
+    standing: &str,
+) -> Arc<Facts> {
+    let checkout = match measured {
+        Measured::In(checkout) => checkout,
+        Measured::Nowhere { why } => return Arc::new(Facts::untold(why)),
+    };
+    let mut key = Sha256::new();
+    key.update(checkout.top.as_os_str().as_encoded_bytes());
+    key.update(format!(
+        "\0{standing}\0{:?}\0{commits:?}",
+        checkout.contract
+    ));
+    let key = format!("{:x}", key.finalize());
+    let kept = |memo: &mut Vec<(String, Arc<Facts>)>| {
+        let at = memo.iter().position(|(of, _)| *of == key)?;
+        let found = memo.remove(at);
+        let facts = found.1.clone();
+        memo.insert(0, found);
+        Some(facts)
+    };
+    if let Some(facts) = kept(&mut MEMO.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return facts;
+    }
+    let facts = Arc::new(asked(checkout, watch, commits));
+    let mut memo = MEMO.lock().unwrap_or_else(PoisonError::into_inner);
+    memo.insert(0, (key, facts.clone()));
+    memo.truncate(KEPT);
+    facts
+}
+
+/// Asks Git.
+fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Facts {
+    #[cfg(test)]
+    ASKED.with(|asked| asked.set(asked.get() + 1));
+    let top = &checkout.top;
+    let Some(head) = cox_git::commits::head(top) else {
+        return Facts::untold(&format!("{} has no commit yet", checkout.shown));
+    };
+    // Git is given each path as it is written, not as a pattern, and is
+    // kept from refreshing its index as `status` would: the index is of
+    // the stamp, and the page would be told again for Cox's own asking.
+    let paths: Vec<&str> = watch
+        .all
+        .iter()
+        .map(|path| if path.is_empty() { "." } else { path })
+        .collect();
+    let with_paths = |args: &[&str]| -> Vec<String> {
+        ["--no-optional-locks", "--literal-pathspecs"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .chain(std::iter::once("--"))
+            .chain(paths.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    };
+    let dirty = if paths.is_empty() {
+        Ok(BTreeSet::new())
+    } else {
+        git::raw(
+            top,
+            &with_paths(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+        )
+        .map(|status| uncommitted(&status))
+    };
+    let since = commits
+        .iter()
+        .map(|commit| {
+            let since = git::run(
+                top,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{commit}^{{commit}}"),
+                ],
+            )
+            .map_err(|_| format!("{} has no commit `{commit}`", checkout.shown))
+            .and_then(|full| {
+                let changed = if paths.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    git::raw(
+                        top,
+                        &with_paths(&["diff", "--name-only", "-z", &full, &head]),
+                    )?
+                    .split('\0')
+                    .filter(|file| !file.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+                };
+                // A contract the commit had none of had none of its
+                // items either.
+                let written = checkout.contract.as_ref().map(|file| {
+                    git::raw(top, &["show", &format!("{full}:{file}")])
+                        .map_or_else(|_| BTreeMap::new(), |then| super::table::written(&then))
+                });
+                Ok(Since { changed, written })
+            });
+            (commit.clone(), since)
+        })
+        .collect();
+    Facts {
+        untold: None,
+        head: Some(head),
+        dirty,
+        since,
+    }
+}
+
+/// The files `git status --porcelain=v1 -z` tells of: for one renamed
+/// or copied, where it is and where it was.
+fn uncommitted(status: &str) -> BTreeSet<String> {
+    let mut files = BTreeSet::new();
+    let mut entries = status.split('\0');
+    while let Some(entry) = entries.next() {
+        let Some((how, file)) = entry.split_at_checked(3) else {
+            continue;
+        };
+        files.insert(file.to_owned());
+        if how.contains(['R', 'C'])
+            && let Some(was) = entries.next()
+        {
+            files.insert(was.to_owned());
+        }
+    }
+    files
+}
+
+impl Facts {
+    /// How `record` stands, for a target that watches `watched` and is
+    /// written now as `now`.
+    pub fn of<'w>(
+        &self,
+        record: &Record,
+        watched: impl Iterator<Item = &'w str>,
+        id: &str,
+        now: Option<&str>,
+    ) -> Fresh {
+        let unknown = |why: String| Fresh::Unknown { why };
+        if let Some(why) = &self.untold {
+            return unknown(why.clone());
+        }
+        if record.dirty {
+            return unknown("its check ran on changes that were not committed".to_owned());
+        }
+        let Some(commit) = &record.commit else {
+            return unknown("it names no commit".to_owned());
+        };
+        let since = match self.since.get(commit) {
+            Some(Ok(since)) => since,
+            Some(Err(why)) => return unknown(why.clone()),
+            None => return unknown(format!("the commit `{commit}` was not looked up")),
+        };
+        let watched: Vec<&str> = watched.collect();
+        let of_target = |files: &BTreeSet<String>| -> Vec<String> {
+            files
+                .iter()
+                .filter(|file| watched.iter().any(|watched| under(file, watched)))
+                .cloned()
+                .collect()
+        };
+        let named = |mut files: Vec<String>| {
+            let more = files.len().saturating_sub(FILES);
+            files.truncate(FILES);
+            (files, more)
+        };
+        let mut why = Vec::new();
+        let changed = of_target(&since.changed);
+        if !changed.is_empty() {
+            let (files, more) = named(changed);
+            why.push(Why::Changed { files, more });
+        }
+        let dirty = match &self.dirty {
+            Ok(dirty) => of_target(dirty),
+            Err(error) => return unknown(error.clone()),
+        };
+        if !dirty.is_empty() {
+            let (files, more) = named(dirty);
+            why.push(Why::Uncommitted { files, more });
+        }
+        if let Some(then) = &since.written
+            && then.get(id).map(String::as_str) != now
+        {
+            why.push(Why::Rewritten);
+        }
+        if !why.is_empty() {
+            return Fresh::Stale { why };
+        }
+        if watched.is_empty() {
+            return unknown(
+                "nothing is watched: give the contract `paths`, or name a state of the map"
+                    .to_owned(),
+            );
+        }
+        Fresh::Fresh
+    }
+}

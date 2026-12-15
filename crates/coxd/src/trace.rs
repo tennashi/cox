@@ -355,6 +355,16 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     }
 }
 
+/// The names of the traces of the project in `folder`, as [`told`] takes
+/// them, with no file read: for what names a trace to link to it, as a
+/// record of a contract's evidence.
+pub(crate) fn names(folder: &Path) -> Vec<String> {
+    named(&Project::of(folder))
+        .into_iter()
+        .map(|named| named.name)
+        .collect()
+}
+
 /// A trace file of the project, before it is read.
 struct Named {
     /// As `show_trace` takes it.

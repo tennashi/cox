@@ -1,0 +1,26 @@
+{
+  "records": [
+    { "for": "place-new", "verdict": "conformant", "test": "orders::place_once",
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
+      "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    { "for": "retry-before-commit", "verdict": "inconclusive", "test": "orders::lost_request_then_retry",
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test",
+      "reason": "The proxy can drop only answers: the request reaches the API, so the case before the commit is not run." },
+    { "for": "retry-after-cancel", "verdict": "conformant", "test": "orders::retry_after_cancel",
+      "commit": "1f0c9e2a", "at": "2026-12-02T16:03:11Z", "by": "cargo test" },
+    { "for": "one-order-per-key", "verdict": "non_conformant", "trace": "order-two-orders",
+      "commit": "3a4fe4ef", "at": "2026-12-13T22:40:05Z", "by": "history check",
+      "reason": "Production, 2026-12-11: two orders under key k9 after two retries 3 ms apart." },
+    { "for": "retry-answers-the-first", "verdict": "conformant", "test": "orders::retry_twice",
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    { "for": "query-status", "verdict": "conformant", "test": "reconciler::finds_order_after_timeout",
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    { "for": "skip-key-lookup", "result": "killed",
+      "failed": ["orders::lost_answer_then_retry", "orders::retry_twice"],
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:30:02Z", "by": "mutants" },
+    { "for": "claim-after-commit", "result": "survived", "failed": [],
+      "commit": "3a4fe4ef", "at": "2026-12-14T09:30:02Z", "by": "mutants",
+      "reason": "orders::concurrent_retries sends its two requests one after the other." }
+  ]
+}

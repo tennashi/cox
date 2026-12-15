@@ -1,0 +1,725 @@
+//! Contracts of a project: for one resource, or one family of
+//! operations, what each operation, retry, cancel and fault is to do in
+//! every situation (a state of the resource, and a view the party that
+//! asks has of it), what always holds, how an unknown outcome is got out
+//! of and by when, and which deliberate breaks the tests should catch.
+//! They are read from [`FOLDER`] in the project's folder and in each
+//! repository's, named as traces are (see [`crate::named`]), each with
+//! what tests, traces and checks found of it beside it, in
+//! `<name>.evidence.json`, for the Contracts page, on the stage and on
+//! the phone, and for `show_contract`.
+//!
+//! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
+//! draws what it is told and judges nothing, so that the stage, the
+//! phone and the agent are told the same. Cox works out no verdict: it
+//! reads what the evidence says. What it works out is what the table
+//! decides and leaves undecided, which situations the rules reach,
+//! whether each unknown situation has a way out within a deadline,
+//! whether each record still holds of the code as Git has it, and the
+//! drift of the states of the Map the contract names. A contract reads
+//! alone, in a project with no map and no trace.
+//!
+//! - [`table`] is what the contract says, resolved, and what follows
+//!   from it alone.
+//! - [`recovery`] is the ways out of unknown situations.
+//! - [`evidence`] is what the tools wrote.
+//! - [`fresh`] is Git and the files of the checkout: whether a record
+//!   still holds.
+//! - [`drawn`] is what the page draws, and the one place it is worked
+//!   out.
+//!
+//! The Map is never waited for. Who writes the states a contract names
+//! is read from what coxd kept when it drew the map last (see
+//! [`crate::map::writers`]); when that is missing or of an earlier
+//! commit, [`Answer::map_wanted`] names the map for the caller to have
+//! drawn, and the contract is told again once it is.
+
+mod drawn;
+mod evidence;
+mod fresh;
+mod recovery;
+mod table;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use cox_core::address::percent_encoded;
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+
+pub use self::drawn::{
+    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
+    Finding, FreshnessNote, Invariant, ItemKind, MapIs, MapNote, Matrix, Mutation, Named, Next,
+    Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown, Situations,
+    StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+};
+use self::drawn::{Drawing, Mapped};
+use self::evidence::Evidence;
+pub use self::evidence::{Orphan, Outcome};
+use self::fresh::{Facts, Measured, Watch};
+pub use self::fresh::{Fresh, Why};
+pub use self::recovery::By;
+pub use self::table::Kind;
+use crate::map::writers::{self, Writers};
+use crate::named::{Kept, Project, stamp, stats, tagged};
+use crate::refs::{Atlas, Link};
+
+/// Where a project keeps its contracts, under its folder and each
+/// repository's: a file each, as `contracts/order.json` for the contract
+/// named `order`.
+pub const FOLDER: &str = "contracts";
+
+/// What the file of a contract's evidence ends in.
+const EVIDENCE: &str = ".evidence.json";
+
+/// How long a caller waits before it asks again for a map to be drawn
+/// that a contract wants (see [`map_due`]).
+const MAP_AGAIN: Duration = Duration::from_secs(20);
+
+/// The Contracts page's files, by their paths within it, built into Cox:
+/// the stage serves them at `cox://contract/`, the phone at `/contract/`.
+pub const PAGE: &[(&str, &[u8])] = &[
+    (
+        "plugin.json",
+        include_bytes!("../../cox/plugins/contract/plugin.json"),
+    ),
+    (
+        "index.html",
+        include_bytes!("../../cox/plugins/contract/index.html"),
+    ),
+    (
+        "contract.css",
+        include_bytes!("../../cox/plugins/contract/contract.css"),
+    ),
+    (
+        "app.js",
+        include_bytes!("../../cox/plugins/contract/app.js"),
+    ),
+    (
+        "list.js",
+        include_bytes!("../../cox/plugins/contract/list.js"),
+    ),
+    (
+        "summary.js",
+        include_bytes!("../../cox/plugins/contract/summary.js"),
+    ),
+    (
+        "matrix.js",
+        include_bytes!("../../cox/plugins/contract/matrix.js"),
+    ),
+    (
+        "recovery.js",
+        include_bytes!("../../cox/plugins/contract/recovery.js"),
+    ),
+    (
+        "items.js",
+        include_bytes!("../../cox/plugins/contract/items.js"),
+    ),
+    (
+        "detail.js",
+        include_bytes!("../../cox/plugins/contract/detail.js"),
+    ),
+];
+
+/// How a contract and its evidence are written, as the agent is told
+/// when it names a contract there is none of, or one that does not read.
+pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. Cox works out no verdict: it shows what the evidence says, and whether the code changed since.
+
+{
+  "title": "Place an order",
+  "paths": ["src/orders/"],
+  "see": [{ "state": "orders" }],
+  "states": ["absent", "placed"],
+  "views": ["none", { "id": "unknown", "unknown": true }, "placed"],
+  "start": { "state": "absent", "view": "none" },
+  "events": [{ "id": "place", "kind": "operation" }, { "id": "retry", "kind": "retry" },
+             { "id": "lost-answer", "kind": "fault" }],
+  "rules": [
+    { "id": "place-new", "when": { "state": "absent", "view": "none" }, "on": "place",
+      "expect": { "answer": "201 Created", "next": { "state": "placed", "view": "placed" } } },
+    { "id": "lost-after-commit", "when": { "state": "absent", "view": "none" }, "on": "lost-answer",
+      "expect": { "answer": "201, lost", "next": { "state": "placed", "view": "unknown" } } },
+    { "id": "retry-after-commit", "when": { "state": "placed", "view": "unknown" }, "on": "retry",
+      "expect": { "answer": "200 OK: the stored answer", "next": { "view": "placed" } } },
+    { "id": "retry-needs-a-first", "when": { "view": "none" }, "on": "retry",
+      "impossible": "A retry resends a request the client sent." }
+  ],
+  "invariants": [{ "id": "one-order-per-key", "says": "A key holds at most one order." }],
+  "recovery": [{ "id": "retry-same-key", "from": { "view": "unknown" }, "by": "retry", "on": "retry", "within": "24h" }],
+  "mutations": [{ "id": "skip-key-lookup", "breaks": "Insert without looking the key up.",
+                  "at": "src/orders/service.ts:44", "protects": ["one-order-per-key"], "fail": ["orders::retry_twice"] }]
+}
+
+- `states` are what is true of the resource; `views` what the party that asks can tell of it from the answers it got: each an id, or `{id, name, unknown: true}` for an outcome that party cannot tell. The matrix is every state × view × event. `start` is the situation, `{state, view}`, or the list of them, that it starts in.
+- A rule decides cells: `when` (`state`, `view`: an id, a list, or left out for any) and `on` (an event, a list, or left out for any), then `expect: {answer, next}` (what `next` leaves out stays) or `impossible: <why>`. One cell, one rule: two rules on a cell is a problem, unless both say impossible. A cell no rule decides is undecided, and shown so.
+- `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
+- `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
+- `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
+- `paths`, from the folder that holds `contracts`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. A contract of the project's folder says the `repository` it is measured in.
+- `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
+- The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
+
+Evidence, `contracts/<name>.evidence.json`:
+
+{ "records": [
+  { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
+    "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+  { "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "commit": "3a4fe4ef", "by": "mutants" } ] }
+
+- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`.
+- `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
+- `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
+- A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.
+"#;
+
+/// What a caller is answered of one contract: what the page is told,
+/// and the map to have drawn, if the contract waits for one.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Answer {
+    #[serde(flatten)]
+    pub told: Told,
+    /// The map whose states the contract names, when what coxd kept of
+    /// its writers is missing or of an earlier vocabulary or commit: the
+    /// caller asks coxd to draw it, without waiting (see [`map_due`]),
+    /// and the contract is told again once that is kept. It is on a
+    /// `Same` answer too, and is no part of the JSON.
+    #[serde(skip)]
+    pub map_wanted: Option<String>,
+}
+
+/// What the Contracts page, and `show_contract`, are told of one
+/// contract.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Told {
+    /// The project has no contract of the name: the names it has.
+    Missing { name: String, names: Vec<String> },
+    /// The page has it as it is: `seen` was its tag.
+    Same { tag: String },
+    /// Its file does not read: every problem, each with where it is.
+    Invalid {
+        name: String,
+        /// Its file, from the project's folder.
+        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        evidence: Option<String>,
+        tag: String,
+        problems: Vec<String>,
+    },
+    Drawn {
+        name: String,
+        /// Its file, from the project's folder.
+        file: String,
+        /// Its evidence's file, likewise, if it has one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        evidence: Option<String>,
+        /// What the page gives back as `seen`, to be told the contract
+        /// again only once it, its evidence, the code it watches, the
+        /// repository or what is kept of the Map changed.
+        tag: String,
+        contract: Box<Contract>,
+    },
+}
+
+/// What the Contracts page is told of the project's contracts.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Contracts {
+    /// The page has the list as it is: `seen` was its tag.
+    Same {
+        tag: String,
+    },
+    Listed(Listing),
+}
+
+/// The project's contracts, for the page's list.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Listing {
+    /// The project's name: its folder's.
+    pub project: String,
+    pub contracts: Vec<Listed>,
+    /// What the page gives back as `seen`, to be told the list again
+    /// only once a file of a contract or of evidence changed.
+    pub tag: String,
+}
+
+/// One of the project's contracts, glanced at.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Listed {
+    /// As `show_contract` takes it: `order`, or `shop/order` for a
+    /// repository's.
+    pub name: String,
+    /// Its file, from the project's folder.
+    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(flatten)]
+    pub glance: Glance,
+}
+
+/// What a list says of a contract: what its two files say alone, with
+/// no Git run and nothing read of the Map, so nothing of freshness or
+/// drift.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Glance {
+    Reads {
+        title: String,
+        cells: Cells,
+        /// How many current records say each verdict; none when the
+        /// evidence does not read.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        records: Option<Verdicts>,
+        /// The targets with no current record.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unverified: Option<usize>,
+        unknowns: Unknowns,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mutations: Option<Ran>,
+    },
+    Invalid {
+        /// How many problems it has, and the first.
+        problems: usize,
+        first: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Verdicts {
+    pub conformant: usize,
+    pub non_conformant: usize,
+    pub inconclusive: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Ran {
+    pub killed: usize,
+    pub survived: usize,
+    pub not_run: usize,
+}
+
+/// Whether the project in `folder` has a contract: a look at its
+/// folders' names, with no file read, for the stage's bar to ask every
+/// few seconds.
+#[must_use]
+pub fn any(folder: &Path) -> bool {
+    Project::of(folder).places.iter().any(|place| {
+        stats(&place.within.join(FOLDER))
+            .keys()
+            .any(|file| stem_of(file).is_some())
+    })
+}
+
+/// The contracts of the project in `folder`, each glanced at: the
+/// project's own by name, then each repository's; or `Same`, with no
+/// file read, when `seen` is the list's tag still, for the page to ask
+/// every few seconds. No Git is run, and nothing of the Map is read.
+#[must_use]
+pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
+    let project = Project::of(folder);
+    let mut sum = Sha256::new();
+    for place in &project.places {
+        stamp(&mut sum, &place.within.join(FOLDER), |_| true);
+    }
+    let tag = tagged(sum);
+    if seen == Some(tag.as_str()) {
+        return Contracts::Same { tag };
+    }
+    let contracts = named(&project)
+        .iter()
+        .map(|named| Listed {
+            name: named.name.clone(),
+            file: project.shown(&named.path),
+            evidence: named.evidence.as_deref().map(|file| project.shown(file)),
+            glance: glance(&project, named),
+        })
+        .collect();
+    Contracts::Listed(Listing {
+        project: project.name(),
+        contracts,
+        tag,
+    })
+}
+
+fn glance(project: &Project, named: &File) -> Glance {
+    let table = match read(project, named) {
+        Ok(table) => table,
+        Err(problems) => {
+            return Glance::Invalid {
+                problems: problems.len(),
+                first: problems.into_iter().next().unwrap_or_default(),
+            };
+        }
+    };
+    let evidence = evidence_of(named, &table);
+    let measured = Measured::Nowhere { why: String::new() };
+    let contract = drawn::finish(&Drawing {
+        title: table.title.as_deref().unwrap_or(&named.stem),
+        table: &table,
+        evidence: &evidence,
+        measured: &measured,
+        watch: &Watch::default(),
+        facts: &Facts::untold("a list tells no freshness"),
+        map: None,
+        atlas: &Atlas::bare(&named.within),
+        root: &project.root,
+        trace: &|name| Link {
+            text: name.to_owned(),
+            href: None,
+            missing: true,
+        },
+    });
+    let summary = contract.summary;
+    Glance::Reads {
+        title: contract.title,
+        cells: summary.cells,
+        records: summary.records.map(|records| Verdicts {
+            conformant: records.conformant,
+            non_conformant: records.non_conformant,
+            inconclusive: records.inconclusive,
+        }),
+        unverified: summary.unverified,
+        unknowns: summary.unknowns,
+        mutations: summary.mutations.map(|mutations| Ran {
+            killed: mutations.killed,
+            survived: mutations.survived,
+            not_run: mutations.not_run,
+        }),
+    }
+}
+
+/// The contract named `name` of the project in `folder`, read and
+/// drawn, with how each record of its evidence stands against Git, and
+/// what coxd kept of who writes the Map's states it names; or `Same`,
+/// with no evidence read and no Git run, when `seen` is its tag still. A
+/// chat that works in a checkout of a repository names its contracts
+/// without the repository's name too. It never waits for a map (see
+/// [`Answer::map_wanted`]).
+#[must_use]
+pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Answer {
+    told_in(folder, name, seen, writers::folder().as_deref())
+}
+
+/// [`told`], with the folder who writes the maps' states is kept in.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the one telling of a contract: each thing it is told from, read in turn"
+)]
+fn told_in(folder: &Path, name: &str, seen: Option<&str>, kept_in: Option<&Path>) -> Answer {
+    let project = Project::of(folder);
+    let all = named(&project);
+    let Some(named) = project.find(&all, name, |named| &named.name) else {
+        return Answer {
+            told: Told::Missing {
+                name: name.to_owned(),
+                names: all.into_iter().map(|named| named.name).collect(),
+            },
+            map_wanted: None,
+        };
+    };
+    let name = named.name.clone();
+    let file = project.shown(&named.path);
+    let evidence_file = named.evidence.as_deref().map(|file| project.shown(file));
+    let mut sum = Sha256::new();
+    stamp(&mut sum, &named.within.join(FOLDER), |file| {
+        stem_of(file).is_some_and(|stem| stem == named.stem)
+            || file.strip_suffix(EVIDENCE) == Some(&named.stem)
+    });
+    let table = match read(&project, named) {
+        Ok(table) => table,
+        Err(problems) => {
+            let tag = tagged(sum);
+            let told = if seen == Some(tag.as_str()) {
+                Told::Same { tag }
+            } else {
+                let evidence = evidence_file;
+                Told::Invalid {
+                    name,
+                    file,
+                    evidence,
+                    tag,
+                    problems,
+                }
+            };
+            let map_wanted = None;
+            return Answer { told, map_wanted };
+        }
+    };
+    let place = &project.places[named.place];
+    let atlas = Atlas::of(
+        folder,
+        table.map.as_deref(),
+        place.repository.as_deref(),
+        &named.within,
+    );
+    let measured = Measured::of(&project, place, &named.path, table.repository.as_deref());
+    let names_a_state = std::iter::once(None)
+        .chain(table.items().map(Some))
+        .any(|item| table.states_named(item).next().is_some());
+    let map = atlas.map().filter(|_| names_a_state).zip(kept_in);
+    let kept = map.and_then(|((map, _), kept_in)| writers::kept(kept_in, &project.root, map));
+    let mapped = map.map(|((map, vocabulary), kept_in)| {
+        let (is, wanted) = map_stands(&project.root, kept.as_ref(), vocabulary, &measured);
+        stamp_file(&mut sum, &writers::file(kept_in, &project.root, map));
+        sum.update(format!("{is:?}\0{wanted}\0"));
+        (
+            Mapped {
+                name: map,
+                is,
+                writers: kept.as_ref(),
+            },
+            wanted,
+        )
+    });
+    let map_wanted = mapped
+        .as_ref()
+        .and_then(|(mapped, wanted)| wanted.then(|| mapped.name.to_owned()));
+    let watch = Watch::of(&table, &measured, kept.as_ref());
+
+    project.stamp_maps(&mut sum);
+    for place in &project.places {
+        stamp(&mut sum, &place.within.join(crate::trace::FOLDER), |_| true);
+    }
+    let mut standing = Sha256::new();
+    fresh::stamp(&mut standing, &measured, &watch);
+    let standing = tagged(standing);
+    sum.update(&standing);
+    let tag = tagged(sum);
+    if seen == Some(tag.as_str()) {
+        return Answer {
+            told: Told::Same { tag },
+            map_wanted,
+        };
+    }
+
+    let evidence = evidence_of(named, &table);
+    let facts = fresh::facts(&measured, &watch, &evidence.commits(), &standing);
+    let traces = crate::trace::names(folder);
+    let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
+    let contract = drawn::finish(&Drawing {
+        title: table.title.as_deref().unwrap_or(&named.stem),
+        table: &table,
+        evidence: &evidence,
+        measured: &measured,
+        watch: &watch,
+        facts: &facts,
+        map: mapped.map(|(mapped, _)| mapped),
+        atlas: &atlas,
+        root: &project.root,
+        trace: &trace,
+    });
+    Answer {
+        told: Told::Drawn {
+            name,
+            file,
+            evidence: evidence_file,
+            tag,
+            contract: Box::new(contract),
+        },
+        map_wanted,
+    }
+}
+
+/// The trace a record names as `trace`, of those the project has by
+/// `traces`, as a link to it: a record of a repository's contract names
+/// its repository's traces without the repository's name too.
+fn trace_link(traces: &[String], repository: Option<&str>, trace: &str) -> Link {
+    let own = repository.map(|repository| format!("{repository}/{trace}"));
+    let found = traces
+        .iter()
+        .find(|name| *name == trace)
+        .or_else(|| traces.iter().find(|name| Some(*name) == own.as_ref()));
+    match found {
+        Some(name) => Link {
+            text: name.clone(),
+            href: Some(format!("cox://trace/#{}", percent_encoded(name))),
+            missing: false,
+        },
+        None => Link {
+            text: trace.to_owned(),
+            href: None,
+            missing: true,
+        },
+    }
+}
+
+/// Whether a caller that was answered [`Answer::map_wanted`] for the
+/// map `map` of the project in `root` is to ask coxd to draw it now: at
+/// most once every twenty seconds for each map, however often the page
+/// asks meanwhile, in this process.
+#[must_use]
+pub fn map_due(root: &Path, map: &str) -> bool {
+    static ASKED: Mutex<BTreeMap<(PathBuf, String), Instant>> = Mutex::new(BTreeMap::new());
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    due(&mut asked, root, map, Instant::now())
+}
+
+fn due(
+    asked: &mut BTreeMap<(PathBuf, String), Instant>,
+    root: &Path,
+    map: &str,
+    now: Instant,
+) -> bool {
+    let key = (root.to_owned(), map.to_owned());
+    let due = asked
+        .get(&key)
+        .is_none_or(|last| now.saturating_duration_since(*last) >= MAP_AGAIN);
+    if due {
+        asked.insert(key, now);
+    }
+    due
+}
+
+/// How what coxd kept of a map's writers stands, and whether a drawing
+/// is wanted: none is kept, it was drawn of another vocabulary, of
+/// another commit than a repository has checked out, or while an index
+/// was being made. The commits are read from Git's files, with no Git
+/// run.
+fn map_stands(
+    root: &Path,
+    kept: Option<&Writers>,
+    vocabulary: &str,
+    measured: &Measured,
+) -> (MapIs, bool) {
+    let Some(kept) = kept else {
+        return (MapIs::Wanted, true);
+    };
+    let moved = kept.vocabulary != vocabulary
+        || kept.of.iter().any(|of| {
+            let head = cox_git::stamp::of(&root.join(&of.directory)).and_then(|stamp| stamp.head);
+            head.is_some() && head != of.commit
+        });
+    if moved {
+        return (MapIs::Wanted, true);
+    }
+    if !kept.whole {
+        return (MapIs::Partial, kept.indexing);
+    }
+    let behind = match measured {
+        Measured::In(checkout) => kept
+            .of
+            .iter()
+            .find(|of| of.directory == checkout.directory)
+            .zip(checkout.stamp.head.as_ref())
+            .is_some_and(|(of, head)| of.drawn != [head.clone()]),
+        Measured::Nowhere { .. } => false,
+    };
+    let is = if behind {
+        MapIs::Behind
+    } else {
+        MapIs::Current
+    };
+    (is, kept.indexing)
+}
+
+/// Adds the size and time of `file` as it is now to `sum`, or that
+/// there is none.
+fn stamp_file(sum: &mut Sha256, file: &Path) {
+    let stat = std::fs::metadata(file).ok().map(|stat| {
+        let changed = stat
+            .modified()
+            .ok()
+            .and_then(|changed| changed.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |changed| changed.as_nanos());
+        (stat.len(), changed)
+    });
+    sum.update(format!("{}\0{stat:?}\0", file.display()));
+}
+
+/// A contract file of the project, before it is read.
+struct File {
+    /// As `show_contract` takes it.
+    name: String,
+    /// Its file's name without `.json`, which its evidence is named
+    /// after.
+    stem: String,
+    path: PathBuf,
+    /// Its evidence's file, if there is one.
+    evidence: Option<PathBuf>,
+    /// The folder its [`FOLDER`] is in, which its paths are from.
+    within: PathBuf,
+    /// Which of the project's places it is of.
+    place: usize,
+}
+
+/// The project's contract files: its own by name, then each
+/// repository's, named after the repository too.
+fn named(project: &Project) -> Vec<File> {
+    let mut all = Vec::new();
+    for (index, place) in project.places.iter().enumerate() {
+        let folder = place.within.join(FOLDER);
+        let files = stats(&folder);
+        let mut stems: Vec<&str> = files.keys().filter_map(|file| stem_of(file)).collect();
+        stems.sort_unstable();
+        for stem in stems {
+            let evidence = format!("{stem}{EVIDENCE}");
+            all.push(File {
+                name: place.name(stem),
+                stem: stem.to_owned(),
+                path: folder.join(format!("{stem}.json")),
+                evidence: files.contains_key(&evidence).then(|| folder.join(evidence)),
+                within: place.within.clone(),
+                place: index,
+            });
+        }
+    }
+    all
+}
+
+/// The contract a file named `file` is, by the name it has within its
+/// folder; none for a file of evidence, and for what is no JSON.
+fn stem_of(file: &str) -> Option<&str> {
+    if file.ends_with(EVIDENCE) {
+        return None;
+    }
+    file.strip_suffix(".json").filter(|stem| !stem.is_empty())
+}
+
+/// Reads `named` into its table, with every problem when it does not
+/// read: those of its text, and that of a `repository` it may not name.
+fn read(project: &Project, named: &File) -> Result<table::Table, Vec<String>> {
+    let text = std::fs::read_to_string(&named.path).map_err(|error| {
+        let file = named.path.file_name().unwrap_or_default().to_string_lossy();
+        vec![format!("{file}: {error}")]
+    })?;
+    let table = table::read(&text)?;
+    let place: &Kept = &project.places[named.place];
+    let repositories = || -> Vec<&str> {
+        project
+            .places
+            .iter()
+            .filter_map(|place| place.repository.as_deref())
+            .collect()
+    };
+    match (&table.repository, &place.repository) {
+        (Some(_), Some(own)) => Err(vec![format!(
+            "repository: a contract of the repository `{own}` is measured in it: leave \
+             `repository` out"
+        )]),
+        (Some(named), None) if !repositories().contains(&named.as_str()) => Err(vec![format!(
+            "repository: the project has no repository `{named}`: it has {}",
+            match repositories().as_slice() {
+                [] => "none".to_owned(),
+                all => all.join(", "),
+            }
+        )]),
+        _ => Ok(table),
+    }
+}
+
+/// The evidence beside `named`, of the contract `table`.
+fn evidence_of(named: &File, table: &table::Table) -> Evidence {
+    let Some(file) = &named.evidence else {
+        return Evidence::Absent;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(text) => evidence::read(&text, table),
+        Err(error) => Evidence::Unreadable {
+            problems: vec![error.to_string()],
+        },
+    }
+}

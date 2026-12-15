@@ -43,6 +43,9 @@
 //!   code, which coxd makes and keeps.
 //! - [`trace`] is the traces of a project, what its parts did step by
 //!   step and what each believed meanwhile, read into what a page draws.
+//! - [`contract`] is the contracts of a project, what its operations
+//!   are to do in each situation, read with their evidence into what a
+//!   page draws.
 //! - [`named`] is how such files of a project are found and named, and
 //!   [`refs`] what they point at on the Map and in the code.
 //! - [`media`] is the pictures and files the conversations show, kept as
@@ -66,6 +69,7 @@ pub mod agents;
 pub mod awake;
 pub mod chat;
 pub mod commands;
+pub mod contract;
 pub mod daemon;
 pub mod diagram;
 pub mod github;

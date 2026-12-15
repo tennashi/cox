@@ -62,6 +62,9 @@ pub(crate) enum Ref {
 /// paths are from.
 pub(crate) struct Atlas {
     map: Option<(String, Vocabulary)>,
+    /// The sum of the vocabulary's text, as who writes the map's states
+    /// is kept by (see [`crate::map::writers`]).
+    sum: Option<String>,
     root: PathBuf,
 }
 
@@ -81,14 +84,36 @@ impl Atlas {
                 maps.iter().find(|named| named.name == map)
             }),
         };
-        let map = named.and_then(|named| {
+        let read = named.and_then(|named| {
             let text = std::fs::read_to_string(project.join(&named.file)).ok()?;
-            Some((named.name.clone(), Vocabulary::parse(&text).ok()?))
+            let vocabulary = Vocabulary::parse(&text).ok()?;
+            Some((
+                (named.name.clone(), vocabulary),
+                crate::map::writers::sum(&text),
+            ))
         });
+        let (map, sum) = read.unzip();
         Self {
             map,
+            sum,
             root: root.to_owned(),
         }
+    }
+
+    /// For a file that is read with no map, as for a list: every
+    /// reference to the Map is drawn as its text.
+    pub fn bare(root: &Path) -> Self {
+        Self {
+            map: None,
+            sum: None,
+            root: root.to_owned(),
+        }
+    }
+
+    /// The Map the references resolve against, by its name, and the sum
+    /// of its vocabulary's text, if the project has it and it reads.
+    pub fn map(&self) -> Option<(&str, &str)> {
+        Some((self.map.as_ref()?.0.as_str(), self.sum.as_deref()?))
     }
 
     /// Whether the Map has the place `id`.
@@ -173,7 +198,7 @@ impl Atlas {
     }
 
     /// The name of the Map's node `id`, if it has it.
-    fn node(&self, id: &str) -> Option<&str> {
+    pub fn node(&self, id: &str) -> Option<&str> {
         let node = self.vocabulary()?.nodes.get(id)?;
         Some(node.name.as_str())
     }
