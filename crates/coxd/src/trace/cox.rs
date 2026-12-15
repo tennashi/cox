@@ -15,7 +15,7 @@ use super::drawn::{
     About, BandKind, Belief, Effect, Form, Held, Instant, Interval, Judged, START, Sheet,
     SheetBand, SheetMessage, SheetRow, SheetStep, Source, Verdict, Waiting,
 };
-use super::refs::Ref;
+use crate::refs::Ref;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

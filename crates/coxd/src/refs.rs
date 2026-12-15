@@ -1,25 +1,49 @@
-//! What a trace points at beside itself: the Map's nodes, lines, states
-//! and places, by their ids, and the code, by its path. A trace may point
-//! at what the Map no longer has, or at a Map the project has none of:
-//! such a reference is drawn as its text, and is never a problem of the
-//! trace, since maps drift and a project with no map still has traces.
+//! What a file of a project, as a trace or a contract, points at beside
+//! itself: the Map's nodes, lines, states and places, by their ids, and
+//! the code, by its path. It may point at what the Map no longer has, or
+//! at a Map the project has none of: such a reference is drawn as its
+//! text, and is never a problem of the file, since maps drift and a
+//! project with no map still has traces and contracts.
 
 use std::path::{Path, PathBuf};
 
 use cox_core::address::percent_encoded;
 use cox_editor::map::vocabulary::Vocabulary;
-use serde::Deserialize;
-
-use super::drawn::{Link, Place};
+use serde::{Deserialize, Serialize};
 
 /// How many colours the Trace page has for places, as the Map page has:
 /// more places share them.
 const PLACES: usize = 8;
 
-/// A reference as a trace says it.
+/// Where an actor runs: what fails as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    /// Which of the page's `--place-<n>` colours it has: the one the Map
+    /// page gives the place, for one on the map the trace names.
+    pub colour: usize,
+    pub on_map: bool,
+}
+
+/// A reference, resolved: its text, and where it goes on the stage, as
+/// `cox://map/#use:app/orders` or `cox://open/<absolute path>#L88`. The
+/// phone shows the text alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Link {
+    pub text: String,
+    /// None for what is missing, and for a state or a place the Map has:
+    /// the Map page opens at a node, and has no address for those.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    /// It names an id the Map does not have, or there is no Map.
+    pub missing: bool,
+}
+
+/// A reference as a file says it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Ref {
+pub(crate) enum Ref {
     /// A node of the Map, by id.
     Node(String),
     /// A line of the Map, by the nodes it is from and to.
@@ -28,23 +52,23 @@ pub(super) enum Ref {
     State(String),
     /// A place of the Map, by id.
     Place(String),
-    /// A file, from the folder that holds the trace's `traces`, and a
-    /// line of it after a `:`, if it names one.
+    /// A file, from the folder that holds the file's folder, as
+    /// `traces`, and a line of it after a `:`, if it names one.
     Code(String),
 }
 
-/// What a trace's references resolve against: the vocabulary of the Map
+/// What a file's references resolve against: the vocabulary of the Map
 /// it names, if the project has it and it reads, and the folder its code
 /// paths are from.
-pub(super) struct Atlas {
+pub(crate) struct Atlas {
     map: Option<(String, Vocabulary)>,
     root: PathBuf,
 }
 
 impl Atlas {
-    /// For a trace of the project in `folder`, kept by `repository`, if
+    /// For a file of the project in `folder`, kept by `repository`, if
     /// by one, that names the Map `map`, or else the project's first,
-    /// and whose code paths are from `root`. A repository's trace names
+    /// and whose code paths are from `root`. A repository's file names
     /// a map of its repository without the repository's name, as a chat
     /// working there does.
     pub fn of(folder: &Path, map: Option<&str>, repository: Option<&str>, root: &Path) -> Self {
@@ -75,7 +99,7 @@ impl Atlas {
 
     /// The place `id`: its name and colour as the Map has them, or else
     /// its id and a colour after the Map's, by where it is in
-    /// `elsewhere`, the trace's places the Map has none of.
+    /// `elsewhere`, the file's places the Map has none of.
     pub fn place(&self, id: &str, elsewhere: &[String]) -> Place {
         let on_map = self.vocabulary().and_then(|map| {
             // The Map page colours its places in the order of their ids.
@@ -101,7 +125,7 @@ impl Atlas {
     }
 
     /// `reference` as the page draws it: named as the Map names it, and
-    /// going there, for a node or a line, or as the trace wrote it when
+    /// going there, for a node or a line, or as the file wrote it when
     /// the Map has none of it. A state or a place is its name alone: the
     /// Map page's address opens nodes, and one that named neither would
     /// land at the map's top as if it led somewhere.
