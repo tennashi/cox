@@ -91,7 +91,7 @@ pub enum Stands {
 pub(super) fn shown(
     file: &Path,
     shown: String,
-    contract: impl Fn(&str) -> Option<PathBuf>,
+    contract: impl Fn(&str) -> Option<(PathBuf, String)>,
     read: &[Hashed],
 ) -> Option<Check> {
     let text = match std::fs::read_to_string(file) {
@@ -104,7 +104,12 @@ pub(super) fn shown(
         Err(error) => return Some(Check::unreadable(shown, &error)),
     };
     let trace = check.trace != read;
-    let bytes = contract(&check.contract.name).and_then(|file| std::fs::read(file).ok());
+    // Named as `show_contract` takes it, as the check told it.
+    let found = contract(&check.contract.name);
+    let named = found
+        .as_ref()
+        .map_or_else(|| check.contract.name.clone(), |(_, name)| name.clone());
+    let bytes = found.and_then(|(file, _)| std::fs::read(file).ok());
     let stands = match bytes {
         Some(bytes) => {
             let contract = sha256(&bytes) != check.contract.sha256;
@@ -153,7 +158,7 @@ pub(super) fn shown(
     Some(Check {
         file: shown,
         stands,
-        contract: Some(check.contract.name),
+        contract: Some(named),
         is: Some(check.verdict.is),
         at: check.verdict.at.filter(|_| marks),
         reason: Some(check.verdict.reason),

@@ -340,10 +340,13 @@ fn a_history_is_taken_in_over_no_trace_cox_did_not_take_in() {
     let (file, problems) = project.refused("model", &history);
     assert_eq!(file, "traces/model.itf.json");
     assert!(problems[0].starts_with("the trace is ITF"), "{problems:?}");
-    for name in ["order.lens", "order.check", "model.itf", "runs/order", ""] {
+    for name in ["order.lens", "order.check", "model.itf", "runs/order"] {
         let (file, problems) = project.refused(name, &history);
         assert_eq!((file.as_str(), problems.len()), (name, 1), "{problems:?}");
     }
+    // A name no file can have is told in quotes, as it may be none.
+    let (file, problems) = project.refused("", &history);
+    assert_eq!((file.as_str(), problems.len()), ("``", 1), "{problems:?}");
 
     // One it took in is its own to take in again.
     let taken = project.taken("order-lost-answer", &history);

@@ -728,10 +728,18 @@ pub(crate) fn take_in(
         file,
         problems: vec![problem],
     };
+    if stem.is_empty() || stem.starts_with('.') || stem.trim() != stem {
+        return Err(refused(
+            format!("`{name}`"),
+            "a trace's name is the name of its file in `traces` without `.json`: not empty, \
+             beginning with no `.`, and with no space at its start or end"
+                .to_owned(),
+        ));
+    }
     let (Some(place), Some((_, FileForm::Cox))) = (place, traced(&file_name)) else {
         return Err(refused(
             name.to_owned(),
-            "a history is taken in as a trace of Cox's own form, `traces/<name>.json`: no              lens, no ITF, no check's file"
+            "a history is taken in as a trace of Cox's own form, `traces/<name>.json`: no lens, no ITF, no check's file"
                 .to_owned(),
         ));
     };
@@ -749,31 +757,11 @@ pub(crate) fn take_in(
     if known.is_some_and(|known| known.form != FileForm::Cox) {
         return Err(refused(
             project.shown(&known.map_or(file, |known| known.file.clone())),
-            "the trace is ITF, as a model checker wrote it: a history is taken in under              another name"
+            "the trace is ITF, as a model checker wrote it: a history is taken in under another name"
                 .to_owned(),
         ));
     }
-    let mut kept = None;
-    match std::fs::read_to_string(&file) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(refused(shown, error.to_string())),
-        Ok(text) => {
-            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
-            let taken_in = before
-                .as_ref()
-                .is_some_and(|trace| trace.pointer("/about/history").is_some());
-            kept = before
-                .as_ref()
-                .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned));
-            if !taken_in {
-                return Err(refused(
-                    shown,
-                    "the trace was not taken in from a history (it says no `about.history`):                      Cox writes over no trace it did not write. Take the history in under                      another name"
-                        .to_owned(),
-                ));
-            }
-        }
-    }
+    let kept = taken_before(&file, &shown)?;
     let files: Vec<(String, String)> = files
         .iter()
         .map(|(path, text)| (history_named(path, &place.within), text.clone()))
@@ -858,6 +846,42 @@ impl Taken {
         };
         let observed = seen(project, &self.named, read)?;
         Ok((text, observed))
+    }
+}
+
+/// The commit the trace taken in before as `file`, shown as `shown`,
+/// says it was made at, if it is there and says one.
+///
+/// # Errors
+///
+/// When `file` is there and was not taken in from a history: Cox writes
+/// over no trace a person, or another tool, wrote.
+fn taken_before(file: &Path, shown: &str) -> Result<Option<String>, Unobserved> {
+    let refused = |problem: String| Unobserved::Unreadable {
+        file: shown.to_owned(),
+        problems: vec![problem],
+    };
+    match std::fs::read_to_string(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(refused(error.to_string())),
+        Ok(text) => {
+            let before = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let taken_in = before
+                .as_ref()
+                .is_some_and(|trace| trace.pointer("/about/history").is_some());
+            if !taken_in {
+                return Err(refused(
+                    "the trace was not taken in from a history (it says no `about.history`): \
+                     Cox writes over no trace it did not write. Take the history in under \
+                     another name"
+                        .to_owned(),
+                ));
+            }
+            Ok(
+                before
+                    .and_then(|trace| trace.pointer("/about/commit")?.as_str().map(str::to_owned)),
+            )
+        }
     }
 }
 

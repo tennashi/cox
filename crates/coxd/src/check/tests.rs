@@ -716,9 +716,10 @@ fn a_trace_that_cannot_be_checked_is_refused_with_why_and_nothing_is_written() {
         Refused::Unbound {
             file: "traces/unbound.json".to_owned(),
             problems: vec!["the trace says no `contract`: add the key to it".to_owned()],
+            asked: Vec::new(),
         }
     );
-    let Refused::Unbound { file, problems } = project.refused(&of("alone")) else {
+    let Refused::Unbound { file, problems, .. } = project.refused(&of("alone")) else {
         panic!("ITF with no lens is refused otherwise");
     };
     assert_eq!(file, "traces/alone.itf.json");
@@ -728,7 +729,7 @@ fn a_trace_that_cannot_be_checked_is_refused_with_why_and_nothing_is_written() {
     );
     let unfit = project.refused(&of("unfit"));
     assert!(unfit.of_binding());
-    let Refused::Unbound { file, problems } = &unfit else {
+    let Refused::Unbound { file, problems, .. } = &unfit else {
         panic!("a binding that does not fit is refused otherwise");
     };
     assert_eq!(file, "traces/unfit.json");
@@ -1281,7 +1282,7 @@ fn a_trace_of_the_project_bound_to_a_repositorys_contract_takes_no_record_of_its
     project.checked(&of("shop/order"));
     let written = project.files();
 
-    let Refused::Unbound { file, problems } = project.refused(&of("order")) else {
+    let Refused::Unbound { file, problems, .. } = project.refused(&of("order")) else {
         panic!("the project's trace is refused otherwise");
     };
     assert_eq!(file, "traces/order.json");
@@ -1396,6 +1397,110 @@ fn files_written_at_once_in_one_process_each_end_whole() {
     // No temporary file is left behind.
     let names = project.names();
     assert!(!names.iter().any(|name| name.contains(".tmp")), "{names:?}");
+}
+
+#[test]
+fn a_history_is_taken_in_under_a_name_only_a_trace_has() {
+    let project = Project::order();
+    let before = project.files();
+    for name in ["", " order", "order ", ".order", ".."] {
+        let refused = project.refused(&history(name, &["target/histories/lost-answer.jsonl"]));
+        assert_eq!(
+            refused,
+            Refused::Unreadable {
+                file: format!("`{name}`"),
+                problems: vec![
+                    "a trace's name is the name of its file in `traces` without `.json`: not \
+                     empty, beginning with no `.`, and with no space at its start or end"
+                        .to_owned()
+                ],
+            },
+            "{name:?}"
+        );
+    }
+    assert_eq!(project.files(), before);
+    // A name with a space within is a name.
+    project.checked(&history(
+        "order lost",
+        &["target/histories/lost-answer.jsonl"],
+    ));
+    // Over a trace Cox did not take in, the message reads as one line.
+    let over = project.refused(&history(
+        "order-retry",
+        &["target/histories/lost-answer.jsonl"],
+    ));
+    assert_eq!(
+        over.to_string(),
+        "traces/order-retry.itf.json does not read:\n- the trace is ITF, as a model checker \
+         wrote it: a history is taken in under another name"
+    );
+}
+
+#[test]
+fn a_binding_of_a_fact_or_an_actor_the_trace_has_none_of_is_told_how_one_is_written() {
+    let project = Project::with(&[
+        ("contracts/order.json", CONTRACT),
+        (
+            "traces/order.json",
+            &TRACE.replace("\"of\": \"client\"", "\"of\": \"browser\""),
+        ),
+    ]);
+    let refused = project.refused(&of("order"));
+    assert!(refused.of_binding(), "{refused}");
+    let ran = super::cli::ran(&project.0, &["order".to_owned()]);
+    assert_eq!(ran.status, 2);
+    assert!(
+        ran.err.starts_with(
+            "cox: traces/order.json does not read:\n- contract.view.of: no actor `browser`"
+        ),
+        "{}",
+        ran.err
+    );
+    assert!(ran.err.ends_with(crate::trace::BINDING), "{}", ran.err);
+}
+
+#[test]
+fn a_binding_that_does_not_fit_and_what_is_asked_that_does_not_are_both_told() {
+    let project = Project::with(&[
+        ("contracts/order.json", CONTRACT),
+        (
+            "traces/order.json",
+            &TRACE.replace("\"lost-answer\": {", "\"lost-reply\": {"),
+        ),
+    ]);
+    let refused = project.refused(&given("order", "no-such", true));
+    let Refused::Unbound {
+        problems, asked, ..
+    } = &refused
+    else {
+        panic!("it is refused otherwise: {refused:?}");
+    };
+    assert_eq!((problems.len(), asked.len()), (1, 1), "{refused}");
+    let told = refused.to_string();
+    assert!(
+        told.contains(
+            "\nand what is asked does not fit the contract:\n- `no-such` is no invariant"
+        ),
+        "{told}"
+    );
+}
+
+#[test]
+fn the_contract_a_check_was_against_is_named_as_show_contract_takes_it() {
+    let project = Project::with(&[
+        ("directories/shop/contracts/order.json", CONTRACT),
+        ("directories/shop/traces/order.json", TRACE),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    let checked = project.checked(&of("shop/order"));
+    assert!(
+        checked
+            .to_string()
+            .starts_with("shop/order against the contract shop/order: "),
+        "{checked}"
+    );
+    let told = project.drawn("shop/order").check.unwrap();
+    assert_eq!(told.contract.as_deref(), Some("shop/order"));
 }
 
 /// Writes what the Traces page is told of the order runs once checked,

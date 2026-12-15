@@ -114,8 +114,13 @@ pub enum Refused {
     Unreadable { file: String, problems: Vec<String> },
     /// The trace names no contract, as the problem says, or its binding
     /// does not fit the contract it names: each with where it is in
-    /// `file`, the trace's or its lens's.
-    Unbound { file: String, problems: Vec<String> },
+    /// `file`, the trace's or its lens's; and what was asked that does
+    /// not fit the contract either, if anything was.
+    Unbound {
+        file: String,
+        problems: Vec<String>,
+        asked: Vec<String>,
+    },
     /// What was asked does not fit the contract: an invariant it has
     /// none of, one given twice or also judged by the trace's verdict, a
     /// mutation it has none of.
@@ -172,6 +177,7 @@ fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
             _ => Refused::Unbound {
                 file: carrier.clone(),
                 problems: unfit.binding,
+                asked: unfit.asked,
             },
         }
     })?;
@@ -184,6 +190,7 @@ fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
         .map_err(|problem| Refused::Unbound {
             file: carrier.clone(),
             problems: vec![problem],
+            asked: Vec::new(),
         })?;
     let records = Bound::records(&walk, &stamp, &named);
     let lines = lines(&walk);
@@ -565,6 +572,7 @@ fn unobserved(name: &str, why: Unobserved) -> Refused {
             Refused::Unbound {
                 file,
                 problems: vec![problem.to_owned()],
+                asked: Vec::new(),
             }
         }
     }
@@ -755,10 +763,17 @@ impl fmt::Display for Wrote {
 
 impl Refused {
     /// Whether how a binding is written would help: the trace says none,
-    /// or says one that does not fit.
+    /// says one that does not fit the contract, or one whose form, or
+    /// whose fact or actor, the trace does not have.
     #[must_use]
     pub fn of_binding(&self) -> bool {
-        matches!(self, Self::Unbound { .. })
+        match self {
+            Self::Unbound { .. } => true,
+            Self::Unreadable { problems, .. } => problems.iter().any(|problem| {
+                problem.starts_with("contract.") || problem.starts_with("contract:")
+            }),
+            _ => false,
+        }
     }
 }
 
@@ -788,9 +803,18 @@ impl fmt::Display for Refused {
                 write!(f, "{file} does not read:")?;
                 listed(f, problems)
             }
-            Self::Unbound { file, problems } => {
+            Self::Unbound {
+                file,
+                problems,
+                asked,
+            } => {
                 write!(f, "{file} does not bind the trace to a contract:")?;
-                listed(f, problems)
+                listed(f, problems)?;
+                if asked.is_empty() {
+                    return Ok(());
+                }
+                write!(f, "\nand what is asked does not fit the contract:")?;
+                listed(f, asked)
             }
             Self::Asked { problems } => {
                 write!(f, "what is asked does not fit the contract:")?;

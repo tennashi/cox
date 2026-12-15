@@ -70,13 +70,14 @@ fn file_named<'f>(all: &'f [File], name: &str, repository: Option<&str>) -> Opti
 }
 
 /// The file of the contract a trace of a place of `repository` names
-/// `name`, if the project has one.
+/// `name`, if the project has one, and its name as `show_contract` takes
+/// it.
 pub(crate) fn path_named(
     project: &Project,
     name: &str,
     repository: Option<&str>,
-) -> Option<PathBuf> {
-    file_named(&named(project), name, repository).map(|file| file.path.clone())
+) -> Option<(PathBuf, String)> {
+    file_named(&named(project), name, repository).map(|file| (file.path.clone(), file.name.clone()))
 }
 
 /// The contract a trace of a place of `repository` names `name`.
