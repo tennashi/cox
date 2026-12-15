@@ -58,3 +58,15 @@ jobs:
         run: |
           cargo xtask bundle
           codesign --verify --deep --strict target/debug/Cox.app
+
+  # `cox-check` is for a machine that has nothing of the window. This one
+  # has Rust and a C compiler only: no library gpui links, no cmake, no CEF.
+  cox-check:
+    runs-on: ubuntu-latest
+    container: rust:1-slim-bookworm
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build cox-check and check the fixtures' traces with it
+        run: cargo test --locked -p coxd --test cox_check
