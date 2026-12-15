@@ -205,7 +205,7 @@ impl Measured {
 }
 
 /// What each item of a contract watches: files and folders, from the
-/// top of the checkout it is measured in.
+/// top of the checkout it is measured in, and [`TOP`] for all of it.
 #[derive(Debug, Default)]
 pub(super) struct Watch {
     items: BTreeMap<Item, BTreeSet<String>>,
@@ -215,6 +215,9 @@ pub(super) struct Watch {
     /// measured in, as written: not watched.
     pub outside: BTreeSet<String>,
 }
+
+/// The top of the checkout, as a path from it.
+const TOP: &str = ".";
 
 impl Watch {
     /// An item watches the contract's `paths`, its own, the file a
@@ -264,11 +267,11 @@ impl Watch {
             .strip_prefix("./")
             .unwrap_or(path)
             .trim_end_matches('/');
-        let tidy = if tidy == "." { "" } else { tidy };
+        let tidy = if tidy.is_empty() { TOP } else { tidy };
         let within = if from.is_empty() {
             Some(tidy)
         } else if tidy == from.trim_end_matches('/') {
-            Some("")
+            Some(TOP)
         } else {
             tidy.strip_prefix(from)
         };
@@ -294,7 +297,7 @@ impl Watch {
 
 /// Whether `file` is `watched`, or in it.
 fn under(file: &str, watched: &str) -> bool {
-    watched.is_empty()
+    watched == TOP
         || file == watched
         || file
             .strip_prefix(watched)
@@ -411,6 +414,7 @@ fn looked(
 /// one order: a file's with its size and time.
 fn lines<'w>(checkout: &'w Checkout, watch: &'w Watch) -> impl Iterator<Item = String> + 'w {
     watch.all.iter().flat_map(|path| {
+        let path = if path == TOP { "" } else { path };
         ignore::WalkBuilder::new(checkout.top.join(path))
             .hidden(false)
             .require_git(false)
@@ -550,11 +554,7 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     // Git is given each path as it is written, not as a pattern, and is
     // kept from refreshing its index as `status` would: the index is of
     // the stamp, and the page would be told again for Cox's own asking.
-    let paths: Vec<&str> = watch
-        .all
-        .iter()
-        .map(|path| if path.is_empty() { "." } else { path })
-        .collect();
+    let paths: Vec<&str> = watch.all.iter().map(String::as_str).collect();
     let with_paths = |args: &[&str]| -> Vec<String> {
         ["--no-optional-locks", "--literal-pathspecs"]
             .into_iter()
