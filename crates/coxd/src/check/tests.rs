@@ -1105,3 +1105,48 @@ fn the_command_line_ends_as_the_verdict_is_and_says_a_refusal_apart() {
         (0, format!("{}\n", cli::USAGE), "")
     );
 }
+
+/// Writes what the Traces page is told of the order runs once checked,
+/// for the page's author to draw from without a Cox running:
+///
+/// ```sh
+/// COX_TRACE_DUMP=<folder> cargo test -p coxd check::tests::dump -- --ignored
+/// ```
+#[test]
+#[ignore = "writes files for the page's author, where COX_TRACE_DUMP says"]
+fn dump_what_the_page_is_told_of_checked_traces() {
+    let into = PathBuf::from(std::env::var("COX_TRACE_DUMP").unwrap());
+    std::fs::create_dir_all(&into).unwrap();
+    let project = Project::order();
+    project.write("traces/order-commit-lost.json", TRACE);
+    project.checked(&of("order-retry"));
+    project.checked(&of("order-commit-lost"));
+    project.checked(&given("order-held", "one-order-per-key", true));
+    project.checked(&history(
+        "order-lost-answer",
+        &["target/histories/lost-answer.jsonl"],
+    ));
+    project.checked(&history(
+        "order-late-retry",
+        &["target/histories/late-retry.jsonl"],
+    ));
+    let write = |name: &str, file: &str| {
+        let told = crate::trace::told(&project.0, name, None);
+        let json = serde_json::to_string_pretty(&told).unwrap();
+        std::fs::write(into.join(file), json).unwrap();
+    };
+    for name in [
+        "order-retry",
+        "order-commit-lost",
+        "order-held",
+        "order-late-retry",
+    ] {
+        write(name, &format!("{name}.json"));
+    }
+    // One whose contract changed since.
+    project.write(
+        "contracts/order.json",
+        &CONTRACT.replace("Place an order", "Order"),
+    );
+    write("order-lost-answer", "order-lost-answer.json");
+}

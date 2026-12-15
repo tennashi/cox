@@ -361,6 +361,7 @@ ol {
   display: grid;
   grid-template:
     "verdict verdict" auto
+    "check check" auto
     "tl detail" minmax(0, 1fr)
     "scrub detail" auto / minmax(0, 1fr) 384px;
 }
@@ -408,6 +409,76 @@ ol {
   background: repeating-linear-gradient(135deg, var(--unknown-fill) 0 6px, transparent 6px 12px);
 }
 .verdict.v-none {
+  color: var(--dim);
+}
+
+/* The check against the contract, under the trace's own verdict: a
+   second judge's word, said smaller. One that is out of date keeps its
+   words and loses its color. */
+.check {
+  grid-area: check;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  font-size: 12.5px;
+}
+.check[hidden] {
+  display: none;
+}
+.check .against {
+  flex: none;
+  color: var(--dim);
+}
+.check .against b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.check .why {
+  flex: 1;
+  min-width: 0;
+  max-width: 110ch;
+}
+.check .stands {
+  flex: none;
+  color: var(--unknown);
+}
+.check .go {
+  flex: none;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.check .go:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.check.v-conformant {
+  border-left-color: var(--ok);
+}
+.check.v-non_conformant {
+  border-left-color: var(--failed);
+  background: var(--failed-tint);
+}
+.check.v-inconclusive {
+  border-left-color: var(--unknown);
+}
+.check.out {
+  border-left-color: var(--border-strong);
+  background: none;
+}
+.check.out .chip {
+  color: var(--dim);
+  border-color: var(--border-strong);
+  border-style: dashed;
+  background: none;
+}
+.check.out .why {
   color: var(--dim);
 }
 
@@ -581,11 +652,13 @@ ol {
 }
 .g.m-lost,
 .g.m-differs,
-.g.m-overdue {
+.g.m-overdue,
+.g.m-breach {
   color: var(--failed);
 }
 .g.m-unknown,
-.g.m-unsure {
+.g.m-unsure,
+.g.m-doubt {
   color: var(--unknown);
 }
 .g.m-verdict.v-conformant {
@@ -966,21 +1039,40 @@ ol {
 }
 .mark.m-lost,
 .mark.m-differs,
-.mark.m-overdue {
+.mark.m-overdue,
+.mark.m-breach {
   border-color: var(--failed);
   background: var(--failed-tint);
 }
 .mark.m-lost .g,
 .mark.m-differs .g,
 .mark.m-overdue .g,
+.mark.m-breach .g,
 .mark.m-verdict.v-non_conformant .g {
   color: var(--failed);
 }
-.mark.m-unknown {
+.mark.m-unknown,
+.mark.m-doubt {
   border-color: var(--unknown);
 }
 .mark.m-unknown .g,
+.mark.m-doubt .g,
 .mark.m-verdict.v-inconclusive .g {
+  color: var(--unknown);
+}
+/* What the check found at the step, in its own words. */
+.found {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.found.v-non_conformant .g {
+  color: var(--failed);
+}
+.found.v-inconclusive .g {
   color: var(--unknown);
 }
 .mark.m-commit .g {
@@ -1229,6 +1321,7 @@ span.see {
     padding-bottom: 54px;
     grid-template:
       "verdict" auto
+      "check" auto
       "tl" minmax(0, 1fr)
       "scrub" auto / minmax(0, 1fr);
   }
@@ -1243,6 +1336,25 @@ span.see {
     flex-basis: 100%;
   }
   .verdict .go {
+    margin-left: auto;
+  }
+  .check {
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    padding: 6px 12px 6px 8px;
+    font-size: 12px;
+  }
+  .check .why,
+  .check .stands {
+    flex-basis: 100%;
+  }
+  .check .why {
+    order: 3;
+  }
+  .check .stands {
+    order: 4;
+  }
+  .check .go {
     margin-left: auto;
   }
   .tl {
