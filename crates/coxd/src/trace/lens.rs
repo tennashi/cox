@@ -341,6 +341,7 @@ pub(super) fn apply(lens: &Lens, itf: &Itf) -> Result<Sheet, Vec<String>> {
         messages,
         loops_to: itf.loops_to,
         binding: lens.binding.clone(),
+        pattern: None,
     })
 }
 

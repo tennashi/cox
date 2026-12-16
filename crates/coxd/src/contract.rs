@@ -56,7 +56,9 @@ use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-pub(crate) use self::bound::{Bound, Stamp, Unbound, bound, path_named};
+pub(crate) use self::bound::{
+    Bound, OfPattern, Patternless, Stamp, Unbound, bound, of_pattern, path_named,
+};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
@@ -70,9 +72,11 @@ pub use self::evidence::{Baseline, Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Misplaced, Why};
 pub use self::judge::Given;
-pub(crate) use self::judge::{Unfit, Walk};
+pub(crate) use self::judge::{Unfit, Walk, millis, span};
 pub use self::recovery::By;
+pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
+pub(crate) use self::table::{MutationSaid, id_wrong};
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::refs::{Atlas, Link};
@@ -168,11 +172,30 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
 - `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
 - `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
-- `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history) is never watched.
+- `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history, a run of a model) is never watched.
 - Every path is written from the folder that holds `contracts`: `paths`, a rule's or an invariant's `paths`, a mutation's `at`, and `{"code"}` in `see`. A contract of the project's folder says the `repository` it is measured in, and writes that repository's files as `directories/<repository>/src/orders/`; a repository's own contract writes `src/orders/`. What is watched, and the files that made a record stale, are told as written. A path written from the repository's top by mistake is not read, and is told with what to write instead.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
 - Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
+
+A contract of a verification pattern says only what its own code decides, and Cox writes out the states, the events, the rules, the invariant and the way out. The one there is, `idempotent-retry`, is a request sent again until it is answered, whose work is to be done once. Use it for such a request instead of writing the table:
+
+{
+  "pattern": "idempotent-retry",
+  "title": "Place an order",
+  "paths": ["src/orders/"],
+  "operation": "POST /orders",
+  "client": { "id": "client", "name": "Shop page", "place": "browser", "gives_up": "10s" },
+  "server": { "id": "api", "name": "Orders API", "place": "server", "keeps": "24h", "replays": "any" },
+  "effects": [{ "id": "order", "name": "Order", "effect": "commit" },
+              { "id": "receipt", "name": "Receipt email", "effect": "irreversible" }],
+  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+}
+
+- `gives_up`: how long the client waits before it sends the request again. `keeps`: how long the server keeps its answer. `replays`: which kept answer a resend is given, as the code does it: `any`, `undelivered` (only one the server saw was not delivered) or `never`.
+- `effects`: what one request makes, with `times` when it is more than one; the first is the contract's state. `faults`: what the code must survive, of `request_lost`, `answer_lost_closed` (the server sees the client gone), `answer_lost_silent` (the connection still looks open to it), `request_late` (handled after the client gave it up), `request_twice` and `resend_late` (handled again when the answer is no longer kept; it needs a lost answer listed too). Each is an invariant of its own, as `survives-answer-lost-silent`. One left out is taken for granted not to happen, and the page says so: ask the human.
+- `about`, `repository`, `map`, `see` and `mutations` are as above; `protects` names an item by the id the page shows, as `resend-after-run`, `effects-once` or `resend-in-time`.
+- `check_model`, or `cox --check <contract> --model`, tries each fault on the pattern's model, before there is code, and writes a run of each as a trace: no evidence. `cox --check <contract> --test-helper <file.ts>` writes the helper that plays the client and the network against the real server in the project's tests, and writes each run as a history for `check_trace`.
 
 Evidence, `contracts/<name>.evidence.json`:
 

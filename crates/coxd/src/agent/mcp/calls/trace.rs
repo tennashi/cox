@@ -13,6 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
+use crate::pattern::{Drawn, Holds};
 use crate::trace::{
     Band, BandKind, Cell, Check, Effect, FORMAT, Form, Is, Judged, Mark, Row, Source, Stands, Step,
     Told, Trace,
@@ -225,6 +226,9 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
     if let Some(check) = &trace.check {
         let _ = write!(text, "\n{}", checked(check));
     }
+    if let Some(drawn) = &trace.pattern {
+        let _ = write!(text, "\n{}", of_pattern(drawn));
+    }
     let _ = write!(text, "\n{}", drawn_as(trace));
     let marked: Vec<(usize, &Step)> = trace
         .steps
@@ -281,6 +285,55 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
         );
     }
     let _ = write!(text, "\n{}", at_step(trace, step));
+    text
+}
+
+/// What a run of a pattern came to, as its page says it: the run in one
+/// sentence, the effects there are too many of, and what is taken for
+/// granted, what did not hold first.
+fn of_pattern(drawn: &Drawn) -> String {
+    let mut text = format!(
+        "A run of the pattern {}, of the contract {}: {}",
+        drawn.name, drawn.contract, drawn.headline
+    );
+    for effect in drawn.effects.iter().filter(|effect| effect.over) {
+        let _ = write!(
+            text,
+            "\n- {}: {} made, where one request makes {}{}",
+            effect.name,
+            effect.actual,
+            effect.expected,
+            if effect.irreversible {
+                ", and it cannot be taken back"
+            } else {
+                ""
+            }
+        );
+    }
+    let taken = |stands: Holds| {
+        drawn
+            .assumed
+            .iter()
+            .filter(move |taken| taken.stands == stands)
+    };
+    for (stands, head) in [
+        (Holds::Broken, "Taken for granted, and not so in this run:"),
+        (
+            Holds::Assumed,
+            "Taken for granted, and not shown by this run:",
+        ),
+    ] {
+        if taken(stands).next().is_some() {
+            let _ = write!(text, "\n{head}");
+        }
+        for taken in taken(stands) {
+            let _ = write!(text, "\n- {}", taken.says);
+            if !taken.at.is_empty() {
+                let at: Vec<String> = taken.at.iter().map(usize::to_string).collect();
+                let _ = write!(text, " It was broken at step {}.", at.join(", "));
+            }
+        }
+    }
     text
 }
 

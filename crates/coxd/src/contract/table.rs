@@ -5,12 +5,14 @@
 //! contract has none of. What follows from the table alone is here too:
 //! which situations its rules reach.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::recovery::{self, By, Deadline, Via};
+use crate::pattern;
 use crate::refs::Ref;
 
 /// How many cells two rules both decide are named in the problem.
@@ -323,10 +325,12 @@ pub(super) fn file_of(at: &str) -> &str {
 /// reads whatever the order of its keys and the spaces between: what a
 /// record's freshness compares with the file as it was at the record's
 /// commit. It is loose: of a file that does not read as a contract,
-/// what it can find, and nothing of what is no JSON.
+/// what it can find, and nothing of what is no JSON. The items of a
+/// pattern's contract are those it is expanded to.
 pub(super) fn written(text: &str) -> BTreeMap<String, String> {
     let mut all = BTreeMap::new();
-    let Ok(Value::Object(contract)) = serde_json::from_str::<Value>(text) else {
+    let text = pattern::expanded(text).unwrap_or(Cow::Borrowed(text));
+    let Ok(Value::Object(contract)) = serde_json::from_str::<Value>(&text) else {
         return all;
     };
     for list in ["rules", "invariants", "recovery", "mutations"] {
@@ -497,9 +501,9 @@ struct PathSaid {
     see: Vec<Ref>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct MutationSaid {
+pub(crate) struct MutationSaid {
     id: String,
     breaks: String,
     at: Option<String>,
@@ -507,7 +511,7 @@ struct MutationSaid {
     fail: Vec<String>,
 }
 
-/// Reads a contract's text.
+/// Reads a contract's text, whole or of a pattern.
 ///
 /// # Errors
 ///
@@ -517,8 +521,9 @@ struct MutationSaid {
     reason = "each part of the file, in the order it is written"
 )]
 pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
-    let said: Said = serde_json::from_str(text).map_err(|error| vec![error.to_string()])?;
-    let written = written(text);
+    let text = pattern::expanded(text)?;
+    let said: Said = serde_json::from_str(&text).map_err(|error| vec![error.to_string()])?;
+    let written = written(&text);
     let mut reading = Reading::default();
 
     let states = reading.named("states", said.states);
@@ -669,7 +674,7 @@ pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
             .and_then(|within| match Deadline::parse(within) {
                 Ok(deadline) => Some(deadline),
                 Err(why) => {
-                    reading.problems.push(format!("{place}: {why}"));
+                    reading.problems.push(format!("{place}: within is {why}"));
                     None
                 }
             });
@@ -854,18 +859,20 @@ fn words<'w>(words: impl Iterator<Item = &'w str>) -> String {
         .join(", ")
 }
 
+/// What is wrong with the form of the id `id`, if anything.
+pub(crate) fn id_wrong(id: &str) -> Option<String> {
+    let fine = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    (!fine).then(|| format!("the id `{id}` is not letters, digits, `-`, `_` and `.` alone"))
+}
+
 impl Reading {
     /// Checks the form of an id.
     fn id(&mut self, place: &str, id: &str) {
-        let fine = !id.is_empty()
-            && id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-        if !fine {
-            self.problems.push(format!(
-                "{place}: the id `{id}` is not letters, digits, `-`, `_` and `.` alone"
-            ));
-        }
+        self.problems
+            .extend(id_wrong(id).map(|why| format!("{place}: {why}")));
     }
 
     fn named(&mut self, list: &str, said: Vec<NamedSaid>) -> Vec<Named> {

@@ -9,6 +9,7 @@ use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
 mod bound;
+mod pattern;
 
 const ORDER: &str = include_str!("fixtures/order.json");
 const EVIDENCE_OF_ORDER: &str = include_str!("fixtures/order.evidence.json");
@@ -1855,8 +1856,8 @@ fn an_item_a_situation_and_a_cell_are_found_by_what_names_them() {
     assert_eq!(contract.ids().len(), 23);
 }
 
-/// The JSON the format gives as examples: the contract, then its
-/// evidence.
+/// The JSON the format gives as examples: the contract, one of a
+/// pattern, then the first one's evidence.
 fn examples() -> Vec<&'static str> {
     FORMAT
         .split("\n\n")
@@ -1867,10 +1868,13 @@ fn examples() -> Vec<&'static str> {
 #[test]
 fn the_format_s_examples_read_as_it_says() {
     let examples = examples();
-    assert_eq!(examples.len(), 2);
+    let [order, of_pattern, evidence] = examples.as_slice() else {
+        panic!("the format has two contracts and the evidence of one: {examples:?}");
+    };
     let project = Project::with(&[
-        ("contracts/order.json", examples[0]),
-        ("contracts/order.evidence.json", examples[1]),
+        ("contracts/order.json", order),
+        ("contracts/place-order.json", of_pattern),
+        ("contracts/order.evidence.json", evidence),
         ("src/orders/service.ts", "one\n"),
     ]);
     let contract = project.drawn("order");
@@ -1900,6 +1904,11 @@ fn the_format_s_examples_read_as_it_says() {
     assert_eq!(contract.summary.targets, 5);
     assert_eq!(contract.summary.unverified, Some(4));
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
+    // What the format says a mutation of the other protects.
+    let of_pattern = project.drawn("place-order");
+    for id in ["resend-after-run", "effects-once", "resend-in-time"] {
+        assert!(of_pattern.ids().contains(&id), "{id}");
+    }
     assert_eq!(contract.summary.mutations.unwrap().killed, 1);
     assert_eq!(
         contract.mutations[0].records[0].caught,

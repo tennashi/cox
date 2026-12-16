@@ -367,5 +367,6 @@ pub(super) fn alone(itf: &Itf) -> Sheet {
         messages: Vec::new(),
         loops_to: itf.loops_to,
         binding: None,
+        pattern: None,
     }
 }

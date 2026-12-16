@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::contract::table;
-use crate::trace::{Seen, Verdict, ViewWords, Words};
+use crate::trace::{Judges, Seen, Verdict, ViewWords, Words};
 
 const ORDER: &str = include_str!("../fixtures/order.json");
 
@@ -68,6 +68,8 @@ impl Run {
                 clock: Clock::Millis,
                 verdict: None,
                 commit: None,
+                of_the_model: false,
+                judges: Judges::Requests,
                 status: None,
                 within: PathBuf::new(),
                 repository: None,

@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::Deserialize;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::{Deserialize, Serialize};
 
 use super::checked::Hashed;
 use super::drawn::{BandKind, Belief, Held, Sheet, Verdict, unordered};
@@ -148,9 +148,9 @@ struct TellingSaid {
 }
 
 /// One text, or a list of them.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
-pub(super) enum Labels {
+pub(crate) enum Labels {
     One(String),
     Many(Vec<String>),
 }
@@ -381,12 +381,29 @@ pub(crate) struct Observed {
     pub verdict: Option<Verdict>,
     /// The commit the trace says it was made at.
     pub commit: Option<String>,
+    /// It is a run a pattern's model made of the contract it is checked
+    /// against, so that it shows nothing of the code.
+    pub of_the_model: bool,
+    pub judges: Judges,
     /// ITF's `#meta.status`, as Quint wrote it.
     pub status: Option<String>,
     /// The folder that holds its `traces`, and its repository, if any:
     /// where its binding's contract is looked for first.
     pub within: PathBuf,
     pub repository: Option<String>,
+}
+
+/// What of a run can be judged by its contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Judges {
+    /// Each request of the asking party, as the cell it is.
+    #[default]
+    Requests,
+    /// What the run's own verdict says of invariants, and no request:
+    /// what happened to them is no cell of the contract.
+    Verdict,
+    /// Nothing, and why: the run is of another world than the contract's.
+    Nothing { why: String, at: Option<usize> },
 }
 
 impl Observed {

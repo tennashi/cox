@@ -10,12 +10,15 @@
 //! contract's record of a target several bindings met is the strictest
 //! of theirs. The command line (`cox --check`, see [`cli`]) and the
 //! agent's `check_trace` and `record_mutation` call [`trace`] and
-//! [`mutation`] alike.
+//! [`mutation`] alike. What a pattern gives a contract of it beyond the
+//! check, the runs of its model and a test helper, is written by
+//! [`model`] and [`test_helper`].
 //!
 //! A refusal writes nothing. What is written is a function of the files
 //! read: the same check again changes no byte.
 
 pub mod cli;
+mod model;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -24,6 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use self::model::{Modelled, model, test_helper};
 pub use crate::contract::{Baseline, Given, Outcome};
 use crate::contract::{Bound, Key, New, Replaced, Stamp, Unbound, Unfit, Walk, replaced_keeping};
 use crate::named::Project;
@@ -79,6 +83,9 @@ pub struct Checked {
     took: Option<(Vec<String>, usize, Vec<String>)>,
     /// What was found through each binding, in the trace's order.
     through: Vec<Told>,
+    /// The trace is a run of its contract's own model, so that nothing
+    /// was recorded.
+    of_the_model: bool,
     /// The files written, or found as they would have been written, in
     /// the order they were.
     pub wrote: Vec<Wrote>,
@@ -154,8 +161,12 @@ pub enum Refused {
     },
     /// What was asked does not fit the contract: an invariant it has
     /// none of, one given twice or also judged by the trace's verdict, a
-    /// mutation it has none of.
+    /// mutation it has none of, or a model, when it is of no pattern.
     Asked { problems: Vec<String> },
+    /// The model could not be tried: why, with what Quint printed.
+    Model { problem: String },
+    /// A file that is there is not Cox's to write over: which, and why.
+    InTheWay { file: String, why: String },
     /// The disk refused: what, and why.
     Io { file: String, error: String },
     /// A file of the trace changed between the check's reading it and
@@ -227,7 +238,12 @@ fn found(folder: &Path, asked: &TraceAsked) -> Result<Found, Refused> {
             .filter(|((of, _), _)| **of == at)
             .map(|((_, walk), who)| (who.as_deref(), walk))
             .collect();
-        let records = contract.records(&walks, &stamp, &named);
+        // A run of the contract's own model shows nothing of the code.
+        let records = if first.of_the_model {
+            Vec::new()
+        } else {
+            contract.records(&walks, &stamp, &named)
+        };
         parts.push((named, records));
     }
     let told = (walks.iter().zip(&contracts.of).zip(&who))
@@ -628,6 +644,7 @@ impl Found {
             verdict: verdict.is,
             at: verdict.at,
             reason: verdict.reason,
+            of_the_model: self.observed.first().of_the_model,
             took: self
                 .taken
                 .map(|(taken, _)| (taken.from().to_vec(), taken.steps(), taken.notes().to_vec())),
@@ -1060,6 +1077,13 @@ impl fmt::Display for Checked {
             }
             told.listed(f)?;
         }
+        if self.of_the_model {
+            writeln!(
+                f,
+                "  It is a run of the contract's own model, which shows nothing of the code: no \
+                 record of it is kept."
+            )?;
+        }
         // The trace taken in is told above.
         let rest = usize::from(self.took.is_some());
         for wrote in self.wrote.iter().skip(rest) {
@@ -1184,7 +1208,10 @@ impl fmt::Display for Refused {
                 write!(f, "what is asked does not fit the contract:")?;
                 listed(f, problems)
             }
-            Self::Io { file, error } => write!(f, "{file}: {error}"),
+            Self::Model { problem } => write!(f, "the model was not tried: {problem}"),
+            Self::Io { file, error: why } | Self::InTheWay { file, why } => {
+                write!(f, "{file}: {why}")
+            }
             Self::Changed { file } => write!(
                 f,
                 "{file} changed while it was checked, and nothing was written: run the check \

@@ -5,6 +5,10 @@
 //! their lines were, in an order that each actor's own lines and the
 //! messages allow, by time between.
 //!
+//! A run of a pattern is written the same way, an event a line: its
+//! header says `run_of`, and its events say which actor takes them and
+//! which messages they are about (see [`pattern::acts`]).
+//!
 //! Nothing here reads a file or knows a project: the same lines give the
 //! same text.
 
@@ -18,6 +22,7 @@ use serde_json::{Map, Value};
 
 use super::cox::Moment;
 use super::drawn::Instant;
+use crate::pattern::{self, RUN_OF};
 
 /// A JSON object's keys in the order they were written, each with its
 /// value's text as it was written: what is copied into the trace is
@@ -113,7 +118,7 @@ pub(super) fn read(files: &[(String, String)]) -> Result<History, Vec<String>> {
                     continue;
                 }
             };
-            if said.contains_key("actors") {
+            if said.contains_key("actors") || said.contains_key(RUN_OF) {
                 headers.push((format!("{name}:{number}"), (*line).to_owned()));
                 continue;
             }
@@ -130,8 +135,8 @@ pub(super) fn read(files: &[(String, String)]) -> Result<History, Vec<String>> {
             .ok(),
         [] => {
             problems.push(
-                "no line is the header: a Cox trace's head, with `actors` and no `steps`, as \
-                 the history's first line"
+                "no line is the header: a Cox trace's head, with `actors` and no `steps`, or a \
+                 run's, with `run_of` and no `events`, as the history's first line"
                     .to_owned(),
             );
             None
@@ -139,7 +144,7 @@ pub(super) fn read(files: &[(String, String)]) -> Result<History, Vec<String>> {
         several => {
             let at: Vec<&str> = several.iter().map(|(at, _)| at.as_str()).collect();
             problems.push(format!(
-                "a history has one header, the line with `actors`: {} have",
+                "a history has one header, the line with `actors` or `run_of`: {} have",
                 at.join(" and ")
             ));
             None
@@ -191,8 +196,12 @@ pub(super) fn read(files: &[(String, String)]) -> Result<History, Vec<String>> {
 )]
 fn head(line: &str) -> Result<(Vec<(String, String)>, Vec<(String, String)>), String> {
     let Keys(mut head) = serde_json::from_str(line).map_err(|error| error.to_string())?;
-    if head.iter().any(|(key, _)| key == "steps") {
-        return Err("the header has no `steps`: each step is a line of its own".to_owned());
+    for (list, one) in [("steps", "step"), ("events", "event")] {
+        if head.iter().any(|(key, _)| key == list) {
+            return Err(format!(
+                "the header has no `{list}`: each {one} is a line of its own"
+            ));
+        }
     }
     let about = match head.iter().find(|(key, _)| key == "about") {
         None => {
@@ -236,6 +245,17 @@ fn step(file: usize, number: usize, text: &str, said: &Map<String, Value>) -> Re
             Some((at, at))
         }
     };
+    if let Some(acts) = pattern::acts(said) {
+        return Ok(Line {
+            file,
+            number,
+            text: text.trim().to_owned(),
+            by: acts.by.map(str::to_owned),
+            at,
+            sends: acts.sends,
+            takes: acts.takes,
+        });
+    }
     let text_of = |key: &str| said.get(key).and_then(Value::as_str).map(str::to_owned);
     let sends = said.get("sends").and_then(Value::as_array);
     Ok(Line {
@@ -348,6 +368,15 @@ impl History {
             .any(|(key, value)| key == "commit" && value.starts_with('"'))
     }
 
+    /// What the trace calls the list of its lines.
+    fn list(&self) -> &'static str {
+        if self.head.iter().any(|(key, _)| key == RUN_OF) {
+            "events"
+        } else {
+            "steps"
+        }
+    }
+
     /// The trace's text: the header as it was written, with where it was
     /// taken in from as `about.history`, and `commit` as `about.commit`
     /// unless the header says one, then the steps, one a line.
@@ -376,10 +405,11 @@ impl History {
             let value = if key == "about" { &about } else { value };
             lines.push(format!("  {}: {value},", Value::from(key.as_str())));
         }
+        let key = self.list();
         match self.steps.split_last() {
-            None => lines.push("  \"steps\": []".to_owned()),
+            None => lines.push(format!("  \"{key}\": []")),
             Some((last, steps)) => {
-                lines.push("  \"steps\": [".to_owned());
+                lines.push(format!("  \"{key}\": ["));
                 lines.extend(steps.iter().map(|step| format!("    {step},")));
                 lines.push(format!("    {last}"));
                 lines.push("  ]".to_owned());

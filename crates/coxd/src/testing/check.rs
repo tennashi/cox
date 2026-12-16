@@ -8,9 +8,13 @@ use std::process::Output;
 use super::TempDir;
 use crate::check::cli::Program;
 
-/// The order contract, the lens of its model's runs, two runs Quint
+/// A contract of a pattern, the order contract, the lens of its model's runs, two runs Quint
 /// wrote, and two histories, not yet taken in.
 const FILES: &[(&str, &str)] = &[
+    (
+        "contracts/place-order.json",
+        include_str!("../pattern/fixtures/place-order.json"),
+    ),
     (
         "contracts/order.json",
         include_str!("../contract/fixtures/order.json"),
@@ -49,6 +53,8 @@ const LINES: &[(&str, i32)] = &[
     ("order-held --holds one-order-per-key", 3),
     ("order --mutation skip-key-lookup survived", 0),
     ("order-lost", 2),
+    ("place-order --test-helper test/retry.ts", 0),
+    ("order --model", 2),
     ("order-retry --json", 2),
     ("", 2),
     ("--help", 0),

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::binding::{BindingsSaid, Labels};
@@ -26,7 +26,7 @@ struct Trace {
     about: AboutSaid,
     map: Option<String>,
     #[serde(default)]
-    time: Clock,
+    time: TimeSaid,
     actors: Vec<Actor>,
     facts: Vec<Fact>,
     #[serde(default)]
@@ -37,10 +37,10 @@ struct Trace {
 }
 
 /// Where a trace is from, as a trace or a lens says it.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AboutSaid {
-    source: Option<Source>,
+pub(crate) struct AboutSaid {
+    pub source: Option<Source>,
     cause: Option<String>,
     commit: Option<String>,
     made: Option<String>,
@@ -50,7 +50,7 @@ pub(super) struct AboutSaid {
 }
 
 impl AboutSaid {
-    pub fn about(&self) -> About {
+    pub(super) fn about(&self) -> About {
         About {
             source: self.source,
             cause: self.cause.clone(),
@@ -63,17 +63,18 @@ impl AboutSaid {
     }
 }
 
-#[derive(Default, Deserialize)]
+/// How a trace says its times count.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Clock {
+pub(crate) struct TimeSaid {
     #[serde(default)]
-    unit: Unit,
+    pub unit: Unit,
 }
 
 /// What a trace's numbers of time count.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Unit {
+pub(crate) enum Unit {
     #[default]
     Ms,
     S,
@@ -90,6 +91,19 @@ impl Unit {
             Self::Us => "us",
             Self::Ns => "ns",
             Self::Tick => "tick",
+        }
+    }
+
+    /// How many of it a millisecond is, and how many milliseconds one
+    /// of it is: one of the two is 1, so that neither way of counting
+    /// loses to a fraction. None of a tick, which has no length.
+    fn per_milli(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Ms => Some((1.0, 1.0)),
+            Self::S => Some((1.0, 1e3)),
+            Self::Us => Some((1e3, 1.0)),
+            Self::Ns => Some((1e6, 1.0)),
+            Self::Tick => None,
         }
     }
 }
@@ -173,11 +187,35 @@ enum StepNamed {
 
 /// A moment as a file says it: a number, in the trace's unit, or a date
 /// as RFC 3339 writes it.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(try_from = "Value")]
-pub(super) enum Moment {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "Value", untagged)]
+pub(crate) enum Moment {
     Number(f64),
     Date(String),
+}
+
+impl Moment {
+    /// In milliseconds, of a trace that counts numbers in `unit`.
+    fn millis(&self, unit: Unit) -> Option<f64> {
+        match self {
+            Self::Number(at) => unit.per_milli().map(|(per, each)| at * each / per),
+            Self::Date(date) => Instant::date(date).map(|instant| instant.at * 1e3),
+        }
+    }
+
+    /// The moment `millis` after it, said as it is.
+    fn after(&self, millis: u64, unit: Unit) -> Option<Self> {
+        match self {
+            Self::Number(at) => unit
+                .per_milli()
+                .map(|(per, each)| Self::Number(at + crate::contract::millis(millis) * per / each)),
+            Self::Date(date) => {
+                let at: jiff::Timestamp = date.parse().ok()?;
+                let after = at.checked_add(std::time::Duration::from_millis(millis));
+                Some(Self::Date(after.ok()?.to_string()))
+            }
+        }
+    }
 }
 
 impl TryFrom<Value> for Moment {
@@ -198,11 +236,32 @@ impl TryFrom<Value> for Moment {
 }
 
 /// When a step was taken: a moment, or between two.
-#[derive(Deserialize)]
-#[serde(try_from = "Value")]
-enum At {
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "Value", untagged)]
+pub(crate) enum At {
     One(Moment),
     Between(Moment, Moment),
+}
+
+impl At {
+    fn ends(&self) -> (&Moment, &Moment) {
+        match self {
+            Self::One(moment) => (moment, moment),
+            Self::Between(earliest, latest) => (earliest, latest),
+        }
+    }
+
+    /// Its earliest and its latest, in milliseconds, of a trace that
+    /// counts numbers in `unit`, if it can be counted so.
+    pub fn millis(&self, unit: Unit) -> Option<(f64, f64)> {
+        let (earliest, latest) = self.ends();
+        Some((earliest.millis(unit)?, latest.millis(unit)?))
+    }
+
+    /// The moment `millis` after its latest, said as it is.
+    pub fn after(&self, millis: u64, unit: Unit) -> Option<Moment> {
+        self.ends().1.after(millis, unit)
+    }
 }
 
 impl TryFrom<Value> for At {
@@ -309,10 +368,7 @@ impl Times {
     }
 
     fn interval(&mut self, said: &At) -> Result<Interval, String> {
-        let (earliest, latest) = match said {
-            At::One(moment) => (moment, moment),
-            At::Between(earliest, latest) => (earliest, latest),
-        };
+        let (earliest, latest) = said.ends();
         let (earliest, latest) = (self.instant(earliest)?, self.instant(latest)?);
         if earliest.at > latest.at {
             return Err(format!(
@@ -418,6 +474,7 @@ pub(super) fn read(text: &str) -> Result<Sheet, Vec<String>> {
         messages: reading.messages,
         loops_to: None,
         binding,
+        pattern: None,
     })
 }
 

@@ -2082,4 +2082,6 @@ fn a_trace_bound_once_is_checked_and_written_byte_for_byte_as_before_a_list_coul
     }
 }
 
+mod model;
+mod pattern;
 mod several;
