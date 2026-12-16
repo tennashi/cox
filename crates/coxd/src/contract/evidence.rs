@@ -59,6 +59,9 @@ pub(super) struct Record {
     pub reason: Option<String>,
     /// The tests that failed under a mutation.
     pub failed: Vec<String>,
+    /// Of a mutation's result: which of the tests that failed under it
+    /// failed without it too.
+    pub baseline: Baseline,
     /// Whether it is the last its check wrote for its target (see
     /// [`mark_current`]).
     pub current: bool,
@@ -90,6 +93,22 @@ pub enum Outcome {
     NotRun,
 }
 
+/// What is known of the tests that fail with a mutation not applied,
+/// the baseline: a test that fails there too says nothing of the
+/// mutation. Of what a caller says, the tests that failed there; of a
+/// record, those of them that failed under the mutation as well.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Baseline {
+    /// Nobody said: a test that failed under the mutation may have
+    /// failed without it.
+    #[default]
+    NotTold,
+    /// The tests were run without the mutation, and these failed: none,
+    /// when all passed.
+    Told(Vec<String>),
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum For {
@@ -106,6 +125,7 @@ struct RecordSaid {
     result: Option<Outcome>,
     #[serde(default)]
     failed: Vec<String>,
+    already_failing: Option<Vec<String>>,
     test: Option<String>,
     trace: Option<String>,
     by: Option<String>,
@@ -197,6 +217,10 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
                     at: said.at.clone(),
                     reason: said.reason.clone(),
                     failed: said.failed.clone(),
+                    baseline: said
+                        .already_failing
+                        .clone()
+                        .map_or(Baseline::NotTold, Baseline::Told),
                     current: false,
                     when,
                 }),
@@ -266,6 +290,10 @@ impl Evidence {
 /// Who writes the records of a check Cox ran, as their `by`.
 pub(crate) const BY: &str = "cox check";
 
+/// The key of a mutation's record that lists the tests that failed
+/// under it and without it too. [`RecordSaid`] reads it by this name.
+const ALREADY_FAILING: &str = "already_failing";
+
 /// The records one check writes, and replaces the next time it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
@@ -283,6 +311,8 @@ pub(crate) struct New {
     pub said: Said,
     /// The tests that failed under a mutation.
     pub failed: Vec<String>,
+    /// Of a mutation's result: those that failed without it too.
+    pub baseline: Baseline,
     pub trace: Option<String>,
     pub commit: Option<String>,
     pub dirty: bool,
@@ -344,6 +374,9 @@ impl New {
             Said::Result(result) => {
                 keys.push(("result", word(result)));
                 keys.push(("failed", Value::from(self.failed.clone()).to_string()));
+                if let Baseline::Told(already) = &self.baseline {
+                    keys.push((ALREADY_FAILING, Value::from(already.clone()).to_string()));
+                }
             }
         }
         let texts = [

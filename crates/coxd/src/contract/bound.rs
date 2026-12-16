@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::evidence::{New, Said};
+use super::evidence::{Baseline, New, Said};
 use super::fresh::{self, Measured, Watch};
 use super::judge::{self, Given, Target, Unfit, Walk};
 use super::table::{Item, Table};
@@ -239,6 +239,7 @@ impl Bound {
             target: target.to_owned(),
             said: Said::Verdict(is),
             failed: Vec::new(),
+            baseline: Baseline::NotTold,
             trace: Some(trace.to_owned()),
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,
@@ -289,16 +290,19 @@ impl Bound {
     }
 
     /// The record of the `result` of the mutation `id`, under which the
-    /// tests `failed` failed.
+    /// tests `failed` failed. Those the `baseline` says failed without
+    /// it too are recorded apart, as no evidence of the mutation.
     ///
     /// # Errors
     ///
     /// When the contract has no such mutation: the mutations it has.
+    /// When it is said killed by tests that all failed without it.
     pub fn mutation(
         &self,
         id: &str,
         result: Outcome,
         failed: &[String],
+        baseline: &Baseline,
         stamp: &Stamp,
     ) -> Result<New, String> {
         if !matches!(self.table.item(id), Some(Item::Mutation(_))) {
@@ -317,10 +321,29 @@ impl Bound {
                 }
             ));
         }
+        let (failed, baseline) = match baseline {
+            Baseline::NotTold => (failed.to_vec(), Baseline::NotTold),
+            Baseline::Told(without) => {
+                let (already, only): (Vec<String>, Vec<String>) = failed
+                    .iter()
+                    .cloned()
+                    .partition(|test| without.contains(test));
+                if result == Outcome::Killed && only.is_empty() && !already.is_empty() {
+                    return Err(format!(
+                        "{id} is not shown killed: every test said to have failed under it \
+                         failed without the mutation too ({}). Say `survived` when no other \
+                         test failed, or name a test that fails only with the guard broken",
+                        already.join(", ")
+                    ));
+                }
+                (only, Baseline::Told(already))
+            }
+        };
         Ok(New {
             target: id.to_owned(),
             said: Said::Result(result),
-            failed: failed.to_vec(),
+            failed,
+            baseline,
             trace: None,
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,

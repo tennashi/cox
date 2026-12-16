@@ -16,9 +16,9 @@ use tokio::sync::oneshot;
 use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
-    Answer, At, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
-    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record, Row, Rule,
-    Shown, Told, When, Why,
+    Answer, At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh,
+    Invariant, ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record,
+    Row, Rule, Shown, Told, When, Why,
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
@@ -928,6 +928,18 @@ fn record_said<F: Copy>(
             ", {} was to fail and passed",
             record.missed.join(", ")
         );
+    }
+    match &record.baseline {
+        None => {}
+        Some(Baseline::NotTold) => text.push_str(", the baseline not told"),
+        Some(Baseline::Told(already)) if already.is_empty() => {}
+        Some(Baseline::Told(already)) => {
+            let _ = write!(
+                text,
+                ", {} failed without the mutation too",
+                already.join(", ")
+            );
+        }
     }
     let told_once = matches!(&record.fresh, Fresh::Unknown { why } if Some(why.as_str()) == untold);
     match (told_once, &record.reason) {

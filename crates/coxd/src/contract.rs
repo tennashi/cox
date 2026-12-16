@@ -66,7 +66,7 @@ pub use self::drawn::{
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
 pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
-pub use self::evidence::{Orphan, Outcome};
+pub use self::evidence::{Baseline, Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Misplaced, Why};
 pub use self::judge::Given;
@@ -181,7 +181,7 @@ Evidence, `contracts/<name>.evidence.json`:
     "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
   { "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "commit": "3a4fe4ef", "by": "mutants" } ] }
 
-- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. The targets are the rules that `expect`, the invariants and the ways out. A rule that says `impossible` is none, and owes no record: only a checked trace that meets one of its cells writes one, `non_conformant`. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`.
+- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. The targets are the rules that `expect`, the invariants and the ways out. A rule that says `impossible` is none, and owes no record: only a checked trace that meets one of its cells writes one, `non_conformant`. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`. When the tests were run without the break too, `failed` lists those that failed only with it, and `already_failing` those that failed with and without it, `[]` for none: they are no evidence of the mutation. A record with no `already_failing` is shown as "baseline not told".
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
 - `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
 - A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.

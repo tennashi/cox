@@ -235,7 +235,65 @@ async fn a_mutations_result_is_recorded_in_the_contracts_evidence() {
         "{evidence}"
     );
 
+    let told = json!({
+        "contract": "order",
+        "mutation": "skip-key-lookup",
+        "result": "killed",
+        "failed": ["orders::lost_answer_then_retry", "net::needs_a_port"],
+        "baseline_failed": ["net::needs_a_port"],
+    });
+    let answered = record_mutation(&told, &project).await.unwrap();
+    assert!(
+        answered.starts_with(
+            "recorded skip-key-lookup of the contract order: killed (1 failed, and 1 that \
+             failed without the mutation too), "
+        ),
+        "{answered}"
+    );
+    let evidence = std::fs::read_to_string(project.join("contracts/order.evidence.json")).unwrap();
+    assert!(
+        evidence.contains(
+            r#""failed": ["orders::lost_answer_then_retry"], "already_failing": ["net::needs_a_port"], "#
+        ),
+        "{evidence}"
+    );
+    let clean = json!({
+        "contract": "order",
+        "mutation": "skip-key-lookup",
+        "result": "survived",
+        "baseline_failed": [],
+    });
+    record_mutation(&clean, &project).await.unwrap();
+    let evidence = std::fs::read_to_string(project.join("contracts/order.evidence.json")).unwrap();
+    assert!(
+        evidence.contains(r#""result": "survived", "failed": [], "already_failing": [], "#),
+        "{evidence}"
+    );
+    let anyway = json!({
+        "contract": "order",
+        "mutation": "skip-key-lookup",
+        "result": "killed",
+        "failed": ["net::needs_a_port"],
+        "baseline_failed": ["net::needs_a_port"],
+    });
+    let why = record_mutation(&anyway, &project).await.unwrap_err();
+    assert!(
+        why.starts_with(
+            "what is asked does not fit the contract:\n- skip-key-lookup is not shown killed: "
+        ),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("contracts/order.evidence.json")).unwrap(),
+        evidence
+    );
+
     for (arguments, why) in [
+        (
+            json!({ "contract": "order", "mutation": "skip-key-lookup", "result": "killed",
+                "baseline_failed": "net::needs_a_port" }),
+            "baseline_failed is to be a list of strings",
+        ),
         (
             json!({ "contract": "order", "mutation": "skip-key-lookup", "result": "dead" }),
             "result is killed, survived or not_run, not dead",

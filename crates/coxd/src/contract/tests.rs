@@ -621,6 +621,48 @@ fn the_last_run_of_a_check_counts_and_the_earlier_are_kept() {
 }
 
 #[test]
+fn a_mutations_record_tells_the_tests_that_failed_without_it_or_that_nobody_said() {
+    let contract = order_with(&json!([
+        { "for": "skip-key-lookup", "result": "killed", "by": "cox check",
+          "failed": ["orders::retry_twice"],
+          "already_failing": ["orders::lost_answer_then_retry", "net::needs_a_port"] },
+        { "for": "claim-after-commit", "result": "survived", "by": "cox check",
+          "failed": [], "already_failing": [] },
+        { "for": "replay-current-order", "result": "killed", "by": "mutants",
+          "failed": ["orders::retry_after_cancel"] },
+        { "for": "place-new", "verdict": "conformant", "test": "a" },
+    ]));
+    assert_eq!(contract.evidence.problems, Vec::<String>::new());
+    let told = serde_json::to_value(&contract).unwrap();
+    let record = |mutation: usize| &told["mutations"][mutation]["records"][0];
+    assert_eq!(
+        record(0)["baseline"],
+        json!({ "told": ["orders::lost_answer_then_retry", "net::needs_a_port"] })
+    );
+    assert_eq!(record(0)["failed"], json!(["orders::retry_twice"]));
+    assert_eq!(record(0)["caught"], json!(["orders::retry_twice"]));
+    // It was to fail, and failed with and without the guard: that says
+    // neither that the break was caught nor that the test passed.
+    assert_eq!(record(0).get("missed"), None);
+    assert_eq!(record(1)["baseline"], json!({ "told": [] }));
+    assert_eq!(record(2)["baseline"], json!("not_told"));
+    assert_eq!(told["rules"][0]["records"][0].get("baseline"), None);
+    // No count changes with what is said of the baseline.
+    assert_eq!(
+        contract
+            .summary
+            .mutations
+            .map(|ran| (ran.killed, ran.survived, ran.not_run)),
+        Some((2, 1, 0))
+    );
+
+    let not_run = order_with(&json!([
+        { "for": "skip-key-lookup", "result": "not_run", "by": "cox check", "failed": [] },
+    ]));
+    assert_eq!(not_run.mutations[0].records[0].baseline, None);
+}
+
+#[test]
 fn records_that_do_not_read_and_orphans_are_told_and_the_rest_counts() {
     let contract = order_with(&json!([
         { "for": "place-new", "verdict": "conformant", "test": "a" },

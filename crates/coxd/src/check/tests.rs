@@ -974,6 +974,135 @@ fn records_say_the_commit_checked_out_and_a_history_taken_in_the_commit_it_was_m
     assert_eq!(trace["about"]["commit"], serde_json::Value::Null);
 }
 
+fn args(line: &str) -> Vec<String> {
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_test_that_failed_without_the_mutation_too_is_kept_apart_from_those_it_made_fail() {
+    let (project, commit) = checkout();
+    let tests =
+        |all: &[&str]| -> Vec<String> { all.iter().map(|test| (*test).to_owned()).collect() };
+    let asked = MutationAsked {
+        contract: "order".to_owned(),
+        mutation: "skip-key-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: tests(&["net::needs_a_port", "orders::retry_twice"]),
+        baseline: Baseline::Told(tests(&["net::needs_a_port", "net::fixed_by_the_break"])),
+    };
+    let recorded = mutation_at(&project.0, &asked, NOW).unwrap();
+    assert_eq!(
+        recorded.to_string(),
+        format!(
+            "recorded skip-key-lookup of the contract order: killed (1 failed, and 1 that \
+             failed without the mutation too), at {commit}, by cox check\nwrote \
+             contracts/order.evidence.json: 1 record of cox check for skip-key-lookup (1 new)\n"
+        )
+    );
+    assert_eq!(
+        project.records(),
+        [format!(
+            r#"{{ "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "already_failing": ["net::needs_a_port"], "commit": "{commit}", "at": "{NOW}", "by": "cox check" }}"#
+        )]
+    );
+
+    let first = project.files();
+    let again = mutation_at(&project.0, &asked, LATER).unwrap();
+    assert!(!again.wrote.changed);
+    assert_eq!(project.files(), first);
+
+    // A baseline on which nothing failed is told too, and is not "not told".
+    let clean = MutationAsked {
+        baseline: Baseline::Told(Vec::new()),
+        ..asked.clone()
+    };
+    let recorded = mutation_at(&project.0, &clean, LATER).unwrap();
+    assert!(
+        recorded.to_string().starts_with(
+            "recorded skip-key-lookup of the contract order: killed (2 failed, and 0 that \
+             failed without the mutation too), "
+        ),
+        "{recorded}"
+    );
+    assert_eq!(
+        project.records(),
+        [format!(
+            r#"{{ "for": "skip-key-lookup", "result": "killed", "failed": ["net::needs_a_port","orders::retry_twice"], "already_failing": [], "commit": "{commit}", "at": "{LATER}", "by": "cox check" }}"#
+        )]
+    );
+
+    // A mutation that survived keeps what failed anyway apart as well.
+    let survived = MutationAsked {
+        result: Outcome::Survived,
+        failed: tests(&["net::needs_a_port"]),
+        ..asked.clone()
+    };
+    mutation_at(&project.0, &survived, LATER).unwrap();
+    assert_eq!(
+        project.records(),
+        [format!(
+            r#"{{ "for": "skip-key-lookup", "result": "survived", "failed": [], "already_failing": ["net::needs_a_port"], "commit": "{commit}", "at": "{LATER}", "by": "cox check" }}"#
+        )]
+    );
+}
+
+#[test]
+fn a_mutation_killed_only_by_tests_that_failed_without_it_is_refused() {
+    let (project, _) = checkout();
+    project.write("contracts/order.evidence.json", EVIDENCE);
+    let before = project.files();
+    let asked = MutationAsked {
+        contract: "order".to_owned(),
+        mutation: "skip-key-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: vec!["net::needs_a_port".to_owned(), "net::other".to_owned()],
+        baseline: Baseline::Told(vec![
+            "net::other".to_owned(),
+            "net::needs_a_port".to_owned(),
+            "net::third".to_owned(),
+        ]),
+    };
+    let why = mutation_at(&project.0, &asked, NOW).unwrap_err();
+    assert_eq!(
+        why.to_string(),
+        "what is asked does not fit the contract:\n- skip-key-lookup is not shown killed: every \
+         test said to have failed under it failed without the mutation too \
+         (net::needs_a_port, net::other). Say `survived` when no other test failed, or name \
+         a test that fails only with the guard broken"
+    );
+    assert_eq!(project.files(), before);
+
+    let ran = cli::Program::COX.ran(
+        &project.0,
+        &args(
+            "order --mutation skip-key-lookup killed --failed net::needs_a_port \
+             --baseline-failed net::needs_a_port",
+        ),
+    );
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""));
+    assert!(
+        ran.err.starts_with(
+            "cox: what is asked does not fit the contract:\n- skip-key-lookup is not shown killed: "
+        ),
+        "{}",
+        ran.err
+    );
+    assert_eq!(project.files(), before);
+
+    let ran = cli::Program::COX.ran(
+        &project.0,
+        &args(
+            "order --mutation skip-key-lookup killed --failed orders::retry_twice \
+             --baseline-passed",
+        ),
+    );
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    assert!(
+        ran.out
+            .contains("killed (1 failed, and 0 that failed without the mutation too)")
+    );
+}
+
 #[test]
 fn a_mutations_result_is_recorded_and_the_same_result_again_writes_nothing() {
     let (project, commit) = checkout();
@@ -986,6 +1115,7 @@ fn a_mutations_result_is_recorded_and_the_same_result_again_writes_nothing() {
             "orders::lost_answer_then_retry".to_owned(),
             "orders::retry_twice".to_owned(),
         ],
+        baseline: Baseline::NotTold,
     };
     let recorded = mutation_at(&project.0, &asked, NOW).unwrap();
     assert_eq!(
@@ -1202,12 +1332,30 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     };
     let contract = examples("\n### Contracts\n")[0];
     let checking = examples("\n### Checking traces against contracts\n");
-    let [binding, several, keys, lines] = checking.as_slice() else {
+    let [binding, several, keys, lines, recorded] = checking.as_slice() else {
         panic!(
-            "the document has a binding, a list of them, one party's on two facts and a \
-             history: {checking:?}"
+            "the document has a binding, a list of them, one party's on two facts, a \
+             history and a mutation's record: {checking:?}"
         );
     };
+
+    // The mutation's record, but for where and when, is what the
+    // command above it writes.
+    let (_, command) = document
+        .split_once("```sh\ncox --check order --mutation ")
+        .unwrap();
+    let (command, _) = command.split_once("```").unwrap();
+    let command = format!("order --mutation {}", command.replace("\\\n", " "));
+    let project = Project::order();
+    let ran = cli::Program::COX.ran(&project.0, &args(&command));
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""));
+    let but_where = |record: &str| {
+        let mut record: serde_json::Value = serde_json::from_str(record).unwrap();
+        record.as_object_mut().unwrap().remove("commit");
+        record.as_object_mut().unwrap().remove("at");
+        record
+    };
+    assert_eq!(but_where(&project.records()[0]), but_where(recorded));
 
     // The binding, in the trace of the order whose answer is lost.
     let binding: serde_json::Value = serde_json::from_str(&format!("{{{binding}}}")).unwrap();
@@ -1283,6 +1431,7 @@ fn the_same_check_after_what_it_wrote_is_committed_writes_nothing() {
         mutation: "skip-key-lookup".to_owned(),
         result: Outcome::Killed,
         failed: vec!["orders::retry_twice".to_owned()],
+        baseline: Baseline::NotTold,
     };
     for asked in &asked {
         project.checked(asked);
@@ -1364,6 +1513,7 @@ fn what_cox_writes_makes_no_record_stale_where_the_whole_checkout_is_watched() {
         mutation: "skip-key-lookup".to_owned(),
         result: Outcome::Killed,
         failed: vec!["orders::retry_twice".to_owned()],
+        baseline: Baseline::NotTold,
     };
     let check = |now: &str| {
         for asked in &asked {

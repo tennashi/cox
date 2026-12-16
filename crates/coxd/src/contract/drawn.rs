@@ -18,7 +18,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::evidence::{self, Evidence, Orphan, Outcome, Said};
+use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
@@ -350,6 +350,12 @@ pub struct Record<F> {
     pub caught: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missed: Vec<String>,
+    /// Of a mutation's result: the tests that failed under it and
+    /// without it too, which are in none of the lists above, or that
+    /// nobody said which did. None of a verdict, and of a mutation that
+    /// was not run and of which nothing was said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Baseline>,
     pub fresh: Fresh,
 }
 
@@ -991,11 +997,20 @@ fn records<F: Copy>(
                 record.said,
                 Said::Result(Outcome::Killed | Outcome::Survived)
             );
+            let already: &[String] = match &record.baseline {
+                Baseline::Told(already) => already,
+                Baseline::NotTold => &[],
+            };
             let of_fail = |failed: bool| -> Vec<String> {
                 fail.iter()
-                    .filter(|test| ran && record.failed.contains(test) == failed)
+                    .filter(|test| ran && !already.contains(test))
+                    .filter(|test| record.failed.contains(test) == failed)
                     .cloned()
                     .collect()
+            };
+            let baseline = match (record.said, &record.baseline) {
+                (Said::Verdict(_), _) | (Said::Result(Outcome::NotRun), Baseline::NotTold) => None,
+                (Said::Result(_), baseline) => Some(baseline.clone()),
             };
             Some(Record {
                 said: finding(record.said)?,
@@ -1010,6 +1025,7 @@ fn records<F: Copy>(
                 failed: record.failed.clone(),
                 caught: of_fail(true),
                 missed: of_fail(false),
+                baseline,
                 fresh: drawing.facts.of(
                     record,
                     drawing.watch,

@@ -255,9 +255,20 @@ function record(rec) {
       ["failed", codes(rec.failed)],
       ["caught", codes(rec.caught)],
       ["missed", codes(rec.missed)],
+      ["baseline", baseline(rec.baseline)],
     ]),
     whys,
   );
+}
+
+// What a mutation's record says of the tests run without the mutation:
+// nothing, nothing that failed there, or the tests that failed there too,
+// which are in none of the lists above.
+function baseline(told) {
+  if (told === undefined) return null;
+  if (told === "not_told") return "not told: a test listed as failed may have failed without the mutation too";
+  if (!told.told.length) return "run: no test failed without the mutation";
+  return el("span", "", "these failed without the mutation too, and count for nothing: ", codes(told.told));
 }
 
 // What Cox says is owed of a target that has no record to show.

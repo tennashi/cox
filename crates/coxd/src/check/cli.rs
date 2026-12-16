@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::{Given, MutationAsked, Outcome, TraceAsked};
+use super::{Baseline, Given, MutationAsked, Outcome, TraceAsked};
 use crate::trace::Judged;
 
 /// What begins the command line of a check asked of `cox`.
@@ -39,9 +39,19 @@ the strictest of their verdicts.
                      Records the result of a mutation of the contract instead: whether a
                      test failed with the guard broken.
   --failed <test>    A test that failed under the mutation.
+  --baseline-failed <test>
+                     A test that failed without the mutation too: it is recorded apart, as
+                     no evidence of the mutation. `killed` by such tests alone is refused.
+  --baseline-passed  No test failed without the mutation. With neither, the record says
+                     that the baseline was not told.
 
 Exit status: 0 conformant, or recorded; 1 non_conformant; 3 inconclusive; 2 when nothing
 could be checked, and nothing was written.";
+
+/// The options that say what failed without the mutation; [`OPTIONS`]
+/// and [`Program::usage`] write them out.
+const BASELINE_FAILED: &str = "--baseline-failed";
+const BASELINE_PASSED: &str = "--baseline-passed";
 
 /// What `args`, the command line without the program's name, asks of a
 /// check, if it asks for one: what follows [`OPTION`].
@@ -69,6 +79,8 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     let mut given = Vec::new();
     let mut mutation = None;
     let mut failed = Vec::new();
+    let mut baseline_failed = Vec::new();
+    let mut baseline_passed = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = |what: &str| {
@@ -84,6 +96,8 @@ fn parse(args: &[String]) -> Result<Asked, String> {
                 holds: arg == "--holds",
             }),
             "--failed" => failed.push(value("a test's name")?),
+            BASELINE_FAILED => baseline_failed.push(value("a test's name")?),
+            BASELINE_PASSED => baseline_passed = true,
             "--mutation" => {
                 let id = value("a mutation's id and its result")?;
                 let result = match value("a mutation's id and its result")?.as_str() {
@@ -110,6 +124,16 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         }
     }
     let name = name.ok_or("name the trace to check, or the contract a mutation is of")?;
+    let baseline = match (baseline_passed, baseline_failed.is_empty()) {
+        (false, true) => Baseline::NotTold,
+        (true, false) => {
+            return Err(format!(
+                "{BASELINE_PASSED} says that no test failed without the mutation, and \
+                 {BASELINE_FAILED} names one that did: say one of the two"
+            ));
+        }
+        (_, _) => Baseline::Told(baseline_failed),
+    };
     match mutation {
         Some(_) if !(history.is_empty() && given.is_empty()) => Err(
             "--history, --holds and --violates are of a trace's check, not of a mutation's result"
@@ -120,10 +144,14 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             mutation,
             result,
             failed,
+            baseline,
         })),
         None if !failed.is_empty() => {
             Err("--failed names a test that failed under a mutation: say --mutation".to_owned())
         }
+        None if baseline != Baseline::NotTold => Err(format!(
+            "{BASELINE_FAILED} and {BASELINE_PASSED} are of a mutation's result: say --mutation"
+        )),
         None => Ok(Asked::Trace(TraceAsked {
             trace: name,
             history,
@@ -165,7 +193,8 @@ impl Program {
         format!(
             "Usage: {command} <trace> [--history <file>]... [--holds <invariant>]... \
              [--violates <invariant>]...\n       {command} <contract> --mutation <id> \
-             <killed|survived|not_run> [--failed <test>]...\n\n{OPTIONS}"
+             <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... \
+             [--baseline-passed]\n\n{OPTIONS}"
         )
     }
 
@@ -253,7 +282,10 @@ mod tests {
     fn the_programs_differ_in_the_name_they_call_themselves_alone() {
         let usage = Program::COX.usage();
         assert!(usage.starts_with("Usage: cox --check <trace> [--history <file>]..."));
-        assert!(usage.contains("\n       cox --check <contract> --mutation <id> "));
+        assert!(usage.contains(
+            "\n       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed \
+             <test>]... [--baseline-failed <test>]... [--baseline-passed]\n"
+        ));
         assert_eq!(
             Program::COX_CHECK.usage(),
             usage.replace("cox --check", "cox-check")
@@ -315,7 +347,23 @@ mod tests {
                 mutation: "skip-key-lookup".to_owned(),
                 result: Outcome::Killed,
                 failed: vec!["a::b".to_owned(), "c".to_owned()],
+                baseline: Baseline::NotTold,
             }))
+        );
+        let baseline = |line: &str| match parse(&args(line)) {
+            Ok(Asked::Mutation(asked)) => asked.baseline,
+            other => panic!("{line} asks for {other:?}"),
+        };
+        assert_eq!(baseline("order --mutation m survived"), Baseline::NotTold);
+        assert_eq!(
+            baseline(
+                "order --mutation m killed --failed a --baseline-failed b --baseline-failed c"
+            ),
+            Baseline::Told(vec!["b".to_owned(), "c".to_owned()])
+        );
+        assert_eq!(
+            baseline("order --baseline-passed --mutation m killed --failed a"),
+            Baseline::Told(Vec::new())
         );
         let result = |line: &str| match parse(&args(line)) {
             Ok(Asked::Mutation(asked)) => asked.result,
@@ -363,6 +411,25 @@ mod tests {
             (
                 "order --failed t",
                 "--failed names a test that failed under a mutation: say --mutation",
+            ),
+            (
+                "order --baseline-failed t",
+                "--baseline-failed and --baseline-passed are of a mutation's result: say \
+                 --mutation",
+            ),
+            (
+                "order --baseline-passed",
+                "--baseline-failed and --baseline-passed are of a mutation's result: say \
+                 --mutation",
+            ),
+            (
+                "order --mutation m killed --baseline-passed --baseline-failed t",
+                "--baseline-passed says that no test failed without the mutation, and \
+                 --baseline-failed names one that did: say one of the two",
+            ),
+            (
+                "order --mutation m killed --baseline-failed",
+                "--baseline-failed is followed by a test's name",
             ),
         ] {
             assert_eq!(parse(&args(line)), Err(why.to_owned()), "{line}");
