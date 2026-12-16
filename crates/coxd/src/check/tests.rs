@@ -340,7 +340,6 @@ fn a_run_that_ends_while_the_party_waits_is_inconclusive_and_what_it_did_show_is
         checked.to_string(),
         "\
 order-held against the contract order: inconclusive at step 15
-  the run ends while client waits on its clientRetry of step 15
   steps 2–7   lost-after-commit  conformant  absent/none on lost-answer → placed/unknown
   steps 8–14  lost-again         conformant  placed/unknown on lost-request → placed/unknown
   given       one-order-per-key  conformant  Holds, as given (#meta.status: ok).

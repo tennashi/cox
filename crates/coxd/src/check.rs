@@ -1066,13 +1066,12 @@ impl fmt::Display for Checked {
                 word(told.verdict.is),
                 at(told.verdict.at)
             )?;
-            // Of one binding of several, a reason that is one of its lines
-            // is said there alone.
+            // A reason that is one of its lines is said there alone.
             let listed = told
                 .lines
                 .iter()
                 .any(|line| line.says == told.verdict.reason);
-            if told.who.is_none() || !listed {
+            if !listed {
                 writeln!(f, "  {}", told.verdict.reason)?;
             }
             told.listed(f)?;
