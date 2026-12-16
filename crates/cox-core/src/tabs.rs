@@ -302,6 +302,17 @@ impl Seeing<'_> {
 }
 
 impl KeptTab {
+    /// Whether the tab is a page of the web, or of a file, as a mock an
+    /// agent made, rather than of Cox's own, as the project's map, which
+    /// every stage of the project shows alike.
+    #[must_use]
+    pub fn browses(&self) -> bool {
+        matches!(self, Self::Page { url, .. }
+            if ["http://", "https://", "file://"]
+                .iter()
+                .any(|scheme| url.starts_with(scheme)))
+    }
+
     /// How the tab is seen away from the window. Every kind says so
     /// here, so that a new kind does not build until it does.
     #[must_use]

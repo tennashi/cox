@@ -732,8 +732,8 @@ pub struct Removed {
 
 /// Takes away each worktree of the repositories of the project in
 /// `project` that Cox may take away by itself (see [`why_left`]), as
-/// `busy` tells of a chat, by the number it is kept by, and of a folder a
-/// chat works in, and answers those taken away.
+/// `busy` tells of a chat, by the number it is kept by, and of a folder
+/// held on to, and answers those taken away.
 pub fn tidy(project: &Path, busy: &Busy) -> Vec<Removed> {
     let mut removed = Vec::new();
     for (_, repository) in repositories(project) {
@@ -1117,18 +1117,18 @@ fn common_of(repository: &Path) -> Result<PathBuf, String> {
     .map(PathBuf::from)
 }
 
-/// What Cox's chats that are not done hold on to, as [`tidy`] leaves be.
+/// What Cox's chats hold on to, as [`tidy`] leaves be.
 #[derive(Clone, Debug, Default)]
 pub struct Busy {
     /// The chats not done, by the numbers they are kept by.
     pub chats: Vec<i64>,
-    /// The folders they work in.
+    /// The folders they work in, and those where a chat done left a page
+    /// open on the stage.
     pub folders: Vec<PathBuf>,
 }
 
 impl Busy {
-    /// Whether a chat not done works in the worktree at `path`, or in a
-    /// folder in it.
+    /// Whether one of the folders is the worktree at `path`, or in it.
     fn works_in(&self, path: &Path) -> bool {
         let path = canonical(path);
         self.folders

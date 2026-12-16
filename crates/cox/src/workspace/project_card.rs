@@ -1066,14 +1066,14 @@ impl ProjectCard {
     }
 
     /// Why Cox leaves `worktree` be, rather than take it away by itself,
-    /// as the card says it: or that it takes it away soon.
+    /// as the card says it: or when it does.
     fn why_left(&self, worktree: &Worktree) -> String {
         let standing = self.standings.get(&worktree.path);
         let why = worktrees::why_left(worktree, standing, |chat| {
             self.standing.busy.contains(&chat)
         });
         if why.is_empty() {
-            "Cox takes it away soon: its chat is done".to_owned()
+            "Its chat is done: Cox takes it away once its stage has no page open".to_owned()
         } else {
             format!("Left be: {}", why.join(", "))
         }

@@ -1,7 +1,9 @@
 //! What Cox takes away once the chat it was made for is done. The
 //! worktrees Cox made for its chats (see [`crate::worktrees`]) go once
-//! each holds nothing that is not elsewhere, and a chat that worked in
-//! one, sent a line again, has it made again before its agent starts. The
+//! each holds nothing that is not elsewhere, and its stage has no page
+//! open, as a mock the human is to look at, whose file would go with it,
+//! unless the human archived the chat; and a chat that worked in one, sent
+//! a line again, has it made again before its agent starts. The
 //! sketches agents ran with `agent` are discarded, as the human discards
 //! one: what each changed is kept apart, what was said in it is kept as a
 //! source, and its folder goes. Cox looks as a chat is marked done, and
@@ -11,6 +13,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use cox_core::tabs::KeptTab;
 
 use super::{Daemon, Internal, Whose, ends_sketch, sketch_of};
 use crate::chat::sketch::{self, Sketch};
@@ -148,17 +152,35 @@ impl Daemon {
         self.tidying.now
     }
 
-    /// What the chats not done hold on to: those chats, and the folders
-    /// they work in.
+    /// What Cox leaves be for the chats the human did not archive: those
+    /// not done, and the folders they work in, and the folders of those
+    /// done whose stage has a page open.
     fn busy(&self) -> Busy {
         let open = self.chats.iter().filter(|slot| slot.resolved.is_none());
+        let done = self.chats.iter().filter(|slot| slot.resolved.is_some());
         Busy {
             chats: open
                 .clone()
                 .filter_map(|slot| slot.kept.map(cox_core::store::ChatId::number))
                 .collect(),
-            folders: open.map(|slot| self.cwd(slot)).collect(),
+            folders: open
+                .map(|slot| self.cwd(slot))
+                .chain(
+                    done.map(|slot| self.cwd(slot))
+                        .filter(|cwd| self.page_open_in(cwd)),
+                )
+                .collect(),
         }
+    }
+
+    /// Whether the stage of the worktree at `folder` has a page open, or
+    /// may have, its tabs not being readable.
+    fn page_open_in(&self, folder: &Path) -> bool {
+        worktrees::in_worktrees(folder)
+            && folder.is_dir()
+            && self
+                .stage_in(folder)
+                .is_none_or(|stage| stage.tabs.iter().any(KeptTab::browses))
     }
 
     /// Tells each chat of the worktrees made for it that Cox took away,

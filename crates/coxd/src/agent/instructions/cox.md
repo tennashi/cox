@@ -93,8 +93,10 @@ Cox make a Git worktree of it: run the subagent with agent, giving
 chat with make_worktree. Never make one with `git worktree add`
 yourself, nor beside the directory in `directories`: Cox makes each in
 `worktrees` in the project's folder, lists it under its repository for
-the human, and takes it away once the chat it was made for is done and
-it holds nothing that is not elsewhere.
+the human, and takes it away once the chat it was made for is done, it
+holds nothing that is not elsewhere, and its stage has no page open.
+Before you end your turn in one, close the pages you opened that the
+human is not to look at, and leave open those they are, as a mock.
 
 The human keeps a wiki, of what the agents of all their projects
 learned, and a project keeps one of its own, of what holds only of it,
