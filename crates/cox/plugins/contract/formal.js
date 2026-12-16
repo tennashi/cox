@@ -18,7 +18,7 @@ const text = (key, words) => {
 };
 
 function named(all, word) {
-  return el("ul", "named", ...all.map((one) => el("li", "", el("code", "", one.id), el("span", "", one.name), word(one))));
+  return el("ul", "named", ...all.map((one) => el("li", "", el("code", "", one.id), el("span", "", one.name === one.id ? null : one.name), word(one))));
 }
 
 function ruleOf(names, rule) {
