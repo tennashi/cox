@@ -1,17 +1,42 @@
 //! How the pattern's sentences say a count, a list and which send it
 //! is. The page and the agent are told plain English.
 
-use super::declared::Effect;
+use super::declared::{Declared, Effect};
+use crate::contract::{millis, span};
+
+/// What the pattern's sentences say of one contract.
+pub(super) struct Words<'d> {
+    pub client: &'d str,
+    pub server: &'d str,
+    /// How long the server looks back, as `30 s`.
+    pub window: String,
+}
+
+impl<'d> Words<'d> {
+    pub fn of(declared: &'d Declared) -> Self {
+        let world = &declared.world;
+        Self {
+            client: &world.client.party.name,
+            server: &world.server.party.name,
+            window: span(millis(world.server.window.is.millis)),
+        }
+    }
+}
 
 impl Effect {
     /// `count` of it, as `1 order` or `2 kitchen slips`.
     pub fn counted(&self, count: u32) -> String {
-        let name = in_a_sentence(&self.name);
+        let name = self.named();
         if count == 1 {
             format!("1 {name}")
         } else {
             format!("{count} {}", plural(&name))
         }
+    }
+
+    /// Its name within a sentence, as `order`.
+    pub fn named(&self) -> String {
+        in_a_sentence(&self.name)
     }
 }
 

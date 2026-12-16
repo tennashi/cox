@@ -3,7 +3,7 @@
 //! Each writes files of the project, and answers what the command line
 //! prints. A trace checked is shown on the stage at the step of its
 //! verdict, where the page draws what the check wrote, and so is the
-//! first run of a model in which a fault breaks the contract.
+//! first run of a model that breaks the contract.
 
 use std::path::{Path, PathBuf};
 
@@ -87,8 +87,9 @@ pub(super) fn record_mutation_tool() -> Value {
             test that fails without the break too is no evidence of the mutation, so it \
             is recorded apart, and `killed` by such tests alone is refused, with nothing \
             written. Without `baseline_failed` the record says that the baseline was not \
-            told. Replaces the record of that mutation \
-            `cox check` wrote before, and leaves every other record as it is.",
+            told. Give the change that broke the guard as `diff`, what `git diff` prints \
+            with it made: the record keeps it, and the page shows it. Replaces the record of \
+            that mutation `cox check` wrote before, and leaves every other record as it is.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -116,6 +117,11 @@ pub(super) fn record_mutation_tool() -> Value {
                         `[]` when the tests were run so and none failed. Leave it out when \
                         they were not run so.",
                 },
+                "diff": {
+                    "type": "string",
+                    "description": "The change that broke the guard, as a unified diff: its \
+                        text, as `git diff` prints it.",
+                },
             },
             "required": ["contract", "mutation", "result"],
         },
@@ -126,17 +132,17 @@ pub(super) fn check_model_tool() -> Value {
     json!({
         "name": CHECK_MODEL,
         "description": "Tries a contract that names a `pattern` on the pattern's model, \
-            before there is any code: for each fault the contract lists, whether a server \
-            that does what the contract says can still do the work twice. Cox runs Quint \
-            (`quint` on the PATH, else the one `npx` fetches), which tries random runs, and \
-            writes a run of each fault as the trace `<contract>-model-<fault>`: one that \
-            breaks the contract, or one in which the fault happened and nothing broke. Use \
-            it when a contract is drafted or its numbers, its `replays` or its faults \
-            change. It is a sample and no proof, and it shows nothing of the code, so it \
-            writes no evidence: runs of the code are checked with `check_trace`. It may \
-            take a minute. Answers a line for each fault, and the files written, and shows \
-            the human the first trace that breaks, if one does. It is what `cox --check \
-            <contract> --model` does.",
+            before there is any code: for each property of the contract and each scenario \
+            that tries it, whether a server that does what the contract says can still \
+            break the property. Cox runs Quint (`quint` on the PATH, else the one `npx` \
+            fetches), which tries random runs, and writes a run of each as the trace \
+            `<contract>-model-<property>-<scenario>`: one that breaks the property, or one \
+            in which the same happened and nothing broke. Use it when a contract is drafted \
+            or a switch of its `world` changes. It is a sample and no proof, and it shows \
+            nothing of the code, so it writes no evidence: runs of the code are checked \
+            with `check_trace`. It may take a minute. Answers a line for each, and the \
+            files written, and shows the human the first trace that breaks, if one does. It \
+            is what `cox --check <contract> --model` does.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -241,6 +247,11 @@ pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<Str
         baseline: match arguments.get(BASELINE_FAILED) {
             None | Some(Value::Null) => Baseline::NotTold,
             Some(_) => Baseline::Told(strings(arguments, BASELINE_FAILED)?),
+        },
+        diff: match arguments.get("diff") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(diff)) => Some(diff.clone()),
+            Some(_) => return Err("diff is to be a string: the text of a unified diff".to_owned()),
         },
     };
     let folder = cwd.to_owned();

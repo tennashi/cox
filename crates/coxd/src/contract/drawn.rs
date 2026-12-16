@@ -21,12 +21,13 @@ use serde::Serialize;
 use super::attention::{self, Attention, Headline};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
+use super::grounds;
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
-use crate::pattern::{Formal, Pattern, Promised};
+use crate::pattern::{Formal, Ground, Pattern, Promised, Proven, Ran, Standing, listed};
 use crate::refs::{Atlas, Link, Ref};
-use crate::trace::{Judged, Paired, Stands, Which};
+use crate::trace::{Judged, Stands, Which};
 
 /// How many places a drift names: the rest are counted.
 const SITES: usize = 8;
@@ -44,8 +45,9 @@ pub struct Contract {
     /// What to look at, the worst first: with none, the contract is all
     /// right.
     pub attention: Vec<Attention>,
-    /// Of a contract that names a pattern, what it promises and how each
-    /// fault came out: the rest is what the pattern writes out from it.
+    /// Of a contract that names a pattern, what it is of and how each of
+    /// its properties stands: the rest is what the pattern writes out
+    /// from it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pattern: Option<Box<Patterned>>,
     pub summary: Summary,
@@ -67,32 +69,11 @@ pub struct Contract {
 pub struct Patterned {
     #[serde(flatten)]
     pub promised: Promised,
-    /// Each fault the contract lists, whether or not a run is of it, then
-    /// no fault, then what else happened in a run; what is broken first.
-    pub faults: Vec<Fault>,
+    /// Each property in the contract's order.
+    pub properties: Vec<Standing>,
     /// The contract's own file, as it is written.
     pub written: String,
     pub formal: Formal,
-}
-
-/// What can happen, and what the model and the code made of it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Fault {
-    /// The invariant that the code survives it, of a fault the contract
-    /// lists.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(flatten)]
-    pub paired: Paired,
-}
-
-impl Fault {
-    /// Whether a run that tells of the model or of the code broke the
-    /// contract.
-    pub(super) fn broken(&self) -> bool {
-        let sides = [&self.paired.model, &self.paired.code];
-        (sides.into_iter()).any(|side| side.told() == Some(Judged::NonConformant))
-    }
 }
 
 /// Every number counted from the parts of the contract.
@@ -396,6 +377,10 @@ pub struct Record<F> {
     /// was not run and of which nothing was said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<Baseline>,
+    /// Of a mutation: the change that was made to the code, as a
+    /// unified diff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
     pub fresh: Fresh,
 }
 
@@ -689,9 +674,9 @@ impl Contract {
         rules.chain(invariants).chain(paths).collect()
     }
 
-    /// How each fault came out, of a contract of a pattern.
-    pub(super) fn faults(&self) -> &[Fault] {
-        self.pattern.as_ref().map_or(&[], |pattern| &pattern.faults)
+    /// How each property stands, of a contract of a pattern.
+    pub(super) fn properties(&self) -> &[Standing] {
+        (self.pattern.as_ref()).map_or(&[], |pattern| &pattern.properties)
     }
 
     /// What `at` names: an item, by its id, or a situation or a cell of
@@ -795,20 +780,34 @@ pub(super) struct Drawing<'d> {
 /// The pattern a contract is drawn with.
 pub(super) struct OfPattern<'d> {
     pub pattern: &'d Pattern,
-    /// The contract's file.
+    /// The contract's file, and the folder that holds its `contracts`.
     pub written: &'d str,
-    /// What its runs came to, each with its invariant; none when no trace
-    /// was read.
-    pub sides: Vec<(Option<String>, Paired)>,
+    pub within: &'d Path,
+    /// Every run of it.
+    pub runs: Vec<Ran>,
 }
 
-fn patterned(of: &OfPattern<'_>) -> Patterned {
-    let sides = of.sides.iter().cloned();
-    let mut faults: Vec<Fault> = sides.map(|(id, paired)| Fault { id, paired }).collect();
-    faults.sort_by_key(|fault| !fault.broken());
+fn patterned(drawing: &Drawing<'_>, of: &OfPattern<'_>, invariants: &[Invariant]) -> Patterned {
+    let rests =
+        |ground: &Ground| grounds::rests(ground, of.within, drawing.measured, drawing.watch);
+    let recorded = |target: &str, trace: &str| {
+        let invariant = invariants.iter().find(|one| one.id == target);
+        let mut records = invariant.into_iter().flat_map(|one| &one.proof.records);
+        let of_it = records.find(|record| {
+            record.current && record.trace.as_ref().is_some_and(|link| link.text == trace)
+        });
+        match of_it.map(|record| &record.fresh) {
+            None => Proven::None,
+            Some(Fresh::Fresh) => Proven::Fresh,
+            Some(Fresh::Stale { why }) => Proven::Stale {
+                why: listed(why.iter().map(ToString::to_string)),
+            },
+            Some(Fresh::Unknown { why }) => Proven::Stale { why: why.clone() },
+        }
+    };
     Patterned {
-        promised: of.pattern.promised(),
-        faults,
+        promised: of.pattern.promised(&rests),
+        properties: of.pattern.standings(&of.runs, &recorded),
         written: of.written.to_owned(),
         formal: of.pattern.formal(),
     }
@@ -894,7 +893,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         see: links(drawing, &table.see),
         headline: Headline::default(),
         attention: Vec::new(),
-        pattern: drawing.pattern.as_ref().map(patterned).map(Box::new),
+        pattern: (drawing.pattern.as_ref()).map(|of| Box::new(patterned(drawing, of, &invariants))),
         summary,
         matrix,
         rules,
@@ -1121,6 +1120,7 @@ fn records<F: Copy>(
                 caught: of_fail(true),
                 missed: of_fail(false),
                 baseline,
+                diff: record.diff.clone(),
                 fresh: drawing.facts.of(
                     record,
                     drawing.watch,

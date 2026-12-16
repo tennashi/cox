@@ -6,22 +6,24 @@
 //! is now.
 //!
 //! What is broken is counted by what went wrong, not by record: one run
-//! that breaks a rule and two invariants is one thing broken, and so are
-//! all the runs of one fault of a pattern's contract.
+//! that breaks a rule and two invariants is one thing broken. A contract
+//! of a pattern is told by how each of its properties stands in each
+//! scenario, and what is broken is counted by property.
 
 use std::collections::BTreeSet;
 
 use serde::Serialize;
 
 use super::drawn::{
-    Cell, Contract, Decided, EvidenceIs, Exit, Fault, Finding, MapIs, Mutation, Owed, Record, Shown,
+    Cell, Contract, Decided, EvidenceIs, Exit, Finding, MapIs, Mutation, Owed, Record, Shown,
 };
 use super::fresh::{Fresh, Why};
-use crate::pattern::{capitalized, listed};
+use super::grounds::Watched;
+use crate::pattern::{Model, OfScenario, Proven, Standing, Status, capitalized, listed};
 use crate::refs::Link;
-use crate::trace::{Doubt, Judged, Side, Stands, Which, href};
+use crate::trace::{Judged, Stands, Which, href};
 
-/// How many files, faults or writers a sentence names: the rest are
+/// How many files, scenarios or writers a sentence names: the rest are
 /// counted.
 const NAMED: usize = 6;
 
@@ -64,8 +66,11 @@ pub struct Headline {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Needs {
-    /// A run did not go as the contract says.
+    /// A run did not go as the contract says, or what it says breaks what
+    /// it promises.
     Broken,
+    /// The code keeps a property that the contract's own rules break.
+    Mismatch,
     /// A run met a cell that no rule decides.
     Met,
     /// Nothing was checked of it.
@@ -86,8 +91,9 @@ pub enum Needs {
 }
 
 impl Needs {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Broken,
+        Self::Mismatch,
         Self::Met,
         Self::Unverified,
         Self::Stale,
@@ -115,7 +121,7 @@ pub(super) fn counted_by_kind(all: &[Attention]) -> Vec<Needed> {
         Needed {
             kind,
             count: match kind {
-                Needs::Broken | Needs::NotTold => of.count(),
+                Needs::Broken | Needs::Mismatch | Needs::NotTold => of.count(),
                 _ => of.map(|one| one.at.len().max(1)).sum(),
             },
         }
@@ -128,10 +134,13 @@ pub(super) fn counted_by_kind(all: &[Attention]) -> Vec<Needed> {
 /// was drawn from its two files alone, and nothing is said of how fresh
 /// its evidence is.
 pub(super) fn of(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool) -> Vec<Attention> {
-    let mut all = broken(contract, side);
+    let mut all = broken(contract, side, alone);
     all.extend(met(contract));
-    all.extend(unverified(contract));
+    all.extend(unverified(contract, alone));
     all.extend(stale(contract));
+    if !alone {
+        all.extend(moved(contract));
+    }
     all.extend(drift(contract));
     all.extend(inconclusive(contract));
     all.extend(contract.mutations.iter().filter_map(survived));
@@ -146,7 +155,16 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
     let broken = all.iter().filter(|one| one.kind == Needs::Broken).count();
     let others = all.len() - broken;
     let targets = contract.summary.targets;
-    let unseen = (contract.summary.unverified).is_none_or(|none| targets > 0 && none == targets);
+    let properties = contract.properties();
+    let unseen = if properties.is_empty() {
+        (contract.summary.unverified).is_none_or(|none| targets > 0 && none == targets)
+    } else {
+        properties
+            .iter()
+            .all(|one| one.status == Status::NotVerified)
+    };
+    let broke = properties.iter().filter(|one| one.status == Status::Broken);
+    let broke = broke.count();
     let to_look = |n: usize, what: &str| format!("{} to look at", counted(n, what));
     let (says, more) = match broken {
         0 if others == 0 => (
@@ -167,8 +185,19 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
         _ => (
             format!(
                 "{} {} broken",
-                counted(broken, "thing"),
-                if broken == 1 { "is" } else { "are" }
+                if broke > 0 {
+                    format!(
+                        "{broke} of {}",
+                        plural(properties.len(), "property", "properties")
+                    )
+                } else {
+                    counted(broken, "thing")
+                },
+                if broke.max(1) == 1 && (broke > 0 || broken == 1) {
+                    "is"
+                } else {
+                    "are"
+                }
             ),
             (others > 0).then(|| to_look(others, "more thing")),
         ),
@@ -192,7 +221,7 @@ impl Attention {
 
 type Found<'c> = (&'c str, &'c Record<Judged>);
 
-fn broken(contract: &Contract, side: &dyn Fn(&str) -> Which) -> Vec<Attention> {
+fn broken(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool) -> Vec<Attention> {
     let found = contract.targets().into_iter().flat_map(|(id, proof)| {
         let current = proof.records.iter().filter(|record| record.current);
         current
@@ -201,14 +230,38 @@ fn broken(contract: &Contract, side: &dyn Fn(&str) -> Which) -> Vec<Attention> {
     });
     let mut left: Vec<Found<'_>> = found.collect();
     let mut all = Vec::new();
-    for fault in contract.faults().iter().filter(|fault| fault.broken()) {
-        let (of_it, others) = left.into_iter().partition(|(_, record)| {
-            let trace = record.trace.as_ref();
-            trace.is_some_and(|trace| fault.paired.has(&trace.text))
+    for (property, scenario) in scenarios(contract) {
+        if !matches!(scenario.status, Status::Broken | Status::Mismatch) {
+            continue;
+        }
+        let trace =
+            |record: &'_ Record<Judged>| record.trace.as_ref().map(|link| link.text.clone());
+        let mut traces: Vec<String> = scenario.runs.iter().map(|run| run.trace.clone()).collect();
+        let of_target = left.iter().filter(|(id, _)| *id == scenario.target);
+        traces.extend(of_target.filter_map(|(_, record)| trace(record)));
+        let (of_it, others) = left.into_iter().partition(|(id, record)| {
+            *id == scenario.target
+                || *id == property.id && trace(record).is_some_and(|trace| traces.contains(&trace))
         });
         left = others;
-        all.push(broken_fault(contract, fault, &of_it));
+        // With no run read, a record that it holds is the code's: the
+        // model answers as the rules do.
+        let held = alone && {
+            let targets = contract.targets().into_iter();
+            let mut records = targets
+                .filter(|(id, _)| *id == scenario.target)
+                .flat_map(|(_, proof)| &proof.records);
+            records
+                .any(|record| record.current && record.said == Finding::Verdict(Judged::Conformant))
+        };
+        let kind = if held || scenario.status == Status::Mismatch {
+            Needs::Mismatch
+        } else {
+            Needs::Broken
+        };
+        all.push(broken_scenario(property, scenario, &of_it, kind));
     }
+    all.sort_by_key(|one| one.kind);
     let mut runs: Vec<Vec<Found<'_>>> = Vec::new();
     for one in left {
         match runs.iter_mut().find(|run| run_of(&run[0]) == run_of(&one)) {
@@ -230,72 +283,63 @@ fn run_of<'c>((id, record): &Found<'c>) -> (u8, &'c str) {
     }
 }
 
-/// A fault that the model or the code does not survive.
-fn broken_fault(contract: &Contract, fault: &Fault, of_it: &[Found<'_>]) -> Attention {
-    let (model, code) = (fault.paired.model.told(), fault.paired.code.told());
-    let breaks = |side: &'_ Side| {
-        let runs = side.counted();
-        let runs = runs.filter(|run| run.is == Judged::NonConformant);
-        runs.map(|run| (run.trace.clone(), run.made.clone()))
-            .collect::<Vec<_>>()
+/// Each scenario of each property of a contract of a pattern.
+fn scenarios(contract: &Contract) -> impl Iterator<Item = (&Standing, &OfScenario)> {
+    let properties = contract.properties().iter();
+    properties.flat_map(|property| {
+        let scenarios = property.scenarios.iter();
+        scenarios.map(move |scenario| (property, scenario))
+    })
+}
+
+/// A property that does not hold in a scenario, or by the contract's
+/// rules does not.
+fn broken_scenario(
+    property: &Standing,
+    scenario: &OfScenario,
+    of_it: &[Found<'_>],
+    kind: Needs,
+) -> Attention {
+    let code = scenario.runs.iter();
+    let code = code.filter(|run| run.evidence != Proven::ByHand);
+    let shows = code.clone().filter(|run| {
+        let breaks = run.is == Judged::NonConformant;
+        breaks || kind == Needs::Mismatch
+    });
+    let (model, of_model) = match &scenario.model {
+        Model::Breaks { trace } => (Some(Judged::NonConformant), Some(trace)),
+        Model::Holds { trace } => (Some(Judged::Conformant), Some(trace)),
+        Model::NotRun | Model::Old { .. } => (None, None),
     };
-    let runs = [breaks(&fault.paired.code), breaks(&fault.paired.model)].concat();
-    let made = runs
-        .first()
-        .map_or_else(String::new, |(_, made)| made.clone());
-    let expected = contract
-        .pattern
-        .as_ref()
-        .map_or("", |pattern| &pattern.promised.expected);
-    let blame = match (model, code) {
-        (Some(Judged::NonConformant), Some(Judged::NonConformant)) => {
-            "The model breaks too, so the design allows it, not only the code."
-        }
-        (Some(Judged::NonConformant), Some(Judged::Conformant)) => {
-            "Only the model breaks: the design allows it, though no run of the code shows it."
-        }
-        (Some(Judged::NonConformant), _) => {
-            "Only the model breaks: the design allows it, and no run of the code tells more."
-        }
-        (Some(Judged::Conformant), _) => {
-            "The model finds no such run, so it is the code that does not follow the design."
-        }
-        _ if matches!(fault.paired.model, Side::NotAsked) => {
-            "The model is not asked of this, so it does not say whether the design allows it."
-        }
-        _ => "No run of the model says whether the design allows it.",
+    let links = shows.map(|run| &run.trace).chain(of_model);
+    let link = |trace: &String| Link {
+        href: Some(href(trace)),
+        text: trace.clone(),
+        missing: false,
     };
-    let mut at: Vec<String> = Vec::new();
-    for (id, _) in of_it {
-        if !at.iter().any(|one| one == id) {
-            at.push((*id).to_owned());
-        }
-    }
-    if at.is_empty() {
-        // Of faults that happened together, what every run is to keep.
-        let promise = contract.invariants.first().map(|one| one.id.clone());
-        at.extend(fault.id.clone().or(promise));
-    }
+    let (does, who) = match kind {
+        Needs::Mismatch => ("The contract's rules break", "The code comes"),
+        _ => ("This does not hold", "It comes"),
+    };
+    let made = scenario.made.as_ref();
+    let made = made.map_or_else(String::new, |made| format!(" {who} to {made}."));
+    let details = [
+        scenario.because.as_ref().map(|why| why.says.clone()),
+        scenario.fix.as_ref().map(|fix| fix.says.clone()),
+    ];
+    let details: Vec<String> = details.into_iter().flatten().collect();
     Attention {
-        detail: Some(format!(
-            "One request is to make {expected}. {blame}{}",
-            again(of_it)
-        )),
+        detail: Some(format!("{}{}", details.join(" "), again(of_it))),
         model,
-        code,
-        at,
-        links: (runs.into_iter())
-            .map(|(trace, _)| Link {
-                href: Some(href(&trace)),
-                text: trace,
-                missing: false,
-            })
-            .collect(),
+        code: Judged::strictest(code.map(|run| run.is)),
+        at: vec![scenario.target.clone()],
+        links: links.map(link).collect(),
         ..Attention::new(
-            Needs::Broken,
+            kind,
             format!(
-                "{}, and one request makes {made}.",
-                fault.paired.says.trim_end_matches('.')
+                "{does}: {} {}.{made}",
+                sentence(&property.says),
+                scenario.name.trim_end_matches('.')
             ),
         )
     }
@@ -402,48 +446,81 @@ fn met(contract: &Contract) -> Vec<Attention> {
     told.collect()
 }
 
-/// The faults the contract lists that `is` is so of, each with its
-/// invariant, and how many the contract lists.
-fn faults(contract: &Contract, is: impl Fn(&Fault) -> bool) -> (Vec<(&str, &Fault)>, usize) {
-    let listed = contract.faults().iter();
-    let listed: Vec<(&str, &Fault)> = listed
-        .filter_map(|fault| Some((fault.id.as_deref()?, fault)))
-        .collect();
-    let all = listed.len();
-    let is = listed.into_iter().filter(|(_, fault)| is(fault));
-    (is.collect(), all)
+/// The scenarios of the contract's properties that `is` is so of, each
+/// with its name after `head`, and how many of how many they are.
+fn of_scenarios<'c>(
+    contract: &'c Contract,
+    head: &str,
+    is: impl Fn(&OfScenario) -> bool,
+) -> Option<Among<'c>> {
+    let tried = scenarios(contract).filter(|(_, scenario)| scenario.id.is_some());
+    let tried: Vec<&OfScenario> = tried.map(|(_, scenario)| scenario).collect();
+    let all = tried.len();
+    let of: Vec<&OfScenario> = tried.into_iter().filter(|scenario| is(scenario)).collect();
+    (!of.is_empty()).then(|| Among {
+        part: part(of.len(), all, "scenario"),
+        says: format!("{head}: {}.", some(of.iter().map(|one| one.target.clone()))),
+        targets: of.into_iter().map(|one| one.target.as_str()).collect(),
+    })
 }
 
-/// `head`, then what happens in each of `faults`.
-fn faults_said(head: &str, faults: &[(&str, &Fault)]) -> Option<String> {
-    let says = faults.iter().map(|(_, fault)| fault.paired.says.as_str());
-    (!faults.is_empty()).then(|| format!("{head}: {}", says.collect::<Vec<_>>().join(" ")))
+/// Some of the scenarios of a contract.
+struct Among<'c> {
+    /// As `2 of 9 scenarios`.
+    part: String,
+    /// Which they are, in a sentence.
+    says: String,
+    targets: Vec<&'c str>,
 }
 
-/// Adds what `faults` are of to `at`, each once.
-fn at_faults(at: &mut Vec<String>, faults: &[(&str, &Fault)]) {
-    for (id, _) in faults {
-        if !at.iter().any(|one| one == id) {
-            at.push((*id).to_owned());
+/// Adds each of `targets` to `at`, once.
+fn add(at: &mut Vec<String>, targets: &[&str]) {
+    for target in targets {
+        if !at.iter().any(|one| one == target) {
+            at.push((*target).to_owned());
         }
     }
 }
 
-fn unverified(contract: &Contract) -> Option<Attention> {
-    let targets = contract.targets().into_iter();
-    let mut at: Vec<String> = targets
-        .filter(|(_, proof)| proof.owed == Owed::Unverified)
-        .map(|(id, _)| id.to_owned())
-        .collect();
+fn unverified(contract: &Contract, alone: bool) -> Option<Attention> {
+    let mut at: Vec<String> = Vec::new();
     let mut says = Vec::new();
-    let all = contract.summary.targets;
-    if !at.is_empty() {
-        says.push(if at.len() == all {
-            format!("none of the {} has a record", counted(all, "item"))
-        } else {
-            let has = if at.len() == 1 { "has" } else { "have" };
-            format!("{} {has} no record", part(at.len(), all, "item"))
-        });
+    let mut details = Vec::new();
+    let mut among = |among: Option<Among<'_>>, told: &dyn Fn(&str) -> String| {
+        let Some(among) = among else { return };
+        says.push(told(&among.part));
+        details.push(among.says);
+        add(&mut at, &among.targets);
+    };
+    if contract.pattern.is_some() && !alone {
+        let is = |status| move |scenario: &OfScenario| scenario.status == status;
+        among(
+            of_scenarios(contract, "Not verified", is(Status::NotVerified)),
+            &|part| format!("no run of the code verifies {part}"),
+        );
+        among(
+            of_scenarios(contract, "Run in one way alone", is(Status::Partial)),
+            &|part| format!("not every way to run {part} was run"),
+        );
+        among(
+            of_scenarios(contract, "Not run in the model", |one| {
+                one.model == Model::NotRun
+            }),
+            &|part| format!("the model was not run for {part}"),
+        );
+    } else {
+        let targets = contract.targets().into_iter();
+        let owed = targets.filter(|(_, proof)| proof.owed == Owed::Unverified);
+        at.extend(owed.map(|(id, _)| id.to_owned()));
+        let all = contract.summary.targets;
+        if !at.is_empty() {
+            says.push(if at.len() == all {
+                format!("none of the {} has a record", counted(all, "item"))
+            } else {
+                let has = if at.len() == 1 { "has" } else { "have" };
+                format!("{} {has} no record", part(at.len(), all, "item"))
+            });
+        }
     }
     // With evidence that does not read, whether one ran is not known.
     if contract.summary.mutations.is_some() {
@@ -458,30 +535,6 @@ fn unverified(contract: &Contract) -> Option<Attention> {
             at.extend(untried.into_iter().map(|one| one.id.clone()));
         }
     }
-    let (unasked, listed_faults) =
-        faults(contract, |fault| matches!(fault.paired.model, Side::NotRun));
-    if !unasked.is_empty() {
-        says.push(format!(
-            "the model was not run for {}",
-            part(unasked.len(), listed_faults, "fault")
-        ));
-    }
-    let (by_hand, _) = faults(contract, |fault| {
-        fault.paired.code.doubted() == Some(Doubt::Hand)
-    });
-    if !by_hand.is_empty() {
-        says.push(format!(
-            "the only run of the code is written by hand for {}",
-            part(by_hand.len(), listed_faults, "fault")
-        ));
-    }
-    at_faults(&mut at, &unasked);
-    at_faults(&mut at, &by_hand);
-    let details = [
-        faults_said("Not run in the model", &unasked),
-        faults_said("Written by hand", &by_hand),
-    ];
-    let details: Vec<String> = details.into_iter().flatten().collect();
     (!says.is_empty()).then(|| Attention {
         detail: (!details.is_empty()).then(|| details.join(" ")),
         at,
@@ -546,28 +599,14 @@ fn stale(contract: &Contract) -> Option<Attention> {
             of_both(contract, items, breaks)
         ));
     }
-    let (models, listed_faults) = faults(contract, |fault| {
-        fault.paired.model.doubted() == Some(Doubt::Old)
-    });
-    if !models.is_empty() {
+    let old = |scenario: &OfScenario| matches!(scenario.model, Model::Old { .. });
+    let models = of_scenarios(contract, "Of an earlier contract in the model", old);
+    if let Some(models) = &models {
         says.push(format!(
             "the model was run before the contract changed for {}",
-            part(models.len(), listed_faults, "fault")
+            models.part
         ));
-        at_faults(&mut at, &models);
-    }
-    let sides = contract.faults().iter();
-    let sides = sides.flat_map(|fault| [&fault.paired.model, &fault.paired.code]);
-    let checks: Vec<_> = sides
-        .flat_map(Side::runs)
-        .filter(|run| run.doubt == Some(Doubt::Check))
-        .collect();
-    if !checks.is_empty() {
-        let is = if checks.len() == 1 { "is" } else { "are" };
-        says.push(format!(
-            "{} {is} to be checked again",
-            counted(checks.len(), "run")
-        ));
+        add(&mut at, &models.targets);
     }
 
     let (mut changed, mut unsaved) = (BTreeSet::new(), BTreeSet::new());
@@ -595,22 +634,32 @@ fn stale(contract: &Contract) -> Option<Attention> {
             let ids = rewritten.into_iter().map(str::to_owned);
             format!("The contract no longer says the same of {}.", some(ids))
         }),
-        faults_said("Of an earlier contract in the model", &models),
-        (!checks.is_empty())
-            .then(|| "A run, or the contract, changed after the run was checked.".to_owned()),
+        models.map(|models| models.says),
     ];
     let details: Vec<String> = details.into_iter().flatten().collect();
     (!says.is_empty()).then(|| Attention {
         detail: Some(details.join(" ")),
         at,
-        links: (checks.into_iter())
-            .map(|run| Link {
-                text: run.trace.clone(),
-                href: Some(href(&run.trace)),
-                missing: false,
-            })
-            .collect(),
         ..Attention::new(Needs::Stale, joined(says))
+    })
+}
+
+/// The code that a contract of a pattern rests on, where it does not say
+/// so any more.
+fn moved(contract: &Contract) -> Option<Attention> {
+    let pattern = contract.pattern.as_ref()?;
+    let rests = pattern.promised.rests();
+    let moved = rests.filter_map(|(of, rests)| Some((of, rests.problem.as_ref()?)));
+    let (of, whys): (BTreeSet<&str>, BTreeSet<&String>) = moved.unzip();
+    (!of.is_empty()).then(|| Attention {
+        detail: Some(sentence(&some(whys.into_iter().cloned()))),
+        ..Attention::new(
+            Needs::Stale,
+            format!(
+                "The code that the contract rests on is not as it says, for {}.",
+                some(of.into_iter().map(str::to_owned))
+            ),
+        )
     })
 }
 
@@ -653,12 +702,7 @@ fn inconclusive(contract: &Contract) -> Option<Attention> {
         Some((id, record))
     });
     let found: Vec<Found<'_>> = found.collect();
-    let mut at: Vec<String> = found.iter().map(|(id, _)| (*id).to_owned()).collect();
-    let (runs, _) = faults(contract, |fault| {
-        let sides = [&fault.paired.model, &fault.paired.code];
-        (sides.into_iter()).any(|side| side.told() == Some(Judged::Inconclusive))
-    });
-    at_faults(&mut at, &runs);
+    let at: Vec<String> = found.iter().map(|(id, _)| (*id).to_owned()).collect();
     let n = at.len();
     (n > 0).then(|| Attention {
         detail: (found.iter())
@@ -708,13 +752,7 @@ fn no_way_out(contract: &Contract) -> Vec<Attention> {
             .collect()
     };
     let none = of(&|exit| matches!(exit, Exit::None));
-    // A pattern says no deadline on purpose: how long a person waits
-    // before they send again is not its to say.
-    let late = if contract.pattern.is_some() {
-        Vec::new()
-    } else {
-        of(&|exit| matches!(exit, Exit::NoDeadline { .. }))
-    };
+    let late = of(&|exit| matches!(exit, Exit::NoDeadline { .. }));
     let told = [
         (none, "nothing leads out"),
         (late, "the way out has no deadline"),
@@ -815,10 +853,33 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
             Vec::new(),
         );
     }
+    if let Some((says, detail)) = unwatched(contract).filter(|_| !alone) {
+        tell(says, detail, Vec::new());
+    }
     if let Some((says, detail)) = map_not_told(contract) {
         tell(says, detail, Vec::new());
     }
     all
+}
+
+/// The code that a contract of a pattern rests on, and does not watch.
+fn unwatched(contract: &Contract) -> Option<(String, Option<String>)> {
+    let rests = contract.pattern.as_ref()?.promised.rests();
+    let rests = rests.filter(|(_, rests)| rests.watch == Watched::NotWatched);
+    let files: BTreeSet<&String> = rests.map(|(_, rests)| &rests.file).collect();
+    (!files.is_empty()).then(|| {
+        (
+            format!(
+                "The contract rests on {} it does not watch, so {} changes are not seen.",
+                counted(files.len(), "file"),
+                if files.len() == 1 { "its" } else { "their" }
+            ),
+            Some(format!(
+                "Add {} to `paths`.",
+                some(files.into_iter().cloned())
+            )),
+        )
+    })
 }
 
 /// What the Map cannot tell of who writes the states the contract names.
@@ -878,8 +939,11 @@ fn some(all: impl Iterator<Item = String>) -> String {
 
 /// `n` of `what`, in the plural but for one.
 fn counted(n: usize, what: &str) -> String {
-    let s = if n == 1 { "" } else { "s" };
-    format!("{n} {what}{s}")
+    plural(n, what, &format!("{what}s"))
+}
+
+fn plural(n: usize, one: &str, more: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { more })
 }
 
 /// `n` of the `all` there are of `what`.

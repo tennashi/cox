@@ -20,7 +20,7 @@ use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
     Answer, At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh,
     Invariant, ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record,
-    Row, Rule, Shown, Told, When, Why,
+    Row, Rule, Shown, Told, When,
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
@@ -48,10 +48,12 @@ pub(super) fn tool() -> Value {
             repository's, `<name>.json`, which you draft with the human, with what tools \
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
             trace showed, `record_mutation` a mutation's result. A contract of a \
-            verification pattern says only a few numbers and names, and `check_model` tries \
-            it on the pattern's model. Answers what the page says: first what \
-            needs attention, the worst first, or that nothing does; for a pattern's contract, \
-            how each fault came out in the model and in the code; then the counts, the undecided cells of the situations the rules reach, the targets no \
+            verification pattern has no matrix: it says what its operation is to keep, the \
+            switches of the mechanism that keeps it, and what each rests on in the code, and \
+            `check_model` tries it on the pattern's model. Answers what the page says: first \
+            what needs attention, the worst first, or that nothing does; for a pattern's \
+            contract, how each property stands in each scenario, why, and what to change; then \
+            the counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
@@ -219,10 +221,15 @@ fn no_such(name: &str, contract: &Contract, at: &str) -> String {
         .iter()
         .map(|event| event.id.as_str())
         .collect();
+    let has = format!(
+        "the contract {name} has nothing at `{at}`: at takes {AT_TAKES}. Its ids are: {}",
+        contract.ids().join(", ")
+    );
+    if matrix.events.is_empty() {
+        return has;
+    }
     format!(
-        "the contract {name} has nothing at `{at}`: at takes {AT_TAKES}. Its ids are: {}. Its \
-         states are: {}; its views: {}; its events: {}",
-        contract.ids().join(", "),
+        "{has}. Its states are: {}; its views: {}; its events: {}",
         ids(&matrix.states),
         ids(&matrix.views),
         events.join(", "),
@@ -237,9 +244,9 @@ struct Files<'t> {
 }
 
 /// What the agent is told of `contract`, shown at `at`, as it wrote it
-/// and what it names: what needs attention, how each fault of a pattern
-/// came out, the counts, each verdict apart, what is at `at`, then what the page marks, each kind at most
-/// [`TOLD`]: the undecided cells of the situations the rules reach, the
+/// and what it names: what needs attention, how each property of a
+/// pattern's contract stands, the counts, each verdict apart, what is at
+/// `at`, then what the page marks, each kind at most [`TOLD`]: the undecided cells of the situations the rules reach, the
 /// unknown situations with no way out or no deadline, the records that
 /// do not say conformant, the stale ones, the mutations that survived
 /// or were not run, and the drift.
@@ -273,7 +280,7 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     }
     let _ = write!(text, "\n\n{}", attention::attention(contract));
     if let Some(pattern) = &contract.pattern {
-        let _ = write!(text, "\n\n{}", attention::faults(pattern));
+        let _ = write!(text, "\n\n{}", attention::properties(pattern));
     }
     let _ = write!(text, "\n\n{}", counts(contract));
     if let Some((_, shown)) = &at {
@@ -286,10 +293,8 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     text
 }
 
-/// The counts: the matrix, the evidence with each verdict apart,
-/// what freshness is told against, the mutations, the unknown
-/// situations and the drift.
-fn counts(contract: &Contract) -> String {
+/// The cells of the matrix, by what decides them.
+fn matrix_counts(contract: &Contract) -> String {
     let summary = &contract.summary;
     let matrix = &contract.matrix;
     let cells = summary.cells;
@@ -322,7 +327,21 @@ fn counts(contract: &Contract) -> String {
             met_cells(contract).join(", ")
         );
     }
-    let _ = write!(text, "\n{}", evidence_counts(contract));
+    text
+}
+
+/// The counts: the matrix, if it has one, the evidence with each verdict
+/// apart, what freshness is told against, the mutations, the unknown
+/// situations and the drift.
+fn counts(contract: &Contract) -> String {
+    let summary = &contract.summary;
+    let tabled = !contract.matrix.events.is_empty();
+    let mut text = if tabled {
+        format!("{}\n", matrix_counts(contract))
+    } else {
+        String::new()
+    };
+    let _ = write!(text, "{}", evidence_counts(contract));
     let _ = write!(text, "\n{}", freshness(contract));
     if !contract.mutations.is_empty() {
         let _ = match summary.mutations {
@@ -337,7 +356,9 @@ fn counts(contract: &Contract) -> String {
             None => write!(text, "\nMutations: how they ended is not known."),
         };
     }
-    let _ = write!(text, "\n{}", unknowns(contract));
+    if tabled {
+        let _ = write!(text, "\n{}", unknowns(contract));
+    }
     if let Some(map) = &contract.map {
         let _ = write!(text, "\n{}", map_said(map, summary.drift));
     }
@@ -957,32 +978,11 @@ fn record_said<F: Copy>(
 
 /// How a record stands against the code, with why.
 fn fresh_said(fresh: &Fresh) -> String {
-    let files = |files: &[String], more: usize| match more {
-        0 => files.join(", "),
-        more => format!("{} and {more} more", files.join(", ")),
-    };
     match fresh {
         Fresh::Fresh => "fresh.".to_owned(),
         Fresh::Unknown { why } => format!("freshness unknown, {why}."),
         Fresh::Stale { why } => {
-            let why: Vec<String> = why
-                .iter()
-                .map(|why| match why {
-                    Why::Changed {
-                        files: changed,
-                        more,
-                    } => {
-                        format!("{} changed since", files(changed, *more))
-                    }
-                    Why::Uncommitted {
-                        files: changed,
-                        more,
-                    } => {
-                        format!("{} has changes not committed", files(changed, *more))
-                    }
-                    Why::Rewritten => "the contract does not write it as it did then".to_owned(),
-                })
-                .collect();
+            let why: Vec<String> = why.iter().map(ToString::to_string).collect();
             format!("stale: {}.", why.join("; "))
         }
     }
@@ -1279,6 +1279,9 @@ fn mutation_said(contract: &Contract, mutation: &Mutation) -> String {
             "\n- {earlier}{}",
             record_said(record, outcome_word, untold)
         );
+        if let Some(diff) = &record.diff {
+            let _ = write!(text, "\n  - the change:\n```diff\n{}\n```", diff.trim_end());
+        }
     }
     if !mutation.watches.is_empty() {
         let _ = write!(

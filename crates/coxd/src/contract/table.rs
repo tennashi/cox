@@ -393,9 +393,12 @@ struct Said {
     see: Vec<Ref>,
     #[serde(default)]
     paths: Vec<String>,
+    #[serde(default)]
     states: Vec<NamedSaid>,
+    #[serde(default)]
     views: Vec<NamedSaid>,
     start: Option<Many<AtSaid>>,
+    #[serde(default)]
     events: Vec<EventSaid>,
     #[serde(default)]
     rules: Vec<RuleSaid>,
@@ -526,6 +529,19 @@ pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
     let written = written(&text);
     let mut reading = Reading::default();
 
+    // A contract of invariants alone has no table. Any other has all three.
+    let tabled = !(said.states.is_empty() && said.views.is_empty() && said.events.is_empty());
+    if tabled || said.invariants.is_empty() {
+        for (list, empty) in [
+            ("states", said.states.is_empty()),
+            ("views", said.views.is_empty()),
+            ("events", said.events.is_empty()),
+        ] {
+            if empty {
+                reading.problems.push(format!("{list} is empty"));
+            }
+        }
+    }
     let states = reading.named("states", said.states);
     let views = reading.named("views", said.views);
     let events = reading.events(said.events);
@@ -859,6 +875,20 @@ fn words<'w>(words: impl Iterator<Item = &'w str>) -> String {
         .join(", ")
 }
 
+/// What is wrong with `path`, which a contract writes from the folder
+/// that holds `contracts`, if anything.
+pub(crate) fn path_wrong(path: &str) -> Option<&'static str> {
+    if path.trim().is_empty() {
+        Some("is empty")
+    } else if path.starts_with('/') {
+        Some("is from the top of the disk: write it from the folder that holds `contracts`")
+    } else if path.split('/').any(|part| part == "..") {
+        Some("leaves the folder that holds `contracts`")
+    } else {
+        None
+    }
+}
+
 /// What is wrong with the form of the id `id`, if anything.
 pub(crate) fn id_wrong(id: &str) -> Option<String> {
     let fine = !id.is_empty()
@@ -876,9 +906,6 @@ impl Reading {
     }
 
     fn named(&mut self, list: &str, said: Vec<NamedSaid>) -> Vec<Named> {
-        if said.is_empty() {
-            self.problems.push(format!("{list} is empty"));
-        }
         let mut seen = BTreeSet::new();
         said.into_iter()
             .enumerate()
@@ -909,9 +936,6 @@ impl Reading {
     /// The events, in the order of the columns: by kind, then as
     /// written.
     fn events(&mut self, said: Vec<EventSaid>) -> Vec<Event> {
-        if said.is_empty() {
-            self.problems.push("events is empty".to_owned());
-        }
         let mut seen = BTreeSet::new();
         let mut read: Vec<(Event, Option<String>, String)> = Vec::new();
         for (index, said) in said.into_iter().enumerate() {
@@ -1023,16 +1047,8 @@ impl Reading {
     /// Checks that each of `paths` stays in the folder they are from.
     fn paths(&mut self, place: &str, paths: &[String]) {
         for path in paths {
-            let why = if path.trim().is_empty() {
-                "is empty"
-            } else if path.starts_with('/') {
-                "is from the top of the disk: write it from the folder that holds `contracts`"
-            } else if path.split('/').any(|part| part == "..") {
-                "leaves the folder that holds `contracts`"
-            } else {
-                continue;
-            };
-            self.problems.push(format!("{place}: `{path}` {why}"));
+            let why = path_wrong(path).map(|why| format!("{place}: `{path}` {why}"));
+            self.problems.extend(why);
         }
     }
 }

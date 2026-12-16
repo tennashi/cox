@@ -127,6 +127,31 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
 }
 
 #[tokio::test]
+async fn a_contract_of_invariants_alone_is_told_with_no_matrix() {
+    let project = order();
+    let alone = json!({
+        "title": "The ledger",
+        "invariants": [{ "id": "balanced", "says": "Debits and credits are the same." }],
+    });
+    std::fs::write(project.join("contracts/ledger.json"), alone.to_string()).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "ledger" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &["\n\nEvidence: there is no evidence file, so all of the 1 target"],
+    );
+    assert!(
+        !told.contains("Matrix") && !told.contains("situation"),
+        "{told}"
+    );
+
+    let (answered, _) = shown(&project, json!({ "contract": "ledger", "at": "no-such" })).await;
+    let why = answered.unwrap_err();
+    assert!(why.ends_with("Its ids are: balanced"), "{why}");
+}
+
+#[tokio::test]
 async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
     let project = TempDir::new();
     let write = |file: &str, text: &str| {
@@ -479,9 +504,8 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
     );
 }
 
-/// The pattern leaves a deadline out on purpose, so none is warned of.
 #[tokio::test]
-async fn a_pattern_s_contract_is_told_fault_by_fault() {
+async fn a_pattern_s_contract_is_told_property_by_property() {
     let pattern = include_str!("../../../../pattern/fixtures/place-order.json");
     let project = project(&[("place-order.json", pattern)]);
     let run = |source: &str, again: bool| {
@@ -500,7 +524,8 @@ async fn a_pattern_s_contract_is_told_fault_by_fault() {
     };
     std::fs::create_dir_all(project.join("traces")).unwrap();
     std::fs::write(project.join("traces/built.json"), run("history", true)).unwrap();
-    std::fs::write(project.join("traces/old.json"), run("model_check", false)).unwrap();
+    let old = "traces/place-order-model-no-duplicate-order-answer-lost-silent.json";
+    std::fs::write(project.join(old), run("model_check", false)).unwrap();
 
     let (answered, _) = shown(&project, json!({ "contract": "place-order" })).await;
 
@@ -508,19 +533,25 @@ async fn a_pattern_s_contract_is_told_fault_by_fault() {
     says(
         &told,
         &[
-            "\nNeeds attention:\n- Broken: The answer is lost on a connection that still looks \
-             open to orders-api, and one request makes 2 orders and 2 receipt emails. One \
-             request is to make 1 order and 1 receipt email. No run of the model says whether \
-             the design allows it. Code: non-conformant. See built. At \
-             survives-answer-lost-silent.\n- Not verified: ",
-            "\n\nResult for each fault, where one request is to make 1 order and 1 receipt email: ",
-            "\n- The answer is lost on a connection that still looks open to orders-api. \
-             (survives-answer-lost-silent) Model: conformant, but of an earlier contract, so it \
-             does not count, made 1 order and 1 receipt email, in old. Code: non-conformant, \
-             made 2 orders and 2 receipt emails, in built.\n- The request is lost before \
-             orders-api reads it. (survives-request-lost) Model: not run. Code: not run.",
-            "\n- No fault happens. Model: not asked. Code: not run.",
-            "by resend-in-time, as the pattern says on purpose",
+            "\n2 of 3 properties are broken, 3 more things to look at.\nNeeds attention:\n- \
+             Broken: This does not hold: One wish makes no second order. The answer is lost on a \
+             connection that still looks open to orders-api. It comes to 2 orders. orders-api \
+             takes the answer of step 2 for delivered, and gives again only one that it saw was \
+             not. Change the contract's rules, and then the code: orders-api does what they say, \
+             and that breaks the property. Code: non-conformant. See built. At \
+             no-duplicate-order.answer-lost-silent.\n- Broken: ",
+            "\n- no-duplicate-order: broken. One wish makes no second order (One intent makes no \
+             more than 1 order.)\n  - no-duplicate-order.answer-lost-silent: broken. The answer is \
+             lost on a connection that still looks open to orders-api. Made: 2 orders. orders-api \
+             takes the answer of step 2 for delivered, and gives again only one that it saw was \
+             not. (server.dedup.when) Rules: non-conformant. Model: run on an earlier contract, \
+             so it does not count, in \
+             place-order-model-no-duplicate-order-answer-lost-silent. Code: non-conformant in \
+             built, not checked. Change the contract's rules",
+            "\n  - no-duplicate-order.request-lost: not verified. The request is lost before \
+             orders-api reads it. The request before was lost, so this is the first one \
+             orders-api reads. Rules: conformant. Model: not run. Code: not run. No run of the \
+             code is of it.",
         ],
     );
     assert!(!told.contains("No way out: "), "{told}");

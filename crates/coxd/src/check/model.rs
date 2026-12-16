@@ -21,7 +21,7 @@ use std::time::Duration;
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{OfPattern, Patternless, of_pattern};
 use crate::named::Project;
-use crate::pattern::{ALL, Finds, Itf, STEPS, Search, asks, is_helper, tried};
+use crate::pattern::{Finds, Itf, STEPS, Search, asks, is_helper, tried};
 use crate::process::{Output, run_with_deadline};
 use crate::trace::{FOLDER, of_the_model, of_the_models};
 
@@ -52,23 +52,23 @@ pub struct Modelled {
     /// The traces an earlier run of the model left, and this one did
     /// not make again.
     left: Vec<String>,
-    /// What no run of the model has in it, in a sentence.
-    leaves_out: Option<String>,
 }
 
-/// What was found of one fault, or of every one together.
+/// What was found of a property in one scenario, or with everything the
+/// contract lists at once.
 #[derive(Debug)]
 struct Searched {
-    /// The fault, as the contract lists it.
-    fault: &'static str,
+    /// What was asked about, as a check names it: `no-duplicate.normal`,
+    /// or the property alone.
+    target: String,
     breaks: bool,
     /// The run to look at, as `show_trace` names it, if there is one.
     trace: Option<String>,
 }
 
 impl Modelled {
-    /// The first trace in which the server does the work more than once,
-    /// as `show_trace` names it, if a fault breaks the contract.
+    /// The first trace in which a property does not hold, as `show_trace`
+    /// names it, if there is one.
     #[must_use]
     pub fn breaks(&self) -> Option<&str> {
         let broken = self.searched.iter().find(|searched| searched.breaks);
@@ -79,7 +79,7 @@ impl Modelled {
 /// What one search came to: the text of the run to look at.
 enum Found {
     Break(String),
-    /// None, and a run of the fault, if there was one that ended well.
+    /// None, and a run of the scenario, if there was one that ended well.
     NoBreak(Option<String>),
 }
 
@@ -89,8 +89,9 @@ enum Found {
 pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> + Sync + 's;
 
 /// Tries the model of the contract `contract` of the project in `folder`:
-/// each fault it lists alone, then all of them together when none broke
-/// it, and writes a run of each as a trace.
+/// each property in each scenario it is tried with, then a property that
+/// broke in none with all that may go wrong at once, and writes a run of
+/// each as a trace.
 ///
 /// # Errors
 ///
@@ -128,31 +129,36 @@ pub(super) fn tried_by(
 ) -> Result<Modelled, Refused> {
     let traces = of.within.join(FOLDER);
     let alone = of.pattern.searches();
-    let together = of.pattern.together();
     // Told before the minutes a model may take.
-    for search in alone.iter().chain(&together) {
+    for search in alone.iter().chain(&of.pattern.together(|_| false)) {
         file_of(project, &traces, &search.trace(&of.stem))?;
     }
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
     let look = |search: &Search<'_>| looked(search, &of.stem, &scratch.0, simulates);
-    let found = std::thread::scope(|scope| {
-        let searches = alone.iter().map(|search| scope.spawn(|| look(search)));
-        let searches: Vec<_> = searches.collect();
-        let found = searches.into_iter().map(|search| {
-            let found = search.join();
-            found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        });
-        found.collect::<Result<Vec<_>, _>>()
-    });
-    let mut all: Vec<(&Search<'_>, Found)> = alone.iter().zip(found.map_err(not_tried)?).collect();
-    let none_broke = all.iter().all(|(_, it)| matches!(it, Found::NoBreak(_)));
-    if let Some(search) = together.as_ref().filter(|_| none_broke) {
-        all.push((search, look(search).map_err(not_tried)?));
-    }
+    let look_at = |searches: &[Search<'_>]| {
+        std::thread::scope(|scope| {
+            let looking = searches.iter().map(|search| scope.spawn(|| look(search)));
+            let looking: Vec<_> = looking.collect();
+            let found = looking.into_iter().map(|looking| {
+                let found = looking.join();
+                found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            });
+            found.collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(not_tried)
+    };
+    let found = look_at(&alone)?;
+    let broke = |property: &str| {
+        let mut found = alone.iter().zip(&found);
+        found.any(|(search, it)| search.property() == property && matches!(it, Found::Break(_)))
+    };
+    let together = of.pattern.together(broke);
+    let found = found.into_iter().chain(look_at(&together)?);
+    let all = alone.iter().chain(&together).zip(found).collect();
     written(project, of, &traces, all)
 }
 
-/// Looks for a run that breaks the contract, and else for one to show,
+/// Looks for a run that breaks the property, and else for one to show,
 /// in a folder of its own in `scratch`.
 fn looked(
     search: &Search<'_>,
@@ -160,7 +166,7 @@ fn looked(
     scratch: &Path,
     simulates: &Simulates<'_>,
 ) -> Result<Found, String> {
-    let within = scratch.join(search.word());
+    let within = scratch.join(search.target());
     let files = || -> io::Result<()> {
         std::fs::create_dir(&within)?;
         let mut files = search.files().into_iter();
@@ -168,7 +174,7 @@ fn looked(
     };
     files().map_err(|error| format!("{}: {error}", within.display()))?;
     let run = |finds: Finds| {
-        shortest(finds, &within, simulates)?
+        shortest(search.invariant(finds), &within, simulates)?
             .map(|itf| search.run(contract, finds, &itf))
             .transpose()
     };
@@ -181,12 +187,16 @@ fn looked(
 /// A run that is what is looked for, if there is one: the first one
 /// found, then one of fewer steps for as long as there is one, as a
 /// random run wanders, and a person is to read it.
-fn shortest(finds: Finds, within: &Path, simulates: &Simulates<'_>) -> Result<Option<Itf>, String> {
+fn shortest(
+    invariant: &str,
+    within: &Path,
+    simulates: &Simulates<'_>,
+) -> Result<Option<Itf>, String> {
     let mut found = None;
     let mut steps = STEPS;
     while steps > 0 {
-        let out = format!("{}-{steps}.itf.json", finds.invariant());
-        let ended = simulates(within, &asks(finds, steps, &out))
+        let out = format!("{invariant}-{steps}.itf.json");
+        let ended = simulates(within, &asks(invariant, steps, &out))
             .map_err(|error| format!("Quint does not start: {error}"))?;
         let text = std::fs::read_to_string(within.join(&out)).map_err(|_| ended)?;
         let itf =
@@ -216,7 +226,7 @@ fn written(
         let breaks = matches!(found, Found::Break(_));
         let (Found::Break(text) | Found::NoBreak(Some(text))) = found else {
             searched.push(Searched {
-                fault: search.word(),
+                target: search.target(),
                 breaks,
                 trace: None,
             });
@@ -231,7 +241,7 @@ fn written(
         });
         left.retain(|left| *left != stem);
         searched.push(Searched {
-            fault: search.word(),
+            target: search.target(),
             breaks,
             trace: Some(search.trace(&of.name)),
         });
@@ -239,7 +249,6 @@ fn written(
     let left = left.into_iter();
     Ok(Modelled {
         contract: of.name.clone(),
-        leaves_out: of.pattern.leaves_out(),
         searched,
         wrote,
         left: left
@@ -448,11 +457,7 @@ impl Drop for Scratch {
 impl fmt::Display for Modelled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "the model of the contract {}:", self.contract)?;
-        let word = |searched: &Searched| match searched.fault {
-            ALL => "all of them together",
-            fault => fault,
-        };
-        let width = self.searched.iter().map(|searched| word(searched).len());
+        let width = self.searched.iter().map(|searched| searched.target.len());
         let width = width.max().unwrap_or(0);
         for searched in &self.searched {
             let found = if searched.breaks {
@@ -460,16 +465,11 @@ impl fmt::Display for Modelled {
             } else {
                 format!("no break found in {}", tried())
             };
-            write!(f, "  {:width$}  {found}", word(searched))?;
+            write!(f, "  {:width$}  {found}", searched.target)?;
             match &searched.trace {
                 Some(trace) => writeln!(f, ": {trace}")?,
                 None => writeln!(f, ", and no run in which it happened and was answered")?,
             }
-        }
-        if self.searched.is_empty() {
-            writeln!(f, "  nothing was tried: the contract lists no fault")?;
-        } else if let Some(granted) = &self.leaves_out {
-            writeln!(f, "  Taken for granted in each: {granted}")?;
         }
         for wrote in &self.wrote {
             writeln!(f, "{wrote}")?;

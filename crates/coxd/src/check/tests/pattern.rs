@@ -1,10 +1,9 @@
-//! Runs of a pattern's contract from a check's door: what each way a
-//! retried request can go is judged to be, and what the page is told.
+//! Runs of a pattern's contract from a check's door: what each says of
+//! each property of the contract, and what evidence it leaves.
 
 use serde_json::{Value, json};
 
 use super::*;
-use crate::trace::Verdict;
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
@@ -76,378 +75,60 @@ fn run_text(title: &str, events: &[Value]) -> String {
     .to_string()
 }
 
-/// A project with the pattern's contract, listing `faults` beside its
-/// own, and one run of it, `run`.
-fn project(faults: &[&str], events: &[Value]) -> Project {
+/// A project with the pattern's contract, which `edit` changes, and one
+/// run of it, `run`.
+fn project_of(edit: impl FnOnce(&mut Value), events: &[Value]) -> Project {
     let mut contract: Value = serde_json::from_str(PLACE_ORDER).unwrap();
-    let listed = contract["faults"].as_array_mut().unwrap();
-    listed.extend(faults.iter().map(|fault| json!(fault)));
+    edit(&mut contract);
     Project::with(&[
         ("contracts/place-order.json", &contract.to_string()),
         ("traces/run.json", &run_text("A run", events)),
     ])
 }
 
-/// What became of a run: its own verdict and the step of it, the
-/// check's, the cells it was, and the assumptions that broke.
-#[derive(Debug, PartialEq)]
-struct Came {
-    own: Option<(Judged, Option<usize>)>,
-    check: Judged,
-    cells: Vec<String>,
-    broken: Vec<&'static str>,
+/// The same, listing `faults` beside its own.
+fn project(faults: &[&str], events: &[Value]) -> Project {
+    project_of(
+        |contract| {
+            let listed = contract["world"]["network"]["faults"].as_array_mut();
+            listed
+                .unwrap()
+                .extend(faults.iter().map(|fault| json!(fault)));
+        },
+        events,
+    )
 }
 
-fn came(project: &Project) -> Came {
-    let check = project.checked(&of("run")).verdict;
+/// What the run says of each property, with the scenario it is of for it
+/// and the step that shows it, once its check says the same.
+fn says(project: &Project) -> Vec<String> {
+    let checked = project.checked(&of("run"));
     let trace = project.drawn("run");
     let pattern = trace.pattern.expect("a run of a pattern is drawn as one");
-    let broken = (pattern.assumed.iter())
-        .filter(|taken| serde_json::to_value(taken.stands).unwrap() == "broken");
-    let mut cells = Vec::new();
-    for exercise in project.check_file("run").exercises {
-        cells.push(format!("{} {}", exercise.cell, exercise.rule));
-    }
-    Came {
-        own: trace.verdict.map(|Verdict { is, at, .. }| (is, at)),
-        check,
-        cells,
-        broken: broken.map(|taken| taken.id).collect(),
-    }
-}
-
-/// Holds a run to its verdict, and the check of it to the same one.
-fn judged(faults: &[&str], events: &[Value], is: Judged, at: Option<usize>, cells: &[&str]) {
-    assert_eq!(
-        came(&project(faults, events)),
-        Came {
-            own: Some((is, at)),
-            check: is,
-            cells: cells.iter().map(|&cell| cell.to_owned()).collect(),
-            broken: Vec::new(),
+    let worst = Judged::strictest(pattern.properties.iter().map(|property| property.is));
+    assert_eq!(Some(checked.verdict), worst, "the check says the worst");
+    assert_eq!(trace.verdict.map(|verdict| verdict.is), worst);
+    let given = project.check_file("run").given;
+    let properties = pattern.properties.into_iter().map(|property| {
+        let mut targets = vec![property.id.clone()];
+        targets.extend((property.scenario).map(|scenario| format!("{}.{scenario}", property.id)));
+        for target in &targets {
+            let judged = given.iter().find(|given| given.invariant == *target);
+            assert_eq!(
+                judged.map(|judged| judged.is),
+                Some(property.is),
+                "{target}"
+            );
         }
-    );
-}
-
-const NEW: &str = "absent/none/send send-new";
-const LOST_AFTER: &str = "absent/none/lost-answer lost-after-run";
-const LOST_BEFORE: &str = "absent/none/lost-request lost-before-run";
-const AGAIN: &str = "once/unknown/resend resend-after-run";
-
-#[test]
-fn a_request_answered_the_first_time_keeps_the_contract() {
-    let events = well(0, 1, ran(3, 1, 1));
-    judged(&[], &events, Judged::Conformant, None, &[NEW]);
-}
-
-#[test]
-fn a_resend_given_the_kept_answer_keeps_the_contract() {
-    let [again, gets, reads] = well(B, 2, kept(B + 3, 2, 1));
-    let events = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        cut(5, 1),
-        gave_up(B, 1),
-        again,
-        gets,
-        reads,
-    ];
-    judged(&[], &events, Judged::Conformant, None, &[LOST_AFTER, AGAIN]);
-    // As where nobody was there to take the first answer.
-    let events = events.map(|event| {
-        if event["n"] == 1 {
-            untaken(event)
-        } else {
-            event
-        }
+        let step = property.step;
+        format!(
+            "{} {:?}{}",
+            targets.pop().unwrap(),
+            property.is,
+            step.map_or_else(String::new, |step| format!(" at {step}"))
+        )
     });
-    judged(&[], &events, Judged::Conformant, None, &[LOST_AFTER, AGAIN]);
-}
-
-#[test]
-fn a_resend_run_again_breaks_the_contract_at_the_step_it_is_run() {
-    let [again, runs, reads] = well(B, 2, ran(B + 3, 2, 2));
-    let events = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        silent(5, 1),
-        gave_up(B, 1),
-        again,
-        runs,
-        reads,
-    ];
-    judged(
-        &[],
-        &events,
-        Judged::NonConformant,
-        Some(6),
-        &[LOST_AFTER, AGAIN],
-    );
-}
-
-#[test]
-fn a_request_lost_and_done_by_the_resend_keeps_the_contract() {
-    let first = [sent(0, 1), lost(1, 1), gave_up(B, 1)];
-    let soon = well(B, 2, ran(B + 3, 2, 1));
-    // Nothing is kept of a request that never came: the resend is not
-    // late, whenever it comes.
-    let after_a_while = well(35_000, 2, ran(35_003, 2, 1));
-    for resend in [soon, after_a_while] {
-        let events: Vec<Value> = first.iter().cloned().chain(resend).collect();
-        let cells = [LOST_BEFORE, "absent/unknown/resend resend-before-run"];
-        judged(&[], &events, Judged::Conformant, None, &cells);
-    }
-}
-
-#[test]
-fn four_sends_are_each_the_cell_they_are() {
-    let [again, gets, reads] = well(3 * B, 4, kept(3 * B + 3, 4, 1));
-    let events = [
-        sent(0, 1),
-        lost(1, 1),
-        gave_up(B, 1),
-        sent(B, 2),
-        lost(B + 1, 2),
-        gave_up(2 * B, 2),
-        sent(2 * B, 3),
-        ran(2 * B + 3, 3, 1),
-        cut(2 * B + 5, 3),
-        gave_up(3 * B, 3),
-        again,
-        gets,
-        reads,
-    ];
-    let cells = [
-        LOST_BEFORE,
-        "absent/unknown/lost-request resend-lost",
-        "absent/unknown/lost-answer resend-answer-lost",
-        AGAIN,
-    ];
-    judged(&[], &events, Judged::Conformant, None, &cells);
-}
-
-#[test]
-fn an_effect_beside_the_first_is_judged_too() {
-    let [again, mut gets, reads] = well(B, 2, kept(B + 3, 2, 1));
-    gets["counts"]["receipt"] = json!(2);
-    let events = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        cut(5, 1),
-        gave_up(B, 1),
-        again,
-        gets,
-        reads,
-    ];
-    judged(&[], &events, Judged::NonConformant, Some(6), &[]);
-
-    // One that did not come is no effect too many, and not what one
-    // request makes: it may come yet, which a last reading tells.
-    let mut none_yet = well(0, 1, ran(3, 1, 1)).to_vec();
-    none_yet[1]["counts"]["receipt"] = json!(0);
-    let came_of = |events: &[Value]| came(&project(&[], events));
-    assert_eq!(
-        came_of(&none_yet).own,
-        Some((Judged::Inconclusive, None)),
-        "a receipt not sent"
-    );
-    assert_ne!(came_of(&none_yet).check, Judged::Conformant);
-    none_yet.push(counted(5_000, 1, 1));
-    judged(&[], &none_yet, Judged::Conformant, None, &[NEW]);
-}
-
-/// A request handled only after its give-up, or twice, is no cell of
-/// the table: what it made is judged, and none of the sends.
-#[test]
-fn a_request_that_comes_late_is_judged_by_its_counts_alone() {
-    let late = ["request_late"];
-    let first = [sent(0, 1), gave_up(B, 1), sent(B, 2)];
-    let with = |rest: &[Value]| -> Vec<Value> { first.iter().chain(rest).cloned().collect() };
-    let before_the_resend = with(&[
-        untaken(ran(B + 2, 1, 1)),
-        kept(B + 3, 2, 1),
-        answered(B + 6, 2),
-    ]);
-    let after_it = with(&[
-        ran(B + 3, 2, 1),
-        answered(B + 6, 2),
-        untaken(kept(B + 500, 1, 1)),
-    ]);
-    let the_resend_lost = with(&[
-        lost(B + 1, 2),
-        untaken(ran(B + 500, 1, 1)),
-        gave_up(2 * B, 2),
-        sent(2 * B, 3),
-        kept(2 * B + 3, 3, 1),
-        answered(2 * B + 6, 3),
-    ]);
-    for right in [before_the_resend, after_it, the_resend_lost] {
-        judged(&late, &right, Judged::Conformant, None, &[]);
-    }
-    let ran_twice = with(&[
-        ran(B + 3, 2, 1),
-        answered(B + 6, 2),
-        untaken(ran(B + 500, 1, 2)),
-    ]);
-    judged(&late, &ran_twice, Judged::NonConformant, Some(6), &[]);
-    // Not listed, it is the contract's assumption that broke, and not
-    // the code.
-    assert_eq!(
-        came(&project(&[], &ran_twice)),
-        Came {
-            own: None,
-            check: Judged::Inconclusive,
-            cells: Vec::new(),
-            broken: vec!["request_late"],
-        }
-    );
-}
-
-#[test]
-fn a_request_delivered_twice_is_judged_by_its_counts_alone() {
-    let twice = ["request_twice"];
-    let with = |second: Value| {
-        [
-            sent(0, 1),
-            doubled(1, 1),
-            ran(3, 1, 1),
-            second,
-            answered(6, 1),
-        ]
-    };
-    for second in [kept(4, 1, 1), untaken(kept(4, 1, 1)), lost(4, 1)] {
-        judged(&twice, &with(second), Judged::Conformant, None, &[]);
-    }
-    let ran_twice = with(ran(4, 1, 2));
-    judged(&twice, &ran_twice, Judged::NonConformant, Some(4), &[]);
-    assert_eq!(
-        came(&project(&[], &ran_twice)).broken,
-        ["request_twice"],
-        "not listed, the assumption broke"
-    );
-    assert_eq!(came(&project(&[], &ran_twice)).own, None);
-}
-
-/// Late is when the resend is handled, and not when it is sent.
-#[test]
-fn a_resend_is_late_once_the_answer_is_no_longer_to_be_kept() {
-    let resent = |at: u64, handled: Value| -> Vec<Value> {
-        let first = [sent(0, 1), ran(3, 1, 1), cut(5, 1), gave_up(B, 1)];
-        first.into_iter().chain(well(at, 2, handled)).collect()
-    };
-    let inside = resent(29_998, kept(30_003, 2, 1));
-    judged(&[], &inside, Judged::Conformant, None, &[LOST_AFTER, AGAIN]);
-    let inside_ran = resent(29_998, ran(30_003, 2, 2));
-    let cells = [LOST_AFTER, AGAIN];
-    judged(&[], &inside_ran, Judged::NonConformant, Some(6), &cells);
-
-    let outside = resent(30_001, ran(30_004, 2, 2));
-    assert_eq!(
-        came(&project(&[], &outside)),
-        Came {
-            own: None,
-            check: Judged::Inconclusive,
-            cells: Vec::new(),
-            broken: vec!["resend_late"],
-        }
-    );
-    let cells = [LOST_AFTER, "once/unknown/late-resend resend-after-run"];
-    let late = ["resend_late"];
-    judged(&late, &outside, Judged::NonConformant, Some(6), &cells);
-    let right = resent(30_001, kept(30_004, 2, 1));
-    judged(&late, &right, Judged::Conformant, None, &cells);
-}
-
-/// With no times, a resend that ran again may have come when the answer
-/// was no longer to be kept.
-#[test]
-fn a_run_with_no_times_accuses_the_code_of_nothing_a_late_resend_explains() {
-    let untimed = |events: Vec<Value>| -> Vec<Value> {
-        let mut events = events;
-        for event in &mut events {
-            event.as_object_mut().unwrap().remove("at");
-        }
-        events
-    };
-    let first = [sent(0, 1), ran(3, 1, 1), cut(5, 1), gave_up(B, 1)];
-    let with = |handled: Value| {
-        let resend = well(B, 2, handled);
-        untimed(first.iter().cloned().chain(resend).collect())
-    };
-    let again = with(ran(B + 3, 2, 2));
-    assert_eq!(
-        came(&project(&[], &again)),
-        Came {
-            own: Some((Judged::Inconclusive, Some(6))),
-            check: Judged::Inconclusive,
-            cells: Vec::new(),
-            broken: Vec::new(),
-        }
-    );
-    let cells = [LOST_AFTER, AGAIN];
-    let listed = ["resend_late"];
-    judged(&listed, &again, Judged::NonConformant, Some(6), &cells);
-    let kept_once = with(kept(B + 3, 2, 1));
-    judged(&[], &kept_once, Judged::Conformant, None, &cells);
-}
-
-#[test]
-fn a_run_that_breaks_an_assumption_says_nothing_of_the_code() {
-    let unasked = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        silent(5, 1),
-        sent(2_000, 2),
-        ran(2_003, 2, 2),
-        answered(2_006, 2),
-    ];
-    let mut other_body = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        cut(5, 1),
-        gave_up(B, 1),
-        sent(B, 2),
-        ran(B + 3, 2, 2),
-        answered(B + 6, 2),
-    ];
-    other_body[0]["body"] = json!("one book");
-    other_body[4]["body"] = json!("two books");
-    let answered_already = [
-        sent(0, 1),
-        ran(3, 1, 1),
-        answered(6, 1),
-        sent(B, 2),
-        kept(B + 3, 2, 1),
-        answered(B + 6, 2),
-    ];
-    for (events, broken) in [
-        (&unasked[..], "one_at_a_time"),
-        (&other_body, "same_body"),
-        (&answered_already, "one_at_a_time"),
-    ] {
-        assert_eq!(
-            came(&project(&[], events)),
-            Came {
-                own: None,
-                check: Judged::Inconclusive,
-                cells: Vec::new(),
-                broken: vec![broken],
-            }
-        );
-    }
-    let project = project(&[], &unasked);
-    let why = "Taken for granted, and not so at step 4: Shop sends one request at a time, and \
-               sends again only once it gave up. The run says nothing of the code.";
-    let summary = project.checked(&of("run")).to_string();
-    assert_eq!(project.check_file("run").verdict.reason, why);
-    assert!(
-        summary.contains(&format!("\n  step 4  {why}\n")),
-        "{summary}"
-    );
-    assert_eq!(summary.matches(why).count(), 1, "{summary}");
-    // The counts are shown as what they are all the same.
-    let pattern = project.drawn("run").pattern.unwrap();
-    assert!(pattern.effects.iter().all(|effect| effect.over));
+    properties.collect()
 }
 
 /// The invariants a check of `run` has evidence of, as conformant.
@@ -462,88 +143,385 @@ fn proved(project: &Project) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_fault_is_survived_in_a_run_it_happened_in_alone() {
-    let survived = |fault: Value| {
-        let first = [sent(0, 1), ran(3, 1, 1), fault, gave_up(B, 1)];
-        let again = well(B, 2, kept(B + 3, 2, 1));
-        let events: Vec<Value> = first.into_iter().chain(again).collect();
-        let project = project(&[], &events);
-        project.checked(&of("run"));
-        let mut proved = proved(&project);
-        proved.retain(|item| item.starts_with("survives-"));
-        proved
-    };
-    assert_eq!(survived(cut(5, 1)), ["survives-answer-lost-closed"]);
-    assert_eq!(survived(silent(5, 1)), ["survives-answer-lost-silent"]);
+/// A first send handled, its answer lost as `lost` says, and given up.
+fn first(lost: Value) -> Vec<Value> {
+    vec![sent(0, 1), ran(3, 1, 1), lost, gave_up(B, 1)]
 }
 
-/// The state of the table is told from the first effect alone, and the
-/// rule says more: that the resend is given the answer, and no work done.
-#[test]
-fn a_resend_that_goes_wrong_where_the_first_effect_does_not_show_it_proves_no_rule() {
-    let with = |handled: Value| {
-        let first = [sent(0, 1), ran(3, 1, 1), cut(5, 1), gave_up(B, 1)];
-        let events: Vec<Value> = first.into_iter().chain(well(B, 2, handled)).collect();
-        let project = project(&[], &events);
-        project.checked(&of("run"));
-        proved(&project)
-    };
-    let rule = "resend-after-run".to_owned();
-    assert!(with(kept(B + 3, 2, 1)).contains(&rule));
-    let mut conflict = kept(B + 3, 2, 1);
-    conflict["answer"] = json!("409 duplicate key");
-    let mut receipt = kept(B + 3, 2, 1);
-    receipt["counts"]["receipt"] = json!(2);
-    for wrong in [conflict, receipt, ran(B + 3, 2, 1)] {
-        assert!(!with(wrong.clone()).contains(&rule), "{wrong}");
+fn then(first: Vec<Value>, rest: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    first.into_iter().chain(rest).collect()
+}
+
+/// Sent by another intent, from the terminal `from`.
+fn by_another(mut sent: Value, from: u32) -> Value {
+    sent["intent"] = json!(2);
+    if from > 1 {
+        sent["from"] = json!(from);
     }
+    sent
 }
 
 #[test]
-fn a_run_that_ends_before_all_is_settled_is_inconclusive() {
-    let late = [sent(0, 1), gave_up(B, 1), ran(B + 3, 1, 1)];
-    let copy_on_its_way = [sent(0, 1), doubled(1, 1), ran(3, 1, 1), answered(6, 1)];
-    for (fault, events) in [
-        ("request_late", &late[..]),
-        ("request_twice", &copy_on_its_way),
+fn a_run_says_of_each_property_what_it_shows_in_its_scenario() {
+    let events = well(0, 1, ran(3, 1, 1));
+    let normal = project(&[], &events);
+    assert_eq!(
+        says(&normal),
+        [
+            "no-duplicate-order.normal Conformant",
+            "no-dropped-order.normal Conformant",
+            "order-and-receipt-match.normal Conformant",
+        ]
+    );
+    assert_eq!(
+        proved(&normal),
+        [
+            "no-duplicate-order",
+            "no-duplicate-order.normal",
+            "no-dropped-order",
+            "no-dropped-order.normal",
+            "order-and-receipt-match",
+            "order-and-receipt-match.normal",
+        ]
+    );
+
+    // A property that the scenario does not try is judged all the same,
+    // and that is no evidence of any scenario of it.
+    let resent = then(first(cut(5, 1)), well(B, 2, kept(B + 3, 2, 1)));
+    let resent = project(&[], &resent);
+    assert_eq!(
+        says(&resent),
+        [
+            "no-duplicate-order.answer-lost-closed Conformant",
+            "no-dropped-order Conformant",
+            "order-and-receipt-match Conformant",
+        ]
+    );
+    assert_eq!(
+        proved(&resent),
+        [
+            "no-duplicate-order",
+            "no-duplicate-order.answer-lost-closed",
+            "no-dropped-order",
+            "order-and-receipt-match",
+        ]
+    );
+}
+
+#[test]
+fn a_run_that_breaks_one_property_is_evidence_of_the_others() {
+    let events = then(first(silent(5, 1)), well(B, 2, ran(B + 3, 2, 2)));
+    let project = project(&[], &events);
+    assert_eq!(
+        says(&project),
+        [
+            "no-duplicate-order.answer-lost-silent NonConformant at 6",
+            "no-dropped-order Conformant",
+            "order-and-receipt-match Conformant",
+        ]
+    );
+    assert_eq!(
+        proved(&project),
+        ["no-dropped-order", "order-and-receipt-match"]
+    );
+    let trace = project.drawn("run");
+    assert_eq!(
+        trace.verdict.unwrap().reason,
+        "no-duplicate-order: 2 orders for one intent."
+    );
+    assert_eq!(
+        trace.pattern.unwrap().headline,
+        "The answer was lost on the way, and the resend did the work again: 2 orders and 2 \
+         receipt emails."
+    );
+}
+
+#[test]
+fn each_fault_alone_is_a_scenario_of_its_own_and_so_is_one_that_comes_twice() {
+    let lost_twice = [
+        sent(0, 1),
+        lost(3, 1),
+        gave_up(B, 1),
+        sent(B, 2),
+        lost(B + 3, 2),
+        gave_up(2 * B, 2),
+    ];
+    let doubled_once = [
+        sent(0, 1),
+        doubled(1, 1),
+        ran(3, 1, 1),
+        kept(4, 1, 1),
+        answered(6, 1),
+    ];
+    let late = [
+        sent(0, 1),
+        gave_up(B, 1),
+        sent(B, 2),
+        untaken(ran(B + 1, 1, 1)),
+    ];
+    for (events, of) in [
+        (
+            then(
+                vec![sent(0, 1), lost(3, 1), gave_up(B, 1)],
+                well(B, 2, ran(B + 3, 2, 1)),
+            ),
+            "request-lost",
+        ),
+        (
+            then(lost_twice.to_vec(), well(2 * B, 3, ran(2 * B + 3, 3, 1))),
+            "request-lost",
+        ),
+        (doubled_once.to_vec(), "request-twice"),
+        (
+            then(late.to_vec(), [kept(B + 3, 2, 1), answered(B + 6, 2)]),
+            "request-late",
+        ),
     ] {
-        judged(&[fault], events, Judged::Inconclusive, None, &[]);
+        let project = project(&["request_late", "request_twice"], &events);
+        assert_eq!(
+            says(&project)[0],
+            format!("no-duplicate-order.{of} Conformant")
+        );
     }
+}
+
+/// The server looks for the answer it kept when the resend is handled,
+/// and not when it is sent.
+#[test]
+fn a_resend_is_late_once_the_server_looks_for_the_answer_no_more() {
+    let at = |at: u64, handled: Value| {
+        let events = then(first(cut(5, 1)), well(at, 2, handled));
+        says(&project(&[], &events)).swap_remove(0)
+    };
+    assert_eq!(
+        at(29_998, kept(30_003, 2, 1)),
+        "no-duplicate-order.answer-lost-closed Conformant"
+    );
+    assert_eq!(
+        at(30_001, ran(30_004, 2, 2)),
+        "no-duplicate-order.resend-late NonConformant at 6"
+    );
+    assert_eq!(
+        at(30_001, kept(30_004, 2, 1)),
+        "no-duplicate-order.resend-late Conformant"
+    );
+}
+
+#[test]
+fn another_intent_is_no_duplicate_and_is_not_to_be_given_the_first_ones_answer() {
+    let again = |handled: Value| {
+        let [sends, handled, reads] = well(15_000, 2, handled);
+        let first = well(0, 1, ran(3, 1, 1)).to_vec();
+        says(&project(
+            &[],
+            &then(first, [by_another(sends, 1), handled, reads]),
+        ))
+    };
+    assert_eq!(
+        again(ran(15_003, 2, 2)),
+        [
+            "no-duplicate-order Conformant",
+            "no-dropped-order.same-again Conformant",
+            "order-and-receipt-match Conformant",
+        ]
+    );
+    assert_eq!(
+        again(kept(15_003, 2, 1))[1],
+        "no-dropped-order.same-again NonConformant at 6"
+    );
+
+    // Another terminal asks while the first still waits.
+    let [sends, handled, reads] = well(5_000, 2, kept(5_003, 2, 1));
+    let events = [
+        sent(0, 1),
+        ran(3, 1, 1),
+        cut(5, 1),
+        by_another(sends, 2),
+        handled,
+        reads,
+    ];
+    assert_eq!(
+        says(&project(&[], &events))[1],
+        "no-dropped-order.other-terminal NonConformant at 6"
+    );
+}
+
+/// A server that answers with success and has nothing written: the first
+/// commit was rolled back, and its answer was kept.
+#[test]
+fn a_kept_answer_of_work_that_was_rolled_back_is_a_dropped_intent() {
+    let mut rolled_back = ran(3, 1, 0);
+    rolled_back["answer"] = json!("201 order o1");
+    let events = [
+        vec![sent(0, 1), rolled_back, cut(5, 1), gave_up(B, 1)],
+        well(B, 2, kept(B + 3, 2, 0)).to_vec(),
+    ]
+    .concat();
+    let project = project(&[], &events);
+    assert_eq!(
+        says(&project),
+        [
+            "no-duplicate-order.answer-lost-closed Conformant",
+            "no-dropped-order NonConformant at 7",
+            "order-and-receipt-match Conformant",
+        ]
+    );
+}
+
+#[test]
+fn orders_and_receipts_that_do_not_match_break_their_own_property() {
+    let mut events = then(first(silent(5, 1)), well(B, 2, ran(B + 3, 2, 2)));
+    events[5]["counts"]["receipt"] = json!(1);
+    let one_receipt = project(&[], &events);
+    assert_eq!(
+        says(&one_receipt),
+        [
+            "no-duplicate-order.answer-lost-silent NonConformant at 6",
+            "no-dropped-order Conformant",
+            "order-and-receipt-match NonConformant at 6",
+        ]
+    );
+
+    // One that comes after the answer is seen by a last reading.
+    let mut events = well(0, 1, ran(3, 1, 1)).to_vec();
+    events[1]["counts"]["receipt"] = json!(0);
+    assert_eq!(
+        says(&project(&[], &events))[2],
+        "order-and-receipt-match.normal NonConformant at 2"
+    );
+    events.push(counted(5_000, 1, 1));
+    assert_eq!(
+        says(&project(&[], &events))[2],
+        "order-and-receipt-match.normal Conformant"
+    );
+}
+
+#[test]
+fn a_run_that_ends_early_verifies_nothing_and_says_why() {
+    let why = |events: &[Value]| {
+        let project = project(&["request_late", "request_twice"], events);
+        let says = says(&project);
+        assert!(
+            says.iter().all(|one| one.ends_with(" Inconclusive")),
+            "{says:?}"
+        );
+        let trace = project.drawn("run");
+        trace.verdict.unwrap().reason
+    };
+    assert_eq!(
+        why(&first(cut(5, 1))),
+        "no-duplicate-order: The run ends before Shop has an answer."
+    );
+    assert_eq!(
+        why(&[sent(0, 1), doubled(1, 1), ran(3, 1, 1), answered(6, 1)]),
+        "no-duplicate-order: The run ends while a request is on its way to orders-api still."
+    );
+    assert_eq!(
+        why(&[sent(0, 1), lost(1, 1), gave_up(B, 1)]),
+        "no-duplicate-order: orders-api handled no request in this run."
+    );
+}
+
+/// What is broken already is broken, however the run goes on.
+#[test]
+fn a_run_that_ends_early_still_shows_what_it_broke() {
+    let events = then(first(silent(5, 1)), [sent(B, 2), ran(B + 3, 2, 2)]);
+    assert_eq!(
+        says(&project(&[], &events))[0],
+        "no-duplicate-order.answer-lost-silent NonConformant at 6"
+    );
+}
+
+#[test]
+fn what_is_made_after_the_last_request_is_of_no_intent_that_can_be_told() {
+    let two = |last: Value| {
+        let [sends, handled, reads] = well(15_000, 2, ran(15_003, 2, 2));
+        let first = well(0, 1, ran(3, 1, 1)).to_vec();
+        says(&project(
+            &[],
+            &then(first, [by_another(sends, 1), handled, reads, last]),
+        ))
+    };
+    assert_eq!(
+        two(counted(20_000, 3, 3)),
+        [
+            "no-duplicate-order Inconclusive at 7",
+            "no-dropped-order.same-again Conformant",
+            "order-and-receipt-match Conformant",
+        ]
+    );
+    // Of one intent, there is no other it can be of.
+    let mut one = well(0, 1, ran(3, 1, 1)).to_vec();
+    one.push(counted(20_000, 2, 2));
+    assert_eq!(
+        says(&project(&[], &one))[0],
+        "no-duplicate-order.normal NonConformant at 4"
+    );
+}
+
+/// What went wrong in several ways at once tells of no scenario, and is
+/// judged by the property alone, so that a break is not lost.
+#[test]
+fn a_run_of_two_scenarios_at_once_is_evidence_of_neither() {
+    let events = [
+        vec![
+            sent(0, 1),
+            lost(3, 1),
+            gave_up(B, 1),
+            sent(B, 2),
+            ran(B + 3, 2, 1),
+            silent(B + 5, 2),
+            gave_up(2 * B, 2),
+        ],
+        well(2 * B, 3, ran(2 * B + 3, 3, 2)).to_vec(),
+    ]
+    .concat();
+    assert_eq!(
+        says(&project(&[], &events))[0],
+        "no-duplicate-order NonConformant at 9"
+    );
+    // Nor does a fault that the contract does not list.
+    let twice = [
+        sent(0, 1),
+        doubled(1, 1),
+        ran(3, 1, 1),
+        kept(4, 1, 1),
+        answered(6, 1),
+    ];
+    assert_eq!(
+        says(&project(&[], &twice))[0],
+        "no-duplicate-order Conformant"
+    );
+}
+
+/// With no times, whether a resend was late is not known, and neither is
+/// the scenario; what was made twice was made twice.
+#[test]
+fn a_run_with_no_times_is_judged_by_its_counts_and_is_of_no_scenario() {
+    let with = |handled: Value| {
+        let mut events = then(first(cut(5, 1)), well(B, 2, handled));
+        for event in &mut events {
+            event.as_object_mut().unwrap().remove("at");
+        }
+        says(&project(&[], &events)).swap_remove(0)
+    };
+    assert_eq!(
+        with(ran(B + 3, 2, 2)),
+        "no-duplicate-order NonConformant at 6"
+    );
+    assert_eq!(with(kept(B + 3, 2, 1)), "no-duplicate-order Conformant");
 }
 
 /// No one sees an answer lost on a connection that looks open, so that a
 /// run of a real client may say only that it gave up.
 #[test]
-fn a_give_up_no_loss_explains_accuses_the_code_only_of_what_the_contract_lists() {
-    let twice = |faults: Value| {
-        let first = [sent(0, 1), ran(3, 1, 1), gave_up(B, 1)];
-        let events: Vec<Value> = first
-            .into_iter()
-            .chain(well(B, 2, ran(B + 3, 2, 2)))
-            .collect();
-        let project = project(&[], &events);
-        let mut contract: Value = serde_json::from_str(PLACE_ORDER).unwrap();
-        contract["faults"] = faults;
-        project.write("contracts/place-order.json", &contract.to_string());
-        came(&project).own
-    };
+fn a_give_up_that_no_loss_explains_is_of_no_scenario() {
+    let first = vec![sent(0, 1), ran(3, 1, 1), gave_up(B, 1)];
+    let events = then(first, well(B, 2, kept(B + 3, 2, 1)));
     assert_eq!(
-        twice(json!(["request_lost"])),
-        Some((Judged::Inconclusive, Some(3)))
+        says(&project(&[], &events))[0],
+        "no-duplicate-order Conformant"
     );
-    assert_eq!(
-        twice(json!(["answer_lost_closed", "answer_lost_silent"])),
-        Some((Judged::NonConformant, Some(5)))
-    );
-}
-
-#[test]
-fn a_request_no_one_handled_says_nothing_of_the_code() {
-    let events = [sent(0, 1), lost(1, 1), gave_up(B, 1)];
-    let came = came(&project(&[], &events));
-    assert_eq!(came.own, Some((Judged::Inconclusive, None)));
-    assert_ne!(came.check, Judged::Conformant);
 }
 
 #[test]
@@ -566,28 +544,30 @@ fn what_the_configuration_documents_of_a_pattern_is_as_it_says() {
         ("traces/run.json", run),
     ]);
     assert_eq!(
-        came(&project),
-        Came {
-            own: Some((Judged::Conformant, None)),
-            check: Judged::Conformant,
-            cells: vec![LOST_AFTER.to_owned(), AGAIN.to_owned()],
-            broken: Vec::new(),
-        }
+        says(&project)[0],
+        "no-duplicate-order.answer-lost-silent Conformant"
     );
-    // The ids a mutation protects, and each fault there is.
+    // Each scenario there is, and each fault that a contract lists.
     let mut all: Value = serde_json::from_str(contract).unwrap();
-    all["mutations"] = json!([{ "id": "m", "breaks": "b", "fail": ["t"],
-                                "protects": ["resend-after-run", "effects-once", "resend-in-time"] }]);
-    let faults = all["faults"].as_array_mut().unwrap();
-    faults.extend(["request_late", "request_twice", "resend_late"].map(Value::from));
+    let every = [
+        "request_lost",
+        "answer_lost_closed",
+        "answer_lost_silent",
+        "request_late",
+        "request_twice",
+    ];
+    all["world"]["network"]["faults"] = json!(every);
+    all["world"]["person"]["same_body_elsewhere"] = json!(true);
+    all["world"]["person"]["new_intent_same_body"] = json!(true);
     project.write("contracts/place-order.json", &all.to_string());
-    let covered = project.drawn("run").pattern.unwrap().covered;
-    assert_eq!(covered.len(), 6);
-    for fault in covered {
-        assert!(
-            patterns.contains(&format!("| `{}` | ", fault.fault)),
-            "{}",
-            fault.fault
-        );
+    let of =
+        crate::contract::of_pattern(&crate::named::Project::of(&project.0), "place-order", None);
+    let Ok(of) = of else { panic!("it reads") };
+    let scenarios: std::collections::BTreeSet<String> = (of.pattern.searches().iter())
+        .filter_map(|search| Some(search.target().split_once('.')?.1.to_owned()))
+        .collect();
+    assert_eq!(scenarios.len(), 9);
+    for id in scenarios.iter().map(String::as_str).chain(every) {
+        assert!(patterns.contains(&format!("| `{id}` | ")), "{id}");
     }
 }

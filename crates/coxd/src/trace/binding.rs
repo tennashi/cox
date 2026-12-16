@@ -13,7 +13,7 @@ use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::{Deserialize, Serialize};
 
 use super::checked::Hashed;
-use super::drawn::{BandKind, Belief, Held, Sheet, Verdict, unordered};
+use super::drawn::{BandKind, Belief, Held, Judged, Sheet, Verdict, unordered};
 
 /// The `contract` key, as a trace's or a lens's file has it: one
 /// binding, or a list of them.
@@ -393,17 +393,25 @@ pub(crate) struct Observed {
     pub repository: Option<String>,
 }
 
-/// What of a run can be judged by its contract.
+/// What of a run is judged by its contract.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Judges {
     /// Each request of the asking party, as the cell it is.
     #[default]
     Requests,
-    /// What the run's own verdict says of invariants, and no request:
-    /// what happened to them is no cell of the contract.
-    Verdict,
-    /// Nothing, and why: the run is of another world than the contract's.
-    Nothing { why: String, at: Option<usize> },
+    /// What the run itself says of each invariant, and no request: the
+    /// contract is of a pattern, whose runs are judged by what they made.
+    Each(Vec<Own>),
+}
+
+/// What a run says itself of one invariant of its contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Own {
+    pub invariant: String,
+    pub is: Judged,
+    pub reason: String,
+    /// The step that shows it.
+    pub at: Option<usize>,
 }
 
 impl Observed {

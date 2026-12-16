@@ -237,30 +237,24 @@ async fn a_first_step_at_the_starts_time_is_in_a_known_order() {
 #[tokio::test]
 async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
     let project = TempDir::new();
-    let run = |broken: bool| {
-        let resent = if broken { 9000 } else { 10_000 };
-        let mut events = vec![
-            json!({ "at": 0, "event": "sent", "n": 1 }),
-            json!({ "at": 3, "event": "handled", "n": 1, "how": "ran",
-                    "counts": { "order": 1, "receipt": 1 } }),
-            json!({ "at": 5, "event": "answer_lost", "n": 1, "how": "silent" }),
-        ];
-        if !broken {
-            events.push(json!({ "at": 10_000, "event": "gave_up", "n": 1 }));
-        }
-        events.extend([
-            json!({ "at": resent, "event": "sent", "n": 2 }),
-            json!({ "at": resent + 3, "event": "handled", "n": 2, "how": "ran",
-                    "counts": { "order": 2, "receipt": 2 } }),
-        ]);
-        json!({ "title": "Run", "run_of": "place-order", "about": { "source": "test" },
-                "events": events })
+    let run = |kept: bool| {
+        let (how, count) = if kept { ("kept", 1) } else { ("ran", 2) };
+        json!({ "title": "Run", "run_of": "place-order", "about": { "source": "test" }, "events": [
+            { "at": 0, "event": "sent", "n": 1 },
+            { "at": 3, "event": "handled", "n": 1, "how": "ran",
+              "counts": { "order": 1, "receipt": 1 } },
+            { "at": 5, "event": "answer_lost", "n": 1, "how": "silent" },
+            { "at": 10_000, "event": "gave_up", "n": 1 },
+            { "at": 10_000, "event": "sent", "n": 2 },
+            { "at": 10_003, "event": "handled", "n": 2, "how": how,
+              "counts": { "order": count, "receipt": count } },
+        ] })
         .to_string()
     };
     for (file, text) in [
         ("contracts/place-order.json", PLACE_ORDER),
         ("traces/again.json", &run(false)),
-        ("traces/unasked.json", &run(true)),
+        ("traces/parted.json", &run(true)),
     ] {
         std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
         std::fs::write(project.join(file), text).unwrap();
@@ -268,27 +262,24 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
 
     let (again, _) = shown(&project, json!({ "trace": "again" })).await;
     let again = again.unwrap();
-    for said in [
-        "\nA run of the pattern Idempotent retry, of the contract place-order: The answer was \
+    let said = "\nA run of the pattern Idempotent retry, of the contract place-order: The answer was \
          lost on the way, and the resend did the work again: 2 orders and 2 receipt emails.\n\
-         - Order: 2 made, where one request makes 1\n\
-         - Receipt email: 2 made, where one request makes 1, and it cannot be taken back\n\
-         Taken for granted, and not shown by this run:\n\
-         - Shop sends one request at a time, and sends again only once it gave up.\n",
-        "\n- The network never delivers one request twice.",
-    ] {
-        assert!(again.contains(said), "{said:?} is not in:\n{again}");
-    }
-    assert!(!again.contains("not so in this run"), "{again}");
+         - Order: 2 made, 1 wanted\n\
+         - Receipt email: 2 made, 1 wanted, and it cannot be taken back\n\
+         The properties of the contract in it:\n\
+         - no-duplicate-order.answer-lost-silent: non-conformant: 2 orders for one intent. (step \
+         6)\n\
+         - no-dropped-order: inconclusive: The run ends before Shop has an answer.\n\
+         - order-and-receipt-match: inconclusive: The run ends before Shop has an answer.\n";
+    assert!(again.contains(said), "{said:?} is not in:\n{again}");
     let others = "\nThis is a run of the code. The page switches between the runs in which the same \
                   went wrong (The answer is lost on a connection that still looks open to \
-                  orders-api.):\n\
+                  orders-api):\n\
                   - Model: not run\n\
-                  - Code: non-conformant (`again`, shown), inconclusive (`unasked`)";
+                  - Code: non-conformant (`again`, shown), inconclusive (`parted`)";
     assert!(again.ends_with(others), "{again}");
 
-    // Two invariants broken at one step, in the same words, are told
-    // apart by their ids.
+    // The property, and its scenario, each have a record of the break.
     let asked = crate::check::TraceAsked {
         trace: "again".to_owned(),
         history: Vec::new(),
@@ -297,14 +288,17 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
     crate::check::trace(&project, &asked).unwrap();
     let (checked, _) = shown(&project, json!({ "trace": "again" })).await;
     let checked = checked.unwrap();
-    for id in ["effects-once", "survives-answer-lost-silent"] {
-        let said = format!("breaks the contract at {id}: The trace's own verdict: 2 orders");
+    for id in [
+        "no-duplicate-order",
+        "no-duplicate-order.answer-lost-silent",
+    ] {
+        let said = format!("breaks the contract at {id}: 2 orders for one intent.");
         assert!(checked.contains(&said), "{said:?} is not in:\n{checked}");
     }
 
-    let (unasked, _) = shown(&project, json!({ "trace": "unasked" })).await;
-    let unasked = unasked.unwrap();
-    let said = "\nTaken for granted, and not so in this run:\n- Shop sends one request at a time, \
-                and sends again only once it gave up. It was broken at step 4.\nTaken for";
-    assert!(unasked.contains(said), "{said:?} is not in:\n{unasked}");
+    let (parted, _) = shown(&project, json!({ "trace": "parted" })).await;
+    let parted = parted.unwrap();
+    let said = "\nAt step 6 the server parts from the contract. By the contract, orders-api does the \
+                work here.";
+    assert!(parted.contains(said), "{said:?} is not in:\n{parted}");
 }

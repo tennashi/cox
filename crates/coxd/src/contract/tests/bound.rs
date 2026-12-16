@@ -20,6 +20,7 @@ fn verdict(target: &str, is: Judged, reason: &str) -> New {
         said: Said::Verdict(is),
         failed: Vec::new(),
         baseline: Baseline::NotTold,
+        diff: None,
         trace: Some("order-lost-answer".to_owned()),
         commit: Some("9c1e5a0d".to_owned()),
         dirty: false,
@@ -207,6 +208,7 @@ fn a_mutations_result_replaces_the_one_cox_wrote_for_it() {
         said: Said::Result(result),
         failed: failed.iter().map(|test| (*test).to_owned()).collect(),
         baseline: Baseline::NotTold,
+        diff: None,
         trace: None,
         commit: Some("9c1e5a0d".to_owned()),
         dirty: false,
@@ -452,6 +454,7 @@ fn a_mutation_the_contract_has_is_recorded_and_no_other() {
             Outcome::Killed,
             &failed,
             &Baseline::NotTold,
+            None,
             &stamp,
         )
         .unwrap();
@@ -462,6 +465,7 @@ fn a_mutation_the_contract_has_is_recorded_and_no_other() {
             said: Said::Result(Outcome::Killed),
             failed: failed.to_vec(),
             baseline: Baseline::NotTold,
+            diff: None,
             trace: None,
             commit: None,
             dirty: false,
@@ -471,7 +475,7 @@ fn a_mutation_the_contract_has_is_recorded_and_no_other() {
     for id in ["retry-after-commit", "no-such"] {
         assert_eq!(
             contract
-                .mutation(id, Outcome::Killed, &[], &Baseline::NotTold, &stamp)
+                .mutation(id, Outcome::Killed, &[], &Baseline::NotTold, None, &stamp)
                 .unwrap_err(),
             format!(
                 "the contract order has no mutation `{id}`: it has skip-key-lookup, \

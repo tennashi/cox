@@ -317,6 +317,36 @@ async fn a_mutations_result_is_recorded_in_the_contracts_evidence() {
 }
 
 #[tokio::test]
+async fn what_a_mutation_changed_is_kept_with_its_result() {
+    let project = project();
+    let recorded = async |diff: Value| {
+        let arguments = json!({
+            "contract": "order",
+            "mutation": "skip-key-lookup",
+            "result": "survived",
+            "diff": diff,
+        });
+        record_mutation(&arguments, &project).await
+    };
+
+    recorded(json!(
+        "@@ -1 +1 @@\n-let earlier = find(key);\n+let earlier = None;\n"
+    ))
+    .await
+    .unwrap();
+    let evidence = std::fs::read_to_string(project.join("contracts/order.evidence.json")).unwrap();
+    assert!(
+        evidence.contains(r#""diff": "@@ -1 +1 @@\n-let earlier = find(key);\n+let earlier"#),
+        "{evidence}"
+    );
+
+    assert_eq!(
+        recorded(json!(["a", "b"])).await,
+        Err("diff is to be a string: the text of a unified diff".to_owned())
+    );
+}
+
+#[tokio::test]
 async fn the_model_of_a_contract_of_no_pattern_is_not_tried() {
     let project = project();
     let (requests, shown) = unbounded_channel();

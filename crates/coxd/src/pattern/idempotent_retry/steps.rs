@@ -1,30 +1,21 @@
 //! A run as the Cox trace it stands for: a step for each event, so that
 //! a step has one number on the pattern's page and on the timeline, with
-//! what is true and what the client believes after each, and how the
-//! steps show the events of the contract's table.
+//! what is true and what the client believes after each, and which
+//! invariants of the contract the run has a verdict on.
 
 use serde_json::{Map, Value, json};
 
 use super::ID;
-use super::declared::{
-    ABSENT, DONE, EFFECTS_ONCE, Effect, LATE_RESEND, LOST_ANSWER, LOST_REQUEST, MORE, NONE, ONCE,
-    RESEND, SEND, UNKNOWN,
-};
 use super::run::{Counts, Event, How, Is, Run};
-
-/// What the steps that send are called, which the binding names.
-const SENDS: &str = "send";
-const SENDS_AGAIN: &str = "send again";
-const SENDS_LATE: &str = "send again, late";
 
 impl Run<'_> {
     /// The Cox trace it stands for, as JSON.
     pub fn trace(&self) -> Value {
         let declared = self.declared;
-        let (client, server) = (&declared.client.party, &declared.server.party);
-        let first = &declared.effects.first;
-        let nothing = declared.effects.all().map(|_| 0).collect();
-        let verdict = self.verdict().map(|verdict| {
+        let (client, server) = (&declared.world.client.party, &declared.world.server.party);
+        let effects = declared.effects();
+        let nothing = vec![0; effects.len()];
+        let verdict = self.worst().map(|verdict| {
             json!({
                 "is": verdict.is,
                 "reason": verdict.reason,
@@ -37,7 +28,7 @@ impl Run<'_> {
                 "id": party.id, "name": party.name, "place": party.place, "see": party.see,
             })
         });
-        let facts = declared.effects.all().map(|effect| {
+        let facts = effects.iter().map(|effect| {
             json!({
                 "id": effect.id, "name": effect.name, "effect": effect.kind,
                 "state": effect.state, "see": effect.see,
@@ -45,6 +36,7 @@ impl Run<'_> {
         });
         let facts: Vec<Value> = facts.collect();
         let steps: Vec<Value> = (0..self.events.len()).map(|at| self.step(at)).collect();
+        let judged: Vec<String> = self.judged().into_iter().map(|(id, _)| id).collect();
         json!({
             "title": self.title,
             "about": self.about,
@@ -57,44 +49,18 @@ impl Run<'_> {
             "verdict": verdict,
             "contract": {
                 "name": self.of,
-                "state": { "fact": first.id },
-                "view": { "of": client.id, "none": NONE, "unknown": UNKNOWN, "values": { ONCE: DONE } },
-                "events": {
-                    SEND: { "does": SENDS },
-                    RESEND: { "does": SENDS_AGAIN },
-                    LATE_RESEND: { "does": SENDS_LATE },
-                    LOST_REQUEST: { "loses": "request" },
-                    LOST_ANSWER: { "loses": "answer" },
-                },
-                "verdict_for": self.verdict_for(),
+                "state": { "fact": effects[0].id },
+                "view": { "of": client.id },
+                "verdict_for": judged,
             },
         })
     }
 
-    /// The invariants its verdict is of: that of every run, and that of
-    /// each fault the contract lists that happened in it.
-    fn verdict_for(&self) -> Vec<String> {
-        let met = self.declared.faults.iter();
-        let met = met.filter(|fault| !self.happened_at(**fault).is_empty());
-        std::iter::once(EFFECTS_ONCE.to_owned())
-            .chain(met.map(|fault| fault.survived()))
-            .collect()
-    }
-
-    /// What is true when the effects count `counts`: of the first, the
-    /// state of the contract's table, and of the others how many.
+    /// What is true when the effects count `counts`: how many there are.
     fn truth(&self, counts: &Counts) -> Value {
-        let word = |(index, (effect, count)): (usize, (&Effect, &u32))| {
-            let value = match (index, count) {
-                (0, 0) => ABSENT.to_owned(),
-                (0, 1) => ONCE.to_owned(),
-                (0, _) => MORE.to_owned(),
-                (_, count) => count.to_string(),
-            };
-            (effect.id.clone(), Value::from(value))
-        };
-        let effects = self.declared.effects.all().zip(counts).enumerate();
-        Value::Object(effects.map(word).collect::<Map<_, _>>())
+        let effects = self.declared.effects().iter().zip(counts);
+        let each = effects.map(|(effect, count)| (effect.id.clone(), count.to_string().into()));
+        Value::Object(each.collect::<Map<_, _>>())
     }
 
     fn step(&self, index: usize) -> Value {
@@ -109,6 +75,22 @@ impl Run<'_> {
         step
     }
 
+    /// How many of the first effect the client has reason to count on
+    /// once the event at `index` happened: those of each intent it has an
+    /// answer for.
+    fn believed(&self, index: usize) -> u32 {
+        let mut answered = Vec::new();
+        for send in &self.sends {
+            if send.answered.is_some_and(|read| read <= index) && !answered.contains(&send.intent) {
+                answered.push(send.intent);
+            }
+        }
+        let each = self.declared.amounts()[0];
+        u32::try_from(answered.len())
+            .unwrap_or(u32::MAX)
+            .saturating_mul(each)
+    }
+
     /// The step `event`, at `index`, is, but for its time and what is
     /// true after it.
     ///
@@ -116,30 +98,33 @@ impl Run<'_> {
     /// network made of it: what becomes of another copy is a step that
     /// receives, loses and sends nothing.
     fn told(&self, index: usize, event: &Event) -> Value {
-        let (client, server) = (
-            &self.declared.client.party.id,
-            &self.declared.server.party.id,
-        );
-        let fact = &self.declared.effects.first.id;
+        let world = &self.declared.world;
+        let (client, server) = (&world.client.party.id, &world.server.party.id);
+        let fact = &self.declared.effects()[0].id;
         let request = |n: u32| format!("request {n}");
         let answer = |n: u32| format!("answer {n}");
         match &event.is {
-            Is::Sent { n, .. } => {
+            Is::Sent { n, intent, .. } => {
                 let until = event
                     .at
                     .as_ref()
-                    .and_then(|at| at.after(self.declared.client.gives_up.millis, self.time.unit));
-                let does = match (n, self.send(*n).late) {
-                    (1, _) => SENDS,
-                    (_, false) => SENDS_AGAIN,
-                    (_, true) => SENDS_LATE,
+                    .and_then(|at| at.after(world.client.timeout.is.millis, self.time.unit));
+                let before = self.sends[..*n as usize - 1].iter().zip(1..);
+                let first = before
+                    .filter(|(send, _)| send.intent == *intent)
+                    .map(|(_, first)| first)
+                    .next();
+                let does = match first {
+                    None => "send",
+                    Some(_) if self.send(*n).late => "send again, late",
+                    Some(_) => "send again",
                 };
                 json!({
                     "by": client,
                     "does": does,
                     "sends": [{
                         "id": request(*n), "to": server, "says": self.declared.operation,
-                        "retries": (*n > 1).then(|| request(1)),
+                        "retries": first.map(request),
                     }],
                     "believes": { fact: { "pending": { "until": until } } },
                 })
@@ -179,6 +164,15 @@ impl Run<'_> {
                     "sends": if first && taken { sends } else { json!([]) },
                 })
             }
+            Is::Stopped { n, .. } => {
+                let send = self.send(*n);
+                let first = send.handled.is_empty() && send.stopped.first() == Some(&index);
+                json!({
+                    "by": server,
+                    "does": "stop between the writes",
+                    "receives": first.then(|| request(*n)),
+                })
+            }
             Is::AnswerLost { n, .. } => {
                 let send = self.send(*n);
                 // Of a request answered twice, the answer that came in is
@@ -193,7 +187,7 @@ impl Run<'_> {
                 "by": client,
                 "does": "read the answer",
                 "receives": answer(*n),
-                "believes": { fact: ONCE },
+                "believes": { fact: self.believed(index).to_string() },
             }),
             Is::GaveUp { .. } => json!({
                 "by": client,

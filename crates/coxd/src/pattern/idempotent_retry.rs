@@ -1,49 +1,65 @@
-//! A request that is sent again until it is answered, and done once
-//! however many times it is sent. The client waits, gives up and sends
-//! the same request again; the network loses, delays and doubles what
-//! they send each other; and the server keeps its answer for a while, to
-//! give a resend that one instead of doing the work again.
+//! A request that is sent again until it is answered, and one wish of a
+//! person done as they meant it, however many times it is sent. The
+//! client waits, gives up and sends again; the person asks for the same
+//! thing once more, or somebody else does; the network loses, delays and
+//! doubles; and the server looks back for the answer it kept, to tell a
+//! resend from a new wish.
 //!
-//! - [`declared`] is the contract's short form, and the table of cells
-//!   it stands for.
-//! - [`run`] is what happened, and what it comes to; [`steps`] is the
-//!   trace it stands for, and [`drawn`] what its page is told.
+//! - [`declared`] is the contract in its three layers, read by
+//!   [`fields`], and the whole contract it stands for.
+//! - [`scenario`] is the table of what may happen, and of what is sent
+//!   then.
+//! - [`rule`] is what the contract says its server does.
+//! - [`run`] is what happened, and what it says of each property;
+//!   [`steps`] is the trace it stands for, and [`drawn`] what its page is
+//!   told.
+//! - [`status`] is how each property stands, by the rules and the runs.
 //! - [`promised`] is the contract in plain words, for its page.
-//! - [`model`] is the same two sides in Quint, for a simulator to try
-//!   each fault on, and [`helper`] the client and the network for a test
-//!   of the real server.
+//! - [`model`] is the same in Quint, for a simulator to try each scenario
+//!   on, and [`helper`] the client and the network for a test of the real
+//!   server.
 //!
-//! What is left out on purpose: two requests at the same time, effects
-//! that commit in parts, and a server that refuses.
+//! What is left out on purpose: two requests handled at the same time,
+//! and a server that refuses.
 //!
 //! A record of a contract's evidence is fresh while the text of its item
-//! is as it was, and the texts of these items are written here: a change
-//! of what the pattern expects would make each project's evidence stale,
-//! or, worse, keep it for something else. Such a change is a pattern of
-//! another name.
+//! is as it was, and the texts of these items are written in
+//! [`declared`]: a change of what a run is judged by is to change them,
+//! so that no evidence is kept for something else.
 
 mod declared;
 mod drawn;
+mod fields;
 mod helper;
 mod model;
 mod promised;
+mod rule;
 mod run;
+mod scenario;
+mod status;
 mod steps;
+#[cfg(test)]
+pub(super) mod tests;
 mod words;
 
-pub(crate) use self::declared::{Declared, read};
-pub use self::drawn::{Drawn, Holds, Modelled};
+pub(crate) use self::declared::{Declared, Ground, read};
+pub use self::drawn::Drawn;
+pub(crate) use self::drawn::Told;
 pub(crate) use self::helper::{filled, is_helper};
 pub(crate) use self::model::{
-    ALL, Finds, Itf, MODEL, STEPS, Search, asks, leaves_out, made, searches, together, tried,
+    Finds, Itf, MODEL, STEPS, Search, asks, made, searches, together, tried,
 };
 pub use self::promised::{Formal, Promised};
-pub(crate) use self::run::{Acts, Run, Wrong, acts};
+pub(crate) use self::run::{Acts, Met, Run, acts};
+pub(crate) use self::status::{By, Ran, Recorded, standings};
+pub use self::status::{Model, OfCode, OfScenario, Proven, Standing, Status};
 pub(crate) use self::words::{capitalized, listed};
 
-/// What went `wrong` in runs of `declared`, in a sentence for each.
-pub(crate) fn says(declared: &Declared, wrong: &Wrong) -> String {
-    drawn::Words::of(declared).went(wrong)
+/// Where what happened in a run is among the scenarios of `declared`, if
+/// it is one of them.
+pub(crate) fn place_of(declared: &Declared, met: &Met) -> Option<usize> {
+    let scenario = met.scenario()?;
+    scenario::Scenario::of(&declared.world).position(|one| one == scenario)
 }
 
 /// The pattern, as a contract names it.

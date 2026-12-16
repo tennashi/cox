@@ -15,11 +15,17 @@ use std::borrow::Cow;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::contract::Rests;
+
+#[cfg(test)]
+pub(crate) use self::idempotent_retry::tests::{of_code, of_model};
 pub(crate) use self::idempotent_retry::{
-    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, Wrong, asks, capitalized, is_helper, listed, made,
-    tried,
+    Acts, By, Finds, Ground, Itf, MODEL, Met, Ran, Recorded, STEPS, Search, Told, asks,
+    capitalized, is_helper, listed, made, tried,
 };
-pub use self::idempotent_retry::{Drawn, Formal, Holds, Modelled, Promised};
+pub use self::idempotent_retry::{
+    Drawn, Formal, Model, OfCode, OfScenario, Promised, Proven, Standing, Status,
+};
 
 /// A pattern, as a contract declares it.
 #[derive(Debug)]
@@ -65,10 +71,11 @@ impl Pattern {
         }
     }
 
-    /// What the contract promises, in plain English.
-    pub fn promised(&self) -> Promised {
+    /// What the contract is of and what it rests on, with how each place
+    /// of the code stands by `rests`.
+    pub fn promised(&self, rests: &dyn Fn(&Ground) -> Rests) -> Promised {
         match self {
-            Self::IdempotentRetry(declared) => declared.promised(),
+            Self::IdempotentRetry(declared) => declared.promised(rests),
         }
     }
 
@@ -79,35 +86,39 @@ impl Pattern {
         }
     }
 
-    /// What went `wrong` in runs of it, in plain English.
-    pub fn says(&self, wrong: &Wrong) -> String {
+    /// How each property of the contract stands by `runs` of it.
+    pub fn standings(&self, runs: &[Ran], recorded: &Recorded<'_>) -> Vec<Standing> {
         match self {
-            Self::IdempotentRetry(declared) => idempotent_retry::says(declared, wrong),
+            Self::IdempotentRetry(declared) => {
+                idempotent_retry::standings(declared, runs, recorded)
+            }
         }
     }
 
-    /// What to ask of its model first: each fault the contract lists.
+    /// Where what happened in a run is among the scenarios of the
+    /// contract, if it is one of them.
+    pub fn place_of(&self, met: &Met) -> Option<usize> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::place_of(declared, met),
+        }
+    }
+
+    /// What to ask of its model first: each property in each scenario.
     pub fn searches(&self) -> Vec<Search<'_>> {
         match self {
             Self::IdempotentRetry(declared) => idempotent_retry::searches(declared),
         }
     }
 
-    /// What to ask once no fault broke alone: every one together.
-    pub fn together(&self) -> Option<Search<'_>> {
+    /// What to ask then of each property that `broke` says broke in no
+    /// scenario alone: all that may go wrong at once.
+    pub fn together(&self, broke: impl Fn(&str) -> bool) -> Vec<Search<'_>> {
         match self {
-            Self::IdempotentRetry(declared) => idempotent_retry::together(declared),
+            Self::IdempotentRetry(declared) => idempotent_retry::together(declared, broke),
         }
     }
 
-    /// What no run of its model has in it, in a sentence.
-    pub fn leaves_out(&self) -> Option<String> {
-        match self {
-            Self::IdempotentRetry(declared) => idempotent_retry::leaves_out(declared),
-        }
-    }
-
-    /// The helper for the project's tests, with the numbers of this
+    /// The helper for the project's tests, with the runs of this
     /// contract, named `contract`.
     pub fn helper(&self, contract: &str) -> String {
         match self {

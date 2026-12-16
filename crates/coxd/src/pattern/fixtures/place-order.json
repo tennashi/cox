@@ -1,20 +1,43 @@
 {
   "pattern": "idempotent-retry",
   "title": "Place an order, and send it again",
-  "about": "POST /orders with an Idempotency-Key: one order per key, however many times the client sends it.",
+  "about": "The shop sends no key: the server tells a resend from a new order by its body.",
   "paths": ["src/orders/"],
   "mutations": [
-    { "id": "skip-key-lookup", "breaks": "Insert the order without looking the key up first.",
-      "at": "src/orders/service.ts:44", "protects": ["resend-after-run", "effects-once"],
+    { "id": "skip-lookup", "breaks": "Insert the order without looking for a kept answer.",
+      "at": "src/orders/service.ts:44",
+      "protects": ["no-duplicate-order", "no-duplicate-order.answer-lost-closed"],
       "fail": ["orders::answer_lost"] }
   ],
   "operation": "POST /orders",
-  "client": { "id": "client", "name": "Shop", "place": "browser", "gives_up": "10s" },
-  "server": { "id": "api", "name": "orders-api", "place": "server", "see": [{ "code": "src/orders/service.ts:44" }],
-              "keeps": "30s", "replays": "undelivered" },
-  "effects": [
-    { "id": "order", "name": "Order", "effect": "commit", "state": "orders" },
-    { "id": "receipt", "name": "Receipt email", "effect": "irreversible", "see": [{ "node": "mail" }] }
+  "subject": { "id": "intent", "says": "One wish of a customer to order", "note": "The same books may be ordered twice." },
+  "invariants": [
+    { "id": "no-duplicate-order", "says": "One wish makes no second order", "keeps": "at_most_once", "of": "order" },
+    { "id": "no-dropped-order", "says": "Who is told that the order is placed has one", "keeps": "once_acknowledged", "of": "order" },
+    { "id": "order-and-receipt-match", "says": "Each order has its receipt email", "keeps": "matches", "of": "receipt", "per": "order" }
   ],
-  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+  "world": {
+    "person": { "id": "customer", "name": "Customer", "new_intent_same_body": true, "same_body_elsewhere": true,
+                "retry_on_error": "manual" },
+    "client": { "id": "client", "name": "Shop", "place": "browser", "identifies_intent": "none",
+                "double_tap_guard": true, "timeout": "10s", "auto_retry": 0 },
+    "network": { "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"] },
+    "server": { "id": "api", "name": "orders-api", "place": "server", "see": [{ "code": "src/orders/service.ts:44" }],
+                "dedup": { "match_by": "body", "window": "30s",
+                           "when": { "is": "undelivered_only", "says": "Only an answer it saw was not delivered is given again",
+                                     "why": "The same books may be ordered again on purpose.",
+                                     "at": { "code": "src/orders/rules.ts:2", "has": "replays: undelivered" } } },
+                "same_tx": true }
+  },
+  "grounding": {
+    "counts": [
+      { "id": "order", "name": "Order", "effect": "commit", "state": "orders", "reads": "`GET /orders`" },
+      { "id": "receipt", "name": "Receipt email", "effect": "irreversible", "see": [{ "node": "mail" }], "reads": "`outbox.length`" }
+    ],
+    "ran_with": [{ "name": "Database", "is": "SQLite in memory" }],
+    "inputs": [{ "stands_for": "disconnect", "by": "`AbortController`" }],
+    "real": [{ "id": "service", "name": "`service.ts`", "says": "Looks for a kept answer, then does the work",
+               "at": { "code": "src/orders/service.ts:44" },
+               "reacts": { "answer-lost-closed": { "says": "Finds the answer it kept", "at": { "code": "src/orders/rules.ts:2" } } } }]
+  }
 }

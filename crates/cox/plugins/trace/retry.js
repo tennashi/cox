@@ -3,7 +3,8 @@
 // server at the right, and what is sent between them across the network;
 // beside the server what its effects count up to, and under a moment
 // what the client knows next to what is true. Beside the flow, what the
-// run takes for granted.
+// run says of each property of its contract, and why the server did what
+// it did.
 //
 // The page decides nothing of the run: each sentence, each count and
 // whether it is too many is coxd's, in the trace's `pattern`. What is
@@ -26,6 +27,7 @@ const KINDS = {
   answered: { side: "client", way: "answers" },
   gave_up: { side: "client" },
   counted: { side: "server" },
+  stopped: { side: "server", way: "arrives", follows: ["sent"] },
 };
 const kindOf = (moment) => KINDS[moment.kind] ?? { side: "network" };
 
@@ -40,22 +42,6 @@ const WAYS = {
   "answer-lost": ["gone", "cut", "went"],
   "answer-unsent": ["gone", "cut"],
 };
-// The fault in which the answer never left the server.
-const UNSENT = "answer_lost_closed";
-
-const STANDS = {
-  assumed: "Only assumed",
-  seen: "Held in this run",
-  broken: `${VERDICTS.non_conformant.glyph} Broken in this run`,
-};
-
-// What the model's run of a fault says. It is made of the contract, and
-// tries some of the ways a run can go: it never says the code is right.
-const MODEL = {
-  non_conformant: "The model breaks with it",
-  conformant: "The model found no break",
-  inconclusive: "The model cannot tell",
-};
 
 let chosen = null;
 let goTo = () => {};
@@ -65,7 +51,6 @@ function stepButton(step) {
   go.addEventListener("click", () => goTo(step));
   return go;
 }
-const stepButtons = (steps) => (steps?.length ? el("span", "steps", ...steps.map(stepButton)) : null);
 
 // Where a count went over what is expected, or further over.
 const wentOver = (count) => count.over && count.from !== count.to;
@@ -104,10 +89,10 @@ function legs(moments) {
 
 // The arrow of a row, from the card it leaves, or from the client's or
 // the server's line where the row has none of it.
-function way(row, unsent) {
+function way(row) {
   const sides = row.map((moment) => kindOf(moment).side);
   const whole = row.length > 1 && sides.includes("server");
-  const parts = WAYS[whole ? "asks" : unsent.has(row[0].step) ? "answer-unsent" : kindOf(row.at(-1)).way];
+  const parts = WAYS[whole ? "asks" : row[0].unsent ? "answer-unsent" : kindOf(row.at(-1)).way];
   if (!parts) return null;
   const carries = row.find((moment) => moment.carries)?.carries;
   const arrow = el(
@@ -166,7 +151,7 @@ function knows(told, pattern) {
   );
 }
 
-function send(block, pattern, titles, names, unsent) {
+function send(block, pattern, titles, names) {
   const made = el(
     "section",
     "send",
@@ -181,7 +166,7 @@ function send(block, pattern, titles, names, unsent) {
       "when",
       ...row.filter((moment) => moment.time).map((moment) => el("li", "", el("i", "", String(moment.step)), timed(moment.time))),
     );
-    made.append(el("div", "leg", times, way(row, unsent), ...row.map((moment) => card(moment, block, titles)), ...row.map((moment) => counts(moment, names))));
+    made.append(el("div", "leg", times, way(row), ...row.map((moment) => card(moment, block, titles)), ...row.map((moment) => counts(moment, names))));
     // What is as it was said last is not said again.
     for (const moment of row.filter((moment) => moment.knows)) {
       const said = JSON.stringify(moment.knows);
@@ -197,12 +182,6 @@ function flow(pattern) {
   // later one.
   const titles = new Map(pattern.blocks.map((block) => [block.n, block.title]));
   const names = new Map(pattern.effects.map((effect) => [effect.id, effect.name]));
-  // A fault the contract lists says where it happened among those it
-  // covers, and one it does not list among what is assumed.
-  const unsent = new Set([
-    ...pattern.covered.filter((of) => of.fault === UNSENT).flatMap((of) => of.happened),
-    ...pattern.assumed.filter((of) => of.id === UNSENT).flatMap((of) => of.at),
-  ]);
   return el(
     "div",
     "flow",
@@ -214,39 +193,28 @@ function flow(pattern) {
       el("b", "at-server", pattern.server),
       el("span", "counts", "Effects"),
     ),
-    ...pattern.blocks.map((block) => send(block, pattern, titles, names, unsent)),
+    ...pattern.blocks.map((block) => send(block, pattern, titles, names)),
   );
 }
 
-function assumption(of) {
+// What the run says of a property, and where it shows.
+function property(of) {
+  const said = VERDICTS[of.is];
   return el(
     "li",
-    `is-${of.stands}`,
+    of.is === "non_conformant" ? "is-broken" : "",
     el("p", "", of.says),
-    el("p", "why", el("b", "", `${STANDS[of.stands] ?? of.stands}. `), of.why, " ", stepButtons(of.at)),
+    el("p", "why", el("b", "", `${said.glyph} ${said.word}. `), `${of.reason} `, Number.isInteger(of.step) ? stepButton(of.step) : null),
   );
 }
 
-function fault(of) {
-  const why = el("p", "why", of.happened.length ? "Happened in this run: " : of.untold ? "This run does not say whether it happened." : "Did not happen in this run.", stepButtons(of.happened));
-  if (of.model) {
-    const run = el("a", "", "See its run");
-    run.href = `#${encodeURIComponent(of.model.trace)}`;
-    why.append(` ${MODEL[of.model.is] ?? of.model.is}. `, run);
-  } else {
-    why.append(" No model run yet.");
-  }
-  return el("li", "", el("p", "", of.says), why);
-}
+// Why the server did what it did at a moment, by the contract's rules.
+const because = ({ step, why }) => el("li", why.parts ? "is-broken" : "", el("p", "", why.says), el("p", "why", stepButton(step)));
 
 function grounds(pattern) {
   const group = (title, items) => (items.length ? [el("h2", "", title), el("ul", "", ...items)] : []);
-  return el(
-    "aside",
-    "grounds",
-    ...group("Assumed, not checked", pattern.assumed.map(assumption)),
-    ...group("Faults covered", pattern.covered.map(fault)),
-  );
+  const ruled = pattern.blocks.flatMap((block) => block.moments).filter((moment) => moment.why);
+  return el("aside", "grounds", ...group("What must hold", pattern.properties.map(property)), ...group(`Why ${pattern.server} did so`, ruled.map(because)));
 }
 
 export function draw(trace, pick) {

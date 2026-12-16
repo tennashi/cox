@@ -50,7 +50,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 pub(crate) use self::binding::{
-    Believed, Binding, Carried, Clock, Judges, Lost, Observations, Observed, Telling,
+    Believed, Binding, Carried, Clock, Judges, Lost, Observations, Observed, Own, Telling,
 };
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
@@ -177,8 +177,8 @@ A run of a contract that names a `pattern` says only what happened, and Cox make
   ]
 }
 
-- `run_of` is the contract; `n` the send an event is about, from 1. `event` is `sent` (with the `body`, if it is told), `request_lost`, `request_doubled`, `handled` (`how` is `ran`, or `kept` when the server gave the answer it kept; `counts` is how many of each effect there are afterwards, read back), `answer_lost` (`how` is `closed` when the server saw the client gone, or `silent`), `answered`, `gave_up`, or `counted` (a last reading of the `counts`, with no `n`). `at`, `note` and `see` are as on a step.
-- The verdict comes from the last `counts`. Say only what was observed: a run in which something the contract takes for granted did not hold says nothing of the code.
+- `run_of` is the contract; `n` the send an event is about, from 1. `event` is `sent` (with the `intent` it is of and the terminal it is sent `from`, each counted from 1 and 1 unless given, and the `body`, if it is told), `request_lost`, `request_doubled`, `handled` (`how` is `ran`, or `kept` when the server gave the answer it kept; `counts` is how many of each thing the contract counts there are afterwards, of all intents together, read back), `answer_lost` (`how` is `closed` when the server saw the client gone, or `silent`), `answered`, `gave_up`, or `counted` (a last reading of the `counts`, with no `n`). `at`, `note` and `see` are as on a step.
+- Each property of the contract is judged by the `counts`, and the verdict is the worst of them. Say only what was observed: a run that ends before the client has an answer shows nothing but what it broke already, and which scenario it is of follows from what happened in it.
 
 A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and those of its folder `for` names (`*` for any characters), as lanes. It has the same `title`, `about`, `map`, `actors`, `facts` and `verdict`, with paths into each state where a trace has steps:
 
@@ -453,12 +453,6 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 &named.within,
             );
             let mut trace = drawn::finish(sheet, &atlas);
-            if let Some(drawn) = &mut trace.pattern {
-                let mut models = modelled(&project, &all, named.repository.as_deref(), drawn);
-                for covered in &mut drawn.covered {
-                    covered.model = models.remove(covered.fault);
-                }
-            }
             if let Some(check) = check {
                 check.join(&mut trace);
             }
@@ -489,8 +483,8 @@ fn ran(
     Some((of, ran))
 }
 
-/// What the other runs of the contract `of` say of the fault the trace
-/// `name`, a run of it of the side `on`, is of.
+/// What the other runs of the contract `of` say of what happened in the
+/// trace `name`, a run of it of the side `on`.
 fn beside(
     project: &Project,
     all: &[Named],
@@ -519,15 +513,11 @@ fn runs_of(project: &Project, all: &[Named], name: &str) -> Vec<sides::Ran> {
     runs.collect()
 }
 
-/// What the model and the code say of each fault of the contract `name`
-/// of `pattern`, of no fault, and of what else happened in a run of it,
-/// each with its invariant (see [`sides::whole`]).
-pub(crate) fn sides_of(
-    project: &Project,
-    name: &str,
-    pattern: &pattern::Pattern,
-) -> Vec<(Option<String>, Paired)> {
-    sides::whole(pattern, runs_of(project, &named(project), name))
+/// Every run of the contract `name`, as how its properties stand is told
+/// from them.
+pub(crate) fn runs_told(project: &Project, name: &str) -> Vec<pattern::Ran> {
+    let runs = runs_of(project, &named(project), name).into_iter();
+    runs.map(sides::Ran::of_contract).collect()
 }
 
 /// Where the stage opens the trace `name`.
@@ -848,32 +838,6 @@ fn no_run_of(contract: &str, why: Patternless) -> Vec<String> {
              any other contract says `actors`, `steps` and `contract`"
         )],
     }
-}
-
-/// What the model's own run of each fault of the contract of `drawn`, a
-/// run of a trace of a place of `repository`, came to: by the fault, the
-/// trace and its verdict. A run made from other numbers than the
-/// contract says now, or by another hand, tells nothing.
-fn modelled(
-    project: &Project,
-    all: &[Named],
-    repository: Option<&str>,
-    drawn: &pattern::Drawn,
-) -> BTreeMap<&'static str, pattern::Modelled> {
-    let Ok(contract) = crate::contract::of_pattern(project, &drawn.contract, repository) else {
-        return BTreeMap::new();
-    };
-    let searches = contract.pattern.searches().into_iter();
-    let found = searches.filter_map(|search| {
-        let trace = search.trace(&contract.name);
-        let named = all.iter().find(|named| named.name == trace)?;
-        let sheet = read(project, named).sheet.ok()?;
-        let current = sheet.about.source == Some(Source::ModelCheck)
-            && sheet.about.tool.as_deref() == Some(search.tool().as_str());
-        let is = sheet.verdict.filter(|_| current)?.is;
-        Some((search.word(), pattern::Modelled { trace, is }))
-    });
-    found.collect()
 }
 
 /// Why a trace cannot be checked.

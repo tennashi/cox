@@ -1,17 +1,18 @@
 //! A run of the pattern: what was sent, handled, lost, answered and
 //! given up, in the order it happened. [`Run::read`] reads its events and
-//! works out what they come to: which faults happened, which of what the
-//! pattern takes for granted did not hold, and whether the server made
-//! what one request makes. What it says of the code follows from the
-//! counts read back, and from nothing the run says of itself.
+//! works out what they come to: which scenario it is of, and what it says
+//! of each property of the contract. What it says of the code follows
+//! from the counts read back, and from nothing the run says of itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::declared::{Declared, Effect, Fault};
-use super::words::listed;
+use super::declared::{Declared, Fault, Keeps};
+use super::rule::{Decision, Request, Rule, Time, apart};
+use super::scenario::{Meets, Play, Scenario};
+use super::words::{Words, capitalized, listed};
 use crate::contract::millis;
 use crate::refs::Ref;
 use crate::trace::{AboutSaid, At, Judged, TimeSaid};
@@ -28,25 +29,55 @@ pub(crate) struct Run<'d> {
     pub(super) events: Vec<Event>,
     /// Each send, the request `n` at `n - 1`.
     pub(super) sends: Vec<Sent>,
-    /// Each fault that happened, and the event it did at, by its place
-    /// in `events`.
-    pub(super) happened: Vec<(Fault, usize)>,
-    /// Each fault that may have happened, for all the run says, and the
-    /// event that leaves it open: the work done again, when the times do
-    /// not say whether the answer was to be kept still; a give-up, when
-    /// nothing says how the request or its answer was lost.
-    pub(super) untold: Vec<(Fault, usize)>,
+    pub(super) met: Met,
+    /// What the contract's rules do with each request the server handled,
+    /// told after what it did with those before.
+    pub(super) ruled: Vec<Ruled>,
 }
 
-/// What went wrong in a run: two runs in which the same did are runs of
-/// one thing, however often it happened and whatever their files are
-/// called.
+/// What happened in a run beside the sends themselves: two runs with the
+/// same are runs of one thing, however often it happened and whatever
+/// their files are called.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Wrong {
+pub(crate) struct Met {
     /// Each fault that happened, once, in the order of [`Fault::ALL`].
     pub(super) faults: Vec<Fault>,
-    /// Each that may have happened, for all the run says, likewise.
-    pub(super) untold: Vec<Fault>,
+    /// A resend came as late as [`super::declared::World::latest_resend`]
+    /// has it.
+    pub(super) late: bool,
+    /// More than one intent was sent.
+    pub(super) second: Option<Second>,
+    /// The server stopped between its writes.
+    pub(super) stopped: bool,
+    /// The run does not say how a request or its answer was lost.
+    pub(super) untold: bool,
+}
+
+/// How another intent was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Second {
+    /// The same again, once the first was answered.
+    Again,
+    /// The same, from another terminal.
+    Elsewhere,
+    Other,
+}
+
+/// What the server did with a request, beside what the rules do.
+#[derive(Debug)]
+pub(super) struct Ruled {
+    /// The event that handled it, by its place in the run.
+    pub event: usize,
+    pub did: How,
+    /// None when the run's times do not say.
+    pub rule: Option<Decision>,
+}
+
+impl Ruled {
+    /// Whether the code did something else than the contract says.
+    pub fn parts(&self) -> bool {
+        self.rule.is_some_and(|rule| rule.how != self.did)
+    }
 }
 
 #[derive(Debug)]
@@ -65,6 +96,8 @@ pub(super) struct Event {
 pub(super) enum Is {
     Sent {
         n: u32,
+        intent: u32,
+        from: u32,
         body: Option<String>,
     },
     RequestLost {
@@ -78,6 +111,11 @@ pub(super) enum Is {
         how: How,
         counts: Counts,
         answer: Option<String>,
+    },
+    /// The server stopped when it wrote a part of what a request makes.
+    Stopped {
+        n: u32,
+        counts: Counts,
     },
     AnswerLost {
         n: u32,
@@ -130,6 +168,7 @@ impl Is {
             Self::RequestLost { .. } => "request_lost",
             Self::RequestDoubled { .. } => "request_doubled",
             Self::Handled { .. } => "handled",
+            Self::Stopped { .. } => "stopped",
             Self::AnswerLost { .. } => "answer_lost",
             Self::Answered { .. } => "answered",
             Self::GaveUp { .. } => "gave_up",
@@ -144,6 +183,7 @@ impl Is {
             | Self::RequestLost { n }
             | Self::RequestDoubled { n }
             | Self::Handled { n, .. }
+            | Self::Stopped { n, .. }
             | Self::AnswerLost { n, .. }
             | Self::Answered { n }
             | Self::GaveUp { n } => Some(*n),
@@ -154,7 +194,9 @@ impl Is {
     /// The counts it reads back.
     pub fn counts(&self) -> Option<&Counts> {
         match self {
-            Self::Handled { counts, .. } | Self::Counted { counts } => Some(counts),
+            Self::Handled { counts, .. }
+            | Self::Stopped { counts, .. }
+            | Self::Counted { counts } => Some(counts),
             _ => None,
         }
     }
@@ -165,38 +207,39 @@ impl Is {
 #[derive(Debug, Default)]
 pub(super) struct Sent {
     pub at: usize,
+    pub intent: u32,
+    pub from: u32,
     pub doubled: Vec<usize>,
     pub lost: Vec<usize>,
     pub handled: Vec<usize>,
+    pub stopped: Vec<usize>,
     pub answers_lost: Vec<usize>,
     pub answered: Option<usize>,
     pub gave_up: Option<usize>,
-    /// It is a resend the server handled, or the client sent if none
-    /// did, when the answer was no longer to be kept.
+    /// It is a resend that came late (see [`Met::late`]).
     pub late: bool,
 }
 
-/// Something the pattern takes for granted of a run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Assumed {
-    /// The client sends again only once it gave up.
-    OneAtATime,
-    SameBody,
-    /// The effects and the kept answer are written together.
-    Together,
-    /// A resend never meets the one before still being handled.
-    NoOverlap,
-    /// A fault the contract does not list does not happen.
-    Without(Fault),
+impl Sent {
+    /// How many copies of the request came to their end.
+    fn settled(&self) -> usize {
+        self.lost.len() + self.handled.len() + self.stopped.len()
+    }
+
+    fn is_settled(&self) -> bool {
+        self.settled() == 1 + self.doubled.len()
+    }
 }
 
-/// What the counts of a run say of the code.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Verdict {
+/// What a run says of one property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Verdict {
     pub is: Judged,
     pub reason: String,
     /// The event it is at, by its place in `events`.
     pub at: Option<usize>,
+    /// What the property counts, as `2 orders`.
+    pub made: String,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +260,8 @@ struct EventSaid {
     event: String,
     n: Option<u32>,
     at: Option<At>,
+    intent: Option<u32>,
+    from: Option<u32>,
     body: Option<String>,
     how: Option<String>,
     counts: Option<BTreeMap<String, u32>>,
@@ -231,6 +276,8 @@ struct EventSaid {
 struct Fields<'p> {
     place: String,
     n: Option<u32>,
+    intent: Option<u32>,
+    from: Option<u32>,
     body: Option<String>,
     how: Option<String>,
     counts: Option<BTreeMap<String, u32>>,
@@ -249,6 +296,14 @@ impl Fields<'_> {
             self.wrong("no `n`: say which send it is about, from 1");
         }
         n
+    }
+
+    /// What counts from 1, and is 1 unless it is said.
+    fn counted_from_one(&mut self, key: &str, said: Option<u32>) -> u32 {
+        if said == Some(0) {
+            self.wrong(&format!("{key} is 0: count from 1"));
+        }
+        said.unwrap_or(1)
     }
 
     fn how<T: Copy>(&mut self, all: &[(&str, T)]) -> Option<T> {
@@ -271,7 +326,7 @@ impl Fields<'_> {
             self.wrong("no `counts`: say how many of each effect there are afterwards, read back");
             return None;
         };
-        let counts = declared.effects.all().map(|effect| {
+        let counts = declared.effects().iter().map(|effect| {
             let count = said.remove(&effect.id);
             if count.is_none() {
                 self.problems
@@ -291,10 +346,19 @@ impl Fields<'_> {
 
     fn read(&mut self, event: &str, declared: &Declared) -> Option<Is> {
         let is = match event {
-            "sent" => Is::Sent {
-                n: self.n()?,
-                body: self.body.take(),
-            },
+            "sent" => {
+                let (intent, from) = (self.intent.take(), self.from.take());
+                let (intent, from) = (
+                    self.counted_from_one("intent", intent),
+                    self.counted_from_one("from", from),
+                );
+                Is::Sent {
+                    n: self.n()?,
+                    intent,
+                    from,
+                    body: self.body.take(),
+                }
+            }
             "request_lost" => Is::RequestLost { n: self.n()? },
             "request_doubled" => Is::RequestDoubled { n: self.n()? },
             "handled" => {
@@ -305,6 +369,13 @@ impl Fields<'_> {
                     how: how?,
                     counts: counts?,
                     answer: self.answer.take(),
+                }
+            }
+            "stopped" => {
+                let (n, counts) = (self.n(), self.counts(declared));
+                Is::Stopped {
+                    n: n?,
+                    counts: counts?,
                 }
             }
             "answer_lost" => {
@@ -319,13 +390,15 @@ impl Fields<'_> {
             _ => {
                 self.wrong(
                     "it is no event of a run: one of `sent`, `request_lost`, `request_doubled`, \
-                     `handled`, `answer_lost`, `answered`, `gave_up`, `counted`",
+                     `handled`, `stopped`, `answer_lost`, `answered`, `gave_up`, `counted`",
                 );
                 return None;
             }
         };
         let left = [
             ("n", self.n.is_some()),
+            ("intent", self.intent.is_some()),
+            ("from", self.from.is_some()),
             ("body", self.body.is_some()),
             ("how", self.how.is_some()),
             ("counts", self.counts.is_some()),
@@ -353,6 +426,8 @@ impl<'d> Run<'d> {
             let mut fields = Fields {
                 place,
                 n: event.n,
+                intent: event.intent,
+                from: event.from,
                 body: event.body,
                 how: event.how,
                 counts: event.counts,
@@ -376,302 +451,638 @@ impl<'d> Run<'d> {
         if events.is_empty() {
             return Err(vec!["events is empty: a run begins with `sent`".to_owned()]);
         }
-        let sends = sends(&events)?;
         let mut run = Self {
             declared,
             title: said.title,
             of: said.run_of,
             about: said.about,
             time: said.time,
+            sends: sends(&events)?,
             events,
-            sends,
-            happened: Vec::new(),
-            untold: Vec::new(),
+            met: Met::default(),
+            ruled: Vec::new(),
         };
-        run.faults();
+        run.work_out();
         Ok(run)
     }
 
-    /// Works out which faults happened, and where.
-    fn faults(&mut self) {
-        let mut happened = Vec::new();
-        let mut untold = Vec::new();
-        let mut late_sends = Vec::new();
-        let mut ran: Option<usize> = None;
-        for (index, event) in self.events.iter().enumerate() {
-            let mut met = |fault| happened.push((fault, index));
-            match event.is {
-                Is::RequestLost { .. } => met(Fault::RequestLost),
-                Is::RequestDoubled { .. } => met(Fault::RequestTwice),
-                Is::AnswerLost { how, .. } => met(match how {
-                    Cut::Closed => Fault::AnswerLostClosed,
-                    Cut::Silent => Fault::AnswerLostSilent,
-                }),
-                Is::Handled { n, how, .. } => {
-                    if self.send(n).gave_up.is_some_and(|gave_up| gave_up < index) {
-                        met(Fault::RequestLate);
-                    }
-                    match ran.map(|ran| self.past_keeping(ran, index)) {
-                        Some(Some(true)) => {
-                            met(Fault::ResendLate);
-                            late_sends.push(n);
-                        }
-                        Some(None) if how == How::Ran => untold.push((Fault::ResendLate, index)),
-                        _ => {}
-                    }
-                    if how == How::Ran {
-                        ran = Some(index);
-                    }
-                }
-                Is::Sent { n, .. }
-                    if self.send(n).handled.is_empty()
-                        && ran.and_then(|ran| self.past_keeping(ran, index)) == Some(true) =>
-                {
-                    met(Fault::ResendLate);
-                    late_sends.push(n);
-                }
-                Is::GaveUp { n } => {
-                    let send = self.send(n);
-                    if send.handled.is_empty() && send.lost.is_empty() {
-                        untold.push((Fault::RequestLost, index));
-                    } else if send.handled.first().is_some_and(|handled| *handled < index)
-                        && send.answers_lost.is_empty()
-                    {
-                        untold.push((Fault::AnswerLostClosed, index));
-                        untold.push((Fault::AnswerLostSilent, index));
-                    }
-                }
-                _ => {}
-            }
-        }
-        for (send, n) in self.sends.iter_mut().zip(1..) {
-            send.late = n > 1 && late_sends.contains(&n);
-        }
-        self.happened = happened;
-        self.untold = untold;
-    }
-
-    /// Whether the event at `index` is later than the server keeps the
-    /// answer of the work it did at `ran`; none when the times do not
-    /// say.
-    fn past_keeping(&self, ran: usize, index: usize) -> Option<bool> {
-        let keeps = millis(self.declared.server.keeps.millis);
-        let (ran, now) = (self.events[ran].millis?, self.events[index].millis?);
-        let (least, most) = (now.0 - ran.1, now.1 - ran.0);
-        if least > keeps {
-            Some(true)
-        } else if most <= keeps {
-            Some(false)
-        } else {
-            None
-        }
+    fn work_out(&mut self) {
+        self.ruled = self.ruled();
+        self.met = self.met();
     }
 
     pub(super) fn send(&self, n: u32) -> &Sent {
         &self.sends[place_of(n)]
     }
 
-    /// What each effect of the contract comes to at the end, in its
-    /// order, with the effect.
-    pub(super) fn made(&self) -> impl Iterator<Item = (&Effect, u32)> {
+    /// The intents sent, in the order they first were.
+    pub(super) fn intents(&self) -> Vec<u32> {
+        let mut all = Vec::new();
+        for send in &self.sends {
+            if !all.contains(&send.intent) {
+                all.push(send.intent);
+            }
+        }
+        all
+    }
+
+    /// How many intents were sent before the event at `index`, and at it.
+    pub(super) fn intents_by(&self, index: usize) -> u32 {
+        let sent = self.sends.iter().filter(|send| send.at <= index);
+        let intents: BTreeSet<u32> = sent.map(|send| send.intent).collect();
+        u32::try_from(intents.len()).unwrap_or(u32::MAX)
+    }
+
+    fn time(&self, index: usize) -> Option<Time> {
+        self.events[index].millis
+    }
+
+    /// The first send of the intent of send `n`.
+    fn first_of(&self, n: u32) -> &Sent {
+        let of = self.send(n);
+        let first = self.sends.iter().find(|send| send.intent == of.intent);
+        first.unwrap_or(of)
+    }
+
+    /// Reads the requests beside the contract's rules.
+    fn ruled(&self) -> Vec<Ruled> {
+        let mut rule = Rule::of(&self.declared.world);
+        let mut ruled = Vec::new();
+        let body = |n: u32| match &self.events[self.send(n).at].is {
+            Is::Sent { body, .. } => body.as_deref(),
+            _ => None,
+        };
+        for (event, happened) in self.events.iter().enumerate() {
+            match happened.is {
+                Is::Handled { n, how, .. } => {
+                    let intent = self.send(n).intent;
+                    let before = self.sends.iter().filter(|send| send.intent == intent);
+                    let request = Request {
+                        event,
+                        n,
+                        intent,
+                        body: body(n),
+                        at: self.time(event),
+                        earlier_lost: before.flat_map(|send| &send.lost).any(|lost| *lost < event),
+                    };
+                    ruled.push(Ruled {
+                        event,
+                        did: how,
+                        rule: rule.decides(&request),
+                    });
+                    rule.did(&request, how);
+                }
+                Is::AnswerLost {
+                    n,
+                    how: Cut::Closed,
+                } => rule.saw_gone(n),
+                _ => {}
+            }
+        }
+        ruled
+    }
+
+    /// Works out what happened, and which resends were late.
+    fn met(&mut self) -> Met {
+        let mut faults = Vec::new();
+        let mut untold = false;
+        for (index, event) in self.events.iter().enumerate() {
+            match event.is {
+                Is::RequestLost { .. } => faults.push(Fault::RequestLost),
+                Is::RequestDoubled { .. } => faults.push(Fault::RequestTwice),
+                Is::AnswerLost { how, .. } => faults.push(match how {
+                    Cut::Closed => Fault::AnswerLostClosed,
+                    Cut::Silent => Fault::AnswerLostSilent,
+                }),
+                Is::Handled { n, .. }
+                    if self.send(n).gave_up.is_some_and(|gave_up| gave_up < index) =>
+                {
+                    faults.push(Fault::RequestLate);
+                }
+                Is::GaveUp { n } => {
+                    let send = self.send(n);
+                    let came = send.handled.first().is_some_and(|came| *came < index);
+                    untold |= came && send.answers_lost.is_empty() || send.settled() == 0;
+                }
+                _ => {}
+            }
+        }
+        faults.sort();
+        faults.dedup();
+        let late: Vec<Option<bool>> = (1..)
+            .zip(&self.sends)
+            .map(|(n, _)| self.is_late(n))
+            .collect();
+        for (send, late) in self.sends.iter_mut().zip(&late) {
+            send.late = *late == Some(true);
+        }
+        Met {
+            faults,
+            late: late.contains(&Some(true)),
+            second: self.second(),
+            stopped: self.sends.iter().any(|send| !send.stopped.is_empty()),
+            untold: untold || late.contains(&None),
+        }
+    }
+
+    /// Whether send `n` is a resend that came late: when the server looks
+    /// no more for the answer it kept of the first, or, where the person
+    /// never sends again that late, as late as they do. None when the
+    /// times do not say, and it matters.
+    fn is_late(&self, n: u32) -> Option<bool> {
+        let (send, first) = (self.send(n), self.first_of(n));
+        let world = &self.declared.world;
+        if std::ptr::eq(send, first) || !Scenario::ResendLate.is_of(world) {
+            return Some(false);
+        }
+        if world.resends_past_window() {
+            let Some(ran) = first.handled.first() else {
+                return Some(false);
+            };
+            let came = send.handled.first().unwrap_or(&send.at);
+            let window = millis(world.server.window.is.millis);
+            let (ran, came) = self.time(*ran).zip(self.time(*came))?;
+            apart(ran, came, window).map(|within| !within)
+        } else {
+            let (began, again) = self.time(first.at).zip(self.time(send.at))?;
+            // Sent at the very time is late already.
+            let before = millis(world.latest_resend()) - 1.0;
+            apart(began, again, before).map(|before| !before)
+        }
+    }
+
+    /// How an intent other than the first was asked for.
+    fn second(&self) -> Option<Second> {
+        let intents = self.intents();
+        let [_, others @ ..] = intents.as_slice() else {
+            return None;
+        };
+        let [second] = others else {
+            return (!others.is_empty()).then_some(Second::Other);
+        };
+        let first = &self.sends[0];
+        let other = self.sends.iter().find(|send| send.intent == *second)?;
+        let body = |send: &Sent| match &self.events[send.at].is {
+            Is::Sent { body, .. } => body.as_deref(),
+            _ => None,
+        };
+        let same = match (body(first), body(other)) {
+            (Some(first), Some(other)) => first == other,
+            _ => true,
+        };
+        let answered = self.sends.iter().any(|send| {
+            send.intent == first.intent && send.answered.is_some_and(|read| read < other.at)
+        });
+        Some(if !same {
+            Second::Other
+        } else if other.from != first.from {
+            Second::Elsewhere
+        } else if answered {
+            Second::Again
+        } else {
+            Second::Other
+        })
+    }
+
+    /// Whether what went wrong in it went wrong for a resend too.
+    pub(super) fn twice(&self) -> bool {
+        let lost = |of: fn(&Sent) -> &Vec<usize>| {
+            self.sends
+                .iter()
+                .filter(|send| !of(send).is_empty())
+                .count()
+                > 1
+        };
+        lost(|send| &send.lost) || lost(|send| &send.answers_lost)
+    }
+
+    /// The scenario it tells of for a property that `keeps`, if it is one
+    /// the contract tries that property with.
+    pub(super) fn scenario_for(&self, keeps: Keeps) -> Option<Scenario> {
+        let scenario = self.met.scenario()?;
+        (scenario.tries(keeps) && scenario.is_of(&self.declared.world)).then_some(scenario)
+    }
+
+    /// What it says of each invariant of the whole contract: of every
+    /// property, so that nothing it breaks is lost, and of the scenario it
+    /// is of where the property is tried with that.
+    pub(super) fn judged(&self) -> Vec<(String, Verdict)> {
+        let mut all = Vec::new();
+        for (property, verdict) in self.declared.properties.iter().zip(self.verdicts()) {
+            let tried = self.scenario_for(property.keeps);
+            all.push((property.id.clone(), verdict.clone()));
+            all.extend(tried.map(|scenario| (property.target(scenario), verdict)));
+        }
+        all
+    }
+
+    /// The worst it says of a property, which is the run's own verdict.
+    pub(super) fn worst(&self) -> Option<Verdict> {
+        let each = self.declared.properties.iter().zip(self.verdicts());
+        let (property, worst) = each.min_by_key(|(_, verdict)| verdict.is.leniency())?;
+        Some(Verdict {
+            reason: if self.declared.properties.len() > 1 {
+                format!("{}: {}", property.id, worst.reason)
+            } else {
+                worst.reason
+            },
+            ..worst
+        })
+    }
+
+    /// What was made in all of each effect, in the contract's order.
+    pub(super) fn made(&self) -> Counts {
         let last = self.events.iter().rev().find_map(|event| event.is.counts());
-        let effects = self.declared.effects.all().enumerate();
-        effects.map(move |(at, effect)| (effect, last.map_or(0, |counts| counts[at])))
+        last.cloned()
+            .unwrap_or_else(|| vec![0; self.declared.effects().len()])
     }
 
     /// The counts at the end, as `2 orders and 2 receipt emails`.
     pub(super) fn made_text(&self) -> String {
-        listed(self.made().map(|(effect, count)| effect.counted(count)))
+        let effects = self.declared.effects().iter().zip(self.made());
+        listed(effects.map(|(effect, count)| effect.counted(count)))
     }
 
-    /// What the pattern takes for granted and this run did not keep to,
-    /// with the events that show it.
-    pub(super) fn broken(&self) -> Vec<(Assumed, Vec<usize>)> {
-        let given_up_first = |n: usize| {
-            let before = &self.sends[n - 1];
-            before
-                .gave_up
-                .is_some_and(|gave_up| gave_up < self.sends[n].at)
-        };
-        let unasked = (1..self.sends.len())
-            .filter(|n| !given_up_first(*n))
-            .map(|n| self.sends[n].at);
-        let bodies = || {
-            self.events.iter().enumerate().filter_map(|(at, event)| {
-                let Is::Sent { body, .. } = &event.is else {
-                    return None;
-                };
-                Some((at, body.as_deref()?))
-            })
-        };
-        let first = bodies().next().map(|(_, body)| body);
-        let other = bodies()
-            .filter(|(_, body)| Some(*body) != first)
-            .map(|(at, _)| at);
-        let mut all = vec![
-            (Assumed::OneAtATime, unasked.collect::<Vec<_>>()),
-            (Assumed::SameBody, other.collect()),
-        ];
-        for (_, fault) in Fault::ALL {
-            if !self.declared.lists(fault) {
-                all.push((Assumed::Without(fault), self.happened_at(fault)));
-            }
-        }
-        all.retain(|(_, at)| !at.is_empty());
-        all
-    }
-
-    /// What went wrong in it.
-    pub(super) fn wrong(&self) -> Wrong {
-        let each = |met: &[(Fault, usize)]| {
-            let faults: BTreeSet<Fault> = met.iter().map(|(fault, _)| *fault).collect();
-            faults.into_iter().collect()
-        };
-        Wrong {
-            faults: each(&self.happened),
-            untold: each(&self.untold),
-        }
-    }
-
-    /// The events `fault` happened at.
-    pub(super) fn happened_at(&self, fault: Fault) -> Vec<usize> {
-        let met = self.happened.iter().filter(|(met, _)| *met == fault);
-        met.map(|(_, at)| *at).collect()
-    }
-
-    /// Whether `fault` may have happened, for all the run says.
-    pub(super) fn may_have(&self, fault: Fault) -> bool {
-        self.untold.iter().any(|(untold, _)| *untold == fault)
-    }
-
-    /// The first fault that may have happened and that the contract does
-    /// not list, with the event that leaves it open: what the run comes
-    /// to may then be no doing of the code.
-    pub(super) fn cannot_tell(&self) -> Option<(Fault, usize)> {
-        let unlisted = |(fault, _): &&(Fault, usize)| !self.declared.lists(*fault);
-        self.untold.iter().find(unlisted).copied()
-    }
-
-    /// Whether the server did something else than give the answer it
-    /// kept, and the first effect, which the table's states are told
-    /// from, does not show it.
-    pub(super) fn goes_wrong_unseen(&self) -> bool {
-        let mut before: Option<(&Counts, Option<&String>)> = None;
-        for event in &self.events {
-            let Is::Handled {
-                how,
-                counts,
-                answer,
-                ..
-            } = &event.is
-            else {
+    /// What is made of each intent of the effect at `of`, with the event
+    /// that made it more than one of an intent, and the event that made
+    /// some of which no one can say whose it is.
+    fn attributed(&self, of: usize) -> Attributed {
+        let intents = self.intents();
+        let mut made: BTreeMap<u32, u32> = intents.iter().map(|intent| (*intent, 0)).collect();
+        let (mut over, mut nobodys) = (None, None);
+        let mut before = 0;
+        for (index, event) in self.events.iter().enumerate() {
+            let Some(counts) = event.is.counts() else {
                 continue;
             };
-            if let Some((made, given)) = before {
-                let other =
-                    matches!((given, answer), (Some(given), Some(answer)) if given != answer);
-                let shown = counts[0] > made[0];
-                if !shown && (*how == How::Ran || other || counts != made) {
-                    return true;
-                }
+            let more = counts[of].saturating_sub(before);
+            before = counts[of];
+            if more == 0 {
+                continue;
             }
-            let given = before.and_then(|(_, given)| given).or(answer.as_ref());
-            before = Some((counts, given));
+            let whose = match (event.is.of(), intents.as_slice()) {
+                (Some(n), _) => self.send(n).intent,
+                (None, [one]) => *one,
+                (None, _) => {
+                    nobodys.get_or_insert((index, more));
+                    continue;
+                }
+            };
+            let made = made.entry(whose).or_default();
+            *made += more;
+            if *made > 1 && over.is_none() {
+                over = Some((index, whose));
+            }
         }
-        false
+        Attributed {
+            made,
+            over,
+            nobodys,
+        }
     }
 
-    /// Whether the run goes on until the client has an answer and nothing
-    /// is on its way to the server: what is made later would not be seen.
-    fn ends_well(&self) -> bool {
-        self.sends
+    /// Why a run that broke nothing verifies nothing either: it has to go
+    /// on until the client has its answer and nothing is on its way to
+    /// the server, as what is made later would not be seen.
+    fn unfinished(&self, words: &Words<'_>) -> Option<String> {
+        let Words { client, server, .. } = words;
+        if self.sends.iter().all(|send| send.handled.is_empty()) {
+            return Some(format!("{server} handled no request in this run."));
+        }
+        if !self.sends.iter().all(Sent::is_settled) {
+            return Some(format!(
+                "The run ends while a request is on its way to {server} still."
+            ));
+        }
+        let answered = self
+            .sends
             .last()
-            .is_some_and(|send| send.answered.is_some())
-            && (self.sends.iter())
-                .all(|send| send.lost.len() + send.handled.len() == 1 + send.doubled.len())
+            .is_some_and(|send| send.answered.is_some());
+        (!answered).then(|| format!("The run ends before {client} has an answer."))
     }
 
-    /// What its counts say of the code; none of a run in which something
-    /// the pattern takes for granted did not hold.
-    pub(super) fn verdict(&self) -> Option<Verdict> {
-        if !self.broken().is_empty() {
-            return None;
+    /// Whether a property that `keeps` breaks by how often the server did
+    /// the work alone, whatever the work made.
+    pub(super) fn work_breaks(&self, keeps: Keeps) -> bool {
+        let worked = |intent: u32| {
+            let ran = self.ruled.iter().filter(|ruled| ruled.did == How::Ran);
+            let of = ran.filter_map(|ruled| self.events[ruled.event].is.of());
+            of.filter(|n| self.send(*n).intent == intent).count()
+        };
+        match keeps {
+            Keeps::AtMostOnce => self.sends.iter().any(|send| worked(send.intent) > 1),
+            Keeps::OnceAcknowledged => {
+                let mut answered = self.sends.iter().filter(|send| send.answered.is_some());
+                answered.any(|send| worked(send.intent) == 0)
+            }
+            Keeps::Matches { .. } => self.met.stopped,
         }
-        let (made, expected) = (self.made_text(), self.declared.effects.expected());
-        let server = &self.declared.server.party.name;
-        let inconclusive = |reason: String, at: Option<usize>| Verdict {
-            is: Judged::Inconclusive,
+    }
+
+    /// What it says of each property of the contract, in its order.
+    pub(super) fn verdicts(&self) -> Vec<Verdict> {
+        let properties = self.declared.properties.iter();
+        properties
+            .map(|property| self.verdict(property.keeps, property.of))
+            .collect()
+    }
+
+    fn verdict(&self, keeps: Keeps, of: usize) -> Verdict {
+        let words = Words::of(self.declared);
+        let effects = self.declared.effects();
+        let effect = &effects[of];
+        let made = self.made();
+        let intents = self.intents().len();
+        let one = intents == 1;
+        let verdict = |is, reason, at| Verdict {
+            is,
             reason,
             at,
+            made: match keeps {
+                Keeps::Matches { per, .. } => {
+                    listed([effects[per].counted(made[per]), effect.counted(made[of])])
+                }
+                _ if one => effect.counted(made[of]),
+                _ => format!("{} for {intents} intents", effect.counted(made[of])),
+            },
         };
-        if let Some((fault, at)) = self.cannot_tell() {
-            let client = &self.declared.client.party.name;
-            let why = match fault {
-                Fault::ResendLate => format!(
-                    "{server} did the work again, and the run does not say whether it was to \
-                     keep the answer still"
-                ),
-                Fault::RequestLost => format!(
-                    "{client} gave up, and the run does not say what became of the request: the \
-                     contract does not list `request_lost`"
-                ),
-                _ => format!(
-                    "{client} gave up, and the run does not say how the answer was lost: the \
-                     contract does not list `{}`",
-                    fault.word()
-                ),
-            };
-            return Some(inconclusive(format!("{why}. It made {made}."), Some(at)));
-        }
-        if let Some(at) = self.first_over() {
-            return Some(Verdict {
-                is: Judged::NonConformant,
-                reason: format!("{made}, where one request makes {expected}."),
-                at: Some(at),
-            });
-        }
-        if self.sends.iter().all(|send| send.handled.is_empty()) {
-            return Some(inconclusive(
-                format!("{server} handled no request in this run."),
-                None,
-            ));
-        }
-        let all_made = self.made().all(|(effect, count)| count == effect.times);
-        if all_made && !self.ends_well() {
-            return Some(inconclusive(
-                format!(
-                    "{made} so far, and the run ends before {} has an answer and every request \
-                     came in or was lost.",
-                    self.declared.client.party.name
-                ),
-                None,
-            ));
-        }
-        Some(if all_made {
-            Verdict {
-                is: Judged::Conformant,
-                reason: format!("{made}, as one request makes."),
-                at: None,
+        let held = |reason: String| match self.unfinished(&words) {
+            Some(why) => verdict(Judged::Inconclusive, why, None),
+            None => verdict(Judged::Conformant, reason, None),
+        };
+        let whose = |intent: u32| {
+            if one {
+                "one intent".to_owned()
+            } else {
+                format!("intent {intent}")
             }
-        } else {
-            inconclusive(
-                format!("Only {made} when the run ends, where one request makes {expected}."),
-                None,
+        };
+        let unattributed = |(at, count): (usize, u32)| {
+            verdict(
+                Judged::Inconclusive,
+                format!(
+                    "{} came after the last request was handled, and the run does not say of \
+                     which intent.",
+                    effect.counted(count)
+                ),
+                Some(at),
             )
-        })
+        };
+        match keeps {
+            Keeps::AtMostOnce => {
+                let told = self.attributed(of);
+                if let Some((at, intent)) = told.over {
+                    let count = effect.counted(told.made[&intent]);
+                    return verdict(
+                        Judged::NonConformant,
+                        format!("{count} for {}.", whose(intent)),
+                        Some(at),
+                    );
+                }
+                match told.nobodys {
+                    Some(at) => unattributed(at),
+                    None if one => held(format!("{} for one intent.", effect.counted(made[of]))),
+                    None => held(format!(
+                        "{} for {intents} intents.",
+                        effect.counted(made[of])
+                    )),
+                }
+            }
+            Keeps::OnceAcknowledged => {
+                let told = self.attributed(of);
+                let dropped = self.sends.iter().find_map(|send| {
+                    let read = send.answered?;
+                    (told.made.get(&send.intent) == Some(&0)).then_some((read, send.intent))
+                });
+                match (dropped, told.nobodys) {
+                    (Some(_), Some(at)) => unattributed(at),
+                    (Some((read, intent)), None) => verdict(
+                        Judged::NonConformant,
+                        format!(
+                            "{} has an answer, and nothing was made for it: {}.",
+                            capitalized(&whose(intent)),
+                            effect.counted(0)
+                        ),
+                        Some(read),
+                    ),
+                    (None, _) => held(format!(
+                        "Every intent that was answered made {}.",
+                        effect.counted(1)
+                    )),
+                }
+            }
+            Keeps::Matches { per, times } => {
+                let (count, against) = (made[of], made[per]);
+                let has = listed([effects[per].counted(against), effect.counted(count)]);
+                if u64::from(count) == u64::from(against) * u64::from(times) {
+                    return held(format!("{has}."));
+                }
+                verdict(
+                    Judged::NonConformant,
+                    format!("{has}, where 1 comes with {times}."),
+                    self.events
+                        .iter()
+                        .rposition(|event| event.is.counts().is_some()),
+                )
+            }
+        }
     }
 
-    /// The event after which there are first more of an effect than one
+    /// The run the contract's own rules make of `play`: the server does
+    /// what they say, and everything takes as long as in the test helper.
+    pub(super) fn by_rules(declared: &'d Declared, play: &Play) -> Self {
+        let timeout = declared.world.client.timeout.is.millis;
+        let amounts = declared.amounts();
+        let mut made = Playing {
+            run: Self {
+                declared,
+                title: play.title(declared),
+                of: String::new(),
+                about: AboutSaid::default(),
+                time: TimeSaid::default(),
+                events: Vec::new(),
+                sends: Vec::new(),
+                met: Met::default(),
+                ruled: Vec::new(),
+            },
+            counts: vec![0; amounts.len()],
+            amounts,
+        };
+        let mut now = 0;
+        let mut late = None;
+        for (index, send) in play.sends.iter().enumerate() {
+            let n = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            let sent = send.at.unwrap_or(now);
+            made.tell(
+                sent,
+                Is::Sent {
+                    n,
+                    intent: send.intent,
+                    from: send.from,
+                    body: None,
+                },
+            );
+            if let Some(late) = late.take() {
+                made.handle(sent + 1, late);
+            }
+            match send.meets {
+                Meets::Nothing => {
+                    made.handle(sent + 3, n);
+                    made.tell(sent + 6, Is::Answered { n });
+                    now = sent + 6;
+                    continue;
+                }
+                Meets::Fault(Fault::RequestTwice) => {
+                    made.tell(sent + 1, Is::RequestDoubled { n });
+                    made.handle(sent + 3, n);
+                    made.handle(sent + 4, n);
+                    made.tell(sent + 6, Is::Answered { n });
+                    now = sent + 6;
+                    continue;
+                }
+                Meets::Fault(Fault::RequestLost) => made.tell(sent + 3, Is::RequestLost { n }),
+                Meets::Fault(Fault::RequestLate) => late = Some(n),
+                Meets::Fault(fault @ (Fault::AnswerLostClosed | Fault::AnswerLostSilent)) => {
+                    made.handle(sent + 3, n);
+                    let how = match fault {
+                        Fault::AnswerLostClosed => Cut::Closed,
+                        _ => Cut::Silent,
+                    };
+                    made.tell(sent + 5, Is::AnswerLost { n, how });
+                }
+                Meets::Stop { wrote } => made.stop(sent + 3, n, wrote),
+            }
+            now = sent + timeout;
+            let next = play.sends.get(index + 1);
+            if next.is_some_and(|next| next.at.unwrap_or(now) >= now) {
+                made.tell(now, Is::GaveUp { n });
+            }
+        }
+        made.run
+    }
+}
+
+/// What is made of an effect, by intent.
+struct Attributed {
+    made: BTreeMap<u32, u32>,
+    /// The event that made the second of an intent, and which intent.
+    over: Option<(usize, u32)>,
+    /// The event that read back some that no request is said to have
+    /// made, and how many.
+    nobodys: Option<(usize, u32)>,
+}
+
+/// A run while the contract's own rules make it.
+struct Playing<'d> {
+    run: Run<'d>,
+    counts: Counts,
+    amounts: Vec<u32>,
+}
+
+impl Playing<'_> {
+    fn tell(&mut self, at: u64, is: Is) {
+        self.run.events.push(Event {
+            at: None,
+            millis: Some((millis(at), millis(at))),
+            note: None,
+            see: Vec::new(),
+            is,
+        });
+        // What is told by the rules happens in an order that can be.
+        self.run.sends = sends(&self.run.events).unwrap_or_default();
+        self.run.work_out();
+    }
+
+    /// Request `n` is handled as the rules say it is.
+    fn handle(&mut self, at: u64, n: u32) {
+        let handled = |how, counts| Is::Handled {
+            n,
+            how,
+            counts,
+            answer: None,
+        };
+        // The rules are asked of a request that is there, so it is told
+        // as it would be if the work were done, and then as it is.
+        self.tell(at, handled(How::Ran, self.counts.clone()));
+        let how = self.run.ruled.last().and_then(|ruled| ruled.rule);
+        let how = how.map_or(How::Ran, |rule| rule.how);
+        if how == How::Ran {
+            for (count, amount) in self.counts.iter_mut().zip(&self.amounts) {
+                *count += amount;
+            }
+        }
+        self.run.events.pop();
+        self.tell(at, handled(how, self.counts.clone()));
+    }
+
+    /// The server stops once it wrote the first `wrote` effects of what a
     /// request makes.
-    pub(super) fn first_over(&self) -> Option<usize> {
-        self.events.iter().position(|event| {
-            event.is.counts().is_some_and(|counts| {
-                let effects = self.declared.effects.all().zip(counts);
-                effects
-                    .into_iter()
-                    .any(|(effect, count)| *count > effect.times)
-            })
-        })
+    fn stop(&mut self, at: u64, n: u32, wrote: usize) {
+        for (count, amount) in self.counts.iter_mut().zip(&self.amounts).take(wrote) {
+            *count += amount;
+        }
+        self.tell(
+            at,
+            Is::Stopped {
+                n,
+                counts: self.counts.clone(),
+            },
+        );
+    }
+}
+
+impl Met {
+    /// The scenario it is of, if it is one alone.
+    pub(super) fn scenario(&self) -> Option<Scenario> {
+        if self.stopped || self.untold {
+            return None;
+        }
+        match (self.second, self.late, self.faults.as_slice()) {
+            (None, false, []) => Some(Scenario::Normal),
+            (None, false, [Fault::RequestLost]) => Some(Scenario::RequestLost),
+            (None, false, [Fault::AnswerLostClosed]) => Some(Scenario::AnswerLostClosed),
+            (None, false, [Fault::AnswerLostSilent]) => Some(Scenario::AnswerLostSilent),
+            (None, false, [Fault::RequestLate]) => Some(Scenario::RequestLate),
+            (None, false, [Fault::RequestTwice]) => Some(Scenario::RequestTwice),
+            (None, true, [Fault::AnswerLostClosed | Fault::AnswerLostSilent]) => {
+                Some(Scenario::ResendLate)
+            }
+            (Some(Second::Again), false, []) => Some(Scenario::SameAgain),
+            (Some(Second::Elsewhere), false, [] | [Fault::AnswerLostClosed]) => {
+                Some(Scenario::OtherTerminal)
+            }
+            _ => None,
+        }
+    }
+
+    /// What happened, as the row of such runs is called.
+    pub(super) fn says(&self, declared: &Declared) -> String {
+        if let Some(scenario) = self.scenario() {
+            return scenario.name(declared);
+        }
+        let of = |fault: &Fault| {
+            Scenario::ALL
+                .into_iter()
+                .find(|one| one.fault() == Some(*fault))
+        };
+        let faults = self.faults.iter().filter_map(of);
+        let mut says: Vec<String> = faults.map(|of| of.name(declared)).collect();
+        if self.late {
+            says.push("A resend comes late".to_owned());
+        }
+        says.extend(self.second.map(|second| match second {
+            Second::Again => Scenario::SameAgain.name(declared),
+            Second::Elsewhere => Scenario::OtherTerminal.name(declared),
+            Second::Other => "Another intent is sent".to_owned(),
+        }));
+        if self.stopped {
+            let server = &declared.world.server.party.name;
+            says.push(format!("{server} stops between its writes"));
+        }
+        if self.untold {
+            says.push("The run does not say all that went wrong".to_owned());
+        }
+        says.join(". ")
     }
 }
 
@@ -685,6 +1096,35 @@ fn place_of(n: u32) -> usize {
     n.saturating_sub(1) as usize
 }
 
+/// Every event of `events` that tells less than one before it: fewer
+/// were made, or an answer was kept of work that was not done.
+fn gone_back(events: &[Event]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut counted: Option<&Counts> = None;
+    let mut ran = false;
+    for (index, event) in events.iter().enumerate() {
+        let mut wrong =
+            |why: &str| problems.push(format!("{}: {why}", place(index, event.is.word())));
+        if let Some(counts) = event.is.counts() {
+            let fell = counted.is_some_and(|before| {
+                let mut pairs = before.iter().zip(counts);
+                pairs.any(|(before, now)| now < before)
+            });
+            if fell {
+                wrong("counts went down: count what was made so far, one that is gone since too");
+            }
+            counted = Some(counts);
+        }
+        if let Is::Handled { how, .. } = event.is {
+            if how == How::Kept && !ran {
+                wrong("how is `kept`, and no `ran` is before it: there is no answer kept");
+            }
+            ran |= how == How::Ran;
+        }
+    }
+    problems
+}
+
 /// Each send of `events` with what became of it.
 ///
 /// # Errors
@@ -692,34 +1132,14 @@ fn place_of(n: u32) -> usize {
 /// Every event that cannot have happened after those before it.
 fn sends(events: &[Event]) -> Result<Vec<Sent>, Vec<String>> {
     let mut sends: Vec<Sent> = Vec::new();
-    let mut problems = Vec::new();
-    let mut counted: Option<&Counts> = None;
-    let mut ran = false;
+    let mut problems = gone_back(events);
     for (index, event) in events.iter().enumerate() {
         let place = place(index, event.is.word());
         let mut wrong = |why: String| problems.push(format!("{place}: {why}"));
-        if let Some(counts) = event.is.counts() {
-            let fell = counted.is_some_and(|before| {
-                let mut pairs = before.iter().zip(counts);
-                pairs.any(|(before, now)| now < before)
-            });
-            if fell {
-                wrong(
-                    "counts went down: count what was made so far, one that is gone since too"
-                        .to_owned(),
-                );
-            }
-            counted = Some(counts);
-        }
-        if let Is::Handled { how, .. } = event.is {
-            if how == How::Kept && !ran {
-                wrong(
-                    "how is `kept`, and no `ran` is before it: there is no answer kept".to_owned(),
-                );
-            }
-            ran |= how == How::Ran;
-        }
-        if let Is::Sent { n, .. } = event.is {
+        if let Is::Sent {
+            n, intent, from, ..
+        } = event.is
+        {
             let next = sends.len() + 1;
             if place_of(n) + 1 != next || n == 0 {
                 wrong(format!(
@@ -728,6 +1148,8 @@ fn sends(events: &[Event]) -> Result<Vec<Sent>, Vec<String>> {
             }
             sends.push(Sent {
                 at: index,
+                intent,
+                from,
                 ..Sent::default()
             });
             continue;
@@ -747,8 +1169,8 @@ fn sends(events: &[Event]) -> Result<Vec<Sent>, Vec<String>> {
         match event.is {
             Is::Sent { .. } | Is::Counted { .. } => {}
             Is::RequestDoubled { .. } => send.doubled.push(index),
-            Is::RequestLost { .. } | Is::Handled { .. } => {
-                if send.lost.len() + send.handled.len() == copies {
+            Is::RequestLost { .. } | Is::Handled { .. } | Is::Stopped { .. } => {
+                if send.settled() == copies {
                     wrong(format!(
                         "request {n} was handled or lost already: `request_doubled` says that \
                          the network made a copy"
@@ -756,6 +1178,7 @@ fn sends(events: &[Event]) -> Result<Vec<Sent>, Vec<String>> {
                 }
                 match event.is {
                     Is::RequestLost { .. } => send.lost.push(index),
+                    Is::Stopped { .. } => send.stopped.push(index),
                     _ => send.handled.push(index),
                 }
             }
@@ -820,6 +1243,11 @@ pub(crate) fn acts(said: &Map<String, Value>) -> Acts {
             by: Some("server"),
             sends: answer,
             takes: request,
+        },
+        Some("stopped") => Acts {
+            by: Some("server"),
+            takes: request,
+            ..Acts::default()
         },
         Some("request_lost" | "request_doubled") => Acts {
             takes: request,

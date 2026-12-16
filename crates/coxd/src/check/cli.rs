@@ -44,18 +44,21 @@ the strictest of their verdicts.
                      no evidence of the mutation. `killed` by such tests alone is refused.
   --baseline-passed  No test failed without the mutation. With neither, the record says
                      that the baseline was not told.
+  --diff <file>      The change that broke the guard, as `git diff` prints it: the record
+                     keeps it, and the Contracts page shows it.
 
 And of a contract that names a `pattern`:
 
-  --model            Tries each fault the contract lists on the pattern's model, in Quint, and
-                     writes a run of each as `traces/<contract>-model-<fault>.json`. It shows
-                     nothing of the code, and writes no evidence.
+  --model            Tries each property of the contract in each scenario that tries it, on the
+                     pattern's model, in Quint, and writes a run of each as
+                     `traces/<contract>-model-<property>-<scenario>.json`. It shows nothing of
+                     the code, and writes no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers.
 
-Exit status: 0 conformant, recorded or written, or no fault broke the model; 1
-non_conformant, or one did; 3 inconclusive; 2 when nothing could be checked, and nothing
-was written.";
+Exit status: 0 conformant, recorded or written, or the model broke no property; 1
+non_conformant, or it broke one; 3 inconclusive; 2 when nothing could be checked, and
+nothing was written.";
 
 /// The options that say what failed without the mutation; [`OPTIONS`]
 /// and [`Program::usage`] write them out.
@@ -80,7 +83,9 @@ pub fn asked(args: &[String]) -> Option<&[String]> {
 enum Asked {
     Help,
     Trace(TraceAsked),
-    Mutation(MutationAsked),
+    /// With the file of the change that was made to the code, if one is
+    /// told.
+    Mutation(MutationAsked, Option<PathBuf>),
     /// Of the contract of this name.
     Pattern(String, OfPattern),
 }
@@ -103,6 +108,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     let mut failed = Vec::new();
     let mut baseline_failed = Vec::new();
     let mut baseline_passed = false;
+    let mut diff = None;
     let mut pattern = None;
     // How many options are of no pattern.
     let mut others = 0;
@@ -134,6 +140,11 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             "--failed" => failed.push(value("a test's name")?),
             BASELINE_FAILED => baseline_failed.push(value("a test's name")?),
             BASELINE_PASSED => baseline_passed = true,
+            "--diff" => {
+                if diff.replace(PathBuf::from(value("a file")?)).is_some() {
+                    return Err("--diff names one file".to_owned());
+                }
+            }
             "--mutation" => {
                 let id = value("a mutation's id and its result")?;
                 let result = outcome(&value("a mutation's id and its result")?)?;
@@ -151,48 +162,58 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         }
     }
     if let Some(pattern) = pattern {
-        let name =
-            name.ok_or_else(|| format!("name the contract {MODEL} or {TEST_HELPER} is of"))?;
-        return if others == 0 {
-            Ok(Asked::Pattern(name, pattern))
-        } else {
-            Err(format!("{MODEL} and {TEST_HELPER} take no other option"))
-        };
+        if others > 0 {
+            return Err(format!("{MODEL} and {TEST_HELPER} take no other option"));
+        }
+        return name
+            .map(|name| Asked::Pattern(name, pattern))
+            .ok_or_else(|| format!("name the contract {MODEL} or {TEST_HELPER} is of"));
     }
     let name = name.ok_or("name the trace to check, or the contract a mutation is of")?;
-    let baseline = match (baseline_passed, baseline_failed.is_empty()) {
-        (false, true) => Baseline::NotTold,
-        (true, false) => {
-            return Err(format!(
-                "{BASELINE_PASSED} says that no test failed without the mutation, and \
-                 {BASELINE_FAILED} names one that did: say one of the two"
-            ));
-        }
-        (_, _) => Baseline::Told(baseline_failed),
-    };
+    let baseline = baseline(baseline_passed, baseline_failed)?;
     match mutation {
         Some(_) if !(history.is_empty() && given.is_empty()) => Err(
             "--history, --holds and --violates are of a trace's check, not of a mutation's result"
                 .to_owned(),
         ),
-        Some((mutation, result)) => Ok(Asked::Mutation(MutationAsked {
-            contract: name,
-            mutation,
-            result,
-            failed,
-            baseline,
-        })),
+        Some((mutation, result)) => Ok(Asked::Mutation(
+            MutationAsked {
+                contract: name,
+                mutation,
+                result,
+                failed,
+                baseline,
+                diff: None,
+            },
+            diff,
+        )),
         None if !failed.is_empty() => {
             Err("--failed names a test that failed under a mutation: say --mutation".to_owned())
         }
         None if baseline != Baseline::NotTold => Err(format!(
             "{BASELINE_FAILED} and {BASELINE_PASSED} are of a mutation's result: say --mutation"
         )),
+        None if diff.is_some() => {
+            Err("--diff is the change a mutation made: say --mutation".to_owned())
+        }
         None => Ok(Asked::Trace(TraceAsked {
             trace: name,
             history,
             given,
         })),
+    }
+}
+
+/// What is said of the tests without the mutation: that they `passed`,
+/// or which `failed`.
+fn baseline(passed: bool, failed: Vec<String>) -> Result<Baseline, String> {
+    match (passed, failed.is_empty()) {
+        (false, true) => Ok(Baseline::NotTold),
+        (true, false) => Err(format!(
+            "{BASELINE_PASSED} says that no test failed without the mutation, and \
+             {BASELINE_FAILED} names one that did: say one of the two"
+        )),
+        (_, _) => Ok(Baseline::Told(failed)),
     }
 }
 
@@ -242,7 +263,7 @@ impl Program {
             "Usage: {command} <trace> [--history <file>]... [--holds <invariant>]... \
              [--violates <invariant>]...\n       {command} <contract> --mutation <id> \
              <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... \
-             [--baseline-passed]\n       {command} <contract> --model\n       {command} \
+             [--baseline-passed] [--diff <file>]\n       {command} <contract> --model\n       {command} \
              <contract> --test-helper <file.ts>\n\n{OPTIONS}"
         )
     }
@@ -276,13 +297,24 @@ impl Program {
                 }
                 Err(why) => refused(format!("{name}: {why}\n")),
             },
-            Ok(Asked::Mutation(asked)) => match super::mutation(folder, &asked) {
-                Ok(recorded) => Ran {
-                    out: recorded.to_string(),
-                    ..Ran::default()
-                },
-                Err(why) => refused(format!("{name}: {why}\n")),
-            },
+            Ok(Asked::Mutation(mut asked, diff)) => {
+                if let Some(file) = diff {
+                    match std::fs::read_to_string(folder.join(&file)) {
+                        Ok(text) => asked.diff = Some(text),
+                        Err(error) => {
+                            let file = file.display();
+                            return refused(format!("{name}: {file} does not read: {error}\n"));
+                        }
+                    }
+                }
+                match super::mutation(folder, &asked) {
+                    Ok(recorded) => Ran {
+                        out: recorded.to_string(),
+                        ..Ran::default()
+                    },
+                    Err(why) => refused(format!("{name}: {why}\n")),
+                }
+            }
             Ok(Asked::Pattern(contract, OfPattern::Model)) => {
                 match super::model(folder, &contract) {
                     Ok(modelled) => Ran {
@@ -353,8 +385,8 @@ mod tests {
         assert!(usage.starts_with("Usage: cox --check <trace> [--history <file>]..."));
         assert!(usage.contains(
             "\n       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed \
-             <test>]... [--baseline-failed <test>]... [--baseline-passed]\n       cox --check \
-             <contract> --model\n       cox --check <contract> --test-helper <file.ts>\n"
+             <test>]... [--baseline-failed <test>]... [--baseline-passed] [--diff <file>]\n       \
+             cox --check <contract> --model\n       cox --check <contract> --test-helper <file.ts>\n"
         ));
         assert_eq!(
             Program::COX_CHECK.usage(),
@@ -410,18 +442,23 @@ mod tests {
     fn a_mutations_result_names_its_contract_and_the_tests_that_failed() {
         assert_eq!(
             parse(&args(
-                "order --mutation skip-key-lookup killed --failed a::b --failed c"
+                "order --mutation skip-key-lookup killed --failed a::b --failed c --diff \
+                 target/break.diff"
             )),
-            Ok(Asked::Mutation(MutationAsked {
-                contract: "order".to_owned(),
-                mutation: "skip-key-lookup".to_owned(),
-                result: Outcome::Killed,
-                failed: vec!["a::b".to_owned(), "c".to_owned()],
-                baseline: Baseline::NotTold,
-            }))
+            Ok(Asked::Mutation(
+                MutationAsked {
+                    contract: "order".to_owned(),
+                    mutation: "skip-key-lookup".to_owned(),
+                    result: Outcome::Killed,
+                    failed: vec!["a::b".to_owned(), "c".to_owned()],
+                    baseline: Baseline::NotTold,
+                    diff: None,
+                },
+                Some("target/break.diff".into())
+            ))
         );
         let baseline = |line: &str| match parse(&args(line)) {
-            Ok(Asked::Mutation(asked)) => asked.baseline,
+            Ok(Asked::Mutation(asked, None)) => asked.baseline,
             other => panic!("{line} asks for {other:?}"),
         };
         assert_eq!(baseline("order --mutation m survived"), Baseline::NotTold);
@@ -436,7 +473,7 @@ mod tests {
             Baseline::Told(Vec::new())
         );
         let result = |line: &str| match parse(&args(line)) {
-            Ok(Asked::Mutation(asked)) => asked.result,
+            Ok(Asked::Mutation(asked, None)) => asked.result,
             other => panic!("{line} asks for {other:?}"),
         };
         assert_eq!(result("order --mutation m survived"), Outcome::Survived);
@@ -535,6 +572,14 @@ mod tests {
                 "order --mutation m killed --baseline-passed --baseline-failed t",
                 "--baseline-passed says that no test failed without the mutation, and \
                  --baseline-failed names one that did: say one of the two",
+            ),
+            (
+                "order --diff break.diff",
+                "--diff is the change a mutation made: say --mutation",
+            ),
+            (
+                "order --mutation m killed --diff a.diff --diff b.diff",
+                "--diff names one file",
             ),
             (
                 "order --mutation m killed --baseline-failed",

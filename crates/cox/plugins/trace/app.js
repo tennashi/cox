@@ -8,7 +8,7 @@
 // A trace that is a run of a pattern is drawn first by the view made for
 // that pattern, and the bar switches between it and the timeline.
 //
-// A run of a pattern is told with the others of its fault, the model's
+// A run of a pattern is told with the others of its scenario, the model's
 // and the code's, and a switch above it leads from one to the other,
 // each by its own hash.
 //
