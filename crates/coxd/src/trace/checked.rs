@@ -315,7 +315,7 @@ pub(super) fn shown(
 
 /// The address of the Contracts page at the contract `name`, as
 /// `show_contract` takes it.
-fn contract_href(name: &str) -> String {
+pub(super) fn contract_href(name: &str) -> String {
     format!(
         "cox://contract/#{}",
         cox_core::address::percent_encoded(name)

@@ -253,7 +253,9 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
             json!({ "at": resent + 3, "event": "handled", "n": 2, "how": "ran",
                     "counts": { "order": 2, "receipt": 2 } }),
         ]);
-        json!({ "title": "Run", "run_of": "place-order", "events": events }).to_string()
+        json!({ "title": "Run", "run_of": "place-order", "about": { "source": "test" },
+                "events": events })
+        .to_string()
     };
     for (file, text) in [
         ("contracts/place-order.json", PLACE_ORDER),
@@ -278,6 +280,12 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
         assert!(again.contains(said), "{said:?} is not in:\n{again}");
     }
     assert!(!again.contains("not so in this run"), "{again}");
+    let others = "\nThis is a run of the code. The page switches between the runs in which the same \
+                  went wrong (The answer is lost on a connection that still looks open to \
+                  orders-api.):\n\
+                  - Model: not run\n\
+                  - Code: non-conformant (`again`, shown), inconclusive (`unasked`)";
+    assert!(again.ends_with(others), "{again}");
 
     // Two invariants broken at one step, in the same words, are told
     // apart by their ids.

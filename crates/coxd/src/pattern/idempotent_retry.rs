@@ -35,7 +35,12 @@ pub(crate) use self::helper::{filled, is_helper};
 pub(crate) use self::model::{
     ALL, Finds, Itf, MODEL, STEPS, Search, asks, leaves_out, made, searches, together, tried,
 };
-pub(crate) use self::run::{Acts, Run, acts};
+pub(crate) use self::run::{Acts, Run, Wrong, acts};
+
+/// What went `wrong` in runs of `declared`, in a sentence for each.
+pub(crate) fn says(declared: &Declared, wrong: &Wrong) -> String {
+    drawn::Words::of(declared).went(wrong)
+}
 
 /// The pattern, as a contract names it.
 pub(super) const ID: &str = "idempotent-retry";

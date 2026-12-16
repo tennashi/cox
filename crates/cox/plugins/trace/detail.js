@@ -152,7 +152,7 @@ function goes(a, href) {
 }
 
 /** A contract's name, a link to the Contracts page at it on the stage. */
-function contractNamed(name, href) {
+export function contractNamed(name, href) {
   const named = el("b", "", name);
   if (!onStage || !href) return named;
   const a = el("a", "contract", named);
