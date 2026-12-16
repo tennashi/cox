@@ -71,6 +71,13 @@ impl Pattern {
         }
     }
 
+    /// Every place of the code the contract rests on.
+    pub fn grounds(&self) -> Vec<&Ground> {
+        match self {
+            Self::IdempotentRetry(declared) => declared.grounds(),
+        }
+    }
+
     /// What the contract is of and what it rests on, with how each place
     /// of the code stands by `rests`.
     pub fn promised(&self, rests: &dyn Fn(&Ground) -> Rests) -> Promised {

@@ -2,6 +2,8 @@
 //! on: whether they say so still, and whether a change of them makes the
 //! contract's evidence stale.
 
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::Path;
 
 use serde::Serialize;
@@ -9,6 +11,7 @@ use serde::Serialize;
 use super::fresh::{Measured, Watch};
 use super::table::Item;
 use crate::pattern::Ground;
+use crate::repositories::MOST_OF_A_FILE;
 
 /// Lines of a file that the contract rests on, as they stand now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -54,9 +57,23 @@ impl Watched {
     }
 }
 
-/// How `ground` stands for a contract of the folder `within`. A contract
-/// of a pattern has one watch for all its invariants.
-pub(super) fn rests(ground: &Ground, within: &Path, measured: &Measured, watch: &Watch) -> Rests {
+/// Where the files a contract names are.
+#[derive(Clone, Copy)]
+pub(super) struct Places<'p> {
+    /// The folder that holds `contracts`, which they are named from.
+    pub within: &'p Path,
+    /// The project's folder, which none of them is to leave.
+    pub root: &'p Path,
+}
+
+/// How `ground` stands for a contract with its files in `places`. A
+/// contract of a pattern has one watch for all its invariants.
+pub(super) fn rests(
+    ground: &Ground,
+    places: Places<'_>,
+    measured: &Measured,
+    watch: &Watch,
+) -> Rests {
     Rests {
         file: ground.file.clone(),
         lines: ground.lines,
@@ -66,30 +83,89 @@ pub(super) fn rests(ground: &Ground, within: &Path, measured: &Measured, watch: 
             Measured::In(_) if watch.has(Item::Invariant(0), &ground.file) => Watched::Watched,
             Measured::In(_) => Watched::NotWatched,
         },
-        problem: problem(ground, within),
+        problem: problem(ground, places),
     }
 }
 
-fn problem(ground: &Ground, within: &Path) -> Option<String> {
+/// Why the lines of `ground` do not say what the contract rests on them,
+/// if they do not.
+fn problem(ground: &Ground, places: Places<'_>) -> Option<String> {
     let Ground { file, has, .. } = ground;
-    let (from, to) = ground.lines;
-    let at = if from == to {
+    let lines = match read(ground, places) {
+        Ok(lines) => lines,
+        Err(why) => return Some(why),
+    };
+    let has = has.as_ref()?;
+    (!lines.join("\n").contains(has)).then(|| {
+        format!(
+            "`{has}` is not in {file}:{}: the lines it rests on changed",
+            shown(ground.lines)
+        )
+    })
+}
+
+/// The lines of `ground` as its file has them now.
+///
+/// What a contract names is shown to whoever opens its page, so only a
+/// file that is in the project's folder is read, whatever links lead to
+/// it, and none that is very long.
+fn read(ground: &Ground, places: Places<'_>) -> Result<Vec<String>, String> {
+    let Ground { file, lines, .. } = ground;
+    let text = text(&places.within.join(file), places.root).map_err(|why| match why {
+        Unread::Missing => format!("{file} is not there"),
+        Unread::Outside => format!("{file} leads out of the project, so it is not read"),
+        Unread::NoFile => format!("{file} is no file"),
+        Unread::TooLong => format!("{file} is too long to read"),
+        Unread::NoText => format!("{file} is no text"),
+        Unread::Failed(error) => format!("{file} does not read: {error}"),
+    })?;
+    let all: Vec<&str> = text.lines().collect();
+    let (from, to) = *lines;
+    let found = all.get(from - 1..to).ok_or_else(|| {
+        let (count, s) = (all.len(), if all.len() == 1 { "" } else { "s" });
+        let rests = shown(*lines);
+        format!("{file} has {count} line{s}, and the contract rests on {rests}")
+    })?;
+    Ok(found.iter().map(|line| (*line).to_owned()).collect())
+}
+
+/// Lines as a path names them, `22` or `22-26`.
+fn shown((from, to): (usize, usize)) -> String {
+    if from == to {
         from.to_string()
     } else {
         format!("{from}-{to}")
+    }
+}
+
+/// Why a file is not read.
+enum Unread {
+    Missing,
+    Outside,
+    NoFile,
+    TooLong,
+    NoText,
+    Failed(io::Error),
+}
+
+fn text(file: &Path, root: &Path) -> Result<String, Unread> {
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => Unread::Missing,
+        _ => Unread::Failed(error),
     };
-    let text = match std::fs::read_to_string(within.join(file)) {
-        Ok(text) => text,
-        Err(error) => return Some(format!("{file} does not read: {error}")),
-    };
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(lines) = lines.get(from - 1..to) else {
-        return Some(format!(
-            "{file} has {} lines, and the contract rests on {at}",
-            lines.len()
-        ));
-    };
-    let has = has.as_ref()?;
-    (!lines.join("\n").contains(has))
-        .then(|| format!("`{has}` is not in {file}:{at}: the lines it rests on changed"))
+    let file = file.canonicalize().map_err(failed)?;
+    if !file.starts_with(root.canonicalize().map_err(failed)?) {
+        return Err(Unread::Outside);
+    }
+    // To open what is no file, as a pipe, may wait for ever.
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(Unread::NoFile);
+    }
+    let mut bytes = Vec::new();
+    let mut most = File::open(file).map_err(failed)?.take(MOST_OF_A_FILE + 1);
+    most.read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() as u64 > MOST_OF_A_FILE {
+        return Err(Unread::TooLong);
+    }
+    String::from_utf8(bytes).map_err(|_| Unread::NoText)
 }

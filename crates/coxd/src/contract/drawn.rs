@@ -21,7 +21,7 @@ use serde::Serialize;
 use super::attention::{self, Attention, Headline};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
-use super::grounds;
+use super::grounds::{self, Places};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
@@ -788,8 +788,11 @@ pub(super) struct OfPattern<'d> {
 }
 
 fn patterned(drawing: &Drawing<'_>, of: &OfPattern<'_>, invariants: &[Invariant]) -> Patterned {
-    let rests =
-        |ground: &Ground| grounds::rests(ground, of.within, drawing.measured, drawing.watch);
+    let places = Places {
+        within: of.within,
+        root: drawing.root,
+    };
+    let rests = |ground: &Ground| grounds::rests(ground, places, drawing.measured, drawing.watch);
     let recorded = |target: &str, trace: &str| {
         let invariant = invariants.iter().find(|one| one.id == target);
         let mut records = invariant.into_iter().flat_map(|one| &one.proof.records);

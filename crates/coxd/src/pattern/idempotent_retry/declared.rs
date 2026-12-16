@@ -482,6 +482,21 @@ impl Declared {
         &self.grounding.counts
     }
 
+    /// Every place of the code it rests on.
+    pub fn grounds(&self) -> Vec<&Ground> {
+        let switches = self.world.switches().into_iter();
+        let switches = switches.flat_map(|(_, switches)| switches);
+        let inputs = self.grounding.inputs.iter();
+        let real = self.grounding.real.iter().flat_map(|real| {
+            let reacts = real.reacts.iter().flat_map(|(_, reacts)| &reacts.at);
+            real.at.iter().chain(reacts)
+        });
+        (switches.flat_map(|switch| switch.at))
+            .chain(inputs.flat_map(|input| &input.at))
+            .chain(real)
+            .collect()
+    }
+
     /// The scenarios of `property`, in the order of the table.
     pub fn scenarios(&self, property: &Property) -> Vec<Scenario> {
         Scenario::of(&self.world)

@@ -561,6 +561,10 @@ pub(crate) fn told_in(
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
     sum.update(&standing);
+    // What it rests on may be in nothing it watches.
+    for ground in pattern.iter().flat_map(Pattern::grounds) {
+        stamp_file(&mut sum, &named.within.join(&ground.file));
+    }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
         return Answer {
