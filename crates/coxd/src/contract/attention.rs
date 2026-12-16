@@ -47,6 +47,10 @@ pub struct Attention {
     /// `at` takes them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub at: Vec<String>,
+    /// What of a pattern's contract rests on the code it is about, as a
+    /// switch by its key.
+    #[serde(skip)]
+    pub of: Vec<String>,
     /// The runs that show it, and the places in the code.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
@@ -146,6 +150,7 @@ pub(super) fn of(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool)
     all.extend(contract.mutations.iter().filter_map(survived));
     all.extend(no_way_out(contract));
     all.extend(not_told(contract, alone));
+    all.extend(unwatched(contract).filter(|_| !alone));
     all
 }
 
@@ -168,7 +173,11 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
     let to_look = |n: usize, what: &str| format!("{} to look at", counted(n, what));
     let (says, more) = match broken {
         0 if others == 0 => (
-            "Nothing needs attention".to_owned(),
+            match properties.len() {
+                0 => "Nothing needs attention".to_owned(),
+                1 => "The property holds".to_owned(),
+                n => format!("All {n} properties hold"),
+            },
             Some(
                 "Everything it names was checked, and the evidence is of the code as it is now."
                     .to_owned(),
@@ -214,6 +223,7 @@ impl Attention {
             model: None,
             code: None,
             at: Vec::new(),
+            of: Vec::new(),
             links: Vec::new(),
         }
     }
@@ -648,11 +658,12 @@ fn stale(contract: &Contract) -> Option<Attention> {
 /// so any more.
 fn moved(contract: &Contract) -> Option<Attention> {
     let pattern = contract.pattern.as_ref()?;
-    let rests = pattern.promised.rests();
-    let moved = rests.filter_map(|(of, rests)| Some((of, rests.problem.as_ref()?)));
+    let rests = pattern.grounded.rests();
+    let moved = rests.filter_map(|(of, rests)| Some((of, rests.excerpt.problem.as_ref()?)));
     let (of, whys): (BTreeSet<&str>, BTreeSet<&String>) = moved.unzip();
     (!of.is_empty()).then(|| Attention {
         detail: Some(sentence(&some(whys.into_iter().cloned()))),
+        of: of.iter().copied().map(str::to_owned).collect(),
         ..Attention::new(
             Needs::Stale,
             format!(
@@ -853,9 +864,6 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
             Vec::new(),
         );
     }
-    if let Some((says, detail)) = unwatched(contract).filter(|_| !alone) {
-        tell(says, detail, Vec::new());
-    }
     if let Some((says, detail)) = map_not_told(contract) {
         tell(says, detail, Vec::new());
     }
@@ -863,22 +871,23 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
 }
 
 /// The code that a contract of a pattern rests on, and does not watch.
-fn unwatched(contract: &Contract) -> Option<(String, Option<String>)> {
-    let rests = contract.pattern.as_ref()?.promised.rests();
+fn unwatched(contract: &Contract) -> Option<Attention> {
+    let rests = contract.pattern.as_ref()?.grounded.rests();
     let rests = rests.filter(|(_, rests)| rests.watch == Watched::NotWatched);
-    let files: BTreeSet<&String> = rests.map(|(_, rests)| &rests.file).collect();
-    (!files.is_empty()).then(|| {
-        (
-            format!(
-                "The contract rests on {} it does not watch, so {} changes are not seen.",
-                counted(files.len(), "file"),
-                if files.len() == 1 { "its" } else { "their" }
-            ),
-            Some(format!(
-                "Add {} to `paths`.",
-                some(files.into_iter().cloned())
-            )),
-        )
+    let rests = rests.map(|(of, rests)| (of, &rests.excerpt.file));
+    let (of, files): (BTreeSet<&str>, BTreeSet<&String>) = rests.unzip();
+    let says = format!(
+        "The contract rests on {} it does not watch, so {} changes are not seen.",
+        counted(files.len(), "file"),
+        if files.len() == 1 { "its" } else { "their" }
+    );
+    (!files.is_empty()).then(|| Attention {
+        of: of.into_iter().map(str::to_owned).collect(),
+        detail: Some(format!(
+            "Add {} to `paths`.",
+            some(files.into_iter().cloned())
+        )),
+        ..Attention::new(Needs::NotTold, says)
     })
 }
 

@@ -18,13 +18,14 @@ use serde_json::{Map, Value};
 use crate::contract::Rests;
 
 #[cfg(test)]
-pub(crate) use self::idempotent_retry::tests::{of_code, of_model};
+pub(crate) use self::idempotent_retry::tests::{lines, of_code, of_model};
 pub(crate) use self::idempotent_retry::{
-    Acts, By, Finds, Ground, Itf, MODEL, Met, Ran, Recorded, STEPS, Search, Told, asks,
+    Acts, By, Finds, Given, Ground, Itf, MODEL, Met, Ran, Recorded, STEPS, Search, Told, asks,
     capitalized, is_helper, listed, made, tried,
 };
 pub use self::idempotent_retry::{
-    Drawn, Formal, Model, OfCode, OfScenario, Promised, Proven, Standing, Status,
+    Case, Drawn, Figure, Grounded, Model, Modelled, Mutated, OfCode, OfScenario, Page, Part,
+    Promise, Proven, Standing, Status, Tone, Under,
 };
 
 /// A pattern, as a contract declares it.
@@ -71,18 +72,25 @@ impl Pattern {
         }
     }
 
-    /// What the contract is of and what it rests on, with how each place
-    /// of the code stands by `rests`.
-    pub fn promised(&self, rests: &dyn Fn(&Ground) -> Rests) -> Promised {
+    /// Every place of the code the contract rests on.
+    pub fn grounds(&self) -> Vec<&Ground> {
         match self {
-            Self::IdempotentRetry(declared) => declared.promised(rests),
+            Self::IdempotentRetry(declared) => declared.grounds(),
         }
     }
 
-    /// How the contract is put to the model.
-    pub fn formal(&self) -> Formal {
+    /// The contract with each place of the code it rests on as `rests`
+    /// finds it.
+    pub fn grounded(&self, rests: &dyn Fn(&Ground) -> Rests) -> Grounded {
         match self {
-            Self::IdempotentRetry(declared) => declared.formal(),
+            Self::IdempotentRetry(declared) => declared.grounded(rests),
+        }
+    }
+
+    /// The contract as its page shows it.
+    pub fn page(&self, given: &Given<'_>) -> Page {
+        match self {
+            Self::IdempotentRetry(declared) => declared.page(given),
         }
     }
 
@@ -100,6 +108,14 @@ impl Pattern {
     pub fn place_of(&self, met: &Met) -> Option<usize> {
         match self {
             Self::IdempotentRetry(declared) => idempotent_retry::place_of(declared, met),
+        }
+    }
+
+    /// Where the contract's page shows a run of it, made by `by`, that
+    /// came to `told`.
+    pub fn under(&self, told: &Told, by: &By) -> Option<Under> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::under(declared, told, by),
         }
     }
 
@@ -155,7 +171,7 @@ impl Run<'_> {
 
     /// What the pattern's page is told of it, with the time of each step
     /// as the timeline writes it, the first event's first.
-    pub fn drawn(&self, times: Vec<Option<String>>) -> Drawn {
+    pub fn drawn(&self, times: &[Option<String>]) -> Drawn {
         match self {
             Self::IdempotentRetry(run) => run.drawn(times),
         }

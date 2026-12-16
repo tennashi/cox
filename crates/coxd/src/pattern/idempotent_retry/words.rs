@@ -68,6 +68,16 @@ fn plural(name: &str) -> String {
     }
 }
 
+/// A length of time in milliseconds, as `3 ms`, `10.003 s` or `1m 15s`:
+/// what happens within a second of each other stays apart.
+pub(super) fn length(millis: f64) -> String {
+    if (1000.0..60_000.0).contains(&millis) {
+        format!("{} s", millis.round() / 1000.0)
+    } else {
+        span(millis)
+    }
+}
+
 /// `items` as `a`, `a and b` or `a, b and c`.
 pub(crate) fn listed(items: impl IntoIterator<Item = String>) -> String {
     let mut items: Vec<String> = items.into_iter().collect();
@@ -117,6 +127,12 @@ mod tests {
             assert_eq!(format!("1 {}", in_a_sentence(name)), one);
             assert_eq!(format!("2 {}", plural(&in_a_sentence(name))), many);
         }
+    }
+
+    #[test]
+    fn a_length_of_time_keeps_its_milliseconds_up_to_a_minute() {
+        let all = [3.0, 1000.0, 10_003.0, 31_000.0, 75_000.0].map(length);
+        assert_eq!(all.join(", "), "3 ms, 1 s, 10.003 s, 31 s, 1m 15s");
     }
 
     #[test]

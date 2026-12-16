@@ -299,12 +299,11 @@ fn judged(is: Judged) -> &'static str {
 }
 
 /// What the other runs in which the same went wrong came to, the model's
-/// and the code's, which the page switches between.
+/// and the code's.
 fn others(beside: &Beside, name: &str) -> String {
     let paired = &beside.paired;
     let mut text = format!(
-        "This is a run of the {}. The page switches between the runs in which the same went \
-         wrong ({}):",
+        "This is a run of the {}. The runs in which the same went wrong ({}):",
         match beside.on {
             Which::Model => "model",
             Which::Code => "code",
@@ -373,15 +372,12 @@ fn of_pattern(drawn: &Drawn) -> String {
             let _ = write!(text, " (step {step})");
         }
     }
-    let moments = drawn.blocks.iter().flat_map(|block| &block.moments);
-    for moment in moments {
-        if let Some(why) = moment.why.as_ref().filter(|why| why.parts) {
-            let _ = write!(
-                text,
-                "\nAt step {} the server parts from the contract. {}",
-                moment.step, why.says
-            );
-        }
+    for parted in &drawn.parted {
+        let _ = write!(
+            text,
+            "\nAt step {} the server parts from the contract. {}",
+            parted.step, parted.says
+        );
     }
     text
 }

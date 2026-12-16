@@ -167,6 +167,7 @@ function links(all) {
   return row;
 }
 
+const besideAt = document.getElementById("beside");
 const titleAt = document.getElementById("title");
 const sep = document.getElementById("sep");
 const about = document.getElementById("about");
@@ -184,9 +185,21 @@ export function bar(title, facts = []) {
   about.replaceChildren(...facts.filter(Boolean).map((fact) => el("span", "said", fact)));
 }
 
+// The line above the banner of a trace that is a run of a contract's
+// scenario: the contract, the property and the scenario, as one way back
+// to where the contract shows it.
+export function beside(told) {
+  besideAt.hidden = !told;
+  if (!told) return;
+  const names = [told.contract, told.property, told.scenario].filter(Boolean);
+  const line = el(onStage ? "a" : "span", "", ...names.flatMap((name, n) => [n ? el("span", "sep", "›") : null, el("code", "", name)]));
+  if (onStage) goes(line, told.href);
+  besideAt.replaceChildren("Contract ", line);
+}
+
 // The bar and the banner of a trace: its verdict in a word, why, and
-// the way to the step it is said of. A view made for the trace's pattern
-// gives the `headline` it opens with, which stands in for why.
+// the way to the step it is said of. A run of a pattern drawn as its
+// figure opens with a `headline`, which stands in for why.
 export function head(told, goTo, headline = null) {
   const trace = told.trace;
   const said = trace.about ?? {};

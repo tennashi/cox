@@ -21,11 +21,11 @@ use serde::Serialize;
 use super::attention::{self, Attention, Headline};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
-use super::grounds;
+use super::patterned::{self, OfPattern, Patterned};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
-use crate::pattern::{Formal, Ground, Pattern, Promised, Proven, Ran, Standing, listed};
+use crate::pattern::Standing;
 use crate::refs::{Atlas, Link, Ref};
 use crate::trace::{Judged, Stands, Which};
 
@@ -62,18 +62,6 @@ pub struct Contract {
     /// contract that names no state, and in a project with no map.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map: Option<MapNote>,
-}
-
-/// A contract of a pattern in the pattern's own words.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Patterned {
-    #[serde(flatten)]
-    pub promised: Promised,
-    /// Each property in the contract's order.
-    pub properties: Vec<Standing>,
-    /// The contract's own file, as it is written.
-    pub written: String,
-    pub formal: Formal,
 }
 
 /// Every number counted from the parts of the contract.
@@ -777,42 +765,6 @@ pub(super) struct Drawing<'d> {
     pub alone: bool,
 }
 
-/// The pattern a contract is drawn with.
-pub(super) struct OfPattern<'d> {
-    pub pattern: &'d Pattern,
-    /// The contract's file, and the folder that holds its `contracts`.
-    pub written: &'d str,
-    pub within: &'d Path,
-    /// Every run of it.
-    pub runs: Vec<Ran>,
-}
-
-fn patterned(drawing: &Drawing<'_>, of: &OfPattern<'_>, invariants: &[Invariant]) -> Patterned {
-    let rests =
-        |ground: &Ground| grounds::rests(ground, of.within, drawing.measured, drawing.watch);
-    let recorded = |target: &str, trace: &str| {
-        let invariant = invariants.iter().find(|one| one.id == target);
-        let mut records = invariant.into_iter().flat_map(|one| &one.proof.records);
-        let of_it = records.find(|record| {
-            record.current && record.trace.as_ref().is_some_and(|link| link.text == trace)
-        });
-        match of_it.map(|record| &record.fresh) {
-            None => Proven::None,
-            Some(Fresh::Fresh) => Proven::Fresh,
-            Some(Fresh::Stale { why }) => Proven::Stale {
-                why: listed(why.iter().map(ToString::to_string)),
-            },
-            Some(Fresh::Unknown { why }) => Proven::Stale { why: why.clone() },
-        }
-    };
-    Patterned {
-        promised: of.pattern.promised(&rests),
-        properties: of.pattern.standings(&of.runs, &recorded),
-        written: of.written.to_owned(),
-        formal: of.pattern.formal(),
-    }
-}
-
 /// Draws the contract.
 pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
     let table = drawing.table;
@@ -893,7 +845,8 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         see: links(drawing, &table.see),
         headline: Headline::default(),
         attention: Vec::new(),
-        pattern: (drawing.pattern.as_ref()).map(|of| Box::new(patterned(drawing, of, &invariants))),
+        pattern: (drawing.pattern.as_ref())
+            .map(|of| Box::new(patterned::patterned(drawing, of, &invariants))),
         summary,
         matrix,
         rules,
@@ -906,6 +859,11 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
     };
     contract.attention = attention::of(&contract, drawing.side, drawing.alone);
     contract.headline = attention::headline(&contract, &contract.attention);
+    let of = drawing.pattern.as_ref().filter(|_| !drawing.alone);
+    let sheet = of.and_then(|of| patterned::sheet(&contract, of));
+    if let Some(pattern) = &mut contract.pattern {
+        pattern.sheet = sheet;
+    }
     contract
 }
 

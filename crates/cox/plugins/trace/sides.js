@@ -1,17 +1,15 @@
 // The two sides a scenario of a contract is told from: the model, which
 // says whether the design holds in it, and the code, which says whether
-// what was built does. The list has a badge for each, and above a trace
-// is the switch between them, each a link to a trace of its own.
+// what was built does. The list has a badge for each, a link to a trace
+// of that side.
 //
 // Which runs are of one scenario, and what they come to, is coxd's.
 
 import { VERDICTS, el } from "./detail.js";
 
-const at = document.getElementById("sides");
-
 const SIDES = [
-  { id: "model", name: "Model", of: "design" },
-  { id: "code", name: "Code", of: "implementation" },
+  { id: "model", name: "Model" },
+  { id: "code", name: "Code" },
 ];
 
 // A side with no run, in a word, and why.
@@ -75,65 +73,3 @@ function badge(side, told) {
 }
 
 export const badges = (paired) => el("span", "sides", ...SIDES.map((side) => badge(side, paired[side.id])));
-
-// A side of the switch: the one shown, the way to the other, or why
-// there is none. `own` is the run shown, if it is of this side.
-function tab(side, told, own) {
-  const name = el("span", "whose", el("b", "", side.name), el("span", "of", side.of));
-  if (told.state !== "ran") {
-    const { word, [side.id]: why } = MISSING[told.state];
-    const made = el("span", "tab missing", name, el("span", "word", word));
-    made.title = why;
-    return made;
-  }
-  const { is, doubt } = own ?? told;
-  const made = el(
-    "a",
-    `tab v-${is}${DOUBTS[doubt]?.discounts ? " out" : ""}`,
-    name,
-    el("span", "result", glyph(is), VERDICTS[is].word),
-    doubt ? el("span", "word", DOUBTS[doubt].word) : null,
-  );
-  made.href = hashOf((own ?? told.runs[0]).trace);
-  if (own) made.setAttribute("aria-current", "page");
-  if (doubt) made.title = DOUBTS[doubt].why;
-  return made;
-}
-
-// One of the several runs of the side shown.
-function choice(run, shown) {
-  const made = el("a", `choice v-${run.is}${DOUBTS[run.doubt]?.discounts ? " out" : ""}`, glyph(run.is), el("span", "", run.title));
-  made.href = hashOf(run.trace);
-  if (run.doubt) made.title = DOUBTS[run.doubt].why;
-  if (run.trace === shown) made.setAttribute("aria-current", "page");
-  return made;
-}
-
-// The switch above the trace `name`, told `beside` which runs it is of.
-export function draw(beside, name) {
-  // The keyboard stays on the link it was on, as the one who switched by
-  // it goes on from there.
-  const focused = at.contains(document.activeElement) ? document.activeElement : null;
-  at.hidden = !beside;
-  if (!beside) return at.replaceChildren();
-  const { runs } = beside[beside.on];
-  const own = runs.find((run) => run.trace === name);
-  const tabs = SIDES.map((side) => tab(side, beside[side.id], side.id === beside.on ? own : null));
-  at.replaceChildren(
-    el("div", "tabs", ...tabs),
-    ...(runs.length > 1 ? [el("div", "choices", ...runs.map((run) => choice(run, name)))] : []),
-  );
-  at.querySelector(".choice[aria-current]")?.scrollIntoView({ block: "nearest" });
-  if (!focused) return;
-  const kept = [...at.querySelectorAll("a")].filter((link) => link.hash === focused.hash);
-  const row = focused.classList.contains("choice") ? "choice" : "tab";
-  (kept.find((link) => link.classList.contains(row)) ?? kept[0] ?? at.querySelector("[aria-current]")).focus({ preventScroll: true });
-}
-
-// The run shown is not gone to again: its step stays.
-at.addEventListener("click", (event) => {
-  if (event.target.closest("[aria-current]")) event.preventDefault();
-});
-
-// Whether `name` is a run the switch leads to.
-export const leadsTo = (name) => [...at.querySelectorAll("a")].some((link) => link.hash === hashOf(name));

@@ -19,7 +19,7 @@ use crate::trace::Effect as Kind;
 const LATE_BY: u64 = 1_000;
 
 /// A contract of the pattern, read: nothing of it is a word any more.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Declared {
     /// What a contract says of itself whatever its pattern, as the
     /// whole contract is to say it.
@@ -32,7 +32,7 @@ pub(crate) struct Declared {
     pub grounding: Grounding,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Whole {
     title: Option<String>,
     about: Option<String>,
@@ -45,7 +45,7 @@ struct Whole {
 
 /// What the properties are said of: one wish of a person, however many
 /// times it is sent.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Subject {
     pub id: String,
     pub says: String,
@@ -53,7 +53,7 @@ pub(crate) struct Subject {
 }
 
 /// What must hold of every run.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Property {
     pub id: String,
     /// As the contract says it.
@@ -74,7 +74,7 @@ pub(crate) enum Keeps {
 }
 
 /// The switches the mechanism is made of, by who turns them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct World {
     pub person: Person,
     pub client: Client,
@@ -84,7 +84,7 @@ pub(crate) struct World {
 }
 
 /// A value of the mechanism, with the code it was read from.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Switch<T> {
     pub is: T,
     /// What it comes to, as the contract says it.
@@ -106,7 +106,7 @@ pub(crate) struct Ground {
 }
 
 /// Who or what takes part.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Party {
     pub id: String,
     pub name: String,
@@ -115,7 +115,7 @@ pub(crate) struct Party {
     pub see: Vec<Ref>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Person {
     pub party: Party,
     /// The same thing is asked for again on purpose.
@@ -135,7 +135,10 @@ pub(crate) enum Retry {
     Never,
 }
 
-#[derive(Debug)]
+/// What a contract says of it, and whether that is to send again.
+const RETRIES: [(&str, bool); 2] = [("manual", true), ("never", false)];
+
+#[derive(Clone, Debug)]
 pub(crate) struct Client {
     pub party: Party,
     pub identifies_intent: Switch<Identifies>,
@@ -159,7 +162,7 @@ impl Identifies {
         [("none", Self::None), ("key_per_intent", Self::KeyPerIntent)];
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Server {
     pub party: Party,
     pub match_by: Switch<MatchBy>,
@@ -234,6 +237,24 @@ impl Var {
             Self::SameTx => "server.same_tx",
         }
     }
+
+    /// Every value the switch can have, where it is one of a few.
+    pub fn options(self) -> Vec<&'static str> {
+        fn words<T>(all: &[(&'static str, T)]) -> Vec<&'static str> {
+            all.iter().map(|(word, _)| *word).collect()
+        }
+        match self {
+            Self::NewIntentSameBody
+            | Self::SameBodyElsewhere
+            | Self::DoubleTapGuard
+            | Self::SameTx => vec!["true", "false"],
+            Self::RetryOnError => words(&RETRIES),
+            Self::IdentifiesIntent => words(&Identifies::ALL),
+            Self::MatchBy => words(&MatchBy::ALL),
+            Self::When => words(&When::ALL),
+            Self::Timeout | Self::AutoRetry | Self::Faults | Self::Window => Vec::new(),
+        }
+    }
 }
 
 /// What the network may do to a request or its answer.
@@ -264,6 +285,17 @@ impl Fault {
     pub fn word(self) -> &'static str {
         word_of(&Self::ALL, self)
     }
+
+    /// What happens, in a few words.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::RequestLost => "The request is lost",
+            Self::AnswerLostClosed => "The answer is lost, and the server sees the client gone",
+            Self::AnswerLostSilent => "The answer is lost, and the server sees nothing of it",
+            Self::RequestLate => "The request is handled only after the client gave it up",
+            Self::RequestTwice => "The network makes a copy of the request",
+        }
+    }
 }
 
 /// A switch of any value, as it is told.
@@ -288,7 +320,7 @@ impl<T> Switch<T> {
 }
 
 /// How a test reads what the contract says on the real thing.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Grounding {
     /// What is counted: one at least.
     pub counts: Vec<Effect>,
@@ -297,7 +329,7 @@ pub(crate) struct Grounding {
     pub real: Vec<Real>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Effect {
     pub id: String,
     pub name: String,
@@ -310,14 +342,14 @@ pub(crate) struct Effect {
 }
 
 /// A part of the real thing a run was made with.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct RanWith {
     pub name: String,
     pub is: String,
 }
 
 /// What a test puts in the place of a part that is not there.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Input {
     pub stands_for: StandsFor,
     pub by: String,
@@ -339,10 +371,14 @@ impl StandsFor {
         ("disconnect", Self::Disconnect),
         ("clock", Self::Clock),
     ];
+
+    pub fn word(self) -> &'static str {
+        word_of(&Self::ALL, self)
+    }
 }
 
 /// A part of the real code a run goes through.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Real {
     pub id: String,
     pub name: String,
@@ -352,7 +388,7 @@ pub(crate) struct Real {
     pub reacts: Vec<(Scenario, Reacts)>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Reacts {
     pub says: String,
     pub at: Vec<Ground>,
@@ -469,10 +505,6 @@ impl Declared {
         self.whole.title.as_deref()
     }
 
-    pub fn about(&self) -> Option<&str> {
-        self.whole.about.as_deref()
-    }
-
     /// The Map its parts are on, if it names one.
     pub fn map(&self) -> Option<&str> {
         self.whole.map.as_deref()
@@ -480,6 +512,28 @@ impl Declared {
 
     pub fn effects(&self) -> &[Effect] {
         &self.grounding.counts
+    }
+
+    /// Every place of the code it rests on.
+    pub fn grounds(&self) -> Vec<&Ground> {
+        let switches = self.world.switches().into_iter();
+        let switches = switches.flat_map(|(_, switches)| switches);
+        let inputs = self.grounding.inputs.iter();
+        let real = self.grounding.real.iter().flat_map(|real| {
+            let reacts = real.reacts.iter().flat_map(|(_, reacts)| &reacts.at);
+            real.at.iter().chain(reacts)
+        });
+        (switches.flat_map(|switch| switch.at))
+            .chain(inputs.flat_map(|input| &input.at))
+            .chain(real)
+            .collect()
+    }
+
+    /// The contract with its switches turned by `turn`.
+    pub fn turned(&self, turn: impl FnOnce(&mut World)) -> Self {
+        let mut turned = self.clone();
+        turn(&mut turned.world);
+        turned
     }
 
     /// The scenarios of `property`, in the order of the table.
@@ -881,8 +935,7 @@ fn person(mut said: Fields<'_>) -> Option<Person> {
         "retry_on_error",
         "say whether an error is answered by sending again, `manual` or `never`",
         |place, value, rest| {
-            const WORDS: [(&str, bool); 2] = [("manual", true), ("never", false)];
-            let manual = one_of(place, &value, &WORDS, rest.problems())?;
+            let manual = one_of(place, &value, &RETRIES, rest.problems())?;
             let within: Option<String> = rest.may("within");
             let within = match within {
                 Some(_) if !manual => {

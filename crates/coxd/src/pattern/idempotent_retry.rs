@@ -11,10 +11,12 @@
 //!   then.
 //! - [`rule`] is what the contract says its server does.
 //! - [`run`] is what happened, and what it says of each property;
-//!   [`steps`] is the trace it stands for, and [`drawn`] what its page is
-//!   told.
+//!   [`steps`] is the trace it stands for, [`figure`] the run drawn side
+//!   by side, and [`drawn`] what its page is told.
 //! - [`status`] is how each property stands, by the rules and the runs.
-//! - [`promised`] is the contract in plain words, for its page.
+//! - [`grounded`] is the code the contract rests on, [`advice`] what to
+//!   change of its switches, and [`page`] all of it as its page shows it,
+//!   with [`under`] where that shows a run.
 //! - [`model`] is the same in Quint, for a simulator to try each scenario
 //!   on, and [`helper`] the client and the network for a test of the real
 //!   server.
@@ -27,12 +29,15 @@
 //! [`declared`]: a change of what a run is judged by is to change them,
 //! so that no evidence is kept for something else.
 
+mod advice;
 mod declared;
 mod drawn;
 mod fields;
+mod figure;
+mod grounded;
 mod helper;
 mod model;
-mod promised;
+mod page;
 mod rule;
 mod run;
 mod scenario;
@@ -40,19 +45,26 @@ mod status;
 mod steps;
 #[cfg(test)]
 pub(super) mod tests;
+mod under;
 mod words;
 
 pub(crate) use self::declared::{Declared, Ground, read};
 pub use self::drawn::Drawn;
 pub(crate) use self::drawn::Told;
+pub use self::figure::{Figure, Part};
+pub use self::grounded::Grounded;
 pub(crate) use self::helper::{filled, is_helper};
+pub use self::model::Modelled;
 pub(crate) use self::model::{
     Finds, Itf, MODEL, STEPS, Search, asks, made, searches, together, tried,
 };
-pub use self::promised::{Formal, Promised};
+pub(crate) use self::page::Given;
+pub use self::page::{Case, Mutated, Page, Promise, Tone};
 pub(crate) use self::run::{Acts, Met, Run, acts};
 pub(crate) use self::status::{By, Ran, Recorded, standings};
 pub use self::status::{Model, OfCode, OfScenario, Proven, Standing, Status};
+pub use self::under::Under;
+pub(crate) use self::under::under;
 pub(crate) use self::words::{capitalized, listed};
 
 /// Where what happened in a run is among the scenarios of `declared`, if

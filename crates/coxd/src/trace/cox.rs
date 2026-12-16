@@ -41,7 +41,7 @@ struct Trace {
 #[serde(deny_unknown_fields)]
 pub(crate) struct AboutSaid {
     pub source: Option<Source>,
-    cause: Option<String>,
+    pub cause: Option<String>,
     commit: Option<String>,
     made: Option<String>,
     tool: Option<String>,

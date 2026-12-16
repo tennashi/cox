@@ -6,10 +6,10 @@
 use super::*;
 use crate::pattern::{OfScenario, Standing, Status, of_code, of_model};
 
-const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
+pub(super) const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
 /// The contract with `value` at each `path` of it.
-fn turned(contract: &str, turns: &[(&str, Value)]) -> String {
+pub(super) fn turned(contract: &str, turns: &[(&str, Value)]) -> String {
     edited(contract, |contract| {
         for (path, value) in turns {
             let (within, key) = path.rsplit_once('/').unwrap();
@@ -18,13 +18,13 @@ fn turned(contract: &str, turns: &[(&str, Value)]) -> String {
     })
 }
 
-fn with_when(when: &str) -> String {
+pub(super) fn with_when(when: &str) -> String {
     turned(PLACE_ORDER, &[("/world/server/dedup/when", json!(when))])
 }
 
 /// The contract with a key for each intent, whose answers are kept for
 /// longer than the person tries.
-fn keyed() -> String {
+pub(super) fn keyed() -> String {
     turned(
         PLACE_ORDER,
         &[
@@ -212,7 +212,8 @@ fn a_way_to_run_it_that_was_not_run_is_told_as_missing() {
     let target = "no-duplicate-order.answer-lost-closed";
     let missing = |left: &[&str]| {
         let found = scenario(&built(&keyed(), &keyed(), left), target);
-        (found.status, found.missing)
+        let missing = found.missing.into_iter().map(|one| one.says);
+        (found.status, missing.collect::<Vec<_>>())
     };
     let twice = "The answer is lost, and orders-api sees that Shop is gone, and so it goes with \
                  the resend";
@@ -435,8 +436,8 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
     let project = built(&contract, &contract, &[]);
     project.write("shop/send.ts", "timeout: 10_000\nretry: 0\n");
     let switch = |project: &Project, key: &str| {
-        let promised = project.drawn("place-order").pattern.unwrap().promised;
-        let mut switches = promised.world.into_iter().flat_map(|side| side.switches);
+        let sheet = project.drawn("place-order").pattern.unwrap().sheet.unwrap();
+        let mut switches = sheet.page.world.into_iter().flat_map(|one| one.switches);
         switches.find(|switch| switch.key == key).unwrap()
     };
     for (key, value, watch) in [
@@ -448,11 +449,11 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
         let switch = switch(&project, key);
         assert_eq!(
             (switch.value.as_str(), switch.watch),
-            (value, watch),
+            (value, Some(watch)),
             "{key}"
         );
         assert!(
-            switch.at.iter().all(|at| at.problem.is_none()),
+            switch.excerpts.iter().all(|at| at.problem.is_none()),
             "{switch:?}"
         );
     }
@@ -473,7 +474,7 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
     project.write("src/orders/rules.ts", "keeps: 30 s\nreplays: any\n");
     let when = switch(&project, "server.dedup.when");
     assert_eq!(
-        when.at[0].problem.as_deref(),
+        when.excerpts[0].problem.as_deref(),
         Some(
             "`replays: undelivered` is not in src/orders/rules.ts:2: the lines it rests on \
              changed"
@@ -486,6 +487,72 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
         )),
         "{stale:?}"
     );
+}
+
+/// Only what is in the project is read, whatever a contract names.
+#[cfg(unix)]
+#[test]
+fn the_code_a_contract_rests_on_is_read_in_the_project_alone() {
+    let contract = turned(
+        PLACE_ORDER,
+        &[(
+            "/world/server/dedup/when",
+            json!({ "is": "undelivered_only", "at": { "code": "src/rules.ts:1-2", "has": "replays" } }),
+        )],
+    );
+    let project = Project::with(&[("contracts/place-order.json", &contract)]);
+    let elsewhere = TempDir::new();
+    std::fs::write(elsewhere.join("rules.ts"), "replays: undelivered\nsecret\n").unwrap();
+    let rules = project.0.join("src/rules.ts");
+    std::fs::create_dir_all(project.0.join("src")).unwrap();
+    let problem = || {
+        let pattern = project.drawn("place-order").pattern.unwrap();
+        let mut rests = pattern.grounded.rests();
+        let (_, when) = rests.find(|(of, _)| *of == "server.dedup.when").unwrap();
+        when.excerpt.problem.clone()
+    };
+    assert_eq!(problem().as_deref(), Some("src/rules.ts is not there"));
+
+    let link = |to: &Path| {
+        let _ = std::fs::remove_file(&rules);
+        std::os::unix::fs::symlink(to, &rules).unwrap();
+    };
+    link(&elsewhere.join("rules.ts"));
+    assert_eq!(
+        problem().as_deref(),
+        Some("src/rules.ts leads out of the project, so it is not read")
+    );
+    link(&elsewhere);
+    assert_eq!(
+        problem().as_deref(),
+        Some("src/rules.ts leads out of the project, so it is not read")
+    );
+    project.write("shared/rules.ts", "replays: undelivered\nkeeps: 30 s\n");
+    link(&project.0.join("shared/rules.ts"));
+    assert_eq!(problem(), None);
+    project.write("shared/rules.ts", "replays: undelivered\n");
+    assert_eq!(
+        problem().as_deref(),
+        Some("src/rules.ts has 1 line, and the contract rests on 1-2")
+    );
+    link(&project.0.join("shared"));
+    assert_eq!(problem().as_deref(), Some("src/rules.ts is no file"));
+}
+
+/// A page is told again once the code that a contract rests on changed,
+/// though the contract does not watch it.
+#[test]
+fn a_change_of_code_that_is_not_watched_is_told() {
+    let at = json!({ "is": "10s", "at": { "code": "shop/send.ts:1", "has": "10_000" } });
+    let contract = turned(PLACE_ORDER, &[("/world/client/timeout", at)]);
+    let project = Project::with(&[
+        ("contracts/place-order.json", &contract),
+        ("shop/send.ts", "timeout: 10_000\n"),
+    ]);
+    let before = project.tag("place-order");
+    assert_eq!(project.tag("place-order"), before);
+    project.write("shop/send.ts", "timeout: 20_000, and more\n");
+    assert_ne!(project.tag("place-order"), before);
 }
 
 #[test]

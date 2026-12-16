@@ -46,6 +46,7 @@ mod evidence;
 mod fresh;
 mod grounds;
 mod judge;
+mod patterned;
 mod recovery;
 mod table;
 #[cfg(test)]
@@ -66,9 +67,8 @@ pub(crate) use self::bound::{
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
-    Named, Next, Node, Outcomes, Owed, PathDrawn, Patterned, Proof, Protected, Record, Recovery,
-    Row, Rule, Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When,
-    WriterNote,
+    Named, Next, Node, Outcomes, Owed, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule,
+    Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
@@ -76,9 +76,10 @@ pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
 pub use self::evidence::{Baseline, Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Misplaced, Why};
-pub use self::grounds::{Rests, Watched};
+pub use self::grounds::{Excerpt, Line, Rests, Watched};
 pub use self::judge::Given;
 pub(crate) use self::judge::{Unfit, Walk, millis, span};
+pub use self::patterned::Patterned;
 pub use self::recovery::By;
 pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
@@ -118,6 +119,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
         include_bytes!("../../cox/plugins/contract/contract.css"),
     ),
     (
+        "pattern.css",
+        include_bytes!("../../cox/plugins/contract/pattern.css"),
+    ),
+    (
+        "run.css",
+        include_bytes!("../../cox/plugins/contract/run.css"),
+    ),
+    (
         "app.js",
         include_bytes!("../../cox/plugins/contract/app.js"),
     ),
@@ -136,6 +145,26 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "pattern.js",
         include_bytes!("../../cox/plugins/contract/pattern.js"),
+    ),
+    (
+        "properties.js",
+        include_bytes!("../../cox/plugins/contract/properties.js"),
+    ),
+    (
+        "run.js",
+        include_bytes!("../../cox/plugins/contract/run.js"),
+    ),
+    (
+        "checks.js",
+        include_bytes!("../../cox/plugins/contract/checks.js"),
+    ),
+    (
+        "world.js",
+        include_bytes!("../../cox/plugins/contract/world.js"),
+    ),
+    (
+        "code.js",
+        include_bytes!("../../cox/plugins/contract/code.js"),
     ),
     (
         "matrix.js",
@@ -440,7 +469,7 @@ fn glance(project: &Project, named: &File) -> Glance {
         },
         // A list reads no trace, and none's check.
         met: &[],
-        pattern: pattern.as_ref().map(|pattern| drawn::OfPattern {
+        pattern: pattern.as_ref().map(|pattern| patterned::OfPattern {
             pattern,
             written: &text,
             within: &named.within,
@@ -561,6 +590,10 @@ pub(crate) fn told_in(
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
     sum.update(&standing);
+    // What it rests on may be in nothing it watches.
+    for ground in pattern.iter().flat_map(Pattern::grounds) {
+        stamp_file(&mut sum, &named.within.join(&ground.file));
+    }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
         return Answer {
@@ -574,7 +607,7 @@ pub(crate) fn told_in(
     let traces = crate::trace::names(folder);
     let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
     let met = crate::trace::met_undecided(&project, &named.path);
-    let pattern = pattern.as_ref().map(|pattern| drawn::OfPattern {
+    let pattern = pattern.as_ref().map(|pattern| patterned::OfPattern {
         pattern,
         written: &text,
         within: &named.within,

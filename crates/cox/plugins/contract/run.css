@@ -1,0 +1,400 @@
+/* A run of a pattern as a figure, which run.js draws in the Contracts
+   page and in the Traces page. The colors are those of the page it is
+   in. */
+
+/* What either page shows of a pattern's contract is often Japanese. Its
+   fonts come last, after that of the pages' marks, which they have of
+   their own too. */
+.patterned {
+  --sans: -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, "Zapf Dingbats", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
+  --mono: ui-monospace, Menlo, "DejaVu Sans Mono", "Zapf Dingbats", "Hiragino Sans", "Noto Sans Mono CJK JP", monospace;
+  font-family: var(--sans);
+}
+
+.figure {
+  container: figure / inline-size;
+  --life: color-mix(in srgb, var(--foreground) 26%, var(--ground));
+  /* Not the window's `--failed-tint`, which lets what is under it
+     through: the lines of the flow go under the cards. */
+  --off: color-mix(in srgb, var(--failed) 13%, var(--ground));
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: clip;
+}
+.figure b {
+  font-weight: 600;
+}
+.figure :is(p, dd, li) {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.figure figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--dim);
+}
+.figure figcaption b {
+  color: var(--foreground);
+}
+.figure .flow {
+  padding: 4px 14px 10px;
+}
+
+/* Each row has the same columns: the client's and the server's are
+   halved at the line that goes down through them, where an arrow ends
+   that has no card to end at. */
+.figure .r {
+  position: relative;
+  display: grid;
+  grid-template-columns:
+    [when] 62px [client] minmax(0, 0.5fr) [client-line] minmax(0, 0.5fr)
+    [network] minmax(80px, 0.8fr)
+    [server] minmax(0, 0.85fr) [server-line] minmax(0, 0.85fr) [end];
+  align-items: center;
+}
+.figure .r > * {
+  grid-row: 1;
+  min-width: 0;
+}
+.figure .r::before,
+.figure .r::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  border-left: 2px solid var(--life);
+}
+.figure .r::before {
+  grid-column: client-line;
+}
+.figure .r::after {
+  grid-column: server-line;
+}
+.figure time {
+  grid-column: when;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.figure .client {
+  grid-column: client / network;
+}
+.figure .server {
+  grid-column: server / end;
+}
+/* Who the sides are stays in sight as the flow scrolls under it. */
+.figure .ends {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 6px 0;
+  background: var(--surface);
+  text-align: center;
+}
+.figure .ends::before,
+.figure .ends::after,
+.figure .intent::before,
+.figure .intent::after {
+  display: none;
+}
+.figure .network {
+  grid-column: network;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* An event: its step's number and what happened. */
+.figure .card,
+.figure .between {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  border-radius: 6px;
+  background: var(--ground);
+  line-height: 1.5;
+}
+.figure .card {
+  margin: 3px 0;
+  padding: 4px 10px 5px 7px;
+  border: 1px solid var(--border-strong);
+}
+.figure .card.over {
+  border-color: var(--failed);
+  background: var(--off);
+}
+.figure .card.expected,
+.figure.rules,
+.figure.rules .card {
+  border-style: dashed;
+}
+.figure .no {
+  box-sizing: border-box;
+  align-self: start;
+  min-width: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--ground);
+  color: var(--dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+.figure .why {
+  margin-top: 2px;
+  font-weight: 600;
+}
+.figure .why b {
+  margin-right: 7px;
+  color: var(--dim);
+  font-weight: 400;
+}
+.figure .counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 2px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.figure .counts .over {
+  color: var(--failed);
+  font-weight: 600;
+}
+
+/* Where a card chooses its step, its number is the button, as large as
+   the card. */
+.figure button.no::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 6px;
+}
+.figure button.no:focus-visible {
+  outline: 0;
+}
+.figure button.no:focus-visible::after {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+.figure :is(.card, .between):has(button.no) {
+  scroll-margin: 48px 0 24px;
+}
+.figure :is(.card, .between):has(button.no:hover) {
+  background: var(--hover);
+}
+.figure :is(.card, .between):has([aria-current]) {
+  border-color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--foreground);
+}
+.figure .no[aria-current] {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--ground);
+  font-weight: 700;
+}
+
+.figure .arrow {
+  grid-column: network / server;
+  display: flex;
+  align-items: center;
+  height: 14px;
+  padding: 0 5px;
+}
+.figure .arrow.from-line {
+  grid-column-start: client-line;
+  padding-left: 0;
+}
+.figure .arrow.to-line {
+  grid-column-end: server-line;
+  padding-right: 0;
+}
+.figure .went,
+.figure .gone {
+  flex: 1;
+  border-top: 2px solid var(--foreground);
+}
+.figure .gone {
+  border-top: 2px dotted var(--life);
+}
+.figure .tip {
+  border: 5px solid transparent;
+}
+.figure .tip.right {
+  border-right-width: 0;
+  border-left: 8px solid var(--foreground);
+}
+.figure .tip.left {
+  border-left-width: 0;
+  border-right: 8px solid var(--foreground);
+}
+.figure .cut {
+  padding: 0 5px;
+  color: var(--failed);
+  font-size: 16px;
+  line-height: 14px;
+}
+
+/* What happened on the way is said under the arrow, across the room
+   between the two lines. */
+.figure .under {
+  padding-bottom: 4px;
+}
+.figure .under .arrow.from-line {
+  margin-top: 10px;
+}
+.figure .between {
+  grid-row: 2;
+  grid-column: client-line / end;
+  justify-self: center;
+  max-width: 100%;
+  margin: 3px 10px 6px;
+  padding: 5px 10px 6px 7px;
+  border: 1px dashed var(--foreground);
+}
+
+/* A wait, drawn short: the lines are broken through it. */
+.figure .gap::before,
+.figure .gap::after {
+  border-left-style: dashed;
+}
+.figure .gap span {
+  grid-column: client-line / server-line;
+  justify-self: center;
+  z-index: 1;
+  margin: 3px 0;
+  padding: 1px 12px;
+  border-block: 1px dashed var(--border-strong);
+  background: var(--surface);
+  color: var(--dim);
+  font-size: 12px;
+}
+.figure .intent > span {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin: 8px 0 2px;
+  padding: 3px 10px;
+  border-left: 3px solid var(--foreground);
+  background: var(--raised);
+}
+
+/* Where the code parts from the contract: what it was to do, above what
+   it did. */
+.figure .split {
+  margin: 4px -14px;
+  padding: 8px 14px;
+  border-block: 1px solid var(--unknown);
+  background: var(--unknown-fill);
+}
+.figure .fork {
+  position: relative;
+  z-index: 1;
+}
+.figure .fork h4 {
+  margin: 0;
+  background: var(--unknown-fill);
+  font-size: 12px;
+  font-weight: 600;
+}
+.figure .fork h4.bad {
+  color: var(--failed);
+}
+.figure .fork .card {
+  margin: 2px 0 6px;
+}
+
+/* What each side is left with. */
+.figure .ended {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border);
+}
+.figure .ended > div {
+  min-width: 0;
+  padding: 6px 14px 7px;
+}
+.figure .ended > div + div {
+  border-left: 1px solid var(--border);
+}
+.figure .ended dt {
+  color: var(--dim);
+  font-size: 12px;
+}
+.figure .ended dd {
+  margin: 0;
+  font-weight: 600;
+}
+.figure .ended .over {
+  background: var(--off);
+}
+.figure .ended em {
+  color: var(--failed);
+  font-style: normal;
+}
+
+/* A narrow figure: when comes above each row, and the network is only
+   as wide as its arrow. */
+@container figure (max-width: 560px) {
+  .figure .r {
+    grid-template-columns:
+      [when client] minmax(0, 0.61fr) [client-line] minmax(0, 0.61fr)
+      [network] minmax(26px, 0.2fr)
+      [server] minmax(0, 0.8fr) [server-line] minmax(0, 0.8fr) [end];
+  }
+  .figure .r:not(.ends, .gap, .intent) > :not(time) {
+    grid-row: 2;
+  }
+  .figure .r > time {
+    grid-column: when / network;
+    justify-self: start;
+    z-index: 1;
+    padding: 4px 6px 0 0;
+    background: var(--surface);
+  }
+  .figure .r.split > time {
+    background: none;
+  }
+  .figure .r.under > .between {
+    grid-row: 3;
+    grid-column: when / end;
+    margin-inline: 0;
+  }
+  .figure .network {
+    display: none;
+  }
+  .figure .flow {
+    padding-inline: 10px;
+  }
+  .figure .split {
+    margin-inline: -10px;
+    padding-inline: 10px;
+  }
+  .figure .card {
+    gap: 3px;
+    padding: 4px 4px 5px;
+  }
+  .figure .client.card {
+    font-size: 12px;
+  }
+  .figure .card > .no {
+    min-width: 18px;
+    padding: 0 2px;
+  }
+  .figure .ended > div {
+    padding-inline: 10px;
+  }
+}

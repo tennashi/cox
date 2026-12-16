@@ -272,9 +272,8 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
          - no-dropped-order: inconclusive: The run ends before Shop has an answer.\n\
          - order-and-receipt-match: inconclusive: The run ends before Shop has an answer.\n";
     assert!(again.contains(said), "{said:?} is not in:\n{again}");
-    let others = "\nThis is a run of the code. The page switches between the runs in which the same \
-                  went wrong (The answer is lost on a connection that still looks open to \
-                  orders-api):\n\
+    let others = "\nThis is a run of the code. The runs in which the same went wrong (The answer is \
+                  lost on a connection that still looks open to orders-api):\n\
                   - Model: not run\n\
                   - Code: non-conformant (`again`, shown), inconclusive (`parted`)";
     assert!(again.ends_with(others), "{again}");

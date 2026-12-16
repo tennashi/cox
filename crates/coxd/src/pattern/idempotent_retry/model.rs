@@ -11,6 +11,8 @@
 //!
 //! Nothing is run here: these are the texts of one, and what comes back.
 
+mod told;
+
 use std::collections::BTreeMap;
 
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -22,6 +24,8 @@ use super::fields::word_of;
 use super::run::Run;
 use super::scenario::{Meets, Scenario};
 use crate::trace::{Judged, Source, sha256};
+
+pub use self::told::Modelled;
 
 /// The specification every contract is an instance of.
 pub(super) const LIBRARY: (&str, &str) =
@@ -175,9 +179,20 @@ impl<'d> Search<'d> {
         }
     }
 
+    /// What a run is looked for that breaks, by its name in the
+    /// specification.
+    pub fn sought(&self) -> &'static str {
+        self.invariant(Finds::Break)
+    }
+
     /// The property it asks about, by its id.
     pub fn property(&self) -> &str {
         &self.property.id
+    }
+
+    /// The scenario it asks about, if it is one alone.
+    pub fn scenario(&self) -> Option<Scenario> {
+        self.scenario
     }
 
     /// What it asks about, as a check names it: a property in a scenario,
@@ -203,31 +218,44 @@ impl<'d> Search<'d> {
         format!("{contract}{MODEL}{}", self.target().replace('.', "-"))
     }
 
-    /// The files of the specification, each its name and its text, the
-    /// one to run first.
-    pub fn files(&self) -> [(&'static str, String); 2] {
+    /// The contract's switches, as the specification takes them.
+    fn switches(&self) -> String {
         let world = &self.declared.world;
-        let set = |words: &[&str]| {
-            let words: Vec<String> = words.iter().map(|word| format!("\"{word}\"")).collect();
-            format!("Set({})", words.join(", "))
-        };
-        let resends = if self.late_by_hand().is_some() {
-            1
-        } else if world.retries() {
-            RESENDS
-        } else {
-            world.client.auto_retry.is.min(RESENDS)
-        };
-        let instance = format!(
-            "module {} {{\n  import idempotent_retry(TIMEOUT={}, WINDOW={}, MATCH_BY=\"{}\", \
-             WHEN=\"{}\", SAME_TX={}, RESENDS={resends}, SECOND=\"{}\", FAULTS={}, SEEKS={}, \
-             SEEN={}).* from \"./idempotent_retry\"\n}}\n",
-            INSTANCE.1,
+        format!(
+            "TIMEOUT={}, WINDOW={}, MATCH_BY=\"{}\", WHEN=\"{}\", SAME_TX={}",
             world.client.timeout.is.millis,
             world.server.window.is.millis,
             word_of(&MatchBy::ALL, world.server.match_by.is),
             word_of(&When::ALL, world.server.when.is),
             self.same_tx,
+        )
+    }
+
+    /// How many times one intent is sent again in it, at most.
+    fn resends(&self) -> u32 {
+        let world = &self.declared.world;
+        if self.late_by_hand().is_some() {
+            1
+        } else if world.retries() {
+            RESENDS
+        } else {
+            world.client.auto_retry.is.min(RESENDS)
+        }
+    }
+
+    /// The files of the specification, each its name and its text, the
+    /// one to run first.
+    pub fn files(&self) -> [(&'static str, String); 2] {
+        let set = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| format!("\"{word}\"")).collect();
+            format!("Set({})", words.join(", "))
+        };
+        let instance = format!(
+            "module {} {{\n  import idempotent_retry({}, RESENDS={}, SECOND=\"{}\", FAULTS={}, \
+             SEEKS={}, SEEN={}).* from \"./idempotent_retry\"\n}}\n",
+            INSTANCE.1,
+            self.switches(),
+            self.resends(),
             self.second,
             set(&self.faults),
             set(&self.seeks),

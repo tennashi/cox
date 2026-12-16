@@ -243,6 +243,68 @@ impl Scenario {
         }
     }
 
+    /// It in a few words, for a list of them.
+    pub fn short(self, declared: &Declared) -> String {
+        let world = &declared.world;
+        let after = || {
+            let plays = self.plays(world);
+            let last = plays.first().and_then(|play| play.sends.last()?.at);
+            span(millis(last.unwrap_or_default()))
+        };
+        match self {
+            Self::Normal => "No fault".to_owned(),
+            Self::RequestLost => "Request lost".to_owned(),
+            Self::AnswerLostClosed => "Disconnect seen".to_owned(),
+            Self::AnswerLostSilent => "Silent disconnect".to_owned(),
+            Self::RequestLate => "Request handled late".to_owned(),
+            Self::RequestTwice => "Request delivered twice".to_owned(),
+            Self::ResendLate => format!("Sent again after {}", after()),
+            Self::SameAgain => format!("The same again after {}", after()),
+            Self::OtherTerminal => format!("The same from another terminal after {}", after()),
+        }
+    }
+
+    /// What happens in it, beside [`Self::short`].
+    pub fn tells(self, declared: &Declared) -> String {
+        let Words { server, .. } = Words::of(declared);
+        match self {
+            Self::Normal => "One request is sent, and its answer is read.".to_owned(),
+            Self::SameAgain => {
+                "The first is answered. Then the same is asked for again, on purpose.".to_owned()
+            }
+            Self::OtherTerminal if declared.world.lists(Fault::AnswerLostClosed) => format!(
+                "The answer to the first is lost, and {server} sees it. Then another terminal \
+                 asks for the same, for itself."
+            ),
+            Self::OtherTerminal => {
+                "The first is answered. Then another terminal asks for the same, for itself."
+                    .to_owned()
+            }
+            _ => format!("{}.", self.name(declared)),
+        }
+    }
+
+    /// What a test does to have it happen, in a few words.
+    pub fn injected(self, declared: &Declared) -> String {
+        let short = |what: &str| what.to_owned();
+        let after = || {
+            let name = self.short(declared);
+            name.rsplit_once(" after ")
+                .map_or_else(String::new, |(_, after)| after.to_owned())
+        };
+        match self {
+            Self::Normal => short("No fault"),
+            Self::RequestLost => short("Drops the request"),
+            Self::AnswerLostClosed => short("Disconnects before the answer"),
+            Self::AnswerLostSilent => short("Drops the answer, and stays connected"),
+            Self::RequestLate => short("Holds the request back past the timeout"),
+            Self::RequestTwice => short("Delivers the request twice"),
+            Self::ResendLate => format!("Holds the resend back until {}", after()),
+            Self::SameAgain => format!("Sends the same again at {}", after()),
+            Self::OtherTerminal => format!("Sends the same from a second terminal at {}", after()),
+        }
+    }
+
     /// It as a clause after `when`, with the times a run of it is told
     /// by: the text of a target, which its evidence is fresh by.
     pub fn when(self, declared: &Declared) -> String {
@@ -368,6 +430,15 @@ impl Play {
             format!("{name}, and so it goes with the resend")
         } else {
             name
+        }
+    }
+
+    /// How often it goes wrong, beside the scenario's name.
+    pub fn times(&self) -> &'static str {
+        if self.twice {
+            "lost twice in a row"
+        } else {
+            "lost once"
         }
     }
 

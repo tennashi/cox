@@ -8,7 +8,7 @@
 // each word its tally has, and whether a record is stale is said beside
 // its verdict, never in its place.
 
-const onStage = location.protocol === "cox:";
+export const onStage = location.protocol === "cox:";
 
 export function el(tag, cls, ...kids) {
   const made = document.createElement(tag);
@@ -129,8 +129,10 @@ export function link(see, lacking = "not on the map") {
 
 export function links(all) {
   if (!all?.length) return null;
-  const row = el("div", "sees");
-  for (const see of all) row.append(link(see));
+  const missing = all.filter((see) => see.missing).map((see) => link({ ...see, missing: false }));
+  const row = el("div", "sees", ...all.filter((see) => !see.missing).map((see) => link(see)));
+  // Said once for all of them.
+  if (missing.length) row.append(el("span", "see-missing", ...missing.flatMap((one, n) => (n ? [", ", one] : [one])), el("i", "", " not on the map")));
   return row;
 }
 

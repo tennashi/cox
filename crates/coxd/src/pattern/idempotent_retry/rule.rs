@@ -286,4 +286,48 @@ impl Because {
             Self::NeverReplays => format!("{server} never gives an answer again."),
         }
     }
+
+    /// The same of every run it decides, with what comes of it, in a
+    /// sentence or two that name no step.
+    pub fn in_general(self, words: &Words<'_>, world: &World) -> String {
+        let Words { server, window, .. } = words;
+        let alike = match world.server.match_by.is {
+            MatchBy::Key => "key",
+            MatchBy::Body => "body",
+        };
+        match self {
+            Self::First { .. } => {
+                format!("It is the first request {server} reads, so it does the work.")
+            }
+            Self::Kept {
+                delivered: false, ..
+            } => format!(
+                "{server} saw that the answer was not delivered, so it gives it again to a \
+                 request with the same {alike}, and runs nothing."
+            ),
+            Self::Kept {
+                delivered: true, ..
+            } => format!(
+                "Within {window}, {server} gives the answer it kept to any request with the same \
+                 {alike}, delivered or not, and runs nothing."
+            ),
+            Self::TakenAsDelivered { .. } => format!(
+                "{server} gives an answer again only when it saw that it was not delivered. It \
+                 takes this one for delivered, so it does the work."
+            ),
+            Self::PastWindow { .. } => format!(
+                "{server} looks back {window}. The request comes later than that, so it does the \
+                 work."
+            ),
+            Self::OtherKey => {
+                format!("Each intent has a key of its own, so {server} does the work of each.")
+            }
+            Self::OtherBody => {
+                format!("No answer is kept for this body, so {server} does the work.")
+            }
+            Self::NeverReplays => format!(
+                "{server} never gives an answer again, so it does the work of every request."
+            ),
+        }
+    }
 }

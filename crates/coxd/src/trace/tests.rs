@@ -1240,7 +1240,7 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
     );
     let run = project.drawn("run");
     assert_eq!(run.verdict.unwrap().is, Judged::Conformant);
-    assert_eq!(run.pattern.unwrap().blocks.len(), 2);
+    assert_eq!(run.pattern.unwrap().contract, "place-order");
     let through = project.drawn("order");
     assert_eq!(through.form, Form::ItfWithLens);
     assert_eq!(through.verdict.unwrap().is, Judged::Conformant);
@@ -1284,6 +1284,8 @@ fn the_page_is_the_files_of_its_folder() {
     let mut files: Vec<String> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        // The figure of a run is a file of the Contracts page's folder.
+        .chain(["run.js".into(), "run.css".into()])
         .collect();
     files.sort();
     let mut page: Vec<&str> = PAGE.iter().map(|(file, _)| *file).collect();
