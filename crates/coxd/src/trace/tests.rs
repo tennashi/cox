@@ -7,6 +7,7 @@ use crate::testing::TempDir;
 
 mod check;
 mod history;
+mod pattern;
 
 const ORDER: &str = include_str!("fixtures/order-commit-lost.json");
 const LEASE: &str = include_str!("fixtures/lease-takeover.json");
@@ -1208,11 +1209,16 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
         .split("\n\n")
         .filter(|part| part.starts_with('{'))
         .collect();
-    let [trace, lens] = examples.as_slice() else {
-        panic!("the format has a trace and a lens: {examples:?}");
+    let [trace, run, lens] = examples.as_slice() else {
+        panic!("the format has a trace, a run of a pattern and a lens: {examples:?}");
     };
     let project = Project::with(&[
         ("traces/example.json", trace),
+        ("traces/run.json", run),
+        (
+            "contracts/place-order.json",
+            include_str!("../pattern/fixtures/place-order.json"),
+        ),
         ("traces/order.itf.json", ITF),
         ("traces/order.lens.json", lens),
     ]);
@@ -1232,6 +1238,9 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
             &[Mark::Unknown, Mark::Verdict]
         ]
     );
+    let run = project.drawn("run");
+    assert_eq!(run.verdict.unwrap().is, Judged::Conformant);
+    assert_eq!(run.pattern.unwrap().blocks.len(), 2);
     let through = project.drawn("order");
     assert_eq!(through.form, Form::ItfWithLens);
     assert_eq!(through.verdict.unwrap().is, Judged::Conformant);

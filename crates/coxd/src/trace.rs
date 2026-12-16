@@ -48,7 +48,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 pub(crate) use self::binding::{
-    Believed, Binding, Carried, Clock, Lost, Observations, Observed, Telling,
+    Believed, Binding, Carried, Clock, Judges, Lost, Observations, Observed, Telling,
 };
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
@@ -58,11 +58,14 @@ pub(crate) use self::checked::{
     file_of as check_file, folded as check_folded, sha256, text as check_text, who as check_who,
 };
 use self::checked::{CHECK, Hashed};
+pub(crate) use self::cox::{AboutSaid, At, TimeSaid};
 pub use self::drawn::{
     About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
     Noted, OfParty, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
+use crate::contract::{Patternless, Unbound};
 use crate::named::{Project, stamp, stats, tagged};
+use crate::pattern;
 use crate::refs;
 
 /// Where a project keeps its traces, under its folder and each
@@ -99,6 +102,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "detail.js",
         include_bytes!("../../cox/plugins/trace/detail.js"),
+    ),
+    (
+        "retry.js",
+        include_bytes!("../../cox/plugins/trace/retry.js"),
+    ),
+    (
+        "retry.css",
+        include_bytes!("../../cox/plugins/trace/retry.css"),
     ),
 ];
 
@@ -142,6 +153,26 @@ A trace by hand:
 - `about.source`: `model_check`, `fault_injection`, `test`, `history` or `hand`; `made` is when, as RFC 3339.
 - `verdict.is`: `conformant`, `non_conformant` or `inconclusive`, with a `reason`, and `at`, a step's number or id. Say `inconclusive` when it cannot be told; leave `verdict` out when nothing judged the trace.
 
+A run of a contract that names a `pattern` says only what happened, and Cox makes the steps, the messages, the beliefs, the binding and the verdict from it. Of `idempotent-retry`:
+
+{
+  "title": "The answer is lost, and the client sends again",
+  "run_of": "place-order",
+  "about": { "source": "fault_injection" },
+  "events": [
+    { "at": 0, "event": "sent", "n": 1 },
+    { "at": 3, "event": "handled", "n": 1, "how": "ran", "counts": { "order": 1, "receipt": 1 }, "answer": "201 order o1" },
+    { "at": 5, "event": "answer_lost", "n": 1, "how": "silent" },
+    { "at": 10000, "event": "gave_up", "n": 1 },
+    { "at": 10000, "event": "sent", "n": 2 },
+    { "at": 10003, "event": "handled", "n": 2, "how": "kept", "counts": { "order": 1, "receipt": 1 }, "answer": "201 order o1" },
+    { "at": 10006, "event": "answered", "n": 2 }
+  ]
+}
+
+- `run_of` is the contract; `n` the send an event is about, from 1. `event` is `sent` (with the `body`, if it is told), `request_lost`, `request_doubled`, `handled` (`how` is `ran`, or `kept` when the server gave the answer it kept; `counts` is how many of each effect there are afterwards, read back), `answer_lost` (`how` is `closed` when the server saw the client gone, or `silent`), `answered`, `gave_up`, or `counted` (a last reading of the `counts`, with no `n`). `at`, `note` and `see` are as on a step.
+- The verdict comes from the last `counts`. Say only what was observed: a run in which something the contract takes for granted did not hold says nothing of the code.
+
 A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and those of its folder `for` names (`*` for any characters), as lanes. It has the same `title`, `about`, `map`, `actors`, `facts` and `verdict`, with paths into each state where a trace has steps:
 
 {
@@ -169,7 +200,7 @@ A lens, `traces/<name>.lens.json`, draws the ITF trace `<name>.itf.json`, and th
 - `verdict` is `{is, reason}` as a trace says it, or is read at the last state from `path`: its value's entry of `values`, else `otherwise`, else inconclusive.
 - Step 0 is the first state, labelled `start` whatever its action is called. With no `title`, and with no lens, the trace is titled by its `#meta.description`, unless that is a tool's stamp (`Created by …`), else by its name. What its `#meta` says is shown under its own keys, as `#meta.source`.
 
-A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's, or a list of such bindings, one for each asking party. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step a line, is taken in as a trace by `check_trace` with `history`.
+A trace, or the lens of an ITF trace, may say `contract`: the contract of `contracts` it is a run of, and how its words are the contract's, or a list of such bindings, one for each asking party. `check_trace`, or `cox --check <name>` in a shell, then checks it against that contract and writes `traces/<name>.check.json`, which the page shows under the trace's own verdict; `check_trace` answers how a binding is written for a trace that says none. A history, JSON Lines of a header line and a step, or an event of a run, a line, is taken in as a trace by `check_trace` with `history`.
 "#;
 
 /// How a trace is bound to a contract, as a check that cannot be made
@@ -335,7 +366,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
     let traces = named(&project)
         .iter()
         .map(|named| {
-            let read = read(named);
+            let read = read(&project, named);
             Listed {
                 name: named.name.clone(),
                 file: project.shown(&named.file),
@@ -383,7 +414,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     if seen == Some(tag.as_str()) {
         return Told::Same { tag };
     }
-    let read = read(named);
+    let read = read(&project, named);
     let name = named.name.clone();
     let file = project.shown(&named.file);
     let lens = read.lens.as_deref().map(|lens| project.shown(lens));
@@ -403,6 +434,12 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 &named.within,
             );
             let mut trace = drawn::finish(sheet, &atlas);
+            if let Some(drawn) = &mut trace.pattern {
+                let mut models = modelled(&project, &all, named.repository.as_deref(), drawn);
+                for covered in &mut drawn.covered {
+                    covered.model = models.remove(covered.fault);
+                }
+            }
             if let Some(check) = check_of(&project, named, &read.hashed) {
                 check.join(&mut trace);
             }
@@ -447,7 +484,7 @@ pub(crate) fn met_undecided(project: &Project, contract: &Path) -> Vec<Met> {
             if !written.parts().iter().any(|part| of(&part.contract.name)) {
                 return Vec::new();
             }
-            let read = read(named);
+            let read = read(project, named);
             check_of(project, named, &read.hashed)
                 .map_or_else(Vec::new, |check| check.met(&written, &named.name, of))
         })
@@ -535,9 +572,10 @@ fn named(project: &Project) -> Vec<Named> {
 }
 
 /// The tag of `named` as it is drawn now: another once its file, a file
-/// of its name, a lens of its folder, its check, a contract of the
-/// project or a map of the project changed. It is told from the files'
-/// sizes and times, with none read.
+/// of its name, a lens of its folder, its check, a run of a model, which
+/// a run of a pattern names, a contract of the project or a map of the
+/// project changed. It is told from the files' sizes and times, with
+/// none read.
 fn tag(project: &Project, named: &Named) -> String {
     let mut sum = Sha256::new();
     stamp(&mut sum, &named.within.join(FOLDER), |file| {
@@ -545,8 +583,11 @@ fn tag(project: &Project, named: &Named) -> String {
             || file.strip_suffix(CHECK) == Some(&named.stem)
             || traced(file).is_some_and(|(stem, _)| stem == named.stem)
     });
-    // A check stands against its contract's file, wherever that is.
     for place in &project.places {
+        stamp(&mut sum, &place.within.join(FOLDER), |file| {
+            traced(file).is_some_and(|(stem, _)| stem.contains(pattern::MODEL))
+        });
+        // A check stands against its contract's file, wherever that is.
         stamp(
             &mut sum,
             &place.within.join(crate::contract::FOLDER),
@@ -608,7 +649,7 @@ fn lens_of(named: &Named) -> Result<Option<PathBuf>, String> {
 
 /// Reads `named` into a sheet, with every problem when it does not read:
 /// those of a lens after its file's name.
-fn read(named: &Named) -> Read {
+fn read(project: &Project, named: &Named) -> Read {
     let mut hashed = Vec::new();
     let mut text = |file: &Path| {
         let text = std::fs::read_to_string(file)
@@ -622,7 +663,9 @@ fn read(named: &Named) -> Read {
     let mut lens = None;
     let sheet = match (&named.clash, named.form) {
         (Some(clash), _) => Err(vec![clash.clone()]),
-        (None, FileForm::Cox) => text(&named.file).and_then(|text| cox::read(&text)),
+        (None, FileForm::Cox) => {
+            text(&named.file).and_then(|text| own(project, named.repository.as_deref(), &text))
+        }
         (None, FileForm::Itf) => text(&named.file)
             .and_then(|text| itf::read(&text))
             .and_then(|itf| {
@@ -653,6 +696,88 @@ fn read(named: &Named) -> Read {
     }
 }
 
+/// Reads the text of a trace of Cox's own form, of a place of
+/// `repository`: its steps as they are written, or a run of a pattern as
+/// the steps it stands for, one for each event.
+///
+/// # Errors
+///
+/// Every problem of it, and, of a run, that its contract is none of a
+/// pattern the project has.
+fn own(
+    project: &Project,
+    repository: Option<&str>,
+    text: &str,
+) -> Result<drawn::Sheet, Vec<String>> {
+    let Some(contract) = pattern::run_of(text) else {
+        return cox::read(text);
+    };
+    let contract = crate::contract::of_pattern(project, &contract, repository)
+        .map_err(|why| no_run_of(&contract, why))?;
+    let run = contract.pattern.run(text)?;
+    // Its steps are the run's events, in their order.
+    let mut sheet = cox::read(&run.trace().to_string()).map_err(|problems| {
+        let placed = |problem: String| match problem.strip_prefix("steps[") {
+            Some(rest) => format!("events[{rest}"),
+            None => problem,
+        };
+        problems.into_iter().map(placed).collect::<Vec<_>>()
+    })?;
+    let times = sheet.steps.iter().skip(1);
+    let times = times.map(|step| step.time.as_ref().map(|time| time.text.clone()));
+    sheet.pattern = Some(run.drawn(times.collect()));
+    Ok(sheet)
+}
+
+/// What a run of `contract` is told when `why` there is no contract of a
+/// pattern of that name.
+fn no_run_of(contract: &str, why: Patternless) -> Vec<String> {
+    match why {
+        Patternless::Unbound(Unbound::Missing { names, .. }) => vec![format!(
+            "run_of: the project has no contract `{contract}`: it has {}",
+            if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            }
+        )],
+        Patternless::Unbound(Unbound::Unreadable { file, problems }) => problems
+            .into_iter()
+            .map(|why| format!("run_of: {file} does not read: {why}"))
+            .collect(),
+        Patternless::Plain { file } => vec![format!(
+            "run_of: {file} names no `pattern`: a run is of a contract of one, and a trace of \
+             any other contract says `actors`, `steps` and `contract`"
+        )],
+    }
+}
+
+/// What the model's own run of each fault of the contract of `drawn`, a
+/// run of a trace of a place of `repository`, came to: by the fault, the
+/// trace and its verdict. A run made from other numbers than the
+/// contract says now, or by another hand, tells nothing.
+fn modelled(
+    project: &Project,
+    all: &[Named],
+    repository: Option<&str>,
+    drawn: &pattern::Drawn,
+) -> BTreeMap<&'static str, pattern::Modelled> {
+    let Ok(contract) = crate::contract::of_pattern(project, &drawn.contract, repository) else {
+        return BTreeMap::new();
+    };
+    let searches = contract.pattern.searches().into_iter();
+    let found = searches.filter_map(|search| {
+        let trace = search.trace(&contract.name);
+        let named = all.iter().find(|named| named.name == trace)?;
+        let sheet = read(project, named).sheet.ok()?;
+        let current = sheet.about.source == Some(Source::ModelCheck)
+            && sheet.about.tool.as_deref() == Some(search.tool().as_str());
+        let is = sheet.verdict.filter(|_| current)?.is;
+        Some((search.word(), pattern::Modelled { trace, is }))
+    });
+    found.collect()
+}
+
 /// Why a trace cannot be checked.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Unobserved {
@@ -680,7 +805,7 @@ pub(crate) fn observed(project: &Project, name: &str) -> Result<Observations, Un
             names: all.into_iter().map(|named| named.name).collect(),
         });
     };
-    seen(project, named, read(named))
+    seen(project, named, read(project, named))
 }
 
 /// What a check sees of `named`, read as `read`.
@@ -716,6 +841,9 @@ fn seen(project: &Project, named: &Named, read: Read) -> Result<Observations, Un
             clock,
             verdict: sheet.verdict.clone(),
             commit: sheet.about.commit.clone(),
+            judges: (sheet.pattern.as_ref())
+                .map_or_else(Judges::default, |drawn| drawn.judges.clone()),
+            of_the_model: sheet.pattern.is_some() && sheet.about.source == Some(Source::ModelCheck),
             status: status.map(|said| said.value.clone()),
             within: named.within.clone(),
             repository: named.repository.clone(),
@@ -885,7 +1013,7 @@ impl Taken {
     ) -> Result<(String, Observations), Unobserved> {
         let text = self.history.text(commit);
         let read = Read {
-            sheet: cox::read(&text).map(|mut sheet| {
+            sheet: own(project, self.named.repository.as_deref(), &text).map(|mut sheet| {
                 if sheet.title.trim().is_empty() {
                     sheet.title.clone_from(&self.named.stem);
                 }
@@ -941,14 +1069,65 @@ fn taken_in(text: &str) -> Option<serde_json::Value> {
         .filter(|trace| trace.pointer("/about/history").is_some())
 }
 
+/// Whether the trace `text` is a run the model of a pattern made, which
+/// it says with `about.tool`.
+fn of_a_model(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|trace| {
+        let tool = trace.pointer("/about/tool").and_then(|tool| tool.as_str());
+        tool.is_some_and(pattern::made)
+    })
+}
+
+/// The file of the folder `traces` that the trace `stem`, a run of a
+/// model, is to be written as; or the file that is in its way, with why.
+///
+/// # Errors
+///
+/// When a trace of that name is there that no model of Cox made: Cox
+/// writes over no trace it did not write.
+pub(crate) fn of_the_model(traces: &Path, stem: &str) -> Result<PathBuf, (PathBuf, String)> {
+    let file = traces.join(format!("{stem}.json"));
+    let itf = traces.join(format!("{stem}{ITF}"));
+    if itf.is_file() {
+        return Err((
+            itf,
+            "a run of the model is to have this trace's name".to_owned(),
+        ));
+    }
+    match std::fs::read_to_string(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(file),
+        Err(error) => Err((file, error.to_string())),
+        Ok(text) if of_a_model(&text) => Ok(file),
+        Ok(_) => Err((
+            file,
+            "a run of the model is to have this trace's name, and Cox writes over no trace it \
+             did not write: keep yours under another name"
+                .to_owned(),
+        )),
+    }
+}
+
+/// The traces of the folder `traces` that the model of the contract
+/// `contract` made, by their names in it.
+pub(crate) fn of_the_models(traces: &Path, contract: &str) -> Vec<String> {
+    let begins = format!("{contract}{}", pattern::MODEL);
+    stats(traces)
+        .into_keys()
+        .filter(|file| file.starts_with(&begins) && traced(file).is_some())
+        .filter(|file| std::fs::read_to_string(traces.join(file)).is_ok_and(|t| of_a_model(&t)))
+        .filter_map(|file| traced(&file).map(|(stem, _)| stem.to_owned()))
+        .collect()
+}
+
 /// Whether the file `name` of the folder `traces` is one a check writes:
-/// a check's file, or a trace taken in from a history, as the file there
-/// now says. A trace a person or a model checker wrote is not.
+/// a check's file, a trace taken in from a history, or a run of a
+/// pattern's model, as the file there now says. A trace a person or a
+/// model checker wrote is not.
 pub(crate) fn written_by_a_check(traces: &Path, name: &str) -> bool {
     name.ends_with(CHECK)
         || matches!(traced(name), Some((_, FileForm::Cox)))
             && std::fs::read_to_string(traces.join(name))
-                .is_ok_and(|text| taken_in(&text).is_some())
+                .is_ok_and(|text| taken_in(&text).is_some() || of_a_model(&text))
 }
 
 /// How a trace taken in from the history at `path` names it: a path

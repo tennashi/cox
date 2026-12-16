@@ -45,7 +45,9 @@ pub(super) fn tool() -> Value {
             Git. A contract is a file of `contracts` in the project's folder or a \
             repository's, `<name>.json`, which you draft with the human, with what tools \
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
-            trace showed, `record_mutation` a mutation's result. Answers what the page says: the \
+            trace showed, `record_mutation` a mutation's result. A contract of a \
+            verification pattern says only a few numbers and names, and `check_model` tries \
+            it on the pattern's model. Answers what the page says: the \
             counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \

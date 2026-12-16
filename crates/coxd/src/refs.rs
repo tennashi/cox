@@ -41,7 +41,7 @@ pub struct Link {
 }
 
 /// A reference as a file says it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Ref {
     /// A node of the Map, by id.

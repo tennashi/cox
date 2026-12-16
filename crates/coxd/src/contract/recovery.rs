@@ -56,7 +56,7 @@ impl By {
 
 /// By when a way out is taken, as written and in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Deadline {
+pub(crate) struct Deadline {
     pub millis: u64,
     pub text: String,
 }
@@ -66,13 +66,11 @@ impl Deadline {
     ///
     /// # Errors
     ///
-    /// When `text` is none of those, with how one is written.
+    /// When `text` is none of those: the text, with how one is written,
+    /// to come after the name of what says it.
     pub fn parse(text: &str) -> Result<Self, String> {
         let wrong = || {
-            format!(
-                "within is `{text}`: write a number and a unit, as `500ms`, `30s`, `5m`, `24h` \
-                 or `2d`"
-            )
+            format!("`{text}`: write a number and a unit, as `500ms`, `30s`, `5m`, `24h` or `2d`")
         };
         let digits = text.chars().take_while(char::is_ascii_digit).count();
         let (number, unit) = text.split_at(digits);

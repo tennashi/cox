@@ -13,6 +13,7 @@ use super::judge::{self, Given, Target, Unfit, Walk};
 use super::table::{Item, Table};
 use super::{EVIDENCE, FOLDER, File, Outcome, named, read_text};
 use crate::named::Project;
+use crate::pattern::Pattern;
 use crate::trace::{Judged, Observed, sha256};
 
 /// A contract a check is to judge by.
@@ -79,6 +80,67 @@ pub(crate) fn path_named(
     repository: Option<&str>,
 ) -> Option<(PathBuf, String)> {
     file_named(&named(project), name, repository).map(|file| (file.path.clone(), file.name.clone()))
+}
+
+/// A contract of a pattern, as what is made from its declaration alone
+/// needs it: a run's trace, the model, the test helper.
+pub(crate) struct OfPattern {
+    /// As `show_contract` names it.
+    pub name: String,
+    /// As a trace of its own place names it.
+    pub stem: String,
+    /// The folder its `contracts` is in.
+    pub within: PathBuf,
+    pub pattern: Pattern,
+}
+
+/// Why there is no contract of a pattern.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Patternless {
+    Unbound(Unbound),
+    /// It names none: its file, from the project's folder.
+    Plain {
+        file: String,
+    },
+}
+
+/// The contract of a pattern that a trace of a place of `repository`
+/// names `name`.
+///
+/// # Errors
+///
+/// When the project has no such contract, it does not read, or it names
+/// no pattern.
+pub(crate) fn of_pattern(
+    project: &Project,
+    name: &str,
+    repository: Option<&str>,
+) -> Result<OfPattern, Patternless> {
+    let all = named(project);
+    let Some(file) = file_named(&all, name, repository) else {
+        return Err(Patternless::Unbound(Unbound::Missing {
+            name: name.to_owned(),
+            names: all.into_iter().map(|file| file.name).collect(),
+        }));
+    };
+    let shown = project.shown(&file.path);
+    let unreadable = |problems| {
+        Patternless::Unbound(Unbound::Unreadable {
+            file: shown.clone(),
+            problems,
+        })
+    };
+    let text =
+        std::fs::read_to_string(&file.path).map_err(|error| unreadable(vec![error.to_string()]))?;
+    let Some(pattern) = Pattern::of(&text) else {
+        return Err(Patternless::Plain { file: shown });
+    };
+    Ok(OfPattern {
+        name: file.name.clone(),
+        stem: file.stem.clone(),
+        within: file.within.clone(),
+        pattern: pattern.map_err(unreadable)?,
+    })
 }
 
 /// The contract a trace of a place of `repository` names `name`.

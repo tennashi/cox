@@ -1,0 +1,20 @@
+{
+  "pattern": "idempotent-retry",
+  "title": "Place an order, and send it again",
+  "about": "POST /orders with an Idempotency-Key: one order per key, however many times the client sends it.",
+  "paths": ["src/orders/"],
+  "mutations": [
+    { "id": "skip-key-lookup", "breaks": "Insert the order without looking the key up first.",
+      "at": "src/orders/service.ts:44", "protects": ["resend-after-run", "effects-once"],
+      "fail": ["orders::answer_lost"] }
+  ],
+  "operation": "POST /orders",
+  "client": { "id": "client", "name": "Shop", "place": "browser", "gives_up": "10s" },
+  "server": { "id": "api", "name": "orders-api", "place": "server", "see": [{ "code": "src/orders/service.ts:44" }],
+              "keeps": "30s", "replays": "undelivered" },
+  "effects": [
+    { "id": "order", "name": "Order", "effect": "commit", "state": "orders" },
+    { "id": "receipt", "name": "Receipt email", "effect": "irreversible", "see": [{ "node": "mail" }] }
+  ],
+  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+}

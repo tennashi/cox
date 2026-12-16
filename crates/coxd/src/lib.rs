@@ -48,6 +48,9 @@
 //! - [`contract`] is the contracts of a project, what its operations
 //!   are to do in each situation, read with their evidence into what a
 //!   page draws.
+//! - [`pattern`] is what Cox knows of how programs fail: each one a
+//!   short declaration and a short run, expanded into a contract and a
+//!   trace.
 //! - [`named`] is how such files of a project are found and named, and
 //!   [`refs`] what they point at on the Map and in the code.
 //! - [`media`] is the pictures and files the conversations show, kept as
@@ -86,6 +89,7 @@ pub mod media;
 mod named;
 pub mod needs;
 pub mod paths;
+mod pattern;
 pub mod process;
 pub mod project_icon;
 pub mod raw;

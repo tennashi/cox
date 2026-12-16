@@ -1,0 +1,5 @@
+{"title": "A real shop sends an order again", "run_of": "place-order", "about": {"source": "history", "cause": "The shop's Wi-Fi dropped."}, "time": {"unit": "ms"}}
+{"at": 0, "event": "sent", "n": 1, "body": "sha256:9f2c"}
+{"at": 10000, "event": "gave_up", "n": 1}
+{"at": 10000, "event": "sent", "n": 2, "body": "sha256:9f2c"}
+{"at": 10090, "event": "answered", "n": 2}

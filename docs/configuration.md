@@ -37,7 +37,12 @@ own, which a CI image builds without what the window needs. See
 ```sh
 cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
 cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... [--baseline-passed]
+cox --check <contract> --model
+cox --check <contract> --test-helper <file.ts>
 ```
+
+The last two are of a contract that names a pattern. See
+[Verification patterns](#verification-patterns).
 
 ## The data folder
 
@@ -1449,7 +1454,7 @@ trace has one of three forms:
 
 | File | What it is |
 | --- | --- |
-| `traces/<name>.json` | Cox's own form, which you or an agent write from a test's log or a history. |
+| `traces/<name>.json` | Cox's own form, which you or an agent write from a test's log or a history, or a run of a [verification pattern](#verification-patterns), which says only what happened. |
 | `traces/<name>.itf.json` | ITF, the Informal Trace Format, as Quint and Apalache write it, read as it is. |
 | `traces/<name>.lens.json` | A lens, which says how the ITF trace of its name is drawn as lanes. It may name more traces of its folder with `for`. |
 | `traces/<name>.check.json` | What a check of the trace against its contract found. `cox --check` writes it. It is no trace, and the list does not show it. |
@@ -1838,7 +1843,9 @@ it.
 
 A history is what the real parts logged, taken in as a trace of Cox's
 own form. It is JSON Lines: one line is the header, the one with
-`actors`, and each other line is a step.
+`actors`, and each other line is a step. The header of a run of a
+[verification pattern](#verification-patterns) has `run_of` instead, and
+each other line is an event.
 
 ```sh
 cox --check order-lost-answer --history target/histories/lost-answer.jsonl
@@ -1911,10 +1918,10 @@ said of the baseline.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | `conformant`, or a mutation's result recorded. |
-| 1 | `non_conformant`. |
+| 0 | `conformant`, a mutation's result recorded, a test helper written, or a model no fault broke. |
+| 1 | `non_conformant`, or a fault broke the model. |
 | 3 | `inconclusive`. |
-| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written: the same check run again completes them. The reason is on the standard error. |
+| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written: the same check run again completes them. The reason is on the standard error. |
 
 The summary is on the standard output. A script that treats only a
 breach as a failure tests for 1.
@@ -1994,7 +2001,7 @@ from the worktree.
 
 | File | What it is |
 | --- | --- |
-| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. |
+| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. One that names a [verification pattern](#verification-patterns) says only a few names and numbers, and Cox writes out the rest. |
 | `contracts/<name>.evidence.json` | The evidence: what tests, traces and checks found. The tools that ran them write it. |
 
 The two are apart so that a tool never rewrites what people agreed on.
@@ -2237,12 +2244,14 @@ when something else names it, as a mutation's `at` does.
 The files Cox writes itself are never watched, even under a folder
 that `paths` names, as with `"paths": ["."]`: an evidence file
 (`contracts/<name>.evidence.json`), a check's file
-(`traces/<name>.check.json`), and a trace taken in from a history (one
-that says `about.history`). They are what was found of the code, not
-the code a record was verified against. So writing them, and
-committing them, leaves every record as fresh as it was. The contract's
-own file, a trace or a lens that a person or a model checker wrote, and
-a history's own files are watched as any other file under `paths`.
+(`traces/<name>.check.json`), a trace taken in from a history (one
+that says `about.history`), and a run of a
+[pattern's model](#verification-patterns). They are what was found of
+the code or of the contract, not the code a record was verified
+against. So writing them, and committing them, leaves every record as
+fresh as it was. The contract's own file, a trace or a lens that a
+person or a model checker wrote, and a history's own files are watched
+as any other file under `paths`.
 
 The page shows a change to a watched file within a few seconds, and
 asks Git nothing while nothing changes. A contract that watches more
@@ -2287,6 +2296,169 @@ asking party, so two clients that see different things need two
 contracts; a deadline is timed only in a trace that is checked; and
 Cox runs no test and no mutation, so a contract with no evidence file
 shows what was decided, and nothing about whether the code does it.
+
+### Verification patterns
+
+Some ways to fail are the same in every project, as an answer that is
+lost and a request sent again. A verification pattern is what Cox knows
+of one. A contract names the pattern and says only what its own code
+decides, and Cox writes out the rest: the states, the events, the
+rules, the invariant and the way out. So a project does not work out
+again, and does not have reviewed again, what the network may do. Cox
+has one pattern, `idempotent-retry`: a request sent again until it is
+answered, whose work is to be done once.
+
+```json
+{
+  "pattern": "idempotent-retry",
+  "title": "Place an order",
+  "paths": ["src/orders/"],
+  "operation": "POST /orders",
+  "client": { "id": "client", "name": "Shop page", "place": "browser", "gives_up": "10s" },
+  "server": { "id": "api", "name": "Orders API", "place": "server", "keeps": "24h", "replays": "any" },
+  "effects": [
+    { "id": "order", "name": "Order", "effect": "commit" },
+    { "id": "receipt", "name": "Receipt email", "effect": "irreversible" }
+  ],
+  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `operation` | What the client asks, as `POST /orders`. |
+| `client` | Who asks. `gives_up` is how long it waits for an answer before it sends the request again. |
+| `server` | Who does the work. `keeps` is how long it keeps its answer to give a resend that one. `replays` is which kept answer it gives again: `any`, `undelivered`, only one it saw was not delivered, or `never`. |
+| `effects` | What one request makes, each a `commit` or `irreversible`, with `times` when it is more than one. The state of the contract is told from the first. |
+| `faults` | What the code must survive, from the table below. |
+| `title`, `about`, `paths`, `repository`, `map`, `see`, `mutations` | As in any contract. A mutation protects an item by the id the page shows, as `resend-after-run`, `effects-once` or `resend-in-time`. |
+
+| Fault | What happens |
+| --- | --- |
+| `request_lost` | The request is lost before the server reads it. |
+| `answer_lost_closed` | The answer is lost, and the server sees that the client is gone. |
+| `answer_lost_silent` | The answer is lost on a connection that still looks open to the server. |
+| `request_late` | A request is handled only after the client gave it up. |
+| `request_twice` | The network delivers one request twice. |
+| `resend_late` | The request is handled again when the answer is no longer kept. It needs one of the two lost answers listed too. |
+
+Each fault listed is an invariant of its own, as
+`survives-answer-lost-silent`, unverified until a run in which it
+happened was checked. A fault the contract does not list is taken for
+granted not to happen, and the contract's `about` and the page of each
+run say so. A run in which it did happen says
+nothing of the code: its check is inconclusive, and names what did not
+hold and the step. A run in which a listed `request_late` or
+`request_twice` happened is judged by its counts alone, and records
+evidence of `effects-once` and of the fault, and of no rule. So is one in
+which a resend went wrong in a way the first effect does not show.
+
+A run of the contract is a trace that says only what happened. Cox
+makes the steps, the messages, the beliefs, the binding and the verdict
+from it:
+
+```json
+{
+  "title": "The answer is lost, and the client sends again",
+  "run_of": "place-order",
+  "about": { "source": "fault_injection" },
+  "events": [
+    { "at": 0, "event": "sent", "n": 1 },
+    { "at": 3, "event": "handled", "n": 1, "how": "ran", "counts": { "order": 1, "receipt": 1 }, "answer": "201 order o1" },
+    { "at": 5, "event": "answer_lost", "n": 1, "how": "silent" },
+    { "at": 10000, "event": "gave_up", "n": 1 },
+    { "at": 10000, "event": "sent", "n": 2 },
+    { "at": 10003, "event": "handled", "n": 2, "how": "kept", "counts": { "order": 1, "receipt": 1 }, "answer": "201 order o1" },
+    { "at": 10006, "event": "answered", "n": 2 }
+  ]
+}
+```
+
+| Event | What it says |
+| --- | --- |
+| `sent` | The client sends the request, for the `n`th time. `body` is what it sent, if that is told. |
+| `request_lost`, `request_doubled` | The network lost request `n`, or made a copy of it. |
+| `handled` | The server handled request `n`: `how` is `ran` when it did the work, `kept` when it gave the answer it kept. `counts` is how many of each effect there are afterwards, read back. `answer` is what it answered. |
+| `answer_lost` | The answer to request `n` was lost: `how` is `closed` when the server saw the client gone, and `silent` when it did not. |
+| `answered`, `gave_up` | The client read the answer to request `n`, or gave it up. |
+| `counted` | The `counts` read back once more, for an effect that comes after the answer. |
+
+The verdict comes from the last `counts` alone: more than one request
+makes is `non_conformant`, at the step that made it. A run that ends
+before the client has an answer, or that leaves open whether a fault the
+contract does not list happened, is `inconclusive` even so: a client that
+gave up with no `answer_lost` said may have lost its answer either way.
+`at`, `note` and
+`see` are as in any trace. A history of a run is the same in JSON
+Lines: a header with `run_of`, then an event a line. The Traces page
+draws a run as its sends, in plain sentences, with the timeline a
+button away.
+
+`cox --check <contract> --model` tries the contract before there is any
+code, and so does the agent's `check_model` tool. With `undelivered` as
+the `replays` of the contract above:
+
+```
+the model of the contract place-order:
+  request_lost        no break found in 10000 random runs of up to 20 steps: place-order-model-request-lost
+  answer_lost_closed  no break found in 10000 random runs of up to 20 steps: place-order-model-answer-lost-closed
+  answer_lost_silent  breaks: place-order-model-answer-lost-silent
+  Taken for granted in each: Every resend, and every request that comes late or twice, is handled within 24h of the first run: with a give-up of 10 s, that is the first 8640 sends.
+```
+
+It asks, for each fault the contract lists, whether a server that does
+what the contract says can still do the work twice, and then the same
+of all of them together when none broke it. Cox runs
+[Quint](https://quint.sh): `quint` on the `PATH`, else the one `npx`
+fetches. For each fault it writes a run as
+`traces/<contract>-model-<fault>.json`: one that breaks the contract, or
+one in which the fault happened and nothing broke. It writes over no
+other trace. The runs are random, so finding none proves nothing. The
+model is made from the contract alone, so it shows nothing of the code,
+and no evidence is written of it, nor when one of its runs is checked.
+The page of a run says what the model found of each fault, until the
+contract changes. The exit status is 1 when a fault breaks the
+contract.
+
+`cox --check <contract> --test-helper <file.ts>` writes a file of
+TypeScript for the tests of the server, with the contract's numbers in
+it. It plays the client and the network against the server, one fault
+at a time, and writes each run as a history:
+
+```ts
+import { test } from "node:test";
+import { run } from "./retry.ts";
+
+run({
+  test,
+  out: "target/histories",
+  now: (ms) => clock.set(ms),
+  world: async () => {
+    const app = await freshApp();
+    return {
+      send: ({ signal, handled }) => app.placeOrder({ signal, handled }),
+      counts: async () => ({ order: await app.orders(), receipt: await app.receipts() }),
+    };
+  },
+});
+```
+
+```sh
+cox --check place-order --test-helper test/retry.ts
+node --test test/
+cox --check place-order-answer-lost-silent --history target/histories/place-order-answer-lost-silent.jsonl
+```
+
+`send` gives the server one request and answers `{ ok, says }`. It
+calls `handled("ran")` right after the commit, or `handled("kept")`
+where the server finds the answer it kept. Write the helper again when
+the contract changes: Cox writes over a helper, and over no other file.
+
+What the pattern leaves out: two requests at the same time, effects
+that commit in parts, and a server that refuses. Its way out says no
+deadline, and the Contracts page counts it so: how long the server keeps
+the answer runs from when it did the work, and not from when the client
+gave up, so that a late resend is the fault `resend_late` instead.
 
 ### Plugins
 

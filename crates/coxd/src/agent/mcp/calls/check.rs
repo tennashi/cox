@@ -1,8 +1,9 @@
-//! `check_trace` and `record_mutation`: the agent's way to
-//! [`crate::check`], which the command line reaches as `cox --check`.
-//! Both write files of the project, and answer what the command line
+//! `check_trace`, `record_mutation` and `check_model`: the agent's way
+//! to [`crate::check`], which the command line reaches as `cox --check`.
+//! Each writes files of the project, and answers what the command line
 //! prints. A trace checked is shown on the stage at the step of its
-//! verdict, where the page draws what the check wrote.
+//! verdict, where the page draws what the check wrote, and so is the
+//! first run of a model in which a fault breaks the contract.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,7 @@ use crate::check::{Baseline, Given, MutationAsked, Outcome, TraceAsked};
 
 pub(super) const CHECK_TRACE: &str = "check_trace";
 pub(super) const RECORD_MUTATION: &str = "record_mutation";
+pub(super) const CHECK_MODEL: &str = "check_model";
 /// The argument of `record_mutation` that lists what failed without the
 /// mutation.
 const BASELINE_FAILED: &str = "baseline_failed";
@@ -120,6 +122,34 @@ pub(super) fn record_mutation_tool() -> Value {
     })
 }
 
+pub(super) fn check_model_tool() -> Value {
+    json!({
+        "name": CHECK_MODEL,
+        "description": "Tries a contract that names a `pattern` on the pattern's model, \
+            before there is any code: for each fault the contract lists, whether a server \
+            that does what the contract says can still do the work twice. Cox runs Quint \
+            (`quint` on the PATH, else the one `npx` fetches), which tries random runs, and \
+            writes a run of each fault as the trace `<contract>-model-<fault>`: one that \
+            breaks the contract, or one in which the fault happened and nothing broke. Use \
+            it when a contract is drafted or its numbers, its `replays` or its faults \
+            change. It is a sample and no proof, and it shows nothing of the code, so it \
+            writes no evidence: runs of the code are checked with `check_trace`. It may \
+            take a minute. Answers a line for each fault, and the files written, and shows \
+            the human the first trace that breaks, if one does. It is what `cox --check \
+            <contract> --model` does.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "contract": {
+                    "type": "string",
+                    "description": "The contract's name, as `show_contract` takes it.",
+                },
+            },
+            "required": ["contract"],
+        },
+    })
+}
+
 /// The string `key` of `arguments`, which is to be there.
 fn string(arguments: &Value, key: &str, what: &str) -> Result<String, String> {
     arguments
@@ -219,6 +249,34 @@ pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<Str
         .map_err(|error| format!("the result could not be recorded: {error}"))?
         .map_err(|why| why.to_string())?;
     Ok(recorded.to_string())
+}
+
+/// Tries the model of the contract `arguments` name, and asks the stage
+/// to show the first run in which a fault breaks it.
+pub(super) async fn check_model(
+    arguments: &Value,
+    cwd: &Path,
+    requests: &UnboundedSender<ToolRequest>,
+) -> Result<String, String> {
+    let contract = string(arguments, "contract", "a contract's name")?;
+    let folder = cwd.to_owned();
+    let modelled = tokio::task::spawn_blocking(move || crate::check::model(&folder, &contract))
+        .await
+        .map_err(|error| format!("the model could not be tried: {error}"))?
+        .map_err(|why| why.to_string())?;
+    let Some(trace) = modelled.breaks() else {
+        return Ok(modelled.to_string());
+    };
+    ask(
+        requests,
+        ToolRequest::ShowTrace {
+            trace: trace.to_owned(),
+            step: None,
+        },
+    )?;
+    Ok(format!(
+        "{modelled}The stage shows the human the trace {trace}."
+    ))
 }
 
 #[cfg(test)]

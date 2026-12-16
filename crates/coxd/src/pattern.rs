@@ -1,0 +1,157 @@
+//! Verification patterns: what Cox knows of a way programs fail, so that
+//! a project does not work it out and have it reviewed again. A contract
+//! names a pattern and says only what its own code decides, and a run
+//! only what happened. Both are expanded here into the contract and the
+//! trace they stand for, which every other part of Cox reads as any
+//! other: the judge, the evidence and how fresh it is, the pages.
+//!
+//! [`Pattern`] is the one table of them. A project defines none of its
+//! own. Everything here is worked out of texts alone: no file is read.
+
+mod idempotent_retry;
+
+use std::borrow::Cow;
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+pub(crate) use self::idempotent_retry::{
+    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, asks, is_helper, made, tried,
+};
+pub use self::idempotent_retry::{Drawn, Holds, Modelled};
+
+/// A pattern, as a contract declares it.
+#[derive(Debug)]
+pub(crate) enum Pattern {
+    IdempotentRetry(Box<idempotent_retry::Declared>),
+}
+
+impl Pattern {
+    /// The pattern the contract `text` is of, if it names one.
+    ///
+    /// # Errors
+    ///
+    /// When it names one Cox has none of, or does not read: every
+    /// problem, each with where it is.
+    pub fn of(text: &str) -> Option<Result<Self, Vec<String>>> {
+        #[derive(Deserialize)]
+        struct Names {
+            pattern: Option<Value>,
+        }
+        // What is no JSON object is the contract's reader's to refuse.
+        let named = serde_json::from_str::<Names>(text).ok()?.pattern?;
+        Some(match named.as_str() {
+            Some(idempotent_retry::ID) => idempotent_retry::read(text)
+                .map(|declared| Self::IdempotentRetry(Box::new(declared))),
+            _ => Err(vec![format!(
+                "pattern is {named}: Cox has `{}`",
+                idempotent_retry::ID
+            )]),
+        })
+    }
+
+    /// The whole contract it stands for, as JSON.
+    fn contract(&self) -> Value {
+        match self {
+            Self::IdempotentRetry(declared) => declared.contract(),
+        }
+    }
+
+    /// What to ask of its model first: each fault the contract lists.
+    pub fn searches(&self) -> Vec<Search<'_>> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::searches(declared),
+        }
+    }
+
+    /// What to ask once no fault broke alone: every one together.
+    pub fn together(&self) -> Option<Search<'_>> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::together(declared),
+        }
+    }
+
+    /// What no run of its model has in it, in a sentence.
+    pub fn leaves_out(&self) -> Option<String> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::leaves_out(declared),
+        }
+    }
+
+    /// The helper for the project's tests, with the numbers of this
+    /// contract, named `contract`.
+    pub fn helper(&self, contract: &str) -> String {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::filled(declared, contract),
+        }
+    }
+
+    /// The run `text` of it.
+    ///
+    /// # Errors
+    ///
+    /// Every problem of the run, each with where it is.
+    pub fn run(&self, text: &str) -> Result<Run<'_>, Vec<String>> {
+        match self {
+            Self::IdempotentRetry(declared) => {
+                idempotent_retry::Run::read(declared, text).map(Run::IdempotentRetry)
+            }
+        }
+    }
+}
+
+/// A run of a pattern, read against its contract.
+pub(crate) enum Run<'p> {
+    IdempotentRetry(idempotent_retry::Run<'p>),
+}
+
+impl Run<'_> {
+    /// The Cox trace it stands for, as JSON: a step for each event.
+    pub fn trace(&self) -> Value {
+        match self {
+            Self::IdempotentRetry(run) => run.trace(),
+        }
+    }
+
+    /// What the pattern's page is told of it, with the time of each step
+    /// as the timeline writes it, the first event's first.
+    pub fn drawn(&self, times: Vec<Option<String>>) -> Drawn {
+        match self {
+            Self::IdempotentRetry(run) => run.drawn(times),
+        }
+    }
+}
+
+/// The key a run of a pattern is told by: it names the contract.
+pub(crate) const RUN_OF: &str = "run_of";
+
+/// The contract the trace `text` is a run of, if it is one of a pattern.
+pub(crate) fn run_of(text: &str) -> Option<String> {
+    let said: Map<String, Value> = serde_json::from_str(text).ok()?;
+    let named = said.get(RUN_OF)?;
+    Some(
+        named
+            .as_str()
+            .map_or_else(|| named.to_string(), str::to_owned),
+    )
+}
+
+/// What orders the line `said` of a history among the others, if it is
+/// an event of a run: the events of every pattern are told by `event`.
+pub(crate) fn acts(said: &Map<String, Value>) -> Option<Acts> {
+    said.contains_key("event")
+        .then(|| idempotent_retry::acts(said))
+}
+
+/// The contract `text` as its reader is to read it: what it stands for
+/// when it is of a pattern, and else itself.
+///
+/// # Errors
+///
+/// As [`Pattern::of`].
+pub(crate) fn expanded(text: &str) -> Result<Cow<'_, str>, Vec<String>> {
+    match Pattern::of(text) {
+        None => Ok(Cow::Borrowed(text)),
+        Some(pattern) => Ok(Cow::Owned(pattern?.contract().to_string())),
+    }
+}

@@ -19,7 +19,7 @@ fn files(files: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 impl Project {
-    fn taken(&self, name: &str, history: &[(&str, &str)]) -> Taken {
+    pub(super) fn taken(&self, name: &str, history: &[(&str, &str)]) -> Taken {
         match take_in(&self.of(), name, &files(history)) {
             Ok(taken) => taken,
             Err(why) => panic!("{name} is not taken in: {why:?}"),
@@ -188,8 +188,8 @@ fn each_process_may_write_a_file_of_its_own() {
         (
             "h/api.jsonl, h/proxy.jsonl".to_owned(),
             vec![
-                "no line is the header: a Cox trace's head, with `actors` and no `steps`, as \
-                 the history's first line"
+                "no line is the header: a Cox trace's head, with `actors` and no `steps`, or a \
+                 run's, with `run_of` and no `events`, as the history's first line"
                     .to_owned()
             ]
         )
@@ -291,7 +291,10 @@ fn a_history_has_one_header_and_lines_some_order_allows() {
     let lines = lines();
     assert_eq!(
         problems_of(&format!("{LOST}{}\n", lines[0])),
-        ["a history has one header, the line with `actors`: h.jsonl:1 and h.jsonl:9 have"]
+        [
+            "a history has one header, the line with `actors` or `run_of`: h.jsonl:1 and \
+             h.jsonl:9 have"
+        ]
     );
     let with_steps = LOST.replacen(r#"{"title""#, r#"{"steps":[],"title""#, 1);
     assert_eq!(

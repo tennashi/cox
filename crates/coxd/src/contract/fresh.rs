@@ -606,11 +606,12 @@ pub(super) fn facts(
 }
 
 /// Whether `file`, from the top of a checkout at `top`, is one Cox writes
-/// itself: a contract's evidence, a check's file, or a trace taken in
-/// from a history. Such a file is what was found of the code, not the
-/// code a record was verified against, so it is never watched, whatever
-/// `paths` say: a check would else make its own records stale by
-/// writing them, and committing them would make them stale again.
+/// itself: a contract's evidence, a check's file, a trace taken in from
+/// a history, or a run of a pattern's model. Such a file is what was
+/// found of the code, or of the contract, not the code a record was
+/// verified against, so it is never watched, whatever `paths` say: a
+/// check would else make its own records stale by writing them, and
+/// committing them would make them stale again.
 fn written_by_cox(top: &Path, file: &str) -> bool {
     let Some((folder, name)) = file.split_once('/') else {
         return false;

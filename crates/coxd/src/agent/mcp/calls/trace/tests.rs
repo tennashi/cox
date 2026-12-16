@@ -10,6 +10,7 @@ use crate::testing::TempDir;
 const ORDER: &str = include_str!("../../../../trace/fixtures/order-commit-lost.json");
 const LEASE: &str = include_str!("../../../../trace/fixtures/lease-takeover.json");
 const ITF: &str = include_str!("../../../../trace/fixtures/order.itf.json");
+const PLACE_ORDER: &str = include_str!("../../../../pattern/fixtures/place-order.json");
 
 /// A project whose `traces` holds `files`.
 fn project(files: &[(&str, &str)]) -> TempDir {
@@ -231,4 +232,56 @@ async fn a_first_step_at_the_starts_time_is_in_a_known_order() {
         !told.contains("Order uncertain"),
         "the start is before every step:\n{told}"
     );
+}
+
+#[tokio::test]
+async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
+    let project = TempDir::new();
+    let run = |broken: bool| {
+        let resent = if broken { 9000 } else { 10_000 };
+        let mut events = vec![
+            json!({ "at": 0, "event": "sent", "n": 1 }),
+            json!({ "at": 3, "event": "handled", "n": 1, "how": "ran",
+                    "counts": { "order": 1, "receipt": 1 } }),
+            json!({ "at": 5, "event": "answer_lost", "n": 1, "how": "silent" }),
+        ];
+        if !broken {
+            events.push(json!({ "at": 10_000, "event": "gave_up", "n": 1 }));
+        }
+        events.extend([
+            json!({ "at": resent, "event": "sent", "n": 2 }),
+            json!({ "at": resent + 3, "event": "handled", "n": 2, "how": "ran",
+                    "counts": { "order": 2, "receipt": 2 } }),
+        ]);
+        json!({ "title": "Run", "run_of": "place-order", "events": events }).to_string()
+    };
+    for (file, text) in [
+        ("contracts/place-order.json", PLACE_ORDER),
+        ("traces/again.json", &run(false)),
+        ("traces/unasked.json", &run(true)),
+    ] {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    }
+
+    let (again, _) = shown(&project, json!({ "trace": "again" })).await;
+    let again = again.unwrap();
+    for said in [
+        "\nA run of the pattern Idempotent retry, of the contract place-order: The answer was \
+         lost on the way, and the resend did the work again: 2 orders and 2 receipt emails.\n\
+         - Order: 2 made, where one request makes 1\n\
+         - Receipt email: 2 made, where one request makes 1, and it cannot be taken back\n\
+         Taken for granted, and not shown by this run:\n\
+         - Shop sends one request at a time, and sends again only once it gave up.\n",
+        "\n- The network never delivers one request twice.",
+    ] {
+        assert!(again.contains(said), "{said:?} is not in:\n{again}");
+    }
+    assert!(!again.contains("not so in this run"), "{again}");
+
+    let (unasked, _) = shown(&project, json!({ "trace": "unasked" })).await;
+    let unasked = unasked.unwrap();
+    let said = "\nTaken for granted, and not so in this run:\n- Shop sends one request at a time, \
+                and sends again only once it gave up. It was broken at step 4.\nTaken for";
+    assert!(unasked.contains(said), "{said:?} is not in:\n{unasked}");
 }

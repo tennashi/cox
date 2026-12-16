@@ -8,7 +8,8 @@
 //! step it learns how it went, not a step: a rule says what holds after
 //! a round trip. What is no cell of the contract is a finding, which
 //! makes the whole inconclusive and reaches no record: nothing is
-//! conformant unless a decided cell was seen to lead where it says.
+//! conformant unless a decided cell was seen to lead where it says. A
+//! run says itself when its requests are not to be judged ([`Judges`]).
 
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use super::recovery::Via;
 use super::table::{Decision, EventIx, Item, Kind, Situation, StateIx, Table, ViewIx};
 use crate::trace::{
     Believed, Binding, Carried, CheckSaid as Said, Clock, Exercise, Finding, FindingIs, GivenFrom,
-    GivenJudged, Judged, Lost, Observed, Ruled, Telling, Timed, WayJudged,
+    GivenJudged, Judged, Judges, Lost, Observed, Ruled, Telling, Timed, WayJudged,
 };
 
 /// What a model checker found of one of the contract's invariants, as
@@ -289,10 +290,21 @@ type Placed = Result<Situation, String>;
 pub(super) fn judge(table: &Table, seen: &Observed, given: &[Given]) -> Result<Walk, Unfit> {
     let bound = Resolved::of(table, &seen.binding, given)?;
     let mut walking = Walking::start(table, &bound, seen);
-    for n in 1..seen.steps.len() {
-        walking.step(n);
+    match &seen.judges {
+        Judges::Requests => {
+            for n in 1..seen.steps.len() {
+                walking.step(n);
+            }
+            walking.end();
+        }
+        Judges::Verdict => {}
+        Judges::Nothing { why, at } => walking.findings.push(Finding {
+            at: *at,
+            is: FindingIs::Nothing,
+            cell: None,
+            says: why.clone(),
+        }),
     }
-    walking.end();
     Ok(walking.done())
 }
 
@@ -1254,13 +1266,16 @@ impl<'w> Walking<'w> {
             .collect()
     }
 
-    /// The folds: one verdict a target, and the whole trace's.
-    fn done(mut self) -> Walk {
-        let given = self.given();
+    /// Finds that nothing of the contract happened, when no request was
+    /// sent and nothing else says so.
+    fn asked_nothing(&mut self, given: &[GivenJudged]) {
         // One party of several that asks nothing shows nothing of the
         // contract, whatever is given of an invariant, which is the
         // contract's and no party's.
-        if self.sent == 0 && (self.seen.several || given.is_empty()) {
+        if self.seen.judges == Judges::Requests
+            && self.sent == 0
+            && (self.seen.several || given.is_empty())
+        {
             let says = if self.seen.several {
                 format!(
                     "{} sends no request: nothing of the contract happened for it in the trace",
@@ -1280,6 +1295,12 @@ impl<'w> Walking<'w> {
                 says,
             });
         }
+    }
+
+    /// The folds: one verdict a target, and the whole trace's.
+    fn done(mut self) -> Walk {
+        let given = self.given();
+        self.asked_nothing(&given);
         let table = self.table;
         let exercises = self
             .exercises
@@ -1379,13 +1400,13 @@ fn believed(belief: &Believed) -> &str {
     clippy::cast_precision_loss,
     reason = "a deadline that long is past any trace"
 )]
-fn millis(deadline: u64) -> f64 {
+pub(crate) fn millis(deadline: u64) -> f64 {
     deadline as f64
 }
 
 /// A length of time in milliseconds, as a person reads it: `850 ms`,
 /// `8 s`, `24h 14m 55s`.
-fn span(millis: f64) -> String {
+pub(crate) fn span(millis: f64) -> String {
     let millis = millis.max(0.0);
     if millis < 60_000.0 {
         return if (millis / 1000.0).fract() == 0.0 && millis >= 1000.0 {

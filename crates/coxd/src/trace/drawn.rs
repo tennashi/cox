@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::binding::Bindings;
 pub use super::checked::{Check, Glimpse, Noted, OfParty, Stands};
+use crate::pattern;
 use crate::refs::{Atlas, Ref};
 pub use crate::refs::{Link, Place};
 
@@ -42,6 +43,9 @@ pub struct Trace {
     /// beside it says, if there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    /// The run as its pattern draws it, of a run of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<pattern::Drawn>,
 }
 
 /// What kind of file a trace was read from.
@@ -325,6 +329,8 @@ pub(super) struct Sheet {
     /// How it is checked against a contract, if it says: once for each
     /// asking party.
     pub binding: Option<Bindings>,
+    /// The run as its pattern draws it, of a run of one.
+    pub pattern: Option<pattern::Drawn>,
 }
 
 pub(super) struct SheetStep {
@@ -560,6 +566,7 @@ pub(super) fn finish(sheet: Sheet, atlas: &Atlas) -> Trace {
         messages,
         loops_to: sheet.loops_to,
         check: None,
+        pattern: sheet.pattern,
     }
 }
 

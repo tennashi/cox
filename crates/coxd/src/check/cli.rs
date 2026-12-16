@@ -45,13 +45,25 @@ the strictest of their verdicts.
   --baseline-passed  No test failed without the mutation. With neither, the record says
                      that the baseline was not told.
 
-Exit status: 0 conformant, or recorded; 1 non_conformant; 3 inconclusive; 2 when nothing
-could be checked, and nothing was written.";
+And of a contract that names a `pattern`:
+
+  --model            Tries each fault the contract lists on the pattern's model, in Quint, and
+                     writes a run of each as `traces/<contract>-model-<fault>.json`. It shows
+                     nothing of the code, and writes no evidence.
+  --test-helper <file.ts>
+                     Writes the pattern's test helper, with the contract's numbers.
+
+Exit status: 0 conformant, recorded or written, or no fault broke the model; 1
+non_conformant, or one did; 3 inconclusive; 2 when nothing could be checked, and nothing
+was written.";
 
 /// The options that say what failed without the mutation; [`OPTIONS`]
 /// and [`Program::usage`] write them out.
 const BASELINE_FAILED: &str = "--baseline-failed";
 const BASELINE_PASSED: &str = "--baseline-passed";
+/// The options of a contract of a pattern, likewise.
+const MODEL: &str = "--model";
+const TEST_HELPER: &str = "--test-helper";
 
 /// What `args`, the command line without the program's name, asks of a
 /// check, if it asks for one: what follows [`OPTION`].
@@ -69,6 +81,16 @@ enum Asked {
     Help,
     Trace(TraceAsked),
     Mutation(MutationAsked),
+    /// Of the contract of this name.
+    Pattern(String, OfPattern),
+}
+
+/// What is asked of a contract of a pattern.
+#[derive(Debug, PartialEq, Eq)]
+enum OfPattern {
+    Model,
+    /// To be written into the file.
+    TestHelper(PathBuf),
 }
 
 /// What `args`, the command line after [`OPTION`], asks for, or why it
@@ -81,6 +103,9 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     let mut failed = Vec::new();
     let mut baseline_failed = Vec::new();
     let mut baseline_passed = false;
+    let mut pattern = None;
+    // How many options are of no pattern.
+    let mut others = 0;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = |what: &str| {
@@ -88,8 +113,19 @@ fn parse(args: &[String]) -> Result<Asked, String> {
                 .cloned()
                 .ok_or_else(|| format!("{arg} is followed by {what}"))
         };
+        others += usize::from(arg.starts_with('-') && ![MODEL, TEST_HELPER].contains(&&**arg));
         match arg.as_str() {
             "--help" | "-h" => return Ok(Asked::Help),
+            MODEL | TEST_HELPER => {
+                let asked = if arg == MODEL {
+                    OfPattern::Model
+                } else {
+                    OfPattern::TestHelper(PathBuf::from(value("the file to write")?))
+                };
+                if pattern.replace(asked).is_some() {
+                    return Err(format!("{MODEL} or {TEST_HELPER} is asked, once"));
+                }
+            }
             "--history" => history.push(PathBuf::from(value("a file")?)),
             "--holds" | "--violates" => given.push(Given {
                 invariant: value("an invariant's id")?,
@@ -100,16 +136,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             BASELINE_PASSED => baseline_passed = true,
             "--mutation" => {
                 let id = value("a mutation's id and its result")?;
-                let result = match value("a mutation's id and its result")?.as_str() {
-                    "killed" => Outcome::Killed,
-                    "survived" => Outcome::Survived,
-                    "not_run" => Outcome::NotRun,
-                    other => {
-                        return Err(format!(
-                            "a mutation's result is killed, survived or not_run, not {other}"
-                        ));
-                    }
-                };
+                let result = outcome(&value("a mutation's id and its result")?)?;
                 if mutation.replace((id, result)).is_some() {
                     return Err("one mutation's result is recorded at a time".to_owned());
                 }
@@ -122,6 +149,15 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             }
             _ => name = Some(arg.clone()),
         }
+    }
+    if let Some(pattern) = pattern {
+        let name =
+            name.ok_or_else(|| format!("name the contract {MODEL} or {TEST_HELPER} is of"))?;
+        return if others == 0 {
+            Ok(Asked::Pattern(name, pattern))
+        } else {
+            Err(format!("{MODEL} and {TEST_HELPER} take no other option"))
+        };
     }
     let name = name.ok_or("name the trace to check, or the contract a mutation is of")?;
     let baseline = match (baseline_passed, baseline_failed.is_empty()) {
@@ -160,11 +196,23 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     }
 }
 
+/// The result of a mutation that `word` is.
+fn outcome(word: &str) -> Result<Outcome, String> {
+    match word {
+        "killed" => Ok(Outcome::Killed),
+        "survived" => Ok(Outcome::Survived),
+        "not_run" => Ok(Outcome::NotRun),
+        other => Err(format!(
+            "a mutation's result is killed, survived or not_run, not {other}"
+        )),
+    }
+}
+
 /// What a check printed, and how it ended.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ran {
-    /// 0 conformant or recorded, 1 `non_conformant`, 3 inconclusive, 2
-    /// refused.
+    /// 0 conformant, recorded or written, 1 `non_conformant` or broken in
+    /// the model, 3 inconclusive, 2 refused.
     pub status: u8,
     /// The summary, for the standard output.
     pub out: String,
@@ -194,7 +242,8 @@ impl Program {
             "Usage: {command} <trace> [--history <file>]... [--holds <invariant>]... \
              [--violates <invariant>]...\n       {command} <contract> --mutation <id> \
              <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... \
-             [--baseline-passed]\n\n{OPTIONS}"
+             [--baseline-passed]\n       {command} <contract> --model\n       {command} \
+             <contract> --test-helper <file.ts>\n\n{OPTIONS}"
         )
     }
 
@@ -234,13 +283,33 @@ impl Program {
                 },
                 Err(why) => refused(format!("{name}: {why}\n")),
             },
+            Ok(Asked::Pattern(contract, OfPattern::Model)) => {
+                match super::model(folder, &contract) {
+                    Ok(modelled) => Ran {
+                        status: u8::from(modelled.breaks().is_some()),
+                        out: modelled.to_string(),
+                        err: String::new(),
+                    },
+                    Err(why) => refused(format!("{name}: {why}\n")),
+                }
+            }
+            Ok(Asked::Pattern(contract, OfPattern::TestHelper(file))) => {
+                match super::test_helper(folder, &contract, &file) {
+                    Ok(wrote) => Ran {
+                        out: format!("{wrote}\n"),
+                        ..Ran::default()
+                    },
+                    Err(why) => refused(format!("{name}: {why}\n")),
+                }
+            }
         }
     }
 
     /// Runs the check `args`, the command line of the check, ask for in
     /// the folder the program was started in, and prints its summary: 0
-    /// conformant or recorded, 1 `non_conformant`, 3 inconclusive, 2
-    /// refused, with why on the standard error.
+    /// conformant, recorded or written, 1 `non_conformant` or broken in
+    /// the model, 3 inconclusive, 2 refused, with why on the standard
+    /// error.
     pub fn run(self, args: &[String]) -> ExitCode {
         let folder = match std::env::current_dir() {
             Ok(folder) => folder,
@@ -284,7 +353,8 @@ mod tests {
         assert!(usage.starts_with("Usage: cox --check <trace> [--history <file>]..."));
         assert!(usage.contains(
             "\n       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed \
-             <test>]... [--baseline-failed <test>]... [--baseline-passed]\n"
+             <test>]... [--baseline-failed <test>]... [--baseline-passed]\n       cox --check \
+             <contract> --model\n       cox --check <contract> --test-helper <file.ts>\n"
         ));
         assert_eq!(
             Program::COX_CHECK.usage(),
@@ -371,6 +441,45 @@ mod tests {
         };
         assert_eq!(result("order --mutation m survived"), Outcome::Survived);
         assert_eq!(result("--mutation m not_run order"), Outcome::NotRun);
+    }
+
+    #[test]
+    fn a_contract_of_a_pattern_is_asked_for_its_model_or_its_helper() {
+        assert_eq!(
+            parse(&args("order --model")),
+            Ok(Asked::Pattern("order".to_owned(), OfPattern::Model))
+        );
+        assert_eq!(
+            parse(&args("--test-helper test/retry.ts order")),
+            Ok(Asked::Pattern(
+                "order".to_owned(),
+                OfPattern::TestHelper("test/retry.ts".into())
+            ))
+        );
+        for (line, why) in [
+            (
+                "--model",
+                "name the contract --model or --test-helper is of",
+            ),
+            (
+                "order --test-helper",
+                "--test-helper is followed by the file to write",
+            ),
+            (
+                "order --model --test-helper a.ts",
+                "--model or --test-helper is asked, once",
+            ),
+            (
+                "order --model --holds x",
+                "--model and --test-helper take no other option",
+            ),
+            (
+                "order --baseline-passed --model",
+                "--model and --test-helper take no other option",
+            ),
+        ] {
+            assert_eq!(parse(&args(line)), Err(why.to_owned()), "{line}");
+        }
     }
 
     #[test]

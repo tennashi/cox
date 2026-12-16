@@ -1,4 +1,4 @@
-//! `check_trace` and `record_mutation`, on the order contract in a
+//! `check_trace`, `record_mutation` and `check_model`, on the order contract in a
 //! project of the test's own, and what `show_trace` tells of a check.
 
 use serde_json::json;
@@ -314,4 +314,23 @@ async fn a_mutations_result_is_recorded_in_the_contracts_evidence() {
         why.starts_with("what is asked does not fit the contract:\n- "),
         "{why}"
     );
+}
+
+#[tokio::test]
+async fn the_model_of_a_contract_of_no_pattern_is_not_tried() {
+    let project = project();
+    let (requests, shown) = unbounded_channel();
+    let answered = check_model(&json!({ "contract": "order" }), &project, &requests).await;
+    assert_eq!(
+        answered.unwrap_err(),
+        "what is asked does not fit the contract:\n- contracts/order.json names no `pattern`: \
+         only a contract of one has a model and a test helper"
+    );
+    let unnamed = check_model(&json!({}), &project, &requests).await;
+    assert_eq!(
+        unnamed.unwrap_err(),
+        "contract is required: a contract's name, as a string"
+    );
+    drop(requests);
+    assert_eq!(asked(shown), []);
 }

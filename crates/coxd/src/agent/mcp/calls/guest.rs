@@ -103,6 +103,7 @@ mod tests {
             "show_contract",
             "check_trace",
             "record_mutation",
+            "check_model",
             "mac_window_click",
             "android_tap",
             "no_such_tool",
