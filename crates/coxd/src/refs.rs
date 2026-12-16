@@ -11,7 +11,7 @@ use cox_core::address::percent_encoded;
 use cox_editor::map::vocabulary::Vocabulary;
 use serde::{Deserialize, Serialize};
 
-/// How many colours the Trace page has for places, as the Map page has:
+/// How many colours a trace has for places, as the Map page has:
 /// more places share them.
 const PLACES: usize = 8;
 

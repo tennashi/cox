@@ -238,14 +238,11 @@ fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_findin
     assert!(trace.steps[3].marks.contains(&crate::trace::Mark::Kept));
     assert!(trace.steps[6].marks.contains(&crate::trace::Mark::Breach));
     // The list's chip is the trace's verdict.
-    let glimpse = match crate::trace::listed(&project.0, None) {
-        crate::trace::Traces::Listed(listing) => listing
-            .traces
-            .into_iter()
-            .find(|listed| listed.name == "order/two-clients-unkept")
-            .map(|listed| listed.glance),
-        crate::trace::Traces::Same { .. } => None,
-    };
+    let listing = crate::trace::listed(&crate::named::Project::of(&project.0), |_| true);
+    let glimpse = listing
+        .into_iter()
+        .find(|listed| listed.name == "order/two-clients-unkept")
+        .map(|listed| listed.glance);
     let Some(crate::trace::Glance::Reads { check, .. }) = glimpse else {
         panic!("the trace is listed: {glimpse:?}");
     };

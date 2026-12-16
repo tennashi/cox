@@ -1,9 +1,9 @@
 //! The two sides a scenario of a pattern's contract is told from: the
 //! model, which says whether the design survives it, and the code, which
 //! says whether what was built does. Each is told by runs, and a run is
-//! of what happened in it, whatever its file is called, so that one row
-//! of the Traces page holds what is to be read together. The page of a
-//! trace itself leads to where its contract's page tells of it.
+//! of what happened in it, whatever its file is called. `show_trace` says
+//! both sides of what happened in a run, and the run's own view leads to
+//! where its contract's shows it.
 //!
 //! Nothing is judged again: a run's result is its own verdict, or its
 //! check's where that is stricter and stands still.
@@ -14,19 +14,7 @@ use serde::Serialize;
 use super::checked::{Check, Stands, contract_href};
 use super::drawn::{Judged, Sheet, Source};
 use crate::contract::OfPattern;
-use crate::pattern::{self, By, Checking, Figure, Met, Pattern, Search, Under};
-
-/// A contract of a pattern, with everything a run of it was of.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct OfContract {
-    /// As `show_contract` takes it.
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// The Contracts page's address of it, for the stage.
-    pub href: String,
-    pub scenarios: Vec<Paired>,
-}
+use crate::pattern::{self, By, Checking, Figure, Pattern, Search, Under};
 
 /// What happened in the runs of one row, and both sides' runs of it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -191,56 +179,49 @@ impl Ran {
 impl Beside {
     /// The run `ran` of the contract `of`, all of whose runs are `runs`.
     pub(super) fn of(of: &OfPattern, ran: &Ran, runs: Vec<Ran>) -> Option<Self> {
+        if !runs.iter().any(|one| one.run.trace == ran.run.trace) {
+            return None;
+        }
         let under = of.pattern.under(&ran.told, &ran.by);
         let at = under.as_ref().map_or_else(String::new, |under| {
             format!(":{}", percent_encoded(&under.target()))
         });
-        let mut paired = paired(&of.pattern, runs).into_iter();
         Some(Self {
             href: format!("{}{at}", contract_href(&of.name)),
             contract: of.name.clone(),
             under,
             on: ran.on,
-            paired: paired.find(|paired| paired.has(&ran.run.trace))?,
+            paired: paired(&of.pattern, &ran.told, runs),
         })
     }
 }
 
-/// The rows of `runs`, all of a contract of `pattern`: its scenarios in
-/// their order, then what is none of them. A run is of the row of what
-/// happened in it.
-pub(super) fn paired(pattern: &Pattern, runs: Vec<Ran>) -> Vec<Paired> {
+/// What both sides say of what happened in `told`, of `runs`, all of a
+/// contract of `pattern`.
+fn paired(pattern: &Pattern, told: &pattern::Told, runs: Vec<Ran>) -> Paired {
     let mut searches = pattern.searches();
     searches.extend(pattern.together(|_| false));
     let tools: Vec<String> = searches.iter().map(Search::tool).collect();
-    let mut rows: Vec<(Met, String, Vec<OfSide>, Vec<OfSide>)> = Vec::new();
-    for mut ran in runs {
+    let (mut model, mut code) = (Vec::new(), Vec::new());
+    for mut ran in runs.into_iter().filter(|ran| ran.told.met == told.met) {
         if let By::Model(tool) = &ran.by
             && !tool.as_ref().is_some_and(|tool| tools.contains(tool))
         {
             ran.run.doubt = Some(Doubt::Old);
         }
-        let at = rows.iter().position(|(met, ..)| *met == ran.told.met);
-        let at = at.unwrap_or_else(|| {
-            rows.push((ran.told.met, ran.told.happened, Vec::new(), Vec::new()));
-            rows.len() - 1
-        });
-        let (_, _, model, code) = &mut rows[at];
         match ran.on {
             Which::Model => model.push(ran.run),
             Which::Code => code.push(ran.run),
         }
     }
-    rows.sort_by_cached_key(|(met, ..)| (pattern.place_of(met).unwrap_or(usize::MAX), met.clone()));
-    let told = rows.into_iter().map(|(met, says, model, code)| Paired {
-        model: side(model).unwrap_or(match pattern.place_of(&met) {
+    Paired {
+        says: told.happened.clone(),
+        model: side(model).unwrap_or(match pattern.place_of(&told.met) {
             Some(_) => Side::NotRun,
             None => Side::NotAsked,
         }),
         code: side(code).unwrap_or(Side::NotRun),
-        says,
-    });
-    told.collect()
+    }
 }
 
 /// What `runs` come to together; none when there are none.
@@ -257,32 +238,4 @@ fn side(mut runs: Vec<OfSide>) -> Option<Side> {
             .or_else(|| counted.into_iter().find_map(|run| run.doubt)),
         runs,
     })
-}
-
-impl OfContract {
-    pub(super) fn of(of: &OfPattern, runs: Vec<Ran>) -> Self {
-        Self {
-            name: of.name.clone(),
-            title: of.pattern.title().map(str::to_owned),
-            href: contract_href(&of.name),
-            scenarios: paired(&of.pattern, runs),
-        }
-    }
-}
-
-impl Side {
-    fn runs(&self) -> &[OfSide] {
-        match self {
-            Self::Ran { runs, .. } => runs,
-            Self::NotRun | Self::NotAsked => &[],
-        }
-    }
-}
-
-impl Paired {
-    /// Whether the trace `name` is a run of either side.
-    fn has(&self, name: &str) -> bool {
-        let runs = self.model.runs().iter().chain(self.code.runs());
-        runs.into_iter().any(|run| run.trace == name)
-    }
 }

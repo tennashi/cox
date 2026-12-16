@@ -67,7 +67,7 @@ pub use self::drawn::{
     About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
     Noted, OfParty, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
-pub use self::sides::{Beside, Doubt, OfContract, OfSide, Paired, Side, Which};
+pub use self::sides::{Beside, Doubt, OfSide, Paired, Side, Which};
 use crate::contract::{EVIDENCE_BEFORE, OfPattern, Patternless, Unbound};
 use crate::named::{Project, stamp, stats, tagged};
 use crate::pattern;
@@ -78,46 +78,6 @@ use crate::shelf::{Holds, Home, Shelf, TRACES};
 const LENS: &str = ".lens.json";
 /// What an ITF trace's file ends in.
 const ITF: &str = ".itf.json";
-
-/// The Trace page's files, by their paths within it, built into Cox: the
-/// stage serves them at `cox://trace/`, the phone at `/trace/`.
-pub const PAGE: &[(&str, &[u8])] = &[
-    (
-        "plugin.json",
-        include_bytes!("../../cox/plugins/trace/plugin.json"),
-    ),
-    (
-        "index.html",
-        include_bytes!("../../cox/plugins/trace/index.html"),
-    ),
-    (
-        "trace.css",
-        include_bytes!("../../cox/plugins/trace/trace.css"),
-    ),
-    ("app.js", include_bytes!("../../cox/plugins/trace/app.js")),
-    ("list.js", include_bytes!("../../cox/plugins/trace/list.js")),
-    (
-        "timeline.js",
-        include_bytes!("../../cox/plugins/trace/timeline.js"),
-    ),
-    (
-        "detail.js",
-        include_bytes!("../../cox/plugins/trace/detail.js"),
-    ),
-    (
-        "sides.js",
-        include_bytes!("../../cox/plugins/trace/sides.js"),
-    ),
-    // The figure of a run of a pattern, the Contracts page's own.
-    (
-        "run.js",
-        include_bytes!("../../cox/plugins/contract/run.js"),
-    ),
-    (
-        "run.css",
-        include_bytes!("../../cox/plugins/contract/run.css"),
-    ),
-];
 
 /// How a trace and a lens are written, as the agent is told when it names
 /// a trace there is none of, or one that does not read.
@@ -240,7 +200,7 @@ What is judged is each request of the asking party, from the step it sends at to
 A trace in which several parties ask says a list of bindings, `"contract": [{...}, {...}]`, one for each party: each names its contract, its fact and its party, and no two the same three. Each is judged alone, and the trace's verdict is the strictest of theirs; a bound party that sends no request leaves the check inconclusive. A problem of a list says which binding, as `contract[1].view.of`. Two parties bound to one fact see each other's changes of it as unexplained, which is inconclusive: bind each to a fact of its own where it has one. One party bound to two facts sends a request about one of them at a time: its bindings' `events` tell which, so name each fact's steps apart, as `POST /orders k1` and `POST /orders k2`; a step that another binding of the party names is not this binding's request, and a step two of them name is refused.
 "#;
 
-/// What the Trace page, and `show_trace`, are told of one trace.
+/// What the Contracts page, and `show_trace`, are told of one trace.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Told {
@@ -256,6 +216,10 @@ pub enum Told {
         file: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         lens: Option<String>,
+        /// The contract whose folder it is in, as `show_contract` takes
+        /// it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contract: Option<String>,
         tag: String,
         problems: Vec<String>,
     },
@@ -266,6 +230,10 @@ pub enum Told {
         /// Its lens's file, likewise, of an ITF trace seen through one.
         #[serde(skip_serializing_if = "Option::is_none")]
         lens: Option<String>,
+        /// The contract whose folder it is in, as `show_contract` takes
+        /// it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contract: Option<String>,
         /// What the page gives back as `seen`, to be told the trace
         /// again only once a file it is told from changed.
         tag: String,
@@ -275,33 +243,6 @@ pub enum Told {
         beside: Option<Beside>,
         trace: Box<Trace>,
     },
-}
-
-/// What the Traces page is told of the project's traces.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Traces {
-    /// The page has the list as it is: `seen` was its tag.
-    Same {
-        tag: String,
-    },
-    Listed(Listing),
-}
-
-/// The project's traces, for the page's list.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Listing {
-    /// The project's name: its folder's.
-    pub project: String,
-    /// The contracts of a pattern that a trace is a run of, by name, with
-    /// those traces, each once.
-    pub contracts: Vec<OfContract>,
-    /// Every other trace, one that does not read among them.
-    pub traces: Vec<Listed>,
-    /// What the page gives back as `seen`, to be told the list again
-    /// only once a file of a trace, a lens, a check or a contract
-    /// changed.
-    pub tag: String,
 }
 
 /// One of the project's traces, glanced at.
@@ -361,31 +302,13 @@ pub fn any(folder: &Path) -> bool {
     })
 }
 
-/// The traces of the project in `folder`, each glanced at: the project's
-/// own by name, then each repository's; or `Same`, with no file read,
-/// when `seen` is the list's tag still, for the page to ask every few
-/// seconds.
-#[must_use]
-pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
-    let project = Project::of(folder);
-    let tag = tagged(stamped(&project, |_, _| true));
-    if seen == Some(tag.as_str()) {
-        return Traces::Same { tag };
-    }
-    let mut runs: BTreeMap<String, (OfPattern, Vec<sides::Ran>)> = BTreeMap::new();
-    let mut traces = Vec::new();
-    for named in &named(&project) {
-        let read = read(&project, named);
-        let check = check_of(&project, named, &read.hashed);
-        if let Some((of, ran)) = ran(&project, named, &read, check.as_ref()) {
-            let (_, runs) = runs
-                .entry(of.name.clone())
-                .or_insert_with(|| (of, Vec::new()));
-            runs.push(ran);
-            continue;
-        }
-        traces.push(Listed {
-            name: named.name.clone(),
+/// The traces of `project` that are in a folder `of` says yes to, each
+/// glanced at.
+pub(crate) fn listed(project: &Project, of: impl Fn(&Shelf) -> bool) -> Vec<Listed> {
+    let all = named(project).into_iter().filter(|named| of(&named.shelf));
+    all.map(|named| {
+        let read = read(project, &named);
+        Listed {
             file: project.shown(&named.file),
             lens: read.lens.as_deref().map(|lens| project.shown(lens)),
             glance: match read.sheet {
@@ -396,24 +319,17 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
                     verdict: sheet.verdict.map(|verdict| verdict.is),
                     steps: sheet.steps.len().saturating_sub(1),
                     made: sheet.about.made,
-                    check: check.map(|check| check.glimpse()),
+                    check: check_of(project, &named, &read.hashed).map(|check| check.glimpse()),
                 },
                 Err(problems) => Glance::Invalid {
                     problems: problems.len(),
                     first: problems.into_iter().next().unwrap_or_default(),
                 },
             },
-        });
-    }
-    let contracts = runs.into_values();
-    Traces::Listed(Listing {
-        project: project.name(),
-        contracts: contracts
-            .map(|(of, runs)| OfContract::of(&of, runs))
-            .collect(),
-        traces,
-        tag,
+            name: named.name,
+        }
     })
+    .collect()
 }
 
 /// The trace named `name` of the project in `folder`, read and drawn; or
@@ -441,11 +357,13 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     let name = named.name.clone();
     let file = project.shown(&named.file);
     let lens = read.lens.as_deref().map(|lens| project.shown(lens));
+    let contract = named.shelf.contract_named();
     match read.sheet {
         Err(problems) => Told::Invalid {
             name,
             file,
             lens,
+            contract,
             tag,
             problems,
         },
@@ -464,6 +382,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 name,
                 file,
                 lens,
+                contract,
                 tag,
                 beside,
                 trace: Box::new(trace),
@@ -498,7 +417,9 @@ fn beside(project: &Project, all: &[Named], of: &OfPattern, ran: &sides::Ran) ->
 /// Every run of the contract `name`, as `show_contract` takes it: those
 /// in its folder.
 fn runs_of(project: &Project, all: &[Named], name: &str) -> Vec<sides::Ran> {
-    let runs = (all.iter()).filter(|named| named.form == FileForm::Cox && named.is_run_of(name));
+    let runs = (all.iter()).filter(|named| {
+        named.form == FileForm::Cox && named.shelf.contract_named().as_deref() == Some(name)
+    });
     let runs = runs.filter_map(|named| {
         let read = read(project, named);
         let check = check_of(project, named, &read.hashed);
@@ -517,7 +438,7 @@ pub(crate) fn runs_told(project: &Project, name: &str) -> Vec<pattern::Ran> {
 
 /// Where the stage opens the trace `name`.
 pub(crate) fn href(name: &str) -> String {
-    format!("cox://trace/#{}", percent_encoded(name))
+    format!("cox://contract/#trace/{}", percent_encoded(name))
 }
 
 /// Which side the trace `name`, as [`names`] has it, tells of: a run of a
@@ -667,21 +588,6 @@ struct Named {
     shelf: Shelf,
     /// That another file is a trace of the same name, if one is.
     clash: Option<String>,
-}
-
-impl Named {
-    /// Whether it is in the folder of the contract `name`, as
-    /// `show_contract` takes it.
-    fn is_run_of(&self, name: &str) -> bool {
-        let contract = self.shelf.contract();
-        contract.is_some_and(|contract| match &self.shelf.repository {
-            Some(repository) => name
-                .strip_prefix(repository.as_str())
-                .and_then(|name| name.strip_prefix('/'))
-                .is_some_and(|name| name == contract),
-            None => name == contract,
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

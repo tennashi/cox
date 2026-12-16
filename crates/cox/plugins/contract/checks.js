@@ -4,7 +4,7 @@
 // what came of it, or that it was not run.
 
 import { excerpt, source } from "./code.js";
-import { count, el, link, onStage } from "./detail.js";
+import { count, el, link } from "./detail.js";
 import * as folds from "./folds.js";
 import { coded } from "./run.js";
 import { chips, said } from "./world.js";
@@ -72,7 +72,7 @@ function tested(pattern, scenario, run) {
       el("section", "", el("h5", "", "What the test did"), el("p", "", ...coded(test.did)), ...did.map(excerpt)),
       saw.length || told ? el("section", "", el("h5", "", `How ${pattern.server} reacted`), told ? el("p", "", ...coded(test.saw)) : null, ...saw.map(excerpt)) : null,
     ),
-    onStage && run?.on === "code" ? el("p", "", link({ text: "Open the trace", href: run.href })) : null,
+    run?.on === "code" ? el("p", "", link({ text: "Open this run's timeline", href: run.href })) : null,
   );
 }
 

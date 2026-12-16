@@ -11,6 +11,7 @@ import { el, links } from "./detail.js";
 import * as folds from "./folds.js";
 import * as properties from "./properties.js";
 import { coded } from "./run.js";
+import * as runs from "./runs.js";
 import * as world from "./world.js";
 
 export { forget, pick } from "./properties.js";
@@ -109,6 +110,7 @@ export function draw(told, at) {
     properties.draw(pattern),
     world.draw(pattern),
     ran(pattern),
+    runs.part(told.runs),
     el("section", "part", sources(told)),
   ];
 }

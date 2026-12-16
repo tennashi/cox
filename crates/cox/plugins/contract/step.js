@@ -1,4 +1,4 @@
-// The words of the Traces page: what a verdict, a mark and a cell are
+// The words of a trace: what a verdict, a mark and a cell are
 // called, the bar and the banner above a trace, and the detail of the
 // step chosen, fact by fact: the truth's value first, then what each
 // actor believes of that fact right under it, so that a gap reads down
@@ -6,14 +6,8 @@
 //
 // Nothing here judges the trace: each word is the one coxd's JSON says.
 
-const onStage = location.protocol === "cox:";
-
-export function el(tag, cls, ...kids) {
-  const made = document.createElement(tag);
-  if (cls) made.className = cls;
-  for (const kid of kids) if (kid !== null && kid !== undefined && kid !== "") made.append(kid);
-  return made;
-}
+import { bar, el, goes, opens } from "./detail.js";
+import { hashOf } from "./place.js";
 
 // A step's name with the places it may break at. An action's name out
 // of a model, as `clientSendRetry` or `client_send_retry`, is one word
@@ -139,25 +133,14 @@ export function sentence(cell, who) {
 }
 
 function link(see) {
-  const where = onStage && see.href ? el("a", "see", see.text) : el("span", "see", see.text);
-  if (where.tagName === "A") goes(where, see.href);
+  const where = opens(see.href) ? goes(el("a", "see", see.text), see.href) : el("span", "see", see.text);
   return see.missing ? el("span", "see-missing", where, el("i", "", " not on the map")) : where;
 }
 
-function goes(a, href) {
-  a.href = href;
-  // Another page of the stage opens on its own tab, and this one stays
-  // as it is read. A file's link is the stage's to open.
-  if (!href.startsWith("cox://open/")) a.target = "_blank";
-}
-
-/** A contract's name, a link to the Contracts page at it on the stage. */
-export function contractNamed(name, href) {
+/** A contract's name, a link to it. */
+function contractNamed(name, href) {
   const named = el("b", "", name);
-  if (!onStage || !href) return named;
-  const a = el("a", "contract", named);
-  goes(a, href);
-  return a;
+  return opens(href) ? goes(el("a", "contract", named), href) : named;
 }
 
 function links(all) {
@@ -168,9 +151,6 @@ function links(all) {
 }
 
 const besideAt = document.getElementById("beside");
-const titleAt = document.getElementById("title");
-const sep = document.getElementById("sep");
-const about = document.getElementById("about");
 const banner = document.getElementById("verdict");
 const checkAt = document.getElementById("check");
 const pane = document.getElementById("dt");
@@ -178,23 +158,15 @@ const grip = document.getElementById("grip");
 const sum = document.getElementById("sum");
 const body = document.getElementById("body");
 
-// The bar's words: the title of what is shown, and what is known of it.
-export function bar(title, facts = []) {
-  titleAt.textContent = title ?? "";
-  sep.hidden = !title;
-  about.replaceChildren(...facts.filter(Boolean).map((fact) => el("span", "said", fact)));
-}
-
 // The line above the banner of a trace that is a run of a contract's
-// scenario: the contract, the property and the scenario, as one way back
-// to where the contract shows it.
+// scenario: the property and the scenario, as the way to where the
+// contract shows it.
 export function beside(told) {
-  besideAt.hidden = !told;
-  if (!told) return;
-  const names = [told.contract, told.property, told.scenario].filter(Boolean);
-  const line = el(onStage ? "a" : "span", "", ...names.flatMap((name, n) => [n ? el("span", "sep", "›") : null, el("code", "", name)]));
-  if (onStage) goes(line, told.href);
-  besideAt.replaceChildren("Contract ", line);
+  besideAt.hidden = !told?.property;
+  if (!told?.property) return;
+  const names = [told.property, told.scenario].filter(Boolean);
+  const line = el("a", "", ...names.flatMap((name, n) => [n ? el("span", "sep", "›") : null, el("code", "", name)]));
+  besideAt.replaceChildren("Shown under ", goes(line, told.href));
 }
 
 // The bar and the banner of a trace: its verdict in a word, why, and
@@ -204,7 +176,7 @@ export function head(told, goTo, headline = null) {
   const trace = told.trace;
   const said = trace.about ?? {};
   const commit = said.commit ? el("code", "", said.commit) : null;
-  bar(trace.title, [formWord(trace.form), sourceWord(said.source), commit]);
+  bar(trace.title, [formWord(trace.form), sourceWord(said.source), commit], told.contract && { name: told.contract, hash: hashOf("contract", told.contract) });
 
   const verdict = trace.verdict;
   const key = verdict?.is ?? "none";
@@ -278,9 +250,13 @@ function checked(check, goTo) {
   checkAt.replaceChildren(...parts.filter(Boolean));
 }
 
+// Opens the drawer a narrow page has the detail in, or shuts it; whether
+// it was open.
 export function fold(open) {
+  const was = pane.classList.contains("open");
   pane.classList.toggle("open", open ?? !pane.classList.contains("open"));
   grip.setAttribute("aria-expanded", String(pane.classList.contains("open")));
+  return was;
 }
 grip.addEventListener("click", () => fold());
 

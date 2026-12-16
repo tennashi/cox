@@ -130,7 +130,6 @@ fn a_checks_file_is_no_trace() {
     let project = checked_project();
     let names: Vec<String> = project
         .listing()
-        .traces
         .into_iter()
         .map(|trace| trace.name)
         .collect();
@@ -144,7 +143,7 @@ fn a_checks_file_is_no_trace() {
         &checked::text(&Written::One(a_check())),
     );
     assert!(!any(&alone.0));
-    assert_eq!(alone.listing().traces, []);
+    assert_eq!(alone.listing(), []);
     assert!(matches!(
         told(&alone.0, "order.check", None),
         Told::Missing { .. }
@@ -877,8 +876,7 @@ fn how_a_binding_is_written_says_both_ways_a_fault_is_told() {
 }
 
 fn glimpsed(project: &Project, name: &str) -> Option<Glimpse> {
-    let listing = project.listing();
-    let listed = listing.traces.into_iter().find(|one| one.name == name);
+    let listed = project.listing().into_iter().find(|one| one.name == name);
     match listed.expect("the trace is listed").glance {
         Glance::Reads { check, .. } => check,
         Glance::Invalid { .. } => panic!("{name} does not read"),
@@ -898,27 +896,20 @@ fn the_list_says_each_traces_check_beside_its_own_verdict() {
     );
     assert_eq!(glimpsed(&project, "lease"), None);
     let listing = serde_json::to_value(project.listing()).unwrap();
-    let order = &listing["traces"][1];
+    let order = &listing[1];
     // The trace's own verdict stays its own.
     assert_eq!(order["verdict"], "conformant");
     assert_eq!(
         order["check"],
         json!({ "is": "non_conformant", "stands": { "is": "current" } })
     );
-    assert_eq!(listing["traces"][0]["check"], Value::Null);
+    assert_eq!(listing[0]["check"], Value::Null);
 
-    // A page that has the list is told it again once the contract
-    // changed, and the check is out of date.
-    let tag = project.listing().tag;
-    assert_eq!(
-        listed(&project.0, Some(&tag)),
-        Traces::Same { tag: tag.clone() }
-    );
+    // Once the contract changed, the check is out of date.
     project.write(
         "contracts/order/contract.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
-    assert_ne!(project.listing().tag, tag);
     assert_eq!(
         glimpsed(&project, "order/lost"),
         Some(Glimpse {

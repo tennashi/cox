@@ -100,18 +100,13 @@ struct Own {
     any: fn(&Path) -> bool,
 }
 
-/// Those pages, in the order of their buttons: the Map, Traces and
+/// Those pages, in the order of their buttons: the Map and
 /// Contracts.
-const OWN: [Own; 3] = [
+const OWN: [Own; 2] = [
     Own {
         name: "map",
         icon: Icon::Map,
         any: |folder| !coxd::map::list(folder).is_empty(),
-    },
-    Own {
-        name: "trace",
-        icon: Icon::Trace,
-        any: coxd::trace::any,
     },
     Own {
         name: "contract",
@@ -727,12 +722,14 @@ mod tests {
         // A file of evidence alone is no contract.
         write("contracts/order/evidence.json", "{}");
         assert_eq!(owned(&project), [] as [&str; 0]);
+        // A trace that is no contract's is on the Contracts page too.
+        write("traces/outage.json", "{}");
+        assert_eq!(owned(&project), ["contract"]);
+        std::fs::remove_file(project.join("traces/outage.json")).unwrap();
         write("contracts/order/contract.json", "{}");
         assert_eq!(owned(&project), ["contract"]);
-        write("traces/order.json", "{}");
-        assert_eq!(owned(&project), ["trace", "contract"]);
         write("maps/use.json", "{}");
-        assert_eq!(owned(&project), ["map", "trace", "contract"]);
+        assert_eq!(owned(&project), ["map", "contract"]);
 
         // A tab of a page shows its button with no file of it, and no
         // other tab does.
@@ -743,6 +740,6 @@ mod tests {
         ];
         assert_eq!(shown_of(&[], &tabs), ["contract"]);
         assert_eq!(shown_of(&["map"], &tabs), ["map", "contract"]);
-        assert_eq!(shown_of(&["trace"], &[]), ["trace"]);
+        assert_eq!(shown_of(&["contract"], &[]), ["contract"]);
     }
 }

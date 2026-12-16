@@ -1175,7 +1175,7 @@ fn a_repositorys_trace_is_checked_against_its_repositorys_contract() {
     );
     let written = "directories/shop/contracts/order/runs/commit-lost.check.json";
     assert_eq!(checked.wrote, [wrote(written, true)]);
-    // The Traces page links the contract to the Contracts page, by the
+    // The trace is drawn with a link to the contract, by the
     // name that page has it under.
     let check = project.drawn("shop/order/commit-lost").check.unwrap();
     assert_eq!(
@@ -1863,7 +1863,7 @@ fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
     assert_eq!(met[0].trace.text, "order/lost-answer");
     assert_eq!(
         met[0].trace.href.as_deref(),
-        Some("cox://trace/#order%2Flost-answer:7")
+        Some("cox://contract/#trace/order%2Flost-answer:7")
     );
     assert_eq!((met[0].step, &met[0].stands), (Some(7), &Stands::Current));
     assert!(
@@ -1903,7 +1903,7 @@ fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
     assert_eq!(met[0].step, None);
     assert_eq!(
         met[0].trace.href.as_deref(),
-        Some("cox://trace/#order%2Flost-answer")
+        Some("cox://contract/#trace/order%2Flost-answer")
     );
     assert!(matches!(met[0].stands, Stands::Stale { trace: true, .. }));
 
@@ -1914,7 +1914,7 @@ fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
     assert_eq!(decided.summary.cells.undecided_met, 0);
 }
 
-/// Writes what the Traces page is told of the order runs once checked,
+/// Writes what the Contracts page is told of the order runs once checked,
 /// and of their list, for the page's author to draw from without a Cox
 /// running:
 ///
@@ -1962,7 +1962,7 @@ fn dump_what_the_page_is_told_of_checked_traces() {
         write(name, &format!("{name}.json"));
     }
     let list = |file: &str| {
-        let listed = crate::trace::listed(&project.0, None);
+        let listed = crate::contract::listed(&project.0, None);
         let json = serde_json::to_string_pretty(&listed).unwrap();
         std::fs::write(into.join(file), json).unwrap();
     };

@@ -113,12 +113,20 @@ pub const PAGE: &[(&str, &[u8])] = &[
         include_bytes!("../../cox/plugins/contract/index.html"),
     ),
     (
+        "page.css",
+        include_bytes!("../../cox/plugins/contract/page.css"),
+    ),
+    (
         "contract.css",
         include_bytes!("../../cox/plugins/contract/contract.css"),
     ),
     (
         "pattern.css",
         include_bytes!("../../cox/plugins/contract/pattern.css"),
+    ),
+    (
+        "trace.css",
+        include_bytes!("../../cox/plugins/contract/trace.css"),
     ),
     (
         "run.css",
@@ -129,8 +137,20 @@ pub const PAGE: &[(&str, &[u8])] = &[
         include_bytes!("../../cox/plugins/contract/app.js"),
     ),
     (
+        "place.js",
+        include_bytes!("../../cox/plugins/contract/place.js"),
+    ),
+    (
         "list.js",
         include_bytes!("../../cox/plugins/contract/list.js"),
+    ),
+    (
+        "runs.js",
+        include_bytes!("../../cox/plugins/contract/runs.js"),
+    ),
+    (
+        "contract.js",
+        include_bytes!("../../cox/plugins/contract/contract.js"),
     ),
     (
         "folds.js",
@@ -147,10 +167,6 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "properties.js",
         include_bytes!("../../cox/plugins/contract/properties.js"),
-    ),
-    (
-        "run.js",
-        include_bytes!("../../cox/plugins/contract/run.js"),
     ),
     (
         "checks.js",
@@ -187,6 +203,22 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "detail.js",
         include_bytes!("../../cox/plugins/contract/detail.js"),
+    ),
+    (
+        "run.js",
+        include_bytes!("../../cox/plugins/contract/run.js"),
+    ),
+    (
+        "trace.js",
+        include_bytes!("../../cox/plugins/contract/trace.js"),
+    ),
+    (
+        "timeline.js",
+        include_bytes!("../../cox/plugins/contract/timeline.js"),
+    ),
+    (
+        "step.js",
+        include_bytes!("../../cox/plugins/contract/step.js"),
     ),
 ];
 
@@ -340,10 +372,13 @@ pub enum Told {
         /// repository or what is kept of the Map changed.
         tag: String,
         contract: Box<Contract>,
+        /// Every trace in its folder: the runs of the code, then those of
+        /// its model.
+        runs: Vec<crate::trace::Listed>,
     },
 }
 
-/// What the Contracts page is told of the project's contracts.
+/// What the Contracts page is told of the project's contracts and traces.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Contracts {
@@ -354,14 +389,17 @@ pub enum Contracts {
     Listed(Listing),
 }
 
-/// The project's contracts, for the page's list.
+/// The project's contracts and its single traces, for the page's list.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Listing {
     /// The project's name: its folder's.
     pub project: String,
     pub contracts: Vec<Listed>,
+    /// The traces that no contract's page has: those of `traces`, and
+    /// those of a contract's folder with no contract in it.
+    pub traces: Vec<crate::trace::Listed>,
     /// What the page gives back as `seen`, to be told the list again
-    /// only once a file of a contract or of evidence changed.
+    /// only once a file of a contract, of evidence or of a trace changed.
     pub tag: String,
 }
 
@@ -399,16 +437,16 @@ pub enum Glance {
     },
 }
 
-/// Whether the project in `folder` has a contract: a look at its
-/// folders' names, with no file read, for the stage's bar to ask every
-/// few seconds.
+/// Whether the project in `folder` has a contract or a trace: a look at
+/// its folders' names, with no file read, for the stage's bar to ask
+/// every few seconds.
 #[must_use]
 pub fn any(folder: &Path) -> bool {
-    !named(&Project::of(folder)).is_empty()
+    !named(&Project::of(folder)).is_empty() || crate::trace::any(folder)
 }
 
-/// The contracts of the project in `folder`, each glanced at: the
-/// project's own by name, then each repository's; or `Same`, with no
+/// The contracts of the project in `folder` and its single traces, each
+/// glanced at: the project's own by name, then each repository's; or `Same`, with no
 /// file read, when `seen` is the list's tag still, for the page to ask
 /// every few seconds. No Git is run, and nothing of the Map is read.
 #[must_use]
@@ -423,7 +461,12 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
     if seen == Some(tag.as_str()) {
         return Contracts::Same { tag };
     }
-    let contracts = named(&project)
+    let all = named(&project);
+    let traces = crate::trace::listed(&project, |shelf| {
+        let home = shelf.home();
+        home.is_none_or(|home| all.iter().all(|named| named.home != home))
+    });
+    let contracts = all
         .iter()
         .map(|named| Listed {
             name: named.name.clone(),
@@ -435,6 +478,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
     Contracts::Listed(Listing {
         project: project.name(),
         contracts,
+        traces,
         tag,
     })
 }
@@ -639,6 +683,9 @@ pub(crate) fn told_in(
             evidence: evidence_file,
             tag,
             contract: Box::new(contract),
+            runs: crate::trace::listed(&project, |shelf| {
+                shelf.home().as_ref() == Some(&named.home)
+            }),
         },
         map_wanted,
     }

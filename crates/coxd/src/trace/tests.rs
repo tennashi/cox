@@ -61,7 +61,7 @@ impl Project {
         observed(&self.of(), name).map(|seen| seen.first().clone())
     }
 
-    fn listing(&self) -> Listing {
+    fn listing(&self) -> Vec<Listed> {
         listing_of(&self.0)
     }
 
@@ -80,13 +80,9 @@ impl Project {
     }
 }
 
-/// The traces of the project in `folder`, as a page that has none is
-/// told them.
-fn listing_of(folder: &Path) -> Listing {
-    match listed(folder, None) {
-        Traces::Listed(listing) => listing,
-        Traces::Same { tag } => panic!("a page that has no list has the list {tag}"),
-    }
+/// Every trace of the project in `folder`.
+fn listing_of(folder: &Path) -> Vec<Listed> {
+    listed(&crate::named::Project::of(folder), |_| true)
 }
 
 /// `fixture` with `edit` made to it.
@@ -384,7 +380,6 @@ fn an_itf_trace_is_titled_as_it_describes_itself_unless_a_tool_stamped_that() {
     ]);
     let titles: Vec<(String, String)> = project
         .listing()
-        .traces
         .into_iter()
         .map(|listed| match listed.glance {
             Glance::Reads { title, .. } => (listed.name, title),
@@ -838,7 +833,6 @@ fn no_trace_is_conformant_unless_its_file_says_so() {
     assert_eq!(broken.steps[2].marks, [Mark::Commit, Mark::Verdict]);
     let verdicts: Vec<(String, Option<Judged>)> = project
         .listing()
-        .traces
         .into_iter()
         .map(|listed| match listed.glance {
             Glance::Reads { verdict, .. } => (listed.name, verdict),
@@ -861,7 +855,7 @@ fn no_trace_is_conformant_unless_its_file_says_so() {
 fn a_project_lists_its_traces_and_its_repositories() {
     let project = Project::new();
     assert!(!any(&project.0));
-    assert_eq!(project.listing().traces, []);
+    assert_eq!(project.listing(), []);
     project.write("traces/order.lens.json", LENS);
     project.write("traces/notes.md", "Not a trace.");
     assert!(!any(&project.0), "a lens alone is no trace");
@@ -872,13 +866,8 @@ fn a_project_lists_its_traces_and_its_repositories() {
     project.write("directories/shop/traces/order-commit-lost.json", ORDER);
     assert!(any(&project.0));
 
-    let listing = project.listing();
     assert_eq!(
-        listing.project,
-        project.0.file_name().unwrap().to_str().unwrap()
-    );
-    assert_eq!(
-        listing.traces,
+        project.listing(),
         [
             Listed {
                 name: "lease-takeover".to_owned(),
@@ -938,49 +927,11 @@ fn a_project_lists_its_traces_and_its_repositories() {
 }
 
 #[test]
-fn a_page_that_has_the_list_is_told_it_again_only_once_a_file_changed() {
-    let project = Project::with(&[("traces/order.itf.json", ITF), ("traces/wrong.json", "{}")]);
-    let listing = project.listing();
-    assert_eq!(
-        listed(&project.0, Some(&listing.tag)),
-        Traces::Same {
-            tag: listing.tag.clone()
-        }
-    );
-    assert_eq!(
-        listed(&project.0, Some("another")),
-        Traces::Listed(project.listing())
-    );
-    let listed_again = |seen: &str| match listed(&project.0, Some(seen)) {
-        Traces::Listed(listing) => listing,
-        Traces::Same { tag } => panic!("the list is the same still: {tag}"),
-    };
-    // A trace changed, then a lens came.
-    project.write("traces/wrong.json", "{ }");
-    let rewritten = listed_again(&listing.tag);
-    assert_ne!(rewritten.tag, listing.tag);
-    assert_eq!(
-        rewritten.traces[1].glance,
-        Glance::Invalid {
-            problems: 1,
-            first: "missing field `title` at line 1 column 3".to_owned(),
-        }
-    );
-    project.write("traces/order.lens.json", LENS);
-    let lensed = listed_again(&rewritten.tag);
-    assert_ne!(lensed.tag, rewritten.tag);
-    assert_eq!(
-        lensed.traces[0].lens.as_deref(),
-        Some("traces/order.lens.json")
-    );
-}
-
-#[test]
 fn two_files_that_are_traces_of_one_name_are_one_that_does_not_read() {
     let project = Project::with(&[("traces/order.json", ORDER), ("traces/order.itf.json", ITF)]);
     let listing = project.listing();
-    assert_eq!(listing.traces.len(), 1);
-    assert_eq!(listing.traces[0].name, "order");
+    assert_eq!(listing.len(), 1);
+    assert_eq!(listing[0].name, "order");
     assert_eq!(
         project.problems("order"),
         ["two traces are named order: order.json and order.itf.json"]
@@ -1172,7 +1123,7 @@ fn a_chat_in_a_worktree_has_its_repositorys_traces_as_the_worktree_has_them() {
     let worktree = project.0.join("worktrees/shop/fix-retry");
 
     let names = |folder: &Path| -> Vec<String> {
-        let traces = listing_of(folder).traces.into_iter();
+        let traces = listing_of(folder).into_iter();
         traces.map(|listed| listed.name).collect()
     };
     assert_eq!(names(&project.0), ["order", "shop/lease-takeover"]);
@@ -1278,22 +1229,7 @@ fn the_traces_the_configuration_documents_read_as_it_says() {
     assert_eq!(through.verdict.unwrap().is, Judged::Conformant);
 }
 
-#[test]
-fn the_page_is_the_files_of_its_folder() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/trace");
-    let mut files: Vec<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        // The figure of a run is a file of the Contracts page's folder.
-        .chain(["run.js".into(), "run.css".into()])
-        .collect();
-    files.sort();
-    let mut page: Vec<&str> = PAGE.iter().map(|(file, _)| *file).collect();
-    page.sort_unstable();
-    assert_eq!(files, page);
-}
-
-/// Writes what the Trace page is told of the fixtures, as JSON, into the
+/// Writes what the Contracts page is told of the fixtures, as JSON, into the
 /// folder `COX_TRACE_DUMP` names, for drawing the page with no Cox
 /// running:
 ///
@@ -1323,7 +1259,7 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
         ("maps/use.json", MAP),
     ]);
     let alone = Project::with(&[("traces/order-alone.itf.json", ITF)]);
-    write(&into, "listing.json", &listed(&project.0, None));
+    write(&into, "listing.json", &project.listing());
     for name in ["order-commit-lost", "lease-takeover", "order", "broken"] {
         write(
             &into,
