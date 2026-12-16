@@ -396,6 +396,10 @@ pub struct Record<F> {
     /// was not run and of which nothing was said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<Baseline>,
+    /// Of a mutation: the change that was made to the code, as a
+    /// unified diff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
     pub fresh: Fresh,
 }
 
@@ -1121,6 +1125,7 @@ fn records<F: Copy>(
                 caught: of_fail(true),
                 missed: of_fail(false),
                 baseline,
+                diff: record.diff.clone(),
                 fresh: drawing.facts.of(
                     record,
                     drawing.watch,

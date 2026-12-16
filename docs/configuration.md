@@ -36,7 +36,7 @@ own, which a CI image builds without what the window needs. See
 
 ```sh
 cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
-cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... [--baseline-passed]
+cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... [--baseline-passed] [--diff <file>]
 cox --check <contract> --model
 cox --check <contract> --test-helper <file.ts>
 ```
@@ -1916,6 +1916,11 @@ the record has no `already_failing`, and the page and `show_contract`
 say of it that the baseline was not told. No count changes with what is
 said of the baseline.
 
+`--diff <file>` keeps in the record what was changed to break the guard,
+as `git diff` prints it, and the page shows it with the result. A file
+with no hunk of a diff in it is refused. The tool takes the text itself,
+as `diff`.
+
 | Exit status | Meaning |
 | --- | --- |
 | 0 | `conformant`, a mutation's result recorded, a test helper written, or a model no fault broke. |
@@ -2141,6 +2146,7 @@ two branches merge:
 | `verdict` | For a rule, an invariant or a way out: `conformant`, `non_conformant` or `inconclusive`. |
 | `result`, `failed` | For a mutation: `killed`, `survived` or `not_run`, and the tests that failed with the guard broken. |
 | `already_failing` | For a mutation whose tests were also run without the break: the tests that failed both times, `[]` for none. They are not in `failed`, and are no evidence of the mutation. Without the key, the baseline was not told. A Cox older than this key does not read a record that has it: it tells the record as one that does not read, and the other records still count. |
+| `diff` | For a mutation: the change that broke the guard, as a unified diff. The page shows it with the result. A Cox older than this key does not read a record that has it, as with `already_failing`. |
 | `commit`, `dirty` | The commit the check ran at. `"dirty": true` says that it ran on changes that were not committed. |
 | `test`, `trace`, `by` | Where the record is from: the test, a trace of `traces` by name, and the tool. |
 | `at`, `reason` | When, as an RFC 3339 date, and why the record says what it says. |

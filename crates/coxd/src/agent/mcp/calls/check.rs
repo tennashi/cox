@@ -87,8 +87,9 @@ pub(super) fn record_mutation_tool() -> Value {
             test that fails without the break too is no evidence of the mutation, so it \
             is recorded apart, and `killed` by such tests alone is refused, with nothing \
             written. Without `baseline_failed` the record says that the baseline was not \
-            told. Replaces the record of that mutation \
-            `cox check` wrote before, and leaves every other record as it is.",
+            told. Give the change that broke the guard as `diff`, what `git diff` prints \
+            with it made: the record keeps it, and the page shows it. Replaces the record of \
+            that mutation `cox check` wrote before, and leaves every other record as it is.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -115,6 +116,11 @@ pub(super) fn record_mutation_tool() -> Value {
                     "description": "The tests that failed with the mutation not applied: \
                         `[]` when the tests were run so and none failed. Leave it out when \
                         they were not run so.",
+                },
+                "diff": {
+                    "type": "string",
+                    "description": "The change that broke the guard, as a unified diff: its \
+                        text, as `git diff` prints it.",
                 },
             },
             "required": ["contract", "mutation", "result"],
@@ -241,6 +247,11 @@ pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<Str
         baseline: match arguments.get(BASELINE_FAILED) {
             None | Some(Value::Null) => Baseline::NotTold,
             Some(_) => Baseline::Told(strings(arguments, BASELINE_FAILED)?),
+        },
+        diff: match arguments.get("diff") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(diff)) => Some(diff.clone()),
+            Some(_) => return Err("diff is to be a string: the text of a unified diff".to_owned()),
         },
     };
     let folder = cwd.to_owned();

@@ -302,6 +302,7 @@ impl Bound {
             said: Said::Verdict(is),
             failed: Vec::new(),
             baseline: Baseline::NotTold,
+            diff: None,
             trace: Some(trace.to_owned()),
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,
@@ -358,13 +359,15 @@ impl Bound {
     /// # Errors
     ///
     /// When the contract has no such mutation: the mutations it has.
-    /// When it is said killed by tests that all failed without it.
+    /// When it is said killed by tests that all failed without it, or
+    /// `diff` is no unified diff.
     pub fn mutation(
         &self,
         id: &str,
         result: Outcome,
         failed: &[String],
         baseline: &Baseline,
+        diff: Option<&str>,
         stamp: &Stamp,
     ) -> Result<New, String> {
         if !matches!(self.table.item(id), Some(Item::Mutation(_))) {
@@ -381,6 +384,12 @@ impl Bound {
                     [] => "none".to_owned(),
                     all => all.join(", "),
                 }
+            ));
+        }
+        if diff.is_some_and(|diff| !diff.lines().any(|line| line.starts_with("@@ "))) {
+            return Err(format!(
+                "the diff of {id} is no unified diff, as no line of it begins with `@@`: give what \
+                 `git diff` prints with the guard broken"
             ));
         }
         let (failed, baseline) = match baseline {
@@ -406,6 +415,7 @@ impl Bound {
             said: Said::Result(result),
             failed,
             baseline,
+            diff: diff.map(str::to_owned),
             trace: None,
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,

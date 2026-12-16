@@ -1279,6 +1279,9 @@ fn mutation_said(contract: &Contract, mutation: &Mutation) -> String {
             "\n- {earlier}{}",
             record_said(record, outcome_word, untold)
         );
+        if let Some(diff) = &record.diff {
+            let _ = write!(text, "\n  - the change:\n```diff\n{}\n```", diff.trim_end());
+        }
     }
     if !mutation.watches.is_empty() {
         let _ = write!(

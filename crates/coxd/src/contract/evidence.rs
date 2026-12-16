@@ -62,6 +62,9 @@ pub(super) struct Record {
     /// Of a mutation's result: which of the tests that failed under it
     /// failed without it too.
     pub baseline: Baseline,
+    /// Of a mutation's result: the change that was made to the code, as
+    /// a unified diff.
+    pub diff: Option<String>,
     /// Whether it is the last its check wrote for its target (see
     /// [`mark_current`]).
     pub current: bool,
@@ -134,6 +137,7 @@ struct RecordSaid {
     #[serde(default)]
     dirty: bool,
     at: Option<String>,
+    diff: Option<String>,
 }
 
 /// Reads the evidence `text` says of the contract `table`.
@@ -192,6 +196,9 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
             };
             let mutation = matches!(target, Item::Mutation(_));
             let what = match (said.verdict, said.result, mutation) {
+                (Some(_), None, false) if said.diff.is_some() => {
+                    Err("says a `diff`, which is a mutation's")
+                }
                 (Some(verdict), None, false) => Ok(Said::Verdict(verdict)),
                 (None, Some(result), true) => Ok(Said::Result(result)),
                 (Some(_), Some(_), _) => Err("says a `verdict` and a `result`: one of them"),
@@ -221,6 +228,7 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
                         .already_failing
                         .clone()
                         .map_or(Baseline::NotTold, Baseline::Told),
+                    diff: said.diff.clone(),
                     current: false,
                     when,
                 }),
@@ -313,6 +321,8 @@ pub(crate) struct New {
     pub failed: Vec<String>,
     /// Of a mutation's result: those that failed without it too.
     pub baseline: Baseline,
+    /// Of a mutation's result: the change that was made to the code.
+    pub diff: Option<String>,
     pub trace: Option<String>,
     pub commit: Option<String>,
     pub dirty: bool,
@@ -393,8 +403,10 @@ impl New {
         }
         keys.push(("at", Value::from(at).to_string()));
         keys.push(("by", Value::from(BY).to_string()));
-        if let Some(reason) = &self.reason {
-            keys.push(("reason", Value::from(reason.as_str()).to_string()));
+        for (key, text) in [("reason", &self.reason), ("diff", &self.diff)] {
+            if let Some(text) = text {
+                keys.push((key, Value::from(text.as_str()).to_string()));
+            }
         }
         let keys: Vec<String> = keys
             .into_iter()

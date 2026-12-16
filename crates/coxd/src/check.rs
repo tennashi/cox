@@ -61,6 +61,9 @@ pub struct MutationAsked {
     pub failed: Vec<String>,
     /// The tests that failed without it.
     pub baseline: Baseline,
+    /// The change that was made to the code, as a unified diff, if it is
+    /// to be kept.
+    pub diff: Option<String>,
 }
 
 /// What a check found and wrote. Its `Display` is the summary the
@@ -798,6 +801,7 @@ fn mutation_at(folder: &Path, asked: &MutationAsked, now: &str) -> Result<Record
             asked.result,
             &asked.failed,
             &asked.baseline,
+            asked.diff.as_deref(),
             &stamp,
         )
         .map_err(|problem| Refused::Asked {

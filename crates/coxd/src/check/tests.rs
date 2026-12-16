@@ -988,6 +988,7 @@ fn a_test_that_failed_without_the_mutation_too_is_kept_apart_from_those_it_made_
         result: Outcome::Killed,
         failed: tests(&["net::needs_a_port", "orders::retry_twice"]),
         baseline: Baseline::Told(tests(&["net::needs_a_port", "net::fixed_by_the_break"])),
+        diff: None,
     };
     let recorded = mutation_at(&project.0, &asked, NOW).unwrap();
     assert_eq!(
@@ -1060,6 +1061,7 @@ fn a_mutation_killed_only_by_tests_that_failed_without_it_is_refused() {
             "net::needs_a_port".to_owned(),
             "net::third".to_owned(),
         ]),
+        diff: None,
     };
     let why = mutation_at(&project.0, &asked, NOW).unwrap_err();
     assert_eq!(
@@ -1102,6 +1104,62 @@ fn a_mutation_killed_only_by_tests_that_failed_without_it_is_refused() {
     );
 }
 
+/// What a mutation changed is kept as it was given, and told with the
+/// record, so that the page shows what was broken.
+#[test]
+fn what_a_mutation_changed_is_kept_in_its_record_and_told_with_it() {
+    const DIFF: &str = "--- a/service.ts\n+++ b/service.ts\n@@ -1,2 +1,2 @@\n-  const \
+                        earlier = find(key);\n+  const earlier = undefined;\n   return 1;\n";
+    let (project, commit) = checkout();
+    project.write("broken.diff", DIFF);
+    let ran = |line: &str| {
+        let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        cli::Program::COX.ran(&project.0, &args)
+    };
+    let killed = "order --mutation skip-key-lookup killed --failed orders::retry_twice";
+    let recorded = ran(&format!("{killed} --diff broken.diff"));
+    assert_eq!((recorded.status, recorded.err.as_str()), (0, ""));
+    let records = project.records();
+    assert_eq!(records.len(), 1);
+    let record: serde_json::Value = serde_json::from_str(&records[0]).unwrap();
+    assert_eq!(
+        (record["commit"].as_str(), record["diff"].as_str()),
+        (Some(commit.as_str()), Some(DIFF))
+    );
+    let told = crate::contract::told(&project.0, "order", None);
+    let crate::contract::Told::Drawn { contract, .. } = told.told else {
+        panic!("{told:?}");
+    };
+    let mutations = contract.mutations.iter();
+    let mut records = mutations.flat_map(|mutation| &mutation.records);
+    assert_eq!(records.next().unwrap().diff.as_deref(), Some(DIFF));
+
+    // The same break again writes nothing, and one with no diff is
+    // another record in its place.
+    let files = project.files();
+    ran(&format!("{killed} --diff broken.diff"));
+    assert_eq!(project.files(), files);
+    ran(killed);
+    let after: serde_json::Value = serde_json::from_str(&project.records()[0]).unwrap();
+    assert_eq!(after.get("diff"), None);
+
+    // What is no diff, or is not there, is refused.
+    project.write("broken.diff", "skips the lookup\n");
+    let before = project.files();
+    for (file, why) in [
+        (
+            "broken.diff",
+            "the diff of skip-key-lookup is no unified diff, as no line of it begins with `@@`",
+        ),
+        ("gone.diff", "cox: gone.diff does not read: "),
+    ] {
+        let refused = ran(&format!("{killed} --diff {file}"));
+        assert_eq!(refused.status, 2);
+        assert!(refused.err.contains(why), "{}", refused.err);
+    }
+    assert_eq!(project.files(), before);
+}
+
 #[test]
 fn a_mutations_result_is_recorded_and_the_same_result_again_writes_nothing() {
     let (project, commit) = checkout();
@@ -1115,6 +1173,7 @@ fn a_mutations_result_is_recorded_and_the_same_result_again_writes_nothing() {
             "orders::retry_twice".to_owned(),
         ],
         baseline: Baseline::NotTold,
+        diff: None,
     };
     let recorded = mutation_at(&project.0, &asked, NOW).unwrap();
     assert_eq!(
@@ -1431,6 +1490,7 @@ fn the_same_check_after_what_it_wrote_is_committed_writes_nothing() {
         result: Outcome::Killed,
         failed: vec!["orders::retry_twice".to_owned()],
         baseline: Baseline::NotTold,
+        diff: None,
     };
     for asked in &asked {
         project.checked(asked);
@@ -1513,6 +1573,7 @@ fn what_cox_writes_makes_no_record_stale_where_the_whole_checkout_is_watched() {
         result: Outcome::Killed,
         failed: vec!["orders::retry_twice".to_owned()],
         baseline: Baseline::NotTold,
+        diff: None,
     };
     let check = |now: &str| {
         for asked in &asked {

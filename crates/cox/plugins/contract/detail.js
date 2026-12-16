@@ -283,6 +283,7 @@ function record(rec) {
       ["caught", codes(rec.caught)],
       ["missed", codes(rec.missed)],
       ["baseline", baseline(rec.baseline)],
+      ["change", rec.diff && el("pre", "", rec.diff)],
     ]),
     whys,
   );
