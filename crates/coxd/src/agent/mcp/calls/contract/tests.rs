@@ -127,6 +127,31 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
 }
 
 #[tokio::test]
+async fn a_contract_of_invariants_alone_is_told_with_no_matrix() {
+    let project = order();
+    let alone = json!({
+        "title": "The ledger",
+        "invariants": [{ "id": "balanced", "says": "Debits and credits are the same." }],
+    });
+    std::fs::write(project.join("contracts/ledger.json"), alone.to_string()).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "ledger" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &["\n\nEvidence: there is no evidence file, so all of the 1 target"],
+    );
+    assert!(
+        !told.contains("Matrix") && !told.contains("situation"),
+        "{told}"
+    );
+
+    let (answered, _) = shown(&project, json!({ "contract": "ledger", "at": "no-such" })).await;
+    let why = answered.unwrap_err();
+    assert!(why.ends_with("Its ids are: balanced"), "{why}");
+}
+
+#[tokio::test]
 async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
     let project = TempDir::new();
     let write = |file: &str, text: &str| {

@@ -147,12 +147,14 @@ function parts(json) {
   const part = (title, said, ...kids) => detail.el("section", "part", detail.el("header", "part-head", detail.el("h2", "", title), said && detail.el("span", "said", said)), ...kids);
   if (contract.pattern) return [...conclusion.draw(json), pattern.promises(contract), pattern.faults(contract), formal.draw(contract), backing.draw(json)];
   const ways = recovery.draw(contract);
+  // A contract of invariants alone has no table, nor rules to explain.
+  const tabled = contract.matrix.events.length > 0;
   return [
     ...conclusion.draw(json),
     contract.invariants.length ? part("What must always hold", null, invariants(contract)) : null,
-    part("What happens in each situation", matrix.counted(contract.summary), matrix.draw(contract)),
+    tabled ? part("What happens in each situation", matrix.counted(contract.summary), matrix.draw(contract)) : null,
     ways.length ? part("Ways out when the asker cannot tell", null, ...ways) : null,
-    formal.draw(contract),
+    tabled ? formal.draw(contract) : null,
     backing.draw(json),
   ];
 }

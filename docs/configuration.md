@@ -2064,6 +2064,9 @@ writes evidence, as a test runner is. See
 | `repository` | For a contract of the project's folder, the repository its evidence is measured in. |
 | `map`, `see` | `see` lists what the contract is about beside it, as a trace's does: `{"node"}`, `{"line": [from, to]}`, `{"state"}` or `{"place"}` of the map `map` names, the project's first unless given, or `{"code": "path:line"}`. A rule, an invariant and a way out take `see` too. |
 
+A contract of `invariants` alone leaves out `states`, `views` and
+`events`, all three of them. It has no table.
+
 A situation is a state and a view together, as `placed/unknown`: the
 order is placed, and the client does not know. A cell is a situation and
 an event. The matrix is every state, at every view, at every event, so

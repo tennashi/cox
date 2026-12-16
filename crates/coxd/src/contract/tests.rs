@@ -403,6 +403,33 @@ fn what_does_not_read_is_told_with_every_problem() {
     }
 }
 
+/// What always holds needs no table of situations, and half a table is
+/// none.
+#[test]
+fn a_contract_of_invariants_alone_has_no_table() {
+    let alone = json!({
+        "title": "The ledger",
+        "invariants": [{ "id": "balanced", "says": "Debits and credits are the same." }],
+    });
+    let project = Project::with(&[("contracts/ledger.json", &alone.to_string())]);
+    let ledger = project.drawn("ledger");
+    assert_eq!(ledger.ids(), ["balanced"]);
+    assert_eq!((ledger.summary.cells.all, ledger.matrix.rows.len()), (0, 0));
+    assert_eq!(ledger.summary.unverified, Some(1));
+
+    let problems = |contract: &Value| {
+        project.write("contracts/ledger.json", &contract.to_string());
+        project.problems("ledger")
+    };
+    let mut half = alone;
+    half["states"] = json!(["open"]);
+    assert_eq!(problems(&half), ["views is empty", "events is empty"]);
+    assert_eq!(
+        problems(&json!({ "title": "Nothing" })),
+        ["states is empty", "views is empty", "events is empty"]
+    );
+}
+
 #[test]
 fn the_draft_has_an_unknown_with_no_way_out_and_one_with_no_deadline() {
     let contract = Project::with(&[("contracts/order-draft.json", DRAFT)]).drawn("order-draft");

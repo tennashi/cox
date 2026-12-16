@@ -219,10 +219,15 @@ fn no_such(name: &str, contract: &Contract, at: &str) -> String {
         .iter()
         .map(|event| event.id.as_str())
         .collect();
+    let has = format!(
+        "the contract {name} has nothing at `{at}`: at takes {AT_TAKES}. Its ids are: {}",
+        contract.ids().join(", ")
+    );
+    if matrix.events.is_empty() {
+        return has;
+    }
     format!(
-        "the contract {name} has nothing at `{at}`: at takes {AT_TAKES}. Its ids are: {}. Its \
-         states are: {}; its views: {}; its events: {}",
-        contract.ids().join(", "),
+        "{has}. Its states are: {}; its views: {}; its events: {}",
         ids(&matrix.states),
         ids(&matrix.views),
         events.join(", "),
@@ -286,10 +291,8 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     text
 }
 
-/// The counts: the matrix, the evidence with each verdict apart,
-/// what freshness is told against, the mutations, the unknown
-/// situations and the drift.
-fn counts(contract: &Contract) -> String {
+/// The cells of the matrix, by what decides them.
+fn matrix_counts(contract: &Contract) -> String {
     let summary = &contract.summary;
     let matrix = &contract.matrix;
     let cells = summary.cells;
@@ -322,7 +325,21 @@ fn counts(contract: &Contract) -> String {
             met_cells(contract).join(", ")
         );
     }
-    let _ = write!(text, "\n{}", evidence_counts(contract));
+    text
+}
+
+/// The counts: the matrix, if it has one, the evidence with each verdict
+/// apart, what freshness is told against, the mutations, the unknown
+/// situations and the drift.
+fn counts(contract: &Contract) -> String {
+    let summary = &contract.summary;
+    let tabled = !contract.matrix.events.is_empty();
+    let mut text = if tabled {
+        format!("{}\n", matrix_counts(contract))
+    } else {
+        String::new()
+    };
+    let _ = write!(text, "{}", evidence_counts(contract));
     let _ = write!(text, "\n{}", freshness(contract));
     if !contract.mutations.is_empty() {
         let _ = match summary.mutations {
@@ -337,7 +354,9 @@ fn counts(contract: &Contract) -> String {
             None => write!(text, "\nMutations: how they ended is not known."),
         };
     }
-    let _ = write!(text, "\n{}", unknowns(contract));
+    if tabled {
+        let _ = write!(text, "\n{}", unknowns(contract));
+    }
     if let Some(map) = &contract.map {
         let _ = write!(text, "\n{}", map_said(map, summary.drift));
     }

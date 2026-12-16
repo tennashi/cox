@@ -393,9 +393,12 @@ struct Said {
     see: Vec<Ref>,
     #[serde(default)]
     paths: Vec<String>,
+    #[serde(default)]
     states: Vec<NamedSaid>,
+    #[serde(default)]
     views: Vec<NamedSaid>,
     start: Option<Many<AtSaid>>,
+    #[serde(default)]
     events: Vec<EventSaid>,
     #[serde(default)]
     rules: Vec<RuleSaid>,
@@ -526,6 +529,19 @@ pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
     let written = written(&text);
     let mut reading = Reading::default();
 
+    // A contract of invariants alone has no table. Any other has all three.
+    let tabled = !(said.states.is_empty() && said.views.is_empty() && said.events.is_empty());
+    if tabled || said.invariants.is_empty() {
+        for (list, empty) in [
+            ("states", said.states.is_empty()),
+            ("views", said.views.is_empty()),
+            ("events", said.events.is_empty()),
+        ] {
+            if empty {
+                reading.problems.push(format!("{list} is empty"));
+            }
+        }
+    }
     let states = reading.named("states", said.states);
     let views = reading.named("views", said.views);
     let events = reading.events(said.events);
@@ -876,9 +892,6 @@ impl Reading {
     }
 
     fn named(&mut self, list: &str, said: Vec<NamedSaid>) -> Vec<Named> {
-        if said.is_empty() {
-            self.problems.push(format!("{list} is empty"));
-        }
         let mut seen = BTreeSet::new();
         said.into_iter()
             .enumerate()
@@ -909,9 +922,6 @@ impl Reading {
     /// The events, in the order of the columns: by kind, then as
     /// written.
     fn events(&mut self, said: Vec<EventSaid>) -> Vec<Event> {
-        if said.is_empty() {
-            self.problems.push("events is empty".to_owned());
-        }
         let mut seen = BTreeSet::new();
         let mut read: Vec<(Event, Option<String>, String)> = Vec::new();
         for (index, said) in said.into_iter().enumerate() {
