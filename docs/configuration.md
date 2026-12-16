@@ -1841,6 +1841,14 @@ a trace bound to more than one contract which contract, and draws the
 verdict without its color. Check the trace again to renew
 it.
 
+When the contract of a [verification pattern](#verification-patterns)
+changed and a run of it did not, Cox judges the run again by the
+contract as it is now. While that comes to the same, the check stands:
+other words, or other `paths`, put no check out of date. Where it comes
+to something else, the check is out of date. The Contracts page then
+tells each record that says what the run no longer shows as out of
+date, and keeps the others.
+
 A history is what the real parts logged, taken in as a trace of Cox's
 own form. It is JSON Lines: one line is the header, the one with
 `actors`, and each other line is a step. The header of a run of a

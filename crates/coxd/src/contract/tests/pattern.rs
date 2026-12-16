@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::pattern::{OfScenario, Standing, Status, of_code, of_model};
+use crate::trace::Stands;
 
 pub(super) const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
@@ -253,6 +254,68 @@ fn a_run_verifies_once_it_is_checked_and_no_longer_once_the_code_changed() {
     assert_eq!(scenario(&project, target).status, Status::Stale);
     let contract = project.drawn("place-order");
     assert_eq!(contract.headline.says, "Nothing is broken");
+}
+
+/// The check's file has the hash of the whole contract, and a run says
+/// the same of the code whatever else the contract says.
+#[test]
+fn a_run_stays_verified_while_the_contract_as_it_is_now_finds_the_same_of_it() {
+    let project = built(&keyed(), &keyed(), &[]);
+    let before = project.drawn("place-order");
+    let edit = |change: &dyn Fn(&mut Value)| {
+        project.write("contracts/place-order.json", &edited(&keyed(), change));
+    };
+    edit(&|contract| {
+        contract["about"] = json!("Said in other words.");
+        contract["paths"] = json!(["src/orders/", "src/web/"]);
+    });
+    let now = project.drawn("place-order");
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Verified",
+            "no-dropped-order Verified",
+            "order-and-receipt-match Verified",
+        ]
+    );
+    assert_eq!(now.headline.says, before.headline.says);
+    let of_its_check = || match crate::trace::told(&project.0, "normal", None) {
+        crate::trace::Told::Drawn { trace, .. } => trace.check.unwrap().stands,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of_its_check(), Stands::Current);
+
+    // Two receipts are asked for now, and the runs made one: what they
+    // show of the other properties stays.
+    edit(&|contract| contract["invariants"][2]["times"] = json!(2));
+    let target = "order-and-receipt-match.normal";
+    let of_each: Vec<Status> = (properties(&project).iter())
+        .map(|property| property.status)
+        .collect();
+    assert_eq!(
+        of_each,
+        [Status::Verified, Status::Verified, Status::Broken]
+    );
+    let out_of_date = |target: &str| {
+        let contract = project.drawn("place-order");
+        let mut all = contract.invariants.iter();
+        all.find(|one| one.id == target).unwrap().proof.tally.stale
+    };
+    assert_eq!(out_of_date(target), 1);
+    assert_eq!(out_of_date("no-duplicate-order.request-lost"), 0);
+    assert!(matches!(of_its_check(), Stands::Stale { .. }));
+    for (name, _) in of_code(&keyed(), &keyed()) {
+        check(&project, &name);
+    }
+
+    // A check that found it broken, by a contract by which it holds now,
+    // which is written as it was at the record's commit.
+    edit(&|_| {});
+    let found = scenario(&project, target);
+    assert_eq!(
+        (found.status, found.made.as_deref()),
+        (Status::Stale, Some("1 order and 1 receipt email"))
+    );
 }
 
 /// What breaks a property in a scenario it is not tried with, or in

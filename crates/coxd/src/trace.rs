@@ -529,12 +529,43 @@ pub(crate) fn side_of(project: &Project, name: &str) -> Which {
 
 /// The check of `named`, whose files hashed as `read` when they were read
 /// just now, as its file beside it says it; none of a trace not checked.
+///
+/// A check's file has the hash of the whole contract, and most of what a
+/// contract of a pattern says is nothing a run is judged by: once it
+/// changed, its run is judged again, and the check stands while it comes
+/// to the same.
 fn check_of(project: &Project, named: &Named, read: &[Hashed]) -> Option<Check> {
     let check = checked::file_of(&named.within.join(FOLDER), &named.stem);
     let shown = project.shown(&check);
     let contract =
         |name: &str| crate::contract::path_named(project, name, named.repository.as_deref());
-    checked::shown(&check, shown, contract, read)
+    let mut shown = checked::shown(&check, shown, contract, read)?;
+    let contract_alone = matches!(
+        shown.stands,
+        Stands::Stale {
+            trace: false,
+            contract: true,
+            ..
+        }
+    );
+    if contract_alone && comes_to_the_same(project, named, &check) {
+        shown.stands = Stands::Current;
+    }
+    Some(shown)
+}
+
+/// Whether `named` is a run of a pattern that its contract, as it is now,
+/// finds the same of as the check in `file` says.
+fn comes_to_the_same(project: &Project, named: &Named, file: &Path) -> bool {
+    let read = read(project, named);
+    let is_run = read
+        .sheet
+        .as_ref()
+        .is_ok_and(|sheet| sheet.pattern.is_some());
+    is_run
+        && checked::before(file)
+            .zip(seen(project, named, read).ok())
+            .is_some_and(|(before, seen)| crate::check::comes_to(project, &seen, &before))
 }
 
 /// The cells no rule decides that the checks of the project's traces

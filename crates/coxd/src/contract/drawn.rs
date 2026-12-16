@@ -25,7 +25,7 @@ use super::patterned::{self, OfPattern, Patterned};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
-use crate::pattern::Standing;
+use crate::pattern::{Checking, Standing};
 use crate::refs::{Atlas, Link, Ref};
 use crate::trace::{Judged, Stands, Which};
 
@@ -1029,6 +1029,22 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>, met: &[crate::trace::Met
     }
 }
 
+/// Whether `record`, of `target` by a run that was checked before the
+/// contract of a pattern changed, says what the contract finds of it no
+/// more.
+fn undone(drawing: &Drawing<'_>, target: &str, record: &evidence::Record) -> bool {
+    let (Some(of), Some(trace)) = (&drawing.pattern, &record.trace) else {
+        return false;
+    };
+    let Said::Verdict(then) = record.said else {
+        return false;
+    };
+    let name = (drawing.trace)(trace).text;
+    let ran = of.runs.iter().find(|ran| ran.trace == name);
+    ran.filter(|ran| ran.checking == Checking::Earlier)
+        .is_some_and(|ran| of.pattern.shows(&ran.told, target) != Some(then))
+}
+
 /// The records of `item`, drawn: the current ones first.
 fn records<F: Copy>(
     drawing: &Drawing<'_>,
@@ -1085,6 +1101,7 @@ fn records<F: Copy>(
                     item,
                     table.id(item),
                     table.written_of(item),
+                    undone(drawing, table.id(item), record),
                 ),
             })
         })

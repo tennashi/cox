@@ -61,7 +61,7 @@ pub(crate) use self::model::{
 pub(crate) use self::page::Given;
 pub use self::page::{Case, Mutated, Page, Promise, Tone};
 pub(crate) use self::run::{Acts, Met, Run, acts};
-pub(crate) use self::status::{By, Ran, Recorded, standings};
+pub(crate) use self::status::{By, Checking, Ran, Recorded, shows, standings};
 pub use self::status::{Model, OfCode, OfScenario, Proven, Standing, Status};
 pub use self::under::Under;
 pub(crate) use self::under::under;
