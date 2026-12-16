@@ -6,7 +6,6 @@ order-retry against the contract order: conformant
 wrote contracts/order.evidence.json: 3 records of cox check for order-retry (3 new)
 wrote traces/order-retry.check.json
 order-held against the contract order: inconclusive at step 15
-  the run ends while client waits on its clientRetry of step 15
   steps 2–7   lost-after-commit  conformant  absent/none on lost-answer → placed/unknown
   steps 8–14  lost-again         conformant  placed/unknown on lost-request → placed/unknown
   given       one-order-per-key  conformant  Holds, as given (#meta.status: ok).

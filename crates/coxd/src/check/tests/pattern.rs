@@ -436,12 +436,15 @@ fn a_run_that_breaks_an_assumption_says_nothing_of_the_code() {
         );
     }
     let project = project(&[], &unasked);
-    project.checked(&of("run"));
-    assert_eq!(
-        project.check_file("run").verdict.reason,
-        "Taken for granted, and not so at step 4: Shop sends one request at a time, and \
-         sends again only once it gave up. The run says nothing of the code."
+    let why = "Taken for granted, and not so at step 4: Shop sends one request at a time, and \
+               sends again only once it gave up. The run says nothing of the code.";
+    let summary = project.checked(&of("run")).to_string();
+    assert_eq!(project.check_file("run").verdict.reason, why);
+    assert!(
+        summary.contains(&format!("\n  step 4  {why}\n")),
+        "{summary}"
     );
+    assert_eq!(summary.matches(why).count(), 1, "{summary}");
     // The counts are shown as what they are all the same.
     let pattern = project.drawn("run").pattern.unwrap();
     assert!(pattern.effects.iter().all(|effect| effect.over));

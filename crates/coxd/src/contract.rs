@@ -48,7 +48,7 @@ mod table;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -80,6 +80,7 @@ pub(crate) use self::table::{MutationSaid, id_wrong};
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::refs::{Atlas, Link};
+use crate::settings::DIRECTORIES;
 
 /// Where a project keeps its contracts, under its folder and each
 /// repository's: a file each, as `contracts/order.json` for the contract
@@ -751,15 +752,31 @@ fn read_text(project: &Project, named: &File, text: &str) -> Result<table::Table
             "repository: a contract of the repository `{own}` is measured in it: leave \
              `repository` out"
         )]),
-        (Some(named), None) if !repositories().contains(&named.as_str()) => Err(vec![format!(
-            "repository: the project has no repository `{named}`: it has {}",
-            match repositories().as_slice() {
-                [] => "none".to_owned(),
-                all => all.join(", "),
-            }
-        )]),
+        // A copy of a repository without its `.git` is read too: what
+        // the contract says holds, and only its freshness is not known.
+        (Some(named), None)
+            if !repositories().contains(&named.as_str()) && !is_plain(project, named) =>
+        {
+            Err(vec![format!(
+                "repository: the project has no repository `{named}`: it has {}",
+                match repositories().as_slice() {
+                    [] => "none".to_owned(),
+                    all => all.join(", "),
+                }
+            )])
+        }
         _ => Ok(table),
     }
+}
+
+/// Whether the project has a directory `named` that is no repository.
+fn is_plain(project: &Project, named: &str) -> bool {
+    let mut parts = Path::new(named).components();
+    // One with a `.git` goes by another name, as `Shop` for `shop` where
+    // the disk takes both.
+    let one = matches!((parts.next(), parts.next()), (Some(Component::Normal(one)), None) if one == named);
+    let folder = project.root.join(DIRECTORIES).join(named);
+    one && folder.is_dir() && !folder.join(".git").exists()
 }
 
 /// The evidence beside `named`, of the contract `table`.

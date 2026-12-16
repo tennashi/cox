@@ -279,6 +279,21 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
     }
     assert!(!again.contains("not so in this run"), "{again}");
 
+    // Two invariants broken at one step, in the same words, are told
+    // apart by their ids.
+    let asked = crate::check::TraceAsked {
+        trace: "again".to_owned(),
+        history: Vec::new(),
+        given: Vec::new(),
+    };
+    crate::check::trace(&project, &asked).unwrap();
+    let (checked, _) = shown(&project, json!({ "trace": "again" })).await;
+    let checked = checked.unwrap();
+    for id in ["effects-once", "survives-answer-lost-silent"] {
+        let said = format!("breaks the contract at {id}: The trace's own verdict: 2 orders");
+        assert!(checked.contains(&said), "{said:?} is not in:\n{checked}");
+    }
+
     let (unasked, _) = shown(&project, json!({ "trace": "unasked" })).await;
     let unasked = unasked.unwrap();
     let said = "\nTaken for granted, and not so in this run:\n- Shop sends one request at a time, \

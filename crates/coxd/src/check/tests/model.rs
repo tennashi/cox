@@ -9,7 +9,8 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::check::model::{Simulates, named, tried_by};
+use crate::check::model::{Quint, Simulates, Start, named, tried_by};
+use crate::testing::{TempDir, program};
 use crate::trace::{Told, told};
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
@@ -330,6 +331,85 @@ fn only_a_contract_of_a_pattern_has_a_model_and_a_test_helper() {
         })
     ));
     assert_eq!(project.files(), before);
+}
+
+/// An `npx` in `folder` that may not write npm's own cache, as `code`
+/// says, and that answers once it is given one.
+fn npx(folder: &Path, code: &str) -> String {
+    let npx = folder.join("npx");
+    program(&npx);
+    let text = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = --cache ]; then echo \"$@\" >> \"$2/asked\"; exit 0; fi\n\
+         echo 'npm error code {code}' >&2\n\
+         echo 'npm error   sudo chown -R 501:20 \"/home/.npm\"' >&2\n\
+         exit 1\n"
+    );
+    std::fs::write(&npx, text).unwrap();
+    npx.to_str().unwrap().to_owned()
+}
+
+fn cache_of(temp: &Path) -> Option<PathBuf> {
+    let mut entries = std::fs::read_dir(temp).unwrap().map(|entry| entry.unwrap());
+    entries
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("cox-quint@1.2.3-")
+        })
+        .map(|entry| entry.path())
+}
+
+#[test]
+fn where_npm_may_not_write_its_cache_it_is_given_one_that_is_kept() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for code in ["EPERM", "EACCES", "EROFS"] {
+        let temp = TempDir::new();
+        let npx = npx(&temp, code);
+        let starts = [Start {
+            program: &npx,
+            before: &["-y", "@example/quint@1.2.3"],
+        }];
+        for _ in 0..2 {
+            let quint = Quint::found(&starts, &temp).unwrap();
+            let ran = quint.run(&temp, &["run".to_owned()]).unwrap();
+            assert!(ran.success());
+        }
+
+        let cache = cache_of(&temp).unwrap();
+        let mode = std::fs::metadata(&cache).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let asked = std::fs::read_to_string(cache.join("asked")).unwrap();
+        let line = |last: &str| {
+            let cache = cache.display();
+            format!("--cache {cache} --prefer-offline -y @example/quint@1.2.3 {last}\n")
+        };
+        assert_eq!(asked, [line("--version"), line("run")].concat().repeat(2));
+
+        // With no network, npm fails before it may not write.
+        self::npx(&temp, "ENOTFOUND");
+        assert!(Quint::found(&starts, &temp).is_ok());
+
+        // What it holds is run, so one others may write is not used.
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let refused = Quint::found(&starts, &temp).unwrap_err();
+        assert!(refused.contains("take it away"), "{refused}");
+    }
+}
+
+#[test]
+fn another_failure_of_npm_is_told_as_it_is() {
+    let temp = TempDir::new();
+    let npx = npx(&temp, "ENOTFOUND");
+    let starts = [Start {
+        program: &npx,
+        before: &["-y", "@example/quint@1.2.3"],
+    }];
+    let failed = Quint::found(&starts, &temp).unwrap_err();
+    assert!(failed.contains("npm error code ENOTFOUND"), "{failed}");
+    assert_eq!(cache_of(&temp), None);
 }
 
 /// The specification against Quint itself: which faults each server's

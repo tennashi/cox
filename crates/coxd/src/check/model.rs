@@ -12,7 +12,7 @@
 use std::fmt;
 use std::fs::DirBuilder;
 use std::io;
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,12 +30,12 @@ const DEADLINE: Duration = Duration::from_mins(5);
 
 /// The ways to start Quint, the one to try first before the other: the
 /// human's own, or the one npm has.
-const QUINTS: [Quint; 2] = [
-    Quint {
+const QUINTS: [Start<'_>; 2] = [
+    Start {
         program: "quint",
         before: &[],
     },
-    Quint {
+    Start {
         program: "npx",
         before: &["-y", "@informalsystems/quint@0.35.0"],
     },
@@ -98,7 +98,7 @@ pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> +
 pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
     let project = Project::of(folder);
     let of = named(&project, contract)?;
-    let quint = Quint::found().map_err(not_tried)?;
+    let quint = Quint::found(&QUINTS, &std::env::temp_dir()).map_err(not_tried)?;
     tried_by(&project, &of, &|within, args| {
         quint.run(within, args).map(|output| quint.ended(&output))
     })
@@ -282,25 +282,49 @@ pub fn test_helper(folder: &Path, contract: &str, file: &Path) -> Result<Wrote, 
     })
 }
 
-/// Quint, as it is started.
-#[derive(Debug)]
-struct Quint {
-    program: &'static str,
-    before: &'static [&'static str],
+/// A way to start Quint.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Start<'s> {
+    pub program: &'s str,
+    pub before: &'s [&'s str],
 }
 
-impl Quint {
-    /// The first of [`QUINTS`] there is, once it answered: npm fetches it
-    /// here, before several are started at once.
-    fn found() -> Result<&'static Self, String> {
+/// Quint, as it is started.
+#[derive(Debug)]
+pub(super) struct Quint<'s> {
+    start: Start<'s>,
+    /// The folder npm is to keep what it fetches in, where its own
+    /// cannot be written, as in an agent's sandbox.
+    cache: Option<PathBuf>,
+}
+
+impl<'s> Quint<'s> {
+    /// The first of `starts` there is, once it answered: npm fetches it
+    /// here, before several are started at once. Where npm may not write
+    /// its own cache, it is given one in `temp`, which is kept, so that
+    /// the next run fetches nothing. That one is tried after any failure
+    /// once it is there: with no network, npm fails before it writes.
+    pub(super) fn found(starts: &[Start<'s>], temp: &Path) -> Result<Self, String> {
         let scratch = Scratch::new().map_err(|error| error.to_string())?;
-        for quint in &QUINTS {
-            match quint.run(&scratch.0, &["--version".to_owned()]) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("{} does not start: {error}", quint.program)),
-                Ok(output) if output.success() => return Ok(quint),
-                Ok(output) => return Err(quint.ended(&output)),
+        for &start in starts {
+            let mut quint = Self { start, cache: None };
+            let answers = |quint: &Self| match quint.run(&scratch.0, &["--version".to_owned()]) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(format!("{} does not start: {error}", start.program)),
+                Ok(output) => Ok(Some(output)),
+            };
+            let Some(mut output) = answers(&quint)? else {
+                continue;
+            };
+            let cache = cache_of(temp, start);
+            if !output.success() && (npm_may_not_write(&output) || cache.exists()) {
+                quint.cache = Some(made(cache)?);
+                output = answers(&quint)?.unwrap_or(output);
             }
+            if output.success() {
+                return Ok(quint);
+            }
+            return Err(quint.ended(&output));
         }
         Err(
             "it needs Quint: put `quint` on the PATH, or Node.js, whose `npx` fetches it"
@@ -308,10 +332,16 @@ impl Quint {
         )
     }
 
-    fn run(&self, within: &Path, args: &[String]) -> io::Result<Output> {
-        let mut command = Command::new(self.program);
-        command.args(self.before).args(args).current_dir(within);
-        run_with_deadline(&mut command, None, DEADLINE, |_| {})
+    pub(super) fn run(&self, within: &Path, args: &[String]) -> io::Result<Output> {
+        let mut command = Command::new(self.start.program);
+        if let Some(cache) = &self.cache {
+            // Of one version, so what it holds is never out of date, and
+            // is used with no network.
+            command.arg("--cache").arg(cache).arg("--prefer-offline");
+        }
+        let args = args.iter().map(String::as_str);
+        command.args(self.start.before.iter().copied().chain(args));
+        run_with_deadline(command.current_dir(within), None, DEADLINE, |_| {})
     }
 
     /// How it ended, and what it printed.
@@ -323,7 +353,58 @@ impl Quint {
             Some(status) => status.to_string(),
             None => format!("no answer after {} minutes", DEADLINE.as_secs() / 60),
         };
-        format!("{} ended with {how}:\n{}", self.program, said.trim())
+        let cache = self.cache.as_ref().map_or_else(String::new, |cache| {
+            let cache = cache.display();
+            format!(" (with npm's cache in {cache})")
+        });
+        format!(
+            "{} ended with {how}{cache}:\n{}",
+            self.start.program,
+            said.trim()
+        )
+    }
+}
+
+/// Whether npm says that it was refused a file it was to write. It
+/// blames files of root's, and tells to `chown` them, whatever refused.
+fn npm_may_not_write(output: &Output) -> bool {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("npm "))
+        .filter_map(|said| said.split_once(" code "))
+        .any(|(_, code)| ["EPERM", "EACCES", "EROFS"].contains(&code.trim()))
+}
+
+/// The folder in `temp` for npm to keep what it fetches for `start` in.
+/// It is of the one version `start` names: npm finds no newer one than a
+/// cache it prefers knows of.
+fn cache_of(temp: &Path, start: Start<'_>) -> PathBuf {
+    let package = start.before.last().unwrap_or(&start.program);
+    let package = package.rsplit('/').next().unwrap_or(package);
+    // SAFETY: `getuid` has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    temp.join(format!("cox-{package}-{me}"))
+}
+
+/// The npm cache `folder`, made unless it is there. What it holds is
+/// run, so one that others may write, as one another user put there
+/// first, is refused.
+fn made(folder: PathBuf) -> Result<PathBuf, String> {
+    // SAFETY: `getuid` has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    let told = |error: io::Error| format!("{}: {error}", folder.display());
+    match DirBuilder::new().mode(0o700).create(&folder) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(told(error)),
+        _ => {}
+    }
+    let found = std::fs::symlink_metadata(&folder).map_err(told)?;
+    if found.is_dir() && found.uid() == me && found.mode() & 0o022 == 0 {
+        Ok(folder)
+    } else {
+        Err(format!(
+            "{}, for npm's cache, is no folder that only you may write: take it away",
+            folder.display()
+        ))
     }
 }
 
