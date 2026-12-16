@@ -238,6 +238,8 @@ struct Shared {
     fitted: bool,
     /// The size of the last picture, in device pixels.
     painted: Option<(u32, u32)>,
+    /// When the last picture came.
+    painted_at: Option<Instant>,
     /// The newest picture, until the stage takes it.
     frame: Option<Frame>,
     /// The popup: the dropdown of a `<select>`, which Chromium draws apart
@@ -289,6 +291,7 @@ impl Shared {
             told: false,
             fitted: false,
             painted: None,
+            painted_at: None,
             frame: None,
             popup: None,
             popup_frame: None,
@@ -604,7 +607,9 @@ impl Cef {
         let browsers = Arc::clone(&self.browsers);
         relay::start(
             port,
-            Arc::new(move |page: &str| sight::driven(&browsers, page)),
+            Arc::new(move |page: &str, stalled: Option<relay::Stalled<'_>>| {
+                sight::driven(&browsers, page, stalled);
+            }),
         )
     }
 

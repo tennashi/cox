@@ -69,7 +69,7 @@ export function marks(target, worded = false) {
   const { tally } = target;
   const row = el("span", "mks");
   for (const key of Object.keys(VERDICTS)) if (tally[key]) row.append(mark(`v-${key}`, VERDICTS[key], tally[key], worded));
-  if (target.unverified) row.append(mark("v-none", NO_RECORD, null, worded));
+  if (target.owed === "unverified") row.append(mark("v-none", NO_RECORD, null, worded));
   for (const key of Object.keys(AGES)) if (tally[key]) row.append(mark(`a-${key}`, AGES[key], tally[key], worded));
   return row;
 }
@@ -260,9 +260,15 @@ function record(rec) {
   );
 }
 
+// What Cox says is owed of a target that has no record to show.
+const OWED = {
+  unverified: "No record is of it.",
+  nothing: "Nothing to verify: a rule that says impossible is no target. A checked trace that meets one of its cells is recorded here.",
+};
+
 function records(target) {
   if (target.records?.length) return el("ul", "recs", ...target.records.map(record));
-  return target.unverified ? el("p", "quiet", "No record is of it.") : null;
+  return OWED[target.owed] ? el("p", "quiet", OWED[target.owed]) : null;
 }
 
 const anyOf = (ids, name) => (ids ? ids.map(name).join(", ") : "any");

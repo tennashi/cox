@@ -60,15 +60,15 @@ pub(crate) use self::bound::{Bound, Stamp, Unbound, bound, path_named};
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
-    Named, Next, Node, Outcomes, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown,
-    Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+    Named, Next, Node, Outcomes, Owed, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule,
+    Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
 pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
 pub use self::evidence::{Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
-pub use self::fresh::{Fresh, Why};
+pub use self::fresh::{Fresh, Misplaced, Why};
 pub use self::judge::Given;
 pub(crate) use self::judge::{Unfit, Walk};
 pub use self::recovery::By;
@@ -168,7 +168,8 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
 - `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
 - `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
-- `paths`, from the folder that holds `contracts`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history) is never watched. A contract of the project's folder says the `repository` it is measured in.
+- `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history) is never watched.
+- Every path is written from the folder that holds `contracts`: `paths`, a rule's or an invariant's `paths`, a mutation's `at`, and `{"code"}` in `see`. A contract of the project's folder says the `repository` it is measured in, and writes that repository's files as `directories/<repository>/src/orders/`; a repository's own contract writes `src/orders/`. What is watched, and the files that made a record stale, are told as written. A path written from the repository's top by mistake is not read, and is told with what to write instead.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
 - Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
@@ -180,7 +181,7 @@ Evidence, `contracts/<name>.evidence.json`:
     "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
   { "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "commit": "3a4fe4ef", "by": "mutants" } ] }
 
-- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`.
+- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. The targets are the rules that `expect`, the invariants and the ways out. A rule that says `impossible` is none, and owes no record: only a checked trace that meets one of its cells writes one, `non_conformant`. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`.
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
 - `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
 - A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.

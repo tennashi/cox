@@ -189,12 +189,16 @@ fn the_sample_is_counted_cell_by_cell() {
             started: true,
         }
     );
-    assert_eq!(summary.targets, 20);
-    assert_eq!(summary.unverified, Some(13));
+    // The three rules that say impossible are no targets.
+    assert_eq!(summary.targets, 17);
+    assert_eq!(summary.unverified, Some(10));
     // Each target says whether it is one of them: a rule with a record,
     // and one with none.
-    assert!(!rule(&contract, "place-new").proof.unverified);
-    assert!(rule(&contract, "cancel-placed").proof.unverified);
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::Recorded);
+    assert_eq!(
+        rule(&contract, "cancel-placed").proof.owed,
+        Owed::Unverified
+    );
     // In no repository, no record is known to be fresh.
     assert_eq!(
         summary.records,
@@ -543,7 +547,7 @@ fn every_verdict_of_a_target_is_kept_apart() {
     );
     // The record for two ids counts for each.
     assert_eq!(contract.summary.records.unwrap().non_conformant, 3);
-    assert_eq!(contract.summary.unverified, Some(18));
+    assert_eq!(contract.summary.unverified, Some(15));
     assert_eq!(
         serde_json::to_value(&proof.records[0]).unwrap(),
         json!({
@@ -646,7 +650,7 @@ fn records_that_do_not_read_and_orphans_are_told_and_the_rest_counts() {
         );
     }
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
-    assert_eq!(contract.summary.unverified, Some(19));
+    assert_eq!(contract.summary.unverified, Some(16));
 }
 
 #[test]
@@ -661,7 +665,7 @@ fn evidence_that_does_not_read_is_not_known_not_unverified() {
     assert_eq!(contract.summary.records, None);
     assert_eq!(contract.summary.unverified, None);
     assert_eq!(contract.summary.mutations, None);
-    assert!(!rule(&contract, "place-new").proof.unverified);
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::NotKnown);
     // What the contract says alone is told all the same.
     assert_eq!(contract.summary.cells.all, 72);
     let Glance::Reads {
@@ -875,6 +879,34 @@ fn freshness_that_cannot_be_told_is_unknown() {
 }
 
 #[test]
+fn a_rule_that_says_impossible_is_no_target() {
+    let contract = order_with(&json!([]));
+    let impossible: Vec<&Rule> = contract
+        .rules
+        .iter()
+        .filter(|rule| matches!(rule.decided, Decided::Impossible { .. }))
+        .collect();
+    assert_eq!(impossible.len(), 3);
+    assert!(
+        impossible
+            .iter()
+            .all(|rule| rule.proof.owed == Owed::Nothing)
+    );
+    let targets = contract.rules.len() - impossible.len()
+        + contract.invariants.len()
+        + contract.recovery.paths.len();
+    assert_eq!(contract.summary.targets, targets);
+    assert_eq!(contract.summary.unverified, Some(targets));
+    assert_eq!(rule(&contract, "place-new").proof.owed, Owed::Unverified);
+
+    let recorded = order_with(&json!([
+        { "for": "place-new", "verdict": "conformant", "test": "a" }
+    ]));
+    assert_eq!(recorded.summary.unverified, Some(targets - 1));
+    assert_eq!(rule(&recorded, "place-new").proof.owed, Owed::Recorded);
+}
+
+#[test]
 fn a_contract_in_no_repository_tells_no_freshness() {
     let project = Project::order();
     let contract = project.drawn("order");
@@ -910,15 +942,33 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
         contract.freshness.repository.as_deref(),
         Some("directories/shop")
     );
-    assert_eq!(contract.freshness.watched, ["src/orders"]);
-    // Its mutations break files named from the project's folder too.
+    // What is watched is told as the contract writes it, from the
+    // folder that holds `contracts`.
+    assert_eq!(contract.freshness.watched, ["directories/shop/src/orders"]);
     assert_eq!(
-        contract.freshness.outside,
-        ["directories/api/src/", "src/orders/service.ts"]
+        rule(&contract, "place-new").proof.watches,
+        ["directories/shop/src/orders"]
+    );
+    assert_eq!(contract.freshness.outside, ["directories/api/src/"]);
+    // The sample's mutation breaks a file it names from the repository.
+    assert_eq!(
+        contract.freshness.misplaced,
+        [Misplaced {
+            written: "src/orders/service.ts".to_owned(),
+            write: "directories/shop/src/orders/service.ts".to_owned(),
+        }]
     );
     assert_eq!(fresh(&project, "place-new"), Fresh::Fresh);
     project.write("directories/shop/src/orders/service.ts", "two two\n");
-    assert!(matches!(fresh(&project, "place-new"), Fresh::Stale { .. }));
+    assert_eq!(
+        fresh(&project, "place-new"),
+        Fresh::Stale {
+            why: vec![Why::Uncommitted {
+                files: vec!["directories/shop/src/orders/service.ts".to_owned()],
+                more: 0,
+            }],
+        }
+    );
 
     let elsewhere = edited(ORDER, |contract| contract["repository"] = json!("api"));
     project.write("contracts/order.json", &elsewhere);
@@ -929,6 +979,81 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     // A repository's contract is measured in it, and may not say so.
     project.write("directories/shop/contracts/order.json", &of_shop);
     assert!(project.problems("shop/order")[0].starts_with("repository:"));
+}
+
+#[test]
+fn a_path_written_from_the_repository_is_named_with_what_to_write_and_never_as_watched_too() {
+    let from_shop = edited(ORDER, |contract| {
+        contract["repository"] = json!("shop");
+        contract["paths"] = json!(["src/orders/", "directories/shop"]);
+        for mutation in contract["mutations"].as_array_mut().unwrap() {
+            mutation["at"] = json!("directories/shop/src/orders/service.ts:1");
+        }
+    });
+    let project = Project::with(&[
+        ("contracts/order.json", &from_shop),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+    ]);
+    project.init("directories/shop");
+    project.commit("directories/shop");
+    let freshness = project.drawn("order").freshness;
+    // The checkout whole, as the contract writes it.
+    assert_eq!(
+        freshness.watched,
+        ["directories/shop", "directories/shop/src/orders/service.ts"]
+    );
+    assert_eq!(
+        freshness.misplaced,
+        [Misplaced {
+            written: "src/orders/".to_owned(),
+            write: "directories/shop/src/orders/".to_owned(),
+        }]
+    );
+    assert_eq!(freshness.outside, Vec::<String>::new());
+    let told = serde_json::to_string(&freshness).unwrap();
+    assert_eq!(told.matches("\"src/orders/\"").count(), 1, "{told}");
+}
+
+#[test]
+fn a_repositorys_own_contract_tells_its_paths_from_the_repositorys_top() {
+    let project = Project::with(&[
+        ("directories/shop/contracts/order.json", ORDER),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+    ]);
+    project.init("directories/shop");
+    let first = project.commit("directories/shop");
+    project.write(
+        "directories/shop/contracts/order.evidence.json",
+        &json!({ "records": [
+            { "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }
+        ] })
+        .to_string(),
+    );
+    project.write("directories/shop/src/orders/service.ts", "two two\n");
+    let contract = project.drawn("shop/order");
+    assert_eq!(
+        contract.freshness.watched,
+        ["src/orders", "src/orders/service.ts"]
+    );
+    assert_eq!(contract.freshness.outside, Vec::<String>::new());
+    assert_eq!(contract.freshness.misplaced, Vec::<Misplaced>::new());
+    let place = rule(&contract, "place-new");
+    assert_eq!(place.proof.watches, ["src/orders"]);
+    assert_eq!(
+        contract.mutations[0].watches,
+        ["src/orders", "src/orders/service.ts"]
+    );
+    assert_eq!(
+        place.proof.records[0].fresh,
+        Fresh::Stale {
+            why: vec![Why::Uncommitted {
+                files: vec!["src/orders/service.ts".to_owned()],
+                more: 0,
+            }],
+        }
+    );
+    let told = serde_json::to_string(&contract.freshness).unwrap();
+    assert!(!told.contains("misplaced"), "{told}");
 }
 
 #[test]
@@ -1492,7 +1617,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
                     non_conformant: 1,
                     inconclusive: 1,
                 }),
-                unverified: Some(13),
+                unverified: Some(10),
                 unknowns: Unknowns {
                     reached: 2,
                     out: 2,
@@ -1730,8 +1855,8 @@ fn the_format_s_examples_read_as_it_says() {
     assert_eq!(contract.evidence.records, 2);
     assert_eq!(contract.evidence.problems, Vec::<String>::new());
     assert_eq!(contract.evidence.orphans, Vec::new());
-    assert_eq!(contract.summary.targets, 6);
-    assert_eq!(contract.summary.unverified, Some(5));
+    assert_eq!(contract.summary.targets, 5);
+    assert_eq!(contract.summary.unverified, Some(4));
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
     assert_eq!(contract.summary.mutations.unwrap().killed, 1);
     assert_eq!(
@@ -1764,9 +1889,32 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
         .skip(1)
         .filter_map(|block| block.split("```").next())
         .collect();
-    let [contract, evidence, record] = examples.as_slice() else {
-        panic!("the document has a contract, its evidence and a check's record: {examples:?}");
+    let [contract, evidence, record, of_project] = examples.as_slice() else {
+        panic!(
+            "the document has a contract, its evidence, a check's record and a contract of \
+             the project's folder: {examples:?}"
+        );
     };
+    // Each path the contract of the project's folder writes is told as
+    // it is written.
+    let shop = Project::with(&[
+        ("contracts/example.json", of_project),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+        ("directories/shop/src/web/cart.ts", "one\n"),
+    ]);
+    shop.init("directories/shop");
+    shop.commit("directories/shop");
+    let of_shop = shop.drawn("example");
+    assert_eq!(
+        of_shop.freshness.watched,
+        [
+            "directories/shop/src/orders",
+            "directories/shop/src/web/cart.ts",
+            "directories/shop/src/orders/service.ts",
+        ]
+    );
+    assert_eq!(of_shop.freshness.outside, Vec::<String>::new());
+    assert_eq!(of_shop.freshness.misplaced, Vec::<Misplaced>::new());
     // The record of a check is one of the contract's, as Cox signs it.
     let checked: Value = serde_json::from_str(record).unwrap();
     assert_eq!(checked["by"], evidence::BY);
@@ -1802,7 +1950,7 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
     assert_eq!(example.evidence.problems, [] as [String; 0]);
     let records = summary.records.unwrap();
     assert_eq!((records.conformant, records.inconclusive), (1, 1));
-    assert_eq!(summary.unverified, Some(4));
+    assert_eq!(summary.unverified, Some(3));
     assert_eq!(summary.mutations.unwrap().killed, 1);
 }
 

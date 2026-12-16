@@ -17,8 +17,8 @@ use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
     Answer, At, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
-    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, PathDrawn, Proof, Record, Row, Rule, Shown,
-    Told, When, Why,
+    ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record, Row, Rule,
+    Shown, Told, When, Why,
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
@@ -46,7 +46,8 @@ pub(super) fn tool() -> Value {
             repository's, `<name>.json`, which you draft with the human, with what tools \
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
             trace showed, `record_mutation` a mutation's result. Answers what the page says: the \
-            counts, the undecided cells of the situations the rules reach, the unknown \
+            counts, the undecided cells of the situations the rules reach, the targets no \
+            record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
             is written, which a name the project has no contract of answers too.",
@@ -375,7 +376,7 @@ fn evidence_counts(contract: &Contract) -> String {
     let summary = &contract.summary;
     let note = &contract.evidence;
     let targets = format!(
-        "{} (rules, invariants and ways out)",
+        "{} (rules that expect something, invariants and ways out)",
         counted(summary.targets, "target")
     );
     let mut text = match (note.is, summary.records, summary.unverified) {
@@ -453,7 +454,20 @@ fn freshness(contract: &Contract) -> String {
             note.outside.join(", ")
         )
     };
-    format!("Freshness is told against {against}, {watching}{outside}.")
+    let misplaced = if note.misplaced.is_empty() {
+        String::new()
+    } else {
+        let all: Vec<String> = note
+            .misplaced
+            .iter()
+            .map(|path| format!("{} (write {})", path.written, path.write))
+            .collect();
+        format!(
+            "; written from the repository's top, so not read: {}",
+            all.join(", ")
+        )
+    };
+    format!("Freshness is told against {against}, {watching}{outside}{misplaced}.")
 }
 
 fn short(commit: &str) -> &str {
@@ -633,9 +647,18 @@ fn marked(contract: &Contract) -> String {
             .map(|(id, record)| format!("{id}: {}", record_said(record, verdict_word, untold)))
             .collect::<Vec<_>>()
     };
+    // With no evidence file, the counts say that every target is.
+    if contract.evidence.is != EvidenceIs::Absent {
+        let unverified: Vec<String> = targets(contract)
+            .into_iter()
+            .filter(|(_, proof)| proof.owed == Owed::Unverified)
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        parts.extend(listed("Unverified", &unverified));
+    }
     parts.extend(listed("Non-conformant", &said(Judged::NonConformant)));
     parts.extend(listed("Inconclusive", &said(Judged::Inconclusive)));
-    let aged = |stale: bool| {
+    let aged = |stale: bool, untold: Option<&str>| {
         let targets = records
             .iter()
             .filter(|(_, record)| is_aged(&record.fresh, stale))
@@ -655,10 +678,15 @@ fn marked(contract: &Contract) -> String {
         });
         targets.chain(mutations).collect::<Vec<_>>()
     };
-    parts.extend(listed("Stale", &aged(true)));
+    parts.extend(listed("Stale", &aged(true, untold)));
     // Said once, at the top, when it is of every record.
     if untold.is_none() {
-        parts.extend(listed("Freshness unknown", &aged(false)));
+        let shared = shared_unknown(contract);
+        let head = shared.map_or_else(
+            || "Freshness unknown".to_owned(),
+            |why| format!("Freshness unknown, {why}"),
+        );
+        parts.extend(listed(&head, &aged(false, shared)));
     }
     let ended = |outcome: Outcome| {
         contract
@@ -696,6 +724,32 @@ fn marked(contract: &Contract) -> String {
     parts.extend(listed("Mutations not run", &not_run));
     parts.extend(listed("Drift", &drift_said(contract)));
     parts.join("\n")
+}
+
+/// Why the freshness of the current records is unknown, where several
+/// are and all give one reason: said once at their head, not on each.
+fn shared_unknown(contract: &Contract) -> Option<&str> {
+    let of_targets = targets(contract)
+        .into_iter()
+        .flat_map(|(_, proof)| &proof.records)
+        .filter(|record| record.current)
+        .map(|record| &record.fresh);
+    let of_mutations = contract
+        .mutations
+        .iter()
+        .flat_map(|mutation| &mutation.records)
+        .filter(|record| record.current)
+        .map(|record| &record.fresh);
+    let mut whys = of_targets
+        .chain(of_mutations)
+        .filter_map(|fresh| match fresh {
+            Fresh::Unknown { why } => Some(why.as_str()),
+            Fresh::Fresh | Fresh::Stale { .. } => None,
+        });
+    let first = whys.next()?;
+    let mut rest = whys.peekable();
+    rest.peek()?;
+    rest.all(|why| why == first).then_some(first)
 }
 
 /// The drift of the states the contract names, a line each: what
@@ -1064,10 +1118,14 @@ fn rule_said(rule: &Rule) -> String {
 fn proof_said(contract: &Contract, proof: &Proof) -> String {
     let untold = contract.freshness.unknown.as_deref();
     let mut text = String::new();
-    if contract.summary.records.is_none() {
-        text.push_str("\nNot known: the evidence file does not read.");
-    } else if proof.unverified {
-        text.push_str("\nUnverified: no record is of it.");
+    match proof.owed {
+        Owed::NotKnown => text.push_str("\nNot known: the evidence file does not read."),
+        Owed::Unverified => text.push_str("\nUnverified: no record is of it."),
+        Owed::Nothing if proof.records.is_empty() => text.push_str(
+            "\nNothing to verify: a rule that says impossible is no target, and no checked \
+             trace met a cell of it.",
+        ),
+        Owed::Nothing | Owed::Recorded => {}
     }
     for record in &proof.records {
         let earlier = if record.current {

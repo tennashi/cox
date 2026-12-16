@@ -840,6 +840,7 @@ wrap_render_handler! {
                 cef_paint_element_type_t::PET_VIEW => {
                     shared.painted = Some((width, height));
                     let now = Instant::now();
+                    shared.painted_at = Some(now);
                     if let Some(waited) = shared.timeline.painted(now) {
                         crate::timeline::waited(waited);
                     }

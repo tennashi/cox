@@ -90,7 +90,7 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
             "Matrix: 3 states × 4 views × 6 events = 72 cells: 14 decided, 23 impossible, 35 \
              undecided, 11 of them in the 5 situations the rules reach from absent/none.",
             // Each verdict apart, and what has no record apart from them.
-            "5 conformant, 1 non-conformant, 1 inconclusive; 13 targets unverified, with no \
+            "5 conformant, 1 non-conformant, 1 inconclusive; 10 targets unverified, with no \
              record; 7 records of freshness unknown.",
             "Freshness is not told: ",
             "Mutations: 1 killed, 1 survived, 1 not run; 2 results of freshness unknown.",
@@ -136,6 +136,54 @@ async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
     says(
         &answered.unwrap(),
         &[", watching ., src/orders/service.ts."],
+    );
+}
+
+#[tokio::test]
+async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them() {
+    let project = TempDir::new();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    };
+    let mut contract: Value = serde_json::from_str(ORDER).unwrap();
+    contract["repository"] = json!("shop");
+    // The first from the repository's top, which the person is told.
+    contract["paths"] = json!(["src/orders/", "directories/shop/src/mail/", "notes/"]);
+    for mutation in contract["mutations"].as_array_mut().unwrap() {
+        mutation["at"] = json!("directories/shop/src/orders/service.ts:1");
+    }
+    write("contracts/order.json", &contract.to_string());
+    write("directories/shop/src/orders/service.ts", "one\n");
+    write("directories/shop/src/mail/send.ts", "one\n");
+    let shop = project.join("directories/shop");
+    run_git(&shop, &["init", "--quiet"]).unwrap();
+    run_git(&shop, &["add", "--all"]).unwrap();
+    run_git(&shop, &["commit", "--quiet", "-m", "c"]).unwrap();
+    let commit = run_git(&shop, &["rev-parse", "HEAD"]).unwrap();
+    let records = json!({ "records": [
+        { "for": "place-new", "verdict": "conformant", "commit": commit.trim(), "test": "a" }
+    ] });
+    write("contracts/order.evidence.json", &records.to_string());
+    write("directories/shop/src/mail/send.ts", "two two\n");
+
+    let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            ", watching directories/shop/src/mail, directories/shop/src/orders/service.ts; \
+             outside that checkout, so not watched: notes/; written from the repository's top, \
+             so not read: src/orders/ (write directories/shop/src/orders/).",
+            "stale: directories/shop/src/mail/send.ts has changes not committed.",
+        ],
+    );
+    assert_eq!(told.matches(" src/orders/").count(), 1, "{told}");
+
+    let (answered, _) = shown(&project, json!({ "contract": "order", "at": "place-new" })).await;
+    says(
+        &answered.unwrap(),
+        &["Its freshness watches directories/shop/src/mail."],
     );
 }
 
@@ -203,6 +251,89 @@ async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there(
              ended.",
         ],
     );
+}
+
+#[tokio::test]
+async fn a_rule_that_says_impossible_is_told_as_nothing_to_verify() {
+    let project = order();
+    let (answered, _) = shown(
+        &project,
+        json!({ "contract": "order", "at": "retry-needs-a-first" }),
+    )
+    .await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "Evidence of 17 targets (rules that expect something, invariants and ways out)",
+            "\nNothing to verify: a rule that says impossible is no target, and no checked trace \
+             met a cell of it.",
+        ],
+    );
+    assert!(
+        !told.contains("\nUnverified: no record is of it."),
+        "{told}"
+    );
+}
+
+#[tokio::test]
+async fn the_unverified_targets_are_named_up_to_a_bound() {
+    let (answered, _) = shown(&order(), json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "\nUnverified:\n- lost-before-commit\n",
+            "\n- cancel-placed\n",
+            "\n- hand-to-support\nNon-conformant:\n",
+        ],
+    );
+    let (_, unverified) = told.split_once("\nUnverified:\n").unwrap();
+    let (unverified, _) = unverified.split_once("\nNon-conformant:").unwrap();
+    assert_eq!(unverified.lines().count(), 10, "{unverified}");
+    // A rule that says impossible is none of them.
+    assert!(!unverified.contains("retry-needs-a-first"), "{unverified}");
+
+    let none = project(&[
+        ("order.json", ORDER),
+        ("order.evidence.json", r#"{ "records": [] }"#),
+    ]);
+    let (answered, _) = shown(&none, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    let (_, unverified) = told.split_once("\nUnverified:\n").unwrap();
+    let (unverified, _) = unverified.split_once("\nMutations not run:").unwrap();
+    assert_eq!(unverified.lines().count(), 13, "{unverified}");
+    says(unverified, &["\n- and 5 more, which the page shows"]);
+}
+
+#[tokio::test]
+async fn a_reason_every_record_of_unknown_freshness_shares_is_said_once() {
+    let project = TempDir::new();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        std::fs::write(project.join(file), text).unwrap();
+    };
+    write("contracts/order.json", ORDER);
+    write("src/orders/service.ts", "export const place = 1;\n");
+    let records = json!({ "records": [
+        { "for": "place-new", "verdict": "conformant", "commit": "0123abcd", "test": "a" },
+        { "for": "cancel-placed", "verdict": "conformant", "commit": "0123abcd", "test": "b" }
+    ] });
+    write("contracts/order.evidence.json", &records.to_string());
+    run_git(&project, &["init", "--quiet"]).unwrap();
+    run_git(&project, &["add", "--all"]).unwrap();
+    run_git(&project, &["commit", "--quiet", "-m", "c"]).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "\nFreshness unknown, . has no commit `0123abcd`:\n- place-new: conformant, test a, \
+           at 0123abcd.\n- cancel-placed: conformant, test b, at 0123abcd.",
+        ],
+    );
+    assert_eq!(told.matches("has no commit").count(), 1, "{told}");
 }
 
 #[tokio::test]
@@ -291,8 +422,8 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
         &[
             "(contracts/order-draft.json, no evidence file) at its top.",
             "51 undecided, 16 of them in the 5 situations the rules reach from absent/none.",
-            "Evidence: there is no evidence file, so all of the 8 targets (rules, invariants \
-             and ways out) are unverified.",
+            "Evidence: there is no evidence file, so all of the 8 targets (rules that expect \
+             something, invariants and ways out) are unverified.",
             "Unknown situations the rules reach: 2; 1 with no way out, 1 with a way out but no \
              deadline:\n- absent/unknown: no way out: retry-same-key takes retry, which no rule \
              decides here\n- placed/unknown: a way out with no deadline, by retry-same-key\nWays \
@@ -311,8 +442,9 @@ async fn evidence_that_does_not_read_is_told_as_not_known() {
     says(
         &told,
         &[
-            "Evidence: the evidence file does not read, so what is verified of the 20 targets \
-             (rules, invariants and ways out) is not known, which is not unverified.\n- \
+            "Evidence: the evidence file does not read, so what is verified of the 17 targets \
+             (rules that expect something, invariants and ways out) is not known, which is not \
+             unverified.\n- \
              evidence problem: ",
             "Mutations: how they ended is not known.",
         ],

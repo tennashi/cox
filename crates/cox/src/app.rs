@@ -402,6 +402,47 @@ pub fn bind_keys(cx: &mut App) {
 #[cfg(target_os = "macos")]
 const PUMP_INTERVAL: Duration = Duration::from_millis(8);
 
+/// How long CEF's UI thread goes without a turn before the log says so:
+/// its turns come every [`PUMP_INTERVAL`], and a page it does not turn to
+/// paints nothing and answers no `DevTools` request.
+#[cfg(target_os = "macos")]
+const PUMP_GAP: Duration = Duration::from_secs(1);
+
+/// How often, at most, the log says that CEF went without a turn: the
+/// gaps between are counted into the next line.
+#[cfg(target_os = "macos")]
+const PUMP_GAP_SAID_EVERY: Duration = Duration::from_secs(30);
+
+/// When CEF last got a turn, and when the log last said it went without.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Default)]
+struct PumpGaps {
+    turned: Option<Instant>,
+    said: Option<Instant>,
+    unsaid: usize,
+}
+
+#[cfg(target_os = "macos")]
+impl PumpGaps {
+    /// CEF gets a turn at `now`: answers how long it went without, and how
+    /// many such gaps went unsaid before, when the log is to say so.
+    fn turn(&mut self, now: Instant) -> Option<(Duration, usize)> {
+        let gap = now.duration_since(self.turned.replace(now)?);
+        if gap < PUMP_GAP {
+            return None;
+        }
+        if self
+            .said
+            .is_some_and(|said| now.duration_since(said) < PUMP_GAP_SAID_EVERY)
+        {
+            self.unsaid += 1;
+            return None;
+        }
+        self.said = Some(now);
+        Some((gap, std::mem::take(&mut self.unsaid)))
+    }
+}
+
 /// How often the app looks whether it was asked to quit from where it
 /// could not quit right away (see [`cox_core::quit`]).
 const QUIT_CHECK_INTERVAL: Duration = Duration::from_millis(50);
@@ -415,10 +456,19 @@ fn serve_browser(cef: &Cef, cx: &mut App) {
     cox_browser::macos::adopt_cef_app_protocol();
     let pumped = cef.clone();
     cx.spawn(async move |cx| {
+        let mut gaps = PumpGaps::default();
         loop {
             tokio::select! {
                 () = cx.background_executor().timer(PUMP_INTERVAL) => {}
                 () = cox_browser::macos::pump_wanted() => {}
+            }
+            if let Some((gap, unsaid)) = gaps.turn(Instant::now()) {
+                let gap_ms = gap.as_millis();
+                tracing::warn!(
+                    gap_ms,
+                    unsaid,
+                    "CEF got no turn on the window's thread for {gap_ms} ms"
+                );
             }
             crate::busy::timed(crate::busy::Work::Cef, || pumped.pump());
         }
@@ -572,6 +622,27 @@ mod tests {
 
     fn parse(words: &[&str]) -> Mode {
         Mode::parse(words.iter().map(|&word| word.to_owned()))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_long_gap_between_cefs_turns_is_said_at_most_once_in_a_while() {
+        use std::time::Instant;
+
+        use super::{PUMP_GAP, PUMP_GAP_SAID_EVERY, PUMP_INTERVAL, PumpGaps};
+
+        let start = Instant::now();
+        let mut gaps = PumpGaps::default();
+        assert_eq!(gaps.turn(start), None);
+        assert_eq!(gaps.turn(start + PUMP_INTERVAL), None);
+        let stuck = start + PUMP_INTERVAL + PUMP_GAP;
+        assert_eq!(gaps.turn(stuck), Some((PUMP_GAP, 0)));
+        assert_eq!(gaps.turn(stuck + PUMP_GAP), None);
+        let later = stuck + PUMP_GAP_SAID_EVERY;
+        assert_eq!(
+            gaps.turn(later),
+            Some((later.duration_since(stuck + PUMP_GAP), 1))
+        );
     }
 
     #[test]
