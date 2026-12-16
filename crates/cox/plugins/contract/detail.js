@@ -42,6 +42,19 @@ export const EXITS = {
   no_deadline: { glyph: "∞", word: "no deadline" },
   none: { glyph: "⊘", word: "no way out" },
 };
+// Why something of a contract needs attention, in the order it is told:
+// as its own list names it, and as the list of contracts counts it.
+export const NEEDS = {
+  broken: { glyph: "✗", word: "Broken", counted: () => "broken" },
+  met: { glyph: "▸", word: "No rule decides it", counted: (n) => `${count(n, "undecided case")} met` },
+  unverified: { glyph: "○", word: "Not verified", counted: (n) => `${n} not verified` },
+  stale: { glyph: "◐", word: "Out of date", counted: (n) => `${n} out of date` },
+  drift: { glyph: "≠", word: "Map drift", counted: () => "map drift" },
+  inconclusive: { glyph: "~", word: "Could not tell", counted: (n) => `${n} could not be told` },
+  survived: { glyph: "◇", word: "Tests let it pass", counted: (n) => `${count(n, "break")} the tests let pass` },
+  no_way_out: { glyph: "⊘", word: "No way out", counted: (n) => `${count(n, "case")} with no way out` },
+  not_told: { glyph: "?", word: "Not known", counted: () => "not all known" },
+};
 export const KINDS = { operation: "Operation", retry: "Retry", cancel: "Cancel", fault: "Fault" };
 const BYS = {
   query: "by asking",

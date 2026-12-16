@@ -30,6 +30,7 @@
 //!   still holds.
 //! - [`drawn`] is what the page draws, and the one place it is worked
 //!   out.
+//! - [`attention`] is what of that a person is to look at first.
 //!
 //! The Map is never waited for. Who writes the states a contract names
 //! is read from what coxd kept when it drew the map last (see
@@ -37,6 +38,7 @@
 //! commit, [`Answer::map_wanted`] names the map for the caller to have
 //! drawn, and the contract is told again once it is.
 
+mod attention;
 mod bound;
 mod drawn;
 mod evidence;
@@ -52,18 +54,19 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+pub use self::attention::{Attention, Needed, Needs};
 pub(crate) use self::bound::{
     Bound, OfPattern, Patternless, Stamp, Unbound, bound, of_pattern, path_named,
 };
 pub use self::drawn::{
-    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
+    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit, Fault,
     Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
-    Named, Next, Node, Outcomes, Owed, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule,
-    Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+    Named, Next, Node, Outcomes, Owed, PathDrawn, Patterned, Proof, Protected, Record, Recovery,
+    Row, Rule, Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When,
+    WriterNote,
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
@@ -79,8 +82,10 @@ pub use self::table::Kind;
 pub(crate) use self::table::{MutationSaid, id_wrong};
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
+use crate::pattern::Pattern;
 use crate::refs::{Atlas, Link};
 use crate::settings::DIRECTORIES;
+use crate::trace::Which;
 
 /// Where a project keeps its contracts, under its folder and each
 /// repository's: a file each, as `contracts/order.json` for the contract
@@ -305,37 +310,16 @@ pub struct Listed {
 pub enum Glance {
     Reads {
         title: String,
-        cells: Cells,
-        /// How many current records say each verdict; none when the
-        /// evidence does not read.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        records: Option<Verdicts>,
-        /// The targets with no current record.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        unverified: Option<usize>,
-        unknowns: Unknowns,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        mutations: Option<Ran>,
+        /// What needs attention, as far as its files say it: a run of the
+        /// model is none of them, and what is broken is counted by run,
+        /// where the page counts by fault.
+        needs: Vec<Needed>,
     },
     Invalid {
         /// How many problems it has, and the first.
         problems: usize,
         first: String,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Verdicts {
-    pub conformant: usize,
-    pub non_conformant: usize,
-    pub inconclusive: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct Ran {
-    pub killed: usize,
-    pub survived: usize,
-    pub not_run: usize,
 }
 
 /// Whether the project in `folder` has a contract: a look at its
@@ -382,8 +366,12 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
 }
 
 fn glance(project: &Project, named: &File) -> Glance {
-    let table = match read(project, named) {
-        Ok(table) => table,
+    let Read {
+        table,
+        pattern,
+        text,
+    } = match read(project, named) {
+        Ok(read) => read,
         Err(problems) => {
             return Glance::Invalid {
                 problems: problems.len(),
@@ -408,25 +396,19 @@ fn glance(project: &Project, named: &File) -> Glance {
             href: None,
             missing: true,
         },
-        // A list reads no trace's check.
+        // A list reads no trace, and none's check.
         met: &[],
+        pattern: pattern.as_ref().map(|pattern| drawn::OfPattern {
+            pattern,
+            written: &text,
+            sides: Vec::new(),
+        }),
+        side: &|_| Which::Code,
+        alone: true,
     });
-    let summary = contract.summary;
     Glance::Reads {
         title: contract.title,
-        cells: summary.cells,
-        records: summary.records.map(|records| Verdicts {
-            conformant: records.conformant,
-            non_conformant: records.non_conformant,
-            inconclusive: records.inconclusive,
-        }),
-        unverified: summary.unverified,
-        unknowns: summary.unknowns,
-        mutations: summary.mutations.map(|mutations| Ran {
-            killed: mutations.killed,
-            survived: mutations.survived,
-            not_run: mutations.not_run,
-        }),
+        needs: attention::counted_by_kind(&contract.attention),
     }
 }
 
@@ -473,8 +455,12 @@ pub(crate) fn told_in(
         stem_of(file).is_some_and(|stem| stem == named.stem)
             || file.strip_suffix(EVIDENCE) == Some(&named.stem)
     });
-    let table = match read(&project, named) {
-        Ok(table) => table,
+    let Read {
+        table,
+        pattern,
+        text,
+    } = match read(&project, named) {
+        Ok(read) => read,
         Err(problems) => {
             let tag = tagged(sum);
             let told = if seen == Some(tag.as_str()) {
@@ -545,6 +531,11 @@ pub(crate) fn told_in(
     let traces = crate::trace::names(folder);
     let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
     let met = crate::trace::met_undecided(&project, &named.path);
+    let pattern = pattern.as_ref().map(|pattern| drawn::OfPattern {
+        pattern,
+        written: &text,
+        sides: crate::trace::sides_of(&project, &name, pattern),
+    });
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.stem),
         table: &table,
@@ -557,6 +548,9 @@ pub(crate) fn told_in(
         root: &project.root,
         trace: &trace,
         met: &met,
+        pattern,
+        side: &|trace| crate::trace::side_of(&project, trace),
+        alone: false,
     });
     Answer {
         told: Told::Drawn {
@@ -583,7 +577,7 @@ fn trace_link(traces: &[String], repository: Option<&str>, trace: &str) -> Link 
     match found {
         Some(name) => Link {
             text: name.clone(),
-            href: Some(format!("cox://trace/#{}", percent_encoded(name))),
+            href: Some(crate::trace::href(name)),
             missing: false,
         },
         None => Link {
@@ -726,17 +720,31 @@ fn stem_of(file: &str) -> Option<&str> {
     file.strip_suffix(".json").filter(|stem| !stem.is_empty())
 }
 
-/// Reads `named` into its table, with every problem when it does not
-/// read: those of its text, and that of a `repository` it may not name.
-fn read(project: &Project, named: &File) -> Result<table::Table, Vec<String>> {
+/// A contract's file, read.
+struct Read {
+    text: String,
+    table: table::Table,
+    /// The pattern it names, whose table that is.
+    pattern: Option<Pattern>,
+}
+
+/// Reads `named`, with every problem when it does not read: those of its
+/// text, and that of a `repository` it may not name.
+fn read(project: &Project, named: &File) -> Result<Read, Vec<String>> {
     let text = std::fs::read_to_string(&named.path).map_err(|error| {
         let file = named.path.file_name().unwrap_or_default().to_string_lossy();
         vec![format!("{file}: {error}")]
     })?;
-    read_text(project, named, &text)
+    let table = read_text(project, named, &text)?;
+    let pattern = Pattern::of(&text).transpose()?;
+    Ok(Read {
+        text,
+        table,
+        pattern,
+    })
 }
 
-/// [`read`], of the text `named` has.
+/// The table of the text `named` has.
 fn read_text(project: &Project, named: &File, text: &str) -> Result<table::Table, Vec<String>> {
     let table = table::read(text)?;
     let place: &Kept = &project.places[named.place];

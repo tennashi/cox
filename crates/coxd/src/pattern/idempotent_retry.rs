@@ -8,6 +8,7 @@
 //!   it stands for.
 //! - [`run`] is what happened, and what it comes to; [`steps`] is the
 //!   trace it stands for, and [`drawn`] what its page is told.
+//! - [`promised`] is the contract in plain words, for its page.
 //! - [`model`] is the same two sides in Quint, for a simulator to try
 //!   each fault on, and [`helper`] the client and the network for a test
 //!   of the real server.
@@ -25,6 +26,7 @@ mod declared;
 mod drawn;
 mod helper;
 mod model;
+mod promised;
 mod run;
 mod steps;
 mod words;
@@ -35,7 +37,9 @@ pub(crate) use self::helper::{filled, is_helper};
 pub(crate) use self::model::{
     ALL, Finds, Itf, MODEL, STEPS, Search, asks, leaves_out, made, searches, together, tried,
 };
+pub use self::promised::{Formal, Promised};
 pub(crate) use self::run::{Acts, Run, Wrong, acts};
+pub(crate) use self::words::{capitalized, listed};
 
 /// What went `wrong` in runs of `declared`, in a sentence for each.
 pub(crate) fn says(declared: &Declared, wrong: &Wrong) -> String {

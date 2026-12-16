@@ -2,8 +2,8 @@
 //! which says whether the design survives it, and the code, which says
 //! whether what was built does. Each is told by runs, and a run is of the
 //! faults that happened in it, whatever its file is called, so that one
-//! row of the Traces page, and the switch above a trace, hold what is to
-//! be read together.
+//! row of the Traces page, the switch above a trace, and a row of the
+//! Contracts page hold what is to be read together.
 //!
 //! Nothing is judged again: a run's result is its own verdict, or its
 //! check's where that is stricter and stands still.
@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::checked::{Check, Stands, contract_href};
 use super::drawn::{Judged, Sheet, Source};
 use crate::contract::OfPattern;
-use crate::pattern::{Search, Wrong};
+use crate::pattern::{Pattern, Search, Wrong};
 
 /// A contract of a pattern, with every fault a run of it was of.
 #[derive(Debug, PartialEq, Serialize)]
@@ -78,6 +78,8 @@ pub struct OfSide {
     /// As `show_trace` takes it.
     pub trace: String,
     pub title: String,
+    /// What the run made, as `2 orders and 2 kitchen slips`.
+    pub made: String,
     pub is: Judged,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doubt: Option<Doubt>,
@@ -141,6 +143,7 @@ impl Ran {
             run: OfSide {
                 trace: name.to_owned(),
                 title: sheet.title.clone(),
+                made: drawn.counted.clone(),
                 // A run that says nothing of the code has no verdict.
                 is: Judged::strictest([own, checked].into_iter().flatten())
                     .unwrap_or(Judged::Inconclusive),
@@ -154,14 +157,37 @@ impl Ran {
     }
 }
 
-/// The rows of `runs`, all of the contract `of`: what its model is asked
-/// of, in the order the contract lists it, then nothing having gone
-/// wrong, then the rest.
-pub(super) fn paired(of: &OfPattern, runs: Vec<Ran>) -> Vec<Paired> {
-    let searches = of.pattern.searches();
+/// The rows of `runs`, all of a contract of `pattern`: what its model is
+/// asked of, in the order the contract lists it, then nothing having
+/// gone wrong, then the rest.
+pub(super) fn paired(pattern: &Pattern, runs: Vec<Ran>) -> Vec<Paired> {
+    let rows = rows(pattern, Vec::new(), runs).into_iter();
+    rows.map(|(_, paired)| paired).collect()
+}
+
+/// [`paired`], with a row for each fault the contract lists and for
+/// nothing having gone wrong though no run is of it, each with the
+/// invariant of the contract that the code survives its fault, if it is
+/// of one the contract lists.
+pub(super) fn whole(pattern: &Pattern, runs: Vec<Ran>) -> Vec<(Option<String>, Paired)> {
+    let searches = pattern.searches();
+    let listed = searches.iter().map(Search::wrong);
+    let rows = rows(pattern, listed.chain([Wrong::default()]).collect(), runs).into_iter();
+    rows.map(|(wrong, paired)| {
+        let of = searches.iter().find(|search| search.allows(&wrong));
+        (of.and_then(Search::survived), paired)
+    })
+    .collect()
+}
+
+/// The rows of `runs`, and of each of `there` though no run is of it.
+fn rows(pattern: &Pattern, there: Vec<Wrong>, runs: Vec<Ran>) -> Vec<(Wrong, Paired)> {
+    let searches = pattern.searches();
     let mut tools: Vec<String> = searches.iter().map(Search::tool).collect();
-    tools.extend(of.pattern.together().as_ref().map(Search::tool));
-    let mut rows: Vec<(Wrong, Vec<OfSide>, Vec<OfSide>)> = Vec::new();
+    tools.extend(pattern.together().as_ref().map(Search::tool));
+    let there = there.into_iter();
+    let mut rows: Vec<(Wrong, Vec<OfSide>, Vec<OfSide>)> =
+        there.map(|wrong| (wrong, Vec::new(), Vec::new())).collect();
     for mut ran in runs {
         if ran.on == Which::Model && !ran.tool.is_some_and(|tool| tools.contains(&tool)) {
             ran.run.doubt = Some(Doubt::Old);
@@ -179,13 +205,16 @@ pub(super) fn paired(of: &OfPattern, runs: Vec<Ran>) -> Vec<Paired> {
     }
     let asked = |wrong: &Wrong| searches.iter().position(|search| search.allows(wrong));
     rows.sort_by_cached_key(|(wrong, ..)| (asked(wrong).unwrap_or(usize::MAX), wrong.clone()));
-    let told = rows.into_iter().map(|(wrong, model, code)| Paired {
-        model: side(model).unwrap_or(match asked(&wrong) {
-            Some(_) => Side::NotRun,
-            None => Side::NotAsked,
-        }),
-        code: side(code).unwrap_or(Side::NotRun),
-        says: of.pattern.says(&wrong),
+    let told = rows.into_iter().map(|(wrong, model, code)| {
+        let paired = Paired {
+            model: side(model).unwrap_or(match asked(&wrong) {
+                Some(_) => Side::NotRun,
+                None => Side::NotAsked,
+            }),
+            code: side(code).unwrap_or(Side::NotRun),
+            says: pattern.says(&wrong),
+        };
+        (wrong, paired)
     });
     told.collect()
 }
@@ -212,16 +241,42 @@ impl OfContract {
             name: of.name.clone(),
             title: of.pattern.title().map(str::to_owned),
             href: contract_href(&of.name),
-            faults: paired(of, runs),
+            faults: paired(&of.pattern, runs),
+        }
+    }
+}
+
+impl Side {
+    /// What the runs that tell of the side come to; none when none does.
+    pub(crate) fn told(&self) -> Option<Judged> {
+        self.counted().next().map(|run| run.is)
+    }
+
+    /// The runs that tell of the side, the strictest first.
+    pub(crate) fn counted(&self) -> impl Iterator<Item = &OfSide> {
+        self.runs().iter().filter(|run| !run.discounted())
+    }
+
+    pub(crate) fn runs(&self) -> &[OfSide] {
+        match self {
+            Self::Ran { runs, .. } => runs,
+            Self::NotRun | Self::NotAsked => &[],
+        }
+    }
+
+    /// Why none of its runs tells of it, when it has some.
+    pub(crate) fn doubted(&self) -> Option<Doubt> {
+        match self {
+            Self::Ran { doubt, .. } if self.told().is_none() => *doubt,
+            _ => None,
         }
     }
 }
 
 impl Paired {
     /// Whether the trace `name` is a run of either side.
-    pub(super) fn has(&self, name: &str) -> bool {
-        [&self.model, &self.code].into_iter().any(
-            |side| matches!(side, Side::Ran { runs, .. } if runs.iter().any(|run| run.trace == name)),
-        )
+    pub(crate) fn has(&self, name: &str) -> bool {
+        let runs = self.model.runs().iter().chain(self.code.runs());
+        runs.into_iter().any(|run| run.trace == name)
     }
 }

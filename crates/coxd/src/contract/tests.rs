@@ -8,6 +8,7 @@ use crate::map::writers::{Of, Site, Writer, Written};
 use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
+mod attention;
 mod bound;
 mod pattern;
 
@@ -711,16 +712,6 @@ fn evidence_that_does_not_read_is_not_known_not_unverified() {
     assert_eq!(rule(&contract, "place-new").proof.owed, Owed::NotKnown);
     // What the contract says alone is told all the same.
     assert_eq!(contract.summary.cells.all, 72);
-    let Glance::Reads {
-        records,
-        unverified,
-        mutations,
-        ..
-    } = &project.listing().contracts[0].glance
-    else {
-        panic!("the contract reads");
-    };
-    assert_eq!((*records, *unverified, *mutations), (None, None, None));
 }
 
 /// A project whose folder is a repository, with the order contract and
@@ -1668,6 +1659,10 @@ fn a_caller_asks_for_a_wanted_map_once_in_a_while() {
     ));
 }
 
+fn needed(kind: Needs, count: usize) -> Needed {
+    Needed { kind, count }
+}
+
 #[test]
 fn the_contracts_are_listed_with_what_their_files_say_alone() {
     let empty = Project::with(&[("contracts/notes.txt", "no contract")]);
@@ -1694,31 +1689,13 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
             evidence: Some("contracts/order.evidence.json".to_owned()),
             glance: Glance::Reads {
                 title: "Place an order".to_owned(),
-                cells: Cells {
-                    all: 72,
-                    decided: 14,
-                    impossible: 23,
-                    undecided: 35,
-                    undecided_reached: 11,
-                    undecided_met: 0,
-                },
-                records: Some(Verdicts {
-                    conformant: 5,
-                    non_conformant: 1,
-                    inconclusive: 1,
-                }),
-                unverified: Some(10),
-                unknowns: Unknowns {
-                    reached: 2,
-                    out: 2,
-                    no_deadline: 0,
-                    no_way_out: 0,
-                },
-                mutations: Some(Ran {
-                    killed: 1,
-                    survived: 1,
-                    not_run: 1,
-                }),
+                // Ten items have no record, and a mutation was not run.
+                needs: vec![
+                    needed(Needs::Broken, 1),
+                    needed(Needs::Unverified, 11),
+                    needed(Needs::Inconclusive, 1),
+                    needed(Needs::Survived, 1),
+                ],
             },
         }
     );

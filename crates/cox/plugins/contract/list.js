@@ -1,8 +1,8 @@
-// The list of the project's contracts, each with the counts Cox gave of
-// it at a glance, and what stands in for a contract that is not drawn:
+// The list of the project's contracts, each with what Cox found at a
+// glance that needs attention, in words, and what stands in for a contract that is not drawn:
 // the problems of a file that does not read, or the names there are.
 
-import { EXITS, NO_RECORD, RESULTS, VERDICTS, bar, chip, count, el, fill, mark } from "./detail.js";
+import { NEEDS, bar, chip, count, el, fill } from "./detail.js";
 
 const listAt = document.getElementById("list");
 const noteAt = document.getElementById("note");
@@ -27,34 +27,10 @@ function item(listed) {
     );
     return row;
   }
-  const { cells, records, unknowns, mutations } = listed;
-  const verdicts = el("span", "mks");
-  if (records) {
-    for (const key of Object.keys(VERDICTS)) if (records[key]) verdicts.append(mark(`v-${key}`, VERDICTS[key], records[key], true));
-  }
-  const results = el("span", "mks");
-  if (mutations) {
-    for (const key of Object.keys(RESULTS)) if (mutations[key]) results.append(mark(`r-${key}`, RESULTS[key], mutations[key], true));
-  }
-  const exits = el("span", "mks");
-  if (unknowns.no_way_out) exits.append(mark("x-none", EXITS.none, unknowns.no_way_out, true));
-  if (unknowns.no_deadline) exits.append(mark("x-no_deadline", EXITS.no_deadline, unknowns.no_deadline, true));
+  const needs = listed.needs.map(({ kind, count: n }) => el("span", `need n-${kind}`, el("span", "g", NEEDS[kind].glyph), NEEDS[kind].counted(n)));
   row.append(
-    el("span", `lead${cells.undecided_reached ? "" : " zero"}`, el("b", "", String(cells.undecided_reached)), " undecided"),
-    el(
-      "span",
-      "main",
-      el("span", "name", listed.title),
-      el("span", "first", el("code", "", listed.name), ` · ${cells.undecided} undecided of ${count(cells.all, "cell")}`),
-    ),
-    el(
-      "span",
-      "meta",
-      records ? (verdicts.children.length ? verdicts : null) : mark("unread", { glyph: "!", word: "the evidence does not read" }, null, true),
-      listed.unverified ? el("span", "mks", mark("v-none", { glyph: NO_RECORD.glyph, word: "unverified" }, listed.unverified, true)) : null,
-      results.children.length ? results : null,
-      exits.children.length ? exits : null,
-    ),
+    el("span", "main", el("span", "name", listed.title), el("span", "first", el("code", "", listed.name))),
+    el("span", "meta", ...(needs.length ? needs : ["nothing wrong in its evidence"])),
   );
   return row;
 }
@@ -79,7 +55,12 @@ export function draw(listing) {
     );
     return;
   }
-  fill(listAt, el("h1", "", count(all.length, "contract")), el("nav", "items", ...all.map(item)));
+  fill(
+    listAt,
+    el("h1", "", count(all.length, "contract")),
+    el("p", "said", "Each with what its evidence says. Open one to see also what changed since, what the model says and who writes its data."),
+    el("nav", "items", ...all.map(item)),
+  );
 }
 
 // Moves the focus up or down the list, as the arrows ask.

@@ -16,9 +16,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub(crate) use self::idempotent_retry::{
-    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, Wrong, asks, is_helper, made, tried,
+    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, Wrong, asks, capitalized, is_helper, listed, made,
+    tried,
 };
-pub use self::idempotent_retry::{Drawn, Holds, Modelled};
+pub use self::idempotent_retry::{Drawn, Formal, Holds, Modelled, Promised};
 
 /// A pattern, as a contract declares it.
 #[derive(Debug)]
@@ -61,6 +62,20 @@ impl Pattern {
     pub fn title(&self) -> Option<&str> {
         match self {
             Self::IdempotentRetry(declared) => declared.title(),
+        }
+    }
+
+    /// What the contract promises, in plain English.
+    pub fn promised(&self) -> Promised {
+        match self {
+            Self::IdempotentRetry(declared) => declared.promised(),
+        }
+    }
+
+    /// How the contract is put to the model.
+    pub fn formal(&self) -> Formal {
+        match self {
+            Self::IdempotentRetry(declared) => declared.formal(),
         }
     }
 

@@ -197,6 +197,28 @@ ol {
   color: var(--dim);
 }
 
+/* Why something needs attention. */
+.need {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.n-broken .g,
+.n-survived .g,
+.n-no_way_out .g {
+  color: var(--failed);
+}
+.n-met .g,
+.n-stale .g,
+.n-drift .g,
+.n-inconclusive .g {
+  color: var(--unknown);
+}
+.n-unverified .g,
+.n-not_told .g {
+  color: var(--faint);
+}
+
 /* A count of records beside what they are of. */
 .mks {
   display: inline-flex;
@@ -356,8 +378,9 @@ span.see {
   font-size: 15px;
   font-weight: 600;
 }
-.list h1 {
-  margin-bottom: 12px;
+.list .said {
+  margin: 4px 0 12px;
+  color: var(--dim);
 }
 .items {
   border: 1px solid var(--border);
@@ -367,7 +390,7 @@ span.see {
 }
 .item {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 16px;
   padding: 12px 16px;
@@ -385,31 +408,11 @@ span.see {
 .item:focus-visible {
   outline-offset: -2px;
 }
+.item.invalid {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
 .item .chip {
   justify-self: start;
-}
-.item .lead {
-  color: var(--dim);
-  font-size: 12px;
-  white-space: nowrap;
-}
-/* The count of undecided cells wears the outline of one. */
-.item .lead b,
-.fig.undecided b {
-  display: inline-block;
-  min-width: 28px;
-  margin-right: 4px;
-  padding: 0 6px;
-  border: 1px dashed var(--dim);
-  border-radius: 4px;
-  font: 600 13px/20px var(--mono);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  color: var(--foreground);
-}
-.item .lead.zero b {
-  border-color: var(--border-strong);
-  color: var(--faint);
 }
 .item .main {
   display: flex;
@@ -442,7 +445,8 @@ span.see {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 2px 16px;
-  color: var(--faint);
+  max-width: 56ch;
+  color: var(--dim);
   font-size: 12px;
 }
 .list .empty {
@@ -608,6 +612,11 @@ button.fig:hover {
   color: var(--faint);
 }
 .fig.undecided b {
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px dashed var(--dim);
+  border-radius: 4px;
+  text-align: center;
   font-size: 16px;
   line-height: 24px;
 }
@@ -1399,7 +1408,8 @@ button.fig:hover {
   .note {
     padding: 16px 12px 32px;
   }
-  .item {
+  .item,
+  .item.invalid {
     grid-template-columns: minmax(0, 1fr);
   }
   .item .meta {

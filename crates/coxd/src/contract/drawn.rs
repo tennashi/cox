@@ -2,10 +2,10 @@
 //! [`finish`], the one place it is worked out: the matrix cell by cell,
 //! what each record says of its target and how it stands against the
 //! code, what each way out does from each unknown situation, the drift
-//! of the states named, and the summary, which is counted from those
-//! parts and never beside them, so that the strip and the sections
-//! cannot disagree. The page judges nothing, and `show_contract` tells
-//! the agent the same.
+//! of the states named, and the summary and what needs attention
+//! ([`super::attention`]), which are told from those parts and never
+//! beside them, so that they cannot disagree. The page judges nothing,
+//! and `show_contract` tells the agent the same.
 //!
 //! Verdicts are never folded: a target keeps how many of its current
 //! records say each word. A target with no current record is
@@ -18,15 +18,15 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::attention::{self, Attention};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
-use cox_core::address::percent_encoded;
-
+use crate::pattern::{Formal, Pattern, Promised};
 use crate::refs::{Atlas, Link, Ref};
-use crate::trace::{Judged, Stands};
+use crate::trace::{Judged, Paired, Stands, Which};
 
 /// How many places a drift names: the rest are counted.
 const SITES: usize = 8;
@@ -39,6 +39,13 @@ pub struct Contract {
     pub about: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub see: Vec<Link>,
+    /// What to look at, the worst first: with none, the contract is all
+    /// right.
+    pub attention: Vec<Attention>,
+    /// Of a contract that names a pattern, what it promises and how each
+    /// fault came out: the rest is what the pattern writes out from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<Box<Patterned>>,
     pub summary: Summary,
     pub matrix: Matrix,
     pub rules: Vec<Rule>,
@@ -53,8 +60,40 @@ pub struct Contract {
     pub map: Option<MapNote>,
 }
 
-/// The strip at the page's top: every number counted from the parts
-/// below it.
+/// A contract of a pattern in the pattern's own words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Patterned {
+    #[serde(flatten)]
+    pub promised: Promised,
+    /// Each fault the contract lists, whether or not a run is of it, then
+    /// no fault, then what else happened in a run; what is broken first.
+    pub faults: Vec<Fault>,
+    /// The contract's own file, as it is written.
+    pub written: String,
+    pub formal: Formal,
+}
+
+/// What can happen, and what the model and the code made of it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fault {
+    /// The invariant that the code survives it, of a fault the contract
+    /// lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(flatten)]
+    pub paired: Paired,
+}
+
+impl Fault {
+    /// Whether a run that tells of the model or of the code broke the
+    /// contract.
+    pub(super) fn broken(&self) -> bool {
+        let sides = [&self.paired.model, &self.paired.code];
+        (sides.into_iter()).any(|side| side.told() == Some(Judged::NonConformant))
+    }
+}
+
+/// Every number counted from the parts of the contract.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Summary {
     /// What evidence is owed of: the rules that expect something, the
@@ -107,8 +146,7 @@ pub struct Cells {
     pub decided: usize,
     pub impossible: usize,
     pub undecided: usize,
-    /// The undecided cells of the situations the rules reach: what the
-    /// strip leads with.
+    /// The undecided cells of the situations the rules reach.
     pub undecided_reached: usize,
     /// The undecided cells a check found a request of a trace to be:
     /// what a run did that no rule decides.
@@ -601,6 +639,9 @@ pub struct Drift {
     /// As the Map page names it: `unlisted-write:<state>|<box>`.
     pub id: String,
     pub state: String,
+    /// What writes it, as the Map names it.
+    #[serde(skip)]
+    pub by: String,
     pub text: String,
     pub sites: Vec<Link>,
     /// How many more places there are than `sites` names.
@@ -634,6 +675,23 @@ pub enum Shown<'c> {
 }
 
 impl Contract {
+    /// The rules, invariants and ways out, which a record can be of, each
+    /// by its id with what the evidence says of it.
+    #[must_use]
+    pub fn targets(&self) -> Vec<(&str, &Proof)> {
+        let rules = self.rules.iter().map(|one| (one.id.as_str(), &one.proof));
+        let invariants = self.invariants.iter();
+        let invariants = invariants.map(|one| (one.id.as_str(), &one.proof));
+        let paths = self.recovery.paths.iter();
+        let paths = paths.map(|one| (one.id.as_str(), &one.proof));
+        rules.chain(invariants).chain(paths).collect()
+    }
+
+    /// How each fault came out, of a contract of a pattern.
+    pub(super) fn faults(&self) -> &[Fault] {
+        self.pattern.as_ref().map_or(&[], |pattern| &pattern.faults)
+    }
+
     /// What `at` names: an item, by its id, or a situation or a cell of
     /// the matrix, by `state/view` or `state/view/event`.
     #[must_use]
@@ -723,6 +781,35 @@ pub(super) struct Drawing<'d> {
     /// The cells no rule decides that checks of traces found requests
     /// to be.
     pub met: &'d [crate::trace::Met],
+    /// Of a contract that names a pattern.
+    pub pattern: Option<OfPattern<'d>>,
+    /// Which side a trace tells of, by its name as `trace` links it.
+    pub side: &'d dyn Fn(&str) -> Which,
+    /// Drawn from its own two files for a list, with no trace, no Git and
+    /// no Map.
+    pub alone: bool,
+}
+
+/// The pattern a contract is drawn with.
+pub(super) struct OfPattern<'d> {
+    pub pattern: &'d Pattern,
+    /// The contract's file.
+    pub written: &'d str,
+    /// What its runs came to, each with its invariant; none when no trace
+    /// was read.
+    pub sides: Vec<(Option<String>, Paired)>,
+}
+
+fn patterned(of: &OfPattern<'_>) -> Patterned {
+    let sides = of.sides.iter().cloned();
+    let mut faults: Vec<Fault> = sides.map(|(id, paired)| Fault { id, paired }).collect();
+    faults.sort_by_key(|fault| !fault.broken());
+    Patterned {
+        promised: of.pattern.promised(),
+        faults,
+        written: of.written.to_owned(),
+        formal: of.pattern.formal(),
+    }
 }
 
 /// Draws the contract.
@@ -799,10 +886,12 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         map.as_ref(),
         !table.start.is_empty(),
     );
-    Contract {
+    let mut contract = Contract {
         title: drawing.title.to_owned(),
         about: table.about.clone(),
         see: links(drawing, &table.see),
+        attention: Vec::new(),
+        pattern: drawing.pattern.as_ref().map(patterned).map(Box::new),
         summary,
         matrix,
         rules,
@@ -812,7 +901,9 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         evidence,
         freshness,
         map,
-    }
+    };
+    contract.attention = attention::of(&contract, drawing.side, drawing.alone);
+    contract
 }
 
 fn evidence_note(evidence: &Evidence) -> EvidenceNote {
@@ -897,8 +988,8 @@ fn matrix(table: &Table, reached: &BTreeSet<Situation>, met: &[crate::trace::Met
                 trace: Link {
                     text: met.trace.clone(),
                     href: Some(format!(
-                        "cox://trace/#{}{}",
-                        percent_encoded(&met.trace),
+                        "{}{}",
+                        crate::trace::href(&met.trace),
                         met.at.map_or_else(String::new, |at| format!(":{at}"))
                     )),
                     missing: false,
@@ -1285,12 +1376,13 @@ fn map_note(drawing: &Drawing<'_>, mapped: &Mapped<'_>) -> MapNote {
                     continue;
                 }
                 let owner = writer.owner.as_deref().unwrap_or(&writer.node);
+                let by = drawing.atlas.node(owner).unwrap_or(owner);
                 all.push(Drift {
                     id: drift,
                     state: (*id).to_owned(),
+                    by: by.to_owned(),
                     text: format!(
-                        "Code of {} writes {}, which its writers do not list",
-                        drawing.atlas.node(owner).unwrap_or(owner),
+                        "Code of {by} writes {}, which its writers do not list",
                         state.name
                     ),
                     sites: sites.collect(),

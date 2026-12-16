@@ -632,7 +632,8 @@ fn marked(contract: &Contract) -> String {
             "Undecided cells of the situations the rules reach:{undecided}"
         ));
     }
-    let records: Vec<(&str, &Record<Judged>)> = targets(contract)
+    let records: Vec<(&str, &Record<Judged>)> = contract
+        .targets()
         .into_iter()
         .flat_map(|(id, proof)| {
             proof
@@ -651,7 +652,8 @@ fn marked(contract: &Contract) -> String {
     };
     // With no evidence file, the counts say that every target is.
     if contract.evidence.is != EvidenceIs::Absent {
-        let unverified: Vec<String> = targets(contract)
+        let unverified: Vec<String> = contract
+            .targets()
             .into_iter()
             .filter(|(_, proof)| proof.owed == Owed::Unverified)
             .map(|(id, _)| id.to_owned())
@@ -690,29 +692,8 @@ fn marked(contract: &Contract) -> String {
         );
         parts.extend(listed(&head, &aged(false, shared)));
     }
-    let ended = |outcome: Outcome| {
-        contract
-            .mutations
-            .iter()
-            .flat_map(|mutation| {
-                mutation
-                    .records
-                    .iter()
-                    .filter(|record| record.current)
-                    .filter(move |record| record.said == Finding::Result(outcome))
-                    .map(|record| {
-                        format!(
-                            "{}, which protects {}: {}",
-                            mutation.id,
-                            protects(mutation),
-                            record_said(record, outcome_word, untold)
-                        )
-                    })
-            })
-            .collect::<Vec<_>>()
-    };
-    parts.extend(listed("Survived", &ended(Outcome::Survived)));
-    let mut not_run = ended(Outcome::NotRun);
+    parts.extend(listed("Survived", &ended(contract, Outcome::Survived)));
+    let mut not_run = ended(contract, Outcome::NotRun);
     // With evidence that does not read, whether one ran is not known.
     if contract.summary.mutations.is_some() {
         not_run.extend(
@@ -728,10 +709,31 @@ fn marked(contract: &Contract) -> String {
     parts.join("\n")
 }
 
+/// The mutations that ended as `outcome`, each with what it protects and
+/// what its record says.
+fn ended(contract: &Contract, outcome: Outcome) -> Vec<String> {
+    let untold = contract.freshness.unknown.as_deref();
+    let mutations = contract.mutations.iter().flat_map(|mutation| {
+        let records = mutation.records.iter();
+        let records =
+            records.filter(move |record| record.current && record.said == Finding::Result(outcome));
+        records.map(move |record| {
+            format!(
+                "{}, which protects {}: {}",
+                mutation.id,
+                protects(mutation),
+                record_said(record, outcome_word, untold)
+            )
+        })
+    });
+    mutations.collect()
+}
+
 /// Why the freshness of the current records is unknown, where several
 /// are and all give one reason: said once at their head, not on each.
 fn shared_unknown(contract: &Contract) -> Option<&str> {
-    let of_targets = targets(contract)
+    let of_targets = contract
+        .targets()
         .into_iter()
         .flat_map(|(_, proof)| &proof.records)
         .filter(|record| record.current)
@@ -845,25 +847,6 @@ fn undecided(contract: &Contract) -> String {
         );
     }
     text
-}
-
-/// The rules, invariants and ways out, what evidence is of, each by
-/// its id with what the evidence says of it.
-fn targets(contract: &Contract) -> Vec<(&str, &Proof)> {
-    let rules = contract
-        .rules
-        .iter()
-        .map(|rule| (rule.id.as_str(), &rule.proof));
-    let invariants = contract
-        .invariants
-        .iter()
-        .map(|one| (one.id.as_str(), &one.proof));
-    let paths = contract
-        .recovery
-        .paths
-        .iter()
-        .map(|path| (path.id.as_str(), &path.proof));
-    rules.chain(invariants).chain(paths).collect()
 }
 
 fn verdict_word(verdict: Judged) -> &'static str {
