@@ -126,7 +126,8 @@ function reveal() {
 }
 
 // Chooses what `at` names, or nothing. `look` brings it into view, for a
-// choice made anywhere but on it.
+// choice made anywhere but on it; the panel at the bottom of a narrow page
+// is not to cover it either.
 function choose(at, look) {
   if (told?.state !== "drawn") return;
   const before = pane.contains(document.activeElement) ? chosen() : null;
@@ -136,7 +137,7 @@ function choose(at, look) {
   mark(detail.show(told, place.at));
   pane.scrollTop = 0;
   seat();
-  if (look && place.at) reveal();
+  if (place.at && (look || under.matches)) reveal();
   // The focus does not go with the panel.
   if (!place.at && before) (before.matches("button") ? before : before.querySelector("button"))?.focus();
 }

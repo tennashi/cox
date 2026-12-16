@@ -2163,10 +2163,11 @@ page says that the evidence is not known. It does not say that every
 rule is unverified.
 
 Verdicts are never folded into one. An invariant with one conformant
-record and one non-conformant record is shown with both. Of the records with the same `test`,
-`trace` and `by` for one id, the last by `at` is the current one. The
-earlier records are kept, and shown as earlier runs. A tool that writes
-evidence replaces the records with its own `by` and leaves the others.
+record and one non-conformant record is shown with both. Of the records
+with the same `test`, `trace` and `by` for one id, the last by `at` is
+the current one. The earlier records are kept, and shown as earlier
+runs. A tool that writes evidence replaces the records with its own `by`
+and leaves the others.
 
 `cox --check` writes its records with `"by": "cox check"`, the trace's
 name as `trace`, and what it saw as `reason`:
@@ -2307,7 +2308,7 @@ formalised" is folded under that. It says what the states, the views,
 the events and the rules are and how each is told from a run. "Backing
 and watch" comes last, with the mutations, who writes the data, the
 files watched and the records. Choosing an item or a cell shows all that
-is told of it beside the page, or under it on a narrow screen. Esc
+is told of it beside the page, or at its bottom on a narrow screen. Esc
 closes it.
 
 The list of contracts says the same kinds in a few words each, from the
@@ -2321,10 +2322,10 @@ an invariant, a way out or a mutation, a situation as `placed/unknown`,
 or a cell as `placed/unknown/retry`. It answers what the page shows:
 first what needs attention, in the page's order and sentences, then for
 a contract of a pattern each fault with the model's and the code's
-result, the counts of the matrix, the evidence by record, the targets that are
-unverified by id, the freshness and its reasons, the unknown
-situations and their ways out, the drift, and what is at `at`. When the map is wanted, the tool waits for the drawing
-once, for at most 20 seconds, and says so if the drift is still not
+result, the counts of the matrix, the evidence by record, the targets
+that are unverified by id, the freshness and its reasons, the unknown
+situations and their ways out, the drift, and what is at `at`. When the
+map is wanted, the tool waits for the drawing once, for at most 20 seconds, and says so if the drift is still not
 known. For a contract that does not read, it answers the problems and
 how a contract is written, so an agent drafts a contract by showing it
 and reading the answer. The conversation keeps a row for each contract

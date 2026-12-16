@@ -656,7 +656,7 @@ h1 {
 .folds {
   border: 1px solid var(--border);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: clip;
 }
 .folds > details + details {
   border-top: 1px solid var(--border);
@@ -1579,17 +1579,25 @@ pre {
   overflow-wrap: anywhere;
 }
 /* Not wide enough for the panel beside the sheet: one column, the panel
-   under the part that holds what is chosen. */
+   under the part that holds what is chosen, and kept in view at the
+   bottom while that part is longer than the page. */
 @media (max-width: 1040px) {
   .contract {
+    --panel: 45vh;
     display: block;
     overflow-y: auto;
+  }
+  .contract:has(.detail:not([hidden])) {
+    scroll-padding-bottom: calc(var(--panel) + 12px);
   }
   .scroll {
     overflow: visible;
   }
   .detail {
-    overflow: visible;
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    max-height: var(--panel);
     margin: 12px 0;
     padding: 4px 16px 16px;
     border: 1px solid var(--border-strong);

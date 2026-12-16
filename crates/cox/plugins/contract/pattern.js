@@ -33,7 +33,7 @@ export function promises({ pattern }) {
 
 const MISSING = {
   not_run: { glyph: "○", word: "not run" },
-  not_asked: { glyph: "–", word: "not asked", why: "The model is asked of each listed fault alone, and this is none." },
+  not_asked: { glyph: "–", word: "not asked", why: "The model is asked of each listed fault alone, and this is none of them." },
 };
 
 const traceOf = (run) => link({ text: run.trace, href: `cox://trace/#${encodeURIComponent(run.trace)}` });
