@@ -1,141 +1,637 @@
-//! A contract that names a pattern: read as the whole contract it
-//! stands for, with the hashes and the freshness of a file like any
-//! other.
+//! A contract that names a pattern: read in its three layers, each
+//! problem told with its place, and drawn by how its properties stand.
+//! The code of these tests is a server that does what some contract's
+//! rules say, this one's or another's.
 
-use super::super::table::{self, Decision};
 use super::*;
+use crate::pattern::{OfScenario, Standing, Status, of_code, of_model};
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
-/// Each cell of the contract `text` by what decides it: the rule, or
-/// `-`, and whether the rule says it cannot happen.
-fn cells(text: &str) -> BTreeMap<String, (String, bool)> {
-    let table = table::read(text).unwrap();
-    let mut all = BTreeMap::new();
-    for at in table.situations() {
-        for event in table.events() {
-            let rule = table.cell(at, event).map(|rule| &table.rules[rule.0]);
-            let name = format!("{}/{}", table.text(at), table.events[event.0].id);
-            all.insert(
-                name,
-                rule.map_or(("-".to_owned(), false), |rule| {
-                    let impossible = matches!(rule.decision, Decision::Impossible { .. });
-                    (rule.id.clone(), impossible)
-                }),
-            );
+/// The contract with `value` at each `path` of it.
+fn turned(contract: &str, turns: &[(&str, Value)]) -> String {
+    edited(contract, |contract| {
+        for (path, value) in turns {
+            let (within, key) = path.rsplit_once('/').unwrap();
+            contract.pointer_mut(within).unwrap()[key] = value.clone();
         }
+    })
+}
+
+fn with_when(when: &str) -> String {
+    turned(PLACE_ORDER, &[("/world/server/dedup/when", json!(when))])
+}
+
+/// The contract with a key for each intent, whose answers are kept for
+/// longer than the person tries.
+fn keyed() -> String {
+    turned(
+        PLACE_ORDER,
+        &[
+            ("/world/client/identifies_intent", json!("key_per_intent")),
+            (
+                "/world/person/retry_on_error",
+                json!({ "is": "manual", "within": "1d" }),
+            ),
+            (
+                "/world/server/dedup",
+                json!({ "match_by": "key", "window": "2d", "when": "any" }),
+            ),
+        ],
+    )
+}
+
+/// A repository with `contract`, its model run, and a run of the code for
+/// each way to run it, made by a server that does what `behaves` says,
+/// but for those `left` out; each run is checked.
+pub(super) fn built(contract: &str, behaves: &str, left: &[&str]) -> Project {
+    let project = Project::with(&[
+        ("contracts/place-order.json", contract),
+        ("src/orders/service.ts", &"a line\n".repeat(50)),
+        ("src/orders/rules.ts", "keeps: 30 s\nreplays: undelivered\n"),
+    ]);
+    project.init("");
+    project.commit("");
+    for (name, run) in of_model(contract) {
+        project.write(&format!("traces/{name}.json"), &run);
+    }
+    for (name, run) in of_code(contract, behaves) {
+        if !left.contains(&name.as_str()) {
+            project.write(&format!("traces/{name}.json"), &run);
+            check(&project, &name);
+        }
+    }
+    project
+}
+
+pub(super) fn check(project: &Project, trace: &str) {
+    let asked = crate::check::TraceAsked {
+        trace: trace.to_owned(),
+        history: Vec::new(),
+        given: Vec::new(),
+    };
+    crate::check::trace(&project.0, &asked).unwrap();
+}
+
+fn properties(project: &Project) -> Vec<Standing> {
+    project.drawn("place-order").pattern.unwrap().properties
+}
+
+/// Each property and each scenario of it that is not verified, with how
+/// it stands.
+fn standing(project: &Project) -> Vec<String> {
+    let mut all = Vec::new();
+    for property in properties(project) {
+        all.push(format!("{} {:?}", property.id, property.status));
+        let left = property.scenarios.iter();
+        let left = left.filter(|one| one.status != Status::Verified);
+        all.extend(left.map(|one| {
+            let fix = one
+                .fix
+                .as_ref()
+                .map(|fix| format!(", fix {:?}", fix.target));
+            format!(
+                "  {} {:?}{}",
+                one.target,
+                one.status,
+                fix.unwrap_or_default()
+            )
+        }));
     }
     all
 }
 
-fn undecided(text: &str) -> Vec<String> {
-    let cells = cells(text).into_iter();
-    cells
-        .filter(|(_, (rule, _))| rule == "-")
-        .map(|(cell, _)| cell)
-        .collect()
+fn scenario(project: &Project, target: &str) -> OfScenario {
+    let mut scenarios = properties(project)
+        .into_iter()
+        .flat_map(|property| property.scenarios);
+    scenarios.find(|one| one.target == target).unwrap()
 }
 
 #[test]
-fn a_pattern_decides_every_cell_but_the_one_of_a_fault_it_does_not_list() {
-    assert_eq!(undecided(PLACE_ORDER), ["once/unknown/late-resend"]);
-    let listed = edited(PLACE_ORDER, |contract| {
-        contract["faults"] = json!(["answer_lost_closed", "resend_late"]);
-    });
-    assert_eq!(undecided(&listed), Vec::<String>::new());
+fn a_design_that_breaks_and_code_that_follows_it_are_broken_by_the_rules() {
+    let project = built(PLACE_ORDER, PLACE_ORDER, &[]);
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Broken",
+            "  no-duplicate-order.answer-lost-silent Broken, fix Rules",
+            "  no-duplicate-order.resend-late Broken, fix Rules",
+            "no-dropped-order Broken",
+            "  no-dropped-order.other-terminal Broken, fix Rules",
+            "order-and-receipt-match Verified",
+        ]
+    );
+    let contract = project.drawn("place-order");
+    assert_eq!(contract.headline.says, "2 of 3 properties are broken");
 
-    let expected: Vec<(String, String)> = cells(PLACE_ORDER)
+    let silent = scenario(&project, "no-duplicate-order.answer-lost-silent");
+    assert_eq!(silent.made.as_deref(), Some("2 orders"));
+    let because = silent.because.unwrap();
+    assert_eq!(because.vars, ["server.dedup.when"]);
+    assert!(!because.parts);
+    assert_eq!(silent.runs[0].trace, "answer-lost-silent");
+    assert_eq!(silent.rules, Judged::NonConformant);
+    assert_eq!(
+        silent.model,
+        crate::pattern::Model::Breaks {
+            trace: "place-order-model-no-duplicate-order-answer-lost-silent".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_design_that_holds_and_code_that_follows_it_are_verified() {
+    let project = built(&keyed(), &keyed(), &[]);
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Verified",
+            "no-dropped-order Verified",
+            "order-and-receipt-match Verified",
+        ]
+    );
+    assert_eq!(
+        project.drawn("place-order").headline.says,
+        "Nothing is broken"
+    );
+}
+
+/// The contract says that any kept answer is given again, and the code
+/// gives only one it saw was not delivered.
+#[test]
+fn code_that_parts_from_the_rules_is_to_be_changed_where_it_breaks_and_decided_where_it_holds() {
+    let project = built(&with_when("any"), PLACE_ORDER, &[]);
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Broken",
+            "  no-duplicate-order.answer-lost-silent Broken, fix Code",
+            "  no-duplicate-order.resend-late Broken, fix Rules",
+            "no-dropped-order Broken",
+            "  no-dropped-order.other-terminal Broken, fix Rules",
+            "  no-dropped-order.same-again Mismatch, fix Either",
+        ]
         .into_iter()
-        .filter(|(_, (rule, impossible))| rule != "-" && !impossible)
-        .map(|(cell, (rule, _))| (cell, rule))
-        .collect();
-    let expected: Vec<(&str, &str)> = expected
+        .chain(["order-and-receipt-match Verified"])
+        .collect::<Vec<_>>()
+    );
+    let because = scenario(&project, "no-dropped-order.same-again")
+        .because
+        .unwrap();
+    assert!(because.parts);
+    assert!(
+        because
+            .says
+            .starts_with("By the contract, orders-api gives the answer it kept here."),
+        "{}",
+        because.says
+    );
+}
+
+#[test]
+fn rules_that_break_a_property_break_it_with_nothing_run() {
+    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let silent = scenario(&project, "no-duplicate-order.answer-lost-silent");
+    assert_eq!(silent.status, Status::Broken);
+    assert_eq!(silent.runs, []);
+    // What the rules keep is not verified by that.
+    let closed = scenario(&project, "no-duplicate-order.answer-lost-closed");
+    assert_eq!(
+        (closed.status, closed.rules, closed.why_not.as_deref()),
+        (
+            Status::NotVerified,
+            Judged::Conformant,
+            Some("No run of the code is of it.")
+        )
+    );
+}
+
+#[test]
+fn a_way_to_run_it_that_was_not_run_is_told_as_missing() {
+    let target = "no-duplicate-order.answer-lost-closed";
+    let missing = |left: &[&str]| {
+        let found = scenario(&built(&keyed(), &keyed(), left), target);
+        (found.status, found.missing)
+    };
+    let twice = "The answer is lost, and orders-api sees that Shop is gone, and so it goes with \
+                 the resend";
+    assert_eq!(
+        missing(&["answer-lost-closed-twice"]),
+        (Status::Partial, vec![twice.to_owned()])
+    );
+    let (status, all) = missing(&["answer-lost-closed", "answer-lost-closed-twice"]);
+    assert_eq!((status, all.len()), (Status::NotVerified, 2));
+}
+
+#[test]
+fn a_run_verifies_once_it_is_checked_and_no_longer_once_the_code_changed() {
+    let project = built(&keyed(), &keyed(), &["request-lost"]);
+    let target = "no-duplicate-order.request-lost";
+    let runs = of_code(&keyed(), &keyed());
+    let (_, run) = runs
         .iter()
-        .map(|(cell, rule)| (cell.as_str(), rule.as_str()))
+        .find(|(name, _)| name == "request-lost")
+        .unwrap();
+    project.write(
+        "traces/by-hand.json",
+        &edited(run, |run| {
+            run["about"]["source"] = json!("hand");
+        }),
+    );
+    let found = scenario(&project, target);
+    assert_eq!(found.status, Status::Partial, "a run by hand shows nothing");
+
+    project.write("traces/request-lost.json", run);
+    let found = scenario(&project, target);
+    assert_eq!(found.status, Status::Partial);
+    check(&project, "request-lost");
+    assert_eq!(scenario(&project, target).status, Status::Verified);
+
+    project.write("src/orders/service.ts", &"another line\n".repeat(50));
+    assert_eq!(scenario(&project, target).status, Status::Stale);
+    let contract = project.drawn("place-order");
+    assert_eq!(contract.headline.says, "Nothing is broken");
+}
+
+/// What breaks a property in a scenario it is not tried with, or in
+/// several at once, is one more broken scenario of it.
+#[test]
+fn a_break_outside_the_scenarios_of_a_property_is_not_lost() {
+    let project = built(&keyed(), &keyed(), &[]);
+    let runs = of_code(&keyed(), &keyed());
+    let (_, run) = runs
+        .iter()
+        .find(|(name, _)| name == "answer-lost-closed")
+        .unwrap();
+    // The first commit was rolled back, and its answer was kept.
+    let rolled_back = edited(run, |run| {
+        for event in run["events"].as_array_mut().unwrap() {
+            if event["event"] == "handled" {
+                event["counts"] = json!({ "order": 0, "receipt": 0 });
+            }
+        }
+    });
+    project.write("traces/rolled-back.json", &rolled_back);
+    check(&project, "rolled-back");
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Verified",
+            "no-dropped-order Broken",
+            "  no-dropped-order Broken, fix Code",
+            "order-and-receipt-match Verified",
+        ]
+    );
+    let properties = properties(&project);
+    let one = &properties[1].scenarios[0];
+    assert_eq!(
+        (one.id, one.name.as_str()),
+        (
+            None,
+            "The answer is lost, and orders-api sees that Shop is gone"
+        )
+    );
+}
+
+/// A server that may stop between its writes keeps no two numbers alike,
+/// whatever its runs show.
+#[test]
+fn writes_that_are_not_one_transaction_break_what_is_to_match() {
+    let contract = turned(&keyed(), &[("/world/server/same_tx", json!(false))]);
+    let project = built(&contract, &contract, &[]);
+    let found = scenario(&project, "order-and-receipt-match.normal");
+    assert_eq!(
+        (found.status, found.made.as_deref()),
+        (Status::Broken, Some("1 order and 0 receipt emails"))
+    );
+
+    // No scenario alone makes a second order. The model, with all of it
+    // at once, stops the server once the order is written and no answer
+    // kept, so that the resend makes another.
+    assert_eq!(properties(&project)[0].status, Status::Verified);
+    let of =
+        crate::contract::of_pattern(&crate::named::Project::of(&project.0), "place-order", None);
+    let Ok(of) = of else { panic!("it reads") };
+    let tool = of.pattern.together(|_| false)[0].tool();
+    let stopped = |at: u64, n: u32, order: u32| json!({ "at": at, "event": "stopped", "n": n, "counts": { "order": order, "receipt": 0 } });
+    let run = json!({
+        "title": "Both", "run_of": "place-order",
+        "about": { "source": "model_check", "tool": tool },
+        "events": [
+            { "at": 0, "event": "sent", "n": 1 },
+            stopped(3, 1, 1),
+            { "at": 10_000, "event": "gave_up", "n": 1 },
+            { "at": 10_000, "event": "sent", "n": 2 },
+            stopped(10_003, 2, 2),
+        ],
+    });
+    project.write(
+        "traces/place-order-model-no-duplicate-order.json",
+        &run.to_string(),
+    );
+    let found = &properties(&project)[0];
+    assert_eq!(
+        (found.status, found.scenarios[0].made.as_deref()),
+        (Status::Broken, Some("2 orders"))
+    );
+    assert_eq!(
+        found.scenarios[0].name,
+        "orders-api stops between its writes"
+    );
+}
+
+#[test]
+fn a_pattern_s_contract_is_its_properties_and_their_scenarios_and_has_no_table() {
+    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let contract = project.drawn("place-order");
+    assert_eq!(contract.title.as_str(), "Place an order, and send it again");
+    assert_eq!(contract.summary.cells.all, 0);
+    assert_eq!(
+        (contract.rules.len(), contract.recovery.paths.len()),
+        (0, 0)
+    );
+    let invariants = contract.invariants.iter();
+    let invariants: Vec<(&str, &str)> = invariants
+        .map(|one| (one.id.as_str(), one.says.as_str()))
         .collect();
     assert_eq!(
-        expected,
+        invariants,
         [
-            ("absent/none/lost-answer", "lost-after-run"),
-            ("absent/none/lost-request", "lost-before-run"),
-            ("absent/none/send", "send-new"),
-            ("absent/unknown/late-resend", "resend-before-run"),
-            ("absent/unknown/lost-answer", "resend-answer-lost"),
-            ("absent/unknown/lost-request", "resend-lost"),
-            ("absent/unknown/resend", "resend-before-run"),
-            ("once/unknown/lost-answer", "resend-answer-lost"),
-            ("once/unknown/lost-request", "resend-lost"),
-            ("once/unknown/resend", "resend-after-run"),
+            (
+                "no-duplicate-order",
+                "One intent makes no more than 1 order."
+            ),
+            (
+                "no-duplicate-order.normal",
+                "One intent makes no more than 1 order, when nothing goes wrong."
+            ),
+            (
+                "no-duplicate-order.request-lost",
+                "One intent makes no more than 1 order, when the request is lost and sent again."
+            ),
+            (
+                "no-duplicate-order.answer-lost-closed",
+                "One intent makes no more than 1 order, when the answer is lost, the server sees \
+                 the client gone, and the request is sent again."
+            ),
+            (
+                "no-duplicate-order.answer-lost-silent",
+                "One intent makes no more than 1 order, when the answer is lost, the server sees \
+                 nothing of it, and the request is sent again."
+            ),
+            (
+                "no-duplicate-order.resend-late",
+                "One intent makes no more than 1 order, when the answer is lost and the request \
+                 is sent again 31 s after the first."
+            ),
+            (
+                "no-dropped-order",
+                "An intent whose answer was read made 1 order or more."
+            ),
+            (
+                "no-dropped-order.normal",
+                "An intent whose answer was read made 1 order or more, when nothing goes wrong."
+            ),
+            (
+                "no-dropped-order.same-again",
+                "An intent whose answer was read made 1 order or more, when the same is asked \
+                 for again after the first is answered."
+            ),
+            (
+                "no-dropped-order.other-terminal",
+                "An intent whose answer was read made 1 order or more, when another terminal \
+                 asks for the same."
+            ),
+            (
+                "order-and-receipt-match",
+                "For each order there is 1 receipt email."
+            ),
+            (
+                "order-and-receipt-match.normal",
+                "For each order there is 1 receipt email, when nothing goes wrong."
+            ),
         ]
     );
 }
 
+/// Each switch is told as the contract turned it, with how the code it
+/// rests on stands: in what is watched or not, and as it was or not.
 #[test]
-fn a_pattern_s_contract_is_drawn_in_its_own_words() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
-    let contract = project.drawn("place-order");
-    assert_eq!(contract.title.as_str(), "Place an order, and send it again");
-    let says = |id: &str| {
-        let invariant = contract.invariants.iter().find(|one| one.id == id);
-        invariant.map(|one| one.says.as_str())
-    };
-    assert_eq!(contract.invariants.len(), 4);
-    assert_eq!(
-        says("effects-once"),
-        Some("One request makes 1 order and 1 receipt email, however many times Shop sends it.")
+fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
+    let contract = turned(
+        PLACE_ORDER,
+        &[
+            (
+                "/world/server/dedup/window",
+                json!({ "is": "30s", "at": { "code": "src/orders/rules.ts:1", "comment": true } }),
+            ),
+            (
+                "/world/client/timeout",
+                json!({ "is": "10s", "at": [{ "code": "shop/send.ts:1-2" }] }),
+            ),
+        ],
     );
+    let project = built(&contract, &contract, &[]);
+    project.write("shop/send.ts", "timeout: 10_000\nretry: 0\n");
+    let switch = |project: &Project, key: &str| {
+        let promised = project.drawn("place-order").pattern.unwrap().promised;
+        let mut switches = promised.world.into_iter().flat_map(|side| side.switches);
+        switches.find(|switch| switch.key == key).unwrap()
+    };
+    for (key, value, watch) in [
+        ("server.dedup.when", "undelivered_only", Watched::Watched),
+        ("server.dedup.window", "30s", Watched::Comment),
+        ("client.timeout", "10s", Watched::NotWatched),
+        ("server.same_tx", "true", Watched::NotSaid),
+    ] {
+        let switch = switch(&project, key);
+        assert_eq!(
+            (switch.value.as_str(), switch.watch),
+            (value, watch),
+            "{key}"
+        );
+        assert!(
+            switch.at.iter().all(|at| at.problem.is_none()),
+            "{switch:?}"
+        );
+    }
+    let says = |project: &Project, kind: Needs| -> Vec<String> {
+        let all = project.drawn("place-order").attention.into_iter();
+        all.filter(|one| one.kind == kind)
+            .map(|one| format!("{} {}", one.says, one.detail.unwrap_or_default()))
+            .collect()
+    };
     assert_eq!(
-        says("survives-answer-lost-silent"),
+        says(&project, Needs::NotTold),
+        [
+            "The contract rests on 1 file it does not watch, so its changes are not seen. Add \
+             shop/send.ts to `paths`."
+        ]
+    );
+
+    project.write("src/orders/rules.ts", "keeps: 30 s\nreplays: any\n");
+    let when = switch(&project, "server.dedup.when");
+    assert_eq!(
+        when.at[0].problem.as_deref(),
         Some(
-            "The answer is lost on a connection that still looks open to orders-api. One request \
-             still makes 1 order and 1 receipt email."
+            "`replays: undelivered` is not in src/orders/rules.ts:2: the lines it rests on \
+             changed"
         )
     );
-    let about = contract.about.unwrap();
+    let stale = says(&project, Needs::Stale);
     assert!(
-        about.contains("Taken for granted, and not checked: Shop sends one request at a time")
-            && about.contains("The network never delivers one request twice."),
-        "{about}"
+        stale.iter().any(|one| one.starts_with(
+            "The code that the contract rests on is not as it says, for server.dedup.when."
+        )),
+        "{stale:?}"
     );
-    assert_eq!(contract.summary.cells.undecided_reached, 1);
 }
 
 #[test]
-fn every_problem_of_a_pattern_s_contract_is_told_at_once() {
+fn every_problem_of_a_pattern_s_contract_is_told_at_once_with_its_place() {
     let wrong = edited(PLACE_ORDER, |contract| {
-        contract["client"]["gives_up"] = json!("30s");
-        contract["server"]["replays"] = json!("sometimes");
-        contract["server"]["id"] = json!("client");
-        contract["effects"][0]["times"] = json!(2);
-        contract["effects"][1]["times"] = json!(0);
-        contract["faults"] = json!(["request_lost", "request_lost", "server_down"]);
+        contract["subject"].as_object_mut().unwrap().remove("says");
+        contract["invariants"][0]["keeps"] = json!("exactly_once");
+        contract["invariants"][1]["of"] = json!("parcel");
+        contract["invariants"][2]["per"] = json!("receipt");
+        let world = &mut contract["world"];
+        world["person"]["retry_on_error"] = json!({ "is": "never", "within": "1m" });
+        world["client"]["timeout"] = json!("soon");
+        world["client"]["auto_retry"] = json!("twice");
+        world["client"]["gives_up"] = json!("10s");
+        world["network"]["faults"] = json!(["request_lost", "request_lost", "fire", "resend_late"]);
+        world["server"]["id"] = json!("the api");
+        world["server"]["dedup"]["when"]["at"] = json!({ "code": "../rules.ts:2" });
+        world["server"]["dedup"]["window"] = json!({ "is": "30s", "at": { "code": "rules.ts" } });
+        world["server"].as_object_mut().unwrap().remove("same_tx");
+        contract["grounding"]["inputs"][0]["stands_for"] = json!("weather");
     });
     let project = Project::with(&[("contracts/place-order.json", &wrong)]);
     assert_eq!(
         project.problems("place-order"),
         [
-            "server.id is `client`, which is the client's too",
-            "client.gives_up is 30s and server.keeps is 30s: the answer is forgotten before the \
-             client sends again",
-            "server.replays is `sometimes`: one of `any`, `undelivered`, `never`",
-            "effects[0] (order): times is 2: the first effect is the one the state is told from, \
-             and one request makes one",
-            "effects[1] (receipt): times is 0: leave out an effect a request does not make",
-            "faults[1]: `request_lost` is in faults twice",
-            "faults[2] is `server_down`: one of `request_lost`, `answer_lost_closed`, \
-             `answer_lost_silent`, `request_late`, `request_twice`, `resend_late`",
+            "subject.says is missing: say what one intent is",
+            "world.person.retry_on_error.within is said of `never`: nothing is sent again",
+            "world.client.timeout is `soon`: write a number and a unit, as `500ms`, `30s`, \
+             `5m`, `24h` or `2d`",
+            "world.client.auto_retry: invalid type: string \"twice\", expected u32",
+            "world.client: it has no `gives_up`",
+            "world.network.faults[1] is \"request_lost\", which is listed before",
+            "world.network.faults[2] is `fire`: one of `request_lost`, `answer_lost_closed`, \
+             `answer_lost_silent`, `request_late`, `request_twice`",
+            "world.network.faults[3] is `resend_late`: a late resend follows from \
+             world.person.retry_on_error, and how late from its `within`",
+            "world.server.id: the id `the api` is not letters, digits, `-`, `_` and `.` alone",
+            "world.server.dedup.window.at.code is `rules.ts`: write a file and its lines, as \
+             `src/rules.ts:22-26`",
+            "world.server.dedup.when.at.code: `../rules.ts` leaves the folder that holds \
+             `contracts`",
+            "world.server.same_tx is missing: say whether all that a request makes is written \
+             at once, `true` or `false`",
+            "grounding.inputs[0].stands_for is `weather`: one of `client`, `network`, \
+             `disconnect`, `clock`",
+            "invariants[0].keeps is `exactly_once`: one of `at_most_once`, \
+             `once_acknowledged`, `matches`",
+            "invariants[1].of is `parcel`, which `grounding.counts` does not count",
+            "invariants[2].per is what `of` is: nothing is counted against itself",
         ]
     );
+}
 
+/// What the switches say together cannot be so.
+#[test]
+fn switches_that_cannot_be_together_are_a_problem() {
+    for (turns, problem) in [
+        (
+            vec![("/world/server/dedup/match_by", json!("key"))],
+            "world.server.dedup.match_by is `key`, and world.client.identifies_intent is `none`: \
+             the request has no key to match by. Say `key_per_intent` there, or `body` here",
+        ),
+        (
+            vec![("/world/server/dedup/window", json!("10s"))],
+            "world.client.timeout is 10s and world.server.dedup.window is 10s: the answer is \
+             forgotten before anything is sent again",
+        ),
+        (
+            vec![(
+                "/world/person/retry_on_error",
+                json!({ "is": "manual", "within": "8s" }),
+            )],
+            "world.person.retry_on_error.within is 8s and world.client.timeout is 10s: no error \
+             is shown by then to send again on",
+        ),
+        (
+            vec![("/world/server/id", json!("client"))],
+            "world.server.id is `client`, which world.client has too",
+        ),
+        (
+            vec![(
+                "/grounding/real/0/reacts",
+                json!({ "request-late": { "says": "Does it" } }),
+            )],
+            "grounding.real[0].reacts.request-late: the contract has no such scenario, \
+             it has `normal`, `request-lost`, `answer-lost-closed`, `answer-lost-silent`, \
+             `resend-late`, `same-again`, `other-terminal`",
+        ),
+    ] {
+        let project =
+            Project::with(&[("contracts/place-order.json", &turned(PLACE_ORDER, &turns))]);
+        assert_eq!(project.problems("place-order"), [problem]);
+    }
+    // With nothing sent again, how soon the answer is forgotten is no
+    // matter.
+    let never = turned(
+        PLACE_ORDER,
+        &[
+            ("/world/server/dedup/window", json!("10s")),
+            ("/world/person/retry_on_error", json!("never")),
+            ("/grounding/real", json!([])),
+            ("/mutations", json!([])),
+        ],
+    );
+    Project::with(&[("contracts/place-order.json", &never)]).drawn("place-order");
+}
+
+#[test]
+fn the_form_before_this_one_is_refused_with_where_each_key_goes() {
+    let old = json!({
+        "pattern": "idempotent-retry",
+        "title": "Place an order",
+        "operation": "POST /orders",
+        "client": { "id": "client", "gives_up": "10s" },
+        "server": { "id": "api", "keeps": "30s", "replays": "undelivered" },
+        "effects": [{ "id": "order", "effect": "commit" }],
+        "faults": ["request_lost", "resend_late"],
+    });
+    let project = Project::with(&[("contracts/place-order.json", &old.to_string())]);
+    assert_eq!(
+        project.problems("place-order"),
+        [
+            "client: the client is `world.client` now, and its `gives_up` is \
+             `world.client.timeout`",
+            "server: the server is `world.server` now, its `keeps` is \
+             `world.server.dedup.window`, and its `replays` is `world.server.dedup.when`, where \
+             `undelivered` is `undelivered_only`",
+            "effects: what is counted is `grounding.counts` now, and what must hold of it, with \
+             the `times` of an effect, is in `invariants`",
+            "faults: the faults are `world.network.faults` now, without `resend_late`, which \
+             follows from `world.person.retry_on_error`",
+        ]
+    );
+}
+
+#[test]
+fn what_a_contract_of_a_pattern_does_not_have_is_a_problem() {
     for (edit, problem) in [
         (
             json!({ "pattern": "two-phase-commit" }),
             "pattern is \"two-phase-commit\": Cox has `idempotent-retry`",
         ),
-        (json!({ "rules": [] }), "unknown field `rules`"),
+        (json!({ "rules": [] }), "rules"),
         (
-            json!({ "mutations": [{ "id": "m", "breaks": "b", "protects": ["send-old"], "fail": ["t"] }] }),
-            "mutations[0] (m): protects names `send-old`, which is no rule",
+            json!({ "mutations": [{ "id": "m", "breaks": "b", "protects": ["no-order"], "fail": ["t"] }] }),
+            "mutations[0] (m): protects names `no-order`, which is no",
         ),
     ] {
         let text = edited(PLACE_ORDER, |contract| {
@@ -143,7 +639,7 @@ fn every_problem_of_a_pattern_s_contract_is_told_at_once() {
                 contract[key] = value.clone();
             }
         });
-        project.write("contracts/place-order.json", &text);
+        let project = Project::with(&[("contracts/place-order.json", &text)]);
         let problems = project.problems("place-order");
         assert!(
             problems.len() == 1 && problems[0].starts_with(problem),
@@ -152,48 +648,46 @@ fn every_problem_of_a_pattern_s_contract_is_told_at_once() {
     }
 }
 
-/// The record of a pattern's item is fresh while the item is as it was,
-/// whatever else of the declaration changes.
+/// A record of a property is fresh while the property asks the same of a
+/// run, whatever else of the contract changes: turning a switch makes
+/// nothing untrue of what the code did.
 #[test]
-fn a_record_of_a_pattern_is_stale_once_what_it_expects_changed() {
+fn a_record_of_a_property_is_stale_once_what_it_asks_changed() {
     let project = Project::with(&[
         ("contracts/place-order.json", PLACE_ORDER),
         ("src/orders/service.ts", "export const place = 1;\n"),
     ]);
     project.init("");
     let commit = project.commit("");
+    let of =
+        |id: &str| json!({ "for": id, "verdict": "conformant", "commit": commit, "test": "a" });
     project.write(
         "contracts/place-order.evidence.json",
         &json!({ "records": [
-            { "for": "effects-once", "verdict": "conformant", "commit": commit, "test": "a" },
-            { "for": "resend-after-run", "verdict": "conformant", "commit": commit, "test": "a" },
+            of("no-duplicate-order"), of("no-duplicate-order.resend-late"), of("order-and-receipt-match"),
         ] })
         .to_string(),
     );
-    let fresh = |text: &str| {
+    let stale = |text: &str| -> Vec<String> {
         project.write("contracts/place-order.json", text);
         let contract = project.drawn("place-order");
-        (
-            contract.invariants[0].proof.records[0].fresh.clone(),
-            rule(&contract, "resend-after-run").proof.records[0]
-                .fresh
-                .clone(),
-        )
+        let invariants = contract.invariants.iter();
+        let stale = invariants.filter(|one| {
+            let mut records = one.proof.records.iter();
+            records.any(|record| record.fresh != Fresh::Fresh)
+        });
+        stale.map(|one| one.id.clone()).collect()
     };
-    let rewritten = || Fresh::Stale {
-        why: vec![Why::Rewritten],
-    };
-    assert_eq!(fresh(PLACE_ORDER), (Fresh::Fresh, Fresh::Fresh));
-    let model_alone = edited(PLACE_ORDER, |contract| {
-        contract["server"]["replays"] = json!("any");
-    });
-    assert_eq!(fresh(&model_alone), (Fresh::Fresh, Fresh::Fresh));
+    assert_eq!(stale(PLACE_ORDER), Vec::<String>::new());
+    let reworded = turned(
+        &with_when("any"),
+        &[("/invariants/0/says", json!("Never two orders for one wish"))],
+    );
+    assert_eq!(stale(&reworded), Vec::<String>::new());
     let twice = edited(PLACE_ORDER, |contract| {
-        contract["effects"][1]["times"] = json!(2);
+        contract["invariants"][2]["times"] = json!(2);
     });
-    assert_eq!(fresh(&twice), (rewritten(), Fresh::Fresh));
-    let late = edited(PLACE_ORDER, |contract| {
-        contract["faults"] = json!(["answer_lost_closed", "resend_late"]);
-    });
-    assert_eq!(fresh(&late), (Fresh::Fresh, rewritten()));
+    assert_eq!(stale(&twice), ["order-and-receipt-match"]);
+    let later = turned(PLACE_ORDER, &[("/world/server/dedup/window", json!("40s"))]);
+    assert_eq!(stale(&later), ["no-duplicate-order.resend-late"]);
 }

@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::pattern::{Drawn, Holds};
+use crate::pattern::Drawn;
 use crate::trace::{
     Band, BandKind, Beside, Cell, Check, Doubt, Effect, FORMAT, Form, Is, Judged, Mark, Row, Side,
     Source, Stands, Step, Told, Trace, Which,
@@ -298,8 +298,8 @@ fn judged(is: Judged) -> &'static str {
     }
 }
 
-/// What the other runs of the fault the trace `name` is of came to, the
-/// model's and the code's, which the page switches between.
+/// What the other runs in which the same went wrong came to, the model's
+/// and the code's, which the page switches between.
 fn others(beside: &Beside, name: &str) -> String {
     let paired = &beside.paired;
     let mut text = format!(
@@ -315,7 +315,7 @@ fn others(beside: &Beside, name: &str) -> String {
         let said = match of {
             Side::NotRun => "not run".to_owned(),
             Side::NotAsked => {
-                "not asked: it is asked of each fault the contract lists, alone".to_owned()
+                "not asked: it is asked of each scenario the contract has, alone".to_owned()
             }
             Side::Ran { runs, .. } => {
                 let runs = runs.iter().map(|run| {
@@ -337,8 +337,9 @@ fn others(beside: &Beside, name: &str) -> String {
 }
 
 /// What a run of a pattern came to, as its page says it: the run in one
-/// sentence, the effects there are too many of, and what is taken for
-/// granted, what did not hold first.
+/// sentence, the effects there are too many of, what it says of each
+/// property, and where the server did something else than the contract
+/// says.
 fn of_pattern(drawn: &Drawn) -> String {
     let mut text = format!(
         "A run of the pattern {}, of the contract {}: {}",
@@ -347,7 +348,7 @@ fn of_pattern(drawn: &Drawn) -> String {
     for effect in drawn.effects.iter().filter(|effect| effect.over) {
         let _ = write!(
             text,
-            "\n- {}: {} made, where one request makes {}{}",
+            "\n- {}: {} made, {} wanted{}",
             effect.name,
             effect.actual,
             effect.expected,
@@ -358,28 +359,28 @@ fn of_pattern(drawn: &Drawn) -> String {
             }
         );
     }
-    let taken = |stands: Holds| {
-        drawn
-            .assumed
-            .iter()
-            .filter(move |taken| taken.stands == stands)
-    };
-    for (stands, head) in [
-        (Holds::Broken, "Taken for granted, and not so in this run:"),
-        (
-            Holds::Assumed,
-            "Taken for granted, and not shown by this run:",
-        ),
-    ] {
-        if taken(stands).next().is_some() {
-            let _ = write!(text, "\n{head}");
+    text.push_str("\nThe properties of the contract in it:");
+    for property in &drawn.properties {
+        let _ = write!(
+            text,
+            "\n- {}{}: {}: {}",
+            property.id,
+            (property.scenario).map_or_else(String::new, |scenario| format!(".{scenario}")),
+            judged(property.is),
+            property.reason
+        );
+        if let Some(step) = property.step {
+            let _ = write!(text, " (step {step})");
         }
-        for taken in taken(stands) {
-            let _ = write!(text, "\n- {}", taken.says);
-            if !taken.at.is_empty() {
-                let at: Vec<String> = taken.at.iter().map(usize::to_string).collect();
-                let _ = write!(text, " It was broken at step {}.", at.join(", "));
-            }
+    }
+    let moments = drawn.blocks.iter().flat_map(|block| &block.moments);
+    for moment in moments {
+        if let Some(why) = moment.why.as_ref().filter(|why| why.parts) {
+            let _ = write!(
+                text,
+                "\nAt step {} the server parts from the contract. {}",
+                moment.step, why.says
+            );
         }
     }
     text

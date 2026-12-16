@@ -360,7 +360,7 @@ ol {
   text-align: right;
   white-space: nowrap;
 }
-/* The contracts of a pattern: a row for each fault, with a badge for
+/* The contracts of a pattern: a row for each scenario, with a badge for
    the model and one for the code, each a link to its side, in columns. */
 .list h2 {
   display: flex;
@@ -378,7 +378,7 @@ ol {
 .of-contract {
   margin-bottom: 24px;
 }
-.fault {
+.scenario {
   position: relative;
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
@@ -387,29 +387,29 @@ ol {
   padding: 10px 14px;
   border-top: 1px solid var(--border);
 }
-.fault:first-child {
+.scenario:first-child {
   border-top: 0;
 }
-.fault:hover {
+.scenario:hover {
   background: var(--hover);
 }
-.fault .name {
+.scenario .name {
   color: var(--foreground);
   font-weight: 600;
 }
-.fault .name:hover {
+.scenario .name:hover {
   text-decoration: none;
 }
 /* The whole row opens what its name does, but for the badges. */
-.fault .name::after {
+.scenario .name::after {
   content: "";
   position: absolute;
   inset: 0;
 }
-.fault .name:focus-visible {
+.scenario .name:focus-visible {
   outline: 0;
 }
-.fault .name:focus-visible::after {
+.scenario .name:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -530,8 +530,8 @@ a.side:hover {
     "tl detail" minmax(0, 1fr)
     "scrub detail" auto / minmax(0, 1fr) 384px;
 }
-/* The switch between the model and the code, the two sides of the fault
-   a run of a pattern is of, and under it the runs of the side shown,
+/* The switch between the model and the code, the two sides of the
+   scenario a run of a pattern is of, and under it the runs of the side shown,
    when it has several. */
 .switch {
   grid-area: switch;
@@ -1639,7 +1639,7 @@ span.see {
   .item {
     grid-template-columns: minmax(0, 1fr);
   }
-  .fault {
+  .scenario {
     grid-template-columns: minmax(0, 1fr);
   }
   .side {

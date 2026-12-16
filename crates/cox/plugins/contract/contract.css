@@ -207,6 +207,7 @@ ol {
 .n-no_way_out .g {
   color: var(--failed);
 }
+.n-mismatch .g,
 .n-met .g,
 .n-stale .g,
 .n-drift .g,
@@ -749,53 +750,54 @@ pre {
   font-weight: 400;
 }
 
-/* Each fault, with what the model and the code made of it. */
-.faults {
+/* Each scenario, with how it stands and what the contract and the code
+   made of it. */
+.scenarios {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 10px;
   border-spacing: 0;
   overflow: hidden;
 }
-.faults th,
-.faults td {
+.scenarios th,
+.scenarios td {
   padding: 12px 16px;
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.faults thead th {
+.scenarios thead th {
   padding: 8px 16px;
   background: var(--surface);
   font-weight: 600;
   vertical-align: bottom;
 }
-.faults thead th:first-child {
-  width: 36%;
+.scenarios thead th {
+  width: 24%;
 }
-.faults .asks {
+.scenarios .asks {
   display: block;
   font-size: 12px;
   font-weight: 400;
   color: var(--dim);
 }
-.faults tbody th,
-.faults tbody td {
+.scenarios tbody th,
+.scenarios tbody td {
   border-top: 1px solid var(--border);
 }
-.faults tbody th {
+.scenarios tbody th {
   font-weight: 400;
 }
-.fault[data-at] {
+.scenario[data-at] {
   cursor: pointer;
 }
-.fault[data-at]:hover {
+.scenario[data-at]:hover {
   background: var(--hover);
 }
-.fault.bad {
+.scenario.bad {
   background: var(--failed-tint);
 }
-.fault.on {
+.scenario.on {
   background: var(--selected);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -814,14 +816,12 @@ pre {
   color: var(--dim);
 }
 .made,
-.doubt,
 .runs {
   display: block;
   margin-top: 2px;
   font-size: 12px;
 }
-.made,
-.doubt {
+.made {
   color: var(--dim);
 }
 .side-name {
@@ -1652,33 +1652,33 @@ pre {
   .in {
     padding: 4px 12px 16px;
   }
-  /* Each fault is a block, with the model and the code under it, so that
-     neither is off the side. */
-  .faults,
-  .faults tbody,
-  .fault {
+  /* Each scenario is a block, with the rest under it, so that none of it
+     is off the side. */
+  .scenarios,
+  .scenarios tbody,
+  .scenario {
     display: block;
   }
-  .faults thead {
+  .scenarios thead {
     display: none;
   }
-  .fault {
+  .scenario {
     padding: 12px;
     border-top: 1px solid var(--border);
   }
-  .fault:first-child {
+  .scenario:first-child {
     border-top: 0;
   }
-  .faults tbody th,
-  .faults tbody td {
+  .scenarios tbody th,
+  .scenarios tbody td {
     display: block;
     padding: 0;
     border: 0;
   }
-  .faults tbody td {
+  .scenarios tbody td {
     position: relative;
     margin-top: 8px;
-    padding-left: 56px;
+    padding-left: 68px;
   }
   .side-name {
     display: block;

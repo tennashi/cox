@@ -1923,8 +1923,8 @@ as `diff`.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | `conformant`, a mutation's result recorded, a test helper written, or a model no fault broke. |
-| 1 | `non_conformant`, or a fault broke the model. |
+| 0 | `conformant`, a mutation's result recorded, a test helper written, or a model in which no property broke. |
+| 1 | `non_conformant`, or a property broke in the model. |
 | 3 | `inconclusive`. |
 | 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written: the same check run again completes them. The reason is on the standard error. |
 
@@ -2006,7 +2006,7 @@ from the worktree.
 
 | File | What it is |
 | --- | --- |
-| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. One that names a [verification pattern](#verification-patterns) says only a few names and numbers, and Cox writes out the rest. |
+| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. One that names a [verification pattern](#verification-patterns) says what must hold and how the code goes about it, and Cox works out the rest. |
 | `contracts/<name>.evidence.json` | The evidence: what tests, traces and checks found. The tools that ran them write it. |
 
 The two are apart so that a tool never rewrites what people agreed on.
@@ -2300,21 +2300,23 @@ order:
 
 | Kind | What it is |
 | --- | --- |
-| Broken | A run did not go as the contract says. It is counted by what went wrong: the records of one trace, or else of one test, are one thing, and so are all the runs of one fault of a [pattern](#verification-patterns). `Model` and `Code` say which side broke: a trace whose `about.source` is `model_check` tells of the model, and any other of the code. |
+| Broken | A run did not go as the contract says. It is counted by what went wrong: the records of one trace, or else of one test, are one thing, and so is a property of a [pattern](#verification-patterns) in one scenario, with what its rules, its model and its code come to. `Model` and `Code` say which side broke: a trace whose `about.source` is `model_check` tells of the model, and any other of the code. |
+| The code and the contract part | By the rules a contract of a pattern states, a property breaks, and the code does something else that keeps it: decide which is right. |
 | No rule decides it | A checked trace met an undecided cell. An undecided cell that no trace met is not in the list: the table's heading counts it. |
-| Not verified | Items with no record and mutations that were not run. For a pattern also the faults the model was not run for, and those whose only run of the code is written by hand. |
-| Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and a check that no longer stands. |
+| Not verified | Items with no record and mutations that were not run. For a pattern the scenarios that no run of the code shows, those run in one of their two ways alone, and those the model was not run for. |
+| Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and code that no longer has what the contract says it rests on. |
 | Map drift | A writer of the contract's data that the map does not list. |
 | Could not tell | Records that say `inconclusive`. |
 | Tests let it pass | A mutation that survived. |
 | No way out | A situation whose outcome the asker cannot tell, with no way out, or with none within a deadline. |
-| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, and a map that is not drawn or not whole. |
+| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, a file that a contract of a pattern rests on and does not watch, and a map that is not drawn or not whole. |
 
 Next is what the contract protects and how each case came out: the
 invariants, the decision table and the ways out, or for a contract of a
-pattern its promise and the result for each fault. "How this is
+pattern its properties, each with the scenarios that try it. "How this is
 formalised" is folded under that. It says what the states, the views,
-the events and the rules are and how each is told from a run. "Backing
+the events and the rules are and how each is told from a run, or what
+the pattern's model is asked. "Backing
 and watch" comes last, with the mutations, who writes the data, the
 files watched and the records. Choosing an item or a cell shows all that
 is told of it beside the page, or at its bottom on a narrow screen. Esc
@@ -2323,15 +2325,16 @@ closes it.
 The list of contracts says the same kinds in a few words each, from the
 contract's two files alone. It asks neither Git nor the map and reads no
 trace, so what is out of date, the drift and what the model says are
-told only once a contract is opened.
+told only once a contract is opened. Of a contract of a pattern it plays
+the rules, and tells what they break.
 
 The agent's `show_contract` tool opens a contract on the page. It takes
 the contract's name and, as `at`, where to open it: the id of a rule,
 an invariant, a way out or a mutation, a situation as `placed/unknown`,
 or a cell as `placed/unknown/retry`. It answers what the page shows:
 first what needs attention, in the page's order and sentences, then for
-a contract of a pattern each fault with the model's and the code's
-result, the counts of the matrix, the evidence by record, the targets
+a contract of a pattern each property and scenario with what the rules,
+the model and the code came to, the counts of the matrix, the evidence by record, the targets
 that are unverified by id, the freshness and its reasons, the unknown
 situations and their ways out, the drift, and what is at `at`. When the
 map is wanted, the tool waits for the drawing once, for at most 20 seconds, and says so if the drift is still not
@@ -2352,12 +2355,17 @@ shows what was decided, and nothing about whether the code does it.
 
 Some ways to fail are the same in every project, as an answer that is
 lost and a request sent again. A verification pattern is what Cox knows
-of one. A contract names the pattern and says only what its own code
-decides, and Cox writes out the rest: the states, the events, the
-rules, the invariant and the way out. So a project does not work out
-again, and does not have reviewed again, what the network may do. Cox
-has one pattern, `idempotent-retry`: a request sent again until it is
-answered, whose work is to be done once.
+of one. A contract names the pattern and says what must hold and how its
+own code goes about it, and Cox works out the rest: in which situations
+each thing is to be tried, what the code's own rules come to in each,
+how a run is judged, and a test that plays them. Cox has one pattern,
+`idempotent-retry`: an operation that is sent again when no answer
+comes.
+
+Such a contract has three layers: what must hold of what someone wants,
+the `subject` and the `invariants`; how the code and the world around it
+work, the `world`, each thing a switch; and what the tests count and run
+with, the `grounding`:
 
 ```json
 {
@@ -2365,24 +2373,87 @@ answered, whose work is to be done once.
   "title": "Place an order",
   "paths": ["src/orders/"],
   "operation": "POST /orders",
-  "client": { "id": "client", "name": "Shop page", "place": "browser", "gives_up": "10s" },
-  "server": { "id": "api", "name": "Orders API", "place": "server", "keeps": "24h", "replays": "any" },
-  "effects": [
-    { "id": "order", "name": "Order", "effect": "commit" },
-    { "id": "receipt", "name": "Receipt email", "effect": "irreversible" }
+  "subject": { "id": "intent", "says": "One wish of a customer to order" },
+  "invariants": [
+    { "id": "no-duplicate-order", "says": "One wish makes no second order",
+      "keeps": "at_most_once", "of": "order" },
+    { "id": "no-dropped-order", "says": "Who is told that the order is placed has one",
+      "keeps": "once_acknowledged", "of": "order" },
+    { "id": "order-and-receipt-match", "says": "Each order has its receipt email",
+      "keeps": "matches", "of": "receipt", "per": "order" }
   ],
-  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+  "world": {
+    "person": { "id": "customer", "name": "Customer", "new_intent_same_body": true,
+                "same_body_elsewhere": false,
+                "retry_on_error": { "is": "manual", "within": "10m" } },
+    "client": { "id": "client", "name": "Shop page", "place": "browser",
+                "identifies_intent": "none", "double_tap_guard": true,
+                "timeout": "10s", "auto_retry": 0 },
+    "network": { "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"] },
+    "server": { "id": "api", "name": "Orders API", "place": "server",
+                "dedup": {
+                  "match_by": "body",
+                  "window": "24h",
+                  "when": { "is": "undelivered_only",
+                            "why": "The same books may be ordered again on purpose.",
+                            "at": { "code": "src/orders/rules.ts:22-26", "has": "replays: \"undelivered\"" } } },
+                "same_tx": true }
+  },
+  "grounding": {
+    "counts": [
+      { "id": "order", "name": "Order", "effect": "commit", "reads": "`GET /orders`" },
+      { "id": "receipt", "name": "Receipt email", "effect": "irreversible", "reads": "`outbox.length`" }
+    ],
+    "ran_with": [{ "name": "Database", "is": "SQLite in memory" }],
+    "inputs": [{ "stands_for": "disconnect", "by": "`AbortController`" }]
+  }
 }
 ```
 
 | Key | What it says |
 | --- | --- |
 | `operation` | What the client asks, as `POST /orders`. |
-| `client` | Who asks. `gives_up` is how long it waits for an answer before it sends the request again. |
-| `server` | Who does the work. `keeps` is how long it keeps its answer to give a resend that one. `replays` is which kept answer it gives again: `any`, `undelivered`, only one it saw was not delivered, or `never`. |
-| `effects` | What one request makes, each a `commit` or `irreversible`, with `times` when it is more than one. The state of the contract is told from the first. |
-| `faults` | What the code must survive, from the table below. |
-| `title`, `about`, `paths`, `repository`, `map`, `see`, `mutations` | As in any contract. A mutation protects an item by the id the page shows, as `resend-after-run`, `effects-once` or `resend-in-time`. |
+| `subject` | What one intent is: the thing someone wants, however many times it is sent. `note` says more of it. |
+| `invariants` | What must hold: the properties. Their ids have no `.`. |
+| `world` | The switches, from the table below. |
+| `grounding.counts` | What a test counts, each a `commit` or `irreversible`. `reads` says how it is read back. |
+| `grounding.ran_with` | What the runs were made with, each a `name` and what it `is`. |
+| `grounding.inputs` | What plays, `by` what, the part that each `stands_for`: `client`, `network`, `disconnect` or `clock`. |
+| `grounding.real` | The parts of the real code that the runs go through: each with an `id`, a `name`, what it `says` it does, the lines it is `at`, and how it `reacts` in a scenario, as `"reacts": { "answer-lost-closed": { "says": "...", "at": ... } }`. |
+| `title`, `about`, `paths`, `repository`, `map`, `see`, `mutations` | As in any contract. A mutation protects a property, `no-duplicate-order`, or one scenario of it, `no-duplicate-order.answer-lost-closed`. |
+
+| `keeps` | What must hold |
+| --- | --- |
+| `at_most_once` | One intent makes no more than one `of`, however it goes. |
+| `once_acknowledged` | An intent whose answer was read has one `of` or more: it was not taken for another intent and dropped. |
+| `matches` | There are `times` of `of` for each `per`, one unless given. |
+
+| Switch | Values | What it says |
+| --- | --- | --- |
+| `person.new_intent_same_body` | `true`, `false` | Whether the same thing is asked for again on purpose, which is a new intent. |
+| `person.same_body_elsewhere` | `true`, `false` | Whether another terminal asks for the same thing. |
+| `person.retry_on_error` | `manual`, `never` | Whether whoever sees an error sends again. `within`, beside `is`, says how long after the first send they still do: with none, there is no limit. |
+| `client.identifies_intent` | `none`, `key_per_intent` | What a request tells of its intent. |
+| `client.double_tap_guard` | `true`, `false` | Whether a second tap sends nothing while a send is under way. |
+| `client.timeout` | a time | How long the client waits for an answer. |
+| `client.auto_retry` | 0 or more | How many times the client sends again by itself. |
+| `network.faults` | a list | What may go wrong, from the table below. |
+| `server.dedup.match_by` | `body`, `key` | What makes a request the same as one before. `key` needs `key_per_intent`. |
+| `server.dedup.window` | a time | How long the server looks back for the answer it kept. |
+| `server.dedup.when` | `undelivered_only`, `any`, `never` | Which kept answer it gives again: only one it saw was not delivered, any, or none. |
+| `server.same_tx` | `true`, `false` | Whether all that a request makes is written at once. |
+
+Every switch is to be said. Its value is written bare, or in an object
+that says what it rests on:
+
+| Key | What it says |
+| --- | --- |
+| `is` | The value. |
+| `says`, `why` | What the switch means here, in your own words, and why it is so. |
+| `at` | The lines of the code it is read from, one place or a list of them: `code` as `src/orders/rules.ts:22-26`. With `has`, a text that those lines are to have, Cox tells when they no longer do. `"comment": true` says that the ground is a comment, which no test holds to what the code does. |
+
+A file that a contract rests on and does not watch, through `paths`,
+is told too: a change to it would make nothing out of date.
 
 | Fault | What happens |
 | --- | --- |
@@ -2391,18 +2462,45 @@ answered, whose work is to be done once.
 | `answer_lost_silent` | The answer is lost on a connection that still looks open to the server. |
 | `request_late` | A request is handled only after the client gave it up. |
 | `request_twice` | The network delivers one request twice. |
-| `resend_late` | The request is handled again when the answer is no longer kept. It needs one of the two lost answers listed too. |
 
-Each fault listed is an invariant of its own, as
-`survives-answer-lost-silent`, unverified until a run in which it
-happened was checked. A fault the contract does not list is taken for
-granted not to happen, and the contract's `about` and the page of each
-run say so. A run in which it did happen says
-nothing of the code: its check is inconclusive, and names what did not
-hold and the step. A run in which a listed `request_late` or
-`request_twice` happened is judged by its counts alone, and records
-evidence of `effects-once` and of the fault, and of no rule. So is one in
-which a resend went wrong in a way the first effect does not show.
+From the switches follow the scenarios, the situations that each
+property is to be tried in:
+
+| Scenario | When a contract has it | What it tries |
+| --- | --- | --- |
+| `normal` | Always. | Every property. |
+| `request-lost` | The fault is listed, and something sends again. | `at_most_once`. Also with the resend lost too. |
+| `answer-lost-closed` | The same. | `at_most_once`. Also with the resend's answer lost too, while a third send comes within the window. |
+| `answer-lost-silent` | The same. | `at_most_once`. |
+| `request-late` | The same. | `at_most_once`. |
+| `request-twice` | The fault is listed, or there is no `double_tap_guard`. | `at_most_once`. |
+| `resend-late` | `retry_on_error` is `manual`, and a lost answer is listed. | `at_most_once`. The resend comes `within` after the first send, or 1 s after the window when that is sooner. |
+| `same-again` | `new_intent_same_body`. | `once_acknowledged`. |
+| `other-terminal` | `same_body_elsewhere`. | `once_acknowledged`. |
+
+Each property in each scenario that tries it is a target of evidence of
+its own, as `no-duplicate-order.answer-lost-silent`, and so is the
+property alone, `no-duplicate-order`, which every run says something of.
+There are no states, no events and no ways out, so the page draws no
+table of them.
+
+How a property stands in a scenario is told from three things: what the
+contract's own rules come to when Cox plays them, what the model found,
+and the runs of the code. The first that fits:
+
+| Status | What it means |
+| --- | --- |
+| Broken | A run of the code breaks the property, or the contract's rules do and no run says otherwise. What is to change is the contract's rules when they break it, and the code when it does not do what they say. |
+| The code and the contract part | By the contract's rules the property breaks, and the code does something else that keeps it. Decide which is right. |
+| Out of date | It was run, and the code changed since, or its check no longer stands. |
+| Run in part | It is to be run in two ways, and one of them was not. |
+| Not verified | No run of the code shows it, with why. |
+| Verified | Each way to run it was run, and checked, and the property held. |
+
+A property is as its worst scenario is. A run that breaks a property in
+a scenario that does not try it, or with several things gone wrong at
+once, is listed under the property as one more that is broken, and so is
+what the model breaks it by with everything at once.
 
 A run of the contract is a trace that says only what happened. Cox
 makes the steps, the messages, the beliefs, the binding and the verdict
@@ -2427,41 +2525,42 @@ from it:
 
 | Event | What it says |
 | --- | --- |
-| `sent` | The client sends the request, for the `n`th time. `body` is what it sent, if that is told. |
+| `sent` | The client sends the request, for the `n`th time. `intent` is which intent it is of, and `from` which terminal it is sent from, each counted from 1 and 1 unless given. `body` is what it sent, if that is told. |
 | `request_lost`, `request_doubled` | The network lost request `n`, or made a copy of it. |
-| `handled` | The server handled request `n`: `how` is `ran` when it did the work, `kept` when it gave the answer it kept. `counts` is how many of each effect there are afterwards, read back. `answer` is what it answered. |
+| `handled` | The server handled request `n`: `how` is `ran` when it did the work, `kept` when it gave the answer it kept. `counts` is how many of each there are afterwards, of all intents together, read back. `answer` is what it answered. |
 | `answer_lost` | The answer to request `n` was lost: `how` is `closed` when the server saw the client gone, and `silent` when it did not. |
 | `answered`, `gave_up` | The client read the answer to request `n`, or gave it up. |
-| `counted` | The `counts` read back once more, for an effect that comes after the answer. |
+| `counted` | The `counts` read back once more, for what comes after the answer. |
+| `stopped` | The server stopped between its writes as it handled request `n`, with the `counts` it left. Only the model's runs have it. |
 
-The verdict comes from the last `counts` alone: more than one request
-makes is `non_conformant`, at the step that made it. A run that ends
-before the client has an answer, or that leaves open whether a fault the
-contract does not list happened, is `inconclusive` even so: a client that
-gave up with no `answer_lost` said may have lost its answer either way.
-`at`, `note` and
+Cox judges each property on its own, from the `counts` alone: what
+`handled` adds is of the intent of that send. The run's verdict is the
+worst of them. Which scenario a run is of follows from what happened in
+it, not from its file's name. A run that ends before the client has an
+answer, or while a request is on its way, shows nothing: it is
+`inconclusive`, unless it broke a property already. So is a run of two
+intents for what was made after the last request was handled, as no one
+can tell which intent made it. A run written by hand shows nothing of
+the code. `at`, `note` and
 `see` are as in any trace. A history of a run is the same in JSON
 Lines: a header with `run_of`, then an event a line. The Traces page
-draws a run as its sends, in plain sentences, with the timeline a
-button away.
+draws a run as its sends, in plain sentences, with why the server did
+each thing by the contract's rules, and where it did something else. The
+timeline is a button away.
 
-The Contracts page shows a contract of a pattern in the pattern's own
-words: what one request is to make, how long the client waits and the
-server keeps its answer, what is taken for granted, and a table with a
-row for each fault the contract lists, whether or not a run is of it.
-The states, the rules and the table that Cox writes out are folded under
-"How this is formalised", with the contract's file, and with the model's
-specification and what is asked of it for each fault.
+The Contracts page shows a contract of a pattern by its properties: how
+each stands, and under it each scenario that tries it, with what it
+rests on, what the rules, the model and the code came to, and what to
+change. The model's specification, with what is asked of it, and the
+contract's file are folded under "How this is formalised".
 
 The list of traces has a heading for each contract of a pattern that has
-runs, and under it a row for each fault they are of, with two results
-side by side: `Model`, whether the design survives the fault, and
-`Code`, whether what was built does. Where the model holds and the code does not, the code is
-wrong; where both break, the design is. Above a run is a switch between
-the same two.
+runs, and under it a row for each scenario they are of, with two results
+side by side: `Model`, whether the contract's rules keep the properties
+there, and `Code`, whether what was built does. Above a run is a switch
+between the same two.
 
-A run is put in a row by the faults that happened in it, not by its
-file's name. A run whose `about.source` is `model_check` is the model's,
+A run whose `about.source` is `model_check` is the model's,
 and any other is the code's. Several runs of one side give the strictest
 result, and the switch lists them. The result is the run's verdict, or
 its check's where that is stricter, and `~`, inconclusive, when neither
@@ -2470,44 +2569,50 @@ can tell. A word beside a side says what to know of it:
 | Word | Meaning |
 | --- | --- |
 | not run | There is no such run yet. |
-| not asked | The model is asked of each fault the contract lists, alone, and this row is none of them, as a run without a fault. Of `resend_late`, it is asked with the first lost answer the contract can have, the closed one before the silent one, so a run with the other is a row of its own. |
-| out of date | The model of the contract as it is now did not make the run. Run the model again, or delete the run if the contract no longer lists its fault. |
+| not asked | The model is asked of each scenario of the contract, and this row is none of them, as a run in which two things went wrong. |
+| out of date | The model of the contract as it is now did not make the run. Run the model again, or delete the run if the contract no longer has its scenario. |
 | by hand | The run's `about.source` is `hand`, or is not said, so it shows nothing of the code. It counts only when the side has no other run. |
 | check out of date | The run or the contract changed since the check, which the result leaves out. Check the run again. |
 
 `cox --check <contract> --model` tries the contract before there is any
-code, and so does the agent's `check_model` tool. With `undelivered` as
-the `replays` of the contract above:
+code, and so does the agent's `check_model` tool. Of the contract above:
 
 ```
 the model of the contract place-order:
-  request_lost        no break found in 10000 random runs of up to 20 steps: place-order-model-request-lost
-  answer_lost_closed  no break found in 10000 random runs of up to 20 steps: place-order-model-answer-lost-closed
-  answer_lost_silent  breaks: place-order-model-answer-lost-silent
-  Taken for granted in each: Every resend, and every request that comes late or twice, is handled within 24h of the first run: with a give-up of 10 s, that is the first 8640 sends.
+  no-duplicate-order.normal              no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-normal
+  no-duplicate-order.request-lost        no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-request-lost
+  no-duplicate-order.answer-lost-closed  no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-answer-lost-closed
+  no-duplicate-order.answer-lost-silent  breaks: place-order-model-no-duplicate-order-answer-lost-silent
+  no-duplicate-order.resend-late         no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-resend-late
+  no-dropped-order.normal                no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order-normal
+  no-dropped-order.same-again            no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order-same-again
+  order-and-receipt-match.normal         no break found in 10000 random runs of up to 20 steps: place-order-model-order-and-receipt-match-normal
+  no-dropped-order                       no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order
 ```
 
-It asks, for each fault the contract lists, whether a server that does
-what the contract says can still do the work twice, and then the same
-of all of them together when none broke it. Cox runs
+It asks, for each property in each scenario, whether a server that does
+what the contract says can still break it, and then, of a property that
+broke in none, the same with everything the contract lists at once. Cox
+runs
 [Quint](https://quint.sh): `quint` on the `PATH`, else the one `npx`
 fetches. Where npm may not write its own cache, as in an agent's
 sandbox, Cox gives it one in the temporary folder, which only you may
 open. The cache is kept, so only the first run there needs the network,
-to reach npm's registry. For each fault it writes a run as
-`traces/<contract>-model-<fault>.json`: one that breaks the contract, or
-one in which the fault happened and nothing broke. It writes over no
+to reach npm's registry. It writes a run of each as
+`traces/<contract>-model-<property>-<scenario>.json`: one that breaks
+the property, or one in which the scenario happened and nothing broke.
+It writes over no
 other trace. The runs are random, so finding none proves nothing. The
 model is made from the contract alone, so it shows nothing of the code,
 and no evidence is written of it, nor when one of its runs is checked.
-The page of a run says what the model found of each fault, until the
-contract changes. The exit status is 1 when a fault breaks the
-contract.
+Cox plays the contract's rules itself too, and refuses a run of the
+model that they do not make. The exit status is 1 when a property
+breaks.
 
 `cox --check <contract> --test-helper <file.ts>` writes a file of
-TypeScript for the tests of the server, with the contract's numbers in
-it. It plays the client and the network against the server, one fault
-at a time, and writes each run as a history:
+TypeScript for the tests of the server, with the contract's runs in it.
+It plays whoever asks, the client and the network against the server, in
+each way to run each scenario, and writes each run as a history:
 
 ```ts
 import { test } from "node:test";
@@ -2520,7 +2625,8 @@ run({
   world: async () => {
     const app = await freshApp();
     return {
-      send: ({ signal, handled }) => app.placeOrder({ signal, handled }),
+      send: ({ signal, handled, intent, from }) =>
+        app.terminal(from).placeOrder({ signal, handled }),
       counts: async () => ({ order: await app.orders(), receipt: await app.receipts() }),
     };
   },
@@ -2535,15 +2641,19 @@ cox --check place-order-answer-lost-silent --history target/histories/place-orde
 
 `send` gives the server one request and answers `{ ok, says }`. It
 calls `handled("ran")` right after the commit, or `handled("kept")`
-where the server finds the answer it kept. Write the helper again when
-the contract changes: Cox writes over a helper, and over no other file.
+where the server finds the answer it kept. `intent` says which intent
+the request is of, and `from` which terminal sends it, each counted from
+1: a client that makes a key for each intent makes it of `intent`.
+`counts` counts what there is of all intents together. Write the helper
+again when the contract changes: Cox writes over a helper, and over no
+other file.
 
-What the pattern leaves out: two requests at the same time, effects
-that commit in parts, and a server that refuses. Its way out says no
-deadline on purpose, and the Contracts page does not warn of it: how
-long the server keeps the answer runs from when it did the work, and not
-from when the client gave up, so that a late resend is the fault
-`resend_late` instead.
+A contract of the form before this one, with `client`, `server`,
+`effects` and `faults` at its top, is refused, with where each of them
+went.
+
+What the pattern leaves out: two requests handled at the same time, and
+a server that refuses.
 
 ### Plugins
 

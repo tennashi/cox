@@ -1957,7 +1957,10 @@ fn the_format_s_examples_read_as_it_says() {
     assert_eq!(contract.summary.records.unwrap().conformant, 1);
     // What the format says a mutation of the other protects.
     let of_pattern = project.drawn("place-order");
-    for id in ["resend-after-run", "effects-once", "resend-in-time"] {
+    for id in [
+        "no-duplicate-order",
+        "no-duplicate-order.answer-lost-silent",
+    ] {
         assert!(of_pattern.ids().contains(&id), "{id}");
     }
     assert_eq!(contract.summary.mutations.unwrap().killed, 1);

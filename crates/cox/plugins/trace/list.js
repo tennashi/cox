@@ -1,5 +1,5 @@
 // The list of the project's traces: under each contract of a pattern a
-// row for each fault, with what the model and the code come to; then the
+// row for each scenario, with what the model and the code come to; then the
 // other traces, each with its verdict as a chip, and under it its
 // check's against a contract, if it was checked; and
 // what stands in for a trace that is not drawn: the problems of a file
@@ -56,12 +56,12 @@ function item(listed) {
   return row;
 }
 
-// A fault of a contract: the badges lead to their side, and the rest of
-// the row to the code.
-function fault(paired) {
+// A scenario of a contract: the badges lead to their side, and the rest
+// of the row to the code.
+function scenario(paired) {
   const name = el("a", "name", paired.says);
   name.href = sides.opens(paired);
-  return el("div", "fault", sides.badges(paired), name);
+  return el("div", "scenario", sides.badges(paired), name);
 }
 
 function contract(of) {
@@ -69,7 +69,7 @@ function contract(of) {
     "section",
     "of-contract",
     el("h2", "", contractNamed(of.name, of.href), of.title ? el("span", "", of.title) : null),
-    el("div", "items", ...of.faults.map(fault)),
+    el("div", "items", ...of.scenarios.map(scenario)),
   );
 }
 
@@ -79,8 +79,8 @@ export function draw(listing) {
   noteAt.hidden = true;
   listAt.hidden = false;
   const { contracts, traces } = listing;
-  const faults = contracts.flatMap((of) => of.faults);
-  const count = faults.reduce((sum, of) => sum + runsOf(of.model) + runsOf(of.code), traces.length);
+  const scenarios = contracts.flatMap((of) => of.scenarios);
+  const count = scenarios.reduce((sum, of) => sum + runsOf(of.model) + runsOf(of.code), traces.length);
   bar(null, [listing.project]);
   if (!count) {
     listAt.replaceChildren(
@@ -106,10 +106,10 @@ export function draw(listing) {
 
 // Moves the focus up or down the list, as the arrows ask.
 export function step(by) {
-  const all = [...listAt.querySelectorAll("a.item, .fault a.name")];
+  const all = [...listAt.querySelectorAll("a.item, .scenario a.name")];
   if (!all.length) return;
   const on = document.activeElement;
-  const at = all.indexOf(on?.closest(".fault")?.querySelector("a.name") ?? on);
+  const at = all.indexOf(on?.closest(".scenario")?.querySelector("a.name") ?? on);
   const next = at < 0 ? (by > 0 ? 0 : all.length - 1) : Math.max(0, Math.min(all.length - 1, at + by));
   all[next].focus();
 }

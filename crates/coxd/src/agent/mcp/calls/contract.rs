@@ -20,7 +20,7 @@ use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::contract::{
     Answer, At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh,
     Invariant, ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record,
-    Row, Rule, Shown, Told, When, Why,
+    Row, Rule, Shown, Told, When,
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
@@ -48,10 +48,12 @@ pub(super) fn tool() -> Value {
             repository's, `<name>.json`, which you draft with the human, with what tools \
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
             trace showed, `record_mutation` a mutation's result. A contract of a \
-            verification pattern says only a few numbers and names, and `check_model` tries \
-            it on the pattern's model. Answers what the page says: first what \
-            needs attention, the worst first, or that nothing does; for a pattern's contract, \
-            how each fault came out in the model and in the code; then the counts, the undecided cells of the situations the rules reach, the targets no \
+            verification pattern has no matrix: it says what its operation is to keep, the \
+            switches of the mechanism that keeps it, and what each rests on in the code, and \
+            `check_model` tries it on the pattern's model. Answers what the page says: first \
+            what needs attention, the worst first, or that nothing does; for a pattern's \
+            contract, how each property stands in each scenario, why, and what to change; then \
+            the counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
@@ -242,9 +244,9 @@ struct Files<'t> {
 }
 
 /// What the agent is told of `contract`, shown at `at`, as it wrote it
-/// and what it names: what needs attention, how each fault of a pattern
-/// came out, the counts, each verdict apart, what is at `at`, then what the page marks, each kind at most
-/// [`TOLD`]: the undecided cells of the situations the rules reach, the
+/// and what it names: what needs attention, how each property of a
+/// pattern's contract stands, the counts, each verdict apart, what is at
+/// `at`, then what the page marks, each kind at most [`TOLD`]: the undecided cells of the situations the rules reach, the
 /// unknown situations with no way out or no deadline, the records that
 /// do not say conformant, the stale ones, the mutations that survived
 /// or were not run, and the drift.
@@ -278,7 +280,7 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     }
     let _ = write!(text, "\n\n{}", attention::attention(contract));
     if let Some(pattern) = &contract.pattern {
-        let _ = write!(text, "\n\n{}", attention::faults(pattern));
+        let _ = write!(text, "\n\n{}", attention::properties(pattern));
     }
     let _ = write!(text, "\n\n{}", counts(contract));
     if let Some((_, shown)) = &at {
@@ -976,32 +978,11 @@ fn record_said<F: Copy>(
 
 /// How a record stands against the code, with why.
 fn fresh_said(fresh: &Fresh) -> String {
-    let files = |files: &[String], more: usize| match more {
-        0 => files.join(", "),
-        more => format!("{} and {more} more", files.join(", ")),
-    };
     match fresh {
         Fresh::Fresh => "fresh.".to_owned(),
         Fresh::Unknown { why } => format!("freshness unknown, {why}."),
         Fresh::Stale { why } => {
-            let why: Vec<String> = why
-                .iter()
-                .map(|why| match why {
-                    Why::Changed {
-                        files: changed,
-                        more,
-                    } => {
-                        format!("{} changed since", files(changed, *more))
-                    }
-                    Why::Uncommitted {
-                        files: changed,
-                        more,
-                    } => {
-                        format!("{} has changes not committed", files(changed, *more))
-                    }
-                    Why::Rewritten => "the contract does not write it as it did then".to_owned(),
-                })
-                .collect();
+            let why: Vec<String> = why.iter().map(ToString::to_string).collect();
             format!("stale: {}.", why.join("; "))
         }
     }

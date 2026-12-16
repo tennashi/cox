@@ -3,7 +3,6 @@
 //! simulator is played here by the runs Quint wrote, but for the last
 //! test, which runs Quint.
 
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
@@ -11,49 +10,57 @@ use serde_json::{Value, json};
 use super::*;
 use crate::check::model::{Quint, Simulates, Start, named, tried_by};
 use crate::testing::{TempDir, program};
-use crate::trace::{Told, told};
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
-/// Runs Quint wrote: of 6 steps, the work done twice; of 12, a request
-/// lost, one delivered twice and an answer lost, and answered.
-const BROKEN: &str = include_str!("../../pattern/fixtures/broken.itf.json");
-const ANSWERED: &str = include_str!("../../pattern/fixtures/answered.itf.json");
+/// Runs Quint wrote: of 6 steps, the work done twice; of 7, the answer
+/// lost, and the kept one given again and read.
+const SILENT: &str = include_str!("../../pattern/fixtures/silent.itf.json");
+const CLOSED: &str = include_str!("../../pattern/fixtures/closed.itf.json");
 
-const SILENT: &str = "traces/place-order-model-answer-lost-silent.json";
+const BREAKS: &str = "traces/place-order-model-no-duplicate-order-answer-lost-silent.json";
+const HOLDS: &str = "traces/place-order-model-no-duplicate-order-answer-lost-closed.json";
 
-fn contract(replays: &str, faults: &[&str]) -> String {
+/// The contract with one property, tried in the two scenarios of
+/// `faults` that Quint's runs are of, and in the one with none.
+fn contract(faults: &[&str]) -> String {
     let mut said: Value = serde_json::from_str(PLACE_ORDER).unwrap();
-    said["server"]["replays"] = json!(replays);
-    said["faults"] = json!(faults);
+    let invariants = said["invariants"].as_array_mut().unwrap();
+    invariants.truncate(1);
+    said["world"]["network"]["faults"] = json!(faults);
+    // Nobody sends again so late that the answer is looked for no more.
+    let manual = json!({ "is": "manual", "within": "15s" });
+    said["world"]["person"]["retry_on_error"] = manual;
+    said["grounding"]["real"] = json!([]);
     said.to_string()
 }
 
-fn project(replays: &str, faults: &[&str]) -> Project {
-    Project::with(&[("contracts/place-order.json", &contract(replays, faults))])
+const BOTH: [&str; 2] = ["answer_lost_closed", "answer_lost_silent"];
+
+fn project(faults: &[&str]) -> Project {
+    Project::with(&[("contracts/place-order.json", &contract(faults))])
 }
 
-/// A simulator that finds a break of the faults `broken`, and a run to
-/// show of every other, in as few steps as the run Quint wrote has.
-fn plays(broken: &'static [&'static str]) -> impl Fn(&Path, &[String]) -> std::io::Result<String> {
-    move |within, args| {
-        let told = |option: &str| {
-            let told = args.iter().find_map(|arg| arg.strip_prefix(option));
-            told.unwrap().to_owned()
-        };
-        let fault = within.file_name().unwrap().to_str().unwrap();
-        let (run, steps) = match told("--invariant=").as_str() {
-            "ranOnce" if broken.contains(&fault) => (BROKEN, 6),
-            "noneSeen" => (ANSWERED, 12),
-            _ => (ANSWERED, usize::MAX),
-        };
-        let run = if told("--max-steps=").parse::<usize>().unwrap() < steps {
-            ANSWERED.replace("\"violation\"", "\"ok\"")
-        } else {
-            run.to_owned()
-        };
-        std::fs::write(within.join(told("--out-itf=")), run)?;
-        Ok(String::new())
-    }
+/// A simulator that finds the break of the silent loss, and a run to show
+/// of the closed one, in as few steps as the run Quint wrote has. Of any
+/// other scenario it finds neither.
+fn plays(within: &Path, args: &[String]) -> std::io::Result<String> {
+    let told = |option: &str| {
+        let told = args.iter().find_map(|arg| arg.strip_prefix(option));
+        told.unwrap().to_owned()
+    };
+    let target = within.file_name().unwrap().to_str().unwrap();
+    let (run, steps) = match (told("--invariant=").as_str(), target) {
+        ("atMostOnce", "no-duplicate-order.answer-lost-silent") => (SILENT, 6),
+        ("noneSeen", "no-duplicate-order.answer-lost-closed") => (CLOSED, 7),
+        _ => (CLOSED, usize::MAX),
+    };
+    let run = if told("--max-steps=").parse::<usize>().unwrap() < steps {
+        CLOSED.replace("\"violation\"", "\"ok\"")
+    } else {
+        run.to_owned()
+    };
+    std::fs::write(within.join(told("--out-itf=")), run)?;
+    Ok(String::new())
 }
 
 impl Project {
@@ -69,113 +76,92 @@ impl Project {
             .map(|(name, ..)| name)
             .collect()
     }
-
-    /// What the model says of each fault the run `name` covers.
-    fn covered(&self, name: &str) -> BTreeMap<&'static str, Option<(String, Judged)>> {
-        let Told::Drawn { trace, .. } = told(&self.0, name, None) else {
-            panic!("{name} does not read");
-        };
-        let covered = trace.pattern.unwrap().covered.into_iter();
-        covered
-            .map(|fault| {
-                (
-                    fault.fault,
-                    fault.model.map(|model| (model.trace, model.is)),
-                )
-            })
-            .collect()
-    }
 }
 
 #[test]
-fn a_run_of_each_fault_is_written_as_a_trace_and_nothing_else() {
-    let project = project(
-        "undelivered",
-        &["request_lost", "request_twice", "answer_lost_silent"],
-    );
+fn a_run_of_each_property_in_each_scenario_is_written_as_a_trace_and_nothing_else() {
+    let project = project(&BOTH);
     let before = project.files();
-    let modelled = project.modelled(&plays(&["answer_lost_silent"])).unwrap();
+    let modelled = project.modelled(&plays).unwrap();
 
     assert_eq!(
         modelled.breaks(),
-        Some("place-order-model-answer-lost-silent")
+        Some("place-order-model-no-duplicate-order-answer-lost-silent")
     );
     assert_eq!(
         modelled.to_string(),
         "\
 the model of the contract place-order:
-  request_lost        no break found in 10000 random runs of up to 20 steps: place-order-model-request-lost
-  request_twice       no break found in 10000 random runs of up to 20 steps: place-order-model-request-twice
-  answer_lost_silent  breaks: place-order-model-answer-lost-silent
-  Taken for granted in each: Every resend, and every request that comes late or twice, is handled within 30 s of the first run: with a give-up of 10 s, that is the first 3 sends.
-wrote traces/place-order-model-request-lost.json
-wrote traces/place-order-model-request-twice.json
-wrote traces/place-order-model-answer-lost-silent.json
+  no-duplicate-order.normal              no break found in 10000 random runs of up to 20 steps, and no run in which it happened and was answered
+  no-duplicate-order.answer-lost-closed  no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-answer-lost-closed
+  no-duplicate-order.answer-lost-silent  breaks: place-order-model-no-duplicate-order-answer-lost-silent
+  no-duplicate-order.resend-late         no break found in 10000 random runs of up to 20 steps, and no run in which it happened and was answered
+wrote traces/place-order-model-no-duplicate-order-answer-lost-closed.json
+wrote traces/place-order-model-no-duplicate-order-answer-lost-silent.json
 The model is made from the contract alone and shows nothing of the code, so no evidence was written.
 "
     );
-    assert_eq!(
-        project.since(&before),
-        [
-            SILENT,
-            "traces/place-order-model-request-lost.json",
-            "traces/place-order-model-request-twice.json",
-        ]
-    );
+    assert_eq!(project.since(&before), [HOLDS, BREAKS]);
 
-    let again = project.modelled(&plays(&["answer_lost_silent"])).unwrap();
+    let again = project.modelled(&plays).unwrap();
     assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
 }
 
 #[test]
-fn every_fault_together_is_tried_once_none_broke_alone() {
-    let project = project("any", &["request_lost", "request_twice"]);
-    let modelled = project.modelled(&plays(&["all"])).unwrap();
-    assert_eq!(modelled.breaks(), Some("place-order-model-all"));
+fn everything_at_once_is_tried_of_a_property_that_broke_in_no_scenario() {
+    let asked = |project: &Project| {
+        let asked = Mutex::new(Vec::new());
+        let modelled = project
+            .modelled(&|within, args| {
+                let target = within.file_name().unwrap().to_str().unwrap().to_owned();
+                asked.lock().unwrap().push(target);
+                plays(within, args)
+            })
+            .unwrap();
+        let asked = asked.into_inner().unwrap();
+        (
+            asked.iter().any(|target| target == "no-duplicate-order"),
+            modelled,
+        )
+    };
+    let project = project(&["answer_lost_closed"]);
+    let (together, modelled) = asked(&project);
+    assert!(together);
+    assert_eq!(modelled.breaks(), None);
     assert!(
         modelled
             .to_string()
-            .contains("\n  all of them together  breaks: place-order-model-all\n"),
+            .contains("\n  no-duplicate-order                     no break found in "),
         "{modelled}"
     );
 
-    // The run of all of them is of the contract as it was, once one
-    // breaks alone.
-    let modelled = project.modelled(&plays(&["request_twice"])).unwrap();
-    assert!(
-        modelled.to_string().contains(
-            "\ntraces/place-order-model-all.json is from an earlier run of the model, and this \
-             one did not make it again: it can go\n"
-        ),
-        "{modelled}"
-    );
-}
+    project.write("contracts/place-order.json", &contract(&BOTH));
+    assert!(!asked(&project).0, "one scenario alone broke it");
 
-#[test]
-fn a_fault_that_never_comes_to_an_answer_has_no_run_to_show() {
-    let project = project("any", &["request_lost"]);
-    let never = |within: &Path, args: &[String]| {
-        let out = args.iter().find_map(|arg| arg.strip_prefix("--out-itf="));
-        let ok = ANSWERED.replace("\"violation\"", "\"ok\"");
-        std::fs::write(within.join(out.unwrap()), ok).map(|()| String::new())
-    };
-    let modelled = project.modelled(&never).unwrap();
-    assert_eq!((modelled.breaks(), modelled.wrote.len()), (None, 0));
+    // What an earlier contract left is told, and not taken away.
+    project.write(
+        "contracts/place-order.json",
+        &contract(&["answer_lost_closed"]),
+    );
+    let (_, modelled) = asked(&project);
     assert!(
-        modelled.to_string().contains(
-            "\n  request_lost  no break found in 10000 random runs of up to 20 steps, and no run \
-             in which it happened and was answered\n"
-        ),
+        modelled.to_string().contains(&format!(
+            "\n{BREAKS} is from an earlier run of the model, and this one did not make it again: \
+             it can go\n"
+        )),
         "{modelled}"
     );
 }
 
 #[test]
 fn a_trace_the_model_did_not_write_is_not_written_over() {
-    let project = project("undelivered", &["request_lost", "answer_lost_silent"]);
+    let project = project(&BOTH);
     for (file, text) in [
-        (SILENT, TRACE),
-        ("traces/place-order-model-all.itf.json", RETRY),
+        (BREAKS, TRACE),
+        (
+            "traces/place-order-model-no-duplicate-order.itf.json",
+            RETRY,
+        ),
     ] {
         project.write(file, text);
         let before = project.files();
@@ -201,14 +187,13 @@ fn a_trace_the_model_did_not_write_is_not_written_over() {
 
 #[test]
 fn a_simulator_that_fails_writes_nothing_and_says_what_it_printed() {
-    let project = project("undelivered", &["request_lost", "answer_lost_silent"]);
+    let project = project(&BOTH);
     let before = project.files();
-    let well = plays(&["answer_lost_silent"]);
     let refused = project.modelled(&|within, args| {
-        if within.ends_with("request_lost") {
+        if within.ends_with("no-duplicate-order.normal") {
             Ok("quint ended with exit status: 1:\nerror: parsing failed".to_owned())
         } else {
-            well(within, args)
+            plays(within, args)
         }
     });
     assert_eq!(
@@ -218,55 +203,34 @@ fn a_simulator_that_fails_writes_nothing_and_says_what_it_printed() {
     assert_eq!(project.files(), before);
 }
 
+/// The specification and Cox's own rules of the pattern say the same
+/// twice: a run on which they part is shown to nobody as the contract's.
 #[test]
-fn a_run_tells_what_the_model_found_of_the_contract_as_it_is_now() {
-    let project = project("undelivered", &["request_lost", "answer_lost_silent"]);
-    project.write(
-        "traces/run.json",
-        &json!({ "title": "A run", "run_of": "place-order",
-                 "events": [{ "at": 0, "event": "sent", "n": 1 }] })
-        .to_string(),
+fn a_run_that_the_contracts_rules_do_not_make_is_refused_and_not_written() {
+    let mut any: Value = serde_json::from_str(&contract(&BOTH)).unwrap();
+    any["world"]["server"]["dedup"]["when"] = json!("any");
+    let project = Project::with(&[("contracts/place-order.json", &any.to_string())]);
+    let before = project.files();
+    let refused = project.modelled(&plays).unwrap_err().to_string();
+    assert!(
+        refused.contains("the specification and Cox's own rules of the pattern part at step 6"),
+        "{refused}"
     );
-    let tag = || match told(&project.0, "run", None) {
-        Told::Drawn { tag, .. } => tag,
-        other => panic!("{other:?}"),
-    };
-    let none = BTreeMap::from([("request_lost", None), ("answer_lost_silent", None)]);
-    let (covered, before) = (project.covered("run"), tag());
-    assert_eq!(covered, none);
-
-    project.modelled(&plays(&["answer_lost_silent"])).unwrap();
-    assert_ne!(tag(), before, "the page is told of the model's runs");
-    let of = |fault: &str, is| Some((format!("place-order-model-{fault}"), is));
-    // Quint's run of the request lost has a request delivered twice,
-    // which this contract takes for granted does not happen.
-    let covered = project.covered("run");
-    assert_eq!(
-        covered["answer_lost_silent"],
-        of("answer-lost-silent", Judged::NonConformant)
-    );
-    assert_eq!(covered["request_lost"], None);
-
-    // Made from other numbers than the contract says now.
-    project.write(
-        "contracts/place-order.json",
-        &contract("any", &["request_lost", "answer_lost_silent"]),
-    );
-    assert_eq!(project.covered("run"), none);
+    assert_eq!(project.files(), before);
 }
 
 #[test]
 fn checking_a_run_of_the_model_leaves_no_evidence() {
-    let project = project("undelivered", &["request_lost", "answer_lost_silent"]);
-    project.modelled(&plays(&["answer_lost_silent"])).unwrap();
+    let project = project(&BOTH);
+    project.modelled(&plays).unwrap();
     // Nor does it make another record stale, whatever a contract watches.
-    let (traces, file) = SILENT.split_once('/').unwrap();
+    let (traces, file) = BREAKS.split_once('/').unwrap();
     assert!(crate::trace::written_by_a_check(
         &project.0.join(traces),
         file
     ));
     let before = project.files();
-    let checked = project.checked(&of("place-order-model-answer-lost-silent"));
+    let checked = project.checked(&of(file.trim_end_matches(".json")));
     assert_eq!(checked.verdict, Judged::NonConformant);
     assert!(
         checked.to_string().contains(
@@ -276,29 +240,67 @@ fn checking_a_run_of_the_model_leaves_no_evidence() {
         "{checked}"
     );
     let new = project.since(&before);
-    assert_eq!(
-        new,
-        ["traces/place-order-model-answer-lost-silent.check.json"]
-    );
+    assert_eq!(new, [BREAKS.replace(".json", ".check.json")]);
 }
 
 #[test]
-fn a_test_helper_is_written_with_the_contracts_numbers_over_one_before() {
-    let project = project("any", &["request_lost"]);
+fn a_test_helper_is_written_with_the_contracts_runs_over_one_before() {
+    let project = project(&["answer_lost_closed"]);
     let helper = |file: &str| test_helper(&project.0, "place-order", Path::new(file));
     let wrote = helper("test/retry.ts").unwrap();
     assert_eq!(wrote.to_string(), "wrote test/retry.ts");
     let first = project.text("test/retry.ts");
-    assert!(first.contains("\"contract\":\"place-order\""));
+    let runs = |text: &str| -> Value {
+        let line = text.lines().find_map(|line| {
+            let line = line.strip_prefix("const CONTRACT = /* cox:contract */ ")?;
+            line.strip_suffix(';')
+        });
+        serde_json::from_str(line.unwrap()).unwrap()
+    };
+    let ids = |said: &Value| -> Vec<String> {
+        let runs = said["runs"].as_array().unwrap().iter();
+        runs.map(|run| run["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let said = runs(&first);
+    assert_eq!(
+        (&said["contract"], &said["timeoutMs"], &said["counts"]),
+        (
+            &json!("place-order"),
+            &json!(10_000),
+            &json!(["order", "receipt"])
+        )
+    );
+    // What the contract has is what is run, whatever property it is for.
+    assert_eq!(
+        ids(&said),
+        [
+            "normal",
+            "answer-lost-closed",
+            "resend-late",
+            "same-again",
+            "other-terminal"
+        ]
+    );
+    assert_eq!(
+        said["runs"][4]["sends"],
+        json!([
+            { "intent": 1, "from": 1, "meets": "answer_lost_closed" },
+            { "intent": 2, "from": 2, "at": 5000, "meets": "nothing" },
+        ])
+    );
     assert_eq!(
         helper("test/../test/retry.ts").unwrap().to_string(),
         "test/retry.ts is as it was"
     );
 
-    let contract = contract("any", &["request_lost", "answer_lost_silent"]);
-    project.write("contracts/place-order.json", &contract);
+    project.write("contracts/place-order.json", &contract(&BOTH));
     assert!(helper("test/retry.ts").unwrap().changed);
-    assert_ne!(project.text("test/retry.ts"), first);
+    let after = ids(&runs(&project.text("test/retry.ts")));
+    assert!(
+        after.contains(&"answer-lost-silent".to_owned()),
+        "{after:?}"
+    );
 
     let mine = "const CONTRACT = \"place-order\";\n";
     project.write("test/mine.ts", mine);
@@ -412,55 +414,86 @@ fn another_failure_of_npm_is_told_as_it_is() {
     assert_eq!(cache_of(&temp), None);
 }
 
-/// The specification against Quint itself: which faults each server's
-/// rule breaks on, and that every run it writes is, read back, what it
-/// was looked for as.
+/// The specification against Quint itself: which properties each world
+/// breaks, and that every run it writes is, read back, what Cox's own
+/// rules say and of the scenario it was looked for in.
 ///
 /// ```sh
 /// cargo test -p coxd --lib check::tests::model::quint -- --ignored
 /// ```
 #[test]
 #[ignore = "runs Quint for minutes, which npm fetches when it is not on the PATH"]
-fn quint_breaks_each_servers_rule_on_the_faults_it_does_not_bear() {
-    const ALL: [&str; 6] = [
+fn quint_breaks_in_each_world_what_the_contracts_rules_do() {
+    let every = json!([
         "request_lost",
         "answer_lost_closed",
         "answer_lost_silent",
         "request_late",
         "request_twice",
-        "resend_late",
-    ];
+    ]);
+    let with = |dedup: Value, identifies: &str, within: Option<&str>, same_tx: bool| {
+        let mut said: Value = serde_json::from_str(PLACE_ORDER).unwrap();
+        let world = &mut said["world"];
+        world["network"]["faults"] = every.clone();
+        world["server"]["dedup"] = dedup;
+        world["server"]["same_tx"] = json!(same_tx);
+        world["client"]["identifies_intent"] = json!(identifies);
+        if let Some(within) = within {
+            world["person"]["retry_on_error"] = json!({ "is": "manual", "within": within });
+        }
+        said.to_string()
+    };
+    let body = |when: &str| json!({ "match_by": "body", "window": "30s", "when": when });
+    let key = json!({ "match_by": "key", "window": "2d", "when": "any" });
     let mut wrong = Vec::new();
-    for (replays, broken) in [
-        ("any", &["resend_late"][..]),
+    for (world, contract, broken) in [
         (
-            "undelivered",
+            "undelivered_only",
+            with(body("undelivered_only"), "none", None, true),
             &[
-                "answer_lost_silent",
-                "request_late",
-                "request_twice",
-                "resend_late",
+                "no-duplicate-order.answer-lost-silent",
+                "no-duplicate-order.request-late",
+                "no-duplicate-order.request-twice",
+                "no-duplicate-order.resend-late",
+                "no-dropped-order.other-terminal",
+            ][..],
+        ),
+        (
+            "any",
+            with(body("any"), "none", None, true),
+            &[
+                "no-duplicate-order.resend-late",
+                "no-dropped-order.same-again",
+                "no-dropped-order.other-terminal",
             ],
         ),
         (
-            "never",
-            &[
-                "answer_lost_closed",
-                "answer_lost_silent",
-                "request_late",
-                "request_twice",
-                "resend_late",
-            ],
+            "a key",
+            with(key.clone(), "key_per_intent", Some("1d"), true),
+            &[],
+        ),
+        (
+            "two transactions",
+            with(key, "key_per_intent", Some("1d"), false),
+            // A server that stopped once the order was written kept no
+            // answer, and makes another for the resend.
+            &["order-and-receipt-match.normal", "no-duplicate-order"],
         ),
     ] {
-        let project = project(replays, &ALL);
-        model(&project.0, "place-order").unwrap();
-        for (fault, model) in project.covered("place-order-model-resend-late") {
-            let (_, is) = model.unwrap_or_else(|| panic!("{replays}: {fault} has no run"));
-            if (is == Judged::NonConformant) != broken.contains(&fault) {
-                wrong.push((replays, fault, is));
+        let project = Project::with(&[("contracts/place-order.json", &contract)]);
+        let modelled = model(&project.0, "place-order").unwrap();
+        let told = modelled.to_string();
+        let lines = told.lines().filter_map(|line| line.strip_prefix("  "));
+        for (target, found) in lines.filter_map(|line| line.split_once(' ')) {
+            let breaks = found.trim_start().starts_with("breaks: ");
+            if breaks != broken.contains(&target) {
+                wrong.push(format!("{world}: {target} {found}"));
+            }
+            // What breaks is to be looked at, and so is what holds.
+            if found.contains("no run in which") {
+                wrong.push(format!("{world}: {target} has no run"));
             }
         }
     }
-    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

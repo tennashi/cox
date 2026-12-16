@@ -46,6 +46,7 @@ export const EXITS = {
 // as its own list names it, and as the list of contracts counts it.
 export const NEEDS = {
   broken: { glyph: "✗", word: "Broken", counted: () => "broken" },
+  mismatch: { glyph: "⇄", word: "The code and the contract part", counted: (n) => `${n} where the code and the contract part` },
   met: { glyph: "▸", word: "No rule decides it", counted: (n) => `${count(n, "undecided case")} met` },
   unverified: { glyph: "○", word: "Not verified", counted: (n) => `${n} not verified` },
   stale: { glyph: "◐", word: "Out of date", counted: (n) => `${n} out of date` },
@@ -54,13 +55,6 @@ export const NEEDS = {
   survived: { glyph: "◇", word: "Tests let it pass", counted: (n) => `${count(n, "break")} the tests let pass` },
   no_way_out: { glyph: "⊘", word: "No way out", counted: (n) => `${count(n, "case")} with no way out in time` },
   not_told: { glyph: "?", word: "Not known", counted: () => "not all known" },
-};
-// Why a run's result is not to be taken as it reads: of one that
-// discounts it, the run tells nothing of its side.
-export const DOUBTS = {
-  old: { glyph: "◐", word: "out of date", why: "The run is of an earlier contract. Run the model again.", discounts: true },
-  hand: { glyph: "○", word: "only by hand", why: "The run was written by hand, so it shows nothing of the code.", discounts: true },
-  check: { word: "check out of date", why: "The run or the contract changed since its check. Check the run again." },
 };
 export const KINDS = { operation: "Operation", retry: "Retry", cancel: "Cancel", fault: "Fault" };
 const BYS = {
@@ -447,26 +441,24 @@ function cellShown(contract, names, { row, column, cell, rule }) {
   ];
 }
 
-// What an unknown situation comes to, in a few words. `quiet`, of a
-// pattern, whose ways out say no deadline on purpose, warns of none.
-export function exit(out, quiet = false) {
+// What an unknown situation comes to, in a few words.
+export function exit(out) {
   const said = EXITS[out.is] ?? { glyph: "", word: out.is };
   if (out.is === "out") {
     return el("span", "exit x-out", el("span", "g", said.glyph), `out within ${out.soonest}`, ref(out.by, el("code", "", out.by)));
   }
   if (out.is === "no_deadline") {
-    if (quiet) return el("span", "exit x-out", el("span", "g", EXITS.out.glyph), "a way out", ...out.by.map((id) => ref(id, el("code", "", id))));
     return el("span", "exit x-no_deadline", el("span", "g", said.glyph), "a way out, with no deadline", ...out.by.map((id) => ref(id, el("code", "", id))));
   }
   return el("span", "exit x-none", el("span", "g", said.glyph), said.word);
 }
 
-// What one way out does from one unknown situation, `quiet` as of `exit`.
-export function way(names, unknown, one, quiet = false) {
+// What one way out does from one unknown situation.
+export function way(names, unknown, one) {
   const does = {
     out: () => [
       el("span", "g", EXITS.out.glyph),
-      one.within ? `out within ${one.within}` : quiet ? "out" : "out, with no deadline",
+      one.within ? `out within ${one.within}` : "out, with no deadline",
       one.through?.length ? " through " : null,
       ...(one.through ?? []).map((id) => ref(id, el("code", "", id))),
       one.to ? " to " : null,
@@ -498,7 +490,7 @@ function situationShown(contract, names, row) {
   ];
   const unknown = contract.recovery.unknowns.find((one) => one.state === row.state && one.view === row.view);
   const ways = unknown
-    ? el("ul", "ways", ...unknown.ways.map((one) => el("li", "", ref(one.path, el("code", "", one.path)), way(names, unknown, one, Boolean(contract.pattern)))))
+    ? el("ul", "ways", ...unknown.ways.map((one) => el("li", "", ref(one.path, el("code", "", one.path)), way(names, unknown, one))))
     : null;
   const words = { impossible: "cannot happen", undecided: "undecided" };
   const events = contract.matrix.events.map((column, n) => {
@@ -508,7 +500,7 @@ function situationShown(contract, names, row) {
   });
   return [
     head("Situation", situation(names, row), el("div", "tags", ...tags)),
-    unknown ? section("Way out", exit(unknown.exit, Boolean(contract.pattern)), ways) : null,
+    unknown ? section("Way out", exit(unknown.exit), ways) : null,
     section("Events", el("ul", "on-events", ...events)),
   ];
 }
@@ -524,7 +516,7 @@ function pathShown(contract, names, path) {
   const from = contract.recovery.unknowns
     .map((unknown) => {
       const one = unknown.ways.find((each) => each.path === path.id);
-      return one && el("li", "", ref(rowAt(unknown), situation(names, unknown, true)), way(names, unknown, one, Boolean(contract.pattern)));
+      return one && el("li", "", ref(rowAt(unknown), situation(names, unknown, true)), way(names, unknown, one));
     })
     .filter(Boolean);
   return [
@@ -535,7 +527,7 @@ function pathShown(contract, names, path) {
       pairs([
         ["taken", byWord(path.by)],
         ["on", path.on && names.event(path.on)],
-        ["within", path.within ?? (contract.pattern ? "no deadline, on purpose" : el("span", "x-no_deadline", `${EXITS.no_deadline.glyph} no deadline`))],
+        ["within", path.within ?? el("span", "x-no_deadline", `${EXITS.no_deadline.glyph} no deadline`)],
         ["from", when(names, path.from)],
       ]),
       links(path.see),

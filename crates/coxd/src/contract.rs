@@ -28,6 +28,7 @@
 //! - [`evidence`] is what the tools wrote.
 //! - [`fresh`] is Git and the files of the checkout: whether a record
 //!   still holds.
+//! - [`grounds`] is the code that a contract of a pattern rests on.
 //! - [`drawn`] is what the page draws, and the one place it is worked
 //!   out.
 //! - [`attention`] is what of that a person is to look at first.
@@ -43,6 +44,7 @@ mod bound;
 mod drawn;
 mod evidence;
 mod fresh;
+mod grounds;
 mod judge;
 mod recovery;
 mod table;
@@ -62,7 +64,7 @@ pub(crate) use self::bound::{
     Bound, OfPattern, Patternless, Stamp, Unbound, bound, of_pattern, path_named,
 };
 pub use self::drawn::{
-    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit, Fault,
+    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
     Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
     Named, Next, Node, Outcomes, Owed, PathDrawn, Patterned, Proof, Protected, Record, Recovery,
     Row, Rule, Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When,
@@ -74,12 +76,13 @@ pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
 pub use self::evidence::{Baseline, Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Misplaced, Why};
+pub use self::grounds::{Rests, Watched};
 pub use self::judge::Given;
 pub(crate) use self::judge::{Unfit, Walk, millis, span};
 pub use self::recovery::By;
 pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
-pub(crate) use self::table::{MutationSaid, id_wrong};
+pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::pattern::Pattern;
@@ -200,24 +203,47 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
 - Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
 
-A contract of a verification pattern says only what its own code decides, and Cox writes out the states, the events, the rules, the invariant and the way out. The one there is, `idempotent-retry`, is a request sent again until it is answered, whose work is to be done once. Use it for such a request instead of writing the table:
+A contract of a verification pattern has no states and no rules. It says what must hold of each intent and how the code goes about it, and Cox works out in which situations each is to be tried, what the contract's own rules come to there, and how a run is judged. The one there is, `idempotent-retry`, is an operation that is sent again when no answer comes. Use it for such an operation instead of writing the table:
 
 {
   "pattern": "idempotent-retry",
   "title": "Place an order",
   "paths": ["src/orders/"],
   "operation": "POST /orders",
-  "client": { "id": "client", "name": "Shop page", "place": "browser", "gives_up": "10s" },
-  "server": { "id": "api", "name": "Orders API", "place": "server", "keeps": "24h", "replays": "any" },
-  "effects": [{ "id": "order", "name": "Order", "effect": "commit" },
-              { "id": "receipt", "name": "Receipt email", "effect": "irreversible" }],
-  "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"]
+  "subject": { "id": "intent", "says": "One wish of a customer to order" },
+  "invariants": [
+    { "id": "no-duplicate-order", "says": "One wish makes no second order", "keeps": "at_most_once", "of": "order" },
+    { "id": "no-dropped-order", "says": "Who is told that the order is placed has one", "keeps": "once_acknowledged", "of": "order" },
+    { "id": "order-and-receipt-match", "says": "Each order has its receipt email", "keeps": "matches", "of": "receipt", "per": "order" }
+  ],
+  "world": {
+    "person": { "id": "customer", "name": "Customer", "new_intent_same_body": true, "same_body_elsewhere": false, "retry_on_error": { "is": "manual", "within": "10m" } },
+    "client": { "id": "client", "name": "Shop page", "place": "browser", "identifies_intent": "none", "double_tap_guard": true, "timeout": "10s", "auto_retry": 0 },
+    "network": { "faults": ["request_lost", "answer_lost_closed", "answer_lost_silent"] },
+    "server": { "id": "api", "name": "Orders API", "place": "server",
+                "dedup": { "match_by": "body", "window": "24h",
+                           "when": { "is": "undelivered_only", "says": "Only an answer it saw was not delivered is given again",
+                                     "why": "The same books may be ordered again on purpose.",
+                                     "at": { "code": "src/orders/rules.ts:22-26", "has": "replays: \"undelivered\"" } } },
+                "same_tx": true }
+  },
+  "grounding": {
+    "counts": [{ "id": "order", "name": "Order", "effect": "commit", "reads": "`GET /orders`" },
+               { "id": "receipt", "name": "Receipt email", "effect": "irreversible", "reads": "`outbox.length`" }],
+    "ran_with": [{ "name": "Database", "is": "SQLite in memory" }],
+    "inputs": [{ "stands_for": "disconnect", "by": "`AbortController`" }],
+    "real": [{ "id": "service", "name": "`service.ts`", "says": "Looks for a kept answer, then does the work", "at": { "code": "src/orders/service.ts:40-52" },
+               "reacts": { "answer-lost-closed": { "says": "Finds the answer it kept" } } }]
+  }
 }
 
-- `gives_up`: how long the client waits before it sends the request again. `keeps`: how long the server keeps its answer. `replays`: which kept answer a resend is given, as the code does it: `any`, `undelivered` (only one the server saw was not delivered) or `never`.
-- `effects`: what one request makes, with `times` when it is more than one; the first is the contract's state. `faults`: what the code must survive, of `request_lost`, `answer_lost_closed` (the server sees the client gone), `answer_lost_silent` (the connection still looks open to it), `request_late` (handled after the client gave it up), `request_twice` and `resend_late` (handled again when the answer is no longer kept; it needs a lost answer listed too). Each is an invariant of its own, as `survives-answer-lost-silent`. One left out is taken for granted not to happen, and the page says so: ask the human.
-- `about`, `repository`, `map`, `see` and `mutations` are as above; `protects` names an item by the id the page shows, as `resend-after-run`, `effects-once` or `resend-in-time`.
-- `check_model`, or `cox --check <contract> --model`, tries each fault on the pattern's model, before there is code, and writes a run of each as a trace: no evidence. `cox --check <contract> --test-helper <file.ts>` writes the helper that plays the client and the network against the real server in the project's tests, and writes each run as a history for `check_trace`.
+- `subject`: what one intent is, however many times it is sent; `note` says more. `invariants`: the properties. `keeps` is `at_most_once` (an intent makes no more than one `of`), `once_acknowledged` (an intent whose answer was read has one or more) or `matches` (there are `times` of `of`, one unless given, for each `per`). `of` and `per` are ids of `grounding.counts`.
+- `world`: the switches, each of them to be said. `person`: `new_intent_same_body` (the same is asked for again on purpose), `same_body_elsewhere` (another terminal asks for the same), `retry_on_error`: `manual`, with how long after the first send they still send again as `within` (no limit unless given), or `never`. `client`: `identifies_intent`: `none` or `key_per_intent`; `double_tap_guard`; `timeout`; `auto_retry`, how many times. `network.faults`: of `request_lost`, `answer_lost_closed` (the server sees the client gone), `answer_lost_silent` (the connection still looks open to it), `request_late` (handled after the client gave it up) and `request_twice`. `server.dedup`: `match_by`: `body` or `key` (which needs `key_per_intent`); `window`, how long it looks back for the answer it kept; `when`, which kept answer it gives again: `undelivered_only` (one it saw was not delivered), `any` or `never`. `same_tx`: all that a request makes is written at once.
+- A switch is its value, or `{is, says, why, at}`: what it means here, why, and the lines it was read from, `{"code": "path:22-26"}` or a list of them. `has` is a text those lines are to have, and Cox tells when they do not; `"comment": true` says the ground is a comment. Read each switch from the code, and ask the human what the code does not say. Say what the code does, and not what it should do.
+- `grounding`: `counts`, what a test counts, each `commit` or `irreversible`, read back as `reads` says; `ran_with`, what the runs were made with; `inputs`, what plays the `client`, the `network`, the `disconnect` or the `clock`; `real`, the parts of the real code they go through, and how each `reacts` in a scenario.
+- From the switches follow the scenarios: `normal`, `request-lost`, `answer-lost-closed`, `answer-lost-silent`, `request-late`, `request-twice` (also when there is no `double_tap_guard`), `resend-late`, `same-again` and `other-terminal`. Each property in each scenario that tries it is a target of evidence, as `no-duplicate-order.answer-lost-silent`, and so is the property alone. A mutation's `protects` names either.
+- `about`, `repository`, `map`, `see`, `paths` and `mutations` are as above. The form with `client`, `server`, `effects` and `faults` at the top is the one before this, and is refused with where each key went.
+- `check_model`, or `cox --check <contract> --model`, tries each property in each scenario on the pattern's model, before there is code, and writes a run of each as a trace: no evidence. `cox --check <contract> --test-helper <file.ts>` writes the helper that plays every scenario against the real server in the project's tests, and writes each run as a history for `check_trace`.
 
 Evidence, `contracts/<name>.evidence.json`:
 
@@ -417,7 +443,8 @@ fn glance(project: &Project, named: &File) -> Glance {
         pattern: pattern.as_ref().map(|pattern| drawn::OfPattern {
             pattern,
             written: &text,
-            sides: Vec::new(),
+            within: &named.within,
+            runs: Vec::new(),
         }),
         side: &|_| Which::Code,
         alone: true,
@@ -550,7 +577,8 @@ pub(crate) fn told_in(
     let pattern = pattern.as_ref().map(|pattern| drawn::OfPattern {
         pattern,
         written: &text,
-        sides: crate::trace::sides_of(&project, &name, pattern),
+        within: &named.within,
+        runs: crate::trace::runs_told(&project, &name),
     });
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.stem),

@@ -1,6 +1,6 @@
 /* The view made for the pattern "idempotent request & retry", which
    retry.js draws in the Traces page: its effects, then the flow of what
-   was sent beside what the run takes for granted. The colors are
+   was sent beside what the run says of each property. The colors are
    trace.css's. */
 .pattern {
   --life: color-mix(in srgb, var(--foreground) 26%, var(--ground));
@@ -383,7 +383,8 @@
   border-left-color: var(--foreground);
 }
 
-/* What the run takes for granted, and the faults it is made for. */
+/* What the run says of each property, and why the server did what it
+   did. */
 .grounds h2 {
   padding: 6px 0;
 }

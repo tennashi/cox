@@ -1,8 +1,9 @@
 //! What of a contract needs attention, told from its evidence, its
 //! traces, Git and the Map.
 
+use super::pattern::{built, check};
 use super::*;
-use crate::trace::Doubt;
+use crate::pattern::of_code;
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
@@ -29,263 +30,191 @@ fn sides(one: &Attention) -> (Option<Judged>, Option<Judged>) {
 const BREAKS: Option<Judged> = Some(Judged::NonConformant);
 const HOLDS: Option<Judged> = Some(Judged::Conformant);
 
-/// A project whose folder is a repository, with the pattern's contract
-/// and the code it watches committed: the project, and the commit.
-fn place_order() -> (Project, String) {
-    let project = Project::with(&[
-        ("contracts/place-order.json", PLACE_ORDER),
-        ("src/orders/service.ts", "export const place = 1;\n"),
-    ]);
-    project.init("");
-    let commit = project.commit("");
-    (project, commit)
-}
-
-/// What the model calls itself when it is asked of the fault `word`.
-fn tool_of(word: &str) -> String {
-    let pattern = Pattern::of(PLACE_ORDER).unwrap().unwrap();
-    let searches = pattern.searches();
-    let search = searches.iter().find(|search| search.word() == word);
-    search.unwrap().tool()
-}
-
-/// A run in which `fault` happens to the first send, after which the
-/// server does the work `again` or not.
-fn run(source: &str, tool: &str, fault: Option<&str>, again: bool) -> String {
-    let counts = |count: u32| json!({ "order": count, "receipt": count });
-    let ran = |at: u32, n: u32, count: u32| json!({ "at": at, "event": "handled", "n": n, "how": "ran", "counts": counts(count) });
-    let sent = |at: u32, n: u32| json!({ "at": at, "event": "sent", "n": n });
-    let answered = |at: u32, n: u32| json!({ "at": at, "event": "answered", "n": n });
-    let gave_up = json!({ "at": 10_000, "event": "gave_up", "n": 1 });
-    let second = |count| [sent(10_000, 2), ran(10_001, 2, count), answered(10_002, 2)];
-    let events = match fault {
-        None => vec![sent(0, 1), ran(1, 1, 1), answered(2, 1)],
-        Some("request_lost") => {
-            let lost = json!({ "at": 1, "event": "request_lost", "n": 1 });
-            let mut events = vec![sent(0, 1), lost, gave_up];
-            events.extend(second(1));
-            events
-        }
-        Some(lost) => {
-            let how = lost.trim_start_matches("answer_lost_");
-            let lost = json!({ "at": 2, "event": "answer_lost", "n": 1, "how": how });
-            let mut events = vec![sent(0, 1), ran(1, 1, 1), lost, gave_up];
-            events.extend(second(if again { 2 } else { 1 }));
-            if !again {
-                events[5]["how"] = json!("kept");
-            }
-            events
-        }
+/// A contract of a pattern with nothing to look at: every property holds
+/// in every scenario, and the mutation was killed.
+fn clean() -> (String, Project) {
+    let contract = edited(PLACE_ORDER, |contract| {
+        let world = &mut contract["world"];
+        world["client"]["identifies_intent"] = json!("key_per_intent");
+        world["person"]["retry_on_error"] = json!({ "is": "manual", "within": "1d" });
+        world["server"]["dedup"] = json!({ "match_by": "key", "window": "2d", "when": "any" });
+    });
+    let project = built(&contract, &contract, &[]);
+    let asked = crate::check::MutationAsked {
+        contract: "place-order".to_owned(),
+        mutation: "skip-lookup".to_owned(),
+        result: Outcome::Killed,
+        failed: vec!["orders::answer_lost".to_owned()],
+        baseline: Baseline::Told(Vec::new()),
+        diff: None,
     };
-    json!({
-        "title": "A run", "run_of": "place-order",
-        "about": { "source": source, "tool": tool }, "events": events,
-    })
-    .to_string()
-}
-
-const FAULTS: [&str; 3] = ["request_lost", "answer_lost_closed", "answer_lost_silent"];
-
-/// A pattern's contract with nothing to look at: the model and the code
-/// survive each fault, and each item has a record of the code as it is.
-fn clean() -> (Project, String) {
-    let (project, commit) = place_order();
-    for fault in FAULTS {
-        let tool = tool_of(fault);
-        project.write(
-            &format!("traces/model-{fault}.json"),
-            &run("model_check", &tool, Some(fault), false),
-        );
-        project.write(
-            &format!("traces/code-{fault}.json"),
-            &run("test", "", Some(fault), false),
-        );
-    }
-    let contract = project.drawn("place-order");
-    let targets = contract.targets().into_iter();
-    let mut records: Vec<Value> = targets
-        .map(|(id, _)| json!({ "for": id, "verdict": "conformant", "commit": commit, "test": "a" }))
-        .collect();
-    records.push(
-        json!({ "for": "skip-key-lookup", "result": "killed", "commit": commit,
-        "failed": ["orders::answer_lost"] }),
-    );
-    keep_records(&project, &records);
-    (project, commit)
-}
-
-fn keep_records(project: &Project, records: &[Value]) {
-    project.write(
-        "contracts/place-order.evidence.json",
-        &json!({ "records": records }).to_string(),
-    );
+    crate::check::mutation(&project.0, &asked).unwrap();
+    (contract, project)
 }
 
 #[test]
-fn a_contract_whose_every_item_holds_now_needs_nothing() {
-    let (project, _) = clean();
+fn a_contract_whose_every_property_holds_now_needs_nothing() {
+    let (_, project) = clean();
     let contract = project.drawn("place-order");
     assert_eq!(told_of(&contract), Vec::<String>::new());
     assert_eq!(contract.headline.says, "Nothing needs attention");
-    // Nobody is told that the pattern leaves a deadline out.
-    assert_eq!(contract.summary.unknowns.no_deadline, 2);
     let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {
         panic!("it reads");
     };
     assert_eq!(*needs, []);
 }
 
+/// The first thing to look at is which of the properties do not hold,
+/// each scenario with why, and what to change.
 #[test]
-fn one_run_that_breaks_three_items_is_one_thing_broken() {
-    let (project, commit) = clean();
-    project.write(
-        "traces/code-answer_lost_silent.json",
-        &run("history", "", Some("answer_lost_silent"), true),
-    );
-    let broken = [
-        "resend-after-run",
-        "effects-once",
-        "survives-answer-lost-silent",
-    ];
+fn each_scenario_that_breaks_a_property_is_one_thing_broken() {
+    let project = built(PLACE_ORDER, PLACE_ORDER, &[]);
     let contract = project.drawn("place-order");
-    let targets = contract.targets().into_iter();
-    let records: Vec<Value> = targets
-        .map(|(id, _)| {
-            if broken.contains(&id) {
-                json!({ "for": id, "verdict": "non_conformant", "commit": commit,
-                    "trace": "code-answer_lost_silent" })
-            } else {
-                json!({ "for": id, "verdict": "conformant", "commit": commit, "test": "a" })
-            }
-        })
-        .chain([json!({ "for": "skip-key-lookup", "result": "killed", "commit": commit })])
-        .collect();
-    keep_records(&project, &records);
-
-    let contract = project.drawn("place-order");
-    assert_eq!(
-        told_of(&contract),
-        [
-            "Broken: The answer is lost on a connection that still looks open to orders-api, and \
-             one request makes 2 orders and 2 receipt emails. [resend-after-run, effects-once, \
-             survives-answer-lost-silent]"
-        ]
-    );
     assert_eq!(
         contract.headline,
         Headline {
-            says: "1 thing is broken".to_owned(),
-            more: None,
+            says: "2 of 3 properties are broken".to_owned(),
+            more: Some("1 more thing to look at".to_owned()),
         }
     );
-    let one = &contract.attention[0];
-    assert_eq!(sides(one), (HOLDS, BREAKS));
+    let told = told_of(&contract);
+    assert_eq!(
+        told,
+        [
+            "Broken: This does not hold: One wish makes no second order. The answer is lost on a \
+             connection that still looks open to orders-api. It comes to 2 orders. \
+             [no-duplicate-order.answer-lost-silent]",
+            "Broken: This does not hold: One wish makes no second order. The answer is lost, and \
+             the request is sent again 31 s after the first. It comes to 2 orders. \
+             [no-duplicate-order.resend-late]",
+            "Broken: This does not hold: Who is told that the order is placed has one. Another \
+             terminal asks for the same. It comes to 1 order for 2 intents. [no-dropped-order.other-terminal]",
+            "Unverified: 1 of 1 mutation was not run. [skip-lookup]",
+        ]
+    );
+    let silent = &contract.attention[0];
+    assert_eq!(sides(silent), (BREAKS, BREAKS));
+    assert_eq!(
+        silent.detail.as_deref(),
+        Some(
+            "orders-api takes the answer of step 2 for delivered, and gives again only one that \
+             it saw was not. Change the contract's rules, and then the code: orders-api does what \
+             they say, and that breaks the property."
+        )
+    );
+    let links: Vec<&str> = silent.links.iter().map(|link| link.text.as_str()).collect();
+    assert_eq!(
+        links,
+        [
+            "answer-lost-silent",
+            "place-order-model-no-duplicate-order-answer-lost-silent"
+        ]
+    );
+    // A list reads no run, and says the same of what is broken.
+    let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {
+        panic!("it reads");
+    };
+    assert_eq!(needs[0], needed(Needs::Broken, 3));
+}
+
+#[test]
+fn code_that_keeps_what_the_rules_break_is_told_apart_from_what_is_broken() {
+    let any = edited(PLACE_ORDER, |contract| {
+        contract["world"]["server"]["dedup"]["when"] = json!("any");
+    });
+    let project = built(&any, PLACE_ORDER, &[]);
+    let contract = project.drawn("place-order");
+    let [mismatch] = of_kind(&contract, Needs::Mismatch)[..] else {
+        panic!("{:?}", told_of(&contract));
+    };
+    assert_eq!(mismatch.at, ["no-dropped-order.same-again"]);
+    assert_eq!(sides(mismatch), (BREAKS, HOLDS));
+    assert!(
+        mismatch.detail.as_ref().unwrap().ends_with(
+            "Decide which is right: by the contract's rules the property breaks, and \
+                        orders-api does something else that keeps it."
+        ),
+        "{mismatch:?}"
+    );
+    let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {
+        panic!("it reads");
+    };
+    assert_eq!(
+        needs[..2],
+        [needed(Needs::Broken, 3), needed(Needs::Mismatch, 1)]
+    );
+}
+
+#[test]
+fn what_was_not_run_is_told_with_which_it_is() {
+    let (contract, project) = clean();
+    let remove = |trace: &str| {
+        std::fs::remove_file(project.0.join(format!("traces/{trace}.json"))).unwrap();
+    };
+    remove("request-lost");
+    remove("request-lost-twice");
+    remove("answer-lost-closed-twice");
+    remove("place-order-model-no-duplicate-order-normal");
+    let drawn = project.drawn("place-order");
+    let [one] = drawn.attention.as_slice() else {
+        panic!("{:?}", told_of(&drawn));
+    };
+    assert_eq!(
+        one.says,
+        "No run of the code verifies 1 of 9 scenarios, not every way to run 1 of 9 scenarios was \
+         run and the model was not run for 1 of 9 scenarios."
+    );
     assert_eq!(
         one.detail.as_deref(),
         Some(
-            "One request is to make 1 order and 1 receipt email. The model finds no such run, so \
-             it is the code that does not follow the design."
+            "Not verified: no-duplicate-order.request-lost. Run in one way alone: \
+             no-duplicate-order.answer-lost-closed. Not run in the model: \
+             no-duplicate-order.normal."
         )
     );
-    assert_eq!(
-        one.links,
-        [Link {
-            text: "code-answer_lost_silent".to_owned(),
-            href: Some("cox://trace/#code-answer_lost_silent".to_owned()),
-            missing: false,
-        }]
-    );
-    // What is broken is the first row, whatever the contract lists first.
-    let pattern = contract.pattern.as_ref().unwrap();
-    let rows = pattern.faults.iter().map(|fault| fault.id.as_deref());
-    assert_eq!(
-        rows.collect::<Vec<_>>(),
-        [
-            Some("survives-answer-lost-silent"),
-            Some("survives-request-lost"),
-            Some("survives-answer-lost-closed"),
-            None,
-        ]
-    );
-    assert_eq!(
-        pattern.faults[0].paired.code.runs()[0].made,
-        "2 orders and 2 receipt emails"
+    assert_eq!(drawn.headline.says, "Nothing is broken");
+
+    // A run written by hand shows nothing of the code.
+    let runs = of_code(&contract, &contract);
+    for (name, run) in runs
+        .iter()
+        .filter(|(name, _)| name.starts_with("request-lost"))
+    {
+        let by_hand = edited(run, |run| run["about"]["source"] = json!("hand"));
+        project.write(&format!("traces/{name}.json"), &by_hand);
+        check(&project, name);
+    }
+    let drawn = project.drawn("place-order");
+    assert!(
+        drawn.attention[0]
+            .says
+            .starts_with("No run of the code verifies 1 of 9 scenarios"),
+        "{:?}",
+        told_of(&drawn)
     );
 }
 
 #[test]
-fn what_the_model_alone_breaks_is_broken() {
-    let (project, _) = clean();
-    let tool = tool_of("answer_lost_silent");
-    project.write(
-        "traces/model-answer_lost_silent.json",
-        &run("model_check", &tool, Some("answer_lost_silent"), true),
-    );
-    let contract = project.drawn("place-order");
-    let [one] = contract.attention.as_slice() else {
-        panic!("{:?}", contract.attention);
-    };
-    assert_eq!(
-        (one.kind, sides(one), one.at.as_slice()),
-        (
-            Needs::Broken,
-            (BREAKS, HOLDS),
-            ["survives-answer-lost-silent".to_owned()].as_slice()
-        )
-    );
-    let detail = one.detail.as_deref().unwrap();
-    assert!(detail.contains("Only the model breaks"), "{detail}");
-}
-
-#[test]
-fn a_listed_fault_whose_model_was_not_run_or_is_of_an_earlier_contract_is_told() {
-    let (project, _) = clean();
-    std::fs::remove_file(project.0.join("traces/model-request_lost.json")).unwrap();
-    project.write(
-        "traces/model-answer_lost_closed.json",
-        &run("model_check", "another", Some("answer_lost_closed"), true),
-    );
-    let contract = project.drawn("place-order");
-    assert_eq!(
-        told_of(&contract),
-        [
-            "Unverified: The model was not run for 1 of 3 faults. [survives-request-lost]",
-            "Stale: The model was run before the contract changed for 1 of 3 faults. \
-             [survives-answer-lost-closed]",
-        ]
-    );
-    assert_eq!(contract.headline.says, "Nothing is broken");
-    assert_eq!(
-        contract.headline.more.as_deref(),
-        Some("2 things to look at")
-    );
-    // Each has a row all the same.
-    let faults = &contract.pattern.as_ref().unwrap().faults;
-    assert_eq!(faults[0].paired.model, crate::trace::Side::NotRun);
-    assert_eq!(faults[1].paired.model.doubted(), Some(Doubt::Old));
-    assert_eq!(faults.len(), 4);
-}
-
-#[test]
-fn a_run_of_the_code_by_hand_alone_verifies_nothing() {
-    let (project, _) = clean();
-    project.write(
-        "traces/code-request_lost.json",
-        &run("hand", "", Some("request_lost"), false),
-    );
+fn a_model_run_on_an_earlier_contract_is_told_as_out_of_date() {
+    let (_, project) = clean();
+    let trace = "place-order-model-no-duplicate-order-request-lost";
+    let file = format!("traces/{trace}.json");
+    let text = std::fs::read_to_string(project.0.join(&file)).unwrap();
+    let of_another = edited(&text, |run| run["about"]["tool"] = json!("another"));
+    project.write(&file, &of_another);
     assert_eq!(
         told_of(&project.drawn("place-order")),
         [
-            "Unverified: The only run of the code is written by hand for 1 of 3 faults. \
-             [survives-request-lost]"
+            "Stale: The model was run before the contract changed for 1 of 9 scenarios. \
+             [no-duplicate-order.request-lost]"
         ]
     );
 }
 
 #[test]
 fn what_changed_since_it_was_checked_is_one_thing_with_the_files_named() {
-    let (project, _) = clean();
-    project.write("src/orders/service.ts", "export const place = 22;\n");
+    let (_, project) = clean();
+    project.write("src/orders/service.ts", &"another line\n".repeat(50));
     let contract = project.drawn("place-order");
     let [one] = contract.attention.as_slice() else {
         panic!("{:?}", contract.attention);
@@ -301,10 +230,10 @@ fn what_changed_since_it_was_checked_is_one_thing_with_the_files_named() {
         one.detail.as_deref(),
         Some("Changed and not committed: src/orders/service.ts.")
     );
-    assert!(one.at.contains(&"skip-key-lookup".to_owned()));
+    assert!(one.at.contains(&"skip-lookup".to_owned()));
 }
 
-/// A generic contract has no fault to group by: what one run broke is one
+/// A generic contract has no property to group by: what one run broke is one
 /// thing, and the run says which side it tells of.
 #[test]
 fn what_is_broken_of_a_generic_contract_is_told_by_run_with_its_side() {

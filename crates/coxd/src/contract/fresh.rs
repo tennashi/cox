@@ -18,6 +18,7 @@
 //! one thing only.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -82,6 +83,22 @@ pub enum Why {
     /// Its target is not written in the contract as it was at its
     /// commit.
     Rewritten,
+}
+
+impl Display for Why {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let named = |files: &[String], more: usize| match more {
+            0 => files.join(", "),
+            more => format!("{} and {more} more", files.join(", ")),
+        };
+        match self {
+            Self::Changed { files, more } => write!(f, "{} changed since", named(files, *more)),
+            Self::Uncommitted { files, more } => {
+                write!(f, "{} has changes not committed", named(files, *more))
+            }
+            Self::Rewritten => f.write_str("the contract does not write it as it did then"),
+        }
+    }
 }
 
 /// A path the contract names that is not in the checkout as it is
@@ -341,6 +358,12 @@ impl Watch {
         self.of_item(item)
             .map(|watched| self.paths.named(watched))
             .collect()
+    }
+
+    /// Whether `item` watches `file`, as the contract names it.
+    pub fn has(&self, item: Item, file: &str) -> bool {
+        let within = self.paths.within(file.strip_prefix("./").unwrap_or(file));
+        within.is_some_and(|file| self.of_item(item).any(|watched| under(file, watched)))
     }
 
     /// What `item` watches, from the checkout's top.

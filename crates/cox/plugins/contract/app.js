@@ -94,7 +94,7 @@ const isShown = (one) => one.checkVisibility();
 // row or its cell, or for a rule the first cell it decides. One that is
 // in view without opening a fold is taken first.
 function chosen() {
-  const itself = [...sheet.querySelectorAll(":is(.fault, .rowi, .unk, .cell, .rowhead).on")];
+  const itself = [...sheet.querySelectorAll(":is(.scenario, .rowi, .unk, .cell, .rowhead).on")];
   const decided = [...sheet.querySelectorAll(".cell.tie")];
   const exact = place.at?.includes("/") ? itself[0] : null;
   return itself.find(isShown) ?? exact ?? decided.find(isShown) ?? itself[0] ?? decided[0];
@@ -145,7 +145,7 @@ function choose(at, look) {
 function parts(json) {
   const { contract } = json;
   const part = (title, said, ...kids) => detail.el("section", "part", detail.el("header", "part-head", detail.el("h2", "", title), said && detail.el("span", "said", said)), ...kids);
-  if (contract.pattern) return [...conclusion.draw(json), pattern.promises(contract), pattern.faults(contract), formal.draw(contract), backing.draw(json)];
+  if (contract.pattern) return [...conclusion.draw(json), pattern.properties(contract), pattern.world(contract), formal.draw(contract), backing.draw(json)];
   const ways = recovery.draw(contract);
   // A contract of invariants alone has no table, nor rules to explain.
   const tabled = contract.matrix.events.length > 0;
@@ -271,7 +271,7 @@ contractAt.addEventListener("click", (event) => {
   if (!to) return;
   // What is chosen where it is drawn stays where it is; a name of it
   // elsewhere leads to it.
-  const home = to.closest(":is(.fault, .rowi, .unk, .cell, .rowhead)");
+  const home = to.closest(":is(.scenario, .rowi, .unk, .cell, .rowhead)");
   choose(to.dataset.at, home?.dataset.at !== to.dataset.at);
 });
 

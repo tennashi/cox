@@ -875,6 +875,20 @@ fn words<'w>(words: impl Iterator<Item = &'w str>) -> String {
         .join(", ")
 }
 
+/// What is wrong with `path`, which a contract writes from the folder
+/// that holds `contracts`, if anything.
+pub(crate) fn path_wrong(path: &str) -> Option<&'static str> {
+    if path.trim().is_empty() {
+        Some("is empty")
+    } else if path.starts_with('/') {
+        Some("is from the top of the disk: write it from the folder that holds `contracts`")
+    } else if path.split('/').any(|part| part == "..") {
+        Some("leaves the folder that holds `contracts`")
+    } else {
+        None
+    }
+}
+
 /// What is wrong with the form of the id `id`, if anything.
 pub(crate) fn id_wrong(id: &str) -> Option<String> {
     let fine = !id.is_empty()
@@ -1033,16 +1047,8 @@ impl Reading {
     /// Checks that each of `paths` stays in the folder they are from.
     fn paths(&mut self, place: &str, paths: &[String]) {
         for path in paths {
-            let why = if path.trim().is_empty() {
-                "is empty"
-            } else if path.starts_with('/') {
-                "is from the top of the disk: write it from the folder that holds `contracts`"
-            } else if path.split('/').any(|part| part == "..") {
-                "leaves the folder that holds `contracts`"
-            } else {
-                continue;
-            };
-            self.problems.push(format!("{place}: `{path}` {why}"));
+            let why = path_wrong(path).map(|why| format!("{place}: `{path}` {why}"));
+            self.problems.extend(why);
         }
     }
 }

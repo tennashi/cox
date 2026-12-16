@@ -297,13 +297,7 @@ pub(super) fn judge(table: &Table, seen: &Observed, given: &[Given]) -> Result<W
             }
             walking.end();
         }
-        Judges::Verdict => {}
-        Judges::Nothing { why, at } => walking.findings.push(Finding {
-            at: *at,
-            is: FindingIs::Nothing,
-            cell: None,
-            says: why.clone(),
-        }),
+        Judges::Each(_) => {}
     }
     Ok(walking.done())
 }
@@ -1249,6 +1243,13 @@ impl<'w> Walking<'w> {
                         None,
                         format!("Violated, as given{status}."),
                     ),
+                    GivenFrom::Verdict if matches!(seen.judges, Judges::Each(_)) => {
+                        let Judges::Each(each) = &seen.judges else {
+                            return None;
+                        };
+                        let own = each.iter().find(|own| own.invariant == *id)?;
+                        (own.is, own.at, own.reason.clone())
+                    }
                     GivenFrom::Verdict => {
                         let verdict = seen.verdict.as_ref()?;
                         let says = format!("The trace's own verdict: {}", verdict.reason);

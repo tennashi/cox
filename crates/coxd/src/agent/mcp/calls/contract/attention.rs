@@ -1,12 +1,12 @@
 //! What `show_contract` leads with: what of a contract needs attention,
-//! in the page's sentences and order, and how each fault of a pattern's
-//! contract came out.
+//! in the page's sentences and order, and how each property of a
+//! pattern's contract stands.
 
 use std::fmt::Write as _;
 
 use super::{TOLD, verdict_word};
 use crate::contract::{Attention, Contract, Needs, Patterned};
-use crate::trace::{Doubt, Side};
+use crate::pattern::{Model, OfCode, OfScenario, Proven, Status};
 
 /// What the page says first.
 pub(super) fn attention(contract: &Contract) -> String {
@@ -67,6 +67,7 @@ fn first(all: &[&str]) -> String {
 fn word(kind: Needs) -> &'static str {
     match kind {
         Needs::Broken => "Broken",
+        Needs::Mismatch => "Code and contract part",
         Needs::Met => "No rule decides it",
         Needs::Unverified => "Not verified",
         Needs::Stale => "Out of date",
@@ -78,46 +79,107 @@ fn word(kind: Needs) -> &'static str {
     }
 }
 
-/// The page's table of a pattern's contract: each fault, with what the
-/// model and the code made of it.
-pub(super) fn faults(pattern: &Patterned) -> String {
-    let mut text = format!(
-        "Result for each fault, where one request is to make {}: Model says whether the design \
-         holds, Code whether what was built does.",
-        pattern.promised.expected
-    );
-    for fault in &pattern.faults {
-        let paired = &fault.paired;
-        let id = fault.id.as_ref();
+/// The page's list of a pattern's contract: each property, with how it
+/// stands in each scenario, and what is not run yet.
+pub(super) fn properties(pattern: &Patterned) -> String {
+    let mut text = "Each property, and how it stands in each scenario. The rules are the \
+                    contract's own, the model tries them, and the code is what was built:"
+        .to_owned();
+    for property in &pattern.properties {
         let _ = write!(
             text,
-            "\n- {}{} Model: {}. Code: {}.",
-            paired.says,
-            id.map_or_else(String::new, |id| format!(" ({id})")),
-            side(&paired.model),
-            side(&paired.code)
+            "\n- {}: {}. {} ({})",
+            property.id,
+            status(property.status),
+            property.says,
+            property.holds
         );
+        if let Some(together) = &property.together {
+            let _ = write!(
+                text,
+                " With all of it at once, the model {}.",
+                model(together)
+            );
+        }
+        for scenario in &property.scenarios {
+            let _ = write!(text, "\n  - {}", in_scenario(scenario));
+        }
     }
     text
 }
 
-fn side(side: &Side) -> String {
-    let (is, doubt, runs) = match side {
-        Side::NotRun => return "not run".to_owned(),
-        Side::NotAsked => return "not asked".to_owned(),
-        Side::Ran { is, doubt, runs } => (*is, *doubt, runs),
-    };
-    let doubt = match doubt {
-        None => "",
-        Some(Doubt::Old) => ", but of an earlier contract, so it does not count",
-        Some(Doubt::Hand) => ", but written by hand, so it does not count",
-        Some(Doubt::Check) => ", with a check out of date",
-    };
-    let made = runs.first().map_or("", |run| &run.made);
-    let names: Vec<&str> = runs.iter().map(|run| run.trace.as_str()).collect();
-    format!(
-        "{}{doubt}, made {made}, in {}",
-        verdict_word(is),
-        first(&names)
-    )
+fn in_scenario(scenario: &OfScenario) -> String {
+    let mut text = format!(
+        "{}: {}. {}.",
+        scenario.target,
+        status(scenario.status),
+        scenario.name
+    );
+    if let Some(made) = &scenario.made {
+        let _ = write!(text, " Made: {made}.");
+    }
+    if let Some(because) = &scenario.because {
+        let _ = write!(text, " {}", because.says);
+        if !because.vars.is_empty() {
+            let _ = write!(text, " ({})", because.vars.join(", "));
+        }
+    }
+    let _ = write!(
+        text,
+        " Rules: {}. Model: {}. Code: {}.",
+        verdict_word(scenario.rules),
+        model(&scenario.model),
+        code(&scenario.runs)
+    );
+    if scenario.status == Status::Partial {
+        let _ = write!(text, " Not run: {}.", scenario.missing.join("; "));
+    }
+    if let Some(why) = &scenario.why_not {
+        let _ = write!(text, " {why}");
+    }
+    if let Some(fix) = &scenario.fix {
+        let _ = write!(text, " {}", fix.says);
+    }
+    text
+}
+
+/// Each status as the page names it.
+fn status(status: Status) -> &'static str {
+    match status {
+        Status::Broken => "broken",
+        Status::Mismatch => "the code and the contract part",
+        Status::Stale => "out of date",
+        Status::Partial => "run in part",
+        Status::NotVerified => "not verified",
+        Status::Verified => "verified",
+    }
+}
+
+fn model(model: &Model) -> String {
+    match model {
+        Model::NotRun => "not run".to_owned(),
+        Model::Old { trace } => {
+            format!("run on an earlier contract, so it does not count, in {trace}")
+        }
+        Model::Holds { trace } => format!("no break found, in {trace}"),
+        Model::Breaks { trace } => format!("breaks, in {trace}"),
+    }
+}
+
+fn code(runs: &[OfCode]) -> String {
+    if runs.is_empty() {
+        return "not run".to_owned();
+    }
+    let runs: Vec<String> = (runs.iter())
+        .map(|run| {
+            let evidence = match &run.evidence {
+                Proven::Fresh => String::new(),
+                Proven::Stale { why } => format!(", out of date: {why}"),
+                Proven::None => ", not checked".to_owned(),
+                Proven::ByHand => ", but written by hand, so it does not count".to_owned(),
+            };
+            format!("{} in {}{evidence}", verdict_word(run.is), run.trace)
+        })
+        .collect();
+    runs.join("; ")
 }

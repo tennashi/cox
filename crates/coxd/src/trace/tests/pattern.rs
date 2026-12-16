@@ -52,9 +52,9 @@ fn a_run_is_drawn_on_the_timeline_with_a_step_for_each_event() {
 by: - | client | api | - | client | client | api | client
 marks: - | - | commit,irreversible | lost | unknown | retry | commit,irreversible,verdict | differs
 uncertain: - | - | - | - | - | - | - | -
-truth.order: absent | absent | *once | once | once | once | *more | more
+truth.order: 0 | 0 | *1 | 1 | 1 | 1 | *2 | 2
 truth.receipt: 0 | 0 | *1 | 1 | 1 | 1 | *2 | 2
-client.order: · | *pend<10000 ms | pend<10000 ms | pend<10000 ms | *unkn< | *pend<20000 ms | pend<20000 ms | *≠once
+client.order: · | *pend<10000 ms | pend<10000 ms | pend<10000 ms | *unkn< | *pend<20000 ms | pend<20000 ms | *≠1
 request 1: client -> api 'POST /orders' sent 1, delivered [2], crosses
 answer 1: api -> client '201 order o1' sent 2, lost 3, crosses
 request 2: client -> api 'POST /orders' sent 5, delivered [6], crosses, retries request 1
@@ -107,47 +107,98 @@ fn the_page_is_told_a_run_in_plain_sentences() {
     assert_eq!(trace.steps[3].note.as_deref(), Some("the Wi-Fi dropped"));
 }
 
-/// Only a run of the real client shows what the client does: a test
-/// plays it.
+/// The second request of a new wish is called no resend.
 #[test]
-fn what_the_client_does_is_seen_in_a_history_of_it_alone() {
-    let project = with(DONE_AGAIN);
-    let taken = project.taken("real", &[("client.jsonl", CLIENT), ("api.jsonl", API)]);
-    let (text, _) = taken.observed(&project.of(), None).unwrap();
-    let sources = [
-        (
-            "history",
-            "Seen",
-            "Every resend of this run came after Shop gave up.",
-        ),
-        ("fault_injection", "Assumed", "The test sends it so."),
-        ("model_check", "Assumed", "The model sends it so."),
-    ];
-    for (source, stands, why) in sources {
-        let trace = drawn(&edited(&text, |run| run["about"]["source"] = json!(source)));
-        let assumed = trace.pattern.unwrap().assumed;
-        let [one_at_a_time, same_body, together, no_overlap, ..] = assumed.as_slice() else {
-            panic!("{assumed:?}");
-        };
-        assert_eq!(
+fn a_run_of_two_intents_is_told_by_what_each_got() {
+    let headline = |how: &str, orders: u32| {
+        let run = json!({
+            "title": "The same again",
+            "run_of": "place-order",
+            "about": { "source": "test" },
+            "events": [
+                { "at": 0, "event": "sent", "n": 1 },
+                { "at": 3, "event": "handled", "n": 1, "how": "ran", "counts": { "order": 1, "receipt": 1 } },
+                { "at": 6, "event": "answered", "n": 1 },
+                { "at": 9000, "event": "sent", "n": 2, "intent": 2 },
+                { "at": 9003, "event": "handled", "n": 2, "how": how, "counts": { "order": orders, "receipt": orders } },
+                { "at": 9006, "event": "answered", "n": 2 },
+            ],
+        });
+        drawn(&run.to_string()).pattern.unwrap().headline
+    };
+    assert_eq!(
+        headline("kept", 1),
+        "An intent got the answer kept for another: 1 order and 1 receipt email."
+    );
+    assert_eq!(
+        headline("ran", 2),
+        "Each of the 2 intents had its work done: 2 orders and 2 receipt emails."
+    );
+}
+
+/// Why the server did each thing, by the contract's rules, and what the
+/// run says of each property.
+#[test]
+fn the_page_is_told_why_the_server_did_what_it_did_and_what_that_breaks() {
+    let whys = |run: &str| -> Vec<(usize, String, Vec<&'static str>, bool)> {
+        let pattern = drawn(run).pattern.unwrap();
+        let moments = pattern.blocks.into_iter().flat_map(|block| block.moments);
+        moments
+            .filter_map(|moment| {
+                let why = moment.why?;
+                Some((moment.step, why.says, why.vars, why.parts))
+            })
+            .collect()
+    };
+    assert_eq!(
+        whys(DONE_AGAIN),
+        [
             (
-                format!("{:?}", one_at_a_time.stands),
-                one_at_a_time.why.as_str()
+                2,
+                "orders-api kept no answer yet.".to_owned(),
+                Vec::new(),
+                false
             ),
-            (stands.to_owned(), why)
-        );
-        assert_eq!(format!("{:?}", same_body.stands), stands);
-        for never_seen in [together, no_overlap] {
-            assert_eq!(format!("{:?}", never_seen.stands), "Assumed");
-        }
-    }
-    let bodiless = edited(&text, |run| {
-        for event in run["events"].as_array_mut().unwrap() {
-            event.as_object_mut().unwrap().remove("body");
-        }
+            (
+                6,
+                "orders-api takes the answer of step 2 for delivered, and gives again only one \
+                 that it saw was not."
+                    .to_owned(),
+                vec!["server.dedup.when"],
+                false
+            ),
+        ]
+    );
+    let pattern = drawn(DONE_AGAIN).pattern.unwrap();
+    let properties = pattern.properties.iter().map(|property| {
+        let scenario = property.scenario.unwrap_or("-");
+        (property.id.as_str(), scenario, property.is, property.step)
     });
-    let same_body = &drawn(&bodiless).pattern.unwrap().assumed[1];
-    assert_eq!(format!("{:?}", same_body.stands), "Assumed");
+    assert_eq!(
+        properties.collect::<Vec<_>>(),
+        [
+            (
+                "no-duplicate-order",
+                "answer-lost-silent",
+                Judged::NonConformant,
+                Some(6)
+            ),
+            ("no-dropped-order", "-", Judged::Conformant, None),
+            ("order-and-receipt-match", "-", Judged::Conformant, None),
+        ]
+    );
+
+    // A server that saw the client gone, and does the work again.
+    let parts = edited(DONE_AGAIN, |run| {
+        run["events"][2]["how"] = json!("closed");
+    });
+    let (step, says, _, parts) = whys(&parts).pop().unwrap();
+    assert_eq!((step, parts), (6, true));
+    assert_eq!(
+        says,
+        "By the contract, orders-api gives the answer it kept here. The answer of step 2 has the \
+         same body, and was not delivered."
+    );
 }
 
 #[test]
@@ -225,7 +276,8 @@ fn every_problem_of_a_run_is_told_at_once_with_its_place() {
             "events[3] (gave_up): no `n`: say which send it is about, from 1",
             "events[4] (sent): it has no `answer`",
             "events[6] (read): it is no event of a run: one of `sent`, `request_lost`, \
-             `request_doubled`, `handled`, `answer_lost`, `answered`, `gave_up`, `counted`",
+             `request_doubled`, `handled`, `stopped`, `answer_lost`, `answered`, `gave_up`, \
+             `counted`",
         ]
     );
 }
@@ -307,15 +359,15 @@ fn a_run_needs_its_contract_to_be_one_of_a_pattern_that_reads() {
         problems(&project)[0].starts_with("run_of: contracts/take-order.json names no `pattern`"),
     );
     let broken = edited(PLACE_ORDER, |contract| {
-        contract["client"]["gives_up"] = json!("soon");
-        contract["faults"] = json!(["fire"]);
+        contract["world"]["client"]["timeout"] = json!("soon");
+        contract["world"]["network"]["faults"] = json!(["fire"]);
     });
     project.write("contracts/take-order.json", &broken);
     let problems = problems(&project);
     assert_eq!(problems.len(), 2);
     assert!(
         problems[0].starts_with(
-            "run_of: contracts/take-order.json does not read: client.gives_up is `soon`"
+            "run_of: contracts/take-order.json does not read: world.client.timeout is `soon`"
         ),
         "{problems:?}"
     );
@@ -364,14 +416,15 @@ fn lost(how: &str) -> Value {
 }
 
 /// What the model of the contract as it is now calls itself when it is
-/// asked of the fault `word`.
-fn tool_of(project: &Project, word: &str) -> String {
+/// asked whether one intent makes no second order in `scenario`.
+fn tool_of(project: &Project, scenario: &str) -> String {
     let of = crate::contract::of_pattern(&project.of(), "place-order", None);
     let Ok(of) = of else {
         panic!("no contract of a pattern");
     };
     let searches = of.pattern.searches();
-    let search = searches.iter().find(|search| search.word() == word);
+    let target = format!("no-duplicate-order.{scenario}");
+    let search = searches.iter().find(|search| search.target() == target);
     search.unwrap().tool()
 }
 
@@ -398,8 +451,8 @@ fn rows(project: &Project) -> Vec<[String; 3]> {
         panic!("{:?}", listing.contracts);
     };
     assert_eq!(of.name, "place-order");
-    let faults = of.faults.iter();
-    faults
+    let scenarios = of.scenarios.iter();
+    scenarios
         .map(|row| [row.says.clone(), side(&row.model), side(&row.code)])
         .collect()
 }
@@ -409,7 +462,7 @@ fn rows(project: &Project) -> Vec<[String; 3]> {
 #[test]
 fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
     let project = with(DONE_AGAIN);
-    let closed = tool_of(&project, "answer_lost_closed");
+    let closed = tool_of(&project, "answer-lost-closed");
     let late = edited(
         &run_with("fault_injection", "", &[lost("closed")], true),
         |run| {
@@ -441,23 +494,21 @@ fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
     assert_eq!(
         rows(&project),
         [
+            says("Nothing goes wrong", "not run", "Conformant: well"),
             says(
-                "The answer is lost, and orders-api sees that Shop is gone.",
+                "The answer is lost, and orders-api sees that Shop is gone",
                 "Conformant: designed",
                 "NonConformant: unkept, once, twice",
             ),
             says(
-                "The answer is lost on a connection that still looks open to orders-api.",
+                "The answer is lost on a connection that still looks open to orders-api",
                 "not run",
                 "NonConformant: run",
             ),
-            says("No fault happens.", "not asked", "Conformant: well"),
             says(
-                "The answer is lost, and orders-api sees that Shop is gone. The request is \
-                 handled again more than 30 s after orders-api did the work, when the answer is \
-                 no longer kept.",
-                "not asked",
-                "Inconclusive: late",
+                "The answer is lost, and the request is sent again 31 s after the first",
+                "not run",
+                "NonConformant: late",
             ),
         ]
     );
@@ -468,29 +519,28 @@ fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
 }
 
 #[test]
-fn a_run_that_leaves_open_what_went_wrong_is_no_run_without_a_fault() {
+fn what_is_no_scenario_of_the_contract_is_a_row_the_model_is_not_asked_of() {
+    // A give-up that nothing lost explains leaves open what went wrong.
     let project = with(&edited(DONE_AGAIN, |run| {
         run["events"].as_array_mut().unwrap().remove(2);
     }));
     let [[says, model, _]] = rows(&project).try_into().unwrap();
     assert_eq!(
         (says.as_str(), model.as_str()),
-        (
-            "The run does not say whether this happened: The answer is lost, and orders-api sees \
-             that Shop is gone. The answer is lost on a connection that still looks open to \
-             orders-api.",
-            "not asked"
-        )
+        ("The run does not say all that went wrong", "not asked")
     );
-    // One that leaves another thing open is of another row.
-    let silent = edited(
-        &run_with("test", "", &[json!({ "event": "request_lost" })], false),
-        |run| {
-            run["events"].as_array_mut().unwrap().remove(1);
-        },
+    // Two things at once are no scenario either.
+    let both = run_with("test", "", &[lost("closed"), lost("silent")], false);
+    project.write("traces/both.json", &both);
+    assert_eq!(
+        rows(&project)[1],
+        [
+            "The answer is lost, and orders-api sees that Shop is gone. The answer is lost on a \
+             connection that still looks open to orders-api",
+            "not asked",
+            "Conformant: both"
+        ]
     );
-    project.write("traces/silent.json", &silent);
-    assert_eq!(rows(&project).len(), 2);
 }
 
 #[test]
@@ -514,45 +564,14 @@ fn a_run_by_hand_counts_for_the_code_only_beside_no_other() {
     );
 }
 
-/// The model cannot have a resend late without an answer lost before it,
-/// so it is asked of the two together.
 #[test]
-fn the_models_run_of_a_late_resend_is_told_beside_the_codes() {
-    let project = with(DONE_AGAIN);
-    project.write(
-        "contracts/place-order.json",
-        &edited(PLACE_ORDER, |contract| {
-            contract["faults"] = json!(["answer_lost_closed", "resend_late"]);
-        }),
-    );
-    std::fs::remove_file(project.0.join("traces/run.json")).unwrap();
-    let late = |source: &str, tool: &str| {
-        edited(&run_with(source, tool, &[lost("closed")], true), |run| {
-            for event in run["events"].as_array_mut().unwrap().iter_mut().skip(4) {
-                event["at"] = json!(event["at"].as_u64().unwrap() + 30_000);
-            }
-        })
-    };
-    project.write("traces/built.json", &late("test", ""));
-    let row = |project: &Project| rows(project).remove(0);
-    assert_eq!(row(&project)[1], "not run");
-    let tool = tool_of(&project, "resend_late");
-    project.write("traces/designed.json", &late("model_check", &tool));
-    assert_eq!(rows(&project).len(), 1);
-    assert_eq!(
-        row(&project)[1..],
-        ["NonConformant: designed", "NonConformant: built"]
-    );
-}
-
-#[test]
-fn the_models_run_of_every_fault_together_is_one_of_now() {
+fn the_models_run_of_everything_together_is_one_of_now() {
     let project = with(DONE_AGAIN);
     let of = crate::contract::of_pattern(&project.of(), "place-order", None);
     let Ok(of) = of else {
         panic!("no contract of a pattern");
     };
-    let tool = of.pattern.together().unwrap().tool();
+    let tool = of.pattern.together(|_| false)[0].tool();
     let faults = [lost("closed"), lost("silent")];
     project.write(
         "traces/all.json",
@@ -578,7 +597,7 @@ fn a_run_is_told_beside_those_of_its_own_contract_alone() {
     let listing = project.listing();
     let contracts = listing.contracts.iter();
     let told: Vec<(&str, String)> = contracts
-        .map(|of| (of.name.as_str(), side(&of.faults[0].code)))
+        .map(|of| (of.name.as_str(), side(&of.scenarios[0].code)))
         .collect();
     assert_eq!(
         told,
@@ -614,7 +633,7 @@ fn told_of(project: &Project, name: &str, seen: Option<&str>) -> Told {
 #[test]
 fn a_side_goes_by_the_runs_that_still_stand() {
     let project = with(&run_with("test", "", &[lost("closed")], false));
-    let closed = tool_of(&project, "answer_lost_closed");
+    let closed = tool_of(&project, "answer-lost-closed");
     let model = |tool: &str, again| run_with("model_check", tool, &[lost("closed")], again);
     // Of another model, as one of the contract before its numbers changed.
     project.write("traces/before.json", &model("another", true));
@@ -654,7 +673,7 @@ fn a_side_goes_by_the_runs_that_still_stand() {
 }
 
 #[test]
-fn a_run_is_told_with_both_sides_of_its_fault() {
+fn a_run_is_told_with_both_sides_of_its_scenario() {
     let project = with(&run_with("test", "", &[lost("closed")], false));
     let beside = |name: &str, seen: Option<&str>| match told(&project.0, name, seen) {
         Told::Drawn { beside, tag, .. } => (beside, tag),
@@ -668,7 +687,7 @@ fn a_run_is_told_with_both_sides_of_its_fault() {
     );
 
     // The page that has the run is told of one made since.
-    let closed = tool_of(&project, "answer_lost_closed");
+    let closed = tool_of(&project, "answer-lost-closed");
     project.write(
         "traces/designed.json",
         &run_with("model_check", &closed, &[lost("closed")], false),

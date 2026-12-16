@@ -9,15 +9,7 @@ import { fold } from "./folds.js";
 const NAMED = 4;
 
 function head(contract) {
-  const { pattern } = contract;
-  return el(
-    "section",
-    "head",
-    el("h1", "", contract.title),
-    el("p", "lead", pattern ? pattern.promise : contract.about),
-    pattern?.about ? el("p", "about", pattern.about) : null,
-    links(contract.see),
-  );
+  return el("section", "head", el("h1", "", contract.title), el("p", "lead", contract.about), links(contract.see));
 }
 
 // `all`, the first few shown and the rest behind a fold.

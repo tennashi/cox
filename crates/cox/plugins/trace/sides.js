@@ -1,9 +1,9 @@
-// The two sides a fault of a contract is told from: the model, which
-// says whether the design survives it, and the code, which says whether
+// The two sides a scenario of a contract is told from: the model, which
+// says whether the design holds in it, and the code, which says whether
 // what was built does. The list has a badge for each, and above a trace
 // is the switch between them, each a link to a trace of its own.
 //
-// Which runs are of one fault, and what they come to, is coxd's.
+// Which runs are of one scenario, and what they come to, is coxd's.
 
 import { VERDICTS, el } from "./detail.js";
 
@@ -18,12 +18,12 @@ const SIDES = [
 const MISSING = {
   not_run: {
     word: "not run",
-    model: "The model was not run of this fault.",
-    code: "No run of the code had this fault.",
+    model: "The model was not run of this scenario.",
+    code: "No run of the code is of this scenario.",
   },
   not_asked: {
     word: "not asked",
-    model: "The model is asked of each fault the contract lists, alone, and this is none of them.",
+    model: "The model is asked of each scenario of the contract, alone, and this is none of them.",
   },
 };
 
@@ -32,7 +32,7 @@ const MISSING = {
 const DOUBTS = {
   old: {
     word: "out of date",
-    why: "The model of the contract as it is now did not make this run. Run the model again, or delete the run if the contract no longer lists its fault.",
+    why: "The model of the contract as it is now did not make this run. Run the model again, or delete the run if the contract no longer has its scenario.",
     discounts: true,
   },
   hand: { word: "by hand", why: "The run was written by hand, or does not say where it is from: it shows nothing of the code.", discounts: true },

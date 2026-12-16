@@ -49,15 +49,16 @@ the strictest of their verdicts.
 
 And of a contract that names a `pattern`:
 
-  --model            Tries each fault the contract lists on the pattern's model, in Quint, and
-                     writes a run of each as `traces/<contract>-model-<fault>.json`. It shows
-                     nothing of the code, and writes no evidence.
+  --model            Tries each property of the contract in each scenario that tries it, on the
+                     pattern's model, in Quint, and writes a run of each as
+                     `traces/<contract>-model-<property>-<scenario>.json`. It shows nothing of
+                     the code, and writes no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers.
 
-Exit status: 0 conformant, recorded or written, or no fault broke the model; 1
-non_conformant, or one did; 3 inconclusive; 2 when nothing could be checked, and nothing
-was written.";
+Exit status: 0 conformant, recorded or written, or the model broke no property; 1
+non_conformant, or it broke one; 3 inconclusive; 2 when nothing could be checked, and
+nothing was written.";
 
 /// The options that say what failed without the mutation; [`OPTIONS`]
 /// and [`Program::usage`] write them out.
