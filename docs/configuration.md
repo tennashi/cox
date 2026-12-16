@@ -2410,7 +2410,10 @@ It asks, for each fault the contract lists, whether a server that does
 what the contract says can still do the work twice, and then the same
 of all of them together when none broke it. Cox runs
 [Quint](https://quint.sh): `quint` on the `PATH`, else the one `npx`
-fetches. For each fault it writes a run as
+fetches. Where npm may not write its own cache, as in an agent's
+sandbox, Cox gives it one in the temporary folder, which only you may
+open. The cache is kept, so only the first run there needs the network,
+to reach npm's registry. For each fault it writes a run as
 `traces/<contract>-model-<fault>.json`: one that breaks the contract, or
 one in which the fault happened and nothing broke. It writes over no
 other trace. The runs are random, so finding none proves nothing. The
