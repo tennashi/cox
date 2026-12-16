@@ -23,19 +23,19 @@ export function fill(into, ...kids) {
 }
 
 export const VERDICTS = {
-  conformant: { glyph: "✓", word: "conformant" },
-  non_conformant: { glyph: "✗", word: "non-conformant" },
-  inconclusive: { glyph: "~", word: "inconclusive" },
+  conformant: { glyph: "✓", word: "holds" },
+  non_conformant: { glyph: "✗", word: "broken" },
+  inconclusive: { glyph: "~", word: "could not tell" },
 };
-export const NO_RECORD = { glyph: "○", word: "no record" };
-export const RESULTS = {
-  killed: { glyph: "◆", word: "killed" },
-  survived: { glyph: "◇", word: "survived" },
+export const NO_RECORD = { glyph: "○", word: "not verified" };
+const RESULTS = {
+  killed: { glyph: "◆", word: "caught" },
+  survived: { glyph: "◇", word: "let through" },
   not_run: { glyph: "·", word: "not run" },
 };
-export const AGES = {
-  stale: { glyph: "◐", word: "stale" },
-  freshness_unknown: { glyph: "◐?", word: "freshness unknown" },
+const AGES = {
+  stale: { glyph: "◐", word: "out of date" },
+  freshness_unknown: { glyph: "◐?", word: "not known if out of date" },
 };
 export const EXITS = {
   out: { glyph: "↩", word: "a way out" },
@@ -52,8 +52,15 @@ export const NEEDS = {
   drift: { glyph: "≠", word: "Map drift", counted: () => "map drift" },
   inconclusive: { glyph: "~", word: "Could not tell", counted: (n) => `${n} could not be told` },
   survived: { glyph: "◇", word: "Tests let it pass", counted: (n) => `${count(n, "break")} the tests let pass` },
-  no_way_out: { glyph: "⊘", word: "No way out", counted: (n) => `${count(n, "case")} with no way out` },
+  no_way_out: { glyph: "⊘", word: "No way out", counted: (n) => `${count(n, "case")} with no way out in time` },
   not_told: { glyph: "?", word: "Not known", counted: () => "not all known" },
+};
+// Why a run's result is not to be taken as it reads: of one that
+// discounts it, the run tells nothing of its side.
+export const DOUBTS = {
+  old: { glyph: "◐", word: "out of date", why: "The run is of an earlier contract. Run the model again.", discounts: true },
+  hand: { glyph: "○", word: "only by hand", why: "The run was written by hand, so it shows nothing of the code.", discounts: true },
+  check: { word: "check out of date", why: "The run or the contract changed since its check. Check the run again." },
 };
 export const KINDS = { operation: "Operation", retry: "Retry", cancel: "Cancel", fault: "Fault" };
 const BYS = {
@@ -70,9 +77,10 @@ export const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}
 
 // A count with its glyph and, where there is room, its word.
 export function mark(cls, said, n, worded) {
-  const made = el("span", `mk ${cls}`, el("span", "g", said.glyph), n === null ? null : el("span", "n", String(n)));
-  if (worded) made.append(el("span", "w", said.word));
-  else made.title = n === null ? said.word : `${n} ${said.word}`;
+  const many = n > 1 ? String(n) : null;
+  const made = el("span", `mk ${cls}`, el("span", "g", said.glyph), worded ? el("span", "w", said.word) : null);
+  if (many) made.append(el("span", "n", worded ? `× ${many}` : many));
+  if (!worded) made.title = n === null ? said.word : `${said.word}: ${count(n, "record")}`;
   return made;
 }
 
@@ -99,6 +107,12 @@ export function outcomes(mutation, worded = false) {
     if (mutation.tally[key]) row.append(mark(`a-${key}`, AGES[key], mutation.tally[key], worded));
   }
   return row;
+}
+
+// What a side of what is broken came to, named and in a word.
+export function side(name, is) {
+  const said = VERDICTS[is];
+  return el("span", `side v-${is}`, el("b", "", name), el("span", "g", said.glyph), said.word);
 }
 
 export function chip(cls, said) {
@@ -295,14 +309,14 @@ function records(target) {
   return OWED[target.owed] ? el("p", "quiet", OWED[target.owed]) : null;
 }
 
-const anyOf = (ids, name) => (ids ? ids.map(name).join(", ") : "any");
+export const anyOf = (ids, name) => (ids ? ids.map(name).join(", ") : "any");
 
 function when(names, from) {
   return `${anyOf(from.state, names.state)} · ${anyOf(from.view, names.view)}`;
 }
 
 // Where a rule leads, as it says it: what it leaves out stays.
-function leads(names, next) {
+export function leads(names, next) {
   const state = next.state ? names.state(next.state) : "the state stays";
   const view = next.view ? names.view(next.view) : "the view stays";
   return `${state} · ${view}`;
@@ -357,7 +371,7 @@ function decision(contract, names, rule) {
 
 function ruleShown(contract, names, rule) {
   return [
-    head(rule.is === "impossible" ? "Rule · impossible" : "Rule", el("code", "", rule.id)),
+    head(rule.is === "impossible" ? "Rule: cannot happen" : "Rule", el("code", "", rule.id)),
     section("Decision", ...decision(contract, names, rule)),
     ...proof(contract, rule),
   ];
@@ -432,24 +446,26 @@ function cellShown(contract, names, { row, column, cell, rule }) {
   ];
 }
 
-// What an unknown situation comes to, in a few words.
-export function exit(out) {
+// What an unknown situation comes to, in a few words. `quiet`, of a
+// pattern, whose ways out say no deadline on purpose, warns of none.
+export function exit(out, quiet = false) {
   const said = EXITS[out.is] ?? { glyph: "", word: out.is };
   if (out.is === "out") {
     return el("span", "exit x-out", el("span", "g", said.glyph), `out within ${out.soonest}`, ref(out.by, el("code", "", out.by)));
   }
   if (out.is === "no_deadline") {
+    if (quiet) return el("span", "exit x-out", el("span", "g", EXITS.out.glyph), "a way out", ...out.by.map((id) => ref(id, el("code", "", id))));
     return el("span", "exit x-no_deadline", el("span", "g", said.glyph), "a way out, with no deadline", ...out.by.map((id) => ref(id, el("code", "", id))));
   }
   return el("span", "exit x-none", el("span", "g", said.glyph), said.word);
 }
 
-// What one way out does from one unknown situation.
-export function way(names, unknown, one) {
+// What one way out does from one unknown situation, `quiet` as of `exit`.
+export function way(names, unknown, one, quiet = false) {
   const does = {
     out: () => [
       el("span", "g", EXITS.out.glyph),
-      one.within ? `out within ${one.within}` : "out, with no deadline",
+      one.within ? `out within ${one.within}` : quiet ? "out" : "out, with no deadline",
       one.through?.length ? " through " : null,
       ...(one.through ?? []).map((id) => ref(id, el("code", "", id))),
       one.to ? " to " : null,
@@ -481,7 +497,7 @@ function situationShown(contract, names, row) {
   ];
   const unknown = contract.recovery.unknowns.find((one) => one.state === row.state && one.view === row.view);
   const ways = unknown
-    ? el("ul", "ways", ...unknown.ways.map((one) => el("li", "", ref(one.path, el("code", "", one.path)), way(names, unknown, one))))
+    ? el("ul", "ways", ...unknown.ways.map((one) => el("li", "", ref(one.path, el("code", "", one.path)), way(names, unknown, one, Boolean(contract.pattern)))))
     : null;
   const words = { impossible: "cannot happen", undecided: "undecided" };
   const events = contract.matrix.events.map((column, n) => {
@@ -491,7 +507,7 @@ function situationShown(contract, names, row) {
   });
   return [
     head("Situation", situation(names, row), el("div", "tags", ...tags)),
-    unknown ? section("Way out", exit(unknown.exit), ways) : null,
+    unknown ? section("Way out", exit(unknown.exit, Boolean(contract.pattern)), ways) : null,
     section("Events", el("ul", "on-events", ...events)),
   ];
 }
@@ -507,7 +523,7 @@ function pathShown(contract, names, path) {
   const from = contract.recovery.unknowns
     .map((unknown) => {
       const one = unknown.ways.find((each) => each.path === path.id);
-      return one && el("li", "", ref(rowAt(unknown), situation(names, unknown, true)), way(names, unknown, one));
+      return one && el("li", "", ref(rowAt(unknown), situation(names, unknown, true)), way(names, unknown, one, Boolean(contract.pattern)));
     })
     .filter(Boolean);
   return [
@@ -518,7 +534,7 @@ function pathShown(contract, names, path) {
       pairs([
         ["taken", byWord(path.by)],
         ["on", path.on && names.event(path.on)],
-        ["within", path.within ?? el("span", "x-no_deadline", `${EXITS.no_deadline.glyph} no deadline`)],
+        ["within", path.within ?? (contract.pattern ? "no deadline, on purpose" : el("span", "x-no_deadline", `${EXITS.no_deadline.glyph} no deadline`))],
         ["from", when(names, path.from)],
       ]),
       links(path.see),
@@ -548,36 +564,8 @@ function mutationShown(contract, names, mutation) {
   ];
 }
 
-function sample(cls, ...kids) {
-  return el("span", `cell sample ${cls}`, ...kids);
-}
-
-function legend() {
-  const item = (what, words) => el("li", "", what, el("span", "", words));
-  const glyph = (cls, said) => el("span", `mk ${cls}`, el("span", "g", said.glyph));
-  return section(
-    "Legend",
-    el(
-      "ul",
-      "legend",
-      item(sample("decided", "→"), "decided: a rule says the answer and where it leads"),
-      item(sample("decided unknown", "?"), "it leads to an unknown outcome: the asker cannot tell what happened"),
-      item(sample("undecided reached"), "undecided: no rule says what happens"),
-      item(sample("undecided reached met", "▸"), "undecided, and a checked trace met it: a run did what no rule decides"),
-      item(sample("impossible", "—"), "impossible: a rule says it cannot happen"),
-      item(glyph("v-conformant", VERDICTS.conformant), "records that say conformant"),
-      item(glyph("v-non_conformant", VERDICTS.non_conformant), "records that say non-conformant"),
-      item(glyph("v-inconclusive", VERDICTS.inconclusive), "records that say inconclusive"),
-      item(glyph("v-none", NO_RECORD), "no current record: unverified"),
-      item(glyph("a-stale", AGES.stale), "stale records: the code changed since"),
-      item(glyph("a-freshness_unknown", AGES.freshness_unknown), "records whose freshness cannot be told"),
-      item(glyph("r-killed", RESULTS.killed), "a mutation the tests caught"),
-      item(glyph("r-survived", RESULTS.survived), "a mutation the tests let through"),
-    ),
-  );
-}
-
-// The panel: all that is told of what `at` names, or how to choose.
+// The panel: all that is told of what `at` names; none with nothing
+// chosen.
 export function show(told, at) {
   const contract = told.contract;
   const names = namer(contract);
@@ -590,12 +578,9 @@ export function show(told, at) {
     path: () => pathShown(contract, names, found.item),
     mutation: () => mutationShown(contract, names, found.item),
   };
-  const body = found
-    ? shown[found.kind]()
-    : at
-      ? [head("Not in this contract", el("code", "", at), el("p", "quiet", "The contract has no item, situation or cell of that name."))]
-      : [el("section", "sec", el("p", "quiet", "Choose a cell or an item to see what decides it, what was found of it, and where to look."))];
-  pane.classList.toggle("empty", !at);
-  pane.replaceChildren(...body.filter(Boolean), legend());
+  const lacking = () => [head("Not in this contract", el("code", "", at), el("p", "quiet", "The contract has no item, situation or cell of that name."))];
+  pane.hidden = !at;
+  if (at) fill(pane, ...(found ? shown[found.kind]() : lacking()));
+  else pane.replaceChildren();
   return found;
 }

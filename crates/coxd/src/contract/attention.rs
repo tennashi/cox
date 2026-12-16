@@ -50,6 +50,16 @@ pub struct Attention {
     pub links: Vec<Link>,
 }
 
+/// What all of it comes to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Headline {
+    /// In a few words, as `1 thing is broken`.
+    pub says: String,
+    /// What else there is, or what it means that there is nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+}
+
 /// Why something needs attention, in the order it is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +138,42 @@ pub(super) fn of(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool)
     all.extend(no_way_out(contract));
     all.extend(not_told(contract, alone));
     all
+}
+
+/// What `all` of `contract` comes to. With nothing checked, or evidence
+/// that does not read, that nothing is broken is not known, and not said.
+pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
+    let broken = all.iter().filter(|one| one.kind == Needs::Broken).count();
+    let others = all.len() - broken;
+    let targets = contract.summary.targets;
+    let unseen = (contract.summary.unverified).is_none_or(|none| targets > 0 && none == targets);
+    let to_look = |n: usize, what: &str| format!("{} to look at", counted(n, what));
+    let (says, more) = match broken {
+        0 if others == 0 => (
+            "Nothing needs attention".to_owned(),
+            Some(
+                "Everything it names was checked, and the evidence is of the code as it is now."
+                    .to_owned(),
+            ),
+        ),
+        0 if unseen => (
+            "Not known to hold yet".to_owned(),
+            Some(to_look(others, "thing")),
+        ),
+        0 => (
+            "Nothing is broken".to_owned(),
+            Some(to_look(others, "thing")),
+        ),
+        _ => (
+            format!(
+                "{} {} broken",
+                counted(broken, "thing"),
+                if broken == 1 { "is" } else { "are" }
+            ),
+            (others > 0).then(|| to_look(others, "more thing")),
+        ),
+    };
+    Headline { says, more }
 }
 
 impl Attention {

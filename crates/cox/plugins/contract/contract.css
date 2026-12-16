@@ -177,8 +177,7 @@ ol {
 .v-non_conformant .g,
 .r-survived .g,
 .x-none .g,
-.drifted .g,
-.unread .g {
+.drifted .g {
   color: var(--failed);
 }
 .v-inconclusive .g,
@@ -230,7 +229,7 @@ ol {
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
-  font: 11px/16px var(--mono);
+  font: 12px/16px var(--sans);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -336,12 +335,11 @@ ol {
 
 /* What chooses another part of the contract. */
 .ref {
-  border-bottom: 1px dotted var(--faint);
-  line-height: 1.25;
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: 3px;
 }
 .ref:hover {
-  border-bottom-style: solid;
-  border-bottom-color: var(--foreground);
+  text-decoration: underline solid var(--foreground);
 }
 .sees {
   display: flex;
@@ -499,49 +497,364 @@ span.see {
 }
 
 /* A contract: its parts down one sheet, and beside it the panel of what
-   is chosen. */
+   is chosen, while something is. */
 .contract {
   flex: 1;
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.contract.split {
   grid-template-columns: minmax(0, 1fr) 384px;
 }
-.sheet {
+.scroll {
   min-width: 0;
   overflow: auto;
-  padding: 20px 24px 48px;
+}
+.sheet {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 24px 80px;
+}
+h1 {
+  text-wrap: balance;
 }
 .head h1 {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
 }
+.head .lead,
 .head .about {
   margin-top: 4px;
-  max-width: 88ch;
+  max-width: 80ch;
   color: var(--dim);
+}
+.head .lead {
+  font-size: 14px;
+  color: var(--foreground);
 }
 .head .sees {
   margin-top: 8px;
 }
 .part {
-  margin-top: 28px;
-  scroll-margin-top: 12px;
+  margin-top: 32px;
+}
+.part h2 {
+  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .part-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: 4px 12px;
+  margin-bottom: 12px;
 }
 .part-head h2 {
+  margin: 0;
+}
+.part-head .said,
+.how {
+  color: var(--dim);
+}
+.how {
+  max-width: 80ch;
+  margin-bottom: 12px;
+}
+
+/* What the contract comes to now. */
+.conclusion {
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.conclusion h2 {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 16px;
+  background: var(--surface);
+}
+.conclusion h2 .g {
+  margin-right: 8px;
+  color: var(--ok);
+}
+.conclusion h2 .more {
+  margin-left: 12px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.conclusion.is-bad h2 {
+  background: var(--failed-tint);
+}
+.conclusion.is-ok h2 {
+  background: var(--ok-tint);
+}
+.need-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.need-row .kind {
+  font-weight: 600;
+}
+.need-row .kind .g {
+  display: inline-block;
+  width: 18px;
+}
+.need-row p {
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+}
+.need-row .more {
+  margin-top: 2px;
+  color: var(--dim);
+}
+.need-row .sees,
+.refs-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.need-row details {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.need-row summary {
+  padding: 2px 0;
+  color: var(--dim);
+}
+.need-row summary b {
+  font-weight: 400;
+}
+.need-row .in {
+  padding: 0 0 4px 16px;
+}
+.on-sides {
+  display: flex;
+  gap: 4px 16px;
+}
+.side {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.side b {
+  font-weight: 600;
+}
+
+/* What is folded: a line that says what matters of it, and the rest
+   under it. */
+.folds {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.folds > details + details {
+  border-top: 1px solid var(--border);
+}
+summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: "▸";
+  flex: none;
+  width: 8px;
+  color: var(--faint);
+}
+details[open] > summary::before {
+  content: "▾";
+}
+summary:hover {
+  background: var(--hover);
+}
+summary:focus-visible {
+  outline-offset: -2px;
+}
+summary b {
+  flex: none;
+  font-weight: 600;
+}
+.folds summary b {
+  min-width: 152px;
+}
+summary .sum {
+  min-width: 0;
+  color: var(--dim);
+}
+.in {
+  padding: 4px 16px 16px 36px;
+}
+.in > * + * {
+  margin-top: 12px;
+}
+.plain li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.plain li + li {
+  border-top: 1px solid var(--border);
+}
+pre {
+  margin: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+/* What a pattern's contract promises. */
+.spec {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin-bottom: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.spec dt,
+.spec small {
+  font-size: 12px;
+  color: var(--dim);
+}
+.spec dd {
+  margin-top: 2px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.spec small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+/* Each fault, with what the model and the code made of it. */
+.faults {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  border-spacing: 0;
+  overflow: hidden;
+}
+.faults th,
+.faults td {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.faults thead th {
+  padding: 8px 16px;
+  background: var(--surface);
+  font-weight: 600;
+  vertical-align: bottom;
+}
+.faults thead th:first-child {
+  width: 36%;
+}
+.faults .asks {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.faults tbody th,
+.faults tbody td {
+  border-top: 1px solid var(--border);
+}
+.faults tbody th {
+  font-weight: 400;
+}
+.fault[data-at] {
+  cursor: pointer;
+}
+.fault[data-at]:hover {
+  background: var(--hover);
+}
+.fault.bad {
+  background: var(--failed-tint);
+}
+.fault.on {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.came {
+  display: block;
+  font-weight: 600;
+}
+.came .g {
+  margin-right: 6px;
+}
+.came .w {
+  font-weight: 400;
+}
+.came.v-none {
+  font-weight: 400;
+  color: var(--dim);
+}
+.made,
+.doubt,
+.runs {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.made,
+.doubt {
+  color: var(--dim);
+}
+.side-name {
+  display: none;
+}
+
+/* How the contract is formalised. */
+.rules .pairs {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+.piece + .piece {
+  margin-top: 28px;
+}
+.piece h3 {
+  margin-bottom: 4px;
   font-size: 13px;
   font-weight: 600;
 }
-.part-head .said {
-  color: var(--faint);
-  font-size: 12px;
+.named {
+  display: grid;
+  gap: 4px;
 }
+.named li {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.named code {
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+
 .part > .quiet,
 .part > .notice {
   max-width: 88ch;
@@ -554,88 +867,29 @@ span.see {
   color: var(--dim);
 }
 
-/* The strip: what the contract comes to, group by group. */
-.summary {
+/* What the table's marks mean, right above it. */
+.legend {
   display: flex;
   flex-wrap: wrap;
-  margin-top: 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  overflow: hidden;
-}
-.group {
-  flex: 1 1 auto;
-  min-width: 168px;
-  padding: 12px 16px;
-  /* A hair at the left and above, which the strip's edge hides where a
-     group is first of its line. */
-  box-shadow: -1px 0 0 var(--border), 0 -1px 0 var(--border);
-}
-.group h3 {
-  margin-bottom: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--faint);
-}
-.figs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-}
-.fig {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  margin: 0 -4px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-button.fig:hover {
-  background: var(--hover);
-}
-.fig b {
-  font: 600 13px/20px var(--mono);
-  font-variant-numeric: tabular-nums;
-}
-.fig .g {
-  font-size: 12px;
-}
-.fig .w {
+  gap: 4px 20px;
+  margin-bottom: 12px;
   font-size: 12px;
   color: var(--dim);
 }
-.fig.zero b,
-.fig.zero .g,
-.fig.zero .w {
-  color: var(--faint);
+.legend li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
 }
-.fig.undecided b {
-  min-width: 28px;
-  padding: 0 6px;
-  border: 1px dashed var(--dim);
-  border-radius: 4px;
-  text-align: center;
-  font-size: 16px;
-  line-height: 24px;
-}
-.fig.undecided.zero b {
-  border-color: var(--border-strong);
-}
-.fig.v-non_conformant:not(.zero) b,
-.fig.r-survived:not(.zero) b,
-.fig.x-none:not(.zero) b,
-.fig.drifted:not(.zero) b,
-.fig.unread b {
-  color: var(--failed);
-}
-.fig.x-no_deadline:not(.zero) b {
+.l-unknown .g {
   color: var(--unknown);
 }
-.group .sub {
-  color: var(--faint);
-  font-size: 12px;
+.l-hole {
+  align-self: center;
+  width: 16px;
+  height: 12px;
+  border: 1px dashed var(--dim);
+  border-radius: 3px;
 }
 
 /* The decision table. The situations stay at the left as the events
@@ -750,7 +1004,7 @@ button.fig:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rowhead .st.same {
+.mx tbody tr:not(.first) .st {
   font-weight: 400;
   color: var(--faint);
 }
@@ -876,9 +1130,6 @@ button.fig:hover {
   margin-right: 4px;
   color: var(--unknown);
 }
-.fig.met-fig .g {
-  color: var(--unknown);
-}
 /* The requests of traces that were an undecided cell. */
 .met-by {
   display: flex;
@@ -996,6 +1247,9 @@ button.fig:hover {
 }
 .rowi .under.drifted {
   color: var(--dim);
+}
+.rowi.held {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .rowi > .mks {
   justify-content: flex-end;
@@ -1138,20 +1392,6 @@ button.fig:hover {
   color: var(--unknown);
 }
 
-/* What the counts rest on. */
-.basis {
-  max-width: 1080px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-.orphans {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--dim);
-}
-.basis .problems {
-  margin-top: 8px;
-}
 .pairs {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -1338,39 +1578,6 @@ button.fig:hover {
   color: var(--dim);
   overflow-wrap: anywhere;
 }
-.legend {
-  display: grid;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--dim);
-}
-.legend li {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-.legend .mk {
-  justify-content: center;
-  font-size: 13px;
-}
-.legend .mk.a-stale {
-  justify-self: center;
-}
-.cell.sample {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  padding: 0;
-  font-size: 11px;
-  cursor: default;
-}
-.cell.sample.unknown {
-  color: var(--unknown);
-  font-weight: 700;
-}
-
 /* Not wide enough for the panel beside the sheet: one column, the panel
    under the part that holds what is chosen. */
 @media (max-width: 1040px) {
@@ -1378,19 +1585,15 @@ button.fig:hover {
     display: block;
     overflow-y: auto;
   }
-  .sheet {
+  .scroll {
     overflow: visible;
   }
   .detail {
     overflow: visible;
-    margin: 12px -24px 0;
-    padding: 4px 24px 16px;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-  }
-  .detail.empty {
-    margin-top: 28px;
+    margin: 12px 0;
+    padding: 4px 16px 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
   }
 }
 
@@ -1418,20 +1621,65 @@ button.fig:hover {
   .sheet {
     padding: 16px 12px 32px;
   }
-  .detail {
-    margin: 12px -12px 0;
+  .need-row,
+  .named li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .named li {
+    gap: 0;
+  }
+  .named .tag {
+    justify-self: start;
+  }
+  .spec {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conclusion h2 .more {
+    display: block;
+    margin: 2px 0 0;
+  }
+  summary {
+    flex-wrap: wrap;
+  }
+  .in {
     padding: 4px 12px 16px;
   }
-  .group {
-    flex-basis: 100%;
-    padding: 8px 12px;
+  /* Each fault is a block, with the model and the code under it, so that
+     neither is off the side. */
+  .faults,
+  .faults tbody,
+  .fault {
+    display: block;
+  }
+  .faults thead {
+    display: none;
+  }
+  .fault {
+    padding: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .fault:first-child {
+    border-top: 0;
+  }
+  .faults tbody th,
+  .faults tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .faults tbody td {
+    position: relative;
+    margin-top: 8px;
+    padding-left: 56px;
+  }
+  .side-name {
+    display: block;
+    position: absolute;
+    left: 0;
+    font-weight: 600;
   }
   .mscroll {
     width: auto;
-    margin: 0 -12px;
-    border-left: 0;
-    border-right: 0;
-    border-radius: 0;
   }
   .mx .corner .st {
     display: block;
@@ -1443,6 +1691,7 @@ button.fig:hover {
     padding: 0 8px 0 12px;
   }
   .rowi,
+  .rowi.held,
   .paths .rowi,
   .states .rowi,
   .drifts .rowi {

@@ -126,6 +126,7 @@ fn a_contract_whose_every_item_holds_now_needs_nothing() {
     let (project, _) = clean();
     let contract = project.drawn("place-order");
     assert_eq!(told_of(&contract), Vec::<String>::new());
+    assert_eq!(contract.headline.says, "Nothing needs attention");
     // Nobody is told that the pattern leaves a deadline out.
     assert_eq!(contract.summary.unknowns.no_deadline, 2);
     let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {
@@ -169,6 +170,13 @@ fn one_run_that_breaks_three_items_is_one_thing_broken() {
              one request makes 2 orders and 2 receipt emails. [resend-after-run, effects-once, \
              survives-answer-lost-silent]"
         ]
+    );
+    assert_eq!(
+        contract.headline,
+        Headline {
+            says: "1 thing is broken".to_owned(),
+            more: None,
+        }
     );
     let one = &contract.attention[0];
     assert_eq!(sides(one), (HOLDS, BREAKS));
@@ -245,6 +253,11 @@ fn a_listed_fault_whose_model_was_not_run_or_is_of_an_earlier_contract_is_told()
             "Stale: The model was run before the contract changed for 1 of 3 faults. \
              [survives-answer-lost-closed]",
         ]
+    );
+    assert_eq!(contract.headline.says, "Nothing is broken");
+    assert_eq!(
+        contract.headline.more.as_deref(),
+        Some("2 things to look at")
     );
     // Each has a row all the same.
     let faults = &contract.pattern.as_ref().unwrap().faults;
@@ -366,6 +379,8 @@ fn what_needs_attention_is_told_in_the_order_of_its_kinds() {
 #[test]
 fn a_generic_contract_s_unknown_with_no_way_out_or_no_deadline_is_told() {
     let contract = Project::with(&[("contracts/order-draft.json", DRAFT)]).drawn("order-draft");
+    // With nothing checked, nobody is told that nothing is broken.
+    assert_eq!(contract.headline.says, "Not known to hold yet");
     assert_eq!(
         told_of(&contract)[1..],
         [

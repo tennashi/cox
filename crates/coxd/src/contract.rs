@@ -57,7 +57,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-pub use self::attention::{Attention, Needed, Needs};
+pub use self::attention::{Attention, Headline, Needed, Needs};
 pub(crate) use self::bound::{
     Bound, OfPattern, Patternless, Stamp, Unbound, bound, of_pattern, path_named,
 };
@@ -123,8 +123,16 @@ pub const PAGE: &[(&str, &[u8])] = &[
         include_bytes!("../../cox/plugins/contract/list.js"),
     ),
     (
-        "summary.js",
-        include_bytes!("../../cox/plugins/contract/summary.js"),
+        "folds.js",
+        include_bytes!("../../cox/plugins/contract/folds.js"),
+    ),
+    (
+        "conclusion.js",
+        include_bytes!("../../cox/plugins/contract/conclusion.js"),
+    ),
+    (
+        "pattern.js",
+        include_bytes!("../../cox/plugins/contract/pattern.js"),
     ),
     (
         "matrix.js",
@@ -137,6 +145,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "items.js",
         include_bytes!("../../cox/plugins/contract/items.js"),
+    ),
+    (
+        "formal.js",
+        include_bytes!("../../cox/plugins/contract/formal.js"),
+    ),
+    (
+        "backing.js",
+        include_bytes!("../../cox/plugins/contract/backing.js"),
     ),
     (
         "detail.js",

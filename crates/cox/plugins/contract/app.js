@@ -1,8 +1,8 @@
 // The contracts of the project, drawn by a page of the stage: the list
-// of them, or one of them as its decision table, its ways out of unknown
-// outcomes, its invariants and its mutations, with what was found of
-// each, as coxd reads it from a file of the project's `contracts`. The
-// page is told all of it as JSON, from `cox://api/contract` and
+// of them, or one of them as what needs attention of it, what it protects
+// and how each case came out, how it is formalised, and what backs that,
+// as coxd reads it from a file of the project's `contracts`. The page is
+// told all of it as JSON, from `cox://api/contract` and
 // `cox://api/contract/<name>`, read again every few seconds, and judges
 // nothing of it.
 //
@@ -17,12 +17,16 @@
 // same but for the JSON's address, which is beside the page and asked
 // with the page's own query, as `?kept=<n>`.
 
+import * as backing from "./backing.js";
+import * as conclusion from "./conclusion.js";
 import * as detail from "./detail.js";
-import * as items from "./items.js";
+import * as folds from "./folds.js";
+import * as formal from "./formal.js";
+import { invariants } from "./items.js";
 import * as list from "./list.js";
 import * as matrix from "./matrix.js";
+import * as pattern from "./pattern.js";
 import * as recovery from "./recovery.js";
-import * as summary from "./summary.js";
 
 const onStage = location.protocol === "cox:";
 const SOURCE = onStage ? "cox://api/contract" : new URL("api/contract", location.href).href;
@@ -30,6 +34,7 @@ const QUERY = onStage ? "" : location.search;
 const EVERY = 4000;
 
 const contractAt = document.getElementById("contract");
+const scroll = document.getElementById("scroll");
 const sheet = document.getElementById("sheet");
 const pane = document.getElementById("detail");
 const stale = document.getElementById("stale");
@@ -80,33 +85,107 @@ function mark(found) {
   for (const one of sheet.querySelectorAll("[data-rule]")) {
     one.classList.toggle("tie", Boolean(found?.rule) && one.dataset.rule === found.rule.id);
   }
-  matrix.rest();
+  matrix.rest(sheet);
 }
 
-// Where the contract draws what is chosen itself, not a way to it: its
-// cell or its row, or for a rule the first cell it decides.
-const chosen = () => sheet.querySelector(".part :is(.cell, .rowhead, .rowi, .unk).on") ?? sheet.querySelector(".tie");
+const isShown = (one) => one.checkVisibility();
 
+// Where the contract draws what is chosen itself, not a way to it: its
+// row or its cell, or for a rule the first cell it decides. One that is
+// in view without opening a fold is taken first.
+function chosen() {
+  const itself = [...sheet.querySelectorAll(":is(.fault, .rowi, .unk, .cell, .rowhead).on")];
+  const decided = [...sheet.querySelectorAll(".cell.tie")];
+  const exact = place.at?.includes("/") ? itself[0] : null;
+  return itself.find(isShown) ?? exact ?? decided.find(isShown) ?? itself[0] ?? decided[0];
+}
+
+// The panel beside the contract, or under the part that draws what is
+// chosen.
 function seat() {
-  const part = under.matches && place.at ? chosen()?.closest(".part") : null;
-  if (part) part.after(pane);
-  else if (under.matches) sheet.append(pane);
+  const part = under.matches ? chosen()?.closest(".holds") : null;
+  if (part && isShown(part)) part.after(pane);
+  else if (under.matches) sheet.querySelector(".conclusion")?.after(pane);
   else contractAt.append(pane);
+  contractAt.classList.toggle("split", !pane.hidden && !under.matches);
 }
 under.addEventListener("change", seat);
 
+// Opens what what is chosen is folded in, and brings it into view.
+function reveal() {
+  const one = chosen();
+  if (!one) return;
+  folds.open(one);
+  matrix.open(one);
+  matrix.rest(sheet);
+  seat();
+  const { top, bottom } = one.getBoundingClientRect();
+  const seen = (under.matches ? contractAt : scroll).getBoundingClientRect();
+  const centered = top < seen.top || bottom > seen.bottom;
+  one.scrollIntoView({ block: centered ? "center" : "nearest", inline: "nearest" });
+}
+
 // Chooses what `at` names, or nothing. `look` brings it into view, for a
-// choice made from outside the page.
+// choice made anywhere but on it.
 function choose(at, look) {
   if (told?.state !== "drawn") return;
+  const before = pane.contains(document.activeElement) ? chosen() : null;
   place = { name: place.name, at: at || null };
   const hash = hashOf(place.name, place.at);
   if (hash !== location.hash) history.replaceState(null, "", hash);
-  const found = detail.find(told.contract, place.at);
-  if (found?.row && !found.row.reached) matrix.draw(told.contract, found);
   mark(detail.show(told, place.at));
+  pane.scrollTop = 0;
   seat();
-  if (look) chosen()?.scrollIntoView({ block: "center", inline: "center" });
+  if (look && place.at) reveal();
+  // The focus does not go with the panel.
+  if (!place.at && before) (before.matches("button") ? before : before.querySelector("button"))?.focus();
+}
+
+function parts(json) {
+  const { contract } = json;
+  const part = (title, said, ...kids) => detail.el("section", "part", detail.el("header", "part-head", detail.el("h2", "", title), said && detail.el("span", "said", said)), ...kids);
+  if (contract.pattern) return [...conclusion.draw(json), pattern.promises(contract), pattern.faults(contract), formal.draw(contract), backing.draw(json)];
+  const ways = recovery.draw(contract);
+  return [
+    ...conclusion.draw(json),
+    contract.invariants.length ? part("What must always hold", null, invariants(contract)) : null,
+    part("What happens in each situation", matrix.counted(contract.summary), matrix.draw(contract)),
+    ways.length ? part("Ways out when the asker cannot tell", null, ...ways) : null,
+    formal.draw(contract),
+    backing.draw(json),
+  ];
+}
+
+// What the focus is on, to be found again once the contract is drawn
+// anew: what it chooses or opens, and which one of those of the same.
+const FOCUSED = "button, summary, a, [tabindex]";
+const named = (one) => [one.tagName, one.dataset.at, one.dataset.key, one.parentElement?.dataset.fold, one.textContent].join("|");
+function focused() {
+  const one = document.activeElement;
+  if (!contractAt.contains(one)) return null;
+  const name = named(one);
+  const alike = () => [...contractAt.querySelectorAll(FOCUSED)].filter((each) => named(each) === name);
+  const n = alike().indexOf(one);
+  return () => (alike()[n] ?? alike()[0])?.focus({ preventScroll: true });
+}
+
+// Draws the contract over the one there was, which stays as it was
+// looked at: where it was scrolled to, and where the focus was.
+function redraw(json) {
+  const refocus = focused();
+  const keeps = (one) => one.dataset.keep;
+  const scrolled = [scroll, contractAt, pane].map((one) => [one, one.scrollTop]);
+  const within = new Map([...sheet.querySelectorAll("[data-keep]")].map((one) => [keeps(one), [one.scrollLeft, one.scrollTop]]));
+  detail.fill(sheet, ...parts(json));
+  mark(detail.show(json, place.at));
+  seat();
+  for (const one of sheet.querySelectorAll("[data-keep]")) {
+    const [left, top] = within.get(keeps(one)) ?? [0, 0];
+    one.scrollLeft = left;
+    one.scrollTop = top;
+  }
+  for (const [one, top] of scrolled) one.scrollTop = top;
+  refocus?.();
 }
 
 function shown(json, again) {
@@ -124,18 +203,13 @@ function shown(json, again) {
   }
   list.hide();
   contractAt.hidden = false;
-  const contract = json.contract;
-  detail.bar(contract.title, [detail.el("code", "", json.name)]);
-  const found = detail.find(contract, place.at);
-  summary.draw(json);
-  matrix.draw(contract, found);
-  recovery.draw(contract);
-  items.draw(contract);
-  mark(detail.show(json, place.at));
-  seat();
+  detail.bar(json.contract.title, [detail.el("code", "", json.name)]);
+  redraw(json);
   // A contract read again as its files change stays where it is looked
   // at; one just opened goes to what its address names.
-  if (!again) chosen()?.scrollIntoView({ block: "center", inline: "center" });
+  if (again) return;
+  for (const one of [scroll, contractAt]) one.scrollTop = 0;
+  reveal();
 }
 
 // How many times the page asked: only the last ask's answer is drawn.
@@ -179,7 +253,8 @@ function go() {
     told = null;
     tag = null;
     lastText = null;
-    matrix.fold(false);
+    folds.forget();
+    matrix.forget();
     load();
   } else {
     choose(place.at, true);
@@ -189,17 +264,13 @@ addEventListener("hashchange", go);
 
 contractAt.addEventListener("click", (event) => {
   if (event.target.closest("a")) return;
-  const to = event.target.closest("[data-at], [data-go]");
+  const to = event.target.closest("[data-at]");
   if (!to) return;
-  if (to.dataset.go) return document.getElementById(to.dataset.go).scrollIntoView({ block: "start" });
-  // A count of the strip leads to what it counts; the rest is chosen
-  // where it is.
-  choose(to.dataset.at, Boolean(to.closest(".summary")));
+  // What is chosen where it is drawn stays where it is; a name of it
+  // elsewhere leads to it.
+  const home = to.closest(":is(.fault, .rowi, .unk, .cell, .rowhead)");
+  choose(to.dataset.at, home?.dataset.at !== to.dataset.at);
 });
-
-// The unreached situations were shown or folded: what is chosen is
-// marked again.
-contractAt.addEventListener("redrawn", () => mark(detail.find(told.contract, place.at)));
 
 addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;

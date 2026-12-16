@@ -18,7 +18,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::attention::{self, Attention};
+use super::attention::{self, Attention, Headline};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
 use super::recovery::{self, By, Going, Via};
@@ -39,6 +39,8 @@ pub struct Contract {
     pub about: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub see: Vec<Link>,
+    /// What [`Self::attention`] comes to.
+    pub headline: Headline,
     /// What to look at, the worst first: with none, the contract is all
     /// right.
     pub attention: Vec<Attention>,
@@ -890,6 +892,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         title: drawing.title.to_owned(),
         about: table.about.clone(),
         see: links(drawing, &table.see),
+        headline: Headline::default(),
         attention: Vec::new(),
         pattern: drawing.pattern.as_ref().map(patterned).map(Box::new),
         summary,
@@ -903,6 +906,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         map,
     };
     contract.attention = attention::of(&contract, drawing.side, drawing.alone);
+    contract.headline = attention::headline(&contract, &contract.attention);
     contract
 }
 
