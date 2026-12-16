@@ -1,7 +1,7 @@
 // What the results above rest on, and what is watched for a change: the
 // deliberate breaks the tests are to catch, who writes the data, the
 // files watched, and the records. Each is a fold whose line already says
-// what matters.
+// what matters. A pattern's page says the first at each scenario.
 
 import { count, el } from "./detail.js";
 import { fold, folds } from "./folds.js";
@@ -76,7 +76,7 @@ function records(told) {
     "records",
     "Records",
     said,
-    el("p", "how", "What tests and checks found, as the tools that ran them wrote it. Choosing an item shows the records of it."),
+    el("p", "how", "What tests and checks found, as the tools that ran them wrote it.", told.contract.pattern ? null : " Choosing an item shows the records of it."),
     el("dl", "pairs", el("dt", "", "contract"), el("dd", "", el("code", "", told.file)), ...(told.evidence ? [el("dt", "", "evidence"), el("dd", "", el("code", "", told.evidence))] : [])),
     problems.length ? el("ol", "problems", ...problems.map((problem) => el("li", "", el("code", "", problem)))) : null,
     orphans.length
@@ -89,7 +89,9 @@ function records(told) {
   );
 }
 
+export const sources = (told) => [writers(told.contract), watched(told.contract), records(told)].filter(Boolean);
+
 export function draw(told) {
-  const all = [breaks(told.contract), writers(told.contract), watched(told.contract), records(told)].filter(Boolean);
+  const all = [breaks(told.contract), ...sources(told)].filter(Boolean);
   return el("section", "part", el("h2", "", "Backing and watch"), folds(...all));
 }

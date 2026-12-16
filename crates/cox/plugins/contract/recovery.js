@@ -1,7 +1,7 @@
-// The ways out of unknown outcomes: each unknown situation with what it comes to (a way out
-// within a deadline, ways out with none, or no way out) and what each
-// way out does from it, then the ways out themselves, each with its
-// deadline and what was found of it.
+// The ways out of unknown outcomes: each unknown situation with what it
+// comes to (a way out within a deadline, ways out with none, or no way
+// out) and what each way out does from it, then the ways out themselves,
+// each with its deadline and what was found of it.
 
 import { EXITS, byWord, el, exit, marks, namer, ref, rowAt, situation, way } from "./detail.js";
 

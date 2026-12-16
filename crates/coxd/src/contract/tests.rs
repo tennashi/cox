@@ -10,6 +10,7 @@ use crate::trace::Judged;
 
 mod attention;
 mod bound;
+mod page;
 mod pattern;
 
 const ORDER: &str = include_str!("fixtures/order.json");

@@ -110,13 +110,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
         "sides.js",
         include_bytes!("../../cox/plugins/trace/sides.js"),
     ),
+    // The figure of a run of a pattern, the Contracts page's own.
     (
-        "retry.js",
-        include_bytes!("../../cox/plugins/trace/retry.js"),
+        "run.js",
+        include_bytes!("../../cox/plugins/contract/run.js"),
     ),
     (
-        "retry.css",
-        include_bytes!("../../cox/plugins/trace/retry.css"),
+        "run.css",
+        include_bytes!("../../cox/plugins/contract/run.css"),
     ),
 ];
 
@@ -433,7 +434,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     let read = read(&project, named);
     let check = check_of(&project, named, &read.hashed);
     let beside = ran(&project, named, &read, check.as_ref())
-        .and_then(|(of, ran)| beside(&project, &all, &of, &named.name, ran.on));
+        .and_then(|(of, ran)| beside(&project, &all, &of, &ran));
     let name = named.name.clone();
     let file = project.shown(&named.file);
     let lens = read.lens.as_deref().map(|lens| project.shown(lens));
@@ -483,22 +484,11 @@ fn ran(
     Some((of, ran))
 }
 
-/// What the other runs of the contract `of` say of what happened in the
-/// trace `name`, a run of it of the side `on`.
-fn beside(
-    project: &Project,
-    all: &[Named],
-    of: &OfPattern,
-    name: &str,
-    on: Which,
-) -> Option<Beside> {
+/// Where the page of the contract `of` shows `ran`, a run of it, and what
+/// its other runs say of what happened there.
+fn beside(project: &Project, all: &[Named], of: &OfPattern, ran: &sides::Ran) -> Option<Beside> {
     let runs = runs_of(project, all, &of.name);
-    let mut paired = sides::paired(&of.pattern, runs).into_iter();
-    Some(Beside {
-        contract: of.name.clone(),
-        on,
-        paired: paired.find(|paired| paired.has(name))?,
-    })
+    Beside::of(of, ran, runs)
 }
 
 /// Every run of the contract `name`, as `show_contract` takes it.
@@ -813,7 +803,8 @@ fn own(
     })?;
     let times = sheet.steps.iter().skip(1);
     let times = times.map(|step| step.time.as_ref().map(|time| time.text.clone()));
-    sheet.pattern = Some(run.drawn(times.collect()));
+    let times: Vec<Option<String>> = times.collect();
+    sheet.pattern = Some(run.drawn(&times));
     Ok(sheet)
 }
 

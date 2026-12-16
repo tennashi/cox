@@ -2,18 +2,19 @@
 //! model, which says whether the design survives it, and the code, which
 //! says whether what was built does. Each is told by runs, and a run is
 //! of what happened in it, whatever its file is called, so that one row
-//! of the Traces page and the switch above a trace hold what is to be
-//! read together.
+//! of the Traces page holds what is to be read together. The page of a
+//! trace itself leads to where its contract's page tells of it.
 //!
 //! Nothing is judged again: a run's result is its own verdict, or its
 //! check's where that is stricter and stands still.
 
+use cox_core::address::percent_encoded;
 use serde::Serialize;
 
 use super::checked::{Check, Stands, contract_href};
 use super::drawn::{Judged, Sheet, Source};
 use crate::contract::OfPattern;
-use crate::pattern::{self, By, Met, Pattern, Search};
+use crate::pattern::{self, By, Figure, Met, Pattern, Search, Under};
 
 /// A contract of a pattern, with everything a run of it was of.
 #[derive(Debug, PartialEq, Serialize)]
@@ -43,13 +44,22 @@ pub enum Which {
     Code,
 }
 
-/// The row a trace is in, and the side of it the trace is on.
+/// Where a run of a contract is told on the contract's page, and the row
+/// of runs it is in.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Beside {
     /// The contract, as `show_contract` takes it.
     pub contract: String,
-    pub on: Which,
+    /// The property it is shown under, and the scenario, where it is
+    /// shown under one.
     #[serde(flatten)]
+    pub under: Option<Under>,
+    /// The Contracts page's address of that, for the stage.
+    pub href: String,
+    /// The side of the row the trace is on.
+    #[serde(skip)]
+    pub on: Which,
+    #[serde(skip)]
     pub paired: Paired,
 }
 
@@ -117,10 +127,9 @@ impl OfSide {
 /// A run, before it is told beside the others of its contract.
 pub(super) struct Ran {
     pub on: Which,
-    by_hand: bool,
+    by: By,
     told: pattern::Told,
-    /// What the model that made it says it is.
-    tool: Option<String>,
+    figures: Vec<Figure>,
     run: OfSide,
 }
 
@@ -132,28 +141,30 @@ impl Ran {
         let own = sheet.verdict.as_ref().map(|verdict| verdict.is);
         let stands = check.is_none_or(|check| check.stands == Stands::Current);
         let checked = check.filter(|_| stands).and_then(|check| check.is);
-        let (on, by_hand) = match sheet.about.source {
-            Some(Source::ModelCheck) => (Which::Model, false),
-            Some(Source::FaultInjection | Source::Test | Source::History) => (Which::Code, false),
-            Some(Source::Hand) | None => (Which::Code, true),
+        let (on, by) = match sheet.about.source {
+            Some(Source::ModelCheck) => (Which::Model, By::Model(sheet.about.tool.clone())),
+            Some(Source::FaultInjection | Source::Test | Source::History) => {
+                (Which::Code, By::Code)
+            }
+            Some(Source::Hand) | None => (Which::Code, By::Hand),
         };
         Some(Self {
             on,
-            by_hand,
             told: drawn.told.clone(),
-            tool: sheet.about.tool.clone(),
+            figures: drawn.figures.clone(),
             run: OfSide {
                 trace: name.to_owned(),
                 title: sheet.title.clone(),
                 made: drawn.told.made.clone(),
                 is: Judged::strictest([own, checked].into_iter().flatten())
                     .unwrap_or(Judged::Inconclusive),
-                doubt: if by_hand {
+                doubt: if matches!(by, By::Hand) {
                     Some(Doubt::Hand)
                 } else {
                     (!stands).then_some(Doubt::Check)
                 },
             },
+            by,
         })
     }
 
@@ -162,14 +173,29 @@ impl Ran {
         pattern::Ran {
             trace: self.run.trace,
             title: self.run.title,
-            by: match self.on {
-                Which::Model => By::Model(self.tool),
-                Which::Code if self.by_hand => By::Hand,
-                Which::Code => By::Code,
-            },
+            by: self.by,
             stands: self.run.doubt != Some(Doubt::Check),
             told: self.told,
+            figures: self.figures,
         }
+    }
+}
+
+impl Beside {
+    /// The run `ran` of the contract `of`, all of whose runs are `runs`.
+    pub(super) fn of(of: &OfPattern, ran: &Ran, runs: Vec<Ran>) -> Option<Self> {
+        let under = of.pattern.under(&ran.told, &ran.by);
+        let at = under.as_ref().map_or_else(String::new, |under| {
+            format!(":{}", percent_encoded(&under.target()))
+        });
+        let mut paired = paired(&of.pattern, runs).into_iter();
+        Some(Self {
+            href: format!("{}{at}", contract_href(&of.name)),
+            contract: of.name.clone(),
+            under,
+            on: ran.on,
+            paired: paired.find(|paired| paired.has(&ran.run.trace))?,
+        })
     }
 }
 
@@ -182,7 +208,9 @@ pub(super) fn paired(pattern: &Pattern, runs: Vec<Ran>) -> Vec<Paired> {
     let tools: Vec<String> = searches.iter().map(Search::tool).collect();
     let mut rows: Vec<(Met, String, Vec<OfSide>, Vec<OfSide>)> = Vec::new();
     for mut ran in runs {
-        if ran.on == Which::Model && !ran.tool.is_some_and(|tool| tools.contains(&tool)) {
+        if let By::Model(tool) = &ran.by
+            && !tool.as_ref().is_some_and(|tool| tools.contains(tool))
+        {
             ran.run.doubt = Some(Doubt::Old);
         }
         let at = rows.iter().position(|(met, ..)| *met == ran.told.met);
@@ -246,7 +274,7 @@ impl Side {
 
 impl Paired {
     /// Whether the trace `name` is a run of either side.
-    pub(super) fn has(&self, name: &str) -> bool {
+    fn has(&self, name: &str) -> bool {
         let runs = self.model.runs().iter().chain(self.code.runs());
         runs.into_iter().any(|run| run.trace == name)
     }

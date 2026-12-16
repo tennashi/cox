@@ -132,7 +132,12 @@ fn in_scenario(scenario: &OfScenario) -> String {
         code(&scenario.runs)
     );
     if scenario.status == Status::Partial {
-        let _ = write!(text, " Not run: {}.", scenario.missing.join("; "));
+        let missing: Vec<&str> = scenario
+            .missing
+            .iter()
+            .map(|one| one.says.as_str())
+            .collect();
+        let _ = write!(text, " Not run: {}.", missing.join("; "));
     }
     if let Some(why) = &scenario.why_not {
         let _ = write!(text, " {why}");
@@ -174,7 +179,7 @@ fn code(runs: &[OfCode]) -> String {
         .map(|run| {
             let evidence = match &run.evidence {
                 Proven::Fresh => String::new(),
-                Proven::Stale { why } => format!(", out of date: {why}"),
+                Proven::Stale { why, .. } => format!(", out of date: {why}"),
                 Proven::None => ", not checked".to_owned(),
                 Proven::ByHand => ", but written by hand, so it does not count".to_owned(),
             };

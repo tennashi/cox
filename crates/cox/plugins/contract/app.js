@@ -4,14 +4,17 @@
 // as coxd reads it from a file of the project's `contracts`. The page is
 // told all of it as JSON, from `cox://api/contract` and
 // `cox://api/contract/<name>`, read again every few seconds, and judges
-// nothing of it.
+// nothing of it. A contract of a pattern has a page of its own, in
+// pattern.js, which shows what is chosen in its place, not in a panel.
 //
 // Where the page is, is its hash: `#` the list, `#<name>` a contract,
 // and `#<name>:<at>` with an item or a cell of it chosen, where `<at>`
 // is an item's id, a situation `state/view` or a cell
-// `state/view/event`, both parts encoded. An agent's `show_contract`
-// moves an open tab by changing the hash; choosing writes it back with
-// `replaceState`, which tells nobody.
+// `state/view/event`, both parts encoded; of a pattern's, a property, a
+// scenario of it as `property.scenario`, a mutation, or a variable as
+// `world.<key>`. An agent's `show_contract` moves an open tab by changing
+// the hash; choosing writes it back with `replaceState`, which tells
+// nobody.
 //
 // On the phone, where nothing else of Cox's is there, the page is the
 // same but for the JSON's address, which is beside the page and asked
@@ -60,6 +63,9 @@ const hashOf = (name, at) => `#${encodeURIComponent(name)}${at ? `:${encodeURICo
 
 // Where the hash asks the page to be.
 let place = parsed(location.hash);
+// Where a variable of a pattern's contract was gone to from, to go back
+// to.
+let from = null;
 // What the page was told last of that place, and its tag, given back as
 // `seen` so that coxd answers only that it is the same.
 let told = null;
@@ -94,7 +100,7 @@ const isShown = (one) => one.checkVisibility();
 // row or its cell, or for a rule the first cell it decides. One that is
 // in view without opening a fold is taken first.
 function chosen() {
-  const itself = [...sheet.querySelectorAll(":is(.scenario, .rowi, .unk, .cell, .rowhead).on")];
+  const itself = [...sheet.querySelectorAll(":is(.rowi, .unk, .cell, .rowhead).on")];
   const decided = [...sheet.querySelectorAll(".cell.tie")];
   const exact = place.at?.includes("/") ? itself[0] : null;
   return itself.find(isShown) ?? exact ?? decided.find(isShown) ?? itself[0] ?? decided[0];
@@ -125,6 +131,8 @@ function reveal() {
   one.scrollIntoView({ block: centered ? "center" : "nearest", inline: "nearest" });
 }
 
+const ofPattern = () => Boolean(told?.contract?.pattern);
+
 // Chooses what `at` names, or nothing. `look` brings it into view, for a
 // choice made anywhere but on it; the panel at the bottom of a narrow page
 // is not to cover it either.
@@ -134,6 +142,12 @@ function choose(at, look) {
   place = { name: place.name, at: at || null };
   const hash = hashOf(place.name, place.at);
   if (hash !== location.hash) history.replaceState(null, "", hash);
+  if (ofPattern()) {
+    pattern.open(told, place.at);
+    redraw(told);
+    if (look) pattern.reveal(sheet, told, place.at);
+    return;
+  }
   mark(detail.show(told, place.at));
   pane.scrollTop = 0;
   seat();
@@ -142,10 +156,44 @@ function choose(at, look) {
   if (!place.at && before) (before.matches("button") ? before : before.querySelector("button"))?.focus();
 }
 
+// The page's two widths scroll by different elements.
+const scroller = () => (under.matches ? contractAt : scroll);
+
+// A press on the page of a pattern's contract, on something to choose or
+// on a run to draw.
+function press(one) {
+  const { at, run, of } = one.dataset;
+  if (run) {
+    pattern.pick(of, run);
+    redraw(told);
+  } else if (one.getAttribute("aria-expanded") === "true") {
+    pattern.shut(told, at);
+    choose(null, false);
+  } else {
+    const variable = one.matches("[data-var]");
+    from = variable ? { at: place.at, top: scroller().scrollTop, focus: focused() } : null;
+    choose(at, variable || one.matches(".jump"));
+  }
+}
+
+// Leaves what is chosen of a pattern's contract: a variable for where it
+// was gone to from, and a property shut.
+function leave() {
+  const back = from;
+  from = null;
+  const variable = place.at.startsWith("world.");
+  const left = place.at;
+  pattern.shut(told, left);
+  choose(variable && back ? back.at : null, false);
+  if (variable && back) {
+    scroller().scrollTop = back.top;
+    back.focus?.();
+  } else pattern.rest(sheet, told, left);
+}
+
 function parts(json) {
   const { contract } = json;
   const part = (title, said, ...kids) => detail.el("section", "part", detail.el("header", "part-head", detail.el("h2", "", title), said && detail.el("span", "said", said)), ...kids);
-  if (contract.pattern) return [...conclusion.draw(json), pattern.properties(contract), pattern.world(contract), formal.draw(contract), backing.draw(json)];
   const ways = recovery.draw(contract);
   // A contract of invariants alone has no table, nor rules to explain.
   const tabled = contract.matrix.events.length > 0;
@@ -177,10 +225,20 @@ function focused() {
 function redraw(json) {
   const refocus = focused();
   const keeps = (one) => one.dataset.keep;
+  const patterned = Boolean(json.contract.pattern);
   const scrolled = [scroll, contractAt, pane].map((one) => [one, one.scrollTop]);
   const within = new Map([...sheet.querySelectorAll("[data-keep]")].map((one) => [keeps(one), [one.scrollLeft, one.scrollTop]]));
-  detail.fill(sheet, ...parts(json));
-  mark(detail.show(json, place.at));
+  sheet.classList.toggle("patterned", patterned);
+  // A pattern's contract says most of its page, in a language the page
+  // does not know.
+  sheet.lang = patterned ? "" : "en";
+  if (patterned) {
+    pane.hidden = true;
+    detail.fill(sheet, ...pattern.draw(json, place.at));
+  } else {
+    detail.fill(sheet, ...parts(json));
+    mark(detail.show(json, place.at));
+  }
   seat();
   for (const one of sheet.querySelectorAll("[data-keep]")) {
     const [left, top] = within.get(keeps(one)) ?? [0, 0];
@@ -207,12 +265,14 @@ function shown(json, again) {
   list.hide();
   contractAt.hidden = false;
   detail.bar(json.contract.title, [detail.el("code", "", json.name)]);
-  redraw(json);
   // A contract read again as its files change stays where it is looked
   // at; one just opened goes to what its address names.
+  if (ofPattern() && !again) pattern.open(json, place.at, true);
+  redraw(json);
   if (again) return;
   for (const one of [scroll, contractAt]) one.scrollTop = 0;
-  reveal();
+  if (ofPattern()) pattern.reveal(sheet, json, place.at);
+  else reveal();
 }
 
 // How many times the page asked: only the last ask's answer is drawn.
@@ -256,8 +316,10 @@ function go() {
     told = null;
     tag = null;
     lastText = null;
+    from = null;
     folds.forget();
     matrix.forget();
+    pattern.forget();
     load();
   } else {
     choose(place.at, true);
@@ -267,11 +329,15 @@ addEventListener("hashchange", go);
 
 contractAt.addEventListener("click", (event) => {
   if (event.target.closest("a")) return;
-  const to = event.target.closest("[data-at]");
+  const to = event.target.closest("[data-at], [data-run]");
   if (!to) return;
+  if (ofPattern()) {
+    press(to);
+    return;
+  }
   // What is chosen where it is drawn stays where it is; a name of it
   // elsewhere leads to it.
-  const home = to.closest(":is(.scenario, .rowi, .unk, .cell, .rowhead)");
+  const home = to.closest(":is(.rowi, .unk, .cell, .rowhead)");
   choose(to.dataset.at, home?.dataset.at !== to.dataset.at);
 });
 
@@ -284,7 +350,9 @@ addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (event.key === "Escape" && place.at) choose(null, false);
+  if (event.key !== "Escape" || !place.at) return;
+  if (ofPattern()) leave();
+  else choose(null, false);
 });
 
 async function follow() {

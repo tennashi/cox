@@ -8,13 +8,13 @@
          beside the page. Nothing is inline: the phone serves the page
          under `default-src 'self'`. -->
     <link rel="stylesheet" href="./trace.css" />
-    <link rel="stylesheet" href="./retry.css" />
+    <link rel="stylesheet" href="./run.css" />
     <link rel="stylesheet" href="./theme.css" />
     <script type="module" src="./app.js"></script>
     <link rel="modulepreload" href="./list.js" />
     <link rel="modulepreload" href="./timeline.js" />
     <link rel="modulepreload" href="./detail.js" />
-    <link rel="modulepreload" href="./retry.js" />
+    <link rel="modulepreload" href="./run.js" />
     <link rel="modulepreload" href="./sides.js" />
   </head>
   <body>
@@ -33,10 +33,10 @@
     <main id="list" class="list" hidden></main>
     <main id="note" class="note" hidden></main>
     <main id="trace" class="trace" hidden>
-      <nav id="sides" class="switch" aria-label="Model or code" hidden></nav>
+      <nav id="beside" class="beside" aria-label="Contract" hidden></nav>
       <section id="verdict" class="verdict"></section>
       <section id="check" class="check" hidden></section>
-      <div id="pattern" class="pattern" hidden></div>
+      <div id="pattern" class="pattern" lang="" hidden></div>
       <div id="tl" class="tl"></div>
       <div class="scrub">
         <button id="pm" title="Previous marked step (Shift+←)" aria-label="Previous marked step">⇤</button>

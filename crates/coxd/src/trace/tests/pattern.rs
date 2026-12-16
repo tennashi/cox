@@ -72,38 +72,25 @@ fn the_page_is_told_a_run_in_plain_sentences() {
         "The answer was lost on the way, and the resend did the work again: 2 orders and 2 \
          receipt emails."
     );
-    let told: Vec<String> = pattern
-        .blocks
-        .iter()
-        .flat_map(|block| {
-            let moments = block.moments.iter().map(|moment| {
-                let time = moment.time.as_deref().unwrap_or_default();
-                let waited = moment.waited.as_deref().unwrap_or("-");
-                format!("{} {time} ({waited}) {}", moment.step, moment.says)
-            });
-            std::iter::once(format!("{}: {}", block.title, block.ended)).chain(moments)
-        })
-        .collect();
     assert_eq!(
-        told,
+        crate::pattern::lines(&pattern.figure),
         [
-            "1st send: No answer; gave up after 10 s",
-            "1 0 ms (-) Sends the request",
-            "2 3 ms (-) Does the work",
-            "3 5 ms (-) The answer is lost on the way, and orders-api does not see it",
-            "4 10000 ms (10 s) Gives up after 10 s with no answer",
-            "2nd send: Answered after 6 ms",
-            "5 10000 ms (-) Sends the same request again",
-            "6 10003 ms (-) Does the work again",
-            "7 10006 ms (-) Reads the answer",
+            "1 0 ms: Sends the request",
+            "2 3 ms: Runs `POST /orders` = 1 order, 1 receipt email",
+            "3 5 ms: The answer is lost on the way (orders-api: Sees no disconnect, and takes \
+             the answer for delivered [server.dedup.when])",
+            "... 10 s later",
+            "4-5 10 s: Times out.  [client.timeout]Sends it again by hand, with the same body \
+             [person.retry_on_error]",
+            "6 10.003 s: !Runs `POST /orders` again (why: orders-api takes the answer of step 2 \
+             for delivered, and gives again only one that it saw was not. [server.dedup.when]) = \
+             !2 orders, !2 receipt emails",
+            "7 10.006 s: Reads the answer",
+            "What Shop sees: An answer: it was done, once",
+            "What orders-api holds: !2 orders, 2 receipt emails (1 too many)",
         ]
     );
-    let last = pattern.blocks[1].moments[2].knows.as_ref().unwrap();
-    assert_eq!(
-        (last.client.as_str(), last.truth.as_str(), last.differs),
-        ("It was done once", "2 orders and 2 receipt emails", true)
-    );
-    // Each step of the pattern's page is the timeline's of that number.
+    // Each step of the figure is the timeline's of that number.
     assert_eq!(trace.steps[3].note.as_deref(), Some("the Wi-Fi dropped"));
 }
 
@@ -136,39 +123,10 @@ fn a_run_of_two_intents_is_told_by_what_each_got() {
     );
 }
 
-/// Why the server did each thing, by the contract's rules, and what the
-/// run says of each property.
+/// What the run says of each property, and where the code did something
+/// else than the contract's rules, what those have it do.
 #[test]
-fn the_page_is_told_why_the_server_did_what_it_did_and_what_that_breaks() {
-    let whys = |run: &str| -> Vec<(usize, String, Vec<&'static str>, bool)> {
-        let pattern = drawn(run).pattern.unwrap();
-        let moments = pattern.blocks.into_iter().flat_map(|block| block.moments);
-        moments
-            .filter_map(|moment| {
-                let why = moment.why?;
-                Some((moment.step, why.says, why.vars, why.parts))
-            })
-            .collect()
-    };
-    assert_eq!(
-        whys(DONE_AGAIN),
-        [
-            (
-                2,
-                "orders-api kept no answer yet.".to_owned(),
-                Vec::new(),
-                false
-            ),
-            (
-                6,
-                "orders-api takes the answer of step 2 for delivered, and gives again only one \
-                 that it saw was not."
-                    .to_owned(),
-                vec!["server.dedup.when"],
-                false
-            ),
-        ]
-    );
+fn the_page_is_told_what_a_run_breaks_and_where_the_code_parts_from_the_rules() {
     let pattern = drawn(DONE_AGAIN).pattern.unwrap();
     let properties = pattern.properties.iter().map(|property| {
         let scenario = property.scenario.unwrap_or("-");
@@ -188,16 +146,29 @@ fn the_page_is_told_why_the_server_did_what_it_did_and_what_that_breaks() {
         ]
     );
 
+    assert_eq!(pattern.parted, []);
+
     // A server that saw the client gone, and does the work again.
     let parts = edited(DONE_AGAIN, |run| {
         run["events"][2]["how"] = json!("closed");
     });
-    let (step, says, _, parts) = whys(&parts).pop().unwrap();
-    assert_eq!((step, parts), (6, true));
+    let pattern = drawn(&parts).pattern.unwrap();
+    let parted = pattern.parted.iter();
+    let parted: Vec<(usize, &str)> = parted.map(|one| (one.step, one.says.as_str())).collect();
     assert_eq!(
-        says,
-        "By the contract, orders-api gives the answer it kept here. The answer of step 2 has the \
-         same body, and was not delivered."
+        parted,
+        [(
+            6,
+            "By the contract, orders-api gives the answer it kept here. The answer of step 2 has \
+             the same body, and was not delivered."
+        )]
+    );
+    let lines = crate::pattern::lines(&pattern.figure);
+    assert_eq!(
+        lines[5],
+        "6 10.003 s: !Runs `POST /orders` again = !2 orders, !2 receipt emails; by the contract: \
+         Gives the answer it kept, and runs nothing (why: The answer of step 2 has the same body, \
+         and was not delivered. [server.dedup.match_by]) = 1 order, 1 receipt email"
     );
 }
 
@@ -701,4 +672,53 @@ fn a_run_is_told_with_both_sides_of_its_scenario() {
 
     project.write("traces/order.json", ORDER);
     assert_eq!(beside("order", None).0, None);
+}
+
+/// A run leads back to where its contract's page shows it: by what it
+/// breaks, or the question that the model answered with it, and else by
+/// the first property that is tried with what happened.
+#[test]
+fn a_run_leads_back_to_its_property_and_scenario() {
+    let project = with(DONE_AGAIN);
+    let beside = |run: &str| {
+        project.write("traces/run.json", run);
+        let told = serde_json::to_value(told(&project.0, "run", None)).unwrap();
+        assert_eq!(told["trace"]["pattern"]["name"], "Idempotent retry");
+        told["beside"].clone()
+    };
+    assert_eq!(
+        beside(DONE_AGAIN),
+        json!({
+            "contract": "place-order",
+            "property": "no-duplicate-order",
+            "scenario": "answer-lost-silent",
+            "href": "cox://contract/#place-order:no-duplicate-order.answer-lost-silent",
+        })
+    );
+    let at = |run: &str| beside(run)["href"].clone();
+    let runs: BTreeMap<String, String> = crate::pattern::of_code(PLACE_ORDER, PLACE_ORDER)
+        .into_iter()
+        .chain(crate::pattern::of_model(PLACE_ORDER))
+        .collect();
+    for (run, href) in [
+        ("other-terminal", "no-dropped-order.other-terminal"),
+        ("request-lost", "no-duplicate-order.request-lost"),
+        (
+            "place-order-model-order-and-receipt-match-normal",
+            "order-and-receipt-match.normal",
+        ),
+    ] {
+        assert_eq!(
+            at(&runs[run]),
+            format!("cox://contract/#place-order:{href}")
+        );
+    }
+    // One that the model made of another contract is shown nowhere on it.
+    let old = edited(&runs["place-order-model-no-dropped-order-normal"], |run| {
+        run["about"]["tool"] = json!("Cox's model of idempotent-retry, of another contract");
+    });
+    assert_eq!(
+        beside(&old),
+        json!({ "contract": "place-order", "href": "cox://contract/#place-order" })
+    );
 }

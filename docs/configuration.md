@@ -2295,8 +2295,9 @@ The page reads from top to bottom. After the title comes whether the
 contract is all right now: that something is broken, that there are
 things to look at, or that nothing needs attention, which is said only
 when everything the contract names was checked and the evidence is of
-the code as it is now. Under it is a list of what to look at, in this
-order:
+the code as it is now. For a contract of a [pattern](#verification-patterns)
+it says how many of its properties are broken, or that all of them hold.
+Under it is a list of what to look at, in this order:
 
 | Kind | What it is |
 | --- | --- |
@@ -2312,15 +2313,14 @@ order:
 | Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, a file that a contract of a pattern rests on and does not watch, and a map that is not drawn or not whole. |
 
 Next is what the contract protects and how each case came out: the
-invariants, the decision table and the ways out, or for a contract of a
-pattern its properties, each with the scenarios that try it. "How this is
+invariants, the decision table and the ways out. "How this is
 formalised" is folded under that. It says what the states, the views,
-the events and the rules are and how each is told from a run, or what
-the pattern's model is asked. "Backing
+the events and the rules are and how each is told from a run. "Backing
 and watch" comes last, with the mutations, who writes the data, the
 files watched and the records. Choosing an item or a cell shows all that
 is told of it beside the page, or at its bottom on a narrow screen. Esc
-closes it.
+closes it. A contract of a pattern is shown by its properties instead:
+see [what the page shows of a pattern](#what-the-page-shows-of-a-pattern).
 
 The list of contracts says the same kinds in a few words each, from the
 contract's two files alone. It asks neither Git nor the map and reads no
@@ -2544,25 +2544,20 @@ can tell which intent made it. A run written by hand shows nothing of
 the code. `at`, `note` and
 `see` are as in any trace. A history of a run is the same in JSON
 Lines: a header with `run_of`, then an event a line. The Traces page
-draws a run as its sends, in plain sentences, with why the server did
-each thing by the contract's rules, and where it did something else. The
-timeline is a button away.
-
-The Contracts page shows a contract of a pattern by its properties: how
-each stands, and under it each scenario that tries it, with what it
-rests on, what the rules, the model and the code came to, and what to
-change. The model's specification, with what is asked of it, and the
-contract's file are folded under "How this is formalised".
+draws a run as the same figure as the Contracts page, with why the
+server did each thing by the contract's rules, and where it did
+something else. The timeline is a button away. Above the run is the
+contract, the property and the scenario it is of, which on the stage
+opens the Contracts page there.
 
 The list of traces has a heading for each contract of a pattern that has
 runs, and under it a row for each scenario they are of, with two results
 side by side: `Model`, whether the contract's rules keep the properties
-there, and `Code`, whether what was built does. Above a run is a switch
-between the same two.
+there, and `Code`, whether what was built does.
 
 A run whose `about.source` is `model_check` is the model's,
 and any other is the code's. Several runs of one side give the strictest
-result, and the switch lists them. The result is the run's verdict, or
+result, and the row says how many there are. The result is the run's verdict, or
 its check's where that is stricter, and `~`, inconclusive, when neither
 can tell. A word beside a side says what to know of it:
 
@@ -2654,6 +2649,54 @@ went.
 
 What the pattern leaves out: two requests handled at the same time, and
 a server that refuses.
+
+#### What the page shows of a pattern
+
+The Contracts page shows a contract of a pattern from what is to hold to
+what it rests on. After the conclusion and what there is to look at,
+each a link to its scenario with what to do there in a few words, come:
+
+- "Properties to keep". Each property says how it stands, and opens with
+  what is measured of it and its scenarios, the worst first. A scenario
+  shows its run as a figure of the client, the network and the server,
+  with a switch between the test of the real code and the model's
+  example, and where the code did something else than the rules, the two
+  beside each other. Under the figure is the combination of switches that
+  keeps the property or breaks it, and what to change. The change named
+  is the fewest switches that keep the property and break no other.
+  "Details" has what the test put in and where the real code met it, the
+  mutations with what they changed, and what the model was asked.
+- "The world outside and the mechanism": each switch of `world` with the
+  value it has, the values it can have, the lines of code it was read
+  from as they are now, and whether a change of them is noticed. `Not
+  watched` is a file that no path of `paths` has, `No source` a switch
+  with no `at`.
+- "What was run", from `grounding.ran_with`.
+- "All checks", a row for each scenario with its test, its mutations and
+  its model, "Contract and model sources", and the writers, the files
+  watched and the records.
+
+A small box such as `when: undelivered_only` beside a sentence is a
+switch it rests on: choosing it goes to where the switch is told, and
+pointing at it marks each place that rests on the same.
+
+Lines of code are read when the page asks, from files of the project
+alone: a path or a link that leaves the project's folder is said not to
+be read. A long range is cut to 60 lines around the text its `has`
+names. When the lines no longer have that text, the page says so beside
+them, and what rests on them is out of date.
+
+The address says what is shown, so a link can name it:
+
+| Address | What it opens |
+| --- | --- |
+| `cox://contract/#<contract>` | The contract. |
+| `cox://contract/#<contract>:<property>` | The property, at its worst scenario. |
+| `cox://contract/#<contract>:<property>.<scenario>` | The property at that scenario, as in `#place-order:no-duplicate-order.answer-lost-silent`. |
+| `cox://contract/#<contract>:world.<switch>` | The switch, as in `#place-order:world.server.dedup.when`. |
+
+On the phone the page shows the same, and the paths, the runs and the
+other pages it names are text, not links.
 
 ### Plugins
 

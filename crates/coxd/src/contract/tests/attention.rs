@@ -57,7 +57,7 @@ fn a_contract_whose_every_property_holds_now_needs_nothing() {
     let (_, project) = clean();
     let contract = project.drawn("place-order");
     assert_eq!(told_of(&contract), Vec::<String>::new());
-    assert_eq!(contract.headline.says, "Nothing needs attention");
+    assert_eq!(contract.headline.says, "All 3 properties hold");
     let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {
         panic!("it reads");
     };

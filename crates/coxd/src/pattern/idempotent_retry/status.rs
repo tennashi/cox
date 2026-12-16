@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::declared::{Declared, Keeps, Property};
 use super::drawn::{Finding, Told, Why};
+use super::figure::Figure;
 use super::model::{MODEL, searches, together};
 use super::run::Run;
 use super::scenario::{Meets, Play, Scenario, Send};
@@ -32,7 +33,7 @@ pub enum Status {
 }
 
 /// A property of the contract, and how it stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub id: String,
     /// As the contract says it.
@@ -42,34 +43,30 @@ pub struct Standing {
     pub status: Status,
     /// What the model said of all that may go wrong at once, when it was
     /// asked that: it is once no scenario alone breaks the property.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub together: Option<Model>,
     pub scenarios: Vec<OfScenario>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfScenario {
     /// As a check names it, or the property where what happened is no
     /// scenario it is tried with.
     pub target: String,
     /// None for what is no scenario of the property, and broke it.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<&'static str>,
     pub name: String,
     /// The switches the scenario is there by, as `client.timeout`.
     pub vars: Vec<&'static str>,
     pub status: Status,
     /// What the property counts came to, as `2 orders`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub made: Option<String>,
+    /// The same beside what it was to be, as `2 orders (expected 1)`.
+    pub against: Option<String>,
     /// Each way to run it that was not run.
-    pub missing: Vec<String>,
+    pub missing: Vec<Missing>,
     /// Why it is not verified, when no run says.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub why_not: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub because: Option<Why>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<Fix>,
     /// Whether the contract's own rules keep it.
     pub rules: Judged,
@@ -78,15 +75,23 @@ pub struct OfScenario {
     pub runs: Vec<OfCode>,
 }
 
+/// A way to run a scenario that was not run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    /// What its run would be called.
+    pub says: String,
+    /// The same beside the scenario's name.
+    pub short: &'static str,
+}
+
 /// What to change when a scenario is broken.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fix {
     pub target: Target,
     pub says: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Rules,
     Code,
@@ -95,8 +100,7 @@ pub enum Target {
 }
 
 /// What the model said of a scenario of a property.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Model {
     NotRun,
     /// The run is of the contract as it was before it changed.
@@ -112,7 +116,7 @@ pub enum Model {
 }
 
 /// A run of the code, for one property.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfCode {
     /// As `show_trace` takes it.
     pub trace: String,
@@ -120,19 +124,21 @@ pub struct OfCode {
     pub is: Judged,
     pub reason: String,
     pub made: String,
+    pub against: String,
     /// It did something else than the contract's rules somewhere.
     pub parts: bool,
     pub evidence: Proven,
 }
 
 /// Whether the evidence of a run stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "is", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proven {
     Fresh,
     /// What it rests on changed since, or whether it did is not known.
     Stale {
         why: String,
+        /// The files that changed, where that is why.
+        files: Vec<String>,
     },
     /// It was not checked, or not since it changed.
     None,
@@ -150,6 +156,8 @@ pub(crate) struct Ran {
     /// Neither it nor the contract changed after it was checked.
     pub stands: bool,
     pub told: Told,
+    /// The run under each property of the contract, in its order.
+    pub figures: Vec<Figure>,
 }
 
 /// What made a run.
@@ -185,6 +193,33 @@ pub(crate) fn standings(
         .collect()
 }
 
+/// What the rules of `declared` come to for its property at `place` in
+/// `scenario`: the worst of every way to play it.
+pub(super) fn by_rules(declared: &Declared, place: usize, scenario: Scenario) -> Option<Finding> {
+    let world = &declared.world;
+    let property = declared.properties.get(place)?;
+    let mut plays = scenario.plays(world);
+    if matches!(property.keeps, Keeps::Matches { .. }) && !world.server.same_tx.is {
+        plays.push(Play {
+            scenario,
+            twice: false,
+            sends: vec![Send {
+                intent: 1,
+                from: 1,
+                at: None,
+                meets: Meets::Stop {
+                    wrote: property.stops_after(),
+                },
+            }],
+        });
+    }
+    let runs = plays.iter().filter_map(|play| {
+        let mut told = Run::by_rules(declared, play).told_beside();
+        (place < told.each.len()).then(|| told.each.swap_remove(place))
+    });
+    runs.min_by_key(|finding| finding.verdict.is.leniency())
+}
+
 /// A run of the code, beside what it says of a property.
 struct Shown<'s> {
     ran: &'s Ran,
@@ -195,7 +230,7 @@ struct Shown<'s> {
 /// What the runs of the code verify of a scenario.
 struct Seen {
     status: Status,
-    missing: Vec<String>,
+    missing: Vec<Missing>,
     why_not: Option<String>,
 }
 
@@ -261,6 +296,7 @@ impl<'s> Of<'s> {
             is: finding.verdict.is,
             reason: finding.verdict.reason.clone(),
             made: finding.verdict.made.clone(),
+            against: finding.verdict.against.clone(),
             parts: ran.told.parts,
             evidence: match ran.by {
                 By::Hand => Proven::ByHand,
@@ -296,39 +332,11 @@ impl<'s> Of<'s> {
         old.map_or(Model::NotRun, |trace| Model::Old { trace })
     }
 
-    /// What the contract's own rules come to in `scenario`: the worst of
-    /// every way to play it.
-    fn rules(&self, scenario: Scenario, plays: &[Play]) -> Option<Finding> {
-        let world = &self.declared.world;
-        let stops =
-            matches!(self.property.keeps, Keeps::Matches { .. }) && !world.server.same_tx.is;
-        let stopped = Play {
-            scenario,
-            twice: false,
-            sends: vec![Send {
-                intent: 1,
-                from: 1,
-                at: None,
-                meets: Meets::Stop {
-                    wrote: self.property.stops_after(),
-                },
-            }],
-        };
-        let runs = plays
-            .iter()
-            .chain(stops.then_some(&stopped))
-            .map(|play| Run::by_rules(self.declared, play).told_beside());
-        runs.filter_map(|mut told| {
-            (self.place < told.each.len()).then(|| told.each.swap_remove(self.place))
-        })
-        .min_by_key(|finding| finding.verdict.is.leniency())
-    }
-
     fn scenario(&self, scenario: Scenario) -> OfScenario {
         let target = self.property.target(scenario);
         let plays = scenario.plays(&self.declared.world);
-        let rules = self.rules(scenario, &plays);
-        let by_rules = rules
+        let rules = by_rules(self.declared, self.place, scenario);
+        let broken_by = rules
             .as_ref()
             .filter(|rules| rules.verdict.is == Judged::NonConformant);
         let mut runs: Vec<Shown<'_>> = self
@@ -346,9 +354,9 @@ impl<'s> Of<'s> {
         let with = |is| counted.iter().copied().filter(move |run| run.code.is == is);
         let broken = with(Judged::NonConformant).next();
         let parted = with(Judged::Conformant).find(|run| run.code.parts);
-        let parted = parted.filter(|_| by_rules.is_some());
+        let parted = parted.filter(|_| broken_by.is_some());
         let mut seen = Seen::default();
-        let (status, fix) = match (broken, by_rules, parted) {
+        let (status, fix) = match (broken, broken_by, parted) {
             (Some(_), Some(_), _) | (None, Some(_), None) => (Status::Broken, Some(Target::Rules)),
             (Some(_), None, _) => (Status::Broken, Some(Target::Code)),
             (None, Some(_), Some(_)) => (Status::Mismatch, Some(Target::Either)),
@@ -361,7 +369,7 @@ impl<'s> Of<'s> {
         // something they do not.
         let decides = broken.or(parted).map(|run| run.finding);
         let decides = decides
-            .or(by_rules)
+            .or(broken_by)
             .or_else(|| with(Judged::Conformant).next().map(|run| run.finding));
         let searches = searches(self.declared);
         let search = searches.iter().find(|search| search.target() == target);
@@ -371,6 +379,7 @@ impl<'s> Of<'s> {
             vars: scenario.vars().iter().map(|var| var.key()).collect(),
             status,
             made: decides.map(|finding| finding.verdict.made.clone()),
+            against: decides.map(|finding| finding.verdict.against.clone()),
             missing: seen.missing,
             why_not: seen.why_not,
             because: (decides.or(rules.as_ref())).and_then(|finding| finding.because.clone()),
@@ -402,7 +411,10 @@ impl<'s> Of<'s> {
             } else if has(|evidence| matches!(evidence, Proven::Stale { .. })) {
                 Status::Stale
             } else {
-                seen.missing.push(play.title(self.declared));
+                seen.missing.push(Missing {
+                    says: play.title(self.declared),
+                    short: play.times(),
+                });
                 if let Some(run) = of_play.first() {
                     seen.why_not = Some(format!(
                         "{} holds, and no check of it is in the evidence: run `cox --check` on it.",
@@ -450,6 +462,7 @@ impl<'s> Of<'s> {
                 vars: Vec::new(),
                 status: Status::Broken,
                 made: Some(finding.verdict.made.clone()),
+                against: Some(finding.verdict.against.clone()),
                 missing: Vec::new(),
                 why_not: None,
                 because: finding.because.clone(),
@@ -485,6 +498,7 @@ impl<'s> Of<'s> {
             vars: Vec::new(),
             status: Status::Broken,
             made: Some(finding.verdict.made.clone()),
+            against: Some(finding.verdict.against.clone()),
             missing: Vec::new(),
             why_not: None,
             because: finding.because.clone(),

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::declared::{Declared, Fault, Keeps};
+use super::declared::{Declared, Fault, Keeps, World};
 use super::rule::{Decision, Request, Rule, Time, apart};
 use super::scenario::{Meets, Play, Scenario};
 use super::words::{Words, capitalized, listed};
@@ -240,6 +240,9 @@ pub(crate) struct Verdict {
     pub at: Option<usize>,
     /// What the property counts, as `2 orders`.
     pub made: String,
+    /// The same beside what it was to be, where it was not that, as
+    /// `2 orders (expected 1)`.
+    pub against: String,
 }
 
 #[derive(Deserialize)]
@@ -467,7 +470,7 @@ impl<'d> Run<'d> {
     }
 
     fn work_out(&mut self) {
-        self.ruled = self.ruled();
+        self.ruled = self.ruled_by(&self.declared.world);
         self.met = self.met();
     }
 
@@ -504,9 +507,9 @@ impl<'d> Run<'d> {
         first.unwrap_or(of)
     }
 
-    /// Reads the requests beside the contract's rules.
-    fn ruled(&self) -> Vec<Ruled> {
-        let mut rule = Rule::of(&self.declared.world);
+    /// Reads the requests beside the rules of `world`.
+    pub(super) fn ruled_by(&self, world: &World) -> Vec<Ruled> {
+        let mut rule = Rule::of(world);
         let mut ruled = Vec::new();
         let body = |n: u32| match &self.events[self.send(n).at].is {
             Is::Sent { body, .. } => body.as_deref(),
@@ -787,6 +790,29 @@ impl<'d> Run<'d> {
             .collect()
     }
 
+    /// What was made of the effect `of`, and the same beside what was due
+    /// when the property `is` broken by it.
+    fn made_of(&self, keeps: Keeps, of: usize, is: Judged) -> (String, String) {
+        let effects = self.declared.effects();
+        let made = self.made();
+        let intents = self.intents().len();
+        let due = u32::try_from(intents).unwrap_or(u32::MAX);
+        let due = self.declared.amounts()[of].saturating_mul(due);
+        let count = effects[of].counted(made[of]);
+        let apart = is == Judged::NonConformant && made[of] != due;
+        let expected = format!("{count} (expected {due})");
+        let told = match keeps {
+            Keeps::Matches { per, .. } => listed([effects[per].counted(made[per]), count]),
+            _ if intents == 1 => count,
+            _ => format!("{count} for {intents} intents"),
+        };
+        let against = match keeps {
+            Keeps::AtMostOnce | Keeps::OnceAcknowledged if apart => expected,
+            _ => told.clone(),
+        };
+        (told, against)
+    }
+
     fn verdict(&self, keeps: Keeps, of: usize) -> Verdict {
         let words = Words::of(self.declared);
         let effects = self.declared.effects();
@@ -794,17 +820,15 @@ impl<'d> Run<'d> {
         let made = self.made();
         let intents = self.intents().len();
         let one = intents == 1;
-        let verdict = |is, reason, at| Verdict {
-            is,
-            reason,
-            at,
-            made: match keeps {
-                Keeps::Matches { per, .. } => {
-                    listed([effects[per].counted(made[per]), effect.counted(made[of])])
-                }
-                _ if one => effect.counted(made[of]),
-                _ => format!("{} for {intents} intents", effect.counted(made[of])),
-            },
+        let verdict = |is, reason, at| {
+            let (made, against) = self.made_of(keeps, of, is);
+            Verdict {
+                is,
+                reason,
+                at,
+                made,
+                against,
+            }
         };
         let held = |reason: String| match self.unfinished(&words) {
             Some(why) => verdict(Judged::Inconclusive, why, None),

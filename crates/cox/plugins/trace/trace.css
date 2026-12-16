@@ -437,35 +437,23 @@ a.side:hover {
   border-color: currentColor;
   text-decoration: none;
 }
-.side.v-conformant,
-.switch .v-conformant .g {
-  color: var(--ok);
-}
-.side.v-non_conformant,
-.switch .v-non_conformant .g {
-  color: var(--failed);
-}
-.side.v-inconclusive,
-.switch .v-inconclusive .g {
-  color: var(--unknown);
-}
 .side.v-conformant {
   background: var(--ok-tint);
+  color: var(--ok);
 }
 .side.v-non_conformant {
   background: var(--failed-tint);
+  color: var(--failed);
 }
 .side.v-inconclusive {
   background: var(--unknown-fill);
+  color: var(--unknown);
 }
 .side.missing,
 .side.out {
   color: var(--dim);
   border-style: dashed;
   background: none;
-}
-.switch .out .g {
-  color: var(--dim);
 }
 
 .list .empty {
@@ -524,86 +512,25 @@ a.side:hover {
   min-height: 0;
   display: grid;
   grid-template:
-    "switch switch" auto
+    "beside beside" auto
     "verdict verdict" auto
     "check check" auto
     "tl detail" minmax(0, 1fr)
     "scrub detail" auto / minmax(0, 1fr) 384px;
 }
-/* The switch between the model and the code, the two sides of the
-   scenario a run of a pattern is of, and under it the runs of the side shown,
-   when it has several. */
-.switch {
-  grid-area: switch;
-  background: var(--surface);
+
+/* The way back to the contract the trace is a run of. */
+.beside {
+  grid-area: beside;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
-}
-.tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-.tab {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 1px 14px;
-  padding: 8px 14px 6px;
-  border-bottom: 2px solid transparent;
   color: var(--dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
-.tab + .tab {
-  border-left: 1px solid var(--border);
-}
-a.tab:focus-visible {
-  outline-offset: -2px;
-}
-a.tab:hover {
-  background: var(--hover);
-  text-decoration: none;
-}
-.tab .whose {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.tab b {
-  font-weight: 600;
-}
-.tab .of,
-.tab .word {
+.beside .sep {
+  margin: 0 6px;
   color: var(--faint);
-  font-size: 12px;
-}
-.tab .result {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-}
-.tab[aria-current] {
-  border-bottom-color: var(--accent);
-  color: var(--foreground);
-}
-.choices {
-  max-height: min(112px, 20vh);
-  overflow-y: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 18px;
-  padding: 5px 14px;
-  border-top: 1px solid var(--border);
-}
-.choice {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 2px 0;
-  border-bottom: 2px solid transparent;
-  color: var(--link);
-  font-size: 12px;
-}
-.choice[aria-current] {
-  border-bottom-color: var(--accent);
-  color: var(--foreground);
 }
 .verdict {
   grid-area: verdict;
@@ -652,8 +579,8 @@ a.tab:hover {
   color: var(--dim);
 }
 
-/* A trace drawn by the view of its pattern: under what is judged of it,
-   the view in place of the timeline and the detail, all of it one page
+/* A run of a pattern drawn as its figure: under what is judged of it,
+   the figure in place of the timeline and the detail, all of it one page
    that scrolls, opened by what happened in a sentence. */
 .trace.patterned {
   display: block;
@@ -662,6 +589,14 @@ a.tab:hover {
 }
 .trace.patterned > :is(.tl, .scrub, .detail) {
   display: none;
+}
+.patterned .beside {
+  padding: 12px 20px 0;
+  border: 0;
+}
+.patterned .pattern {
+  max-width: 1040px;
+  padding: 14px 20px 48px;
 }
 .patterned .verdict {
   flex-wrap: wrap;
@@ -1626,8 +1561,14 @@ span.see {
   .views button {
     padding: 3px 0;
   }
+  .patterned .beside {
+    padding: 10px 10px 0;
+  }
   .patterned .verdict {
     padding: 12px 10px 10px;
+  }
+  .patterned .pattern {
+    padding: 12px 10px 32px;
   }
   .patterned .headline {
     font-size: 17px;
@@ -1645,17 +1586,6 @@ span.see {
   .side {
     padding: 8px 10px;
   }
-  .tab {
-    padding: 9px 12px 7px;
-  }
-  .choices {
-    flex-flow: column nowrap;
-    padding: 4px 12px;
-  }
-  .choice {
-    align-self: flex-start;
-    padding: 7px 0 5px;
-  }
   .item .meta {
     text-align: left;
     white-space: normal;
@@ -1665,7 +1595,7 @@ span.see {
     overflow: hidden;
     padding-bottom: 54px;
     grid-template:
-      "switch" auto
+      "beside" auto
       "verdict" auto
       "check" auto
       "tl" minmax(0, 1fr)

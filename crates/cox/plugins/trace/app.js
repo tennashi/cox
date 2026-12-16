@@ -5,12 +5,10 @@
 // `cox://api/trace/<name>`, read again every few seconds, and judges
 // nothing of it.
 //
-// A trace that is a run of a pattern is drawn first by the view made for
-// that pattern, and the bar switches between it and the timeline.
-//
-// A run of a pattern is told with the others of its scenario, the model's
-// and the code's, and a switch above it leads from one to the other,
-// each by its own hash.
+// A trace that is a run of a pattern is drawn first as the figure the
+// Contracts page has of it, and the bar switches between that and the
+// timeline. A line above it leads back to the contract, at the scenario
+// the run is of.
 //
 // Where the page is, is its hash: `#` the list, `#<name>` a trace, at the
 // step its verdict is said of, else its start, and `#<name>:<n>` at step
@@ -24,14 +22,8 @@
 
 import * as detail from "./detail.js";
 import * as list from "./list.js";
-import * as retry from "./retry.js";
-import * as sides from "./sides.js";
+import * as run from "./run.js";
 import * as timeline from "./timeline.js";
-
-// The view made for each pattern, by the pattern's id.
-const VIEWS = {
-  "idempotent-retry": retry,
-};
 
 const onStage = location.protocol === "cox:";
 const SOURCE = onStage ? "cox://api/trace" : new URL("api/trace", location.href).href;
@@ -72,12 +64,9 @@ let tag = null;
 let lastText = null;
 // The step chosen of the trace drawn.
 let step = 0;
-// The view of its pattern while that is what is looked at, else null: the
+// Whether the figure of its pattern is what is looked at, not the
 // timeline.
-let view = null;
-// Whether the trace gone to is to be drawn as the timeline, as the one
-// it was switched from was.
-let asTimelineStill = false;
+let figured = false;
 
 function address(name, asks) {
   const path = name === null ? SOURCE : `${SOURCE}/${encodeURIComponent(name)}`;
@@ -92,28 +81,34 @@ const last = () => told.trace.steps.length - 1;
 const opening = () =>
   [told.trace.verdict?.at, told.trace.check?.at].find((at) => Number.isInteger(at)) ?? 0;
 
-const viewMade = (trace) => VIEWS[trace.pattern?.id] ?? null;
-
-// Looks at the trace by `next`, the view of its pattern, or by the
-// timeline.
-function look(next) {
-  view = next;
-  views.hidden = !viewMade(told.trace);
-  patternAt.hidden = !view;
-  traceAt.classList.toggle("patterned", Boolean(view));
-  asPattern.textContent = told.trace.pattern?.name ?? "";
-  asPattern.setAttribute("aria-pressed", String(Boolean(view)));
-  asTimeline.setAttribute("aria-pressed", String(!view));
-  detail.head(told, choose, view && told.trace.pattern.headline);
+// Looks at the trace as the figure of its pattern, or by the timeline.
+function look(asFigure) {
+  const { pattern } = told.trace;
+  figured = asFigure;
+  views.hidden = !pattern;
+  patternAt.hidden = !figured;
+  traceAt.classList.toggle("patterned", figured);
+  asPattern.textContent = pattern?.name ?? "";
+  asPattern.setAttribute("aria-pressed", String(figured));
+  asTimeline.setAttribute("aria-pressed", String(!figured));
+  detail.head(told, choose, figured ? pattern.headline : null);
+  if (figured) drawFigure(pattern.figure);
 }
 
-// Chooses step `n`, and scrolls the pattern's view to it unless `reveal`
-// is false.
+// A run read again as its file changes keeps the place of the keyboard.
+function drawFigure(figure) {
+  const focused = patternAt.contains(document.activeElement) ? document.activeElement.dataset.step : null;
+  patternAt.replaceChildren(run.figure(figure, { pick: choose }));
+  if (focused) patternAt.querySelector(`[data-step="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+// Chooses step `n`, and scrolls the figure to it unless `reveal` is
+// false.
 function choose(n, reveal = true) {
   if (told?.state !== "drawn") return;
   step = Math.max(0, Math.min(last(), n));
   timeline.select(step);
-  view?.select(step, reveal);
+  if (figured) run.select(patternAt, step, reveal);
   detail.show(told, step);
   slider.value = String(step);
   count.textContent = `${step} / ${last()}`;
@@ -140,19 +135,17 @@ function shown(json, again) {
   }
   list.hide();
   traceAt.hidden = false;
-  // A trace opens by the view of its pattern; one read again as its file
-  // changes stays as it is looked at, and keeps the step, as far as it
-  // still has it.
-  sides.draw(json.beside, json.name);
-  look((again && !view) || asTimelineStill ? null : viewMade(json.trace));
-  asTimelineStill = false;
+  detail.beside(json.beside);
+  // A trace opens as the figure of its pattern; one read again as its
+  // file changes stays as it is looked at, and keeps the step, as far as
+  // it still has it.
+  look(Boolean(json.trace.pattern) && (!again || figured));
   slider.max = String(last());
   timeline.draw(json.trace);
-  view?.draw(json.trace, choose);
-  if (view) traceAt.scrollTop = again ? scrolled : 0;
+  if (figured) traceAt.scrollTop = again ? scrolled : 0;
   const at = again ? step : (place.step ?? opening());
-  // The pattern's view opens at its top, which says what happened, but
-  // for a step that was asked for.
+  // The figure opens at the top, which says what happened, but for a
+  // step that was asked for.
   choose(at, !again && at !== opening());
 }
 
@@ -197,9 +190,6 @@ function go() {
   const moved = next.name !== place.name;
   place = next;
   if (moved) {
-    // One gone to before the last was drawn keeps what that one was to be.
-    if (told) asTimelineStill = told.state === "drawn" && Boolean(viewMade(told.trace)) && !view;
-    asTimelineStill &&= sides.leadsTo(next.name);
     told = null;
     tag = null;
     lastText = null;
@@ -213,12 +203,11 @@ addEventListener("hashchange", go);
 
 timeline.onPick((n) => choose(n));
 asPattern.addEventListener("click", () => {
-  look(viewMade(told.trace));
-  view.draw(told.trace, choose);
+  look(true);
   choose(step);
 });
 asTimeline.addEventListener("click", () => {
-  look(null);
+  look(false);
   choose(step);
 });
 slider.addEventListener("input", () => choose(Number(slider.value)));

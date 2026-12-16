@@ -2,9 +2,12 @@
 //! scenarios, what is sent in each, and what its own rules come to. The
 //! runs of the real Quint are held to the same rules.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 use super::declared::{Declared, read};
+use super::figure::{Card, Figure, Part, Row};
 use super::model::{Finds, Itf, searches, together};
 use super::run::{Cut, How, Is, Run};
 use super::scenario::Scenario;
@@ -399,4 +402,59 @@ fn a_run_of_the_model_is_of_the_switches_it_was_made_by() {
     assert_eq!(tools(&with(&[])), before);
     let turned = tools(&with(&[("/server/dedup/window", json!("40s"))]));
     assert!(turned.iter().all(|tool| !before.contains(tool)));
+}
+
+/// `figure` as its page writes it, a line for each row: the step, the
+/// time and what happened, with the switches told after it, why, and the
+/// counts, of which `!` says what is wrong.
+pub(crate) fn lines(figure: &Figure) -> Vec<String> {
+    fn parts(all: &[Part]) -> String {
+        let part = |part: &Part| match part.vars.as_slice() {
+            [] => part.text.clone(),
+            vars => format!("{} [{}]", part.text, vars.join(", ")),
+        };
+        all.iter().map(part).collect()
+    }
+    fn card(card: &Card) -> String {
+        let wrong = |over: bool| if over { "!" } else { "" };
+        let counts = card.counts.iter();
+        let counts = counts.map(|count| format!("{}{}", wrong(count.over), count.text));
+        let mut says = format!("{}{}", wrong(card.over), parts(&card.says));
+        if !card.why.is_empty() {
+            let label = card.label.as_deref().unwrap_or("why");
+            let _ = write!(says, " ({label}: {})", parts(&card.why));
+        }
+        if !card.counts.is_empty() {
+            let _ = write!(says, " = {}", counts.collect::<Vec<_>>().join(", "));
+        }
+        says
+    }
+    let rows = figure.rows.iter().map(|row| match row {
+        Row::Intent { n, says } => format!("intent {n}: {}", parts(says)),
+        Row::Gap { says } => format!("... {says}"),
+        Row::Event(event) => {
+            let since = event.since.map(|since| format!("{since}-"));
+            let expected = event.expected.as_ref();
+            let expected = expected.map(|one| format!("; by the contract: {}", card(one)));
+            format!(
+                "{}{} {}: {}{}",
+                since.unwrap_or_default(),
+                event.step,
+                event.at,
+                card(&event.card),
+                expected.unwrap_or_default()
+            )
+        }
+    });
+    let ended = figure.ended.iter().map(|ended| {
+        let wrong = if ended.over { "!" } else { "" };
+        let note = ended.note.iter().map(|note| format!(" {note}"));
+        format!(
+            "{}: {wrong}{}{}",
+            ended.who,
+            ended.says,
+            note.collect::<String>()
+        )
+    });
+    rows.chain(ended).collect()
 }
