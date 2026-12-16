@@ -7,7 +7,7 @@
 // it `changed`, or where its `status` or `overdue` is not the cell
 // before's: that is the only comparison made here.
 
-import { MARKS, STATUS, el, markGlyph, markWord, named, runText, sentence } from "./detail.js";
+import { MARKS, STATUS, el, markGlyph, markWord, named, runText, sentence, timed } from "./detail.js";
 
 const scroller = document.getElementById("tl");
 const SVG = "http://www.w3.org/2000/svg";
@@ -67,14 +67,7 @@ function heads(steps) {
       const text = trace.unit && step.time.text.endsWith(` ${trace.unit}`)
         ? step.time.text.slice(0, -trace.unit.length - 1)
         : step.time.text;
-      // A zero-width space after the dash lets an interval break there;
-      // one after a date's `T` puts an RFC 3339 time under its date, and
-      // one before its fraction of a second keeps the seconds whole.
-      const broken = text
-        .replace("–", "–\u200b")
-        .replace(/(T\d\d:\d\d:\d\d)\./g, "$1\u200b.")
-        .replace(/(\d{4}-\d\d-\d\dT)/g, "$1\u200b");
-      const time = put(times, el("div", "time", broken), n);
+      const time = put(times, el("div", "time", timed(text)), n);
       time.title = step.time.text;
     });
     block.append(times);

@@ -103,6 +103,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
         "detail.js",
         include_bytes!("../../cox/plugins/trace/detail.js"),
     ),
+    (
+        "retry.js",
+        include_bytes!("../../cox/plugins/trace/retry.js"),
+    ),
+    (
+        "retry.css",
+        include_bytes!("../../cox/plugins/trace/retry.css"),
+    ),
 ];
 
 /// How a trace and a lens are written, as the agent is told when it names

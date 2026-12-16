@@ -5,6 +5,9 @@
 // `cox://api/trace/<name>`, read again every few seconds, and judges
 // nothing of it.
 //
+// A trace that is a run of a pattern is drawn first by the view made for
+// that pattern, and the bar switches between it and the timeline.
+//
 // Where the page is, is its hash: `#` the list, `#<name>` a trace, at the
 // step its verdict is said of, else its start, and `#<name>:<n>` at step
 // n, the name encoded. An agent's `show_trace` moves an open tab by
@@ -17,7 +20,13 @@
 
 import * as detail from "./detail.js";
 import * as list from "./list.js";
+import * as retry from "./retry.js";
 import * as timeline from "./timeline.js";
+
+// The view made for each pattern, by the pattern's id.
+const VIEWS = {
+  "idempotent-retry": retry,
+};
 
 const onStage = location.protocol === "cox:";
 const SOURCE = onStage ? "cox://api/trace" : new URL("api/trace", location.href).href;
@@ -25,6 +34,10 @@ const QUERY = onStage ? "" : location.search;
 const EVERY = 4000;
 
 const traceAt = document.getElementById("trace");
+const patternAt = document.getElementById("pattern");
+const views = document.getElementById("views");
+const asPattern = document.getElementById("as-pattern");
+const asTimeline = document.getElementById("as-timeline");
 const stale = document.getElementById("stale");
 const slider = document.getElementById("sl");
 const count = document.getElementById("ct");
@@ -54,6 +67,9 @@ let tag = null;
 let lastText = null;
 // The step chosen of the trace drawn.
 let step = 0;
+// The view of its pattern while that is what is looked at, else null: the
+// timeline.
+let view = null;
 
 function address(name, asks) {
   const path = name === null ? SOURCE : `${SOURCE}/${encodeURIComponent(name)}`;
@@ -68,10 +84,28 @@ const last = () => told.trace.steps.length - 1;
 const opening = () =>
   [told.trace.verdict?.at, told.trace.check?.at].find((at) => Number.isInteger(at)) ?? 0;
 
-function choose(n) {
+const viewMade = (trace) => VIEWS[trace.pattern?.id] ?? null;
+
+// Looks at the trace by `next`, the view of its pattern, or by the
+// timeline.
+function look(next) {
+  view = next;
+  views.hidden = !viewMade(told.trace);
+  patternAt.hidden = !view;
+  traceAt.classList.toggle("patterned", Boolean(view));
+  asPattern.textContent = told.trace.pattern?.name ?? "";
+  asPattern.setAttribute("aria-pressed", String(Boolean(view)));
+  asTimeline.setAttribute("aria-pressed", String(!view));
+  detail.head(told, choose, view && told.trace.pattern.headline);
+}
+
+// Chooses step `n`, and scrolls the pattern's view to it unless `reveal`
+// is false.
+function choose(n, reveal = true) {
   if (told?.state !== "drawn") return;
   step = Math.max(0, Math.min(last(), n));
   timeline.select(step);
+  view?.select(step, reveal);
   detail.show(told, step);
   slider.value = String(step);
   count.textContent = `${step} / ${last()}`;
@@ -86,26 +120,30 @@ function marked(from, by) {
 }
 
 function shown(json, again) {
+  const scrolled = traceAt.scrollTop;
   told = json;
   document.title = json.trace?.title ?? json.name ?? "Traces";
-  if (json.state === "listed") {
-    traceAt.hidden = true;
-    list.draw(json);
-    return;
-  }
   if (json.state !== "drawn") {
     traceAt.hidden = true;
-    list.note(json, place.name);
+    views.hidden = true;
+    if (json.state === "listed") list.draw(json);
+    else list.note(json, place.name);
     return;
   }
   list.hide();
   traceAt.hidden = false;
-  detail.head(json, choose);
+  // A trace opens by the view of its pattern; one read again as its file
+  // changes stays as it is looked at, and keeps the step, as far as it
+  // still has it.
+  look(again && !view ? null : viewMade(json.trace));
   slider.max = String(last());
   timeline.draw(json.trace);
-  // A trace read again as its file changes keeps the step, as far as it
-  // still has it.
-  choose(again ? step : (place.step ?? opening()));
+  view?.draw(json.trace, choose);
+  if (view) traceAt.scrollTop = again ? scrolled : 0;
+  const at = again ? step : (place.step ?? opening());
+  // The pattern's view opens at its top, which says what happened, but
+  // for a step that was asked for.
+  choose(at, !again && at !== opening());
 }
 
 // How many times the page asked: only the last ask's answer is drawn.
@@ -157,7 +195,16 @@ function go() {
 }
 addEventListener("hashchange", go);
 
-timeline.onPick(choose);
+timeline.onPick((n) => choose(n));
+asPattern.addEventListener("click", () => {
+  look(viewMade(told.trace));
+  view.draw(told.trace, choose);
+  choose(step);
+});
+asTimeline.addEventListener("click", () => {
+  look(null);
+  choose(step);
+});
 slider.addEventListener("input", () => choose(Number(slider.value)));
 document.getElementById("pv").addEventListener("click", () => choose(step - 1));
 document.getElementById("nx").addEventListener("click", () => choose(step + 1));

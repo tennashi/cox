@@ -30,6 +30,17 @@ export function named(text) {
   return made;
 }
 
+// A time with the places it may break at. A zero-width space after the
+// dash lets an interval break there; one after a date's `T` puts an RFC
+// 3339 time under its date, and one before its fraction of a second
+// keeps the seconds whole.
+export function timed(text) {
+  return text
+    .replace("–", "–\u200b")
+    .replace(/(T\d\d:\d\d:\d\d)\./g, "$1\u200b.")
+    .replace(/(\d{4}-\d\d-\d\dT)/g, "$1\u200b");
+}
+
 export const VERDICTS = {
   conformant: { glyph: "✓", word: "Conformant" },
   non_conformant: { glyph: "✗", word: "Non-conformant" },
@@ -174,8 +185,9 @@ export function bar(title, facts = []) {
 }
 
 // The bar and the banner of a trace: its verdict in a word, why, and
-// the way to the step it is said of.
-export function head(told, goTo) {
+// the way to the step it is said of. A view made for the trace's pattern
+// gives the `headline` it opens with, which stands in for why.
+export function head(told, goTo, headline = null) {
   const trace = told.trace;
   const said = trace.about ?? {};
   const commit = said.commit ? el("code", "", said.commit) : null;
@@ -187,8 +199,8 @@ export function head(told, goTo) {
   const reason = verdict
     ? verdict.reason
     : "The trace says none. That is not a pass: nothing was judged.";
-  const parts = [verdictChip(verdict?.is), el("span", "why", reason)];
-  if (verdict?.by) parts.push(el("span", "by", `judged by ${verdict.by}`));
+  const parts = [verdictChip(verdict?.is), headline ? el("h1", "headline", headline) : el("span", "why", reason)];
+  if (verdict?.by && !headline) parts.push(el("span", "by", `judged by ${verdict.by}`));
   if (Number.isInteger(verdict?.at)) {
     const go = el("button", "go", `Step ${verdict.at}`);
     go.title = "Go to the verdict's step";

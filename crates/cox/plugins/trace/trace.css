@@ -185,6 +185,29 @@ ol {
   color: var(--failed);
   font-size: 12px;
 }
+/* How a trace of a pattern is drawn: by the view made for it, or as the
+   timeline. The one it is drawn as is underlined. */
+.views {
+  flex: none;
+  display: flex;
+  align-self: stretch;
+  gap: 16px;
+  margin-right: 10px;
+}
+.views button {
+  display: flex;
+  align-items: center;
+  border-block: 2px solid transparent;
+  color: var(--link);
+}
+.views button:hover {
+  text-decoration: underline;
+}
+.views button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--foreground);
+  font-weight: 600;
+}
 
 /* A verdict, a word with its glyph: never a color alone, and an
    inconclusive one never the color of a pass. */
@@ -443,6 +466,35 @@ ol {
 }
 .verdict.v-none {
   color: var(--dim);
+}
+
+/* A trace drawn by the view of its pattern: under what is judged of it,
+   the view in place of the timeline and the detail, all of it one page
+   that scrolls, opened by what happened in a sentence. */
+.trace.patterned {
+  display: block;
+  overflow-y: auto;
+  padding-bottom: 0;
+}
+.trace.patterned > :is(.tl, .scrub, .detail) {
+  display: none;
+}
+.patterned .verdict {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  max-width: 1240px;
+  padding: 16px 20px 12px;
+  border: 0;
+  background: none;
+}
+.patterned .headline {
+  order: 1;
+  flex: 1 1 100%;
+  color: var(--foreground);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
 }
 
 /* The check against the contract, under the trace's own verdict: a
@@ -1371,6 +1423,30 @@ span.see {
   }
   .top .about {
     display: none;
+  }
+  .top:has(.views:not([hidden])) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-top: 8px;
+  }
+  .top:has(.views:not([hidden])) .title {
+    flex: 1 1 0;
+  }
+  .top:has(.views:not([hidden])) .grow {
+    display: none;
+  }
+  .views {
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .views button {
+    padding: 3px 0;
+  }
+  .patterned .verdict {
+    padding: 12px 10px 10px;
+  }
+  .patterned .headline {
+    font-size: 17px;
   }
   .list,
   .note {
