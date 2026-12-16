@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::ID;
 use super::declared::{Declared, Fault};
-use super::run::{Assumed, Counts, Cut, How, Is, Run, Sent};
+use super::run::{Assumed, Counts, Cut, How, Is, Run, Sent, Wrong};
 use super::words::{listed, ordinal};
 use crate::contract::{millis, span};
 use crate::trace::{Effect as Kind, Judged, Judges, Source};
@@ -29,6 +29,9 @@ pub struct Drawn {
     pub blocks: Vec<Block>,
     pub covered: Vec<Covered>,
     pub assumed: Vec<Taken>,
+    /// What it is told beside other runs by.
+    #[serde(skip)]
+    pub(crate) wrong: Wrong,
     /// What of it a check judges.
     #[serde(skip)]
     pub(crate) judges: Judges,
@@ -186,6 +189,19 @@ impl<'d> Words<'d> {
         }
     }
 
+    /// What went wrong in a run, as the row of such runs is called.
+    pub fn went(&self, wrong: &Wrong) -> String {
+        let mut says: Vec<String> = wrong.faults.iter().map(|f| self.happens(*f)).collect();
+        if !wrong.untold.is_empty() {
+            says.push("The run does not say whether this happened:".to_owned());
+            says.extend(wrong.untold.iter().map(|fault| self.happens(*fault)));
+        }
+        if says.is_empty() {
+            says.push("No fault happens.".to_owned());
+        }
+        says.join(" ")
+    }
+
     /// Everything that is taken for granted of `declared`.
     pub fn granted(&self, declared: &Declared) -> Vec<(Assumed, String)> {
         let Self { client, server, .. } = self;
@@ -286,6 +302,7 @@ impl Run<'_> {
         });
         let assumed = self.assumed(&words);
         Drawn {
+            wrong: self.wrong(),
             judges: self.judges(&assumed),
             id: ID,
             name: "Idempotent retry",

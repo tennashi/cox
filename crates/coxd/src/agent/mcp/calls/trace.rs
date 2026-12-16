@@ -15,8 +15,8 @@ use super::ask;
 use crate::agent::mcp::ToolRequest;
 use crate::pattern::{Drawn, Holds};
 use crate::trace::{
-    Band, BandKind, Cell, Check, Effect, FORMAT, Form, Is, Judged, Mark, Row, Source, Stands, Step,
-    Told, Trace,
+    Band, BandKind, Beside, Cell, Check, Doubt, Effect, FORMAT, Form, Is, Judged, Mark, Row, Side,
+    Source, Stands, Step, Told, Trace, Which,
 };
 
 pub(super) const SHOW_TRACE: &str = "show_trace";
@@ -119,6 +119,7 @@ pub(super) async fn show_trace(
             file,
             lens,
             trace,
+            beside,
             ..
         } => {
             let step = step_of(&name, &trace, arguments.get("step"))?;
@@ -129,7 +130,11 @@ pub(super) async fn show_trace(
                     step: Some(step),
                 },
             )?;
-            Ok(told_at(&name, &file, lens.as_deref(), &trace, step))
+            let mut text = told_at(&name, &file, lens.as_deref(), &trace, step);
+            if let Some(beside) = &beside {
+                let _ = write!(text, "\n{}", others(beside, &name));
+            }
+            Ok(text)
         }
     }
 }
@@ -203,11 +208,7 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
     }
     let _ = match &trace.verdict {
         Some(verdict) => {
-            let is = match verdict.is {
-                Judged::Conformant => "conformant",
-                Judged::NonConformant => "non-conformant",
-                Judged::Inconclusive => "inconclusive",
-            };
+            let is = judged(verdict.is);
             let at = verdict
                 .at
                 .map_or_else(String::new, |at| format!(", at step {at}"));
@@ -288,6 +289,53 @@ fn told_at(name: &str, file: &str, lens: Option<&str>, trace: &Trace, step: usiz
     text
 }
 
+/// The word for what was judged, as the page has it.
+fn judged(is: Judged) -> &'static str {
+    match is {
+        Judged::Conformant => "conformant",
+        Judged::NonConformant => "non-conformant",
+        Judged::Inconclusive => "inconclusive",
+    }
+}
+
+/// What the other runs of the fault the trace `name` is of came to, the
+/// model's and the code's, which the page switches between.
+fn others(beside: &Beside, name: &str) -> String {
+    let paired = &beside.paired;
+    let mut text = format!(
+        "This is a run of the {}. The page switches between the runs in which the same went \
+         wrong ({}):",
+        match beside.on {
+            Which::Model => "model",
+            Which::Code => "code",
+        },
+        paired.says
+    );
+    for (side, of) in [("Model", &paired.model), ("Code", &paired.code)] {
+        let said = match of {
+            Side::NotRun => "not run".to_owned(),
+            Side::NotAsked => {
+                "not asked: it is asked of each fault the contract lists, alone".to_owned()
+            }
+            Side::Ran { runs, .. } => {
+                let runs = runs.iter().map(|run| {
+                    let shown = if run.trace == name { ", shown" } else { "" };
+                    let doubt = match run.doubt {
+                        Some(Doubt::Old) => ", out of date",
+                        Some(Doubt::Hand) => ", written by hand, so it shows nothing of the code",
+                        Some(Doubt::Check) => ", its check out of date",
+                        None => "",
+                    };
+                    format!("{} (`{}`{shown}{doubt})", judged(run.is), run.trace)
+                });
+                runs.collect::<Vec<_>>().join(", ")
+            }
+        };
+        let _ = write!(text, "\n- {side}: {said}");
+    }
+    text
+}
+
 /// What a run of a pattern came to, as its page says it: the run in one
 /// sentence, the effects there are too many of, and what is taken for
 /// granted, what did not hold first.
@@ -341,22 +389,17 @@ fn of_pattern(drawn: &Drawn) -> String {
 /// still stands: the page shows the same under the trace's own verdict.
 fn checked(check: &Check) -> String {
     let file = &check.file;
-    let word = |is: Judged| match is {
-        Judged::Conformant => "conformant",
-        Judged::NonConformant => "non-conformant",
-        Judged::Inconclusive => "inconclusive",
-    };
     let at = |at: Option<usize>| at.map_or_else(String::new, |at| format!(", at step {at}"));
     let reason = check.reason.as_deref().unwrap_or_default();
     let mut text = match (&check.contract, check.is, check.bindings.len()) {
         (Some(contract), Some(is), _) => format!(
             "Checked against the contract {contract} ({file}): {}{}: {reason}",
-            word(is),
+            judged(is),
             at(check.at)
         ),
         (None, Some(is), bindings @ 1..) => format!(
             "Checked through {bindings} bindings ({file}): {}{}: {reason}",
-            word(is),
+            judged(is),
             at(check.at)
         ),
         _ => format!("Checked ({file}), but what was found cannot be told."),
@@ -394,7 +437,7 @@ fn checked(check: &Check) -> String {
             "\n- {} against the contract {}: {}{}: {}",
             of.who,
             of.contract,
-            word(of.is),
+            judged(of.is),
             at(of.at),
             of.reason
         );

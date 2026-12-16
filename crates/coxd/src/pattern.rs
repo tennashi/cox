@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub(crate) use self::idempotent_retry::{
-    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, asks, is_helper, made, tried,
+    ALL, Acts, Finds, Itf, MODEL, STEPS, Search, Wrong, asks, is_helper, made, tried,
 };
 pub use self::idempotent_retry::{Drawn, Holds, Modelled};
 
@@ -54,6 +54,20 @@ impl Pattern {
     fn contract(&self) -> Value {
         match self {
             Self::IdempotentRetry(declared) => declared.contract(),
+        }
+    }
+
+    /// The contract's title, if it says one.
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::IdempotentRetry(declared) => declared.title(),
+        }
+    }
+
+    /// What went `wrong` in runs of it, in plain English.
+    pub fn says(&self, wrong: &Wrong) -> String {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::says(declared, wrong),
         }
     }
 

@@ -2397,6 +2397,28 @@ Lines: a header with `run_of`, then an event a line. The Traces page
 draws a run as its sends, in plain sentences, with the timeline a
 button away.
 
+The list of traces has a heading for each contract of a pattern that has
+runs, and under it a row for each fault they are of, with two results
+side by side: `Model`, whether the design survives the fault, and
+`Code`, whether what was built does. Where the model holds and the code does not, the code is
+wrong; where both break, the design is. Above a run is a switch between
+the same two.
+
+A run is put in a row by the faults that happened in it, not by its
+file's name. A run whose `about.source` is `model_check` is the model's,
+and any other is the code's. Several runs of one side give the strictest
+result, and the switch lists them. The result is the run's verdict, or
+its check's where that is stricter, and `~`, inconclusive, when neither
+can tell. A word beside a side says what to know of it:
+
+| Word | Meaning |
+| --- | --- |
+| not run | There is no such run yet. |
+| not asked | The model is asked of each fault the contract lists, alone, and this row is none of them, as a run without a fault. Of `resend_late`, it is asked with the first lost answer the contract can have, the closed one before the silent one, so a run with the other is a row of its own. |
+| out of date | The model of the contract as it is now did not make the run. Run the model again, or delete the run if the contract no longer lists its fault. |
+| by hand | The run's `about.source` is `hand`, or is not said, so it shows nothing of the code. It counts only when the side has no other run. |
+| check out of date | The run or the contract changed since the check, which the result leaves out. Check the run again. |
+
 `cox --check <contract> --model` tries the contract before there is any
 code, and so does the agent's `check_model` tool. With `undelivered` as
 the `replays` of the contract above:

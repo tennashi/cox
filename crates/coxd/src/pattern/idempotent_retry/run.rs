@@ -5,7 +5,7 @@
 //! what one request makes. What it says of the code follows from the
 //! counts read back, and from nothing the run says of itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -36,6 +36,17 @@ pub(crate) struct Run<'d> {
     /// not say whether the answer was to be kept still; a give-up, when
     /// nothing says how the request or its answer was lost.
     pub(super) untold: Vec<(Fault, usize)>,
+}
+
+/// What went wrong in a run: two runs in which the same did are runs of
+/// one thing, however often it happened and whatever their files are
+/// called.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Wrong {
+    /// Each fault that happened, once, in the order of [`Fault::ALL`].
+    pub(super) faults: Vec<Fault>,
+    /// Each that may have happened, for all the run says, likewise.
+    pub(super) untold: Vec<Fault>,
 }
 
 #[derive(Debug)]
@@ -508,6 +519,18 @@ impl<'d> Run<'d> {
         }
         all.retain(|(_, at)| !at.is_empty());
         all
+    }
+
+    /// What went wrong in it.
+    pub(super) fn wrong(&self) -> Wrong {
+        let each = |met: &[(Fault, usize)]| {
+            let faults: BTreeSet<Fault> = met.iter().map(|(fault, _)| *fault).collect();
+            faults.into_iter().collect()
+        };
+        Wrong {
+            faults: each(&self.happened),
+            untold: each(&self.untold),
+        }
     }
 
     /// The events `fault` happened at.

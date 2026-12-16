@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::declared::{Declared, Fault};
 use super::drawn::Words;
+use super::run::Wrong;
 use crate::trace::{Source, sha256};
 
 /// The specification every contract is an instance of.
@@ -114,6 +115,13 @@ impl Search<'_> {
     /// What the search is called, as a contract lists the fault.
     pub fn word(&self) -> &'static str {
         self.about.map_or(ALL, Fault::word)
+    }
+
+    /// Whether what it lets happen is what went `wrong` in a run.
+    pub fn allows(&self, wrong: &Wrong) -> bool {
+        let mut faults = self.faults.clone();
+        faults.sort_unstable();
+        wrong.untold.is_empty() && faults == wrong.faults
     }
 
     /// The trace its run is written as, of the contract `contract`.

@@ -251,12 +251,16 @@ impl Judged {
     /// The strictest of `all`: `non_conformant` over inconclusive over
     /// conformant, which nothing said is not.
     pub(crate) fn strictest(all: impl IntoIterator<Item = Self>) -> Option<Self> {
-        let rank = |is: &Self| match is {
+        all.into_iter().min_by_key(|is| is.leniency())
+    }
+
+    /// Its place among the verdicts, the strictest first.
+    pub(crate) fn leniency(self) -> u8 {
+        match self {
             Self::NonConformant => 0,
             Self::Inconclusive => 1,
             Self::Conformant => 2,
-        };
-        all.into_iter().min_by_key(rank)
+        }
     }
 }
 

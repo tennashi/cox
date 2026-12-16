@@ -8,6 +8,10 @@
 // A trace that is a run of a pattern is drawn first by the view made for
 // that pattern, and the bar switches between it and the timeline.
 //
+// A run of a pattern is told with the others of its fault, the model's
+// and the code's, and a switch above it leads from one to the other,
+// each by its own hash.
+//
 // Where the page is, is its hash: `#` the list, `#<name>` a trace, at the
 // step its verdict is said of, else its start, and `#<name>:<n>` at step
 // n, the name encoded. An agent's `show_trace` moves an open tab by
@@ -21,6 +25,7 @@
 import * as detail from "./detail.js";
 import * as list from "./list.js";
 import * as retry from "./retry.js";
+import * as sides from "./sides.js";
 import * as timeline from "./timeline.js";
 
 // The view made for each pattern, by the pattern's id.
@@ -70,6 +75,9 @@ let step = 0;
 // The view of its pattern while that is what is looked at, else null: the
 // timeline.
 let view = null;
+// Whether the trace gone to is to be drawn as the timeline, as the one
+// it was switched from was.
+let asTimelineStill = false;
 
 function address(name, asks) {
   const path = name === null ? SOURCE : `${SOURCE}/${encodeURIComponent(name)}`;
@@ -135,7 +143,9 @@ function shown(json, again) {
   // A trace opens by the view of its pattern; one read again as its file
   // changes stays as it is looked at, and keeps the step, as far as it
   // still has it.
-  look(again && !view ? null : viewMade(json.trace));
+  sides.draw(json.beside, json.name);
+  look((again && !view) || asTimelineStill ? null : viewMade(json.trace));
+  asTimelineStill = false;
   slider.max = String(last());
   timeline.draw(json.trace);
   view?.draw(json.trace, choose);
@@ -172,10 +182,13 @@ async function load() {
   // What is drawn stays while Cox does not answer, and says so.
   stale.hidden = answered;
   if (!answered && told) return;
-  if (json.state === "same" || text === lastText) return;
+  if (json.state === "same") return;
+  // A file that changes nothing of what is drawn changes the tag alone.
+  tag = json.tag ?? null;
+  text = JSON.stringify({ ...json, tag: null });
+  if (text === lastText) return;
   const again = told?.state === "drawn" && json.state === "drawn";
   lastText = answered ? text : null;
-  tag = json.tag ?? null;
   shown(json, again);
 }
 
@@ -184,6 +197,9 @@ function go() {
   const moved = next.name !== place.name;
   place = next;
   if (moved) {
+    // One gone to before the last was drawn keeps what that one was to be.
+    if (told) asTimelineStill = told.state === "drawn" && Boolean(viewMade(told.trace)) && !view;
+    asTimelineStill &&= sides.leadsTo(next.name);
     told = null;
     tag = null;
     lastText = null;

@@ -38,6 +38,7 @@ mod drawn;
 mod history;
 mod itf;
 mod lens;
+mod sides;
 #[cfg(test)]
 mod tests;
 
@@ -63,7 +64,8 @@ pub use self::drawn::{
     About, Band, BandKind, Cell, Check, Effect, Form, Glimpse, Is, Judged, Link, Mark, Message,
     Noted, OfParty, Place, Row, Said, Source, Stands, Step, Time, Trace, Verdict,
 };
-use crate::contract::{Patternless, Unbound};
+pub use self::sides::{Beside, Doubt, OfContract, OfSide, Paired, Side, Which};
+use crate::contract::{OfPattern, Patternless, Unbound};
 use crate::named::{Project, stamp, stats, tagged};
 use crate::pattern;
 use crate::refs;
@@ -102,6 +104,10 @@ pub const PAGE: &[(&str, &[u8])] = &[
     (
         "detail.js",
         include_bytes!("../../cox/plugins/trace/detail.js"),
+    ),
+    (
+        "sides.js",
+        include_bytes!("../../cox/plugins/trace/sides.js"),
     ),
     (
         "retry.js",
@@ -258,8 +264,12 @@ pub enum Told {
         #[serde(skip_serializing_if = "Option::is_none")]
         lens: Option<String>,
         /// What the page gives back as `seen`, to be told the trace
-        /// again only once it, its lens or a map changed.
+        /// again only once a file it is told from changed.
         tag: String,
+        /// Of a run of a pattern, what the model and the code say of what
+        /// went wrong in it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        beside: Option<Beside>,
         trace: Box<Trace>,
     },
 }
@@ -280,6 +290,10 @@ pub enum Traces {
 pub struct Listing {
     /// The project's name: its folder's.
     pub project: String,
+    /// The contracts of a pattern that a trace is a run of, by name, with
+    /// those traces, each once.
+    pub contracts: Vec<OfContract>,
+    /// Every other trace, one that does not read among them.
     pub traces: Vec<Listed>,
     /// What the page gives back as `seen`, to be told the list again
     /// only once a file of a trace, a lens, a check or a contract
@@ -349,48 +363,49 @@ pub fn any(folder: &Path) -> bool {
 #[must_use]
 pub fn listed(folder: &Path, seen: Option<&str>) -> Traces {
     let project = Project::of(folder);
-    let mut sum = Sha256::new();
-    for place in &project.places {
-        stamp(&mut sum, &place.within.join(FOLDER), |_| true);
-        // A check stands against its contract's file, wherever that is.
-        stamp(
-            &mut sum,
-            &place.within.join(crate::contract::FOLDER),
-            |_| true,
-        );
-    }
-    let tag = tagged(sum);
+    let tag = tagged(stamped(&project, |_, _| true));
     if seen == Some(tag.as_str()) {
         return Traces::Same { tag };
     }
-    let traces = named(&project)
-        .iter()
-        .map(|named| {
-            let read = read(&project, named);
-            Listed {
-                name: named.name.clone(),
-                file: project.shown(&named.file),
-                lens: read.lens.as_deref().map(|lens| project.shown(lens)),
-                glance: match read.sheet {
-                    Ok(sheet) => Glance::Reads {
-                        title: sheet.title,
-                        form: sheet.form,
-                        source: sheet.about.source,
-                        verdict: sheet.verdict.map(|verdict| verdict.is),
-                        steps: sheet.steps.len().saturating_sub(1),
-                        made: sheet.about.made,
-                        check: check_of(&project, named, &read.hashed).map(|check| check.glimpse()),
-                    },
-                    Err(problems) => Glance::Invalid {
-                        problems: problems.len(),
-                        first: problems.into_iter().next().unwrap_or_default(),
-                    },
+    let mut runs: BTreeMap<String, (OfPattern, Vec<sides::Ran>)> = BTreeMap::new();
+    let mut traces = Vec::new();
+    for named in &named(&project) {
+        let read = read(&project, named);
+        let check = check_of(&project, named, &read.hashed);
+        if let Some((of, ran)) = ran(&project, named, &read, check.as_ref()) {
+            let (_, runs) = runs
+                .entry(of.name.clone())
+                .or_insert_with(|| (of, Vec::new()));
+            runs.push(ran);
+            continue;
+        }
+        traces.push(Listed {
+            name: named.name.clone(),
+            file: project.shown(&named.file),
+            lens: read.lens.as_deref().map(|lens| project.shown(lens)),
+            glance: match read.sheet {
+                Ok(sheet) => Glance::Reads {
+                    title: sheet.title,
+                    form: sheet.form,
+                    source: sheet.about.source,
+                    verdict: sheet.verdict.map(|verdict| verdict.is),
+                    steps: sheet.steps.len().saturating_sub(1),
+                    made: sheet.about.made,
+                    check: check.map(|check| check.glimpse()),
                 },
-            }
-        })
-        .collect();
+                Err(problems) => Glance::Invalid {
+                    problems: problems.len(),
+                    first: problems.into_iter().next().unwrap_or_default(),
+                },
+            },
+        });
+    }
+    let contracts = runs.into_values();
     Traces::Listed(Listing {
         project: project.name(),
+        contracts: contracts
+            .map(|(of, runs)| OfContract::of(&of, runs))
+            .collect(),
         traces,
         tag,
     })
@@ -415,6 +430,9 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         return Told::Same { tag };
     }
     let read = read(&project, named);
+    let check = check_of(&project, named, &read.hashed);
+    let beside = ran(&project, named, &read, check.as_ref())
+        .and_then(|(of, ran)| beside(&project, &all, &of, &named.name, ran.on));
     let name = named.name.clone();
     let file = project.shown(&named.file);
     let lens = read.lens.as_deref().map(|lens| project.shown(lens));
@@ -440,7 +458,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                     covered.model = models.remove(covered.fault);
                 }
             }
-            if let Some(check) = check_of(&project, named, &read.hashed) {
+            if let Some(check) = check {
                 check.join(&mut trace);
             }
             Told::Drawn {
@@ -448,10 +466,50 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
                 file,
                 lens,
                 tag,
+                beside,
                 trace: Box::new(trace),
             }
         }
     }
+}
+
+/// The contract of a pattern that `named`, read as `read` and with its
+/// `check`, is a run of, and the run as it is told beside its others.
+fn ran(
+    project: &Project,
+    named: &Named,
+    read: &Read,
+    check: Option<&Check>,
+) -> Option<(OfPattern, sides::Ran)> {
+    let sheet = read.sheet.as_ref().ok()?;
+    let ran = sides::Ran::of(&named.name, sheet, check)?;
+    let contract = &sheet.pattern.as_ref()?.contract;
+    let of = crate::contract::of_pattern(project, contract, named.repository.as_deref()).ok()?;
+    Some((of, ran))
+}
+
+/// What the other runs of the contract `of` say of the fault the trace
+/// `name`, a run of it of the side `on`, is of.
+fn beside(
+    project: &Project,
+    all: &[Named],
+    of: &OfPattern,
+    name: &str,
+    on: Which,
+) -> Option<Beside> {
+    let runs = all.iter().filter(|named| named.form == FileForm::Cox);
+    let runs = runs.filter_map(|named| {
+        let read = read(project, named);
+        let check = check_of(project, named, &read.hashed);
+        let (its, ran) = ran(project, named, &read, check.as_ref())?;
+        (its.name == of.name).then_some(ran)
+    });
+    let mut paired = sides::paired(of, runs.collect()).into_iter();
+    Some(Beside {
+        contract: of.name.clone(),
+        on,
+        paired: paired.find(|paired| paired.has(name))?,
+    })
 }
 
 /// The check of `named`, whose files hashed as `read` when they were read
@@ -572,30 +630,35 @@ fn named(project: &Project) -> Vec<Named> {
 }
 
 /// The tag of `named` as it is drawn now: another once its file, a file
-/// of its name, a lens of its folder, its check, a run of a model, which
-/// a run of a pattern names, a contract of the project or a map of the
-/// project changed. It is told from the files' sizes and times, with
-/// none read.
+/// of its name, a lens of its folder, its check, a contract of the
+/// project or a map of the project changed, and, of a run of a pattern,
+/// which is told with the others of its contract, any trace. It is told
+/// from the files' sizes and times, with none read but a run's own.
 fn tag(project: &Project, named: &Named) -> String {
-    let mut sum = Sha256::new();
-    stamp(&mut sum, &named.within.join(FOLDER), |file| {
-        file.ends_with(LENS)
-            || file.strip_suffix(CHECK) == Some(&named.stem)
-            || traced(file).is_some_and(|(stem, _)| stem == named.stem)
+    let is_run = named.form == FileForm::Cox
+        && std::fs::read_to_string(&named.file).is_ok_and(|text| pattern::run_of(&text).is_some());
+    let mut sum = stamped(project, |within, file| {
+        let its_own = within == named.within
+            && (file.ends_with(LENS)
+                || file.strip_suffix(CHECK) == Some(&named.stem)
+                || traced(file).is_some_and(|(stem, _)| stem == named.stem));
+        its_own || is_run
     });
-    for place in &project.places {
-        stamp(&mut sum, &place.within.join(FOLDER), |file| {
-            traced(file).is_some_and(|(stem, _)| stem.contains(pattern::MODEL))
-        });
-        // A check stands against its contract's file, wherever that is.
-        stamp(
-            &mut sum,
-            &place.within.join(crate::contract::FOLDER),
-            |_| true,
-        );
-    }
     project.stamp_maps(&mut sum);
     tagged(sum)
+}
+
+/// The sum of the files of the project's [`FOLDER`]s that `counts` takes,
+/// each by the folder it is in and its name, and of every contract of the
+/// project: a check stands against its contract's file, wherever that is.
+fn stamped(project: &Project, counts: impl Fn(&Path, &str) -> bool) -> Sha256 {
+    let mut sum = Sha256::new();
+    for place in &project.places {
+        let within = &place.within;
+        stamp(&mut sum, &within.join(FOLDER), |file| counts(within, file));
+        stamp(&mut sum, &within.join(crate::contract::FOLDER), |_| true);
+    }
+    sum
 }
 
 /// The files of the [`FOLDER`] in `within`, by name, each with its size

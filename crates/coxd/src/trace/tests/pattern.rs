@@ -320,3 +320,366 @@ fn a_run_needs_its_contract_to_be_one_of_a_pattern_that_reads() {
         "{problems:?}"
     );
 }
+
+/// A run of the events `faults` makes, which the server answers with the
+/// answer it kept, or with the work done `again`.
+fn run_with(source: &str, tool: &str, faults: &[Value], again: bool) -> String {
+    let counts = |count: u32| json!({ "order": count, "receipt": count });
+    let mut events = Vec::new();
+    for (n, fault) in (1..).zip(faults) {
+        let at = 10_000 * (n - 1);
+        events.push(json!({ "at": at, "event": "sent", "n": n }));
+        if fault["event"] == "answer_lost" {
+            let how = if n == 1 { "ran" } else { "kept" };
+            events.push(
+                json!({ "at": at + 1, "event": "handled", "n": n, "how": how, "counts": counts(1) }),
+            );
+        }
+        let mut fault = fault.clone();
+        (fault["at"], fault["n"]) = (json!(at + 2), json!(n));
+        events.push(fault);
+        events.push(json!({ "at": at + 10_000, "event": "gave_up", "n": n }));
+    }
+    let (n, at) = (faults.len() + 1, 10_000 * faults.len());
+    let ran = events.iter().any(|event| event["event"] == "handled");
+    let (how, count) = match (ran, again) {
+        (true, true) => ("ran", 2),
+        (true, false) => ("kept", 1),
+        (false, _) => ("ran", 1),
+    };
+    events.extend([
+        json!({ "at": at, "event": "sent", "n": n }),
+        json!({ "at": at + 1, "event": "handled", "n": n, "how": how, "counts": counts(count) }),
+        json!({ "at": at + 2, "event": "answered", "n": n }),
+    ]);
+    json!({
+        "title": "A run", "run_of": "place-order",
+        "about": { "source": source, "tool": tool }, "events": events,
+    })
+    .to_string()
+}
+
+fn lost(how: &str) -> Value {
+    json!({ "event": "answer_lost", "how": how })
+}
+
+/// What the model of the contract as it is now calls itself when it is
+/// asked of the fault `word`.
+fn tool_of(project: &Project, word: &str) -> String {
+    let of = crate::contract::of_pattern(&project.of(), "place-order", None);
+    let Ok(of) = of else {
+        panic!("no contract of a pattern");
+    };
+    let searches = of.pattern.searches();
+    let search = searches.iter().find(|search| search.word() == word);
+    search.unwrap().tool()
+}
+
+/// A side as `what: the runs`, each with why it is doubted.
+fn side(side: &Side) -> String {
+    let with = |what: String, doubt: Option<Doubt>| match doubt {
+        Some(doubt) => format!("{what} ({doubt:?})"),
+        None => what,
+    };
+    match side {
+        Side::NotRun => "not run".to_owned(),
+        Side::NotAsked => "not asked".to_owned(),
+        Side::Ran { is, doubt, runs } => {
+            let each = runs.iter().map(|run| with(run.trace.clone(), run.doubt));
+            let each: Vec<String> = each.collect();
+            format!("{}: {}", with(format!("{is:?}"), *doubt), each.join(", "))
+        }
+    }
+}
+
+fn rows(project: &Project) -> Vec<[String; 3]> {
+    let listing = project.listing();
+    let [of] = listing.contracts.as_slice() else {
+        panic!("{:?}", listing.contracts);
+    };
+    assert_eq!(of.name, "place-order");
+    let faults = of.faults.iter();
+    faults
+        .map(|row| [row.says.clone(), side(&row.model), side(&row.code)])
+        .collect()
+}
+
+/// What happened in a run tells what it is told beside, whatever its file
+/// is called and however often it happened.
+#[test]
+fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
+    let project = with(DONE_AGAIN);
+    let closed = tool_of(&project, "answer_lost_closed");
+    let late = edited(
+        &run_with("fault_injection", "", &[lost("closed")], true),
+        |run| {
+            for event in run["events"].as_array_mut().unwrap().iter_mut().skip(4) {
+                event["at"] = json!(event["at"].as_u64().unwrap() + 30_000);
+            }
+        },
+    );
+    for (name, run) in [
+        (
+            "designed",
+            run_with("model_check", &closed, &[lost("closed")], false),
+        ),
+        ("once", run_with("test", "", &[lost("closed")], false)),
+        (
+            "twice",
+            run_with("history", "", &[lost("closed"), lost("closed")], false),
+        ),
+        ("unkept", run_with("test", "", &[lost("closed")], true)),
+        ("well", run_with("test", "", &[], false)),
+        ("late", late),
+    ] {
+        project.write(&format!("traces/{name}.json"), &run);
+    }
+    project.write("traces/order.json", ORDER);
+    project.write("traces/broken.json", r#"{ "run_of": "place-order" }"#);
+
+    let says = |row: &str, model: &str, code: &str| [row, model, code].map(str::to_owned);
+    assert_eq!(
+        rows(&project),
+        [
+            says(
+                "The answer is lost, and orders-api sees that Shop is gone.",
+                "Conformant: designed",
+                "NonConformant: unkept, once, twice",
+            ),
+            says(
+                "The answer is lost on a connection that still looks open to orders-api.",
+                "not run",
+                "NonConformant: run",
+            ),
+            says("No fault happens.", "not asked", "Conformant: well"),
+            says(
+                "The answer is lost, and orders-api sees that Shop is gone. The request is \
+                 handled again more than 30 s after orders-api did the work, when the answer is \
+                 no longer kept.",
+                "not asked",
+                "Inconclusive: late",
+            ),
+        ]
+    );
+    // What is no run of a pattern, or does not read, stays a row alone.
+    let traces = project.listing().traces;
+    let names: Vec<&str> = traces.iter().map(|trace| trace.name.as_str()).collect();
+    assert_eq!(names, ["broken", "order"]);
+}
+
+#[test]
+fn a_run_that_leaves_open_what_went_wrong_is_no_run_without_a_fault() {
+    let project = with(&edited(DONE_AGAIN, |run| {
+        run["events"].as_array_mut().unwrap().remove(2);
+    }));
+    let [[says, model, _]] = rows(&project).try_into().unwrap();
+    assert_eq!(
+        (says.as_str(), model.as_str()),
+        (
+            "The run does not say whether this happened: The answer is lost, and orders-api sees \
+             that Shop is gone. The answer is lost on a connection that still looks open to \
+             orders-api.",
+            "not asked"
+        )
+    );
+    // One that leaves another thing open is of another row.
+    let silent = edited(
+        &run_with("test", "", &[json!({ "event": "request_lost" })], false),
+        |run| {
+            run["events"].as_array_mut().unwrap().remove(1);
+        },
+    );
+    project.write("traces/silent.json", &silent);
+    assert_eq!(rows(&project).len(), 2);
+}
+
+#[test]
+fn a_run_by_hand_counts_for_the_code_only_beside_no_other() {
+    let project = with(&run_with("hand", "", &[lost("closed")], true));
+    let unsaid = edited(&run_with("hand", "", &[lost("closed")], false), |run| {
+        run.as_object_mut().unwrap().remove("about");
+    });
+    project.write("traces/unsaid.json", &unsaid);
+    assert_eq!(
+        rows(&project)[0][2],
+        "NonConformant (Hand): run (Hand), unsaid (Hand)"
+    );
+    project.write(
+        "traces/tested.json",
+        &run_with("test", "", &[lost("closed")], false),
+    );
+    assert_eq!(
+        rows(&project)[0][2],
+        "Conformant: tested, run (Hand), unsaid (Hand)"
+    );
+}
+
+/// The model cannot have a resend late without an answer lost before it,
+/// so it is asked of the two together.
+#[test]
+fn the_models_run_of_a_late_resend_is_told_beside_the_codes() {
+    let project = with(DONE_AGAIN);
+    project.write(
+        "contracts/place-order.json",
+        &edited(PLACE_ORDER, |contract| {
+            contract["faults"] = json!(["answer_lost_closed", "resend_late"]);
+        }),
+    );
+    std::fs::remove_file(project.0.join("traces/run.json")).unwrap();
+    let late = |source: &str, tool: &str| {
+        edited(&run_with(source, tool, &[lost("closed")], true), |run| {
+            for event in run["events"].as_array_mut().unwrap().iter_mut().skip(4) {
+                event["at"] = json!(event["at"].as_u64().unwrap() + 30_000);
+            }
+        })
+    };
+    project.write("traces/built.json", &late("test", ""));
+    let row = |project: &Project| rows(project).remove(0);
+    assert_eq!(row(&project)[1], "not run");
+    let tool = tool_of(&project, "resend_late");
+    project.write("traces/designed.json", &late("model_check", &tool));
+    assert_eq!(rows(&project).len(), 1);
+    assert_eq!(
+        row(&project)[1..],
+        ["NonConformant: designed", "NonConformant: built"]
+    );
+}
+
+#[test]
+fn the_models_run_of_every_fault_together_is_one_of_now() {
+    let project = with(DONE_AGAIN);
+    let of = crate::contract::of_pattern(&project.of(), "place-order", None);
+    let Ok(of) = of else {
+        panic!("no contract of a pattern");
+    };
+    let tool = of.pattern.together().unwrap().tool();
+    let faults = [lost("closed"), lost("silent")];
+    project.write(
+        "traces/all.json",
+        &run_with("model_check", &tool, &faults, false),
+    );
+    let rows = rows(&project);
+    let all = rows.iter().find(|[_, model, _]| model.ends_with("all"));
+    assert_eq!(all.unwrap()[1..], ["Conformant: all", "not run"]);
+}
+
+/// Two contracts of one name, the project's and a repository's, have
+/// runs of their own.
+#[test]
+fn a_run_is_told_beside_those_of_its_own_contract_alone() {
+    let project = with(&run_with("test", "", &[lost("closed")], false));
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    let within = |file: &str| format!("directories/shop/{file}");
+    project.write(&within("contracts/place-order.json"), PLACE_ORDER);
+    project.write(
+        &within("traces/run.json"),
+        &run_with("test", "", &[lost("closed")], true),
+    );
+    let listing = project.listing();
+    let contracts = listing.contracts.iter();
+    let told: Vec<(&str, String)> = contracts
+        .map(|of| (of.name.as_str(), side(&of.faults[0].code)))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("place-order", "Conformant: run".to_owned()),
+            ("shop/place-order", "NonConformant: shop/run".to_owned()),
+        ]
+    );
+    let beside = |name: &str, seen: Option<&str>| match told_of(&project, name, seen) {
+        Told::Drawn { beside, tag, .. } => (side(&beside.unwrap().paired.code), tag),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(beside("run", None).0, "Conformant: run");
+    let (of_shop, _) = beside("shop/run", None);
+    assert_eq!(of_shop, "NonConformant: shop/run");
+
+    // A repository's run of the project's contract is told beside it, and
+    // the page that has the project's is told once it is there.
+    std::fs::remove_file(project.0.join(within("contracts/place-order.json"))).unwrap();
+    let (both, tag) = beside("run", None);
+    assert_eq!(both, "NonConformant: shop/run, run");
+    project.write(
+        &within("traces/run.json"),
+        &run_with("history", "", &[lost("closed")], false),
+    );
+    assert_eq!(beside("run", Some(&tag)).0, "Conformant: run, shop/run");
+}
+
+fn told_of(project: &Project, name: &str, seen: Option<&str>) -> Told {
+    told(&project.0, name, seen)
+}
+
+#[test]
+fn a_side_goes_by_the_runs_that_still_stand() {
+    let project = with(&run_with("test", "", &[lost("closed")], false));
+    let closed = tool_of(&project, "answer_lost_closed");
+    let model = |tool: &str, again| run_with("model_check", tool, &[lost("closed")], again);
+    // Of another model, as one of the contract before its numbers changed.
+    project.write("traces/before.json", &model("another", true));
+    assert_eq!(rows(&project)[0][1], "NonConformant (Old): before (Old)");
+    project.write("traces/now.json", &model(&closed, false));
+    assert_eq!(rows(&project)[0][1], "Conformant: now, before (Old)");
+
+    // A check counts while it stands, and is said to be old after.
+    let asked = crate::check::TraceAsked {
+        trace: "run".to_owned(),
+        history: Vec::new(),
+        given: Vec::new(),
+    };
+    crate::check::trace(&project.0, &asked).unwrap();
+    assert_eq!(rows(&project)[0][2], "Conformant: run");
+    let check = project.0.join("traces/run.check.json");
+    let found = std::fs::read_to_string(&check).unwrap();
+    let doubted = edited(&found, |check| {
+        check["verdict"]["is"] = json!("inconclusive");
+    });
+    project.write("traces/run.check.json", &doubted);
+    assert_eq!(rows(&project)[0][2], "Inconclusive: run");
+    project.write(
+        "traces/run.json",
+        &run_with("history", "", &[lost("closed")], false),
+    );
+    assert_eq!(rows(&project)[0][2], "Conformant (Check): run (Check)");
+    // Beside a run that stands, the old check is told still.
+    project.write(
+        "traces/other.json",
+        &run_with("test", "", &[lost("closed")], false),
+    );
+    assert_eq!(
+        rows(&project)[0][2],
+        "Conformant (Check): other, run (Check)"
+    );
+}
+
+#[test]
+fn a_run_is_told_with_both_sides_of_its_fault() {
+    let project = with(&run_with("test", "", &[lost("closed")], false));
+    let beside = |name: &str, seen: Option<&str>| match told(&project.0, name, seen) {
+        Told::Drawn { beside, tag, .. } => (beside, tag),
+        other => panic!("{other:?}"),
+    };
+    let (alone, tag) = beside("run", None);
+    let alone = alone.unwrap();
+    assert_eq!(
+        (alone.on, side(&alone.paired.model)),
+        (Which::Code, "not run".to_owned())
+    );
+
+    // The page that has the run is told of one made since.
+    let closed = tool_of(&project, "answer_lost_closed");
+    project.write(
+        "traces/designed.json",
+        &run_with("model_check", &closed, &[lost("closed")], false),
+    );
+    let (both, _) = beside("run", Some(&tag));
+    let both = both.unwrap();
+    assert_eq!(side(&both.paired.model), "Conformant: designed");
+    let (model, _) = beside("designed", None);
+    let model = model.unwrap();
+    assert_eq!((model.on, &model.paired), (Which::Model, &both.paired));
+
+    project.write("traces/order.json", ORDER);
+    assert_eq!(beside("order", None).0, None);
+}

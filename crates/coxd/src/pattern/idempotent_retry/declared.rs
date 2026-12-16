@@ -51,6 +51,12 @@ pub(crate) struct Declared {
     pub faults: Vec<Fault>,
 }
 
+impl Declared {
+    pub fn title(&self) -> Option<&str> {
+        self.whole.title.as_deref()
+    }
+}
+
 #[derive(Debug)]
 struct Whole {
     title: Option<String>,
