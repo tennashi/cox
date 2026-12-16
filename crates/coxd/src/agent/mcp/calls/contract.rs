@@ -5,6 +5,8 @@
 //! shown with its problems, which the agent is told with how a contract
 //! is written.
 
+mod attention;
+
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -47,8 +49,9 @@ pub(super) fn tool() -> Value {
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
             trace showed, `record_mutation` a mutation's result. A contract of a \
             verification pattern says only a few numbers and names, and `check_model` tries \
-            it on the pattern's model. Answers what the page says: the \
-            counts, the undecided cells of the situations the rules reach, the targets no \
+            it on the pattern's model. Answers what the page says: first what \
+            needs attention, the worst first, or that nothing does; for a pattern's contract, \
+            how each fault came out in the model and in the code; then the counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
@@ -234,8 +237,8 @@ struct Files<'t> {
 }
 
 /// What the agent is told of `contract`, shown at `at`, as it wrote it
-/// and what it names: the counts of the page's strip, each verdict
-/// apart, what is at `at`, then what the page marks, each kind at most
+/// and what it names: what needs attention, how each fault of a pattern
+/// came out, the counts, each verdict apart, what is at `at`, then what the page marks, each kind at most
 /// [`TOLD`]: the undecided cells of the situations the rules reach, the
 /// unknown situations with no way out or no deadline, the records that
 /// do not say conformant, the stale ones, the mutations that survived
@@ -268,6 +271,10 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     if let Some(about) = &contract.about {
         let _ = write!(text, ": {about}");
     }
+    let _ = write!(text, "\n\n{}", attention::attention(contract));
+    if let Some(pattern) = &contract.pattern {
+        let _ = write!(text, "\n\n{}", attention::faults(pattern));
+    }
     let _ = write!(text, "\n\n{}", counts(contract));
     if let Some((_, shown)) = &at {
         let _ = write!(text, "\n\n{}", at_shown(contract, shown));
@@ -279,7 +286,7 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     text
 }
 
-/// The page's strip: the matrix, the evidence with each verdict apart,
+/// The counts: the matrix, the evidence with each verdict apart,
 /// what freshness is told against, the mutations, the unknown
 /// situations and the drift.
 fn counts(contract: &Contract) -> String {
@@ -519,8 +526,13 @@ fn unknowns(contract: &Contract) -> String {
             Exit::NoDeadline { by } => {
                 let _ = write!(
                     text,
-                    "\n- {at}: a way out with no deadline, by {}",
-                    by.join(", ")
+                    "\n- {at}: a way out with no deadline, by {}{}",
+                    by.join(", "),
+                    if contract.pattern.is_some() {
+                        ", as the pattern says on purpose"
+                    } else {
+                        ""
+                    }
                 );
             }
             Exit::None if unknown.ways.is_empty() => {
