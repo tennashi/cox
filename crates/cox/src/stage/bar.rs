@@ -725,9 +725,9 @@ mod tests {
             std::fs::write(file, text).unwrap();
         };
         // A file of evidence alone is no contract.
-        write("contracts/order.evidence.json", "{}");
+        write("contracts/order/evidence.json", "{}");
         assert_eq!(owned(&project), [] as [&str; 0]);
-        write("contracts/order.json", "{}");
+        write("contracts/order/contract.json", "{}");
         assert_eq!(owned(&project), ["contract"]);
         write("traces/order.json", "{}");
         assert_eq!(owned(&project), ["trace", "contract"]);

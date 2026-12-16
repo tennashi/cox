@@ -1,7 +1,8 @@
-//! What tests, traces and checks found of a contract, as the tools that
-//! ran them wrote it beside the contract: records, each for a rule, an
-//! invariant or a way out, with a verdict, or for a mutation, with its
-//! result. The records are read one by one: one that does not read is
+//! What tests, traces and checks found of a contract: records, each for a
+//! rule, an invariant or a way out, with a verdict, or for a mutation,
+//! with its result. What tools other than a check wrote is in the
+//! contract's `evidence.json`, and what checks of its runs found is in the
+//! files of those checks, joined here ([`Evidence::joined`]). The records are read one by one: one that does not read is
 //! told with where it is, and the others still count, so that what one
 //! tool wrote wrongly never blanks what the others found.
 //!
@@ -9,9 +10,8 @@
 //! which records are current: of the records one check wrote for one
 //! target, run after run, the last.
 //!
-//! Cox is one of those tools: a check of a trace ([`crate::check`])
-//! writes records of its own here, by [`replaced`], which keeps every
-//! other tool's record byte for byte.
+//! Cox is one of those tools: it writes the results of mutations here, by
+//! [`replaced`], which keeps every other tool's record byte for byte.
 
 use std::collections::BTreeMap;
 
@@ -20,12 +20,12 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use super::table::{Item, Table};
-use crate::trace::Judged;
+use crate::trace::{Changed, Judged, OfTrace};
 
 /// The evidence of a contract.
 #[derive(Debug)]
 pub(super) enum Evidence {
-    /// No file is beside the contract.
+    /// Nothing was found: there is no file, and no check of a run.
     Absent,
     /// The file is no JSON, or has no list of `records`: what it says is
     /// not known, which is not "unverified".
@@ -45,8 +45,8 @@ pub(super) enum Evidence {
 /// each.
 #[derive(Clone, Debug)]
 pub(super) struct Record {
-    /// Where it is in the file.
-    pub index: usize,
+    /// Where it is in the file; after all of those, for a check's.
+    index: usize,
     pub target: Item,
     pub said: Said,
     pub by: Option<String>,
@@ -55,6 +55,7 @@ pub(super) struct Record {
     pub commit: Option<String>,
     /// The check ran on changes that were not committed.
     pub dirty: bool,
+    pub changed: Changed,
     pub at: Option<String>,
     pub reason: Option<String>,
     /// The tests that failed under a mutation.
@@ -140,6 +141,29 @@ struct RecordSaid {
     diff: Option<String>,
 }
 
+impl RecordSaid {
+    /// What it says of a `mutation`, or of any other item; or why it says
+    /// nothing of it.
+    fn what(&self, mutation: bool) -> Result<Said, &'static str> {
+        match (self.verdict, self.result, mutation) {
+            (Some(_), None, false) if self.diff.is_some() => {
+                Err("says a `diff`, which is a mutation's")
+            }
+            (Some(verdict), None, false) => Ok(Said::Verdict(verdict)),
+            (None, Some(result), true) => Ok(Said::Result(result)),
+            (Some(_), Some(_), _) => Err("says a `verdict` and a `result`: one of them"),
+            (None, None, false) => {
+                Err("says no `verdict`: `conformant`, `non_conformant` or `inconclusive`")
+            }
+            (None, None, true) => Err("says no `result`: `killed`, `survived` or `not_run`"),
+            (None, Some(_), false) => {
+                Err("says a `result`, which is a mutation's: say a `verdict`")
+            }
+            (Some(_), None, true) => Err("says a `verdict` of a mutation: say its `result`"),
+        }
+    }
+}
+
 /// Reads the evidence `text` says of the contract `table`.
 pub(super) fn read(text: &str, table: &Table) -> Evidence {
     let said = match serde_json::from_str::<Value>(text) {
@@ -167,6 +191,13 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
                 continue;
             }
         };
+        if let (Some(BY), Some(trace)) = (said.by.as_deref(), &said.trace) {
+            problems.push(format!(
+                "records[{index}]: what a check found of the trace `{trace}` is kept beside the \
+                 trace now, and this is of before that: checking the contract again takes it out"
+            ));
+            continue;
+        }
         let when = match said.at.as_deref().map(str::parse::<jiff::Timestamp>) {
             Some(Err(_)) => {
                 problems.push(format!(
@@ -195,22 +226,7 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
                 continue;
             };
             let mutation = matches!(target, Item::Mutation(_));
-            let what = match (said.verdict, said.result, mutation) {
-                (Some(_), None, false) if said.diff.is_some() => {
-                    Err("says a `diff`, which is a mutation's")
-                }
-                (Some(verdict), None, false) => Ok(Said::Verdict(verdict)),
-                (None, Some(result), true) => Ok(Said::Result(result)),
-                (Some(_), Some(_), _) => Err("says a `verdict` and a `result`: one of them"),
-                (None, None, false) => {
-                    Err("says no `verdict`: `conformant`, `non_conformant` or `inconclusive`")
-                }
-                (None, None, true) => Err("says no `result`: `killed`, `survived` or `not_run`"),
-                (None, Some(_), false) => {
-                    Err("says a `result`, which is a mutation's: say a `verdict`")
-                }
-                (Some(_), None, true) => Err("says a `verdict` of a mutation: say its `result`"),
-            };
+            let what = said.what(mutation);
             match what {
                 Ok(what) => records.push(Record {
                     index,
@@ -221,6 +237,7 @@ pub(super) fn read(text: &str, table: &Table) -> Evidence {
                     trace: said.trace.clone(),
                     commit: said.commit.clone(),
                     dirty: said.dirty,
+                    changed: Changed::default(),
                     at: said.at.clone(),
                     reason: said.reason.clone(),
                     failed: said.failed.clone(),
@@ -274,6 +291,62 @@ fn mark_current(records: &mut [Record]) {
 }
 
 impl Evidence {
+    /// The evidence with what the checks of traces `found` of the contract
+    /// `table`, each a current record by [`BY`]. What they found of an id
+    /// the contract has no more is none: such a check is out of date, as
+    /// its run is told. Evidence that does not read stays so.
+    pub fn joined(self, table: &Table, found: Vec<OfTrace>) -> Self {
+        let mut joined: Vec<Record> = Vec::new();
+        for OfTrace {
+            trace,
+            changed,
+            found,
+        } in found
+        {
+            let when = found.at.parse().ok();
+            joined.extend(found.records.into_iter().filter_map(|record| {
+                Some(Record {
+                    index: usize::MAX,
+                    target: table.item(&record.target)?,
+                    said: Said::Verdict(record.verdict),
+                    by: Some(BY.to_owned()),
+                    test: None,
+                    trace: Some(trace.clone()),
+                    commit: found.commit.clone(),
+                    dirty: found.dirty,
+                    changed,
+                    at: Some(found.at.clone()),
+                    reason: Some(record.reason),
+                    failed: Vec::new(),
+                    baseline: Baseline::NotTold,
+                    diff: None,
+                    current: true,
+                    when,
+                })
+            }));
+        }
+        match self {
+            Self::Absent if !joined.is_empty() => Self::Read {
+                records: joined,
+                problems: Vec::new(),
+                orphans: Vec::new(),
+            },
+            Self::Read {
+                mut records,
+                problems,
+                orphans,
+            } => {
+                records.extend(joined);
+                Self::Read {
+                    records,
+                    problems,
+                    orphans,
+                }
+            }
+            other => other,
+        }
+    }
+
     /// The records for `item`, in the file's order.
     pub fn of(&self, item: Item) -> impl Iterator<Item = &Record> {
         let records = match self {
@@ -302,31 +375,30 @@ pub(crate) const BY: &str = "cox check";
 /// under it and without it too. [`RecordSaid`] reads it by this name.
 const ALREADY_FAILING: &str = "already_failing";
 
-/// The records one check writes, and replaces the next time it runs.
+/// The records of [`BY`] that are replaced together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
-    /// Those of the check of a trace, as the records name it.
-    Trace(String),
+    /// Those of checks of traces, which are kept beside the traces now:
+    /// what there is of them is taken out.
+    Traces,
     /// The one of a mutation's result, which names no trace.
     Mutation(String),
 }
 
-/// A record a check writes: [`BY`] is its `by`, and when it ran is the
+/// A mutation's result to write: [`BY`] is its `by`, and when it ran is the
 /// writer's to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct New {
     pub target: String,
-    pub said: Said,
-    /// The tests that failed under a mutation.
+    pub result: Outcome,
+    /// The tests that failed under the mutation.
     pub failed: Vec<String>,
-    /// Of a mutation's result: those that failed without it too.
+    /// Those that failed without it too.
     pub baseline: Baseline,
-    /// Of a mutation's result: the change that was made to the code.
+    /// The change that was made to the code.
     pub diff: Option<String>,
-    pub trace: Option<String>,
     pub commit: Option<String>,
     pub dirty: bool,
-    pub reason: Option<String>,
 }
 
 /// An evidence file's text with a check's records replaced.
@@ -335,10 +407,8 @@ pub(crate) struct Replaced {
     /// The file's new text, or none when it would not change: then no
     /// file is written.
     pub text: Option<String>,
-    /// How many records the check has there now.
-    pub records: usize,
-    /// How many of them say something its records before did not.
-    pub new: usize,
+    /// How many records of the key there were.
+    pub before: usize,
 }
 
 /// The evidence file's records, each as its text is, so that what Cox
@@ -359,7 +429,7 @@ impl Key {
             return false;
         }
         match self {
-            Self::Trace(trace) => text("trace") == Some(trace.as_str()),
+            Self::Traces => text("trace").is_some(),
             Self::Mutation(id) => {
                 let named = match record.get("for") {
                     Some(Value::Array(ids)) => match ids.as_slice() {
@@ -378,35 +448,24 @@ impl New {
     /// The record as the file is to have it, a line, said to have run
     /// `at`.
     fn text(&self, at: &str) -> String {
-        let mut keys = vec![("for", Value::from(self.target.as_str()).to_string())];
-        match self.said {
-            Said::Verdict(verdict) => keys.push(("verdict", word(verdict))),
-            Said::Result(result) => {
-                keys.push(("result", word(result)));
-                keys.push(("failed", Value::from(self.failed.clone()).to_string()));
-                if let Baseline::Told(already) = &self.baseline {
-                    keys.push((ALREADY_FAILING, Value::from(already.clone()).to_string()));
-                }
-            }
-        }
-        let texts = [
-            ("trace", self.trace.as_deref()),
-            ("commit", self.commit.as_deref()),
+        let mut keys = vec![
+            ("for", Value::from(self.target.as_str()).to_string()),
+            ("result", word(self.result)),
+            ("failed", Value::from(self.failed.clone()).to_string()),
         ];
-        for (key, text) in texts {
-            if let Some(text) = text {
-                keys.push((key, Value::from(text).to_string()));
-            }
+        if let Baseline::Told(already) = &self.baseline {
+            keys.push((ALREADY_FAILING, Value::from(already.clone()).to_string()));
+        }
+        if let Some(commit) = &self.commit {
+            keys.push(("commit", Value::from(commit.as_str()).to_string()));
         }
         if self.dirty {
             keys.push(("dirty", "true".to_owned()));
         }
         keys.push(("at", Value::from(at).to_string()));
         keys.push(("by", Value::from(BY).to_string()));
-        for (key, text) in [("reason", &self.reason), ("diff", &self.diff)] {
-            if let Some(text) = text {
-                keys.push((key, Value::from(text.as_str()).to_string()));
-            }
+        if let Some(diff) = &self.diff {
+            keys.push(("diff", Value::from(diff.as_str()).to_string()));
         }
         let keys: Vec<String> = keys
             .into_iter()
@@ -419,6 +478,15 @@ impl New {
 /// A word of the form, as its JSON writes it.
 fn word(of: impl Serialize) -> String {
     serde_json::to_string(&of).unwrap_or_default()
+}
+
+/// Whether the evidence file's `text` reads, and has no record of `key`:
+/// then there is nothing to take out of it, whatever else it says.
+pub(crate) fn has_none(text: &str, key: &Key) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|evidence| {
+        let records = evidence.get("records").and_then(Value::as_array);
+        records.is_some_and(|records| !records.iter().any(|record| key.wrote(record)))
+    })
 }
 
 /// The evidence file's text, `text`, none for no file yet, with the
@@ -484,9 +552,11 @@ pub(crate) fn replaced_keeping(
     let mut before = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     let mut place = None;
+    let mut replaced = 0;
     for record in kept.records {
         let own = serde_json::from_str::<Value>(record.get()).is_ok_and(|said| key.wrote(&said));
         if own {
+            replaced += 1;
             place.get_or_insert(lines.len());
             if let Some((said, at)) = but_when(record.get()) {
                 before.push((said, at, record.get()));
@@ -495,7 +565,6 @@ pub(crate) fn replaced_keeping(
             lines.push(record.get().to_owned());
         }
     }
-    let mut fresh = 0;
     let written: Vec<String> = new
         .iter()
         .map(|record| {
@@ -515,7 +584,6 @@ pub(crate) fn replaced_keeping(
             if let Some((.., text)) = kept {
                 return (*text).to_owned();
             }
-            fresh += 1;
             record.text(now)
         })
         .collect();
@@ -536,7 +604,6 @@ pub(crate) fn replaced_keeping(
     };
     Ok(Replaced {
         text: (!same).then_some(after),
-        records: new.len(),
-        new: fresh,
+        before: replaced,
     })
 }

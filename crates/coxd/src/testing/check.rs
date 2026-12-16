@@ -8,27 +8,27 @@ use std::process::Output;
 use super::TempDir;
 use crate::check::cli::Program;
 
-/// A contract of a pattern, the order contract, the lens of its model's runs, two runs Quint
-/// wrote, and two histories, not yet taken in.
+/// A contract of a pattern, and the order contract with the lens of its
+/// runs, two runs Quint wrote, and two histories, not yet taken in.
 const FILES: &[(&str, &str)] = &[
     (
-        "contracts/place-order.json",
+        "contracts/place-order/contract.json",
         include_str!("../pattern/fixtures/place-order.json"),
     ),
     (
-        "contracts/order.json",
+        "contracts/order/contract.json",
         include_str!("../contract/fixtures/order.json"),
     ),
     (
-        "traces/order.lens.json",
+        "contracts/order/runs/order.lens.json",
         include_str!("../trace/fixtures/order.lens.json"),
     ),
     (
-        "traces/order-retry.itf.json",
+        "contracts/order/runs/order-retry.itf.json",
         include_str!("../trace/fixtures/order-retry.itf.json"),
     ),
     (
-        "traces/order-held.itf.json",
+        "contracts/order/runs/order-held.itf.json",
         include_str!("../trace/fixtures/order-held.itf.json"),
     ),
     (
@@ -45,20 +45,27 @@ const FILES: &[(&str, &str)] = &[
 /// each with the status it ends with: every way a check ends, and the
 /// first one again, which finds its own files.
 const LINES: &[(&str, i32)] = &[
-    ("order-retry", 0),
+    ("order/order-retry", 0),
     (
-        "order-late-retry --history target/histories/late-retry.jsonl",
+        "order/late-retry --history target/histories/late-retry.jsonl",
         1,
     ),
-    ("order-held --holds one-order-per-key", 3),
+    ("order/order-held --holds one-order-per-key", 3),
+    (
+        "order --history target/histories/late-retry.jsonl target/histories/lost-answer.jsonl",
+        1,
+    ),
+    ("order --history target/histories/lost-answer.jsonl", 3),
+    ("order", 3),
     ("order --mutation skip-key-lookup survived", 0),
-    ("order-lost", 2),
+    ("order/lost", 2),
+    ("place-order", 2),
     ("place-order --test-helper test/retry.ts", 0),
     ("order --model", 2),
-    ("order-retry --json", 2),
+    ("order/order-retry --json", 2),
     ("", 2),
     ("--help", 0),
-    ("order-retry", 0),
+    ("order/order-retry", 0),
 ];
 
 fn project() -> TempDir {
@@ -71,21 +78,24 @@ fn project() -> TempDir {
     project
 }
 
-/// Every file under `folder`, by its name from there, and the bytes of
-/// those a check writes the same whenever it runs: a `check.json`,
-/// which holds no time.
-fn written(folder: &Path) -> Vec<(String, Option<Vec<u8>>)> {
-    fn walk(folder: &Path, from: &Path, all: &mut Vec<(String, Option<Vec<u8>>)>) {
+/// Every file under `folder`, by its name from there, and what those a
+/// check writes say whenever it runs: a `check.json`, but for the line
+/// with the time of the check.
+fn written(folder: &Path) -> Vec<(String, Option<String>)> {
+    fn walk(folder: &Path, from: &Path, all: &mut Vec<(String, Option<String>)>) {
         for entry in std::fs::read_dir(folder).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, from, all);
             } else {
                 let name = path.strip_prefix(from).unwrap().display().to_string();
-                let bytes = name
-                    .ends_with(".check.json")
-                    .then(|| std::fs::read(&path).unwrap());
-                all.push((name, bytes));
+                let text = name.ends_with(".check.json").then(|| {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let lines = text.lines();
+                    let untimed = lines.filter(|line| !line.trim_start().starts_with("\"at\": \""));
+                    untimed.collect::<Vec<_>>().join("\n")
+                });
+                all.push((name, text));
             }
         }
     }

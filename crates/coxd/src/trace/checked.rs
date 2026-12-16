@@ -1,12 +1,16 @@
-//! `traces/<name>.check.json`: what a check of the trace against a
-//! contract found, written by [`crate::check`] and read here, for the
-//! page and `show_trace`, which judge nothing. Its form is here alone:
-//! one for a trace bound once ([`CheckFile`]), which is what it always
-//! was, and one for a trace bound more than once ([`CheckOfSeveral`]),
-//! which says what was found through each binding and the strictest of
-//! their verdicts. It is a function of the bytes of the trace, its lens
-//! and the contracts, and of what was given: it says no time and no
-//! commit, so that the same check writes the same file.
+//! `<trace>.check.json`, beside the trace: all that a check of the trace
+//! against a contract found, written by [`crate::check`] and read here,
+//! for the pages, `show_trace` and `show_contract`, which judge nothing.
+//! It is the one place a verdict is kept: what it found of each contract
+//! ([`Found`]) is the contract's evidence, read from here, so that what a
+//! contract is told by goes when the run goes. Its form is here alone:
+//! one for a trace bound once ([`CheckFile`]), and one for a trace bound
+//! more than once ([`CheckOfSeveral`]), which says what was found through
+//! each binding and the strictest of their verdicts. Beside the commit
+//! and the time of [`Found`], it is a function of the bytes of the trace,
+//! its lens and the contracts, and of what was given; and those two stay
+//! as they were while the same is found and the commit still tells of the
+//! code, so that the same check writes the same file.
 
 use std::path::{Path, PathBuf};
 
@@ -24,9 +28,9 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
 }
 
 /// The file of the check of the trace whose file's name, without what
-/// it ends in, is `stem`, in the folder `traces`.
-pub(crate) fn file_of(traces: &Path, stem: &str) -> PathBuf {
-    traces.join(format!("{stem}{CHECK}"))
+/// it ends in, is `stem`, in `folder`.
+pub(crate) fn file_of(folder: &Path, stem: &str) -> PathBuf {
+    folder.join(format!("{stem}{CHECK}"))
 }
 
 /// The text of a check's file: the same for the same check.
@@ -327,7 +331,7 @@ pub(super) fn contract_href(name: &str) -> String {
 impl Check {
     /// Whether the steps the check names are the trace's still: step
     /// numbers are the checked trace's, and of another they mark nothing.
-    fn steps_stand(&self) -> bool {
+    pub(super) fn steps_stand(&self) -> bool {
         match self.stands {
             Stands::Current => true,
             Stands::Stale { trace, .. } => !trace,
@@ -366,7 +370,7 @@ impl Check {
         Self {
             file,
             stands: Stands::Unknown {
-                why: format!("the check's file does not read: {why}"),
+                why: format!("the check's file does not read: {why}: check the trace again"),
             },
             contract: None,
             contract_href: None,
@@ -500,13 +504,108 @@ impl Part<'_> {
     }
 }
 
+/// What a check found of one contract, through all the trace's bindings
+/// of it: the records it adds to the contract's evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Found {
+    /// As the trace's first binding of it names it.
+    pub contract: String,
+    /// The commit it was found at, if one can be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// A file the contract watches was changed and not committed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dirty: bool,
+    /// When, as RFC 3339.
+    pub at: String,
+    /// One a target; none of a run of the contract's own model, which
+    /// shows nothing of the code.
+    pub records: Vec<Recorded>,
+}
+
+/// What a check found of one rule, invariant or way out of a contract.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Recorded {
+    #[serde(rename = "for")]
+    pub target: String,
+    pub verdict: Judged,
+    pub reason: String,
+}
+
 impl Written {
+    /// What was found of each contract, in the order the trace first
+    /// names them.
+    pub fn evidence(&self) -> &[Found] {
+        match self {
+            Self::One(check) => &check.evidence,
+            Self::Several(check) => &check.evidence,
+        }
+    }
+
+    /// What was given of invariants, through whichever binding, and not
+    /// said by the trace itself: each with the contract it is of, and
+    /// whether it holds.
+    pub fn given(&self) -> Vec<(&Against, &GivenJudged, bool)> {
+        let mut all: Vec<(&Against, &GivenJudged, bool)> = Vec::new();
+        for part in self.parts() {
+            for given in part.given {
+                let holds = match given.from {
+                    GivenFrom::Holds => true,
+                    GivenFrom::Violates => false,
+                    GivenFrom::Verdict => continue,
+                };
+                let known = |(of, known, _): &(&Against, &GivenJudged, bool)| {
+                    of.name == part.contract.name && known.invariant == given.invariant
+                };
+                if !all.iter().any(known) {
+                    all.push((part.contract, given, holds));
+                }
+            }
+        }
+        all
+    }
+
+    /// Says whether the trace is [`CheckFile::by_hand`].
+    pub fn set_by_hand(&mut self, is: bool) {
+        match self {
+            Self::One(check) => check.by_hand = is,
+            Self::Several(check) => check.by_hand = is,
+        }
+    }
+
+    /// Whether an earlier Cox wrote it, which kept the evidence elsewhere,
+    /// and said of no trace that a person changed it.
+    fn is_earlier(&self) -> bool {
+        self.evidence().is_empty()
+    }
+
+    /// Whether the trace, whose files hash as `now`, is the one that was
+    /// checked, and is as Cox wrote it if Cox took it in.
+    pub fn is_as_written(&self, now: &str) -> bool {
+        let by_hand = match self {
+            Self::One(check) => check.by_hand,
+            Self::Several(check) => check.by_hand,
+        };
+        !by_hand
+            && !self.is_earlier()
+            && self.trace().first().is_some_and(|file| file.sha256 == now)
+    }
+
     /// The trace's file, then its lens's, as they were checked.
     pub fn trace(&self) -> &[Hashed] {
         match self {
             Self::One(check) => &check.trace,
             Self::Several(check) => &check.trace,
         }
+    }
+
+    /// Whether it is of the trace of `files`, the first of them, as it
+    /// reads now, wherever it was then and whatever its lens was.
+    pub fn is_of(&self, files: &[Hashed]) -> bool {
+        let of = |files: &[Hashed]| files.first().map(|file| file.sha256.clone());
+        of(self.trace()) == of(files)
     }
 
     /// The whole trace's verdict.
@@ -559,10 +658,16 @@ impl Written {
 pub(crate) struct CheckOfSeveral {
     /// The trace's file, then its lens's.
     pub trace: Vec<Hashed>,
+    /// See [`CheckFile::by_hand`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
     /// The strictest of the bindings' verdicts (see [`folded`]).
     pub verdict: Said,
     /// What was found through each binding, in the trace's order.
     pub bindings: Vec<Through>,
+    /// What was found of each contract.
+    #[serde(default)]
+    pub evidence: Vec<Found>,
 }
 
 /// What a check found through one binding of several: what
@@ -588,6 +693,11 @@ pub(crate) struct CheckFile {
     pub contract: Against,
     /// The trace's file, then its lens's.
     pub trace: Vec<Hashed>,
+    /// The trace says it was taken in from a history, and is not as Cox
+    /// wrote it: it was changed since, or is a copy somebody made. Such a
+    /// trace is a person's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
     pub verdict: Said,
     /// Every request of the asking party that was a cell of the contract.
     pub exercises: Vec<Exercise>,
@@ -598,6 +708,10 @@ pub(crate) struct CheckFile {
     pub given: Vec<GivenJudged>,
     /// What had no cell: each makes the whole inconclusive.
     pub findings: Vec<Finding>,
+    /// What was found of the contract: one, of the only binding. A check
+    /// of the Cox that kept it in the contract's evidence has none.
+    #[serde(default)]
+    pub evidence: Vec<Found>,
 }
 
 /// The contract a trace was checked against.
@@ -606,13 +720,13 @@ pub(crate) struct CheckFile {
 pub(crate) struct Against {
     /// As the trace's binding names it.
     pub name: String,
-    /// Its file, from the folder that holds the trace's `traces` when
-    /// the contract is of that folder too, else from the project's.
+    /// Its file, from the folder that holds `contracts` when the trace is
+    /// of that folder too, else from the project's.
     pub file: String,
     pub sha256: String,
 }
 
-/// A file a check read, from the folder that holds `traces`, with the
+/// A file a check read, from the folder that holds `contracts`, with the
 /// hash of its bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -755,6 +869,10 @@ pub(crate) struct GivenJudged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
     pub says: String,
+    /// Of what was given, what the contract said of the invariant then:
+    /// it was given of that, and of no other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// Where an invariant's verdict is from.

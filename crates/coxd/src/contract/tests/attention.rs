@@ -106,8 +106,8 @@ fn each_scenario_that_breaks_a_property_is_one_thing_broken() {
     assert_eq!(
         links,
         [
-            "answer-lost-silent",
-            "place-order-model-no-duplicate-order-answer-lost-silent"
+            "place-order/answer-lost-silent",
+            "place-order/model/no-duplicate-order.answer-lost-silent"
         ]
     );
     // A list reads no run, and says the same of what is broken.
@@ -149,12 +149,17 @@ fn code_that_keeps_what_the_rules_break_is_told_apart_from_what_is_broken() {
 fn what_was_not_run_is_told_with_which_it_is() {
     let (contract, project) = clean();
     let remove = |trace: &str| {
-        std::fs::remove_file(project.0.join(format!("traces/{trace}.json"))).unwrap();
+        std::fs::remove_file(
+            project
+                .0
+                .join(format!("contracts/place-order/{trace}.json")),
+        )
+        .unwrap();
     };
-    remove("request-lost");
-    remove("request-lost-twice");
-    remove("answer-lost-closed-twice");
-    remove("place-order-model-no-duplicate-order-normal");
+    remove("runs/request-lost");
+    remove("runs/request-lost-twice");
+    remove("runs/answer-lost-closed-twice");
+    remove("model/no-duplicate-order.normal");
     let drawn = project.drawn("place-order");
     let [one] = drawn.attention.as_slice() else {
         panic!("{:?}", told_of(&drawn));
@@ -181,7 +186,7 @@ fn what_was_not_run_is_told_with_which_it_is() {
         .filter(|(name, _)| name.starts_with("request-lost"))
     {
         let by_hand = edited(run, |run| run["about"]["source"] = json!("hand"));
-        project.write(&format!("traces/{name}.json"), &by_hand);
+        project.write(&format!("contracts/place-order/runs/{name}.json"), &by_hand);
         check(&project, name);
     }
     let drawn = project.drawn("place-order");
@@ -197,11 +202,10 @@ fn what_was_not_run_is_told_with_which_it_is() {
 #[test]
 fn a_model_run_on_an_earlier_contract_is_told_as_out_of_date() {
     let (_, project) = clean();
-    let trace = "place-order-model-no-duplicate-order-request-lost";
-    let file = format!("traces/{trace}.json");
-    let text = std::fs::read_to_string(project.0.join(&file)).unwrap();
+    let file = "contracts/place-order/model/no-duplicate-order.request-lost.json";
+    let text = std::fs::read_to_string(project.0.join(file)).unwrap();
     let of_another = edited(&text, |run| run["about"]["tool"] = json!("another"));
-    project.write(&file, &of_another);
+    project.write(file, &of_another);
     assert_eq!(
         told_of(&project.drawn("place-order")),
         [
@@ -251,9 +255,9 @@ fn what_is_broken_of_a_generic_contract_is_told_by_run_with_its_side() {
         )
     };
     let project = Project::with(&[
-        ("contracts/order.json", ORDER),
+        ("contracts/order/contract.json", ORDER),
         (
-            "contracts/order.evidence.json",
+            "contracts/order/evidence.json",
             &json!({ "records": records }).to_string(),
         ),
         ("traces/designed.json", &traced("model_check")),
@@ -307,7 +311,8 @@ fn what_needs_attention_is_told_in_the_order_of_its_kinds() {
 
 #[test]
 fn a_generic_contract_s_unknown_with_no_way_out_or_no_deadline_is_told() {
-    let contract = Project::with(&[("contracts/order-draft.json", DRAFT)]).drawn("order-draft");
+    let contract =
+        Project::with(&[("contracts/order-draft/contract.json", DRAFT)]).drawn("order-draft");
     // With nothing checked, nobody is told that nothing is broken.
     assert_eq!(contract.headline.says, "Not known to hold yet");
     assert_eq!(
@@ -354,8 +359,8 @@ fn a_writer_that_the_map_does_not_list_and_a_map_not_drawn_are_told() {
 #[test]
 fn evidence_that_does_not_read_is_told_and_nothing_is_called_unverified() {
     let project = Project::with(&[
-        ("contracts/order.json", ORDER),
-        ("contracts/order.evidence.json", "{ \"records\": [ {"),
+        ("contracts/order/contract.json", ORDER),
+        ("contracts/order/evidence.json", "{ \"records\": [ {"),
     ]);
     assert_eq!(kinds(&project.drawn("order")), [Needs::NotTold]);
     let Glance::Reads { needs, .. } = &project.listing().contracts[0].glance else {

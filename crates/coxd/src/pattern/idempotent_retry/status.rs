@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::declared::{Declared, Keeps, Property};
 use super::drawn::{Finding, Told, Why};
 use super::figure::Figure;
-use super::model::{MODEL, searches, together};
+use super::model::{searches, together};
 use super::run::Run;
 use super::scenario::{Meets, Play, Scenario, Send};
 use super::words::Words;
@@ -332,7 +332,7 @@ impl<'s> Of<'s> {
 
     /// What the runs the model made with `tool` say, those of `target`.
     fn model(&self, tool: &str, target: &str) -> Model {
-        let name = format!("{MODEL}{}", target.replace('.', "-"));
+        let name = format!("/{}/{target}", crate::shelf::MODEL);
         let mut old = None;
         for ran in self.runs {
             let By::Model(made) = &ran.by else { continue };

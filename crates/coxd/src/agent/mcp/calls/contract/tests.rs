@@ -32,14 +32,19 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     let project = TempDir::new();
     std::fs::create_dir_all(project.join("contracts")).unwrap();
     for (file, text) in files {
-        std::fs::write(project.join("contracts").join(file), text).unwrap();
+        let file = project.join("contracts").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
     }
     project
 }
 
 /// The order contract with its evidence.
 fn order() -> TempDir {
-    project(&[("order.json", ORDER), ("order.evidence.json", EVIDENCE)])
+    project(&[
+        ("order/contract.json", ORDER),
+        ("order/evidence.json", EVIDENCE),
+    ])
 }
 
 /// What `show_contract` answers when called with `arguments` in
@@ -85,8 +90,8 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
     says(
         &told,
         &[
-            "Shown the contract `order` (contracts/order.json, evidence \
-             contracts/order.evidence.json) at its top.\nPlace an order: POST /orders",
+            "Shown the contract `order` (contracts/order/contract.json, evidence \
+             contracts/order/evidence.json) at its top.\nPlace an order: POST /orders",
             "\n\n1 thing is broken, 4 more things to look at.\nNeeds attention:\n- Broken: This \
              does not always hold: A key holds at most one order, whatever is lost or retried. \
              Production, 2026-12-11: two orders under key k9 after two retries 3 ms apart. Code: \
@@ -133,7 +138,12 @@ async fn a_contract_of_invariants_alone_is_told_with_no_matrix() {
         "title": "The ledger",
         "invariants": [{ "id": "balanced", "says": "Debits and credits are the same." }],
     });
-    std::fs::write(project.join("contracts/ledger.json"), alone.to_string()).unwrap();
+    std::fs::create_dir_all(project.join("contracts/ledger")).unwrap();
+    std::fs::write(
+        project.join("contracts/ledger/contract.json"),
+        alone.to_string(),
+    )
+    .unwrap();
 
     let (answered, _) = shown(&project, json!({ "contract": "ledger" })).await;
     let told = answered.unwrap();
@@ -159,7 +169,7 @@ async fn a_contract_that_watches_its_whole_checkout_says_so_as_it_is_written() {
         std::fs::write(project.join(file), text).unwrap();
     };
     write(
-        "contracts/order.json",
+        "contracts/order/contract.json",
         &ORDER.replace(r#""paths": ["src/orders/"]"#, r#""paths": ["./"]"#),
     );
     write("src/orders/service.ts", "export const place = 1;\n");
@@ -188,7 +198,7 @@ async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them()
     for mutation in contract["mutations"].as_array_mut().unwrap() {
         mutation["at"] = json!("directories/shop/src/orders/service.ts:1");
     }
-    write("contracts/order.json", &contract.to_string());
+    write("contracts/order/contract.json", &contract.to_string());
     write("directories/shop/src/orders/service.ts", "one\n");
     write("directories/shop/src/mail/send.ts", "one\n");
     let shop = project.join("directories/shop");
@@ -199,7 +209,7 @@ async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them()
     let records = json!({ "records": [
         { "for": "place-new", "verdict": "conformant", "commit": commit.trim(), "test": "a" }
     ] });
-    write("contracts/order.evidence.json", &records.to_string());
+    write("contracts/order/evidence.json", &records.to_string());
     write("directories/shop/src/mail/send.ts", "two two\n");
 
     let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
@@ -331,8 +341,8 @@ async fn the_unverified_targets_are_named_up_to_a_bound() {
     assert!(!unverified.contains("retry-needs-a-first"), "{unverified}");
 
     let none = project(&[
-        ("order.json", ORDER),
-        ("order.evidence.json", r#"{ "records": [] }"#),
+        ("order/contract.json", ORDER),
+        ("order/evidence.json", r#"{ "records": [] }"#),
     ]);
     let (answered, _) = shown(&none, json!({ "contract": "order" })).await;
     let told = answered.unwrap();
@@ -352,8 +362,8 @@ async fn a_mutations_record_says_the_tests_that_failed_without_it_too() {
           "failed": [], "already_failing": [] },
     ] });
     let project = project(&[
-        ("order.json", ORDER),
-        ("order.evidence.json", &records.to_string()),
+        ("order/contract.json", ORDER),
+        ("order/evidence.json", &records.to_string()),
     ]);
     let at = |at: &'static str| {
         let project = &project;
@@ -385,13 +395,13 @@ async fn a_reason_every_record_of_unknown_freshness_shares_is_said_once() {
         std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
         std::fs::write(project.join(file), text).unwrap();
     };
-    write("contracts/order.json", ORDER);
+    write("contracts/order/contract.json", ORDER);
     write("src/orders/service.ts", "export const place = 1;\n");
     let records = json!({ "records": [
         { "for": "place-new", "verdict": "conformant", "commit": "0123abcd", "test": "a" },
         { "for": "cancel-placed", "verdict": "conformant", "commit": "0123abcd", "test": "b" }
     ] });
-    write("contracts/order.evidence.json", &records.to_string());
+    write("contracts/order/evidence.json", &records.to_string());
     run_git(&project, &["init", "--quiet"]).unwrap();
     run_git(&project, &["add", "--all"]).unwrap();
     run_git(&project, &["commit", "--quiet", "-m", "c"]).unwrap();
@@ -484,7 +494,7 @@ async fn a_place_the_contract_does_not_have_shows_nothing_and_answers_what_it_ha
 
 #[tokio::test]
 async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
-    let project = project(&[("order-draft.json", DRAFT)]);
+    let project = project(&[("order-draft/contract.json", DRAFT)]);
 
     let (answered, asked) = shown(&project, json!({ "contract": "order-draft" })).await;
 
@@ -492,7 +502,7 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
     says(
         &answered.unwrap(),
         &[
-            "(contracts/order-draft.json, no evidence file) at its top.",
+            "(contracts/order-draft/contract.json, no evidence file) at its top.",
             "51 undecided, 16 of them in the 5 situations the rules reach from absent/none.",
             "Evidence: there is no evidence file, so all of the 8 targets (rules that expect \
              something, invariants and ways out) are unverified.",
@@ -507,7 +517,7 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
 #[tokio::test]
 async fn a_pattern_s_contract_is_told_property_by_property() {
     let pattern = include_str!("../../../../pattern/fixtures/place-order.json");
-    let project = project(&[("place-order.json", pattern)]);
+    let project = project(&[("place-order/contract.json", pattern)]);
     let run = |source: &str, again: bool| {
         let (how, count) = if again { ("ran", 2) } else { ("kept", 1) };
         json!({ "title": "A run", "run_of": "place-order", "about": { "source": source }, "events": [
@@ -522,9 +532,14 @@ async fn a_pattern_s_contract_is_told_property_by_property() {
         ] })
         .to_string()
     };
-    std::fs::create_dir_all(project.join("traces")).unwrap();
-    std::fs::write(project.join("traces/built.json"), run("history", true)).unwrap();
-    let old = "traces/place-order-model-no-duplicate-order-answer-lost-silent.json";
+    std::fs::create_dir_all(project.join("contracts/place-order/runs")).unwrap();
+    std::fs::write(
+        project.join("contracts/place-order/runs/built.json"),
+        run("history", true),
+    )
+    .unwrap();
+    std::fs::create_dir_all(project.join("contracts/place-order/model")).unwrap();
+    let old = "contracts/place-order/model/no-duplicate-order.answer-lost-silent.json";
     std::fs::write(project.join(old), run("model_check", false)).unwrap();
 
     let (answered, _) = shown(&project, json!({ "contract": "place-order" })).await;
@@ -538,7 +553,7 @@ async fn a_pattern_s_contract_is_told_property_by_property() {
              connection that still looks open to orders-api. It comes to 2 orders. orders-api \
              takes the answer of step 2 for delivered, and gives again only one that it saw was \
              not. Change the contract's rules, and then the code: orders-api does what they say, \
-             and that breaks the property. Code: non-conformant. See built. At \
+             and that breaks the property. Code: non-conformant. See place-order/built. At \
              no-duplicate-order.answer-lost-silent.\n- Broken: ",
             "\n- no-duplicate-order: broken. One wish makes no second order (One intent makes no \
              more than 1 order.)\n  - no-duplicate-order.answer-lost-silent: broken. The answer is \
@@ -546,8 +561,8 @@ async fn a_pattern_s_contract_is_told_property_by_property() {
              takes the answer of step 2 for delivered, and gives again only one that it saw was \
              not. (server.dedup.when) Rules: non-conformant. Model: run on an earlier contract, \
              so it does not count, in \
-             place-order-model-no-duplicate-order-answer-lost-silent. Code: non-conformant in \
-             built, not checked. Change the contract's rules",
+             place-order/model/no-duplicate-order.answer-lost-silent. Code: non-conformant in \
+             place-order/built, not checked. Change the contract's rules",
             "\n  - no-duplicate-order.request-lost: not verified. The request is lost before \
              orders-api reads it. The request before was lost, so this is the first one \
              orders-api reads. Rules: conformant. Model: not run. Code: not run. No run of the \
@@ -559,7 +574,7 @@ async fn a_pattern_s_contract_is_told_property_by_property() {
 
 #[tokio::test]
 async fn evidence_that_does_not_read_is_told_as_not_known() {
-    let project = project(&[("order.json", ORDER), ("order.evidence.json", "{")]);
+    let project = project(&[("order/contract.json", ORDER), ("order/evidence.json", "{")]);
 
     let (answered, _) = shown(&project, json!({ "contract": "order" })).await;
 
@@ -589,8 +604,8 @@ async fn evidence_that_does_not_read_is_told_as_not_known() {
 #[tokio::test]
 async fn a_contract_that_does_not_read_is_shown_with_its_problems_and_how_one_is_written() {
     let project = project(&[
-        ("broken.json", r#"{ "states": [] }"#),
-        ("order.json", ORDER),
+        ("broken/contract.json", r#"{ "states": [] }"#),
+        ("order/contract.json", ORDER),
     ]);
 
     let (answered, asked) =
@@ -601,7 +616,7 @@ async fn a_contract_that_does_not_read_is_shown_with_its_problems_and_how_one_is
     says(
         &told,
         &[
-            "The contract `broken` (contracts/broken.json) does not read. The stage shows the \
+            "The contract `broken` (contracts/broken/contract.json) does not read. The stage shows the \
              human these problems in its place:\n- ",
             FORMAT,
         ],
@@ -637,7 +652,7 @@ fn mapped() -> (TempDir, TempDir, String) {
     let shop = project.join("directories/shop");
     for (file, text) in [
         ("maps/use.json", MAP),
-        ("directories/shop/contracts/order.json", ORDER),
+        ("directories/shop/contracts/order/contract.json", ORDER),
         ("directories/shop/lib/web.ts", "one\n"),
     ] {
         let file = project.join(file);

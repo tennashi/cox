@@ -81,8 +81,11 @@ fn project_of(edit: impl FnOnce(&mut Value), events: &[Value]) -> Project {
     let mut contract: Value = serde_json::from_str(PLACE_ORDER).unwrap();
     edit(&mut contract);
     Project::with(&[
-        ("contracts/place-order.json", &contract.to_string()),
-        ("traces/run.json", &run_text("A run", events)),
+        ("contracts/place-order/contract.json", &contract.to_string()),
+        (
+            "contracts/place-order/runs/run.json",
+            &run_text("A run", events),
+        ),
     ])
 }
 
@@ -102,13 +105,13 @@ fn project(faults: &[&str], events: &[Value]) -> Project {
 /// What the run says of each property, with the scenario it is of for it
 /// and the step that shows it, once its check says the same.
 fn says(project: &Project) -> Vec<String> {
-    let checked = project.checked(&of("run"));
-    let trace = project.drawn("run");
+    let checked = project.checked(&of("place-order/run"));
+    let trace = project.drawn("place-order/run");
     let pattern = trace.pattern.expect("a run of a pattern is drawn as one");
     let worst = Judged::strictest(pattern.properties.iter().map(|property| property.is));
     assert_eq!(Some(checked.verdict), worst, "the check says the worst");
     assert_eq!(trace.verdict.map(|verdict| verdict.is), worst);
-    let given = project.check_file("run").given;
+    let given = project.check_file("place-order/run").given;
     let properties = pattern.properties.into_iter().map(|property| {
         let mut targets = vec![property.id.clone()];
         targets.extend((property.scenario).map(|scenario| format!("{}.{scenario}", property.id)));
@@ -133,13 +136,11 @@ fn says(project: &Project) -> Vec<String> {
 
 /// The invariants a check of `run` has evidence of, as conformant.
 fn proved(project: &Project) -> Vec<String> {
-    let evidence = project.text("contracts/place-order.evidence.json");
-    let evidence: Value = serde_json::from_str(&evidence).unwrap();
-    let records = evidence["records"].as_array().unwrap();
+    let found = project.found("place-order/run").remove(0);
+    let records = found.records.into_iter();
     records
-        .iter()
-        .filter(|record| record["verdict"] == "conformant")
-        .map(|record| record["for"].as_str().unwrap().to_owned())
+        .filter(|record| record.verdict == Judged::Conformant)
+        .map(|record| record.target)
         .collect()
 }
 
@@ -224,7 +225,7 @@ fn a_run_that_breaks_one_property_is_evidence_of_the_others() {
         proved(&project),
         ["no-dropped-order", "order-and-receipt-match"]
     );
-    let trace = project.drawn("run");
+    let trace = project.drawn("place-order/run");
     assert_eq!(
         trace.verdict.unwrap().reason,
         "no-duplicate-order: 2 orders for one intent."
@@ -405,7 +406,7 @@ fn a_run_that_ends_early_verifies_nothing_and_says_why() {
             says.iter().all(|one| one.ends_with(" Inconclusive")),
             "{says:?}"
         );
-        let trace = project.drawn("run");
+        let trace = project.drawn("place-order/run");
         trace.verdict.unwrap().reason
     };
     assert_eq!(
@@ -540,8 +541,8 @@ fn what_the_configuration_documents_of_a_pattern_is_as_it_says() {
         panic!("the document has a contract and a run of it: {examples:?}");
     };
     let project = Project::with(&[
-        ("contracts/place-order.json", contract),
-        ("traces/run.json", run),
+        ("contracts/place-order/contract.json", contract),
+        ("contracts/place-order/runs/run.json", run),
     ]);
     assert_eq!(
         says(&project)[0],
@@ -559,7 +560,7 @@ fn what_the_configuration_documents_of_a_pattern_is_as_it_says() {
     all["world"]["network"]["faults"] = json!(every);
     all["world"]["person"]["same_body_elsewhere"] = json!(true);
     all["world"]["person"]["new_intent_same_body"] = json!(true);
-    project.write("contracts/place-order.json", &all.to_string());
+    project.write("contracts/place-order/contract.json", &all.to_string());
     let of =
         crate::contract::of_pattern(&crate::named::Project::of(&project.0), "place-order", None);
     let Ok(of) = of else { panic!("it reads") };

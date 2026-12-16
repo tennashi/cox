@@ -42,10 +42,6 @@ const RESENDS: u32 = 2;
 /// window: the contract says it of the person, not of the network.
 const RESEND_LATE: &str = "resend_late";
 
-/// What comes between a contract's name and a property's in the name of
-/// a trace the model made.
-pub(crate) const MODEL: &str = "-model-";
-
 /// What the tool of a run the model made is called, before what tells
 /// which model.
 const TOOL: &str = "Cox's model of idempotent-retry";
@@ -196,7 +192,7 @@ impl<'d> Search<'d> {
     }
 
     /// What it asks about, as a check names it: a property in a scenario,
-    /// or a property alone.
+    /// or a property alone. Its run is written as the trace of this name.
     pub fn target(&self) -> String {
         self.scenario.map_or_else(
             || self.property.id.clone(),
@@ -210,12 +206,6 @@ impl<'d> Search<'d> {
             || "Everything the contract lists may happen at once".to_owned(),
             |scenario| scenario.name(self.declared),
         )
-    }
-
-    /// The trace its run is written as, of the contract `contract`, and
-    /// the folder it is made in.
-    pub fn trace(&self, contract: &str) -> String {
-        format!("{contract}{MODEL}{}", self.target().replace('.', "-"))
     }
 
     /// The contract's switches, as the specification takes them.

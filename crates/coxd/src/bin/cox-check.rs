@@ -1,4 +1,4 @@
-//! `cox-check <trace> ...`: the check of `cox --check`, as a program of
+//! `cox-check <contract> ...`: the check of `cox --check`, as a program of
 //! its own for a test script or CI. It is built from coxd alone, with
 //! nothing of the window, so that the machine that builds it needs none
 //! of the system libraries the window links, and no CEF.

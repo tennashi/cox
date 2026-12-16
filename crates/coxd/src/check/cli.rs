@@ -24,15 +24,21 @@ pub struct Program {
 
 /// How a check is asked for, after the lines that name the program.
 const OPTIONS: &str = "\
-Checks a trace of the project in this folder against the contract its `contract` key names,
-and writes what it found: the records of `cox check` in `contracts/<contract>.evidence.json`,
-and `traces/<trace>.check.json`, which the Traces page shows. The same check again changes
-no file. A trace whose `contract` is a list is checked for each asking party, and ends as
-the strictest of their verdicts.
+Checks a contract of the project in this folder by every run of it in `contracts/<contract>/runs/`,
+and ends as the strictest of their verdicts. What it found of each is written beside the run, in
+`<run>.check.json`, and is the contract's evidence. What Cox wrote of a run there is no more is
+deleted. The same check again changes no file.
 
-  --history <file>   A JSON Lines history to take in as the trace first: a header, then a
-                     step a line. Give it once for each file when each process wrote its own.
-  --holds <id>       An invariant of the contract a model checker found to hold in this run:
+<contract>/<run> checks that run alone, and tells each step it judged. <trace> is one of `traces/`,
+which holds what is no run of one contract: it is checked against each contract its `contract` key
+names, for each asking party.
+
+  --history <file>...
+                     JSON Lines histories to take in first: a header, then a step a line. Of a
+                     contract, each file is the run of its name, and the runs taken in before that
+                     none of these is are deleted. Of one run, the files are of it together, one
+                     for each process that wrote its own.
+  --holds <id>       Of one run: an invariant of the contract a model checker found to hold in this run:
                      <contract>:<id> when the trace is bound to two contracts that have it.
   --violates <id>    An invariant it found violated.
   --mutation <id> <result>
@@ -51,14 +57,15 @@ And of a contract that names a `pattern`:
 
   --model            Tries each property of the contract in each scenario that tries it, on the
                      pattern's model, in Quint, and writes a run of each as
-                     `traces/<contract>-model-<property>-<scenario>.json`. It shows nothing of
-                     the code, and writes no evidence.
+                     `contracts/<contract>/model/<property>.<scenario>.json`, in place of those
+                     it wrote before. It shows nothing of the code, and is no evidence.
   --test-helper <file.ts>
-                     Writes the pattern's test helper, with the contract's numbers.
+                     Writes the pattern's test helper, with the contract's numbers: it writes
+                     the histories that --history takes in.
 
 Exit status: 0 conformant, recorded or written, or the model broke no property; 1
 non_conformant, or it broke one; 3 inconclusive; 2 when nothing could be checked, and
-nothing was written.";
+nothing was written, but for what the disk refused midway, which the message names.";
 
 /// The options that say what failed without the mutation; [`OPTIONS`]
 /// and [`Program::usage`] write them out.
@@ -112,7 +119,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
     let mut pattern = None;
     // How many options are of no pattern.
     let mut others = 0;
-    let mut args = args.iter();
+    let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
         let mut value = |what: &str| {
             args.next()
@@ -132,7 +139,13 @@ fn parse(args: &[String]) -> Result<Asked, String> {
                     return Err(format!("{MODEL} or {TEST_HELPER} is asked, once"));
                 }
             }
-            "--history" => history.push(PathBuf::from(value("a file")?)),
+            "--history" => {
+                history.push(PathBuf::from(value("a file")?));
+                // As many as a shell makes of `*.jsonl`.
+                while let Some(file) = args.next_if(|arg| !arg.starts_with('-')) {
+                    history.push(PathBuf::from(file));
+                }
+            }
             "--holds" | "--violates" => given.push(Given {
                 invariant: value("an invariant's id")?,
                 holds: arg == "--holds",
@@ -155,30 +168,49 @@ fn parse(args: &[String]) -> Result<Asked, String> {
             option if option.starts_with('-') => return Err(format!("{option} is no option")),
             _ if name.is_some() => {
                 return Err(format!(
-                    "one trace is checked at a time: {arg} is one too many"
+                    "one contract, or one trace, is checked at a time: {arg} is one too many"
                 ));
             }
             _ => name = Some(arg.clone()),
         }
     }
-    if let Some(pattern) = pattern {
-        if others > 0 {
-            return Err(format!("{MODEL} and {TEST_HELPER} take no other option"));
+    match (pattern, name) {
+        (Some(_), _) if others > 0 => {
+            Err(format!("{MODEL} and {TEST_HELPER} take no other option"))
         }
-        return name
-            .map(|name| Asked::Pattern(name, pattern))
-            .ok_or_else(|| format!("name the contract {MODEL} or {TEST_HELPER} is of"));
+        (Some(_), None) => Err(format!("name the contract {MODEL} or {TEST_HELPER} is of")),
+        (Some(pattern), Some(name)) => Ok(Asked::Pattern(name, pattern)),
+        (None, None) => Err("name the contract or the trace to check first".to_owned()),
+        (None, Some(name)) => {
+            let baseline = baseline(baseline_passed, baseline_failed)?;
+            let trace = TraceAsked {
+                trace: name,
+                history,
+                given,
+            };
+            of_trace(trace, mutation, failed, baseline, diff)
+        }
     }
-    let name = name.ok_or("name the trace to check, or the contract a mutation is of")?;
-    let baseline = baseline(baseline_passed, baseline_failed)?;
+}
+
+/// A check of `trace`, or the result of the `mutation` of the contract it
+/// names, with what is told of one: the tests that `failed`, those that
+/// did without it, and the `diff`.
+fn of_trace(
+    trace: TraceAsked,
+    mutation: Option<(String, Outcome)>,
+    failed: Vec<String>,
+    baseline: Baseline,
+    diff: Option<PathBuf>,
+) -> Result<Asked, String> {
     match mutation {
-        Some(_) if !(history.is_empty() && given.is_empty()) => Err(
+        Some(_) if !(trace.history.is_empty() && trace.given.is_empty()) => Err(
             "--history, --holds and --violates are of a trace's check, not of a mutation's result"
                 .to_owned(),
         ),
         Some((mutation, result)) => Ok(Asked::Mutation(
             MutationAsked {
-                contract: name,
+                contract: trace.trace,
                 mutation,
                 result,
                 failed,
@@ -196,11 +228,7 @@ fn parse(args: &[String]) -> Result<Asked, String> {
         None if diff.is_some() => {
             Err("--diff is the change a mutation made: say --mutation".to_owned())
         }
-        None => Ok(Asked::Trace(TraceAsked {
-            trace: name,
-            history,
-            given,
-        })),
+        None => Ok(Asked::Trace(trace)),
     }
 }
 
@@ -260,7 +288,8 @@ impl Program {
     pub fn usage(self) -> String {
         let command = self.command;
         format!(
-            "Usage: {command} <trace> [--history <file>]... [--holds <invariant>]... \
+            "Usage: {command} <contract> [--history <file>...]\n       {command} \
+             <contract>/<run>|<trace> [--history <file>...] [--holds <invariant>]... \
              [--violates <invariant>]...\n       {command} <contract> --mutation <id> \
              <killed|survived|not_run> [--failed <test>]... [--baseline-failed <test>]... \
              [--baseline-passed] [--diff <file>]\n       {command} <contract> --model\n       {command} \
@@ -282,9 +311,9 @@ impl Program {
                 out: format!("{}\n", self.usage()),
                 ..Ran::default()
             },
-            Ok(Asked::Trace(asked)) => match super::trace(folder, &asked) {
+            Ok(Asked::Trace(asked)) => match super::asked(folder, &asked) {
                 Ok(checked) => Ran {
-                    status: match checked.verdict {
+                    status: match checked.verdict() {
                         Judged::Conformant => 0,
                         Judged::NonConformant => 1,
                         Judged::Inconclusive => 3,
@@ -382,7 +411,10 @@ mod tests {
     #[test]
     fn the_programs_differ_in_the_name_they_call_themselves_alone() {
         let usage = Program::COX.usage();
-        assert!(usage.starts_with("Usage: cox --check <trace> [--history <file>]..."));
+        assert!(usage.starts_with(
+            "Usage: cox --check <contract> [--history <file>...]\n       cox --check \
+             <contract>/<run>|<trace> [--history <file>...] [--holds <invariant>]... "
+        ));
         assert!(usage.contains(
             "\n       cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed \
              <test>]... [--baseline-failed <test>]... [--baseline-passed] [--diff <file>]\n       \
@@ -418,12 +450,14 @@ mod tests {
         };
         assert_eq!(
             parse(&args(
-                "--history h/api.jsonl order-lost --history h/client.jsonl --holds one --violates \
-                 two"
+                "order/lost --history h/api.jsonl --history h/client.jsonl h/net.jsonl --holds one \
+                 --violates two"
             )),
             Ok(Asked::Trace(TraceAsked {
-                trace: "order-lost".to_owned(),
-                history: vec!["h/api.jsonl".into(), "h/client.jsonl".into()],
+                trace: "order/lost".to_owned(),
+                history: ["h/api.jsonl", "h/client.jsonl", "h/net.jsonl"]
+                    .map(PathBuf::from)
+                    .to_vec(),
                 given: vec![given("one", true), given("two", false)],
             }))
         );
@@ -522,19 +556,17 @@ mod tests {
     #[test]
     fn a_command_line_that_asks_for_nothing_says_why() {
         for (line, why) in [
-            (
-                "",
-                "name the trace to check, or the contract a mutation is of",
-            ),
-            (
-                "--holds x",
-                "name the trace to check, or the contract a mutation is of",
-            ),
+            ("", "name the contract or the trace to check first"),
+            ("--holds x", "name the contract or the trace to check first"),
             (
                 "order other",
-                "one trace is checked at a time: other is one too many",
+                "one contract, or one trace, is checked at a time: other is one too many",
             ),
             ("order --history", "--history is followed by a file"),
+            (
+                "--history order.jsonl order",
+                "name the contract or the trace to check first",
+            ),
             ("order --holds", "--holds is followed by an invariant's id"),
             ("order --json", "--json is no option"),
             (

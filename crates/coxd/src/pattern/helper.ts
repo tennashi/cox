@@ -1,7 +1,8 @@
 // Sends the requests of an idempotent-retry contract to your server, in each scenario the contract
 // has and in each way it is to be run, and writes what it observed as a JSON Lines history for each
-// run. `cox --check <name> --history <out>/<name>.jsonl` judges them: a test here fails only when
-// its run could not be made or read, never because the server broke the contract.
+// run, `<out>/<contract>/<run>.jsonl`. `cox --check <contract> --history <out>/<contract>/*.jsonl`
+// judges them: a test here fails only when its run could not be made or read, never because the
+// server broke the contract.
 //
 // It plays the client, which sends, gives up and sends again, the people who ask, and the network,
 // which loses, delays and doubles. It does not play your real client: what the contract says of
@@ -10,7 +11,7 @@
 // Cox wrote this file, with the runs of the contract in CONTRACT. When the contract changes, have
 // Cox write it again.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const CONTRACT = /* cox:contract */ null;
@@ -93,7 +94,7 @@ export interface World {
 export interface Setup {
   /** The `test` of bun:test, vitest or node:test. */
   test(name: string, body: () => Promise<void>): unknown;
-  /** The folder the histories go to. */
+  /** The folder the histories go to, each contract's in a folder of its name. */
   out: string;
   /** Sets the clock the server reads, in ms from the start of a run, which is 0. */
   now(ms: number): void | Promise<void>;
@@ -104,17 +105,30 @@ export interface Setup {
 /** When, after a request was sent, what becomes of it happens. */
 const AFTER = { copied: 1, overtaken: 1, handled: 3, again: 4, lost: 5, answered: 6 };
 
+const TOOL = "Cox's test helper for idempotent-retry";
+
+/** Takes away the histories a helper wrote in `folder`: of a run that is made no more, or that cannot be made this time, none must be left to be judged. */
+function clear(folder: string): void {
+  mkdirSync(folder, { recursive: true });
+  for (const name of readdirSync(folder).filter((name) => name.endsWith(".jsonl"))) {
+    const file = join(folder, name);
+    if (readFileSync(file, "utf8").split("\n", 1)[0].includes(JSON.stringify(TOOL))) {
+      rmSync(file);
+    }
+  }
+}
+
 /** Makes one test for each run. Call it once, at the top of a test file. */
 export function run(setup: Setup): void {
   const contract = CONTRACT as Contract | null;
   if (contract === null) {
     throw new Error("No contract is filled in: have Cox write this file, with --test-helper.");
   }
+  const folder = join(setup.out, contract.contract);
+  clear(folder);
   for (const { id, title, cause, sends } of contract.runs) {
-    const name = `${contract.contract}-${id}`;
-    const file = join(setup.out, `${name}.jsonl`);
-    setup.test(name, async () => {
-      // A run that cannot be made must not leave an earlier one to be judged.
+    const file = join(folder, `${id}.jsonl`);
+    setup.test(`${contract.contract}-${id}`, async () => {
       rmSync(file, { force: true });
       const events = await play(contract, sends, setup);
       const head = {
@@ -123,11 +137,10 @@ export function run(setup: Setup): void {
         about: {
           source: "fault_injection",
           cause,
-          tool: "Cox's test helper for idempotent-retry",
+          tool: TOOL,
         },
         time: { unit: "ms" },
       };
-      mkdirSync(setup.out, { recursive: true });
       writeFileSync(file, [head, ...events].map((line) => `${JSON.stringify(line)}\n`).join(""));
     });
   }

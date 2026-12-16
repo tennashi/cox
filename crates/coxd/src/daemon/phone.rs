@@ -4509,18 +4509,18 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn tells_a_paired_phone_the_contracts_of_the_project_its_chat_works_in() {
         let project = TempDir::new();
-        std::fs::create_dir_all(project.join("contracts")).unwrap();
+        std::fs::create_dir_all(project.join("contracts/my order")).unwrap();
         for (file, text) in [
             (
-                "my order.json",
+                "contract.json",
                 include_str!("../contract/fixtures/order.json"),
             ),
             (
-                "my order.evidence.json",
+                "evidence.json",
                 include_str!("../contract/fixtures/order.evidence.json"),
             ),
         ] {
-            std::fs::write(project.join("contracts").join(file), text).unwrap();
+            std::fs::write(project.join("contracts/my order").join(file), text).unwrap();
         }
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
@@ -4545,7 +4545,7 @@ mod tests {
             assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
             let drawn = told("/contract/api/contract/my%20order?kept=12").await;
             assert_eq!(drawn["state"], "drawn");
-            assert_eq!(drawn["file"], "contracts/my order.json");
+            assert_eq!(drawn["file"], "contracts/my order/contract.json");
             assert_eq!(drawn["contract"]["title"], "Place an order");
             let tag = drawn["tag"].as_str().unwrap();
             let again = told(&format!(
@@ -4591,7 +4591,7 @@ mod tests {
                      "states": { "orders": { "name": "Orders table", "in": "orders" } } }"#,
             ),
             (
-                "directories/shop/contracts/order.json",
+                "directories/shop/contracts/order/contract.json",
                 include_str!("../contract/fixtures/order.json"),
             ),
         ] {

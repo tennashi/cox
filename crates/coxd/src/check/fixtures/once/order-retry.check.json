@@ -1,16 +1,16 @@
 {
   "contract": {
     "name": "order",
-    "file": "contracts/order.json",
+    "file": "contracts/order/contract.json",
     "sha256": "fef9d89d84d8e6417c2ea3001bba598ac80493557e6e77c01eea5697cfe660f8"
   },
   "trace": [
     {
-      "file": "traces/order-retry.itf.json",
+      "file": "contracts/order/runs/order-retry.itf.json",
       "sha256": "36fc142eb8ae3935ff27a76003e6d4d9ca6280ee0a051ac595f0243dd440087c"
     },
     {
-      "file": "traces/order.lens.json",
+      "file": "contracts/order/runs/order.lens.json",
       "sha256": "bcb4bcc677526f028eb699b4b3cf374e9fdf0c7b97222e431a7df8a851aeb559"
     }
   ],
@@ -61,5 +61,28 @@
     }
   ],
   "given": [],
-  "findings": []
+  "findings": [],
+  "evidence": [
+    {
+      "contract": "order",
+      "at": "2026-12-15T05:40:12Z",
+      "records": [
+        {
+          "for": "lost-after-commit",
+          "verdict": "conformant",
+          "reason": "clientSend at step 4 in absent/none; its answer lost at step 6; client learns at step 10: placed/unknown, as the rule expects."
+        },
+        {
+          "for": "retry-after-commit",
+          "verdict": "conformant",
+          "reason": "clientRetry at step 12 in placed/unknown; client learns at step 18: placed/placed, as the rule expects."
+        },
+        {
+          "for": "retry-same-key",
+          "verdict": "conformant",
+          "reason": "client is out of unknown at step 18, 8 s after step 10, by retry, within 24h."
+        }
+      ]
+    }
+  ]
 }

@@ -111,7 +111,7 @@ fn a_history_is_taken_in_as_a_trace_with_its_lines_as_they_were_written() {
     assert_eq!(
         (
             seen.name.as_str(),
-            seen.local.as_str(),
+            seen.stem.as_str(),
             seen.commit.as_deref()
         ),
         ("order-lost-answer", "order-lost-answer", Some("9c1e5a0d"))
@@ -376,12 +376,12 @@ fn a_history_is_taken_in_where_its_name_says() {
     assert_eq!(
         (
             seen.name.as_str(),
-            seen.local.as_str(),
-            seen.repository.as_deref()
+            seen.stem.as_str(),
+            seen.shelf.repository.as_deref()
         ),
         ("shop/order", "order", Some("shop"))
     );
-    assert_eq!(seen.within, project.0.join("directories/shop"));
+    assert_eq!(seen.shelf.within, project.0.join("directories/shop"));
     assert_eq!(project.taken("order", &history).shown, "traces/order.json");
 
     // A chat in a worktree takes it in on its branch, named either way.

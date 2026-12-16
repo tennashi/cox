@@ -1,39 +1,34 @@
-order-retry against the contract order: conformant
+order/order-retry against the contract order: conformant
   3 items of the contract were exercised, each as it says.
   steps 4–10   lost-after-commit   conformant  absent/none on lost-answer → placed/unknown
   steps 12–18  retry-after-commit  conformant  placed/unknown on retry → placed/placed
   steps 10–18  retry-same-key      conformant  out of unknown in 8 s, within 24h
-wrote contracts/order.evidence.json: 3 records of cox check for order-retry (3 new)
-wrote traces/order-retry.check.json
-order-held against the contract order: inconclusive at step 15
+wrote contracts/order/runs/order-retry.check.json
+order/order-held against the contract order: inconclusive at step 15
   steps 2–7   lost-after-commit  conformant  absent/none on lost-answer → placed/unknown
   steps 8–14  lost-again         conformant  placed/unknown on lost-request → placed/unknown
   given       one-order-per-key  conformant  Holds, as given (#meta.status: ok).
   step 15     the run ends while client waits on its clientRetry of step 15
   step 20     the run ends with client in unknown, 13 s after step 7: the deadlines of its ways out are not all certainly past
-wrote contracts/order.evidence.json: 3 records of cox check for order-held (3 new)
-wrote traces/order-held.check.json
-took in target/histories/lost-answer.jsonl as traces/order-lost-answer.json: 7 steps
-order-lost-answer against the contract order: conformant
+wrote contracts/order/runs/order-held.check.json
+took in target/histories/lost-answer.jsonl as contracts/order/runs/lost-answer.json: 7 steps
+order/lost-answer against the contract order: conformant
   3 items of the contract were exercised, each as it says.
   steps 1–4  lost-after-commit   conformant  absent/none on lost-answer → placed/unknown
   steps 5–7  retry-after-commit  conformant  placed/unknown on retry → placed/placed
   steps 4–7  retry-same-key      conformant  out of unknown in 1006–1018 ms, within 24h
-wrote contracts/order.evidence.json: 3 records of cox check for order-lost-answer (3 new)
-wrote traces/order-lost-answer.check.json
-took in target/histories/late-retry.jsonl as traces/order-late-retry.json: 7 steps
-order-late-retry against the contract order: non_conformant at step 7
+wrote contracts/order/runs/lost-answer.check.json
+took in target/histories/late-retry.jsonl as contracts/order/runs/late-retry.json: 7 steps
+order/late-retry against the contract order: non_conformant at step 7
   client is out of unknown at step 7, 1d 14m 55s after step 4, by retry: the way says within 24h.
   steps 1–4  lost-after-commit   conformant      absent/none on lost-answer → placed/unknown
   steps 5–7  retry-after-commit  conformant      placed/unknown on retry → placed/placed
   steps 4–7  retry-same-key      non_conformant  out of unknown in 1d 14m 55s: the way says within 24h
-wrote contracts/order.evidence.json: 3 records of cox check for order-late-retry (3 new)
-wrote traces/order-late-retry.check.json
-order against the contract order: conformant
+wrote contracts/order/runs/late-retry.check.json
+order/commit-lost against the contract order: conformant
   4 items of the contract were exercised, each as it says.
   steps 1–6  lost-after-commit   conformant  absent/none on lost-answer → placed/unknown
   steps 7–9  retry-after-commit  conformant  placed/unknown on retry → placed/placed
   steps 6–9  retry-same-key      conformant  out of unknown in 1006–1018 ms, within 24h
   given      one-order-per-key   conformant  The trace's own verdict: The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order.
-wrote contracts/order.evidence.json: 4 records of cox check for order (4 new)
-wrote traces/order.check.json
+wrote contracts/order/runs/commit-lost.check.json

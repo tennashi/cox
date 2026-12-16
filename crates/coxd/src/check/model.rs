@@ -1,13 +1,15 @@
 //! Trying the model of a contract of a pattern (`cox --check <contract>
-//! --model`, and the agent's `check_model`), and writing the pattern's
+//! --model`, and the agent's `check_contract`), and writing the pattern's
 //! test helper (`--test-helper`). What the simulator is asked, and how
 //! what it answers reads, is [`crate::pattern`]'s; Quint, a program of
 //! its own, is run here.
 //!
 //! The model is made from the contract alone, so that its runs show
-//! nothing of the code: they are traces to look at, and no evidence is
-//! written. A refusal writes nothing, and the same contract tried again
-//! changes no file, as each search begins from the same seed.
+//! nothing of the code: they are traces to look at, in the contract's
+//! folder `model`, and no evidence is written. What is there of an
+//! earlier run of the model, and is not made again, is deleted. A refusal
+//! writes and deletes nothing, and the same contract tried again changes
+//! no file, as each search begins from the same seed.
 
 use std::fmt;
 use std::fs::DirBuilder;
@@ -23,7 +25,8 @@ use crate::contract::{OfPattern, Patternless, of_pattern};
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, STEPS, Search, asks, is_helper, tried};
 use crate::process::{Output, run_with_deadline};
-use crate::trace::{FOLDER, of_the_model, of_the_models};
+use crate::shelf::MODEL;
+use crate::trace::{made_in, of_the_model};
 
 /// How long one run of Quint may take: the first may have to be fetched.
 const DEADLINE: Duration = Duration::from_mins(5);
@@ -49,9 +52,9 @@ pub struct Modelled {
     pub contract: String,
     searched: Vec<Searched>,
     pub wrote: Vec<Wrote>,
-    /// The traces an earlier run of the model left, and this one did
-    /// not make again.
-    left: Vec<String>,
+    /// The traces of an earlier run of the model that this one did not
+    /// make again, and their checks, deleted.
+    gone: Vec<String>,
 }
 
 /// What was found of a property in one scenario, or with everything the
@@ -127,14 +130,14 @@ pub(super) fn tried_by(
     of: &OfPattern,
     simulates: &Simulates<'_>,
 ) -> Result<Modelled, Refused> {
-    let traces = of.within.join(FOLDER);
+    let traces = of.home.model();
     let alone = of.pattern.searches();
     // Told before the minutes a model may take.
     for search in alone.iter().chain(&of.pattern.together(|_| false)) {
-        file_of(project, &traces, &search.trace(&of.stem))?;
+        file_of(project, &traces, &search.target())?;
     }
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
-    let look = |search: &Search<'_>| looked(search, &of.stem, &scratch.0, simulates);
+    let look = |search: &Search<'_>| looked(search, &of.home.stem, &scratch.0, simulates);
     let look_at = |searches: &[Search<'_>]| {
         std::thread::scope(|scope| {
             let looking = searches.iter().map(|search| scope.spawn(|| look(search)));
@@ -219,8 +222,9 @@ fn written(
     traces: &Path,
     all: Vec<(&Search<'_>, Found)>,
 ) -> Result<Modelled, Refused> {
-    let mut left = of_the_models(traces, &of.stem);
-    let mut wrote = Vec::new();
+    let home = of.home.folder();
+    let _lock = write::lock(&home).map_err(super::io(project, &home))?;
+    let mut runs = Vec::new();
     let mut searched = Vec::new();
     for (search, found) in all {
         let breaks = matches!(found, Found::Break(_));
@@ -232,28 +236,38 @@ fn written(
             });
             continue;
         };
-        let stem = search.trace(&of.stem);
+        let stem = search.target();
         let file = file_of(project, traces, &stem)?;
-        wrote.push(Wrote {
-            file: project.shown(&file),
-            changed: write::file(&file, &text).map_err(super::io(project, &file))?,
-            records: None,
-        });
-        left.retain(|left| *left != stem);
+        runs.push((file, text));
         searched.push(Searched {
             target: search.target(),
             breaks,
-            trace: Some(search.trace(&of.name)),
+            trace: Some(format!("{}/{MODEL}/{stem}", of.name)),
         });
     }
-    let left = left.into_iter();
+    // Before any is written, as a disk may take two names for one.
+    let made = |stem: &str| {
+        let mut files = runs.iter().filter_map(|(file, _)| file.file_stem());
+        files.any(|made| made == stem)
+    };
+    let gone: Vec<PathBuf> = (made_in(traces).into_iter())
+        .filter(|(stem, _)| !made(stem))
+        .map(|(_, file)| file)
+        .collect();
+    let gone = super::deleted(project, &gone)?;
+    let mut wrote = Vec::new();
+    for (file, text) in runs {
+        wrote.push(Wrote {
+            file: project.shown(&file),
+            changed: write::file(&file, &text).map_err(super::io(project, &file))?,
+            of: None,
+        });
+    }
     Ok(Modelled {
         contract: of.name.clone(),
         searched,
         wrote,
-        left: left
-            .map(|stem| project.shown(&traces.join(format!("{stem}.json"))))
-            .collect(),
+        gone,
     })
 }
 
@@ -285,9 +299,9 @@ pub fn test_helper(folder: &Path, contract: &str, file: &Path) -> Result<Wrote, 
     }
     Ok(Wrote {
         file: project.shown(&file),
-        changed: write::file(&file, &of.pattern.helper(&of.stem))
+        changed: write::file(&file, &of.pattern.helper(&of.home.stem))
             .map_err(super::io(&project, &file))?,
-        records: None,
+        of: None,
     })
 }
 
@@ -474,11 +488,10 @@ impl fmt::Display for Modelled {
         for wrote in &self.wrote {
             writeln!(f, "{wrote}")?;
         }
-        for left in &self.left {
+        for gone in &self.gone {
             writeln!(
                 f,
-                "{left} is from an earlier run of the model, and this one did not make it again: \
-                 it can go"
+                "deleted {gone}: an earlier run of the model made it, and this one did not"
             )?;
         }
         writeln!(

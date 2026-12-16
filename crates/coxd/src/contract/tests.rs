@@ -9,6 +9,7 @@ use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
 mod attention;
+mod before;
 mod bound;
 mod page;
 mod pattern;
@@ -46,8 +47,8 @@ impl Project {
     /// The order contract and its evidence, in the project's folder.
     fn order() -> Self {
         Self::with(&[
-            ("contracts/order.json", ORDER),
-            ("contracts/order.evidence.json", EVIDENCE_OF_ORDER),
+            ("contracts/order/contract.json", ORDER),
+            ("contracts/order/evidence.json", EVIDENCE_OF_ORDER),
         ])
     }
 
@@ -128,9 +129,9 @@ fn edited(fixture: &str, edit: impl FnOnce(&mut Value)) -> String {
 /// repository.
 fn order_with(records: &Value) -> Contract {
     Project::with(&[
-        ("contracts/order.json", ORDER),
+        ("contracts/order/contract.json", ORDER),
         (
-            "contracts/order.evidence.json",
+            "contracts/order/evidence.json",
             &json!({ "records": records }).to_string(),
         ),
     ])
@@ -276,7 +277,7 @@ fn the_columns_are_told_by_kind_whatever_order_the_contract_lists_its_events_in(
         let events = contract["events"].as_array_mut().unwrap();
         events.reverse();
     });
-    let mixed = Project::with(&[("contracts/order.json", &mixed)]).drawn("order");
+    let mixed = Project::with(&[("contracts/order/contract.json", &mixed)]).drawn("order");
     assert_eq!(
         ids(&mixed),
         [
@@ -329,7 +330,7 @@ fn the_rules_reach_the_situations_they_lead_to() {
     let nowhere = edited(ORDER, |contract| {
         contract.as_object_mut().unwrap().remove("start");
     });
-    let contract = Project::with(&[("contracts/order.json", &nowhere)]).drawn("order");
+    let contract = Project::with(&[("contracts/order/contract.json", &nowhere)]).drawn("order");
     assert_eq!(
         contract.summary.situations,
         Situations {
@@ -350,7 +351,7 @@ fn two_rules_on_a_cell_are_a_problem_unless_both_say_impossible() {
             "expect": { "answer": "200 OK" }
         }));
     });
-    let problems = Project::with(&[("contracts/order.json", &twice)]).problems("order");
+    let problems = Project::with(&[("contracts/order/contract.json", &twice)]).problems("order");
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(
         problems[0].contains("retry-before-commit")
@@ -365,7 +366,7 @@ fn two_rules_on_a_cell_are_a_problem_unless_both_say_impossible() {
             "impossible": "Nothing was sent."
         }));
     });
-    let contract = Project::with(&[("contracts/order.json", &impossible)]).drawn("order");
+    let contract = Project::with(&[("contracts/order/contract.json", &impossible)]).drawn("order");
     assert_eq!(contract.summary.cells.impossible, 23);
 }
 
@@ -378,7 +379,7 @@ fn what_does_not_read_is_told_with_every_problem() {
         contract["mutations"][0]["protects"] = json!(["no-such-rule"]);
         contract["rules"][2]["id"] = json!("place-new");
     });
-    let project = Project::with(&[("contracts/order.json", &broken)]);
+    let project = Project::with(&[("contracts/order/contract.json", &broken)]);
     let problems = project.problems("order");
     assert_eq!(problems.len(), 5, "{problems:?}");
     for word in ["plaec", "gone", "soon", "no-such-rule", "share their ids"] {
@@ -398,7 +399,7 @@ fn what_does_not_read_is_told_with_every_problem() {
     // What is no contract's JSON is one problem, with where it is.
     let coloured = edited(ORDER, |contract| contract["colour"] = json!("red"));
     for text in [coloured.as_str(), "{ not json"] {
-        let problems = Project::with(&[("contracts/order.json", text)]).problems("order");
+        let problems = Project::with(&[("contracts/order/contract.json", text)]).problems("order");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("line"), "{problems:?}");
     }
@@ -412,14 +413,14 @@ fn a_contract_of_invariants_alone_has_no_table() {
         "title": "The ledger",
         "invariants": [{ "id": "balanced", "says": "Debits and credits are the same." }],
     });
-    let project = Project::with(&[("contracts/ledger.json", &alone.to_string())]);
+    let project = Project::with(&[("contracts/ledger/contract.json", &alone.to_string())]);
     let ledger = project.drawn("ledger");
     assert_eq!(ledger.ids(), ["balanced"]);
     assert_eq!((ledger.summary.cells.all, ledger.matrix.rows.len()), (0, 0));
     assert_eq!(ledger.summary.unverified, Some(1));
 
     let problems = |contract: &Value| {
-        project.write("contracts/ledger.json", &contract.to_string());
+        project.write("contracts/ledger/contract.json", &contract.to_string());
         project.problems("ledger")
     };
     let mut half = alone;
@@ -433,7 +434,8 @@ fn a_contract_of_invariants_alone_has_no_table() {
 
 #[test]
 fn the_draft_has_an_unknown_with_no_way_out_and_one_with_no_deadline() {
-    let contract = Project::with(&[("contracts/order-draft.json", DRAFT)]).drawn("order-draft");
+    let contract =
+        Project::with(&[("contracts/order-draft/contract.json", DRAFT)]).drawn("order-draft");
     let summary = &contract.summary;
     assert_eq!(
         summary.cells,
@@ -534,7 +536,7 @@ fn a_way_out_is_checked_in_every_state_behind_the_view() {
               "within": "5m" }
         ]);
     });
-    let contract = Project::with(&[("contracts/order.json", &looping)]).drawn("order");
+    let contract = Project::with(&[("contracts/order/contract.json", &looping)]).drawn("order");
     let absent = unknown(&contract, "absent", "unknown");
     assert_eq!(absent.exit, Exit::None);
     assert!(matches!(
@@ -728,8 +730,8 @@ fn records_that_do_not_read_and_orphans_are_told_and_the_rest_counts() {
 #[test]
 fn evidence_that_does_not_read_is_not_known_not_unverified() {
     let project = Project::with(&[
-        ("contracts/order.json", ORDER),
-        ("contracts/order.evidence.json", "{ \"records\": [ {"),
+        ("contracts/order/contract.json", ORDER),
+        ("contracts/order/evidence.json", "{ \"records\": [ {"),
     ]);
     let contract = project.drawn("order");
     assert_eq!(contract.evidence.is, EvidenceIs::Unreadable);
@@ -746,7 +748,7 @@ fn evidence_that_does_not_read_is_not_known_not_unverified() {
 /// the code it watches committed: the project, and the commit.
 fn checkout() -> (Project, String) {
     let project = Project::with(&[
-        ("contracts/order.json", ORDER),
+        ("contracts/order/contract.json", ORDER),
         ("src/orders/service.ts", "export const place = 1;\n"),
         ("src/mail/send.ts", "export const send = 1;\n"),
     ]);
@@ -757,7 +759,7 @@ fn checkout() -> (Project, String) {
 
 fn records_of(project: &Project, records: &Value) {
     project.write(
-        "contracts/order.evidence.json",
+        "contracts/order/evidence.json",
         &json!({ "records": records }).to_string(),
     );
 }
@@ -872,13 +874,13 @@ fn a_record_is_stale_once_its_rule_is_rewritten() {
             "id": "place-new"
         });
     });
-    project.write("contracts/order.json", &reordered);
+    project.write("contracts/order/contract.json", &reordered);
     assert_eq!(fresh(&project, "place-new"), Fresh::Fresh);
 
     let rewritten = edited(ORDER, |contract| {
         contract["rules"][0]["expect"]["answer"] = json!("202 Accepted");
     });
-    project.write("contracts/order.json", &rewritten);
+    project.write("contracts/order/contract.json", &rewritten);
     assert_eq!(
         fresh(&project, "place-new"),
         Fresh::Stale {
@@ -928,7 +930,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
         contract.remove("paths");
         contract.remove("map");
     });
-    let project = Project::with(&[("contracts/order.json", &unwatched)]);
+    let project = Project::with(&[("contracts/order/contract.json", &unwatched)]);
     project.init("");
     let first = project.commit("");
     records_of(
@@ -990,7 +992,7 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
         contract["paths"] = json!(["directories/shop/src/orders/", "directories/api/src/"]);
     });
     let project = Project::with(&[
-        ("contracts/order.json", &of_shop),
+        ("contracts/order/contract.json", &of_shop),
         ("directories/shop/src/orders/service.ts", "one\n"),
     ]);
     project.init("directories/shop");
@@ -1033,7 +1035,7 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     );
 
     let elsewhere = edited(ORDER, |contract| contract["repository"] = json!("api"));
-    project.write("contracts/order.json", &elsewhere);
+    project.write("contracts/order/contract.json", &elsewhere);
     let problems = project.problems("order");
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("`api`") && problems[0].contains("shop"));
@@ -1042,7 +1044,7 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     assert_eq!(project.problems("order"), problems);
     for named in [".", "..", "../contracts", "shop/src", "shop/", ""] {
         let elsewhere = edited(ORDER, |contract| contract["repository"] = json!(named));
-        project.write("contracts/order.json", &elsewhere);
+        project.write("contracts/order/contract.json", &elsewhere);
         let problems = project.problems("order");
         assert!(
             problems[0].starts_with("repository: the project has no"),
@@ -1051,7 +1053,7 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     }
 
     // A repository's contract is measured in it, and may not say so.
-    project.write("directories/shop/contracts/order.json", &of_shop);
+    project.write("directories/shop/contracts/order/contract.json", &of_shop);
     assert!(project.problems("shop/order")[0].starts_with("repository:"));
 }
 
@@ -1062,7 +1064,7 @@ fn a_contract_that_names_a_directory_with_no_git_is_read_and_tells_no_freshness(
         contract["paths"] = json!(["directories/shop/src/orders/"]);
     });
     let project = Project::with(&[
-        ("contracts/order.json", &of_shop),
+        ("contracts/order/contract.json", &of_shop),
         ("directories/shop/src/orders/service.ts", "one\n"),
     ]);
     records_of(
@@ -1100,7 +1102,7 @@ fn a_path_written_from_the_repository_is_named_with_what_to_write_and_never_as_w
         }
     });
     let project = Project::with(&[
-        ("contracts/order.json", &from_shop),
+        ("contracts/order/contract.json", &from_shop),
         ("directories/shop/src/orders/service.ts", "one\n"),
     ]);
     project.init("directories/shop");
@@ -1126,13 +1128,13 @@ fn a_path_written_from_the_repository_is_named_with_what_to_write_and_never_as_w
 #[test]
 fn a_repositorys_own_contract_tells_its_paths_from_the_repositorys_top() {
     let project = Project::with(&[
-        ("directories/shop/contracts/order.json", ORDER),
+        ("directories/shop/contracts/order/contract.json", ORDER),
         ("directories/shop/src/orders/service.ts", "one\n"),
     ]);
     project.init("directories/shop");
     let first = project.commit("directories/shop");
     project.write(
-        "directories/shop/contracts/order.evidence.json",
+        "directories/shop/contracts/order/evidence.json",
         &json!({ "records": [
             { "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }
         ] })
@@ -1216,7 +1218,7 @@ fn the_tag_moves_on_a_commit_and_on_a_saved_watched_file_and_git_is_asked_once()
 fn watching_all(files: &[(String, &str)]) -> (Project, String) {
     let whole = edited(ORDER, |contract| contract["paths"] = json!(["."]));
     let project = Project::with(&[
-        ("contracts/order.json", &whole),
+        ("contracts/order/contract.json", &whole),
         ("src/orders/service.ts", "export const place = 1;\n"),
     ]);
     for (file, text) in files {
@@ -1309,7 +1311,7 @@ fn what_paths_name_first_is_looked_at_first() {
         contract["paths"] = json!(["src/", "big/"]);
     });
     let project = Project::with(&[
-        ("contracts/order.json", &paths),
+        ("contracts/order/contract.json", &paths),
         ("src/orders/service.ts", "export const place = 1;\n"),
     ]);
     for n in 0..2100 {
@@ -1337,7 +1339,7 @@ fn what_paths_name_first_is_looked_at_first() {
 fn mapped() -> (Project, TempDir, String) {
     let project = Project::with(&[
         ("maps/use.json", MAP),
-        ("directories/shop/contracts/order.json", ORDER),
+        ("directories/shop/contracts/order/contract.json", ORDER),
         ("directories/shop/src/orders/service.ts", "one\n"),
         ("directories/shop/lib/web.ts", "one\n"),
         ("directories/shop/lib/store.ts", "one\n"),
@@ -1512,7 +1514,7 @@ fn the_kept_writers_tell_the_drift_of_the_states_named_and_what_to_watch() {
 
 fn records_of_shop(project: &Project, commit: &str) {
     project.write(
-        "directories/shop/contracts/order.evidence.json",
+        "directories/shop/contracts/order/evidence.json",
         &json!({ "records": [
             { "for": "place-new", "verdict": "conformant", "commit": commit, "test": "a" }
         ] })
@@ -1628,7 +1630,7 @@ fn a_state_the_map_has_not_is_told_and_no_state_named_tells_no_map() {
             .unwrap()
             .remove("see");
     });
-    project.write("directories/shop/contracts/order.json", &stateless);
+    project.write("directories/shop/contracts/order/contract.json", &stateless);
     let answer = project.answer("shop/order", Some(&kept));
     assert_eq!(answer.map_wanted, None);
     let contract = contract_of(answer.told);
@@ -1698,9 +1700,9 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
     assert_eq!(empty.listing().contracts, Vec::new());
 
     let project = Project::order();
-    project.write("contracts/order-draft.json", DRAFT);
+    project.write("contracts/order-draft/contract.json", DRAFT);
     std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
-    project.write("directories/shop/contracts/order.json", ORDER);
+    project.write("directories/shop/contracts/order/contract.json", ORDER);
     assert!(any(&project.0));
     let listing = project.listing();
     let names: Vec<&str> = listing
@@ -1713,8 +1715,8 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
         listing.contracts[0],
         Listed {
             name: "order".to_owned(),
-            file: "contracts/order.json".to_owned(),
-            evidence: Some("contracts/order.evidence.json".to_owned()),
+            file: "contracts/order/contract.json".to_owned(),
+            evidence: Some("contracts/order/evidence.json".to_owned()),
             glance: Glance::Reads {
                 title: "Place an order".to_owned(),
                 // Ten items have no record, and a mutation was not run.
@@ -1730,7 +1732,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
     assert_eq!(listing.contracts[1].evidence, None);
     assert_eq!(
         listing.contracts[2].file,
-        "directories/shop/contracts/order.json"
+        "directories/shop/contracts/order/contract.json"
     );
 
     // The page that has the list is told nothing until a file changes.
@@ -1740,7 +1742,7 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
             tag: listing.tag.clone()
         }
     );
-    project.write("contracts/order.evidence.json", "{ \"records\": [] }");
+    project.write("contracts/order/evidence.json", "{ \"records\": [] }");
     assert_ne!(project.listing().tag, listing.tag);
 
     assert_eq!(
@@ -1762,8 +1764,8 @@ fn what_is_told_is_what_the_page_reads() {
     let told = serde_json::to_value(project.answer("order", None)).unwrap();
     assert_eq!(told["state"], "drawn");
     assert_eq!(told["name"], "order");
-    assert_eq!(told["file"], "contracts/order.json");
-    assert_eq!(told["evidence"], "contracts/order.evidence.json");
+    assert_eq!(told["file"], "contracts/order/contract.json");
+    assert_eq!(told["evidence"], "contracts/order/evidence.json");
     assert!(told["tag"].is_string());
     assert_eq!(told.get("map_wanted"), None);
     let contract = &told["contract"];
@@ -1836,20 +1838,23 @@ fn what_is_told_is_what_the_page_reads() {
 fn a_repositorys_record_links_the_trace_a_check_named_and_no_other() {
     let links = |trace: &str| {
         let traces = [
-            "order".to_owned(),
-            "shop/order".to_owned(),
+            "order/lost".to_owned(),
+            "lost".to_owned(),
+            "shop/order/lost".to_owned(),
             "app/run".to_owned(),
         ];
         (
-            trace_link(&traces, Some("shop"), trace),
-            trace_link(&traces, None, trace),
+            trace_link(&traces, "shop/order", Some("shop"), trace),
+            trace_link(&traces, "order", None, trace),
         )
     };
     let href = |link: &Link| link.href.clone().unwrap_or_default();
-    // Of the repository's contract, `order` is the repository's own.
-    let (of_shop, of_project) = links("order");
-    assert_eq!(href(&of_shop), "cox://trace/#shop%2Forder");
-    assert_eq!(href(&of_project), "cox://trace/#order");
+    // A run of the contract's own is named by its file alone, or whole.
+    for name in ["lost", "order/lost"] {
+        let (of_shop, of_project) = links(name);
+        assert_eq!(href(&of_shop), "cox://trace/#shop%2Forder%2Flost", "{name}");
+        assert_eq!(href(&of_project), "cox://trace/#order%2Flost", "{name}");
+    }
     // Another repository's trace is named whole, from either.
     let (of_shop, of_project) = links("app/run");
     assert_eq!(href(&of_shop), "cox://trace/#app%2Frun");
@@ -1924,9 +1929,9 @@ fn the_format_s_examples_read_as_it_says() {
         panic!("the format has two contracts and the evidence of one: {examples:?}");
     };
     let project = Project::with(&[
-        ("contracts/order.json", order),
-        ("contracts/place-order.json", of_pattern),
-        ("contracts/order.evidence.json", evidence),
+        ("contracts/order/contract.json", order),
+        ("contracts/place-order/contract.json", of_pattern),
+        ("contracts/order/evidence.json", evidence),
         ("src/orders/service.ts", "one\n"),
     ]);
     let contract = project.drawn("order");
@@ -1995,16 +2000,16 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
         .skip(1)
         .filter_map(|block| block.split("```").next())
         .collect();
-    let [contract, evidence, record, of_project] = examples.as_slice() else {
+    let [contract, evidence, of_project] = examples.as_slice() else {
         panic!(
-            "the document has a contract, its evidence, a check's record and a contract of \
-             the project's folder: {examples:?}"
+            "the document has a contract, its evidence and a contract of the project's folder: \
+             {examples:?}"
         );
     };
     // Each path the contract of the project's folder writes is told as
     // it is written.
     let shop = Project::with(&[
-        ("contracts/example.json", of_project),
+        ("contracts/example/contract.json", of_project),
         ("directories/shop/src/orders/service.ts", "one\n"),
         ("directories/shop/src/web/cart.ts", "one\n"),
     ]);
@@ -2021,13 +2026,9 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
     );
     assert_eq!(of_shop.freshness.outside, Vec::<String>::new());
     assert_eq!(of_shop.freshness.misplaced, Vec::<Misplaced>::new());
-    // The record of a check is one of the contract's, as Cox signs it.
-    let checked: Value = serde_json::from_str(record).unwrap();
-    assert_eq!(checked["by"], evidence::BY);
-    assert_eq!(checked["for"], "retry-same-key");
     let project = Project::with(&[
-        ("contracts/example.json", contract),
-        ("contracts/example.evidence.json", evidence),
+        ("contracts/example/contract.json", contract),
+        ("contracts/example/evidence.json", evidence),
     ]);
 
     let example = project.drawn("example");
@@ -2099,9 +2100,12 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
     let project = Project::with(&[
         ("maps/use.json", MAP),
         ("traces/order-commit-lost.json", "{}"),
-        ("directories/shop/contracts/order.json", ORDER),
-        ("directories/shop/contracts/order-draft.json", DRAFT),
-        ("directories/shop/contracts/broken.json", &broken),
+        ("directories/shop/contracts/order/contract.json", ORDER),
+        (
+            "directories/shop/contracts/order-draft/contract.json",
+            DRAFT,
+        ),
+        ("directories/shop/contracts/broken/contract.json", &broken),
         ("directories/shop/src/orders/service.ts", "one\n"),
         ("directories/shop/src/orders/store.ts", "one\n"),
         ("directories/shop/src/web/cart.ts", "one\n"),
@@ -2113,7 +2117,7 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
     let evidence = EVIDENCE_OF_ORDER
         .replace("3a4fe4ef", &ran[..8])
         .replace("1f0c9e2a", &old[..8]);
-    project.write("directories/shop/contracts/order.evidence.json", &evidence);
+    project.write("directories/shop/contracts/order/evidence.json", &evidence);
     let kept = TempDir::new();
     let mut writers = writers(&ran);
     writers.states.get_mut("orders").unwrap().writers = vec![
