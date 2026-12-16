@@ -13,6 +13,12 @@ import { coded, spaced, words } from "./run.js";
 const WATCH = {
   watched: { word: "Watched" },
   not_watched: { word: "Not watched", says: "Not among the watched paths.", mend: "Add this file to `paths` to notice a change." },
+  outside: {
+    word: "Not watched",
+    says: "Outside the repository the contract is measured in, so `paths` cannot watch it.",
+    mend: "Name a text of these lines in `has`, beside `at`, to be told once it is gone.",
+  },
+  by_text: { word: "Watched by its text", says: "Outside the repository the contract is measured in.", mend: "Cox tells once these lines no longer have the text marked, and sees no other change." },
   comment: { word: "From a comment" },
   unknown: { word: "Not known if watched" },
   not_said: { word: "No source", says: "The contract does not say where this was read.", mend: "Name the lines in its `at`." },
@@ -75,7 +81,7 @@ function switchOf(one) {
     [el("code", "key", one.label), values(one), el("span", "means", ...coded(one.says ?? "")), watch ? el("span", `flag f-${one.watch}`, watch.word) : null],
     one.why ? el("p", "", ...coded(one.why)) : null,
     ...(one.excerpts ?? []).map(excerpt),
-    watch?.says ? el("p", `watch f-${one.watch}`, el("b", "", watch.says), " ", ...coded(watch.mend)) : null,
+    watch?.says ? el("p", `watch f-${one.watch}`, el("b", "", ...coded(watch.says)), " ", ...coded(watch.mend)) : null,
   );
   made.classList.add("switch");
   made.dataset.switch = one.key;

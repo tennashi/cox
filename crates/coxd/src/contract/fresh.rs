@@ -360,10 +360,22 @@ impl Watch {
             .collect()
     }
 
+    /// `file`, as the contract names it, from the checkout's top, if it is
+    /// in the checkout.
+    fn within<'f>(&self, file: &'f str) -> Option<&'f str> {
+        self.paths.within(file.strip_prefix("./").unwrap_or(file))
+    }
+
+    /// Whether `file`, as the contract names it, is in the checkout, so
+    /// that a path of the contract's may have it watched.
+    pub fn may_have(&self, file: &str) -> bool {
+        self.within(file).is_some()
+    }
+
     /// Whether `item` watches `file`, as the contract names it.
     pub fn has(&self, item: Item, file: &str) -> bool {
-        let within = self.paths.within(file.strip_prefix("./").unwrap_or(file));
-        within.is_some_and(|file| self.of_item(item).any(|watched| under(file, watched)))
+        self.within(file)
+            .is_some_and(|file| self.of_item(item).any(|watched| under(file, watched)))
     }
 
     /// What `item` watches, from the checkout's top.

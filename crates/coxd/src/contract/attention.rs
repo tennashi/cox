@@ -18,7 +18,7 @@ use super::drawn::{
     Cell, Contract, Decided, EvidenceIs, Exit, Finding, MapIs, Mutation, Owed, Record, Shown,
 };
 use super::fresh::{Fresh, Why};
-use super::grounds::Watched;
+use super::grounds::{Rests, Watched};
 use crate::pattern::{Model, OfScenario, Proven, Standing, Status, capitalized, listed};
 use crate::refs::Link;
 use crate::trace::{Judged, Stands, Which, href};
@@ -150,7 +150,9 @@ pub(super) fn of(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool)
     all.extend(contract.mutations.iter().filter_map(survived));
     all.extend(no_way_out(contract));
     all.extend(not_told(contract, alone));
-    all.extend(unwatched(contract).filter(|_| !alone));
+    if !alone {
+        all.extend(unwatched(contract));
+    }
     all
 }
 
@@ -870,25 +872,48 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
     all
 }
 
-/// The code that a contract of a pattern rests on, and does not watch.
-fn unwatched(contract: &Contract) -> Option<Attention> {
-    let rests = contract.pattern.as_ref()?.grounded.rests();
-    let rests = rests.filter(|(_, rests)| rests.watch == Watched::NotWatched);
-    let rests = rests.map(|(of, rests)| (of, &rests.excerpt.file));
-    let (of, files): (BTreeSet<&str>, BTreeSet<&String>) = rests.unzip();
-    let says = format!(
-        "The contract rests on {} it does not watch, so {} changes are not seen.",
-        counted(files.len(), "file"),
-        if files.len() == 1 { "its" } else { "their" }
-    );
-    (!files.is_empty()).then(|| Attention {
-        of: of.into_iter().map(str::to_owned).collect(),
-        detail: Some(format!(
-            "Add {} to `paths`.",
-            some(files.into_iter().cloned())
-        )),
-        ..Attention::new(Needs::NotTold, says)
-    })
+/// The code that a contract of a pattern rests on, whose changes are not
+/// seen: what its `paths` could watch, and what only a text of it could
+/// tell of, as it is in another repository.
+fn unwatched(contract: &Contract) -> Vec<Attention> {
+    let Some(pattern) = &contract.pattern else {
+        return Vec::new();
+    };
+    let of = |watch: Watched, what: &str, mend: &dyn Fn(String) -> String| {
+        let rests = pattern.grounded.rests();
+        // Lines that are not as the contract says are told by `moved`, and
+        // a text named of them would mend nothing.
+        let moved = |rests: &Rests| watch == Watched::Outside && rests.excerpt.problem.is_some();
+        let rests = rests.filter(|(_, rests)| rests.watch == watch && !moved(rests));
+        let rests = rests.map(|(of, rests)| (of, &rests.excerpt.file));
+        let (of, files): (BTreeSet<&str>, BTreeSet<&String>) = rests.unzip();
+        let says = format!(
+            "The contract rests on {} {what}, so {} changes are not seen.",
+            counted(files.len(), "file"),
+            if files.len() == 1 { "its" } else { "their" }
+        );
+        (!files.is_empty()).then(|| Attention {
+            of: of.into_iter().map(str::to_owned).collect(),
+            detail: Some(mend(some(files.into_iter().cloned()))),
+            ..Attention::new(Needs::NotTold, says)
+        })
+    };
+    let all = [
+        of(Watched::NotWatched, "it does not watch", &|files| {
+            format!("Add {files} to `paths`.")
+        }),
+        of(
+            Watched::Outside,
+            "outside the repository it is measured in",
+            &|files| {
+                format!(
+                    "Beside each `at` in {files}, name a text of its lines in `has`, to be told \
+                     once the text is gone."
+                )
+            },
+        ),
+    ];
+    all.into_iter().flatten().collect()
 }
 
 /// What the Map cannot tell of who writes the states the contract names.

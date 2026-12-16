@@ -43,6 +43,7 @@ function watched({ freshness }) {
     freshness.watched.length ? count(freshness.watched.length, "path") : "nothing is watched",
     head ? ` at commit ${head.slice(0, 8)}` : "",
     misplaced?.length ? `, ${misplaced.length} written wrong` : "",
+    outside?.length ? `, ${outside.length} outside the repository` : "",
   ].join("");
   return fold(
     "watched",

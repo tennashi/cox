@@ -758,7 +758,7 @@
   line-height: 19px;
   white-space: nowrap;
 }
-.patterned .flag:is(.f-not_watched, .f-not_said) {
+.patterned .flag:is(.f-not_watched, .f-outside, .f-not_said) {
   padding: 0 7px;
   border-color: var(--failed);
   color: var(--failed);
@@ -768,6 +768,9 @@
   border: 1px solid var(--failed);
   border-left-width: 3px;
   border-radius: 6px;
+}
+.patterned .watch.f-by_text {
+  border-color: var(--border);
 }
 .patterned .ran-with {
   display: flex;

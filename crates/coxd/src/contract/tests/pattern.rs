@@ -552,6 +552,86 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
     );
 }
 
+/// A contract is measured in one repository: what it rests on in another
+/// is held to the text it names there, and no path of `paths` helps.
+#[test]
+fn the_code_a_contract_rests_on_in_another_repository_is_held_to_its_text_alone() {
+    let send = "directories/web/send.ts";
+    let of_shop = PLACE_ORDER.replace("src/orders/", "directories/shop/src/orders/");
+    let of_shop = edited(&of_shop, |contract| {
+        contract["repository"] = json!("shop");
+        contract["paths"].as_array_mut().unwrap().push(json!(send));
+    });
+    let rests = |timeout: Value| {
+        let retry = json!({ "code": format!("{send}:2"), "has": "retry: 0" });
+        turned(
+            &of_shop,
+            &[
+                ("/world/client/auto_retry", json!({ "is": 0, "at": retry })),
+                (
+                    "/world/client/timeout",
+                    json!({ "is": "10s", "at": timeout }),
+                ),
+            ],
+        )
+    };
+    let with_text = rests(json!({ "code": format!("{send}:1"), "has": "10_000" }));
+    let without = rests(json!({ "code": format!("{send}:1") }));
+    let project = Project::with(&[
+        ("contracts/place-order.json", &without),
+        (
+            "directories/shop/src/orders/service.ts",
+            &"a line\n".repeat(50),
+        ),
+        (
+            "directories/shop/src/orders/rules.ts",
+            "keeps: 30 s\nreplays: undelivered\n",
+        ),
+        (send, "timeout: 10_000\nretry: 0\n"),
+    ]);
+    for repository in ["directories/shop", "directories/web"] {
+        project.init(repository);
+        project.commit(repository);
+    }
+    let watch = |key: &str| {
+        let pattern = project.drawn("place-order").pattern.unwrap();
+        let mut switches =
+            (pattern.sheet.unwrap().page.world.into_iter()).flat_map(|one| one.switches);
+        switches.find(|switch| switch.key == key).unwrap().watch
+    };
+    let says = || -> Vec<String> {
+        let all = project.drawn("place-order").attention.into_iter();
+        all.filter(|one| !one.of.is_empty())
+            .map(|one| format!("{} {}", one.says, one.detail.unwrap_or_default()))
+            .collect()
+    };
+    assert_eq!(watch("client.auto_retry"), Some(Watched::ByText));
+    assert_eq!(watch("client.timeout"), Some(Watched::Outside));
+    assert_eq!(
+        says(),
+        [
+            "The contract rests on 1 file outside the repository it is measured in, so its changes \
+             are not seen. Beside each `at` in directories/web/send.ts, name a text of its lines \
+             in `has`, to be told once the text is gone."
+        ]
+    );
+
+    project.write("contracts/place-order.json", &with_text);
+    assert_eq!(watch("client.timeout"), Some(Watched::ByText));
+    assert_eq!(says(), Vec::<String>::new());
+
+    project.write(send, "timeout: 20_000\nretry: 0\n");
+    let [one] = &says()[..] else {
+        panic!("{:?}", says())
+    };
+    assert!(
+        one.starts_with(
+            "The code that the contract rests on is not as it says, for client.timeout."
+        ),
+        "{one}"
+    );
+}
+
 /// Only what is in the project is read, whatever a contract names.
 #[cfg(unix)]
 #[test]
