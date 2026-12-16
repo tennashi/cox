@@ -163,29 +163,19 @@ impl Measured {
     pub fn of(project: &Project, place: &Kept, file: &Path, repository: Option<&str>) -> Self {
         let within = match (&place.repository, repository) {
             (Some(own), _) => Some((own.as_str(), place.within.clone(), Base::default())),
-            (None, Some(named)) => project
-                .places
-                .iter()
-                .find(|place| place.repository.as_deref() == Some(named))
-                .map(|place| {
-                    (
-                        named,
-                        place.within.clone(),
-                        Base(format!("{DIRECTORIES}/{named}/")),
-                    )
-                }),
+            (None, Some(named)) => {
+                let mut places = project.places.iter();
+                let place = places.find(|place| place.repository.as_deref() == Some(named));
+                let within = place.map_or_else(
+                    || project.root.join(DIRECTORIES).join(named),
+                    |place| place.within.clone(),
+                );
+                Some((named, within, Base(format!("{DIRECTORIES}/{named}/"))))
+            }
             (None, None) => None,
         };
         let (top, directory, paths) = match within {
             Some((name, top, paths)) => (top, format!("{DIRECTORIES}/{name}"), paths),
-            None if repository.is_some() => {
-                return Self::Nowhere {
-                    why: format!(
-                        "the project has no repository `{}`",
-                        repository.unwrap_or_default()
-                    ),
-                };
-            }
             None => (project.root.clone(), String::new(), Base::default()),
         };
         let shown = match project.shown(&top) {

@@ -1018,10 +1018,57 @@ fn a_contract_of_the_projects_folder_is_measured_in_the_repository_it_names() {
     let problems = project.problems("order");
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("`api`") && problems[0].contains("shop"));
+    // Nor does a folder that is elsewhere, or a file, stand for one.
+    project.write("directories/api", "");
+    assert_eq!(project.problems("order"), problems);
+    for named in [".", "..", "../contracts", "shop/src", "shop/", ""] {
+        let elsewhere = edited(ORDER, |contract| contract["repository"] = json!(named));
+        project.write("contracts/order.json", &elsewhere);
+        let problems = project.problems("order");
+        assert!(
+            problems[0].starts_with("repository: the project has no"),
+            "{problems:?}"
+        );
+    }
 
     // A repository's contract is measured in it, and may not say so.
     project.write("directories/shop/contracts/order.json", &of_shop);
     assert!(project.problems("shop/order")[0].starts_with("repository:"));
+}
+
+#[test]
+fn a_contract_that_names_a_directory_with_no_git_is_read_and_tells_no_freshness() {
+    let of_shop = edited(ORDER, |contract| {
+        contract["repository"] = json!("shop");
+        contract["paths"] = json!(["directories/shop/src/orders/"]);
+    });
+    let project = Project::with(&[
+        ("contracts/order.json", &of_shop),
+        ("directories/shop/src/orders/service.ts", "one\n"),
+    ]);
+    records_of(
+        &project,
+        &json!([{ "for": "place-new", "verdict": "conformant", "commit": "0123abcd", "test": "a" }]),
+    );
+    let why = "directories/shop is no Git checkout";
+    let contract = project.drawn("order");
+    assert_eq!(contract.freshness.unknown.as_deref(), Some(why));
+    assert_eq!(contract.summary.records.unwrap().conformant, 1);
+    assert_eq!(
+        fresh(&project, "place-new"),
+        Fresh::Unknown {
+            why: why.to_owned()
+        }
+    );
+
+    // Once it is a repository, the same contract is measured in it.
+    project.init("directories/shop");
+    let first = project.commit("directories/shop");
+    records_of(
+        &project,
+        &json!([{ "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }]),
+    );
+    assert_eq!(fresh(&project, "place-new"), Fresh::Fresh);
 }
 
 #[test]

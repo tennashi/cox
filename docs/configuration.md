@@ -2185,7 +2185,7 @@ unknown, and unknown is never counted as fresh.
 | Freshness | When |
 | --- | --- |
 | Stale | A watched file differs between the record's `commit` and the commit checked out; a watched file has changes that are not committed; or the record's rule, invariant, way out or mutation is not written in the contract as it was at that commit. Cox names the files. |
-| Unknown | The record has no `commit`, or says `dirty`; the repository does not have that commit; nothing is watched; or the contract is measured in no repository. Cox gives the reason. |
+| Unknown | The record has no `commit`, or says `dirty`; the repository does not have that commit; nothing is watched; or the contract is measured in no repository, as when the directory it names has no Git. Cox gives the reason. |
 | Fresh | None of the above. |
 
 A contract is measured in one repository, so that a record's `commit`
@@ -2193,12 +2193,15 @@ means one thing. A repository's contract is measured in that
 repository, as the chat has it checked out. A contract of the project's
 folder is measured in the `repository` it names. With none, the
 freshness of all its records is unknown, unless the project's folder is
-itself a Git checkout. A record's target watches the contract's
-`paths`, its own `paths`, the file a mutation breaks, and the files
-that write each state of the Map that the contract or the target names
-with `{"state": id}` in `see`. Cox keeps who writes each state when it
-draws the map, so a contract with no `paths` still goes stale when a
-writer of its state changes.
+itself a Git checkout. It is unknown too when `directories/<repository>`
+is there and is no Git repository, as in a copy made to try a mutation:
+the contract is read and checked all the same. When there is no such
+directory, the contract does not read, as its name may be misspelt. A
+record's target watches the contract's `paths`, its own `paths`, the
+file a mutation breaks, and the files that write each state of the Map
+that the contract or the target names with `{"state": id}` in `see`.
+Cox keeps who writes each state when it draws the map, so a contract
+with no `paths` still goes stale when a writer of its state changes.
 
 #### The paths of a contract
 
