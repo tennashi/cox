@@ -105,9 +105,9 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
             "Inconclusive:\n- retry-before-commit: inconclusive, by cargo test, test \
              orders::lost_request_then_retry",
             "Survived:\n- claim-after-commit, which protects one-order-per-key: survived, by \
-             mutants, at 3a4fe4ef (2026-12-14T09:30:02Z), orders::concurrent_retries was to \
-             fail and passed, the baseline not told: ",
-            "Mutations not run:\n- replay-current-order, with no record",
+             mutants, at 3a4fe4ef (2026-12-14T09:30:02Z), the baseline not told: ",
+            "\n  - was to fail and passed: `orders::concurrent_retries`\nMutations \
+             not run:\n- replay-current-order, with no record",
         ],
     );
     // Why no freshness is told is said once, not on every record.
@@ -208,8 +208,8 @@ async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there(
              situations the rules reach.\n- conformant, by cargo test, test \
              orders::lost_answer_then_retry, trace order-commit-lost",
             "\nGuarded by the mutation skip-key-lookup: killed, by mutants, at 3a4fe4ef \
-             (2026-12-14T09:30:02Z), caught by orders::lost_answer_then_retry, \
-             orders::retry_twice, the baseline not told",
+             (2026-12-14T09:30:02Z), the baseline not told",
+            "\n  - caught by: `orders::lost_answer_then_retry`, `orders::retry_twice`\n",
             "\nIts freshness watches src/orders.",
         ],
     );
@@ -247,7 +247,7 @@ async fn a_contract_is_shown_at_the_item_named_and_the_agent_told_what_is_there(
             "\nAt the mutation replay-current-order: Answer a retry from the order as it is \
              now, not from the stored answer. (src/orders/service.ts:52) It protects the \
              invariant retry-answers-the-first, the rule retry-after-cancel; with it broken, \
-             these should fail: orders::retry_after_cancel.\nNot run: no record says how it \
+             these should fail: `orders::retry_after_cancel`.\nNot run: no record says how it \
              ended.",
         ],
     );
@@ -310,7 +310,8 @@ async fn the_unverified_targets_are_named_up_to_a_bound() {
 async fn a_mutations_record_says_the_tests_that_failed_without_it_too() {
     let records = json!({ "records": [
         { "for": "skip-key-lookup", "result": "killed", "by": "cox check",
-          "failed": ["orders::retry_twice"], "already_failing": ["net::needs_a_port"] },
+          "failed": ["orders::retry_twice"],
+          "already_failing": ["net > takes a port, on one link", "net::needs_a_port"] },
         { "for": "claim-after-commit", "result": "survived", "by": "cox check",
           "failed": [], "already_failing": [] },
     ] });
@@ -327,15 +328,16 @@ async fn a_mutations_record_says_the_tests_that_failed_without_it_too() {
     };
     says(
         &at("skip-key-lookup").await,
-        &[
-            "\n- killed, by cox check, caught by orders::retry_twice, orders::lost_answer_then_retry \
-           was to fail and passed, net::needs_a_port failed without the mutation too.",
-        ],
+        &["\n- killed, by cox check.\n\
+             \x20 - caught by: `orders::retry_twice`\n\
+             \x20 - was to fail and passed: `orders::lost_answer_then_retry`\n\
+             \x20 - failed without the mutation too, so no evidence of it: `net > takes a port, on \
+             one link`, `net::needs_a_port`\n"],
     );
     let survived = at("claim-after-commit").await;
     says(
         &survived,
-        &["\n- survived, by cox check, orders::concurrent_retries was to fail and passed."],
+        &["\n- survived, by cox check.\n  - was to fail and passed: `orders::concurrent_retries`"],
     );
     assert!(!survived.contains("baseline"), "{survived}");
 }

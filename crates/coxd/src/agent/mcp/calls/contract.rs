@@ -885,6 +885,8 @@ fn outcome_word(outcome: Outcome) -> &'static str {
 /// A record in a line: what it says, where it is from, and how it
 /// stands against the code, but for a freshness that is unknown for
 /// `untold`, why no record's is told, which the agent was told once.
+/// The tests of a mutation's follow, a line for those that caught it,
+/// those that did not, and those that failed without it too.
 fn record_said<F: Copy>(
     record: &Record<F>,
     word: fn(F) -> &'static str,
@@ -921,28 +923,14 @@ fn record_said<F: Copy>(
     if record.dirty {
         text.push_str(", run on uncommitted changes");
     }
-    if !record.caught.is_empty() {
-        let _ = write!(text, ", caught by {}", record.caught.join(", "));
-    }
-    if !record.missed.is_empty() {
-        let _ = write!(
-            text,
-            ", {} was to fail and passed",
-            record.missed.join(", ")
-        );
-    }
-    match &record.baseline {
-        None => {}
-        Some(Baseline::NotTold) => text.push_str(", the baseline not told"),
-        Some(Baseline::Told(already)) if already.is_empty() => {}
-        Some(Baseline::Told(already)) => {
-            let _ = write!(
-                text,
-                ", {} failed without the mutation too",
-                already.join(", ")
-            );
+    let already: &[String] = match &record.baseline {
+        Some(Baseline::Told(already)) => already,
+        Some(Baseline::NotTold) => {
+            text.push_str(", the baseline not told");
+            &[]
         }
-    }
+        None => &[],
+    };
     let told_once = matches!(&record.fresh, Fresh::Unknown { why } if Some(why.as_str()) == untold);
     match (told_once, &record.reason) {
         (true, None) => text.push('.'),
@@ -954,6 +942,19 @@ fn record_said<F: Copy>(
         }
         (false, Some(reason)) => {
             let _ = write!(text, ": {} {reason}", fresh_said(&record.fresh));
+        }
+    }
+    // A line each, and each test quoted: a test's name may have commas.
+    for (head, tests) in [
+        ("caught by", record.caught.as_slice()),
+        ("was to fail and passed", &record.missed),
+        (
+            "failed without the mutation too, so no evidence of it",
+            already,
+        ),
+    ] {
+        if !tests.is_empty() {
+            let _ = write!(text, "\n  - {head}: `{}`", tests.join("`, `"));
         }
     }
     text
@@ -1166,7 +1167,7 @@ fn proof_said(contract: &Contract, proof: &Proof) -> String {
         let ended = if ended.is_empty() {
             "not run, with no record.".to_owned()
         } else {
-            ended.join(" ")
+            ended.join("\nand ")
         };
         let _ = write!(text, "\nGuarded by the mutation {id}: {ended}");
     }
@@ -1261,11 +1262,11 @@ fn mutation_said(contract: &Contract, mutation: &Mutation) -> String {
         })
         .collect();
     let mut text = format!(
-        "At the mutation {}: {}{at} It protects {}; with it broken, these should fail: {}.",
+        "At the mutation {}: {}{at} It protects {}; with it broken, these should fail: `{}`.",
         mutation.id,
         mutation.breaks,
         protects.join(", "),
-        mutation.fail.join(", ")
+        mutation.fail.join("`, `")
     );
     if contract.summary.mutations.is_none() {
         text.push_str("\nNot known: the evidence file does not read.");

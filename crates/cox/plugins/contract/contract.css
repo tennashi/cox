@@ -340,7 +340,7 @@ span.see {
 .codes {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 6px 8px;
   overflow-wrap: anywhere;
 }
 
