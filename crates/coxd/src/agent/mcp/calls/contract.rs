@@ -5,6 +5,8 @@
 //! shown with its problems, which the agent is told with how a contract
 //! is written.
 
+mod attention;
+
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
@@ -47,8 +49,9 @@ pub(super) fn tool() -> Value {
             found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
             trace showed, `record_mutation` a mutation's result. A contract of a \
             verification pattern says only a few numbers and names, and `check_model` tries \
-            it on the pattern's model. Answers what the page says: the \
-            counts, the undecided cells of the situations the rules reach, the targets no \
+            it on the pattern's model. Answers what the page says: first what \
+            needs attention, the worst first, or that nothing does; for a pattern's contract, \
+            how each fault came out in the model and in the code; then the counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
             situations with no way out or no deadline, the drift from the Map, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
@@ -234,8 +237,8 @@ struct Files<'t> {
 }
 
 /// What the agent is told of `contract`, shown at `at`, as it wrote it
-/// and what it names: the counts of the page's strip, each verdict
-/// apart, what is at `at`, then what the page marks, each kind at most
+/// and what it names: what needs attention, how each fault of a pattern
+/// came out, the counts, each verdict apart, what is at `at`, then what the page marks, each kind at most
 /// [`TOLD`]: the undecided cells of the situations the rules reach, the
 /// unknown situations with no way out or no deadline, the records that
 /// do not say conformant, the stale ones, the mutations that survived
@@ -268,6 +271,10 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     if let Some(about) = &contract.about {
         let _ = write!(text, ": {about}");
     }
+    let _ = write!(text, "\n\n{}", attention::attention(contract));
+    if let Some(pattern) = &contract.pattern {
+        let _ = write!(text, "\n\n{}", attention::faults(pattern));
+    }
     let _ = write!(text, "\n\n{}", counts(contract));
     if let Some((_, shown)) = &at {
         let _ = write!(text, "\n\n{}", at_shown(contract, shown));
@@ -279,7 +286,7 @@ fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>
     text
 }
 
-/// The page's strip: the matrix, the evidence with each verdict apart,
+/// The counts: the matrix, the evidence with each verdict apart,
 /// what freshness is told against, the mutations, the unknown
 /// situations and the drift.
 fn counts(contract: &Contract) -> String {
@@ -519,8 +526,13 @@ fn unknowns(contract: &Contract) -> String {
             Exit::NoDeadline { by } => {
                 let _ = write!(
                     text,
-                    "\n- {at}: a way out with no deadline, by {}",
-                    by.join(", ")
+                    "\n- {at}: a way out with no deadline, by {}{}",
+                    by.join(", "),
+                    if contract.pattern.is_some() {
+                        ", as the pattern says on purpose"
+                    } else {
+                        ""
+                    }
                 );
             }
             Exit::None if unknown.ways.is_empty() => {
@@ -632,7 +644,8 @@ fn marked(contract: &Contract) -> String {
             "Undecided cells of the situations the rules reach:{undecided}"
         ));
     }
-    let records: Vec<(&str, &Record<Judged>)> = targets(contract)
+    let records: Vec<(&str, &Record<Judged>)> = contract
+        .targets()
         .into_iter()
         .flat_map(|(id, proof)| {
             proof
@@ -651,7 +664,8 @@ fn marked(contract: &Contract) -> String {
     };
     // With no evidence file, the counts say that every target is.
     if contract.evidence.is != EvidenceIs::Absent {
-        let unverified: Vec<String> = targets(contract)
+        let unverified: Vec<String> = contract
+            .targets()
             .into_iter()
             .filter(|(_, proof)| proof.owed == Owed::Unverified)
             .map(|(id, _)| id.to_owned())
@@ -690,29 +704,8 @@ fn marked(contract: &Contract) -> String {
         );
         parts.extend(listed(&head, &aged(false, shared)));
     }
-    let ended = |outcome: Outcome| {
-        contract
-            .mutations
-            .iter()
-            .flat_map(|mutation| {
-                mutation
-                    .records
-                    .iter()
-                    .filter(|record| record.current)
-                    .filter(move |record| record.said == Finding::Result(outcome))
-                    .map(|record| {
-                        format!(
-                            "{}, which protects {}: {}",
-                            mutation.id,
-                            protects(mutation),
-                            record_said(record, outcome_word, untold)
-                        )
-                    })
-            })
-            .collect::<Vec<_>>()
-    };
-    parts.extend(listed("Survived", &ended(Outcome::Survived)));
-    let mut not_run = ended(Outcome::NotRun);
+    parts.extend(listed("Survived", &ended(contract, Outcome::Survived)));
+    let mut not_run = ended(contract, Outcome::NotRun);
     // With evidence that does not read, whether one ran is not known.
     if contract.summary.mutations.is_some() {
         not_run.extend(
@@ -728,10 +721,31 @@ fn marked(contract: &Contract) -> String {
     parts.join("\n")
 }
 
+/// The mutations that ended as `outcome`, each with what it protects and
+/// what its record says.
+fn ended(contract: &Contract, outcome: Outcome) -> Vec<String> {
+    let untold = contract.freshness.unknown.as_deref();
+    let mutations = contract.mutations.iter().flat_map(|mutation| {
+        let records = mutation.records.iter();
+        let records =
+            records.filter(move |record| record.current && record.said == Finding::Result(outcome));
+        records.map(move |record| {
+            format!(
+                "{}, which protects {}: {}",
+                mutation.id,
+                protects(mutation),
+                record_said(record, outcome_word, untold)
+            )
+        })
+    });
+    mutations.collect()
+}
+
 /// Why the freshness of the current records is unknown, where several
 /// are and all give one reason: said once at their head, not on each.
 fn shared_unknown(contract: &Contract) -> Option<&str> {
-    let of_targets = targets(contract)
+    let of_targets = contract
+        .targets()
         .into_iter()
         .flat_map(|(_, proof)| &proof.records)
         .filter(|record| record.current)
@@ -845,25 +859,6 @@ fn undecided(contract: &Contract) -> String {
         );
     }
     text
-}
-
-/// The rules, invariants and ways out, what evidence is of, each by
-/// its id with what the evidence says of it.
-fn targets(contract: &Contract) -> Vec<(&str, &Proof)> {
-    let rules = contract
-        .rules
-        .iter()
-        .map(|rule| (rule.id.as_str(), &rule.proof));
-    let invariants = contract
-        .invariants
-        .iter()
-        .map(|one| (one.id.as_str(), &one.proof));
-    let paths = contract
-        .recovery
-        .paths
-        .iter()
-        .map(|path| (path.id.as_str(), &path.proof));
-    rules.chain(invariants).chain(paths).collect()
 }
 
 fn verdict_word(verdict: Judged) -> &'static str {

@@ -2082,14 +2082,15 @@ whose cells are all impossible is left out. This counts too many
 situations rather than too few, so a table that is half written hides
 no unknown. With no `start`, every situation counts as reached. The
 example reaches `absent/none`, `placed/placed` and `placed/unknown`,
-which hold 5 of the 13 undecided cells. The summary counts those 5
-apart, and `show_contract` lists them. The page folds the situations
+which hold 5 of the 13 undecided cells. The table's heading counts
+those 5, and `show_contract` lists them. The page folds the situations
 the rules do not reach behind one line of the table.
 
 An undecided cell matters most once a run did what it leaves open. When
-a check of a trace finds a request that is such a cell, the page marks
-the cell, counts it in the summary, and names the trace, its step and
-what the check said in the cell's detail; `show_contract` tells it too.
+a check of a trace finds a request that is such a cell, the page lists
+it at its top among what [needs attention](#what-the-contracts-page-says),
+marks the cell, and names the trace, its step and what the check said in
+the cell's detail; `show_contract` tells it too.
 This is read from `traces/<trace>.check.json`, not from the evidence:
 it is evidence of no rule, so no record is of it. It goes away when the
 trace is checked again after a rule decides the cell, and is said to be
@@ -2162,11 +2163,11 @@ page says that the evidence is not known. It does not say that every
 rule is unverified.
 
 Verdicts are never folded into one. An invariant with one conformant
-record and one non-conformant record is shown with both, and the
-summary counts records by word. Of the records with the same `test`,
-`trace` and `by` for one id, the last by `at` is the current one. The
-earlier records are kept, and shown as earlier runs. A tool that writes
-evidence replaces the records with its own `by` and leaves the others.
+record and one non-conformant record is shown with both. Of the records
+with the same `test`, `trace` and `by` for one id, the last by `at` is
+the current one. The earlier records are kept, and shown as earlier
+runs. A tool that writes evidence replaces the records with its own `by`
+and leaves the others.
 
 `cox --check` writes its records with `"by": "cox check"`, the trace's
 name as `trace`, and what it saw as `reason`:
@@ -2279,14 +2280,52 @@ drawn of another commit, when the code is still indexed, and when the
 map has none of the states named. A contract reads in a project with no
 map: `see` is then drawn as its text.
 
+#### What the Contracts page says
+
+The page reads from top to bottom. After the title comes whether the
+contract is all right now: that something is broken, that there are
+things to look at, or that nothing needs attention, which is said only
+when everything the contract names was checked and the evidence is of
+the code as it is now. Under it is a list of what to look at, in this
+order:
+
+| Kind | What it is |
+| --- | --- |
+| Broken | A run did not go as the contract says. It is counted by what went wrong: the records of one trace, or else of one test, are one thing, and so are all the runs of one fault of a [pattern](#verification-patterns). `Model` and `Code` say which side broke: a trace whose `about.source` is `model_check` tells of the model, and any other of the code. |
+| No rule decides it | A checked trace met an undecided cell. An undecided cell that no trace met is not in the list: the table's heading counts it. |
+| Not verified | Items with no record and mutations that were not run. For a pattern also the faults the model was not run for, and those whose only run of the code is written by hand. |
+| Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and a check that no longer stands. |
+| Map drift | A writer of the contract's data that the map does not list. |
+| Could not tell | Records that say `inconclusive`. |
+| Tests let it pass | A mutation that survived. |
+| No way out | A situation whose outcome the asker cannot tell, with no way out, or with none within a deadline. |
+| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, and a map that is not drawn or not whole. |
+
+Next is what the contract protects and how each case came out: the
+invariants, the decision table and the ways out, or for a contract of a
+pattern its promise and the result for each fault. "How this is
+formalised" is folded under that. It says what the states, the views,
+the events and the rules are and how each is told from a run. "Backing
+and watch" comes last, with the mutations, who writes the data, the
+files watched and the records. Choosing an item or a cell shows all that
+is told of it beside the page, or at its bottom on a narrow screen. Esc
+closes it.
+
+The list of contracts says the same kinds in a few words each, from the
+contract's two files alone. It asks neither Git nor the map and reads no
+trace, so what is out of date, the drift and what the model says are
+told only once a contract is opened.
+
 The agent's `show_contract` tool opens a contract on the page. It takes
 the contract's name and, as `at`, where to open it: the id of a rule,
 an invariant, a way out or a mutation, a situation as `placed/unknown`,
 or a cell as `placed/unknown/retry`. It answers what the page shows:
-the counts of the matrix, the evidence by record, the targets that are
-unverified by id, the freshness and its reasons, the unknown situations and their ways out, the drift, and what
-is at `at`. When the map is wanted, the tool waits for the drawing
-once, for at most 20 seconds, and says so if the drift is still not
+first what needs attention, in the page's order and sentences, then for
+a contract of a pattern each fault with the model's and the code's
+result, the counts of the matrix, the evidence by record, the targets
+that are unverified by id, the freshness and its reasons, the unknown
+situations and their ways out, the drift, and what is at `at`. When the
+map is wanted, the tool waits for the drawing once, for at most 20 seconds, and says so if the drift is still not
 known. For a contract that does not read, it answers the problems and
 how a contract is written, so an agent drafts a contract by showing it
 and reading the answer. The conversation keeps a row for each contract
@@ -2397,6 +2436,14 @@ Lines: a header with `run_of`, then an event a line. The Traces page
 draws a run as its sends, in plain sentences, with the timeline a
 button away.
 
+The Contracts page shows a contract of a pattern in the pattern's own
+words: what one request is to make, how long the client waits and the
+server keeps its answer, what is taken for granted, and a table with a
+row for each fault the contract lists, whether or not a run is of it.
+The states, the rules and the table that Cox writes out are folded under
+"How this is formalised", with the contract's file, and with the model's
+specification and what is asked of it for each fault.
+
 The list of traces has a heading for each contract of a pattern that has
 runs, and under it a row for each fault they are of, with two results
 side by side: `Model`, whether the design survives the fault, and
@@ -2484,9 +2531,10 @@ the contract changes: Cox writes over a helper, and over no other file.
 
 What the pattern leaves out: two requests at the same time, effects
 that commit in parts, and a server that refuses. Its way out says no
-deadline, and the Contracts page counts it so: how long the server keeps
-the answer runs from when it did the work, and not from when the client
-gave up, so that a late resend is the fault `resend_late` instead.
+deadline on purpose, and the Contracts page does not warn of it: how
+long the server keeps the answer runs from when it did the work, and not
+from when the client gave up, so that a late resend is the fault
+`resend_late` instead.
 
 ### Plugins
 

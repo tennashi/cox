@@ -1,34 +1,23 @@
 // What always holds, the breaks the tests should catch, and what the Map
-// says of the states the contract names: each invariant with its tally
-// and the mutations that guard it, each mutation with how it ended, and
-// each writer the map's vocabulary does not list.
+// says of the states the contract names: each invariant and mutation with
+// what was found of it, and each writer with whether the map lists it.
 
-import { count, el, fill, link, marks, outcomes, ref } from "./detail.js";
-
-const invariantsAt = document.getElementById("invariants");
-const mutationsAt = document.getElementById("mutations");
-const mapAt = document.getElementById("map");
-
-function part(into, title, said, rows, cls) {
-  into.hidden = !rows.length;
-  if (into.hidden) return;
-  fill(into, el("header", "part-head", el("h2", "", title), el("span", "said", said)), el("div", `rows ${cls}`, ...rows));
-}
+import { count, el, link, marks, outcomes, ref } from "./detail.js";
 
 function invariantOf(invariant) {
   const guards = (invariant.guarded_by ?? []).map((id) => ref(id, el("code", "", id)));
   const row = el(
     "div",
-    "rowi",
-    el("span", "id", ref(invariant.id, el("code", "", invariant.id))),
+    "rowi held",
     el(
       "span",
       "says",
       invariant.says,
+      el("span", "under", ref(invariant.id, el("code", "", invariant.id))),
       guards.length ? el("span", "under", "guarded by ", ...guards) : null,
       invariant.drift?.length ? el("span", "under drifted", el("span", "g", "≠"), count(invariant.drift.length, "drift"), " from the map") : null,
     ),
-    marks(invariant),
+    marks(invariant, true),
   );
   row.dataset.at = invariant.id;
   return row;
@@ -54,10 +43,10 @@ function mutationOf(mutation) {
 
 const MAP = {
   current: null,
-  wanted: "Cox is asking for the map to be drawn: writers and drift are not told until it is.",
+  wanted: "Cox is having the map drawn. Who writes the data is told once it is.",
   behind: "The map was drawn of another commit than the one checked out: the writers are that commit's.",
-  partial: "Not all the code is in the map yet: drift is not counted.",
-  no_state: "The map has none of the states the contract names.",
+  partial: "Not all the code is on the map yet, so there may be more writers.",
+  no_state: "The map has none of the data the contract names.",
 };
 
 function stateOf(state) {
@@ -96,30 +85,18 @@ function driftOf(drift) {
   );
 }
 
-function map(note) {
-  mapAt.hidden = !note;
-  if (!note) return;
+export function map(note) {
   const lacking = note.no_state?.length
     ? el("p", "quiet", "The map has no state named ", ...note.no_state.map((id) => el("code", "", id)), ".")
     : null;
-  const drift =
-    note.drift === null
-      ? el("p", "quiet", "Drift is not told: the map cannot tell yet.")
-      : note.drift.length
-        ? el("div", "rows drifts", ...note.drift.map(driftOf))
-        : el("p", "quiet", "Every writer of these states is one the map lists.");
-  fill(
-    mapAt,
-    el("header", "part-head", el("h2", "", "Map"), el("span", "said", "the map ", el("code", "", note.name), ": who writes the states named")),
+  return [
+    el("p", "how", "The code that writes the data the contract names, as the map ", el("code", "", note.name), " found it. A writer the map does not list may change the data in a way nobody planned for."),
     MAP[note.is] ? el("p", "notice", MAP[note.is]) : null,
     lacking,
     note.states.length ? el("div", "rows states", ...note.states.map(stateOf)) : null,
-    drift,
-  );
+    note.drift?.length ? el("div", "rows drifts", ...note.drift.map(driftOf)) : null,
+  ].filter(Boolean);
 }
 
-export function draw(contract) {
-  part(invariantsAt, "Invariants", count(contract.invariants.length, "invariant"), contract.invariants.map(invariantOf), "invariants");
-  part(mutationsAt, "Mutations", count(contract.mutations.length, "mutation"), contract.mutations.map(mutationOf), "mutations");
-  map(contract.map);
-}
+export const invariants = (contract) => el("div", "rows holds", ...contract.invariants.map(invariantOf));
+export const mutations = (contract) => el("div", "rows holds", ...contract.mutations.map(mutationOf));

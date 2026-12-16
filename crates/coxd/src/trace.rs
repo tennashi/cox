@@ -45,6 +45,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use cox_core::address::percent_encoded;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
@@ -497,19 +498,53 @@ fn beside(
     name: &str,
     on: Which,
 ) -> Option<Beside> {
-    let runs = all.iter().filter(|named| named.form == FileForm::Cox);
-    let runs = runs.filter_map(|named| {
-        let read = read(project, named);
-        let check = check_of(project, named, &read.hashed);
-        let (its, ran) = ran(project, named, &read, check.as_ref())?;
-        (its.name == of.name).then_some(ran)
-    });
-    let mut paired = sides::paired(of, runs.collect()).into_iter();
+    let runs = runs_of(project, all, &of.name);
+    let mut paired = sides::paired(&of.pattern, runs).into_iter();
     Some(Beside {
         contract: of.name.clone(),
         on,
         paired: paired.find(|paired| paired.has(name))?,
     })
+}
+
+/// Every run of the contract `name`, as `show_contract` takes it.
+fn runs_of(project: &Project, all: &[Named], name: &str) -> Vec<sides::Ran> {
+    let runs = all.iter().filter(|named| named.form == FileForm::Cox);
+    let runs = runs.filter_map(|named| {
+        let read = read(project, named);
+        let check = check_of(project, named, &read.hashed);
+        let (its, ran) = ran(project, named, &read, check.as_ref())?;
+        (its.name == name).then_some(ran)
+    });
+    runs.collect()
+}
+
+/// What the model and the code say of each fault of the contract `name`
+/// of `pattern`, of no fault, and of what else happened in a run of it,
+/// each with its invariant (see [`sides::whole`]).
+pub(crate) fn sides_of(
+    project: &Project,
+    name: &str,
+    pattern: &pattern::Pattern,
+) -> Vec<(Option<String>, Paired)> {
+    sides::whole(pattern, runs_of(project, &named(project), name))
+}
+
+/// Where the stage opens the trace `name`.
+pub(crate) fn href(name: &str) -> String {
+    format!("cox://trace/#{}", percent_encoded(name))
+}
+
+/// Which side the trace `name`, as [`names`] has it, tells of: a run of a
+/// model tells of the design, and any other of the code.
+pub(crate) fn side_of(project: &Project, name: &str) -> Which {
+    let all = named(project);
+    let named = all.iter().find(|named| named.name == name);
+    let sheet = named.and_then(|named| read(project, named).sheet.ok());
+    match sheet.and_then(|sheet| sheet.about.source) {
+        Some(Source::ModelCheck) => Which::Model,
+        _ => Which::Code,
+    }
 }
 
 /// The check of `named`, whose files hashed as `read` when they were read

@@ -459,11 +459,27 @@ impl Declared {
     fn about(&self, words: &Words<'_>) -> String {
         let granted = words.granted(self).into_iter().map(|(_, says)| says);
         let granted = granted.collect::<Vec<_>>().join(" ");
-        let about = self.whole.about.iter().map(|about| about.trim().to_owned());
-        about
+        (self.own_about().into_iter())
             .chain([format!("Taken for granted, and not checked: {granted}")])
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// What its author says of it.
+    pub(super) fn own_about(&self) -> Option<String> {
+        self.whole
+            .about
+            .as_deref()
+            .map(|about| about.trim().to_owned())
+    }
+
+    /// What the invariant [`EFFECTS_ONCE`] says.
+    pub(super) fn once(&self) -> String {
+        format!(
+            "One request makes {}, however many times {} sends it.",
+            self.effects.expected(),
+            self.client.party.name
+        )
     }
 
     /// The whole contract it stands for, as JSON.
@@ -476,7 +492,7 @@ impl Declared {
         let words = Words::of(self);
         let mut invariants = vec![json!({
             "id": EFFECTS_ONCE,
-            "says": format!("One request makes {once}, however many times {client} sends it."),
+            "says": self.once(),
             "see": self.effects.all().flat_map(Effect::refs).collect::<Vec<_>>(),
         })];
         invariants.extend(self.faults.iter().map(|fault| {

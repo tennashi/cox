@@ -9,9 +9,12 @@ use serde::Serialize;
 use super::ID;
 use super::declared::{Declared, Fault};
 use super::run::{Assumed, Counts, Cut, How, Is, Run, Sent, Wrong};
-use super::words::{listed, ordinal};
+use super::words::{capitalized, listed, ordinal};
 use crate::contract::{millis, span};
 use crate::trace::{Effect as Kind, Judged, Judges, Source};
+
+/// The pattern, as a page names it.
+pub(super) const NAME: &str = "Idempotent retry";
 
 /// A run of the pattern, as its page draws it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -32,6 +35,9 @@ pub struct Drawn {
     /// What it is told beside other runs by.
     #[serde(skip)]
     pub(crate) wrong: Wrong,
+    /// What it made, as `2 orders and 2 kitchen slips`.
+    #[serde(skip)]
+    pub(crate) counted: String,
     /// What of it a check judges.
     #[serde(skip)]
     pub(crate) judges: Judges,
@@ -303,9 +309,10 @@ impl Run<'_> {
         let assumed = self.assumed(&words);
         Drawn {
             wrong: self.wrong(),
+            counted: self.made_text(),
             judges: self.judges(&assumed),
             id: ID,
-            name: "Idempotent retry",
+            name: NAME,
             contract: self.of.clone(),
             operation: self.declared.operation.clone(),
             client: words.client.to_owned(),
@@ -727,11 +734,4 @@ fn place_is_last(n: u32, sends: &[Sent]) -> bool {
 /// The steps of the events `at`: step 0 is before the first.
 fn steps_of(at: &[usize]) -> Vec<usize> {
     at.iter().map(|at| at + 1).collect()
-}
-
-fn capitalized(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
 }

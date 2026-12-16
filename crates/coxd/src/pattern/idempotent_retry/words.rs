@@ -44,7 +44,7 @@ fn plural(name: &str) -> String {
 }
 
 /// `items` as `a`, `a and b` or `a, b and c`.
-pub(super) fn listed(items: impl IntoIterator<Item = String>) -> String {
+pub(crate) fn listed(items: impl IntoIterator<Item = String>) -> String {
     let mut items: Vec<String> = items.into_iter().collect();
     let last = items.pop().unwrap_or_default();
     if items.is_empty() {
@@ -64,6 +64,14 @@ pub(super) fn ordinal(nth: u32) -> String {
         _ => "th",
     };
     format!("{nth}{ends}")
+}
+
+/// `text` as a sentence begins.
+pub(crate) fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 #[cfg(test)]

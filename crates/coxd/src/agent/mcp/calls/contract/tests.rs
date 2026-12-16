@@ -87,6 +87,15 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
         &[
             "Shown the contract `order` (contracts/order.json, evidence \
              contracts/order.evidence.json) at its top.\nPlace an order: POST /orders",
+            "\n\n1 thing is broken, 4 more things to look at.\nNeeds attention:\n- Broken: This \
+             does not always hold: A key holds at most one order, whatever is lost or retried. \
+             Production, 2026-12-11: two orders under key k9 after two retries 3 ms apart. Code: \
+             non-conformant. See order-two-orders. At one-order-per-key.\n- Not verified: 10 of \
+             17 items have no record and 1 of 3 mutations was not run. At ",
+            "\n- Could not tell: A check could not tell whether 1 of 17 items holds.",
+            "\n- Tests let it pass: The tests do not catch this break: ",
+            "\n- Not known: Whether the records of 7 of 17 items and 2 of 3 mutations are of \
+             the code as it is now is not known.",
             "Matrix: 3 states × 4 views × 6 events = 72 cells: 14 decided, 23 impossible, 35 \
              undecided, 11 of them in the 5 situations the rules reach from absent/none.",
             // Each verdict apart, and what has no record apart from them.
@@ -110,8 +119,9 @@ async fn a_contract_is_shown_at_its_top_and_the_agent_told_what_the_page_counts(
              not run:\n- replay-current-order, with no record",
         ],
     );
-    // Why no freshness is told is said once, not on every record.
-    assert_eq!(told.matches("names no `repository`").count(), 1, "{told}");
+    // Why no freshness is told is said once where it needs attention and
+    // once with the counts, not on every record.
+    assert_eq!(told.matches("names no `repository`").count(), 2, "{told}");
     assert!(!told.contains("\nAt "), "nothing was named:\n{told}");
     assert!(!told.contains("Drift"), "the project has no map:\n{told}");
 }
@@ -178,7 +188,8 @@ async fn a_contract_of_the_projects_folder_is_told_its_paths_as_it_writes_them()
             "stale: directories/shop/src/mail/send.ts has changes not committed.",
         ],
     );
-    assert_eq!(told.matches(" src/orders/").count(), 1, "{told}");
+    // Once where it needs attention, and once with what is watched.
+    assert_eq!(told.matches(" src/orders/").count(), 2, "{told}");
 
     let (answered, _) = shown(&project, json!({ "contract": "order", "at": "place-new" })).await;
     says(
@@ -369,7 +380,7 @@ async fn a_reason_every_record_of_unknown_freshness_shares_is_said_once() {
            at 0123abcd.\n- cancel-placed: conformant, test b, at 0123abcd.",
         ],
     );
-    assert_eq!(told.matches("has no commit").count(), 1, "{told}");
+    assert_eq!(told.matches("has no commit").count(), 2, "{told}");
 }
 
 #[tokio::test]
@@ -466,6 +477,53 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
              out that say no deadline: retry-same-key.",
         ],
     );
+}
+
+/// The pattern leaves a deadline out on purpose, so none is warned of.
+#[tokio::test]
+async fn a_pattern_s_contract_is_told_fault_by_fault() {
+    let pattern = include_str!("../../../../pattern/fixtures/place-order.json");
+    let project = project(&[("place-order.json", pattern)]);
+    let run = |source: &str, again: bool| {
+        let (how, count) = if again { ("ran", 2) } else { ("kept", 1) };
+        json!({ "title": "A run", "run_of": "place-order", "about": { "source": source }, "events": [
+            { "at": 0, "event": "sent", "n": 1 },
+            { "at": 1, "event": "handled", "n": 1, "how": "ran", "counts": { "order": 1, "receipt": 1 } },
+            { "at": 2, "event": "answer_lost", "n": 1, "how": "silent" },
+            { "at": 10_000, "event": "gave_up", "n": 1 },
+            { "at": 10_000, "event": "sent", "n": 2 },
+            { "at": 10_001, "event": "handled", "n": 2, "how": how,
+              "counts": { "order": count, "receipt": count } },
+            { "at": 10_002, "event": "answered", "n": 2 }
+        ] })
+        .to_string()
+    };
+    std::fs::create_dir_all(project.join("traces")).unwrap();
+    std::fs::write(project.join("traces/built.json"), run("history", true)).unwrap();
+    std::fs::write(project.join("traces/old.json"), run("model_check", false)).unwrap();
+
+    let (answered, _) = shown(&project, json!({ "contract": "place-order" })).await;
+
+    let told = answered.unwrap();
+    says(
+        &told,
+        &[
+            "\nNeeds attention:\n- Broken: The answer is lost on a connection that still looks \
+             open to orders-api, and one request makes 2 orders and 2 receipt emails. One \
+             request is to make 1 order and 1 receipt email. No run of the model says whether \
+             the design allows it. Code: non-conformant. See built. At \
+             survives-answer-lost-silent.\n- Not verified: ",
+            "\n\nResult for each fault, where one request is to make 1 order and 1 receipt email: ",
+            "\n- The answer is lost on a connection that still looks open to orders-api. \
+             (survives-answer-lost-silent) Model: conformant, but of an earlier contract, so it \
+             does not count, made 1 order and 1 receipt email, in old. Code: non-conformant, \
+             made 2 orders and 2 receipt emails, in built.\n- The request is lost before \
+             orders-api reads it. (survives-request-lost) Model: not run. Code: not run.",
+            "\n- No fault happens. Model: not asked. Code: not run.",
+            "by resend-in-time, as the pattern says on purpose",
+        ],
+    );
+    assert!(!told.contains("No way out: "), "{told}");
 }
 
 #[tokio::test]

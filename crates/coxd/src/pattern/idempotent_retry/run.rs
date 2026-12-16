@@ -41,7 +41,7 @@ pub(crate) struct Run<'d> {
 /// What went wrong in a run: two runs in which the same did are runs of
 /// one thing, however often it happened and whatever their files are
 /// called.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Wrong {
     /// Each fault that happened, once, in the order of [`Fault::ALL`].
     pub(super) faults: Vec<Fault>,

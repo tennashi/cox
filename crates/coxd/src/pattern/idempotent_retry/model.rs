@@ -19,7 +19,8 @@ use super::run::Wrong;
 use crate::trace::{Source, sha256};
 
 /// The specification every contract is an instance of.
-const LIBRARY: (&str, &str) = ("idempotent_retry.qnt", include_str!("idempotent_retry.qnt"));
+pub(super) const LIBRARY: (&str, &str) =
+    ("idempotent_retry.qnt", include_str!("idempotent_retry.qnt"));
 /// The file of the instance, and its module.
 const INSTANCE: (&str, &str) = ("contract.qnt", "contract");
 
@@ -117,11 +118,25 @@ impl Search<'_> {
         self.about.map_or(ALL, Fault::word)
     }
 
-    /// Whether what it lets happen is what went `wrong` in a run.
-    pub fn allows(&self, wrong: &Wrong) -> bool {
+    /// What went wrong in a run in which all it lets happen did.
+    pub fn wrong(&self) -> Wrong {
         let mut faults = self.faults.clone();
         faults.sort_unstable();
-        wrong.untold.is_empty() && faults == wrong.faults
+        Wrong {
+            faults,
+            untold: Vec::new(),
+        }
+    }
+
+    /// Whether what it lets happen is what went `wrong` in a run.
+    pub fn allows(&self, wrong: &Wrong) -> bool {
+        self.wrong() == *wrong
+    }
+
+    /// The invariant that the code survives the fault it is about; none
+    /// of every fault together.
+    pub fn survived(&self) -> Option<String> {
+        self.about.map(Fault::survived)
     }
 
     /// The trace its run is written as, of the contract `contract`.

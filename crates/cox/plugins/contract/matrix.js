@@ -1,21 +1,20 @@
 // The decision table: a row for each situation (a state, and what the
 // asking party sees of it), a column for each event, in the groups by
 // kind the contract is told with, and in each cell what the rule that
-// decides it says, with a mark for each word that rule's tally has. A cell no rule decides, one a rule
-// says cannot happen, and one that leads to an unknown outcome are each
-// drawn their own way, and an undecided cell that a checked trace met
-// says so. The situations the rules do not reach fold behind one line.
+// decides it says, with a mark for each word that rule's tally has. A
+// cell no rule decides, one a rule says cannot happen, and one that leads
+// to an unknown outcome are each drawn their own way, and an undecided
+// cell that a checked trace met says so. The situations the rules do not
+// reach fold behind one line.
 
-import { KINDS, cellAt, count, el, marks, namer, rowAt } from "./detail.js";
-
-const at = document.getElementById("matrix");
+import { KINDS, NO_RECORD, VERDICTS, cellAt, count, el, marks, namer, rowAt } from "./detail.js";
 
 // Whether the unreached situations are shown: kept as the contract is
 // read again.
 let unfolded = false;
 
-export function fold(open) {
-  unfolded = open;
+export function forget() {
+  unfolded = false;
 }
 
 function button(cls, where, ...kids) {
@@ -52,7 +51,7 @@ function cellOf(names, rules, row, column, cell) {
     made = button(
       `cell undecided${row.reached ? " reached" : ""}${met ? " met" : ""}`,
       where,
-      row.reached || met ? el("span", "to", "undecided") : null,
+      el("span", "to", "undecided"),
       met ? el("span", "vw", el("span", "g", "▸"), `met by ${count(met, "trace")}`) : null,
     );
     made.title = met ? "No rule decides it, and a checked trace met it" : "No rule decides it";
@@ -72,7 +71,7 @@ function grouped(matrix) {
 }
 
 function heads(matrix, order) {
-  const corner = el("th", "corner", el("span", "st", "State"), el("span", "vw", "What the asker sees"));
+  const corner = el("th", "corner", el("span", "st", "State"), el("span", "vw", "The asker can tell"));
   corner.rowSpan = 2;
   corner.scope = "col";
   const kinds = el("tr", "kinds", corner);
@@ -94,31 +93,63 @@ function heads(matrix, order) {
   return el("thead", "", kinds, events);
 }
 
-// Draws the table. `chosen` is what the page's address names, as
-// `detail.find` found it: its row is shown though the rules do not reach
-// it.
-export function draw(contract, chosen) {
+// Shows the unreached situations or folds them. A state is named in full
+// where the row above is of another.
+function lay(table, toggle) {
+  let before = null;
+  for (const line of table.tBodies[0].rows) {
+    line.hidden = line.classList.contains("unreached") && !unfolded;
+    if (line.hidden) continue;
+    line.classList.toggle("first", line.dataset.state !== before);
+    before = line.dataset.state;
+  }
+  if (!toggle) return;
+  toggle.setAttribute("aria-expanded", String(unfolded));
+  toggle.querySelector(".g").textContent = unfolded ? "▾" : "▸";
+  toggle.querySelector(".do").textContent = unfolded ? "Hide" : "Show";
+}
+
+function legend() {
+  const item = (cls, glyph, words) => el("li", "", el("span", cls, el("span", "g", glyph)), words);
+  return el(
+    "ul",
+    "legend",
+    item("", "→", "leads to this situation"),
+    item("l-unknown", "?", "the asker cannot tell what happened"),
+    item("l-hole", "", "undecided: no rule says"),
+    item("", "—", "cannot happen"),
+    item("v-conformant", VERDICTS.conformant.glyph, "checked, and holds"),
+    item("v-non_conformant", VERDICTS.non_conformant.glyph, "broken"),
+    item("v-inconclusive", VERDICTS.inconclusive.glyph, "could not be told"),
+    item("v-none", NO_RECORD.glyph, "not verified"),
+    item("a-stale", "◐", "checked before something changed"),
+  );
+}
+
+// What the table comes to, in a line.
+export function counted({ cells }) {
+  const met = cells.undecided_met ? `, ${cells.undecided_met} of them met by a run` : "";
+  return `${count(cells.all, "cell")}, ${cells.undecided_reached} undecided where the rules reach${met}`;
+}
+
+// The table, with how to read it.
+export function draw(contract) {
   const matrix = contract.matrix;
   const names = namer(contract);
   const rules = new Map(contract.rules.map((rule) => [rule.id, rule]));
   const order = grouped(matrix);
-  if (chosen?.row && !chosen.row.reached) unfolded = true;
-
-  const held = at.contains(document.activeElement) ? document.activeElement.dataset.at : null;
-
   const body = el("tbody");
   const { situations } = contract.summary;
-  let before = null;
   for (const row of matrix.rows) {
-    if (!row.reached && !unfolded) continue;
-    const line = el("tr", `${row.reached ? "" : "unreached"}${row.unknown ? " unknown" : ""}${before !== row.state ? " first" : ""}`);
+    const line = el("tr", `${row.reached ? "" : "unreached"}${row.unknown ? " unknown" : ""}`);
+    line.dataset.state = row.state;
     const head = el(
       "th",
       "",
       button(
         "rowhead",
         rowAt(row),
-        el("span", `st${before === row.state ? " same" : ""}`, names.state(row.state)),
+        el("span", "st", names.state(row.state)),
         el("span", "vw", row.unknown ? el("span", "g", "?") : null, names.view(row.view), row.start ? el("span", "tag", "start") : null),
       ),
     );
@@ -128,54 +159,61 @@ export function draw(contract, chosen) {
       of.forEach((n, nth) => line.append(el("td", nth ? "" : "gs", cellOf(names, rules, row, matrix.events[n], row.cells[n]))));
     }
     body.append(line);
-    before = row.state;
   }
-
   const table = el("table", "mx", heads(matrix, order), body);
-  const kids = [
-    el("header", "part-head", el("h2", "", "Decision table"), el("span", "said", `${count(situations.all, "situation")} × ${count(matrix.events.length, "event")}`)),
-    el("div", "mscroll", table),
-  ];
+  let toggle = null;
   if (situations.unreached) {
-    const toggle = el(
-      "button",
-      "folded",
-      el("span", "g", unfolded ? "▾" : "▸"),
-      `${count(situations.unreached, "situation")} the rules do not reach`,
-      el("span", "do", unfolded ? "Hide" : "Show"),
-    );
+    toggle = el("button", "folded", el("span", "g"), `${count(situations.unreached, "situation")} the rules do not reach`, el("span", "do"));
     toggle.type = "button";
-    toggle.setAttribute("aria-expanded", String(unfolded));
+    toggle.dataset.key = "unreached";
     toggle.addEventListener("click", () => {
       unfolded = !unfolded;
-      draw(contract, null);
-      at.dispatchEvent(new CustomEvent("redrawn", { bubbles: true }));
+      lay(table, toggle);
     });
-    kids.push(toggle);
   }
-  at.replaceChildren(...kids);
-  if (held) buttons().find((one) => one.dataset.at === held)?.focus();
+  lay(table, toggle);
+  const scroller = el("div", "mscroll", table);
+  scroller.dataset.keep = "matrix";
+  scroller.addEventListener("keydown", arrows);
+  return el(
+    "div",
+    "matrix holds",
+    el(
+      "p",
+      "how",
+      "Each row is a situation: what is true, and what the asking party can tell of it. Each column is what happens next. The cell says where that is to lead.",
+    ),
+    legend(),
+    scroller,
+    toggle,
+  );
 }
 
-const buttons = () => [...at.querySelectorAll("tbody button")];
+// Shows the row `one` is in, though the rules do not reach it.
+export function open(one) {
+  const line = one.closest(".mx tr.unreached");
+  if (!line || !line.hidden) return;
+  unfolded = true;
+  lay(line.closest("table"), line.closest(".matrix").querySelector(".folded"));
+}
 
 // One button of the table takes the Tab key: the one chosen, else the
 // first cell.
-export function rest() {
-  const all = buttons();
+export function rest(sheet) {
+  const all = [...sheet.querySelectorAll(".mx tbody tr:not([hidden]) button")];
   const on = all.find((one) => one.classList.contains("on")) ?? all.find((one) => one.classList.contains("cell"));
   for (const one of all) one.tabIndex = one === on ? 0 : -1;
 }
 
 // The arrows move the focus from cell to cell; Enter, the button's own,
 // chooses.
-at.addEventListener("keydown", (event) => {
+function arrows(event) {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
   const from = event.target.closest?.("tbody button");
   if (!by || !from) return;
   event.preventDefault();
-  const lines = [...at.querySelectorAll("tbody tr")].map((line) => [...line.querySelectorAll("button")]);
+  const lines = [...from.closest("tbody").querySelectorAll("tr:not([hidden])")].map((line) => [...line.querySelectorAll("button")]);
   const y = lines.findIndex((line) => line.includes(from));
   const x = lines[y].indexOf(from);
   const to = lines[y + by[0]]?.[x + by[1]];
@@ -183,4 +221,4 @@ at.addEventListener("keydown", (event) => {
   from.tabIndex = -1;
   to.tabIndex = 0;
   to.focus();
-});
+}

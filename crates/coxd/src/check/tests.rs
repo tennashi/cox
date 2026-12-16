@@ -1932,6 +1932,9 @@ fn a_request_no_rule_decides_is_shown_at_its_cell_of_the_contract() {
         met[0].says
     );
     assert_eq!(contract.summary.cells.undecided_met, 1);
+    let mut needs = contract.attention.iter();
+    let needs = needs.find(|one| one.kind == crate::contract::Needs::Met);
+    assert_eq!(needs.unwrap().at, ["placed/unknown/retry"]);
     // No other undecided cell is said to be met.
     let all = contract.matrix.rows.iter().flat_map(|row| &row.cells);
     let met_cells = all.filter(|cell| matches!(cell, Cell::Undecided { met } if !met.is_empty()));
