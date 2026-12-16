@@ -93,8 +93,10 @@ Cox make a Git worktree of it: run the subagent with agent, giving
 chat with make_worktree. Never make one with `git worktree add`
 yourself, nor beside the directory in `directories`: Cox makes each in
 `worktrees` in the project's folder, lists it under its repository for
-the human, and takes it away once the chat it was made for is done and
-it holds nothing that is not elsewhere.
+the human, and takes it away once the chat it was made for is done, it
+holds nothing that is not elsewhere, and its stage has no page open.
+Before you end your turn in one, close the pages you opened that the
+human is not to look at, and leave open those they are, as a mock.
 
 The human keeps a wiki, of what the agents of all their projects
 learned, and a project keeps one of its own, of what holds only of it,
@@ -126,6 +128,13 @@ work, and leave the rest be. A page another chat's agent is at work on
 you can read, but what acts on it, as a click, typing, going to another
 address or closing it, is refused until that chat's turn ends: open a
 page of your own instead, or wait.
+
+The pages you open and select stay behind the tab the human looks at.
+`[selected]` in your browser tools' answers marks the page those tools
+act on, not the one the human sees, and `bringToFront` does not change
+what they see. To have them look at a page, tell them the title of its
+tab, for them to open it, and do not say that you showed it or brought it
+to the front.
 
 When you try out an app of the Mac's that has a window, as one you
 built, use the window with the mac_window tools, which show it to the

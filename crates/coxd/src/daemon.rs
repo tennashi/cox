@@ -7560,14 +7560,108 @@ mod tests {
         });
     }
 
-    /// Opens, in the chat `key`, a subagent "Look" that works in a
-    /// worktree of `app` on the branch `look`, has its turn end, and has
-    /// it marked done, so that Cox takes its worktree away; answers its
-    /// key and the worktree's folder, gone.
+    #[test]
+    fn the_worktree_of_a_chat_done_stays_while_its_stage_has_a_page_open() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+            let mock = made.join("mock.html");
+            std::fs::write(&mock, "<h1>Mock</h1>").unwrap();
+            let page = KeptTab::Page {
+                url: format!("file://{}", mock.display()),
+                title: "Mock".to_owned(),
+            };
+            opens(&mut daemon, &made, vec![page], look);
+
+            found_it(&mut daemon, &mut heard, &agents).await;
+            assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
+            tidied(&mut daemon, &mut heard).await;
+
+            assert!(mock.exists(), "the human looks at the page still");
+            assert_eq!(
+                daemon.folder_of(WhoseFolder::Chat(look)).as_ref(),
+                Some(&made)
+            );
+
+            opens(&mut daemon, &made, Vec::new(), look);
+            daemon.tidy_worktrees(Instant::now(), true);
+            tidied(&mut daemon, &mut heard).await;
+            assert!(!made.exists(), "the page is closed");
+        });
+    }
+
+    #[test]
+    fn the_worktree_of_a_chat_done_goes_with_its_page_open_once_the_human_archives_it() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+            let page = KeptTab::Page {
+                url: "http://localhost:5173/".to_owned(),
+                title: "App".to_owned(),
+            };
+            opens(&mut daemon, &made, vec![page], look);
+            found_it(&mut daemon, &mut heard, &agents).await;
+            assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
+            tidied(&mut daemon, &mut heard).await;
+            assert!(made.exists());
+
+            daemon.archive(look, true);
+            daemon.tidy_worktrees(Instant::now(), true);
+            tidied(&mut daemon, &mut heard).await;
+
+            assert!(!made.exists());
+        });
+    }
+
+    /// Has the window say that the stage of `folder` has `tabs` open, each
+    /// of the chat `key`.
+    fn opens(daemon: &mut Daemon, folder: &Path, tabs: Vec<KeptTab>, key: u64) {
+        daemon.act(ToDaemon::Tabs {
+            folder: folder.to_owned(),
+            tabs: KeptTabs {
+                owners: vec![Some(key); tabs.len()],
+                tabs,
+                ..KeptTabs::default()
+            },
+        });
+    }
+
+    /// Has a subagent look in a worktree, as [`looks_in_a_worktree`]
+    /// does, and has its turn end and it marked done, so that Cox takes its worktree away;
+    /// answers its key and the worktree's folder, gone.
     async fn looked_in_a_worktree_taken_away(
         daemon: &mut Daemon,
         heard: &mut UnboundedReceiver<Internal>,
         agents: &PlayedAgents,
+        home: &Path,
+        key: u64,
+    ) -> (u64, PathBuf) {
+        let (number, made) = looks_in_a_worktree(daemon, heard, home, key).await;
+        found_it(daemon, heard, agents).await;
+        daemon.resolve(number, ResolvedBy::Human);
+        tokio::time::timeout(crate::testing::waits::GIVEN_UP, async {
+            while made.exists() || daemon.tidying_now() {
+                match heard.recv().await {
+                    Some(event) => daemon.hear(event),
+                    None => panic!("the daemon's events ended"),
+                }
+            }
+        })
+        .await
+        .expect("Cox took the worktree away");
+        (number, made)
+    }
+
+    /// Opens, in the chat `key`, a subagent "Look" that works in a
+    /// worktree of `app` on the branch `look`; answers its key and the
+    /// worktree's folder.
+    async fn looks_in_a_worktree(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
         home: &Path,
         key: u64,
     ) -> (u64, PathBuf) {
@@ -7601,6 +7695,15 @@ mod tests {
             .join(worktrees::WORKTREES)
             .join("app")
             .join("look");
+        (number, made)
+    }
+
+    /// Has the agent that started last say it found it, and end its turn.
+    async fn found_it(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+    ) {
         tells(
             agents.0.borrow().last().unwrap(),
             [
@@ -7609,18 +7712,6 @@ mod tests {
             ],
         );
         pump(daemon, heard).await;
-        daemon.resolve(number, ResolvedBy::Human);
-        tokio::time::timeout(crate::testing::waits::GIVEN_UP, async {
-            while made.exists() || daemon.tidying_now() {
-                match heard.recv().await {
-                    Some(event) => daemon.hear(event),
-                    None => panic!("the daemon's events ended"),
-                }
-            }
-        })
-        .await
-        .expect("Cox took the worktree away");
-        (number, made)
     }
 
     /// The notes the chat `key` shows.

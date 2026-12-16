@@ -14,6 +14,13 @@ use serde_json::{Value, json};
 
 use super::Known;
 
+/// What the agent is told as it asks for a page to come to the front,
+/// which an agent's pages never do (see the stage's `acting`).
+const NOT_IN_FRONT: &str = "The page is selected for your tools, but it did not come to the \
+    front: the human still sees the tab they had, as Cox keeps the pages agents work on behind \
+    it. To have the human look at the page, tell them the title of its tab, for them to open it; \
+    do not say that it is shown to them";
+
 /// What one chat's agent sees of the browser, as it has come to know it.
 #[derive(Debug, Default)]
 pub(super) struct Scope {
@@ -254,16 +261,10 @@ impl Scope {
             _ if session.is_some_and(|session| !self.sessions.contains_key(session)) => {
                 Some("No session with given id".to_owned())
             }
-            // Bringing the page to the front is how the agent's tools
-            // choose it, to read it too: it stays where it is, and the
-            // agent goes on as if it had come to the front.
-            "Page.bringToFront" if locked.is_some() => {
-                let mut answer = json!({ "id": request["id"], "result": {} });
-                if let Some(session) = session {
-                    answer["sessionId"] = session.into();
-                }
-                return Request::Refuse(answer.to_string());
-            }
+            // The agent's tools choose the page before they ask for this,
+            // so what they choose holds. Answered as done, the agent told
+            // the human that it showed them the page.
+            "Page.bringToFront" => Some(NOT_IN_FRONT.to_owned()),
             _ if locked.is_some() => locked,
             "Target.createTarget" => {
                 let url = params["url"].as_str().filter(|url| !url.is_empty());
@@ -445,9 +446,9 @@ impl Scope {
 
 /// Whether `method` acts on the page it goes to, as the human would, rather
 /// than reads it: input, going to another address, a dialog's answer, a
-/// file chosen, coming to the front, or closing it. A script the agent
-/// runs on the page is not told apart from the scripts its tools read the
-/// page with, and is not refused.
+/// file chosen, or closing it. A script the agent runs on the page is not
+/// told apart from the scripts its tools read the page with, and is not
+/// refused.
 fn acts(method: &str) -> bool {
     method.starts_with("Input.")
         || matches!(
@@ -456,7 +457,6 @@ fn acts(method: &str) -> bool {
                 | "Page.navigateToHistoryEntry"
                 | "Page.reload"
                 | "Page.stopLoading"
-                | "Page.bringToFront"
                 | "Page.close"
                 | "Page.handleJavaScriptDialog"
                 | "Page.setDocumentContent"
@@ -763,6 +763,16 @@ mod tests {
         let front = r#"{"id":6,"sessionId":"P1","method":"Page.bringToFront","params":{}}"#;
         let close = r#"{"id":7,"method":"Target.closeTarget","params":{"targetId":"TAB"}}"#;
         assert_eq!(request(&mut scope, click), Request::Pass);
+        // Its own page neither comes to the front of the human's.
+        let told = refusal(request(&mut scope, front));
+        assert_eq!((&told["id"], &told["sessionId"]), (&6.into(), &"P1".into()));
+        assert!(
+            told["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("the human still sees the tab they had"),
+            "{told}"
+        );
 
         let mut known = Known {
             pages: vec![known("PAGE", "TAB", false)],
@@ -789,19 +799,15 @@ mod tests {
             request(&mut scope, close),
             Request::Refuse(refused) if refused.contains("in use")
         ));
-        // The agent reads it, and its tools choose it as they would, the
-        // page staying where it is.
+        // The agent reads it, and is told the same of the front: its tools
+        // chose the page before they asked.
         assert_eq!(request(&mut scope, read), Request::Pass);
-        assert_eq!(
-            vec![refusal(request(&mut scope, front))],
-            json(&[r#"{"id":6,"result":{},"sessionId":"P1"}"#])
-        );
+        assert_eq!(refusal(request(&mut scope, front)), told);
 
         // Once that chat's turn ends, the page is the agent's to act on.
         known.locked.clear();
         assert_eq!(scope.learn(&known, || 0), []);
         assert_eq!(request(&mut scope, click), Request::Pass);
-        assert_eq!(request(&mut scope, front), Request::Pass);
     }
 
     #[test]

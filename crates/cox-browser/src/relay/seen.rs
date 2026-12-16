@@ -23,7 +23,7 @@ const FOCUSED_BOUNDS: &str = "(() => {\
 
 /// The work a CDP message from the agent does on a page, if any, and the
 /// session of the page it goes to: the input it sends the page, or `None`
-/// when it navigates the page or brings it to the front.
+/// when it navigates the page.
 pub(super) fn observe(message: &Value) -> Option<(Option<AgentInput>, Option<String>)> {
     let params = &message["params"];
     let at = || Some((float(&params["x"])?, float(&params["y"])?));
@@ -39,9 +39,7 @@ pub(super) fn observe(message: &Value) -> Option<(Option<AgentInput>, Option<Str
         "Input.dispatchKeyEvent" | "Input.insertText" | "Input.imeSetComposition" => {
             Some(AgentInput::Type)
         }
-        "Page.navigate" | "Page.navigateToHistoryEntry" | "Page.reload" | "Page.bringToFront" => {
-            None
-        }
+        "Page.navigate" | "Page.navigateToHistoryEntry" | "Page.reload" => None,
         _ => return None,
     };
     let session = message["sessionId"].as_str().map(str::to_owned);
@@ -166,10 +164,6 @@ mod tests {
             observed(
                 r#"{"id":1,"sessionId":"S","method":"Page.navigate","params":{"url":"https://example.com"}}"#
             ),
-            Some((None, Some("S".to_owned())))
-        );
-        assert_eq!(
-            observed(r#"{"id":2,"sessionId":"S","method":"Page.bringToFront"}"#),
             Some((None, Some("S".to_owned())))
         );
     }
