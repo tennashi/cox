@@ -92,7 +92,7 @@ pub enum AgentInput {
 #[derive(Debug)]
 pub enum FromAgent {
     /// The agent worked on `page`, when the relay knows which: sent it
-    /// `input`, or with `None`, navigated it or brought it to the front.
+    /// `input`, or with `None`, navigated it.
     Worked {
         page: Option<String>,
         input: Option<AgentInput>,
