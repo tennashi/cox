@@ -333,6 +333,7 @@ impl<'a> Code<'a> {
         }
         code.know_symbols();
         code.know_indexers(&documents);
+        code.know_function_values();
         code.span_documents();
         code
     }
@@ -367,6 +368,26 @@ impl<'a> Code<'a> {
             document.language = language;
             document.writes_by_role = roles & role::WRITE_ACCESS != 0;
             document.imports_by_role = roles & role::IMPORT != 0;
+        }
+    }
+
+    /// Makes a function of each term that is one by its value (see
+    /// [`conventions::holds_function`]), so that whatever asks what a
+    /// function is gets one answer.
+    fn know_function_values(&mut self) {
+        for sym in &mut self.symbols {
+            let Some((document, occurrence)) = sym.definition else {
+                continue;
+            };
+            let document = &self.documents[document];
+            if sym.last().is_some_and(|last| last.suffix == Suffix::Term)
+                && conventions::holds_function(
+                    document.language,
+                    document.occurrences[occurrence].enclosing.is_some(),
+                )
+            {
+                sym.role = Some(Role::Function);
+            }
         }
     }
 

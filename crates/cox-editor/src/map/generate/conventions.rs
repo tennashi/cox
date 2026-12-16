@@ -69,10 +69,20 @@ pub(super) fn imported(line: usize, first_definition: Option<usize>) -> bool {
 }
 
 /// Whether a term of `kind` whose definition spans the lines `start` to
-/// `end` is a place code runs in, as TypeScript's `const f = () => {...}`,
-/// rather than a field or a constant.
+/// `end` is a place code runs in though it is no function, as Rust's
+/// `static S: LazyLock<T> = LazyLock::new(|| {...})`, rather than a field
+/// or a constant.
 pub(super) fn runs_code(kind: i32, start: usize, end: usize) -> bool {
     end > start && !matches!(kind, kind::FIELD | kind::ENUM_MEMBER)
+}
+
+/// Whether a term of a document of `language` is a function by its
+/// value, as TypeScript's `const f = () => {...}`, by whether the index
+/// gives its definition the lines it spans, `spanned`: scip-typescript
+/// gives a variable them only when its value is a function, while
+/// rust-analyzer gives them to every constant.
+pub(super) fn holds_function(language: Option<Language>, spanned: bool) -> bool {
+    spanned && language == Some(Language::TypeScript)
 }
 
 /// A language whose writes the map can tell from the text after a

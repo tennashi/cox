@@ -499,6 +499,104 @@ fn the_writers_of_a_state_are_found_the_same_way_in_another_language() {
     assert_eq!(written(&map), ["unlisted-write:count|job"]);
 }
 
+/// A package of TypeScript, as scip-typescript writes it, whose functions
+/// are all constants: a log, with the one that changes its head and one
+/// that calls it, on one line; and a kernel, which calls the second.
+fn ts_shop() -> (Index, BTreeMap<String, String>) {
+    let ts = |path: &str| format!("scip-typescript npm shop 1.0.0 src/{path}");
+    let mut store = File::new(
+        "src/log/store.ts",
+        "export interface Log {\n  head: number;\n}\n\
+         export const append = (log: Log): void => {\n  log.head += 1;\n};\n\
+         export const bump = (log: Log): void => append(log);",
+    );
+    store.define(
+        &ts("log/`store.ts`/Log#"),
+        kind::INTERFACE,
+        0,
+        "Log",
+        (0, 2),
+    );
+    // The index gives the lines it spans to a function, not to a property.
+    store.refer_as(&ts("log/`store.ts`/Log#head."), 1, "head", role::DEFINITION);
+    store.symbols.push(SymbolInformation {
+        symbol: ts("log/`store.ts`/Log#head."),
+        kind: kind::PROPERTY,
+        ..SymbolInformation::default()
+    });
+    store.define(
+        &ts("log/`store.ts`/append."),
+        kind::CONSTANT,
+        3,
+        "append",
+        (3, 5),
+    );
+    store.refer(&ts("log/`store.ts`/Log#head."), 4, "head");
+    store.define(
+        &ts("log/`store.ts`/bump."),
+        kind::CONSTANT,
+        6,
+        "bump",
+        (6, 6),
+    );
+    store.refer(&ts("log/`store.ts`/append."), 6, "append(");
+    let mut kernel = File::new(
+        "src/kernel/kernel.ts",
+        "export const run = (log: Log): void => {\n  bump(log);\n};",
+    );
+    kernel.define(
+        &ts("kernel/`kernel.ts`/run."),
+        kind::CONSTANT,
+        0,
+        "run",
+        (0, 2),
+    );
+    kernel.refer(&ts("log/`store.ts`/bump."), 1, "bump");
+    index(&[store, kernel])
+}
+
+#[test]
+fn a_constant_whose_value_is_a_function_is_a_function_of_no_type() {
+    let vocabulary = r#"{
+      "nodes": {
+        "shop": { "name": "Shop" },
+        "staff": { "name": "Staff", "kind": "outside" },
+        "kernel": { "name": "Kernel", "claims": ["shop/src/kernel"] },
+        "log": { "name": "Log", "claims": ["shop/src/log"] }
+      },
+      "top": { "center": "shop", "drivers": ["staff"], "lines": [{ "from": "staff", "to": "shop" }] },
+      "levels": { "shop": {
+        "box": [0, 0, 600, 400], "outer": { "staff": ["left", 0] },
+        "parts": { "kernel": [0, 0], "log": [300, 0] },
+        "lines": [{ "from": "staff", "to": "kernel" }]
+      } },
+      "states": { "entries": { "name": "Entries", "in": "log", "writers": ["kernel"] } }
+    }"#;
+    let map = generated(vocabulary, &ts_shop());
+    let entries = state(&map);
+    // The log's constants are its box's functions: the one that writes
+    // the field, and the one that calls it.
+    assert_eq!(entries.changing, ["ts::append", "ts::bump"]);
+    // So the log is no writer of its own state, and the kernel, whose
+    // constant calls in, is, reached by the driver that starts it.
+    assert_eq!(
+        wrote(entries),
+        [(
+            "kernel",
+            Some("kernel"),
+            true,
+            vec!["staff"],
+            vec![(2, "ts::bump")]
+        )]
+    );
+    assert_eq!(written(&map), Vec::<&str>::new());
+    // The driver's walk goes on through them, to the type the log keeps.
+    assert_eq!(
+        shown_in(slice(&map, "staff"), "log"),
+        ["shop/src/log/store.ts/Log"]
+    );
+}
+
 #[test]
 fn a_node_is_in_its_place_or_that_of_the_box_around_it() {
     let more = r#", "places": { "cloud": { "name": "Cloud" }, "phone": { "name": "Phone" },
