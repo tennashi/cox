@@ -314,7 +314,8 @@ function stepHead(trace, n) {
     .filter((found) => found.at === n)
     .map((found) => {
       const whose = found.who ? el("b", "", `${found.who}: `) : null;
-      return el("p", `found v-${found.is}`, el("span", "g", VERDICTS[found.is]?.glyph), el("span", "", whose, found.says));
+      const of = found.of ? [el("code", "", found.of), ": "] : [];
+      return el("p", `found v-${found.is}`, el("span", "g", VERDICTS[found.is]?.glyph), el("span", "", whose, ...of, found.says));
     });
   return el(
     "section",

@@ -176,6 +176,11 @@ pub struct Glimpse {
 pub struct Noted {
     pub at: usize,
     pub is: Judged,
+    /// The rule, the way out or the invariant it was judged of, by its
+    /// id: several may be judged at one step, in the same words. None of
+    /// what is no cell of the contract.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
     pub says: String,
     /// The binding it was found through, of a trace bound more than
     /// once, as [`OfParty::who`] says it.
@@ -441,27 +446,28 @@ impl Part<'_> {
             .iter()
             .map(|exercise| {
                 let at = exercise.at.unwrap_or(exercise.steps[1]);
-                (Some(at), exercise.is, &exercise.says)
+                (Some(at), exercise.is, Some(&exercise.rule), &exercise.says)
             })
             .chain(self.ways.iter().map(|way| {
                 let at = way.at.unwrap_or(way.steps[1]);
-                (Some(at), way.is, &way.says)
+                (Some(at), way.is, Some(&way.way), &way.says)
             }))
             .chain(
                 self.given
                     .iter()
-                    .map(|given| (given.at, given.is, &given.says)),
+                    .map(|given| (given.at, given.is, Some(&given.invariant), &given.says)),
             );
         let findings = self
             .findings
             .iter()
-            .map(|finding| (finding.at, Judged::Inconclusive, &finding.says));
+            .map(|finding| (finding.at, Judged::Inconclusive, None, &finding.says));
         judged
             .chain(findings)
-            .filter_map(|(at, is, says)| {
+            .filter_map(|(at, is, of, says)| {
                 Some(Noted {
                     at: at?,
                     is,
+                    of: of.cloned(),
                     says: says.clone(),
                     who: self.who.clone(),
                 })

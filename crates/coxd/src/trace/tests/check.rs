@@ -165,23 +165,41 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
             // What it found conformant is at the step that showed it:
             // where the party learned, or left the unknown situation.
             steps: [
-                (6, Judged::Conformant, "As the rule says."),
+                (
+                    6,
+                    Judged::Conformant,
+                    Some("lost-after-commit"),
+                    "As the rule says."
+                ),
                 (
                     6,
                     Judged::Inconclusive,
+                    None,
                     "The client gave up with no fault seen."
                 ),
                 (
                     9,
                     Judged::NonConformant,
+                    Some("retry-after-commit"),
                     "The rule leads to placed/placed: the run stood at placed/none."
                 ),
-                (9, Judged::Conformant, "Out in time."),
-                (9, Judged::Conformant, "Key k1 holds one order."),
+                (
+                    9,
+                    Judged::Conformant,
+                    Some("retry-same-key"),
+                    "Out in time."
+                ),
+                (
+                    9,
+                    Judged::Conformant,
+                    Some("one-order-per-key"),
+                    "Key k1 holds one order."
+                ),
             ]
-            .map(|(at, is, says)| Noted {
+            .map(|(at, is, of, says)| Noted {
                 at,
                 is,
+                of: of.map(str::to_owned),
                 says: says.to_owned(),
                 who: None,
             })
@@ -201,7 +219,7 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
     assert_eq!(value["is"], "non_conformant");
     assert_eq!(
         value["steps"][0],
-        json!({ "at": 6, "is": "conformant", "says": "As the rule says." })
+        json!({ "at": 6, "is": "conformant", "of": "lost-after-commit", "says": "As the rule says." })
     );
 }
 

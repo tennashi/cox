@@ -86,7 +86,7 @@ async fn a_history_is_checked_and_the_trace_shown_at_the_step_of_the_verdict() {
         "\nChecked against the contract order (traces/order-late-retry.check.json): \
          non-conformant, at step 7: client is out of unknown at step 7, 1d 14m 55s after step \
          4, by retry: the way says within 24h.\n",
-        "breaks the contract: client is out of unknown at step 7",
+        "breaks the contract at retry-same-key: client is out of unknown at step 7",
     ] {
         assert!(told.contains(said), "{said:?} is not in:\n{told}");
     }
@@ -166,7 +166,7 @@ async fn a_trace_of_two_clients_is_answered_and_told_for_each_binding() {
          says.\n- client-b against the contract order: non-conformant, at step 6: POST \
          /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where \
          the rule expects placed/placed.\n",
-        "breaks the contract for client-b: POST /orders at step 4",
+        "breaks the contract at place-new for client-b: POST /orders at step 4",
     ] {
         assert!(told.contains(said), "{said:?} is not in:\n{told}");
     }

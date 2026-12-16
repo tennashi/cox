@@ -544,14 +544,14 @@ fn marks(trace: &Trace, at: usize) -> Vec<String> {
                     ),
                 };
                 let noted = trace.check.iter().flat_map(|check| &check.steps);
-                said.extend(
-                    noted.filter(|noted| noted.at == at && noted.is == is).map(
-                        |noted| match &noted.who {
-                            Some(who) => format!("{what} for {who}: {}", noted.says),
-                            None => format!("{what}: {}", noted.says),
-                        },
-                    ),
-                );
+                let noted = noted.filter(|noted| noted.at == at && noted.is == is);
+                said.extend(noted.map(|noted| {
+                    let of = noted.of.as_ref();
+                    let of = of.map_or_else(String::new, |of| format!(" at {of}"));
+                    let who = noted.who.as_ref();
+                    let who = who.map_or_else(String::new, |who| format!(" for {who}"));
+                    format!("{what}{of}{who}: {}", noted.says)
+                }));
             }
         }
     }
