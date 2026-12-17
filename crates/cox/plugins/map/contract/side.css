@@ -1,0 +1,303 @@
+/* The column at the right, of the contracts: what a part of the map
+   answers for, what the open contract rests on, and the list. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  :scope.side .hd {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 10px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  :scope.side .ttl {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  :scope.side .ttl b {
+    font-size: 15px;
+  }
+  :scope.side .ttl small {
+    color: var(--dim);
+  }
+  :scope.side .body,
+  :scope.side .index {
+    padding: 12px 16px 24px;
+  }
+  :scope.side .body > * + * {
+    margin-top: 14px;
+  }
+  :scope.side h4 {
+    padding: 0;
+    color: inherit;
+    letter-spacing: 0;
+  }
+  :scope.side .part > h3 {
+    margin-bottom: 6px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  :scope.side a {
+    text-decoration: none;
+  }
+  .seat1 {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3.4fr);
+    gap: 10px;
+    padding: 8px 0;
+  }
+  * + .seat1 {
+    border-top: 1px solid var(--border);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .caught {
+    padding: 0 9px;
+    border: 1px solid var(--t);
+    border-radius: 10px;
+    color: var(--t);
+    font-size: 12px;
+  }
+
+  /* A setting. */
+  .vrow {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--ground);
+  }
+  .vrow + .vrow {
+    margin-top: 6px;
+  }
+  .vrow:is(.on, .lit) {
+    border-color: var(--accent);
+  }
+  .vhead {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 2px 9px;
+    align-items: baseline;
+    padding: 6px 11px;
+  }
+  .vhead > code:first-child {
+    font-weight: 650;
+  }
+  .vhead .val {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--foreground);
+    color: var(--ground);
+  }
+  .vhead .watch {
+    justify-self: end;
+    padding: 0 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .watch.w-ok {
+    border-color: var(--ok);
+    color: var(--ok);
+  }
+  .watch.w-part {
+    border-color: var(--unknown);
+    color: var(--unknown);
+  }
+  .vsays {
+    grid-column: 1 / -1;
+    color: var(--dim);
+  }
+  .vin {
+    display: grid;
+    gap: 7px;
+    padding: 0 11px 10px;
+  }
+  .uses p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    margin-top: 3px;
+  }
+
+  /* A contract as a card, what is of it here inside. */
+  .cgroup {
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--ground);
+    overflow: hidden;
+  }
+  .chead {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--quiet-fill);
+  }
+  .chead:hover {
+    background: var(--hover);
+  }
+  .chead b {
+    flex: 1;
+  }
+  .kind1 {
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .cbody {
+    display: grid;
+    gap: 10px;
+    padding: 9px 12px 12px;
+  }
+  .cbody h4 {
+    font-size: 12.5px;
+  }
+  .prop1 {
+    border-left: 3px solid var(--border);
+    padding-left: 9px;
+  }
+  .prop1.lit,
+  .plist > .lit {
+    border-left-color: var(--accent);
+  }
+  .prop1 h4,
+  .plist li {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 4px;
+  }
+  .plist li {
+    padding: 3px 0 3px 5px;
+    border-left: 3px solid transparent;
+  }
+  .plist small {
+    display: block;
+  }
+  .pl {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 5px;
+    font-size: 12.5px;
+  }
+  .pl > b {
+    color: var(--dim);
+    font-weight: 500;
+  }
+  .pl .link + .link::before {
+    content: "、";
+  }
+  .try {
+    padding: 6px 9px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--t);
+    border-radius: 6px;
+  }
+  .try + .try {
+    margin-top: 6px;
+  }
+  .twhere {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    overflow-wrap: anywhere;
+  }
+  .tbreak small {
+    margin-right: 7px;
+    color: var(--dim);
+  }
+  .tkinds {
+    display: flex;
+    gap: 5px;
+    margin: 4px 0;
+  }
+  .tag.zero {
+    opacity: 0.6;
+  }
+  .failed li {
+    padding: 2px 0;
+    overflow-wrap: anywhere;
+  }
+  .failed small {
+    color: var(--dim);
+  }
+  .inners {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  .inner1 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 64px 72px;
+    gap: 2px 6px;
+    align-items: baseline;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  .inner1 + .inner1 {
+    border-top: 1px solid var(--border);
+  }
+  .inner1.heads1 {
+    background: var(--surface);
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .inner1 > .mapref {
+    justify-self: start;
+  }
+  .inner1 > small {
+    grid-column: 1 / -1;
+  }
+  .bar {
+    flex-basis: 100%;
+    display: flex;
+    gap: 2px;
+    height: 5px;
+    margin-top: 3px;
+  }
+  .bar > i {
+    flex: 1;
+    border-radius: 2px;
+    background: var(--border-strong);
+  }
+  .bar > .ok {
+    background: var(--ok);
+  }
+  .bar > .bad {
+    background: var(--failed);
+  }
+
+  /* The list. */
+  .cons {
+    display: grid;
+    gap: 6px;
+  }
+  .citem {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--ground);
+    color: var(--foreground);
+  }
+  .citem:is(:hover, .on) {
+    border-color: var(--accent);
+    text-decoration: none;
+  }
+  .citem small {
+    color: var(--dim);
+  }
+  .needs {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    font-size: 12px;
+  }
+}

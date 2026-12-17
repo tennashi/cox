@@ -1229,7 +1229,7 @@ fn the_traces_the_configuration_documents_read_as_it_says() {
     assert_eq!(through.verdict.unwrap().is, Judged::Conformant);
 }
 
-/// Writes what the Contracts page is told of the fixtures, as JSON, into the
+/// Writes what the Map page is told of the fixtures, as JSON, into the
 /// folder `COX_TRACE_DUMP` names, for drawing the page with no Cox
 /// running:
 ///

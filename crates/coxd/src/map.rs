@@ -77,34 +77,74 @@ const READ: usize = 16;
 /// [`Code`]): each by its place among the indexers, with its members.
 type Read = ((String, String), Vec<(usize, Vec<String>)>);
 
+/// The files `$file`, each with its path within the Map plugin.
+macro_rules! of_the_page {
+    ($($file:literal,)*) => {
+        &[$(($file, include_bytes!(concat!("../../cox/plugins/map/", $file)))),*]
+    };
+}
+
 /// The Map page's files, by their paths within it, built into Cox: the
 /// Map plugin, which the window's stage serves at `cox://map/` and the
-/// phone at `/map/`, each beside the JSON the page reads.
-pub const PAGE: &[(&str, &[u8])] = &[
-    (
-        "plugin.json",
-        include_bytes!("../../cox/plugins/map/plugin.json"),
-    ),
-    (
-        "index.html",
-        include_bytes!("../../cox/plugins/map/index.html"),
-    ),
-    ("map.css", include_bytes!("../../cox/plugins/map/map.css")),
-    ("app.js", include_bytes!("../../cox/plugins/map/app.js")),
-    (
-        "canvas.js",
-        include_bytes!("../../cox/plugins/map/canvas.js"),
-    ),
-    (
-        "detail.js",
-        include_bytes!("../../cox/plugins/map/detail.js"),
-    ),
-    ("drift.js", include_bytes!("../../cox/plugins/map/drift.js")),
-    ("icons.js", include_bytes!("../../cox/plugins/map/icons.js")),
-    (
-        "states.js",
-        include_bytes!("../../cox/plugins/map/states.js"),
-    ),
+/// phone at `/map/`, each beside the JSON the page reads: of the map, and
+/// of the contracts and the traces shown beside it.
+pub const PAGE: &[(&str, &[u8])] = of_the_page![
+    "app.js",
+    "area.js",
+    "canvas.js",
+    "detail.js",
+    "dom.js",
+    "drawer.js",
+    "drift.js",
+    "icons.js",
+    "index.html",
+    "map.css",
+    "over.js",
+    "page.css",
+    "place.js",
+    "plugin.json",
+    "split.js",
+    "states.js",
+    "wide.js",
+    "contract/chips.js",
+    "contract/component.js",
+    "contract/doc.css",
+    "contract/doc.js",
+    "contract/excerpt.js",
+    "contract/face.css",
+    "contract/face.js",
+    "contract/figure.css",
+    "contract/figure.js",
+    "contract/hover.js",
+    "contract/list.js",
+    "contract/model.js",
+    "contract/pairs.js",
+    "contract/proof.js",
+    "contract/properties.js",
+    "contract/quint.js",
+    "contract/read.js",
+    "contract/rested.js",
+    "contract/scene.js",
+    "contract/seats.js",
+    "contract/settings.js",
+    "contract/side.css",
+    "contract/state.js",
+    "contract/words.js",
+    "plain/backing.js",
+    "plain/conclusion.js",
+    "plain/contract.css",
+    "plain/contract.js",
+    "plain/detail.js",
+    "plain/folds.js",
+    "plain/formal.js",
+    "plain/items.js",
+    "plain/matrix.js",
+    "plain/recovery.js",
+    "plain/runs.js",
+    "plain/step.js",
+    "plain/timeline.js",
+    "plain/trace.css",
+    "plain/trace.js",
 ];
 
 /// What a page asks of a map: megabytes of a large project's map are the

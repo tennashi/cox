@@ -1,4 +1,4 @@
-// The words of the Contracts page: what a verdict, a mutation's result
+// The words of a contract drawn as its table: what a verdict, a mutation's result
 // and a record's freshness are called, how a situation, a link and a
 // record are written, and the panel beside the contract, which says all
 // that Cox told of the cell or the item chosen.
@@ -7,6 +7,8 @@
 // says. A verdict is never folded into another: a target shows a mark for
 // each word its tally has, and whether a record is stale is said beside
 // its verdict, never in its place.
+
+import { own } from "../place.js";
 
 export const onStage = location.protocol === "cox:";
 
@@ -113,18 +115,16 @@ export function chip(cls, said) {
   return el("span", `chip ${cls}`, el("span", "g", said.glyph), said.word);
 }
 
-// This page's own address, as coxd writes links to it.
-const OWN = "cox://contract/#";
-
 // Whether what `href` names opens from here: on the phone, this page's own
 // alone, as nothing else of the stage is there.
-export const opens = (href) => Boolean(href) && (onStage || href.startsWith(OWN));
+export const opens = (href) => Boolean(href) && (onStage || own(href) !== null);
 
 // Has the link `a` go to `href`: in place, of this page's own; on a tab
 // of its own, of another page of the stage, so that this one stays as it
 // is read. A file's link is the stage's to open.
 export function goes(a, href) {
-  if (href.startsWith(OWN)) a.href = href.slice(OWN.length - 1);
+  const here = own(href);
+  if (here !== null) a.href = here;
   else {
     a.href = href;
     if (!href.startsWith("cox://open/")) a.target = "_blank";

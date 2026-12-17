@@ -31,8 +31,13 @@
 // rest moves down under it, faint, the box growing down to hold both.
 // What it relates to outside the box stays where it is, with a line to
 // the area.
+//
+// A contract open has the cards it touches in an area of their own, over
+// all of the level (see area.js), or where they stand, the rest faint.
 
+import { faintBeside, pulled } from "./area.js";
 import { ICON } from "./icons.js";
+import { narrow } from "./wide.js";
 
 // Sizes: an outside node's card, a part's or a type's card, whatever
 // its name is long, the gap between cards in
@@ -84,6 +89,18 @@ export const view = {
   /// The function chosen, as `focus` was given it, and the `level` it
   /// was chosen in.
   focus: null,
+  /// What an open contract touches, as `pull` was given it.
+  pull: null,
+  /// What is pointed at beside the map, as targets: nodes, states and
+  /// lines, each with its `kind` and its `id`; and the state or the line
+  /// chosen, in place of a node.
+  hot: [],
+  at: null,
+  /// What a pair of the model pinned is of, as targets.
+  pin: [],
+  /// How many contracts broken each node, or what is in it, has a part
+  /// in.
+  broken: {},
   /// Drift drawn as lines, between two nodes each, while the drift is
   /// shown, and the one pointed at, as "a|b".
   ghost: [],
@@ -105,6 +122,7 @@ let marks = { idle: false, ends: new Set() };
 let top = { center: "", left: [], right: [], wires: [] };
 let levels = {};
 let parents = {};
+let states = {};
 let weights = {};
 let heaviest = 10;
 // The map's places, by id, in the order that gives each its colour; the
@@ -160,6 +178,7 @@ export function setMap(map, changed, who = null) {
     };
     for (const part of Object.keys(level.parts)) parents[part] ??= id;
   }
+  states = Object.fromEntries((map.states ?? []).map((state) => [state.id, state]));
   places = map.places ?? {};
   order = Object.keys(places).sort();
   placeAt = new Map();
@@ -211,6 +230,20 @@ export function chain(f) {
   return way;
 }
 
+/// The nodes inside `id`, if it opens, and the states of the map, each
+/// with where it is kept and what writes it.
+export const partsOf = (id) => (levels[id] ? levels[id].parts.map(([part]) => part) : []);
+export const statesDrawn = () => Object.values(states);
+/// The nodes that lines lead to from `id`, and from them to it.
+export function tiesOf(id) {
+  const all = [top.wires, levels[parentOf(id)]?.wires ?? []].flat();
+  return [...new Set(all.filter(([x, y]) => x === id || y === id).map(([x, y]) => (x === id ? y : x)))];
+}
+/// The state `id` of the map, and the node a target is at: a node, or
+/// the one that keeps a state; none of a line.
+export const stateOf = (id) => states[id];
+export const nodeOf = (target) => (target.kind === "node" ? target.id : target.kind === "state" ? (states[target.id]?.node ?? null) : null);
+
 const size = (id) => (inside(id) ? [IW, IH] : [PW, PH]);
 
 /// The map's places, in the order of their colours: the id, the name and
@@ -245,6 +278,27 @@ const standsFor = (id, r, f) =>
     .find((at) => at !== f && r[at]);
 // The cards lit as the chosen one is: those of the nodes pointed at.
 const marked = (r, f) => new Set([...view.mark].map((id) => standsFor(id, r, f)).filter(Boolean));
+
+// What stands for `target` in the level inside `f`, its cards at `r`: the
+// cards, the line between them, and what is `inside` a card, by name.
+function seatIn(target, r, f) {
+  if (target.kind === "line") {
+    const ends = [target.from, target.to].map((id) => standsFor(id, r, f));
+    if (ends[0] && ends[1] && ends[0] !== ends[1]) return { cards: [], line: pairKey(...ends), ends };
+    return { cards: ends.filter(Boolean).slice(0, 1), line: null, ends: [] };
+  }
+  const id = nodeOf(target);
+  const card = id && standsFor(id, r, f);
+  return { cards: card ? [card] : [], line: null, ends: [], inside: card && card !== id ? node(id).name : null };
+}
+/// Whether `target` has a card or a line of its own in the level shown,
+/// with the cards an open contract adds to it.
+export function seated(target) {
+  const level = geo(view.stack.at(-1));
+  const g = view.pull && !view.pull.stays ? withAll(level).g : level;
+  const seat = seatIn(target, g.r, g.id);
+  return target.kind === "line" ? Boolean(seat.line) : Boolean(seat.cards.length) && !seat.inside;
+}
 
 // Opening a box replaces the lines to it with those of the level inside
 // it; the other lines stay. A weak line shows only while one of its ends
@@ -360,6 +414,11 @@ const within = (g) => new Set(g.box ? [...g.parts, g.id] : g.parts);
 // above around its box has lines to the far ends of it, and fitting
 // those leaves the box small. The rest is drawn past the edges still.
 function bounds(g) {
+  // Of a contract's area, the area, and a little of what it is over.
+  if (g.over) {
+    const { x0, x1, y0, y1 } = outline([g.over]);
+    return { x0, x1, y0, y1: y1 + 24 };
+  }
   const all = outline([...Object.values(g.r), ...Object.values(g.frames)]);
   const k = Math.min(cv.clientWidth / (all.x1 - all.x0), cv.clientHeight / (all.y1 - all.y0));
   if (k >= 0.55 || !g.box) return all;
@@ -534,12 +593,26 @@ function changedTab(id) {
   if (!changed) return "";
   const text = `+${changed.added} −${changed.removed}`;
   const w = Math.ceil(textWidth(text) * 0.72) + 14;
-  return `<g class="ch" transform="translate(12,-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--added-word)">+${changed.added}</tspan><tspan dx="4" fill="var(--removed-word)">−${changed.removed}</tspan></text></g>`;
+  return `<g class="ch" transform="translate(12,-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
+}
+// What a card says at its upper edge of the contracts: how many of the
+// open one's settings rest on it, or how many broken ones it has a part
+// in.
+function contractTab(id, w) {
+  const within = (counts) => Object.entries(counts ?? {}).reduce((sum, [at, n]) => sum + (chain(at).includes(id) ? n : 0), 0);
+  const [n, says, cls] = view.pull ? [within(view.pull.counts), "前提", "holds"] : [view.broken[id] ?? 0, "✕ 違反", "broken"];
+  if (!n || id === center()) return "";
+  const text = `${says} ${n}`;
+  const wide = Math.ceil(textWidth(text) * 0.76) + 14;
+  return `<g class="ct ${cls}" transform="translate(${w - wide - 18},-10)"><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
 const driftBadge = (id, w) =>
   view.drift[id] && !anim
     ? `<g class="dn" transform="translate(${w - 2},2)"><circle r="9" fill="var(--drift)"/><text y="4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1b1408">${view.drift[id]}</text></g>`
     : "";
+
+// What has a part of the drawing reached and pressed from the keyboard.
+const pressable = (name, on) => `tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(name)}"`;
 
 function card(id, r, op = 1, appearing = 0) {
   const p = node(id);
@@ -553,7 +626,7 @@ function card(id, r, op = 1, appearing = 0) {
     ? [8, 4]
         .map(
           (d) =>
-            `<rect x="${d}" y="${-d}" width="${w}" height="${h}" rx="10" fill="var(--surface)" stroke="${inn ? "rgba(111,211,197,.3)" : "var(--border)"}"/>`,
+            `<rect x="${d}" y="${-d}" width="${w}" height="${h}" rx="10" fill="var(--surface)" stroke="${inn ? "color-mix(in srgb, var(--accent) 30%, transparent)" : "var(--border)"}"/>`,
         )
         .join("")
     : "";
@@ -567,17 +640,17 @@ function card(id, r, op = 1, appearing = 0) {
   const end = ended
     ? `<title>${p.kind === "type" ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
-  return `<g class="obj${inn ? " in" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="10" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "rgba(111,211,197,.45)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
+  return `<g class="obj${inn ? " in" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="10" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
   <rect x="11" y="${(h - 36) / 2}" width="36" height="36" rx="8" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
   <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
-  ${text}${open}${anim ? "" : changedTab(id)}${driftBadge(id, w)}</g>`;
+  ${text}${open}${anim ? "" : changedTab(id) + contractTab(id, w)}${driftBadge(id, w)}</g>`;
 }
 
 // The node of the project, in the middle of the top.
 function centerCard(id, r, op) {
   const on = view.sel === id;
   const name = wrapped(node(id).name, "700 22px", r.w - 64, 2);
-  return `<g class="obj" data-id="${esc(id)}" opacity="${op}"><rect class="body" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="var(--accent-ground)" stroke="var(--accent)" stroke-width="${on ? 2.4 : 1.6}"/>
+  return `<g class="obj" data-id="${esc(id)}" ${pressable(node(id).name, on)} opacity="${op}"><rect class="body" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="var(--accent-ground)" stroke="var(--accent)" stroke-width="${on ? 2.4 : 1.6}"/>
   ${name.map((line, i) => `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + 8 + 28 * (i - (name.length - 1) / 2)}" font-size="22" font-weight="700" fill="var(--foreground)" text-anchor="middle">${esc(line)}</text>`).join("")}
   ${canOpen(id) && !anim ? `<g class="open" data-open="${esc(id)}" transform="translate(${r.x + r.w - 30},${r.y + 8})"><title>Open</title><rect width="22" height="22" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.7)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>` : ""}
   ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${driftBadge(id, r.w)}</g>`}</g>`;
@@ -592,30 +665,25 @@ function boundary(id, r, op) {
   const n = node(id);
   const shut =
     !anim && view.stack.indexOf(id) > 0
-      ? `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" aria-label="Close ${esc(n.name)}"><title>Close ${esc(n.name)}</title><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g>`
+      ? `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" tabindex="0" aria-label="Close ${esc(n.name)}"><title>Close ${esc(n.name)}</title><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g>`
       : "";
   // Its edge in its place's colour, with the place's name after its own.
   const place = placeOf(id);
   const runs = place
     ? `<tspan dx="10" font-size="11.5" font-weight="600" fill="${tint(id)}">${esc(places[place].name)}</tspan>`
     : "";
-  return `<g opacity="${op}"><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="rgba(21,44,42,.28)" stroke="${tint(id) ?? "var(--accent)"}" stroke-width="1.6" stroke-dasharray="7 5"/>
+  const on = view.sel === id;
+  return `<g class="region" data-region="${esc(id)}" opacity="${op}"><rect class="ground" ${pressable(n.name, on)} x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="color-mix(in srgb, var(--accent) ${on ? 9 : 4}%, transparent)" stroke="${on ? "var(--accent)" : (tint(id) ?? "var(--accent)")}" stroke-width="${on ? 2.6 : 1.6}" ${on ? "" : 'stroke-dasharray="7 5"'}/>
   <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${esc(n.name)}${runs}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut}</g>`;
 }
 
 const cv = document.getElementById("cv");
 const W = document.getElementById("w");
 
-// What the panels leave of the drawing, as `focus` was told: its width
-// and height, and where it starts from the left.
-let clear = { left: 0, right: 0 };
+// How much of the drawing is in sight: on a narrow page, a drawer from
+// below is over the rest while a type is chosen.
 function room() {
-  const beside = clear.left || clear.right;
-  return {
-    left: clear.left,
-    w: Math.max(1, cv.clientWidth - clear.left - clear.right),
-    h: Math.max(1, beside ? cv.clientHeight : innerHeight * 0.5 - cv.getBoundingClientRect().top),
-  };
+  return { w: Math.max(1, cv.clientWidth), h: Math.max(1, narrow() ? innerHeight * 0.5 - cv.getBoundingClientRect().top : cv.clientHeight) };
 }
 
 // The level `g` as the function chosen arranges it: where each card and
@@ -633,7 +701,7 @@ function room() {
 function arrangement(g) {
   const still = { id: g.id, r: g.r, frames: g.frames, taken: null, lines: null };
   const chosen = view.focus;
-  if (!chosen || chosen.level !== g.id || !g.box) return still;
+  if (!chosen || chosen.level !== g.id || !g.box) return view.pull ? pulledIn(g, still) : still;
   const cardOf = (id) => standsFor(id, g.r, g.id);
   const own = cardOf(chosen.own);
   if (!own) return still;
@@ -756,10 +824,47 @@ function arrangement(g) {
   return { id: g.id, r, frames, taken: new Set(column.keys()), lines, edge, labels, left, box: r[g.id] };
 }
 
+// The level `g` with a card too for each thing the contract is on that
+// the level places nowhere, as who calls it from outside the project, and
+// the lines to it; `added`, which those are.
+function withAll(g) {
+  const way = chain(g.id);
+  const added = new Set();
+  for (const target of view.pull.targets)
+    for (const id of target.kind === "line" ? [target.from, target.to] : [nodeOf(target)]) {
+      const card = id && placed(id) && !standsFor(id, g.r, g.id) && chain(id).find((at) => !way.includes(at));
+      if (card) added.add(card);
+    }
+  if (!added.size) return { g, added };
+  const { x, y } = g.box ?? { x: 0, y: 0 };
+  const r = { ...g.r };
+  for (const id of added) r[id] = R(x, y, ...size(id));
+  return { g: { ...g, r, wires: wiresOf(g.id, { ...r, ...g.frames }, g.mark) }, added };
+}
+
+// The level `g` as the contract open arranges it.
+function pulledIn(level, still) {
+  const { g, added } = view.pull.stays ? { g: level, added: new Set() } : withAll(level);
+  const seats = view.pull.targets.map((target) => seatIn(target, g.r, g.id));
+  const keeps = new Set(view.pull.targets.filter((target) => target.kind === "state").flatMap((target) => seatIn(target, g.r, g.id).cards));
+  const ids = new Set(seats.flatMap((seat) => [...seat.cards, ...seat.ends]));
+  const own = (view.pull.own && seatIn(view.pull.own, g.r, g.id).cards[0]) ?? [...ids][0];
+  if (!own) return still;
+  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.map((seat) => seat.line).filter(Boolean)) };
+  // Who writes each state it touches, of the cards it is on.
+  const writes = new Map();
+  for (const { kind, id } of view.pull.targets)
+    for (const { box } of (kind === "state" && states[id]?.writers) || []) {
+      const ends = [box && standsFor(box, g.r, g.id), standsFor(states[id].node, g.r, g.id)];
+      if (ends[0] !== ends[1] && ends.every((end) => ids.has(end))) writes.set(ends.join("|"), ends);
+    }
+  return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes: [...writes.values()] };
+}
+
 // The area of an arrangement, under its cards: its edge, what is written
 // over its columns, and the places its cards left.
 function areaUnder(p, op) {
-  if (!p.taken || op <= 0) return "";
+  if (!p.taken || !p.edge || op <= 0) return "";
   const { edge } = p;
   return `<g opacity="${op}"><rect x="${edge.x}" y="${edge.y}" width="${edge.w}" height="${edge.h}" rx="16" fill="var(--surface)" fill-opacity=".55" stroke="var(--border-strong)"/>${p.left
     .map(
@@ -792,11 +897,11 @@ function arranged(g) {
   const frames = from ? mix(from.frames, to.frames) : to.frames;
   // How faint each arrangement has a card, and a line by its ends.
   const faint = (p, id) => (!p.taken || p.taken.has(id) ? 1 : AREA.rest);
-  const faintLine = (p, x, y) => (!p.taken ? 1 : p.taken.has(x) || p.taken.has(y) ? AREA.ends : AREA.lines);
+  const faintLine = (p, x, y) => (!p.taken || p.own?.has(pairKey(x, y)) ? 1 : p.taken.has(x) || p.taken.has(y) ? AREA.ends : AREA.lines);
   // The level draws no line of its own where the area draws one.
-  const wires = to.lines ? g.wires.filter(([x, y]) => !to.lines.has(pairKey(x, y))) : g.wires;
+  const wires = to.wires ? to.wires : to.lines ? g.wires.filter(([x, y]) => !to.lines.has(pairKey(x, y))) : g.wires;
   return {
-    g: { ...g, r, frames, wires, box: r[g.id] ?? g.box },
+    g: { ...g, r, frames, wires, box: r[g.id] ?? g.box, over: to.over },
     to,
     e,
     now: { ...to, r, frames },
@@ -810,37 +915,49 @@ function arranged(g) {
 // the box's top, the area and as much under it as fits while the area
 // still reads.
 function areaShown(p) {
-  const { left, w, h } = room();
+  const { w, h } = room();
   const all = outline([p.box]);
   let k = Math.min(1, w / (all.x1 - all.x0), h / (all.y1 - all.y0));
-  if (k >= AREA.readable) return { k, x: left + w / 2 - (k * (all.x0 + all.x1)) / 2, y: h / 2 - (k * (all.y0 + all.y1)) / 2 };
+  if (k >= AREA.readable) return { k, x: w / 2 - (k * (all.x0 + all.x1)) / 2, y: h / 2 - (k * (all.y0 + all.y1)) / 2 };
   const tall = AREA.head + p.edge.h + AREA.out + 2 * IH;
   k = Math.max(AREA.readable, Math.min(1, w / (p.edge.w + 40), h / (tall + 40)));
-  return { k, x: left + w / 2 - k * (p.edge.x + p.edge.w / 2), y: 20 - k * p.box.y };
+  return { k, x: w / 2 - k * (p.edge.x + p.edge.w / 2), y: 20 - k * p.box.y };
 }
 
 /// Chooses the function `next`: its `own` type, its `name`, and `links`,
 /// each from a node to a node as "caller", "call", "field" or "target";
 /// or none. The cards of what it relates to inside the open box go to an
-/// area at the top of the box, and back as it is let go, shown in what panels
-/// `left` and `right` of the drawing leave, or, with neither, above a
-/// drawer from below.
-export function focus(next, left = 0, right = 0) {
+/// area at the top of the box, and back as it is let go.
+export function focus(next) {
+  rearrange(() => (view.focus = next && { ...next, level: view.stack.at(-1) }));
+}
+
+/// Has the level arranged by what a contract touches: its `targets`, the
+/// one it is `own` of and its `name`, and whether they `stays` where they
+/// are; or by none.
+export function pull(next) {
+  if (JSON.stringify(next) === JSON.stringify(view.pull)) return;
+  rearrange(() => (view.pull = next), true);
+}
+
+// Does `change`, and has the cards go from where they were to where it
+// has them; with `whole`, what the drawing shows is fitted to it.
+function rearrange(change, whole = false) {
   const level = view.stack.at(-1);
   const steady = !pair && !anim;
   const was = steady ? arranged(geo(level)) : null;
   const heading = shift?.cam1;
-  view.focus = next && { ...next, level };
-  if (next) clear = { left, right };
+  change();
   shift = null;
   const to = steady ? arrangement(geo(level)) : null;
   if (!was || (!was.to.taken && !was.under && !to.taken)) {
     home = null;
     return;
   }
-  if (to.taken && !was.to.taken) home = heading ?? { ...cam };
-  const here = { from: was.now, t: 0, cam0: { ...cam }, cam1: to.taken ? areaShown(to) : (home ?? { ...cam }) };
-  if (!to.taken) home = null;
+  if (!whole && to.taken && !was.to.taken) home = heading ?? { ...cam };
+  const here = { from: was.now, t: 0, cam0: { ...cam }, cam1: whole ? fitted(bounds({ ...geo(level), ...to, box: to.box ?? geo(level).box })) : view.focus && to.edge ? areaShown(to) : (home ?? { ...cam }) };
+  if (whole) byHand = false;
+  if (whole || !to.taken) home = null;
   // A page out of sight gets no frames to animate in: it goes there.
   if (document.hidden) {
     cam = here.cam1;
@@ -888,9 +1005,32 @@ const going = () => (pair && pair.every((f) => f === "root" || canOpen(f)) ? pai
 /// Has `hook` run after the map is drawn anew, as the chosen node changes.
 export const afterRender = (hook) => hooks.push(hook);
 
+// What stands under the cards of the level `g`: the states a contract
+// touches, each under the card that keeps it, and the names of what is
+// pointed at inside a card.
+function under(g, hot, pointing) {
+  const out = [];
+  const rows = {};
+  const tag = (card, text, cls, data = "") => {
+    const r = g.r[card];
+    if (!r) return;
+    const n = (rows[card] = (rows[card] ?? 0) + 1) - 1;
+    const w = Math.ceil(textWidth(text) * 0.78) + 24;
+    out.push(`<g class="${cls}"${data} transform="translate(${r.x + 12},${r.y + r.h - 5 + n * 24})"><rect width="${w}" height="20" rx="${cls.startsWith("inner") ? 5 : 10}"/><text x="${w / 2}" y="14" text-anchor="middle" font-size="11.5">${esc(text)}</text></g>`);
+  };
+  const on = new Set(pointing.filter((target) => target.kind === "state").map((target) => target.id));
+  for (const id of new Set(view.pull?.targets.filter((target) => target.kind === "state").map((target) => target.id)))
+    if (states[id]) tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`共有状態 ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
+  const names = new Map();
+  for (const seat of hot) if (seat.inside) names.set(`${seat.cards[0]}|${seat.inside}`, [seat.cards[0], seat.inside]);
+  for (const [card, name] of names.values()) tag(card, `└ ${name}`, "inner");
+  return out.join("");
+}
+
 /// Draws the map as `view` says, without the panels beside it.
 export function draw() {
   if (!top.center) return;
+  if (view.sel) view.at = null;
   const between = going();
   const [A, B] = between ?? [parentOf(view.stack.at(-1)), view.stack.at(-1)];
   const resting = !between;
@@ -914,10 +1054,15 @@ export function draw() {
   const onlyB = (id) => !(id in gA.r);
   const rect = (id) => g[id];
   const here = gB ?? gA;
-  lit = here.mark;
+  const pointing = view.hot.length ? view.hot : [...(view.at ? [view.at] : []), ...view.pin];
+  const hot = pointing.map((target) => seatIn(target, here.r, here.id));
+  const hotLines = new Set(hot.map((seat) => seat.line).filter(Boolean));
+  const hotCards = new Set(hot.flatMap((seat) => [...seat.cards, ...seat.ends]));
+  const pointed = view.hot.length > 0 && hotCards.size > 0;
+  lit = new Set([...here.mark, ...hot.flatMap((seat) => seat.cards)]);
   // A function chosen lights the lines of its area alone.
   const flow = act?.to.lines;
-  const isLit = (x, y) => (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && (x === view.sel || y === view.sel));
+  const isLit = (x, y) => hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && (x === view.sel || y === view.sel));
   const edgesOf = (gg, f) => (gg ? { ...gg.frames, ...(gg.box ? { [f]: gg.box } : {}) } : {});
   const bA = edgesOf(gA, a);
   const bB = edgesOf(gB, b);
@@ -944,14 +1089,15 @@ export function draw() {
   const wires = here.wires;
   const ofChosen = view.sel && !flow ? wires.filter(([x, y]) => x === view.sel || y === view.sel).flat() : [];
   const litNodes = new Set([...lit, ...(view.sel ? [view.sel, ...ofChosen] : [])]);
+  const away = pointed ? 0.45 : 1;
   const dim = (id) =>
-    litNodes.has(id) ? 1 : lerp(nA && !nA.has(id) ? FAR : 1, nB && !nB.has(id) ? FAR : 1, t1) * (act ? act.rest(id) : 1);
+    hotCards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(nA && !nA.has(id) ? FAR : 1, nB && !nB.has(id) ? FAR : 1, t1) * (act ? act.rest(id) : 1);
   const inA = within(gA);
   const inB = gB && within(gB);
   const wireDim = (x, y) => {
     if (isLit(x, y)) return 1;
     const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? FAR : 1);
-    return lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
+    return away * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
   };
   // The box opened: its card fades as its edge comes.
   if (b) {
@@ -1010,6 +1156,11 @@ export function draw() {
       if (op > 0) wire(way ? pathBy(P.a, P.b, way) : path(P.a, P.b), x, y, both, op, way ? null : [P.a, P.b]);
     });
   }
+  if (act?.to.writes?.length && act.e === 1)
+    anchors(act.to.writes, rect).forEach((P, i) => {
+      const on = act.to.writes[i].every((id) => !pointed || hotCards.has(id));
+      o.push(`<path class="writes" d="${path(P.a, P.b)}" opacity="${on ? 0.9 : 0.3}" marker-end="url(#hl)"/>`);
+    });
   if (!between)
     for (const [x, y] of view.ghost) {
       if (!g[x] || !g[y] || x === y) continue;
@@ -1030,11 +1181,33 @@ export function draw() {
       if (id === b || !onlyB(id) || t2 === 0) continue;
       o.push(card(id, g[id], t2 * dim(id), gB.parts.includes(id)));
     }
-  W.innerHTML = o.join("");
+  if (act && !anim) o.push(under(here, hot, pointing));
+  redrawn(o.join(""));
   const b0 = bounds(gA);
   const b1 = gB ? bounds(gB) : b0;
   world = { x0: lerp(b0.x0, b1.x0, t1), x1: lerp(b0.x1, b1.x1, t1), y0: lerp(b0.y0, b1.y0, t1), y1: lerp(b0.y1, b1.y1, t1) };
   if (anim) fitAll();
+}
+
+// What the keyboard is on: the state, the node or the closing mark, by
+// its id. The drawing is made anew under it many times, and what a node
+// is drawn as, a card or the edge of a box, changes as levels open.
+let held = null;
+let redrawing = false;
+function heldAt(el) {
+  const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
+  const [state, shut, node] = [at("state"), at("shut"), at("id") ?? at("region")];
+  return state ? { state } : shut ? { shut, node: shut } : node ? { node } : null;
+}
+function drawnOf({ state, shut, node }) {
+  const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
+  return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
+}
+function redrawn(html) {
+  redrawing = true;
+  W.innerHTML = html;
+  if (held) drawnOf(held)?.focus({ preventScroll: true });
+  redrawing = false;
 }
 
 /// Draws the map, and the panels beside it.
@@ -1073,6 +1246,7 @@ function play(from, to, done) {
     if (!anim) {
       pair = null;
       safely(render);
+      if (view.pull) safely(fitAll);
       while (!anim && waiting.length) safely(waiting.shift());
     }
   };
@@ -1141,6 +1315,7 @@ export function goTo(f, chosen = null) {
   if (asked !== "root" && !placed(asked)) elsewhere(asked);
   view.stack = ["root", ...chain(f)];
   view.sel = chosen;
+  view.at = null;
   pair = null;
   draw();
   fitAll();
@@ -1160,27 +1335,28 @@ function aim(next) {
     apply();
   }
 }
+// Whether the human moved the drawing since it was last fitted, and what
+// fits it again: what they moved stays where they put it.
+let byHand = false;
+let refit = () => fitAll();
+// What shows `around` whole, or all of `over` of it at the top.
+function fitted(around, h = cv.clientHeight) {
+  const w = cv.clientWidth;
+  const k = Math.min(1.25, Math.min(w / (around.x1 - around.x0), h / (around.y1 - around.y0)) * 0.94);
+  return { k, x: w / 2 - (k * (around.x0 + around.x1)) / 2, y: h / 2 - (k * (around.y0 + around.y1)) / 2 };
+}
 /// Fits what is drawn to the drawing's area.
 export function fitAll() {
-  const w = cv.clientWidth;
-  const h = cv.clientHeight;
-  if (!w || !h) return;
-  const k = Math.min(1.25, Math.min(w / (world.x1 - world.x0), h / (world.y1 - world.y0)) * 0.94);
-  aim({ k, x: w / 2 - (k * (world.x0 + world.x1)) / 2, y: h / 2 - (k * (world.y0 + world.y1)) / 2 });
+  if (!cv.clientWidth || !cv.clientHeight) return;
+  byHand = false;
+  refit = fitAll;
+  aim(fitted(world));
 }
-/// Fits what is drawn to what a panel leaves of the drawing's area: one
-/// `right` of it this wide, or, with none, a drawer over its lower half.
-export function fitBeside(right = 0) {
-  const w = cv.clientWidth - right;
-  const h = right ? cv.clientHeight : innerHeight * 0.45 - cv.getBoundingClientRect().top;
-  if (w <= 0 || h <= 0) return;
-  const k = Math.min(1.25, Math.min(w / (world.x1 - world.x0), h / (world.y1 - world.y0)) * 0.94);
-  aim({ k, x: w / 2 - (k * (world.x0 + world.x1)) / 2, y: h / 2 - (k * (world.y0 + world.y1)) / 2 });
-}
-/// Fits the node `id`, and what its lines reach, to what the panels
-/// leave of the drawing: `left` and `right` of it on a wide screen, or,
-/// on a narrow one, above the drawer from below.
-export function fitAbove(id, left = 0, right = 0) {
+/// Fits the node `id`, and what its lines reach, to what is in sight of
+/// the drawing.
+export function fitAbove(id) {
+  // An open contract's area is what is looked at.
+  if (view.pull) return;
   const g = geo(view.stack.at(-1));
   const ids = new Set([id]);
   g.wires.forEach(([x, y]) => {
@@ -1188,26 +1364,28 @@ export function fitAbove(id, left = 0, right = 0) {
     if (y === id) ids.add(x);
   });
   const v = [...ids].map((k) => g.r[k]).filter(Boolean);
-  if (!v.length) return;
+  if (!v.length || !cv.clientWidth) return;
+  byHand = false;
+  refit = () => fitAbove(id);
   const x0 = Math.min(...v.map((r) => r.x)) - 20;
   const x1 = Math.max(...v.map((r) => r.x + r.w)) + 20;
   const y0 = Math.min(...v.map((r) => r.y)) - 20;
   const y1 = Math.max(...v.map((r) => r.y + r.h)) + 20;
-  const w = cv.clientWidth - left - right;
-  const h = left || right ? cv.clientHeight : innerHeight * 0.5 - cv.getBoundingClientRect().top;
+  const { w, h } = room();
   const k = Math.min(1, w / (x1 - x0), h / (y1 - y0));
-  if ((left || right) && k < 0.8) {
+  if (!narrow() && k < 0.8) {
     const r = g.r[id];
     const kk = 0.8;
-    return aim({ k: kk, x: left + w / 2 - kk * (r.x + r.w / 2), y: h / 2 - kk * (r.y + r.h / 2) });
+    return aim({ k: kk, x: w / 2 - kk * (r.x + r.w / 2), y: h / 2 - kk * (r.y + r.h / 2) });
   }
-  aim({ k, x: left + w / 2 - (k * (x0 + x1)) / 2, y: h / 2 - (k * (y0 + y1)) / 2 });
+  aim({ k, x: w / 2 - (k * (x0 + x1)) / 2, y: h / 2 - (k * (y0 + y1)) / 2 });
 }
 function zoomAt(f, px, py) {
   const k = Math.max(0.3, Math.min(3, cam.k * f));
   cam.x = px - ((px - cam.x) * k) / cam.k;
   cam.y = py - ((py - cam.y) * k) / cam.k;
   cam.k = k;
+  byHand = true;
   apply();
 }
 
@@ -1220,11 +1398,19 @@ cv.addEventListener(
     else {
       cam.x -= e.deltaX;
       cam.y -= e.deltaY;
+      byHand = true;
       apply();
     }
   },
   { passive: false },
 );
+// Chooses the state or the node pressed, or lets go of it as it was.
+function press(state, on) {
+  if (!state && marks.idle && top.left.includes(on)) return chooseDriver(on);
+  view.at = state && state !== view.at?.id ? { kind: "state", id: state } : null;
+  view.sel = !state && on && on !== view.sel ? on : null;
+  render();
+}
 // A press chooses a box, which lights its lines; its corner's mark, or a
 // second press, opens it, and the mark on the corner of a box's edge
 // closes it. A drag moves the drawing; two fingers, as on a
@@ -1254,6 +1440,8 @@ cv.addEventListener("pointerdown", (e) => {
     on: e.target.closest(".obj")?.dataset.id,
     open: e.target.closest("[data-open]")?.dataset.open,
     shut: e.target.closest("[data-shut]")?.dataset.shut,
+    state: e.target.closest("[data-state]")?.dataset.state,
+    region: e.target.closest("[data-region]")?.dataset.region,
   };
 });
 addEventListener("pointermove", (e) => {
@@ -1275,6 +1463,7 @@ addEventListener("pointermove", (e) => {
     cv.classList.add("drag");
     cam.x = drag.cx + dx;
     cam.y = drag.cy + dy;
+    byHand = true;
     apply();
   }
 });
@@ -1293,11 +1482,8 @@ addEventListener("pointerup", (e) => {
   if (drag && drag.moved <= 4 && !anim) {
     if (drag.open) open(drag.open);
     else if (drag.shut) close(drag.shut);
-    else if (marks.idle && top.left.includes(drag.on)) chooseDriver(drag.on);
-    else {
-      view.sel = drag.on && drag.on !== view.sel ? drag.on : null;
-      render();
-    }
+    // The ground of a box opened chooses that box.
+    else press(drag.state, drag.on ?? drag.region);
   }
   drag = null;
   cv.classList.remove("drag");
@@ -1307,10 +1493,70 @@ cv.addEventListener("dblclick", (e) => {
   if (id && canOpen(id)) open(id);
   else if (!id && view.stack.length > 1) up(view.stack.length - 2);
 });
+let release = () => false;
+/// Has `hook` asked first as Escape is pressed: whether it let go of
+/// something of its own.
+export const onEscape = (hook) => (release = hook);
+let pointAt = () => {};
+/// Has `hook` told the target the pointer is on, or none, as that changes.
+export const whenPointed = (hook) => (pointAt = hook);
+let over = null;
+cv.addEventListener("pointerover", (e) => {
+  if (drag || e.pointerType === "touch") return;
+  const state = e.target.closest("[data-state]")?.dataset.state;
+  const id = e.target.closest(".obj")?.dataset.id;
+  const key = state ? `s${state}` : id ? `n${id}` : null;
+  if (key === over) return;
+  over = key;
+  pointAt(state ? { kind: "state", id: state } : id ? { kind: "node", id } : null);
+});
+cv.addEventListener("pointerleave", () => {
+  if (over === null) return;
+  over = null;
+  pointAt(null);
+});
+// The keyboard on a part of the drawing is as the pointer on it; Enter
+// presses it, and once more opens the box it chose. It is heard around
+// the drawing: what of an SVG hears the focus itself is reached by Tab.
+document.addEventListener("focusin", (e) => {
+  if (redrawing) return;
+  held = W.contains(e.target) && e.target.matches(":focus-visible") ? heldAt(e.target) : null;
+  if (!held) return;
+  bring(e.target);
+  const id = e.target.matches(".obj") ? held.node : null;
+  pointAt(held.state ? { kind: "state", id: held.state } : id ? { kind: "node", id } : null);
+});
+cv.addEventListener("focusout", (e) => {
+  // To another part of it, what is there is drawn as it is reached.
+  if (redrawing || W.contains(e.relatedTarget)) return;
+  held = null;
+  pointAt(null);
+});
+cv.addEventListener("keydown", (e) => {
+  if (!held || anim || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  if (held.shut) close(held.shut);
+  else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
+  else press(held.state, held.node);
+});
+// Moves the drawing so that `el` is in sight.
+function bring(el) {
+  // The browser may have scrolled to it what does not scroll.
+  cv.scrollTo(0, 0);
+  const [r, all] = [el.getBoundingClientRect(), cv.getBoundingClientRect()];
+  const by = (from, to, least, most) => (from < least && to < most ? least - from : to > most && from > least ? most - to : 0);
+  const dx = by(r.left, r.right, all.left + 12, all.right - 12);
+  const dy = by(r.top, r.bottom, all.top + 12, all.bottom - 12);
+  if (!dx && !dy) return;
+  cam.x += dx;
+  cam.y += dy;
+  byHand = true;
+  apply();
+}
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  if (view.sel) {
-    view.sel = null;
+  if (e.key !== "Escape" || release(e)) return;
+  if (view.sel || view.at) {
+    view.sel = view.at = null;
     render();
   } else if (view.stack.length > 1) up(view.stack.length - 2);
 });
@@ -1324,4 +1570,20 @@ document.addEventListener("click", (e) => {
     else zoomAt(f > 0 ? 1.25 : 0.8, cv.clientWidth / 2, cv.clientHeight / 2);
   }
 });
-addEventListener("resize", fitAll);
+// As the drawing's area changes, what is drawn is fitted to it again, or,
+// moved by hand, keeps its middle.
+let area = [0, 0];
+new ResizeObserver(() => {
+  const [w, h] = [cv.clientWidth, cv.clientHeight];
+  const [was, high] = area;
+  area = [w, h];
+  if (!w || !h) return;
+  if (!byHand || !was || !high) {
+    draw();
+    refit();
+    return;
+  }
+  cam.x += (w - was) / 2;
+  cam.y += (h - high) / 2;
+  apply();
+}).observe(cv);

@@ -200,7 +200,7 @@ What is judged is each request of the asking party, from the step it sends at to
 A trace in which several parties ask says a list of bindings, `"contract": [{...}, {...}]`, one for each party: each names its contract, its fact and its party, and no two the same three. Each is judged alone, and the trace's verdict is the strictest of theirs; a bound party that sends no request leaves the check inconclusive. A problem of a list says which binding, as `contract[1].view.of`. Two parties bound to one fact see each other's changes of it as unexplained, which is inconclusive: bind each to a fact of its own where it has one. One party bound to two facts sends a request about one of them at a time: its bindings' `events` tell which, so name each fact's steps apart, as `POST /orders k1` and `POST /orders k2`; a step that another binding of the party names is not this binding's request, and a step two of them name is refused.
 "#;
 
-/// What the Contracts page, and `show_trace`, are told of one trace.
+/// What the Map page, and `show_trace`, are told of one trace.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Told {
@@ -436,7 +436,8 @@ pub(crate) fn runs_told(project: &Project, name: &str) -> Vec<pattern::Ran> {
     runs.map(sides::Ran::of_contract).collect()
 }
 
-/// Where the stage opens the trace `name`.
+/// Where the stage opens the trace `name`: the address the Contracts page
+/// had, which opens the Map page there.
 pub(crate) fn href(name: &str) -> String {
     format!("cox://contract/#trace/{}", percent_encoded(name))
 }

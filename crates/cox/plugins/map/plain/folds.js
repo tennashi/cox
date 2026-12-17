@@ -6,9 +6,10 @@ import { el } from "./detail.js";
 
 const opened = new Set();
 
-// A fold named `key`, closed unless it was opened, whose line is `line`.
+// A fold named `key`, closed unless it was opened, whose line is `line`
+// and which holds `body`, lists and what is in them alike.
 export function row(key, line, ...body) {
-  const made = el("details", "", el("summary", "", ...line), el("div", "in", ...body));
+  const made = el("details", "", el("summary", "", ...line), el("div", "in", ...body.flat(9)));
   made.dataset.fold = key;
   made.open = opened.has(key);
   made.addEventListener("toggle", () => {

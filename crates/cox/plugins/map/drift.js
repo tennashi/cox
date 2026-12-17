@@ -24,8 +24,6 @@ const KINDS = [
 
 const button = document.getElementById("dfb");
 const dr = document.getElementById("dr");
-const narrow = () => matchMedia("(max-width:700px)").matches;
-const RIGHT = 420;
 
 let drift = [];
 let open = [];
@@ -66,9 +64,11 @@ export function setDrift(map, file, told) {
   else if (isOpen()) view.ghost = undrawn();
 }
 
-const isOpen = () => dr.classList.contains("on");
+/// Whether the list is shown.
+export const isOpen = () => dr.classList.contains("on");
+/// How many items of drift, open, are at the node `id` or inside it.
+export const driftIn = (id) => open.filter((x) => x.nodes.some((node) => chain(node).includes(id))).length;
 const undrawn = () => open.filter((x) => x.kind === "undrawn").map((x) => x.nodes);
-const fitHere = (n) => (narrow() ? fitAbove(n) : fitAbove(n, 0, RIGHT));
 
 // The level the most drift is in, of those placed: where the list opens
 // the map when it is at the top.
@@ -79,21 +79,31 @@ function busiest() {
   return best && best[0] !== "root" ? best[0] : canOpen(center()) ? center() : "root";
 }
 
-/// Shows the list, or hides it.
-export function show(on) {
+function turn(on) {
   dr.classList.toggle("on", on);
   button.classList.toggle("on", on);
   view.ghost = on ? undrawn() : [];
   view.ghostOn = null;
+}
+/// Takes the list away for what is told in its place, the drawing left as
+/// it is until it is drawn next.
+export function hide() {
+  if (!isOpen()) return;
+  turn(false);
+  view.mark = new Set();
+}
+/// Shows the list, or hides it.
+export function show(on) {
+  turn(on);
   if (on) {
-    view.sel = null;
+    view.sel = view.at = null;
     if (view.stack.length < 2) goTo(busiest());
   }
   render();
   if (!on) fitAll();
   else {
     const first = open.find((x) => x.nodes.length)?.nodes[0];
-    if (first && chain(first).includes(view.stack.at(-1))) fitHere(first);
+    if (first && chain(first).includes(view.stack.at(-1))) fitAbove(first);
   }
 }
 
@@ -126,5 +136,5 @@ dr.addEventListener("click", (e) => {
   if (view.stack.at(-1) !== level) goTo(level);
   view.mark = new Set(x.nodes);
   draw();
-  fitHere(n);
+  fitAbove(n);
 });

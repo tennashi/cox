@@ -7,7 +7,7 @@
 // Nothing here judges the trace: each word is the one coxd's JSON says.
 
 import { bar, el, goes, opens } from "./detail.js";
-import { hashOf } from "./place.js";
+import { hashOf } from "../place.js";
 
 // A step's name with the places it may break at. An action's name out
 // of a model, as `clientSendRetry` or `client_send_retry`, is one word
@@ -153,7 +153,7 @@ function links(all) {
 const besideAt = document.getElementById("beside");
 const banner = document.getElementById("verdict");
 const checkAt = document.getElementById("check");
-const pane = document.getElementById("dt");
+const pane = document.getElementById("step");
 const grip = document.getElementById("grip");
 const sum = document.getElementById("sum");
 const body = document.getElementById("body");

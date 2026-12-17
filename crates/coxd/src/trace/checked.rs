@@ -123,7 +123,7 @@ pub struct Check {
     /// a trace bound more than once, whose contracts are in `bindings`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contract: Option<String>,
-    /// Where the Contracts page shows that contract, while the project
+    /// Where the Map page shows that contract, while the project
     /// has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contract_href: Option<String>,
@@ -155,7 +155,7 @@ pub struct OfParty {
     pub fact: String,
     /// As `show_contract` takes it.
     pub contract: String,
-    /// Where the Contracts page shows it, while the project has it.
+    /// Where the Map page shows it, while the project has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
     pub is: Judged,
@@ -193,7 +193,7 @@ pub struct Noted {
 }
 
 /// A request a check found to be a cell no rule of its contract decides:
-/// what the Contracts page shows at that cell.
+/// what the Map page shows at that cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Met {
     /// The trace, as `show_trace` takes it.
@@ -255,7 +255,7 @@ pub(super) fn shown(
     let mut contracts: Vec<String> = Vec::new();
     let mut gone = None;
     // Named as `show_contract` takes it, as the check told it, with the
-    // Contracts page's address of it when the project has it.
+    // Map page's address of it when the project has it.
     let mut named: Vec<(String, Option<String>)> = Vec::new();
     for part in &parts {
         let found = contract(&part.contract.name);
@@ -319,8 +319,8 @@ pub(super) fn shown(
     })
 }
 
-/// The address of the Contracts page at the contract `name`, as
-/// `show_contract` takes it.
+/// The address of the contract `name`, as `show_contract` takes it: the one
+/// the Contracts page had, which opens the Map page there.
 pub(super) fn contract_href(name: &str) -> String {
     format!(
         "cox://contract/#{}",

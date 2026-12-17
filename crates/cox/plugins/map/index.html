@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -7,45 +7,156 @@
     <!-- The page's own colors first, then the window's, which Cox serves
          beside the page, on the stage as on the phone. Nothing is inline:
          the phone serves the page under `default-src 'self'`. -->
+    <link rel="stylesheet" href="./page.css" />
     <link rel="stylesheet" href="./map.css" />
+    <link rel="stylesheet" href="./contract/doc.css" />
+    <link rel="stylesheet" href="./contract/face.css" />
+    <link rel="stylesheet" href="./contract/side.css" />
+    <link rel="stylesheet" href="./contract/figure.css" />
+    <link rel="stylesheet" href="./plain/contract.css" />
+    <link rel="stylesheet" href="./plain/trace.css" />
     <link rel="stylesheet" href="./theme.css" />
     <script type="module" src="./app.js"></script>
     <!-- What app.js imports, and what those import, asked for at once
          rather than one after another as each is read: the phone waits
          for each in turn. -->
+    <link rel="modulepreload" href="./area.js" />
     <link rel="modulepreload" href="./canvas.js" />
+    <link rel="modulepreload" href="./contract/chips.js" />
+    <link rel="modulepreload" href="./contract/component.js" />
+    <link rel="modulepreload" href="./contract/doc.js" />
+    <link rel="modulepreload" href="./contract/excerpt.js" />
+    <link rel="modulepreload" href="./contract/face.js" />
+    <link rel="modulepreload" href="./contract/figure.js" />
+    <link rel="modulepreload" href="./contract/hover.js" />
+    <link rel="modulepreload" href="./contract/list.js" />
+    <link rel="modulepreload" href="./contract/model.js" />
+    <link rel="modulepreload" href="./contract/pairs.js" />
+    <link rel="modulepreload" href="./contract/proof.js" />
+    <link rel="modulepreload" href="./contract/properties.js" />
+    <link rel="modulepreload" href="./contract/quint.js" />
+    <link rel="modulepreload" href="./contract/read.js" />
+    <link rel="modulepreload" href="./contract/rested.js" />
+    <link rel="modulepreload" href="./contract/scene.js" />
+    <link rel="modulepreload" href="./contract/seats.js" />
+    <link rel="modulepreload" href="./contract/settings.js" />
+    <link rel="modulepreload" href="./contract/state.js" />
+    <link rel="modulepreload" href="./contract/words.js" />
     <link rel="modulepreload" href="./detail.js" />
+    <link rel="modulepreload" href="./dom.js" />
+    <link rel="modulepreload" href="./drawer.js" />
     <link rel="modulepreload" href="./drift.js" />
     <link rel="modulepreload" href="./icons.js" />
+    <link rel="modulepreload" href="./over.js" />
+    <link rel="modulepreload" href="./place.js" />
+    <link rel="modulepreload" href="./plain/backing.js" />
+    <link rel="modulepreload" href="./plain/conclusion.js" />
+    <link rel="modulepreload" href="./plain/contract.js" />
+    <link rel="modulepreload" href="./plain/detail.js" />
+    <link rel="modulepreload" href="./plain/folds.js" />
+    <link rel="modulepreload" href="./plain/formal.js" />
+    <link rel="modulepreload" href="./plain/items.js" />
+    <link rel="modulepreload" href="./plain/matrix.js" />
+    <link rel="modulepreload" href="./plain/recovery.js" />
+    <link rel="modulepreload" href="./plain/runs.js" />
+    <link rel="modulepreload" href="./plain/step.js" />
+    <link rel="modulepreload" href="./plain/timeline.js" />
+    <link rel="modulepreload" href="./plain/trace.js" />
+    <link rel="modulepreload" href="./split.js" />
     <link rel="modulepreload" href="./states.js" />
+    <link rel="modulepreload" href="./wide.js" />
   </head>
   <body>
     <header class="top" id="top">
       <span class="crumb" id="crumb"></span>
       <span class="grow"></span>
+      <span class="stale" id="stale" hidden>Cox does not answer</span>
       <button id="stb" class="states-button" hidden></button>
       <button id="dfb" class="drift-button" hidden></button>
+      <button id="ctb" class="contracts-button" hidden></button>
     </header>
     <div id="drv" class="drivers" hidden></div>
     <div id="plc" class="places" hidden></div>
     <div id="note" class="note" hidden></div>
-    <div id="cv">
-      <svg id="s">
-        <defs>
-          <marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--dim)" /></marker>
-          <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
-        </defs>
-        <g id="w"></g>
-      </svg>
-    </div>
-    <div id="empty" class="empty" hidden></div>
-    <aside id="fl" class="pane"></aside>
-    <aside id="dt" class="pane"></aside>
-    <aside id="dr" class="pane"></aside>
-    <aside id="st" class="pane"></aside>
-    <!-- After the panes, whose rules move it aside as they open. -->
-    <div class="zoom" id="zoom">
-      <button data-z="-1" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button><button data-z="1" title="Zoom in">+</button>
-    </div>
+    <main id="main" class="main">
+      <div id="left" class="left">
+        <section id="map" class="map" aria-label="Map">
+          <div class="mapbar">
+            <span class="levels" role="group" aria-label="要素の配置">
+              <button data-stays="true" aria-pressed="false">元の位置のまま</button>
+              <button data-stays="false" aria-pressed="true">抜き出して並べる</button>
+            </span>
+            <span class="key"><i class="line"></i>接続</span>
+            <span class="key pulled"><i class="line write1"></i>共有状態への書き込み</span>
+            <span class="key pulled hole"><i class="hole1"></i>元の位置</span>
+            <span class="grow"></span>
+            <span class="zoom" id="zoom"><button data-z="-1" title="縮小">−</button><button data-z="0" title="全体を表示">⤢</button><button data-z="1" title="拡大">+</button></span>
+          </div>
+          <div id="cv">
+            <svg id="s">
+              <defs>
+                <marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--dim)" /></marker>
+                <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
+              </defs>
+              <g id="w"></g>
+            </svg>
+          </div>
+          <div id="empty" class="empty" hidden></div>
+        </section>
+        <div id="sizer" class="sizer" role="separator" aria-orientation="horizontal" aria-label="Map と契約の境界" aria-valuemin="20" aria-valuemax="80" tabindex="0" hidden></div>
+        <section id="below" class="below" hidden>
+          <div id="lowbar" class="lowbar" hidden>
+            <a class="home of" id="of" hidden></a>
+            <span class="sep" id="of-sep" hidden>›</span>
+            <span class="sep" id="sep" hidden></span>
+            <b class="title" id="title"></b>
+            <span class="about" id="about"></span>
+            <span class="grow"></span>
+            <span class="levels" id="views" role="group" aria-label="Drawn as" hidden>
+              <button id="as-pattern" aria-pressed="true"></button>
+              <button id="as-timeline" aria-pressed="false">Timeline</button>
+            </span>
+            <button class="close" id="lowclose" aria-label="閉じる">×</button>
+          </div>
+          <div id="doc" class="doc" hidden>
+            <div id="cola" class="cola"></div>
+            <div id="colb" class="colb"></div>
+          </div>
+          <div id="contract" class="contract" hidden>
+            <div id="scroll" class="scroll"><div id="sheet" class="sheet"></div></div>
+            <aside id="detail" class="detail" aria-label="What is chosen" hidden></aside>
+          </div>
+          <div id="trace" class="trace" hidden>
+            <nav id="beside" class="beside" aria-label="Scenario" hidden></nav>
+            <section id="verdict" class="verdict"></section>
+            <section id="check" class="check" hidden></section>
+            <div id="pattern" class="pattern" hidden></div>
+            <div id="tl" class="tl"></div>
+            <div class="scrub">
+              <button id="pm" title="Previous marked step (Shift+←)" aria-label="Previous marked step">⇤</button>
+              <button id="pv" title="Previous step (←)" aria-label="Previous step">‹</button>
+              <input id="sl" type="range" min="0" max="0" step="1" value="0" aria-label="Step" />
+              <button id="nx" title="Next step (→)" aria-label="Next step">›</button>
+              <button id="nm" title="Next marked step (Shift+→)" aria-label="Next marked step">⇥</button>
+              <span class="count" id="ct"></span>
+            </div>
+            <aside id="step" class="detail">
+              <button class="grip" id="grip" aria-expanded="false"><span class="sum" id="sum"></span></button>
+              <div class="body" id="body"></div>
+            </aside>
+          </div>
+          <div id="said" class="said" hidden></div>
+        </section>
+      </div>
+      <aside id="right" class="right" aria-label="詳細">
+        <div class="grip"></div>
+        <div id="ls" class="pane side"></div>
+        <div id="at" class="pane side"></div>
+        <div id="dt" class="pane"></div>
+        <div id="dr" class="pane"></div>
+        <div id="st" class="pane"></div>
+      </aside>
+    </main>
+    <aside id="peek" class="peek" aria-hidden="true" hidden></aside>
   </body>
 </html>

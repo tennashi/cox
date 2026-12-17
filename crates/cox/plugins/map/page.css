@@ -1,0 +1,420 @@
+/* What the page is laid out in, and what all of it shares: its colors,
+   its plain text, the map over what is open of a contract, and the column
+   at the right. Its colors are the window's, which `theme.css` beside the
+   page gives after this file, on the stage as on the phone; these stand
+   in until it does, light or dark as the reader's system is. */
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#fcfcfb, #0e0e0f);
+  --surface: light-dark(#f4f4f2, #151517);
+  --raised: light-dark(#ececea, #1f1f23);
+  --hover: light-dark(#eaeae7, #222226);
+  --button: light-dark(#e9e9e6, #26262b);
+  --button-hover: light-dark(#dfdfdb, #303036);
+  --selected: light-dark(#e4e9e8, #2a2a2f);
+  --border: light-dark(#dddcd8, #2c2c31);
+  --border-strong: light-dark(#c6c5c0, #36363b);
+  --foreground: light-dark(#1b1b1d, #e4e4e6);
+  --dim: light-dark(#54545a, #a5a5ab);
+  --faint: light-dark(#6f6f76, #8e8e95);
+  --disabled: light-dark(#a0a0a6, #5f5f66);
+  --accent: light-dark(#0e7c70, #6fd3c5);
+  --accent-ground: light-dark(#dbf0ed, #152c2a);
+  --link: light-dark(#0a665c, #a6ebe1);
+  --failed: light-dark(#c0332c, #ec8580);
+  --sans: -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
+}
+/* What the window's colors do not say. Each is mixed from the ground and
+   the foreground, whoever gave them, so that it holds on a light ground
+   as on a dark one. `--k1` to `--k5` tell the links of a pair apart. */
+:root {
+  --ok: color-mix(in oklab, #2f9e5b 64%, var(--foreground));
+  --unknown: color-mix(in oklab, #d98e1f 68%, var(--foreground));
+  --quiet-fill: color-mix(in srgb, var(--foreground) 7%, var(--ground));
+  --ok-tint: color-mix(in srgb, var(--ok) 11%, var(--ground));
+  --failed-tint: color-mix(in srgb, var(--failed) 11%, var(--ground));
+  --unknown-fill: color-mix(in srgb, var(--unknown) 15%, var(--ground));
+  --k1: light-dark(#2563eb, #7aa8ff);
+  --k2: light-dark(#a8560a, #f0a755);
+  --k3: light-dark(#8b2fd6, #c796ff);
+  --k4: light-dark(#b8256f, #ff8fc0);
+  --k5: light-dark(#4b720c, #a8cf62);
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--foreground);
+  font: 13px/1.5 var(--sans);
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+[hidden] {
+  display: none !important;
+}
+code {
+  font: 0.92em var(--mono);
+}
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+pre,
+figure {
+  margin: 0;
+  padding: 0;
+}
+ul,
+ol {
+  list-style: none;
+}
+.grow {
+  flex: 1;
+}
+
+/* The map, over what is open of a contract, and the column at the right,
+   which is there while something is told in it, and with a contract open
+   always, so that it neither comes nor goes as one is read. */
+#main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+#main:is(.cut, :has(#right > .on)) {
+  grid-template-columns: minmax(0, 1fr) clamp(430px, 32vw, 510px);
+}
+#left {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.cut > #left {
+  --low: 58%;
+  grid-template-rows: minmax(0, 1fr) 7px var(--low);
+}
+#map {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mapbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+/* How the cards of a contract are placed is asked only with some to
+   place, and where they were is marked only once they are elsewhere. */
+#main:not(.cut) .mapbar > .key,
+#main:not(.pulls) .mapbar > :is(.levels, .pulled),
+#main.stays .mapbar > .hole {
+  display: none;
+}
+.key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.key .line {
+  width: 20px;
+  border-top: 1.5px solid var(--dim);
+}
+.key .write1 {
+  border-top: 1.5px dashed var(--accent);
+}
+.key .hole1 {
+  width: 18px;
+  height: 10px;
+  border: 1px dashed var(--dim);
+  border-radius: 3px;
+}
+#sizer {
+  position: relative;
+  cursor: row-resize;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  touch-action: none;
+}
+#sizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  width: 44px;
+  height: 3px;
+  margin-left: -22px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+#sizer:is(:hover, .drag, :focus-visible)::after {
+  background: var(--accent);
+}
+#below {
+  container: below / inline-size;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#below > * {
+  flex: 1;
+  min-height: 0;
+}
+#below > #lowbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+}
+#lowbar .about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dim);
+  font-size: 12px;
+}
+#said {
+  overflow: auto;
+  padding: 20px;
+}
+#said > * + * {
+  margin-top: 10px;
+}
+#right {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+#main:not(.cut, :has(#right > .on)) > #right,
+#right > .grip {
+  display: none;
+}
+/* A project with no map: what it has takes its place. */
+.nomap #left:has(> #below[hidden]),
+.nomap #map,
+.nomap #sizer {
+  display: none;
+}
+.nomap:not(.cut) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+.nomap:not(.cut) > #right > .on {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.nomap:not(.cut) > #right {
+  border: 0;
+  background: var(--ground);
+}
+.nomap.cut > #left {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Words and marks used all over. */
+.levels {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.levels > button {
+  padding: 3px 11px;
+  color: var(--foreground);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.levels > button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.levels > button:hover {
+  background: var(--hover);
+}
+.levels > [aria-pressed="true"] {
+  background: var(--selected);
+  font-weight: 600;
+}
+.close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  color: var(--dim);
+  font-size: 15px;
+}
+.close:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+#stale {
+  color: var(--unknown);
+  font-size: 12px;
+  margin-right: 8px;
+}
+
+/* A narrow page, as a phone's: one column that scrolls, the map at its
+   top, and what is chosen in a drawer from below. */
+@media (max-width: 900px) {
+  #main,
+  #main:is(.cut, :has(#right > .on)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cut > #left {
+    display: block;
+    overflow-y: auto;
+  }
+  .cut #map {
+    height: 78vw;
+    max-height: 60vh;
+    border-bottom: 1px solid var(--border);
+  }
+  .cut > #left > #sizer {
+    display: none;
+  }
+  #below {
+    display: block;
+  }
+  /* The title and what closes it, and under them the rest. */
+  #below > #lowbar {
+    flex-wrap: wrap;
+  }
+  #lowbar > #title {
+    flex: 1;
+    min-width: 0;
+  }
+  #lowbar > .grow {
+    display: none;
+  }
+  #lowbar > :is(#about, #views) {
+    order: 1;
+  }
+  #lowbar > #about {
+    flex-basis: 100%;
+  }
+  .mapbar {
+    gap: 8px;
+    padding: 6px 10px 2px;
+  }
+  .mapbar .key {
+    display: none;
+  }
+  #right {
+    position: fixed;
+    inset: auto 0 0 0;
+    height: 88vh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
+    visibility: hidden;
+    transform: translateY(100%);
+    transition:
+      transform 0.28s ease,
+      visibility 0s 0.28s;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
+    overscroll-behavior: contain;
+    z-index: 5;
+  }
+  #right:has(> .on) {
+    visibility: visible;
+    transform: translateY(calc(88vh - 50vh));
+    padding-bottom: calc(88vh - 50vh);
+    transition: transform 0.28s ease;
+  }
+  #right.full:has(> .on) {
+    transform: none;
+    padding-bottom: 0;
+  }
+  #right.drag {
+    transition: none !important;
+  }
+  #main:not(.cut, :has(#right > .on)) > #right,
+  #right > .grip {
+    display: block;
+  }
+  #right > .grip {
+    position: sticky;
+    top: 0;
+    height: 22px;
+    margin-bottom: -22px;
+    z-index: 2;
+    touch-action: none;
+    cursor: grab;
+  }
+  #right > .grip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 8px;
+    width: 38px;
+    height: 4px;
+    margin-left: -19px;
+    border-radius: 2px;
+    background: var(--border-strong);
+  }
+  #right > .on > :is(.hd, .hd2) {
+    padding-top: 22px;
+  }
+  .nomap:not(.cut) > #right {
+    position: static;
+    height: auto;
+    transform: none;
+    padding: 0;
+    box-shadow: none;
+    visibility: visible;
+    overflow-y: auto;
+  }
+  .nomap:not(.cut) > #right > .grip {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #right {
+    transition: none !important;
+  }
+}

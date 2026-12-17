@@ -42,7 +42,7 @@ pub struct Beside {
     /// shown under one.
     #[serde(flatten)]
     pub under: Option<Under>,
-    /// The Contracts page's address of that, for the stage.
+    /// The Map page's address of that, for the stage.
     pub href: String,
     /// The side of the row the trace is on.
     #[serde(skip)]

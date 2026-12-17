@@ -129,21 +129,34 @@ type Files = &'static [(&'static str, &'static [u8])];
 /// now.
 const GONE: &[&str] = &["cox://commands/"];
 
-/// The address of the Traces page Cox had, whose traces the Contracts page
-/// shows now.
+/// The addresses of the Contracts page and the Traces page Cox had, whose
+/// contracts and traces the Map page shows now.
+const CONTRACTS: &str = "cox://contract/";
 const TRACES: &str = "cox://trace/";
 
-/// `url`, or where what it names is now: a trace on the Traces page Cox
-/// had, which a tab kept or a conversation may name, is on the Contracts
+/// `url`, or where what it names is now: a contract or a trace on a page
+/// Cox had, which a tab kept or a conversation may name, is on the Map
 /// page.
 #[must_use]
 pub fn moved(url: &str) -> Cow<'_, str> {
-    match url.strip_prefix(TRACES) {
-        Some("" | "#") => Cow::Borrowed("cox://contract/"),
-        Some(rest) if rest.starts_with('#') => {
-            Cow::Owned(format!("cox://contract/#trace/{}", &rest[1..]))
-        }
-        _ => Cow::Borrowed(url),
+    let (hash, of) = if let Some(hash) = url.strip_prefix(TRACES) {
+        (hash, "trace/")
+    } else if let Some(hash) = url.strip_prefix(CONTRACTS) {
+        // A trace there already says it is one.
+        let of = if hash.starts_with("#trace/") {
+            ""
+        } else {
+            "contract/"
+        };
+        (hash, of)
+    } else {
+        return Cow::Borrowed(url);
+    };
+    match hash.strip_prefix('#') {
+        Some("") => Cow::Borrowed("cox://map/#/contracts"),
+        Some(at) => Cow::Owned(format!("cox://map/#/{of}{at}")),
+        None if hash.is_empty() => Cow::Borrowed("cox://map/#/contracts"),
+        None => Cow::Borrowed(url),
     }
 }
 
@@ -155,7 +168,7 @@ pub fn gone(url: &str) -> bool {
 }
 
 /// What is built into Cox at `cox://<name>/`: the Activity, Map,
-/// Contracts, Knowledge and Triggers plugins, with their files.
+/// Knowledge and Triggers plugins, with their files.
 const BUILT_IN: &[(&str, Files)] = &[
     (
         "activity",
@@ -173,7 +186,6 @@ const BUILT_IN: &[(&str, Files)] = &[
     ),
     // The phone serves the same files (see [`coxd::map::PAGE`]).
     ("map", coxd::map::PAGE),
-    ("contract", coxd::contract::PAGE),
     (
         "wiki",
         &[
@@ -936,11 +948,7 @@ mod tests {
         let plugins = Plugins::new(root.to_path_buf());
 
         let theme = coxd::theme::css().into_bytes();
-        for beside in [
-            "cox://map/theme.css",
-            "cox://contract/theme.css",
-            "cox://tour/theme.css",
-        ] {
+        for beside in ["cox://map/theme.css", "cox://tour/theme.css"] {
             let resource = plugins.resource(beside).unwrap();
             assert_eq!(resource.mime, "text/css", "{beside}");
             assert_eq!(resource.body, theme, "{beside}");
@@ -953,38 +961,23 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_the_phone_serves_too_are_their_own_files_alone() {
-        for page in ["map", "contract"] {
-            let (_, files) = BUILT_IN.iter().find(|(name, _)| *name == page).unwrap();
-            for (name, body) in *files {
-                let text = std::str::from_utf8(body).unwrap();
-                // Under `default-src 'self'`, nothing inline runs or styles.
-                assert!(
-                    !text.contains("<style"),
-                    "{page}/{name} has a style element"
-                );
-                assert!(
-                    !text.contains("style=\""),
-                    "{page}/{name} has a style attribute"
-                );
-                for handler in ["onclick=", "onload=", "onerror=", "href=\"javascript:"] {
-                    assert!(!text.contains(handler), "{page}/{name} has {handler}");
+    fn the_map_page_the_phone_serves_too_has_nothing_inline() {
+        for (name, body) in coxd::map::PAGE {
+            let text = std::str::from_utf8(body).unwrap();
+            // Under `default-src 'self'`, nothing inline runs or styles.
+            assert!(!text.contains("<style"), "{name} has a style element");
+            assert!(!text.contains("style=\""), "{name} has a style attribute");
+            for handler in ["onclick=", "onload=", "onerror=", "href=\"javascript:"] {
+                assert!(!text.contains(handler), "{name} has {handler}");
+            }
+            if mime(name) == "text/html" {
+                assert!(!text.contains("<script>"), "{name} has an inline script");
+                for script in text.split("<script").skip(1) {
+                    assert!(script.contains("src=\"./"), "{name}: {script}");
                 }
-                if mime(name) == "text/html" {
-                    assert!(
-                        !text.contains("<script>"),
-                        "{page}/{name} has an inline script"
-                    );
-                    for script in text.split("<script").skip(1) {
-                        assert!(script.contains("src=\"./"), "{page}/{name}: {script}");
-                    }
-                    // What it links is beside it, not at the stage's
-                    // addresses, which the phone has none of.
-                    assert!(
-                        !text.contains("\"cox:"),
-                        "{page}/{name} links a `cox:` address"
-                    );
-                }
+                // What it links is beside it, not at the stage's
+                // addresses, which the phone has none of.
+                assert!(!text.contains("\"cox:"), "{name} links a `cox:` address");
             }
         }
     }
@@ -1297,17 +1290,13 @@ mod tests {
 
         let listed = plugins.list();
         let names: Vec<&str> = listed.iter().map(|plugin| plugin.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["activity", "map", "contract", "wiki", "triggers", "tour"]
-        );
+        assert_eq!(names, ["activity", "map", "wiki", "triggers", "tour"]);
         assert_eq!(listed[0].title, "Activity");
         assert_eq!(listed[1].title, "Map");
-        assert_eq!(listed[2].title, "Contracts");
-        assert_eq!(listed[3].title, "Knowledge");
-        assert_eq!(listed[4].title, "Triggers");
-        assert_eq!(listed[5].title, "A tour");
-        assert_eq!(listed[5].url(), "cox://tour/");
+        assert_eq!(listed[2].title, "Knowledge");
+        assert_eq!(listed[3].title, "Triggers");
+        assert_eq!(listed[4].title, "A tour");
+        assert_eq!(listed[4].url(), "cox://tour/");
         assert_eq!(
             plugins.resource("cox://tour/").unwrap().body,
             b"<h1>Tour</h1>"

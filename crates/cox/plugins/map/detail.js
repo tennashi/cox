@@ -1,23 +1,22 @@
 // A type of the code, chosen in the level inside the box that owns it:
-// on the right, where it is used and its functions, each of which opens
-// on where it is called from, what it calls and the fields it uses; on
-// the left, its fields, each opening on where it is used. A function
-// opened lights the fields it uses on the left, the others folding into
-// one row, the uses of each by that function, and on the map takes what
-// it relates to in the open box to an area at its top. A function's name,
-// wherever it is, goes to it. In a map with drivers, the type's head
-// names the drivers that reach it, whichever one's slice is drawn. On a
-// narrow screen, all of it is in a drawer from below.
+// on the right, where it is used, its fields, each opening on where it is
+// used, and its functions, each of which opens on where it is called
+// from, what it calls and the fields it uses. A function opened lights
+// the fields it uses, and on the map takes what it relates to in the open
+// box to an area at its top. A function's name, wherever it is, goes to
+// it. In a map with drivers, the type's head names the drivers that reach
+// it, whichever one's slice is drawn. On a narrow screen, all of it is in
+// a drawer from below.
 //
 // The map comes without its types' details, megabytes of a large
 // project's: the detail of a type is read as the type is chosen, and
 // kept while the map is the same.
 
+import * as drawer from "./drawer.js";
 import { ICON } from "./icons.js";
 import { afterRender, draw, esc, fitAbove, fitAll, focus, goTo, moving, node, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
-const fl = document.getElementById("fl");
 
 let types = {};
 // The details read, by their type's id: each with the tag of the map it
@@ -108,11 +107,6 @@ function functionOf(key) {
   const f = detail?.type.functions.find((one) => one.key === key);
   return f ? { detail, t: detail.type, f } : null;
 }
-
-const narrow = () => matchMedia("(max-width:700px)").matches;
-// How much of the drawing the left card and the right panel cover.
-const LEFT = 324;
-const RIGHT = 420;
 
 // A file and a line, short, opening on the stage where it can.
 function place(file, line) {
@@ -229,14 +223,13 @@ export const chosenFunction = () => actFn;
 function panel() {
   const id = view.sel && types[view.sel] && !moving() ? view.sel : null;
   dt.classList.toggle("on", Boolean(id));
-  fl.classList.toggle("on", Boolean(id));
   if (id === shownFor && !stale) return;
   // The map read again with this type as it was: the detail stays as the
   // human left it.
   const reached = (id && reachedFrom[id]) || [];
   if (id !== shownFor) failed.delete(id);
   const detail = id ? detailOf(id) : null;
-  const from = id ? `${narrow()}|${reached.join()}|${JSON.stringify(types[id])}|${detail?.text ?? failed.has(id)}` : null;
+  const from = id ? `${reached.join()}|${JSON.stringify(types[id])}|${detail?.text ?? failed.has(id)}` : null;
   if (id === shownFor && from === shownFrom) {
     stale = false;
     return;
@@ -255,36 +248,28 @@ function panel() {
   // What the function that was open lit goes dark.
   if (lit) draw();
   dt.classList.remove("focus");
-  fl.classList.remove("focus");
-  // The panels cover the drawing's sides: the map moves aside, and back.
   if (Boolean(id) !== Boolean(was)) {
-    if (narrow()) {
-      if (id) fitAbove(id);
-      else fitAll();
-    } else if (id) fitAbove(id, LEFT, RIGHT);
-    else fitAll();
-    if (!id) dt.classList.remove("full");
+    if (id) fitAbove(id);
+    else {
+      fitAll();
+      drawer.half();
+    }
   }
   if (!id) return;
   const head = (t) =>
-    `<div class="grip"></div><div class="hd"><div class="ttl"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${ICON.braces}</svg></span><b>${esc(t.name)}</b><span class="k">${esc(t.kind)}</span></div>
+    `<div class="hd"><div class="ttl"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${ICON.braces}</svg></span><b>${esc(t.name)}</b><span class="k">${esc(t.kind)}</span></div>
   <div class="k where">${esc(t.id)} · ${place(t.file, t.line)}</div>${reached.length ? `<div class="reached">Reached from: ${esc(reached.join(", "))}</div>` : ""}${t.doc ? `<div class="doc">${esc(t.doc)}</div>` : ""}</div>`;
   if (!detail) {
     // Its detail is being read: what the map says of it meanwhile.
     const says = failed.has(id) ? "Where it is used could not be read. Choose it again to read it." : "Reading where it is used…";
-    fl.innerHTML = "";
     dt.innerHTML = `${head(types[id])}<div class="m open"><div class="us"><div class="none">${says}</div></div></div>`;
     return;
   }
   const t = detail.type;
   const fieldsTitle = t.kind === "enum" ? "Variants" : "Fields";
-  const fieldsHTML = members(t, fieldsTitle, t.fields, false);
-  fl.innerHTML = narrow()
-    ? ""
-    : `<div class="fh"><b>${esc(t.name)}</b><span>${fieldsTitle} ${t.fields.length}</span></div>${members(t, "", t.fields, false).replace(/^<h4><\/h4>/, "")}<div class="rest" data-rest></div>`;
   dt.innerHTML = `${head(t)}
   <h4>Where it is used</h4><div class="m open"><div class="us">${usesHTML(t.uses, id)}</div></div>
-  ${narrow() ? fieldsHTML : ""}
+  ${members(t, fieldsTitle, t.fields, false)}
   ${members(t, "Functions", t.functions, true)}`;
   // Drawn again, the function that was open stays open, and so do the
   // rows that were, where the panels were scrolled to.
@@ -296,31 +281,22 @@ function panel() {
   if (kept) restore(kept);
 }
 
-// A row of a member, by the pane it is in and the member's key.
-const rowKey = (row) => `${row.closest(".pane").id}|${row.dataset.f ?? row.dataset.fn}`;
+// A row of a member, by its key.
+const rowKey = (row) => row.dataset.f ?? row.dataset.fn;
 
-// How the panels stand: the rows open, the unused fields unfolded, and
-// where each is scrolled to.
+// How the panel stands: the rows open, and where it is scrolled to.
 function keep() {
   return {
-    open: new Set([...document.querySelectorAll(".pane .m.open[data-m]")].map(rowKey)),
-    rest: fl.classList.contains("rest"),
-    dt: dt.scrollTop,
-    fl: fl.scrollTop,
+    open: new Set([...dt.querySelectorAll(".m.open[data-m]")].map(rowKey)),
+    top: drawer.at.scrollTop,
   };
 }
 
 function restore(kept) {
-  document.querySelectorAll(".pane .m[data-m]").forEach((row) => {
+  dt.querySelectorAll(".m[data-m]").forEach((row) => {
     if (kept.open.has(rowKey(row))) row.classList.add("open");
   });
-  if (kept.rest && fl.classList.contains("focus")) {
-    fl.classList.add("rest");
-    const rest = fl.querySelector("[data-rest]");
-    if (rest) rest.textContent = `Fold the ${rest.dataset.n} field${rest.dataset.n === "1" ? "" : "s"} it does not use`;
-  }
-  dt.scrollTop = kept.dt;
-  fl.scrollTop = kept.fl;
+  drawer.at.scrollTop = kept.top;
 }
 
 // What a function relates to, each as a link from a node to a node: the
@@ -348,32 +324,23 @@ function reach(fn) {
 const fieldsOf = (fn) => functionOf(fn).f.calls.filter((c) => c.kind === "field" && c.key).map((c) => ({ key: c.key, writes: c.writes }));
 
 // Opens the function `fn` in the detail, or none: the fields it uses
-// light on the left, and what it relates to is laid out on the map.
+// light, and what it relates to is laid out on the map.
 function focusFn(fn) {
   if (fn && !functionOf(fn)) fn = null;
   actFn = fn;
   const reached = fn ? reach(fn) : null;
-  focus(reached && { own: reached.own, name: reached.name, links: reached.links }, ...(narrow() ? [] : [LEFT, RIGHT]));
+  focus(reached && { own: reached.own, name: reached.name, links: reached.links });
   focusMark = reached ? reached.nodes : new Set();
   view.mark = new Set(focusMark);
   const hit = new Map((fn ? fieldsOf(fn) : []).map((x) => [x.key, x]));
   dt.classList.toggle("focus", Boolean(fn));
-  fl.classList.toggle("focus", Boolean(fn));
   dt.querySelectorAll(".m.fn").forEach((r) => r.classList.toggle("act", r.dataset.fn === fn));
-  document.querySelectorAll(".pane .m.fld").forEach((r) => r.classList.toggle("hit", hit.has(r.dataset.f)));
-  document.querySelectorAll(".pane .m.fld").forEach((r) => {
+  dt.querySelectorAll(".m.fld").forEach((r) => r.classList.toggle("hit", hit.has(r.dataset.f)));
+  dt.querySelectorAll(".m.fld").forEach((r) => {
     const h = hit.get(r.dataset.f);
     r.classList.toggle("w", Boolean(h && h.writes));
   });
-  fl.classList.remove("rest");
-  const rest = fl.querySelector("[data-rest]");
-  if (rest) {
-    const n = fl.querySelectorAll(".m.fld").length - fl.querySelectorAll(".m.fld.hit").length;
-    rest.dataset.n = n;
-    rest.textContent = `${n} field${n === 1 ? "" : "s"} it does not use`;
-    rest.classList.toggle("nothing", !n);
-  }
-  fl.querySelectorAll(".u").forEach((u) => u.classList.toggle("me", Boolean(fn) && u.dataset.in === fn));
+  dt.querySelectorAll(".m.fld .u").forEach((u) => u.classList.toggle("me", Boolean(fn) && u.dataset.in === fn));
   render();
 }
 
@@ -415,20 +382,10 @@ function showTypeNow(id) {
     view.sel = id;
     render();
   }
-  if (narrow()) fitAbove(id);
-  else fitAbove(id, LEFT, RIGHT);
+  fitAbove(id);
 }
 
 function onClick(e) {
-  const rest = e.target.closest("[data-rest]");
-  if (rest) {
-    fl.classList.toggle("rest");
-    const n = Number(rest.dataset.n);
-    rest.textContent = fl.classList.contains("rest")
-      ? `Fold the ${n} field${n === 1 ? "" : "s"} it does not use`
-      : `${n} field${n === 1 ? "" : "s"} it does not use`;
-    return;
-  }
   const j = e.target.closest("[data-jump]");
   if (j) {
     jump(j.dataset.jump);
@@ -436,7 +393,7 @@ function onClick(e) {
   }
   const go = e.target.closest("[data-go]");
   if (go) {
-    const row = [...document.querySelectorAll(".pane .m.fld")].find((x) => x.dataset.f === go.dataset.go);
+    const row = [...dt.querySelectorAll(".m.fld")].find((x) => x.dataset.f === go.dataset.go);
     if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
     else if (ownerOf(go.dataset.go)) showType(ownerOf(go.dataset.go));
     return;
@@ -460,43 +417,7 @@ function onLeave() {
   view.mark = new Set(focusMark);
   draw();
 }
-for (const el of [dt, fl]) {
-  el.addEventListener("click", onClick);
-  el.addEventListener("pointerover", onOver);
-  el.addEventListener("pointerleave", onLeave);
-}
+dt.addEventListener("click", onClick);
+dt.addEventListener("pointerover", onOver);
+dt.addEventListener("pointerleave", onLeave);
 afterRender(panel);
-
-// The drawer's grip, or its head, pulled: up for all of it, down to
-// half, and from half down to close it.
-let pull = null;
-dt.addEventListener("pointerdown", (e) => {
-  if (!narrow() || !e.target.closest(".grip,.hd")) return;
-  pull = { y: e.clientY, base: dt.getBoundingClientRect().top };
-  dt.classList.add("drag");
-  dt.setPointerCapture(e.pointerId);
-});
-dt.addEventListener("pointermove", (e) => {
-  if (!pull) return;
-  const at = Math.max(innerHeight * 0.12, pull.base + e.clientY - pull.y);
-  dt.style.transform = `translateY(${at - innerHeight * 0.12}px)`;
-});
-dt.addEventListener("pointerup", (e) => {
-  if (!pull) return;
-  const d = e.clientY - pull.y;
-  const full = dt.classList.contains("full");
-  pull = null;
-  dt.classList.remove("drag");
-  dt.style.transform = "";
-  if (Math.abs(d) < 6) {
-    dt.classList.toggle("full");
-    return;
-  }
-  if (d < 0) dt.classList.add("full");
-  else if (full) dt.classList.remove("full");
-  else {
-    view.sel = null;
-    render();
-  }
-});
-

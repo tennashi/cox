@@ -1,0 +1,114 @@
+// Where a contract stands on the map: the nodes, the states and the lines
+// its pairs, its settings and its mutations are of. A pair says them; of
+// what says none, it is the box that owns the file, as the map's types
+// have it.
+
+import { chain, node as nodeAt, nodeIds, nodeOf, stateOf } from "../canvas.js";
+import { own, parsed } from "../place.js";
+import { resultOf } from "./model.js";
+
+// The box that owns each file of the code.
+let boxes = new Map();
+// The nodes the map has.
+let ids = new Set();
+
+/// Takes what `map` has, once it is read for drawing, or nothing.
+export function setSeats(map) {
+  boxes = new Map(Object.values(map?.types ?? {}).map((type) => [type.file, type.box]));
+  ids = new Set(map ? nodeIds() : []);
+}
+const boxOf = (file) => boxes.get(file) ?? null;
+
+const node = (id) => ({ kind: "node", id });
+export const keyOf = (target) => (target.kind === "line" ? `line|${target.from}|${target.to}` : `${target.kind}|${target.id}`);
+const there = (target) => (target.kind === "line" ? known(target.from) && known(target.to) : target.kind === "state" ? Boolean(stateOf(target.id)) : known(target.id));
+const known = (id) => ids.has(id);
+/// What `target` is called on the map.
+export const nameOf = (target) => target.name ?? (target.kind === "node" ? nodeAt(target.id).name : target.kind === "state" ? stateOf(target.id)?.name : `${nodeAt(target.from).name} → ${nodeAt(target.to).name}`);
+const distinct = (targets) => [...new Map(targets.filter(there).map((target) => [keyOf(target), target])).values()];
+const ofFiles = (files) => distinct(files.map(boxOf).filter(Boolean).map(node));
+
+// A line's `id` is the box it is from.
+const told = (one) => (one.kind === "line" ? { kind: "line", from: one.id, to: one.to, name: one.name } : one);
+
+/// What `pair` of the contract `x` is of on the map.
+export function ofPair(x, pair) {
+  const said = distinct(pair.map.filter((one) => !one.missing && one.kind !== "place").map(told));
+  if (pair.map.length) return said;
+  return ofFiles(pair.links.flatMap((link) => link.code.map((token) => x.model.sources[token.file]?.file)));
+}
+/// What the setting `one` is of: what its pairs are, or the box of the
+/// code it was read from.
+export function ofSetting(x, one) {
+  const pairs = x.pairs.filter((pair) => pair.switches.includes(one.key));
+  const said = distinct(pairs.flatMap((pair) => ofPair(x, pair)));
+  return said.length ? said : ofFiles((one.excerpts ?? []).map((excerpt) => excerpt.file));
+}
+/// The box the mutation `one` is made in.
+export const ofMutation = (one) => ofFiles([one.at?.text.replace(/:\d+(-\d+)?$/, "") ?? ""])[0] ?? null;
+
+// What the contract says of itself to see on the map.
+function seen(x) {
+  const ends = (x.contract.see ?? []).filter((see) => !see.missing && see.href).map((see) => own(see.href));
+  return ends
+    .filter((hash) => hash !== null && !parsed(hash))
+    .map((hash) => node(decodeURIComponent(hash.slice(hash.indexOf(":") + 1).split("/").at(-1))));
+}
+
+/// All that `x` touches on the map, each once.
+export const touched = (x) =>
+  distinct([...x.pairs.flatMap((pair) => ofPair(x, pair)), ...x.settings.flatMap((one) => ofSetting(x, one)), ...x.mutations.map(ofMutation).filter(Boolean), ...seen(x)]);
+
+/// The node the contract is of: where the line it names leads, when a rule
+/// is of that, or else the one most rules are of.
+export function heart(x) {
+  const all = touched(x);
+  const counts = new Map();
+  for (const pair of x.model.pairs) {
+    if (pair.group !== "rule") continue;
+    for (const target of ofPair(x, pair)) if (target.kind === "node") counts.set(target.id, (counts.get(target.id) ?? 0) + 1);
+  }
+  const line = all.find((target) => target.kind === "line" && counts.has(target.to));
+  if (line) return node(line.to);
+  const [most] = [...counts].sort(([, a], [, b]) => b - a);
+  return most ? node(most[0]) : (all[0] ?? null);
+}
+
+/// Whether `target` is the node `id` or stands inside it.
+export function within(target, id) {
+  const at = nodeOf(target);
+  return at !== null && chain(at).includes(id);
+}
+/// Whether what is at `targets` is, or stands inside, what is pointed at.
+export function meets(targets, at) {
+  if (at.kind !== "node") return targets.some((target) => keyOf(target) === keyOf(at));
+  return targets.some((target) => within(target, at.id));
+}
+
+/// What of `x` is at `at`, a target: its pairs, its settings, its
+/// mutations, and the properties those decide about.
+export function standing(x, at) {
+  const pairs = x.pairs.filter((pair) => meets(ofPair(x, pair), at));
+  const settings = x.settings.filter((one) => meets(ofSetting(x, one), at));
+  const mutations = x.mutations.filter((one) => {
+    const box = ofMutation(one);
+    return box && meets([box], at);
+  });
+  const scenes = new Set(pairs.flatMap((pair) => pair.scenarios));
+  const properties = x.properties.filter(
+    (property) =>
+      pairs.some((pair) => pair.affects.some((one) => one.property === property.id)) ||
+      mutations.some((one) => one.protects.some(({ id }) => id.split(".")[0] === property.id)),
+  );
+  const broken = properties.flatMap((property) => property.scenarios.filter((scene) => scene.status === "broken" && scenes.has(scene.id)).map((scene) => ({ property, scene })));
+  return {
+    pairs,
+    settings,
+    mutations,
+    properties,
+    broken,
+    scenes,
+    caught: mutations.filter((one) => resultOf(one) === "killed").length,
+    any: pairs.length + settings.length + mutations.length > 0,
+  };
+}

@@ -7,12 +7,13 @@
 // it `changed`, or where its `status` or `overdue` is not the cell
 // before's: that is the only comparison made here.
 
+import { below } from "../wide.js";
 import { el } from "./detail.js";
 import { MARKS, STATUS, markGlyph, markWord, named, runText, sentence, timed } from "./step.js";
 
 const scroller = document.getElementById("tl");
 const SVG = "http://www.w3.org/2000/svg";
-const narrow = matchMedia("(max-width: 700px)");
+const narrow = below(700);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 let trace = null;

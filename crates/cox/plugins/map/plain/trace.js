@@ -3,8 +3,8 @@
 // first as the figure the contract's page has of it, and the bar switches
 // between that and the timeline. Nothing of it is judged here.
 
-import { hashOf, settle } from "./place.js";
-import * as run from "./run.js";
+import { hashOf, own, settle } from "../place.js";
+import * as run from "../contract/figure.js";
 import * as detail from "./step.js";
 import * as timeline from "./timeline.js";
 
@@ -117,14 +117,17 @@ document.getElementById("nx").addEventListener("click", () => choose(step + 1));
 document.getElementById("pm").addEventListener("click", () => choose(marked(step, -1)));
 document.getElementById("nm").addEventListener("click", () => choose(marked(step, 1)));
 
+// Whether `event` was for the trace.
 export function key(event) {
   // Out of the step's drawer, or else to where the trace was opened from.
   if (event.key === "Escape") {
-    if (!detail.fold(false)) location.hash = told.beside?.href.split("#")[1] ?? (told.contract ? hashOf("contract", told.contract) : "");
-    return;
+    if (detail.fold(false)) return true;
+    const of = told.beside ? own(told.beside.href) : told.contract ? hashOf("contract", told.contract) : null;
+    if (of) location.hash = of;
+    return of !== null;
   }
   // The slider moves itself by the arrows when it has the focus.
-  if (event.target === slider && !event.shiftKey) return;
+  if (event.target === slider && !event.shiftKey) return false;
   const to = {
     ArrowLeft: () => (event.shiftKey ? marked(step, -1) : step - 1),
     ArrowRight: () => (event.shiftKey ? marked(step, 1) : step + 1),
@@ -133,7 +136,8 @@ export function key(event) {
     Home: () => 0,
     End: () => last(),
   }[event.key];
-  if (!to) return;
+  if (!to) return false;
   event.preventDefault();
   choose(to());
+  return true;
 }

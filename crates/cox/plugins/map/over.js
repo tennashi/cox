@@ -1,0 +1,511 @@
+// What stands over the map or beside it, as the hash says: the list of
+// the contracts, a contract, or a trace. This file has them read, opens
+// the lower pane for them, has the map show what the contract open is on,
+// and the column at the right tell of what is chosen.
+
+import * as canvas from "./canvas.js";
+import * as chips from "./contract/chips.js";
+import * as component from "./contract/component.js";
+import * as doc from "./contract/doc.js";
+import * as hover from "./contract/hover.js";
+import * as list from "./contract/list.js";
+import * as model from "./contract/model.js";
+import * as reader from "./contract/read.js";
+import * as rested from "./contract/rested.js";
+import * as seats from "./contract/seats.js";
+import { change, forget as forgetChosen, now, onChange } from "./contract/state.js";
+import { keepFocus } from "./dom.js";
+import * as drawer from "./drawer.js";
+import * as drift from "./drift.js";
+import * as plain from "./plain/contract.js";
+import * as folds from "./plain/folds.js";
+import * as trace from "./plain/trace.js";
+import { LIST, hashOf, parsed, settle } from "./place.js";
+import * as states from "./states.js";
+import { narrow, onTurn } from "./wide.js";
+
+const EVERY = 4000;
+const at = (id) => document.getElementById(id);
+const main = at("main");
+const below = at("below");
+const button = at("ctb");
+const said = at("said");
+const lowbar = at("lowbar");
+const PLAIN = { contract: plain, trace };
+
+// What the hash asks for over the map, what coxd told of it, and the
+// contract of a pattern or a model it is, if it is one.
+let place = parsed(location.hash);
+let told = null;
+let x = null;
+// The contracts read, to say on the map and in the column where each
+// stands.
+let all = [];
+let listed = null;
+// Whether the cards a contract is on stay where they are.
+let stays = false;
+// Whether the list of the contracts was asked for beside what is open.
+let beside = false;
+// Whether the map is yet to go where the address of the contract says.
+let leading = false;
+
+// The map's own: where it is, and whether it is there.
+let map = { hash: () => "#", whole: () => {}, there: false };
+/// Takes what of the map is app.js's: `hash`, where the map is, and
+/// `whole`, which has all of it drawn.
+export const join = (of) => (map = { ...map, ...of });
+
+const close = () => {
+  location.hash = map.hash();
+};
+const openContract = (one) => {
+  location.hash = hashOf("contract", one.name);
+};
+
+// The place of what is chosen of the contract, as the hash has it. The
+// property the scenarios open on gives way to a setting.
+const where = () =>
+  now.tab === "scene" && now.prop && (now.scene || !now.setting) ? (now.scene ? `${now.prop}.${now.scene}` : now.prop) : now.pair ? `model.${now.pair}` : now.setting ? `world.${now.setting}` : null;
+
+// Chooses what `name`, the part of the hash after the contract, names.
+function choose(name) {
+  if (!name) return {};
+  if (name.startsWith("model.")) return { pair: name.slice(6), tab: "model" };
+  if (name.startsWith("world.")) return { setting: name.slice(6), tab: "model", prop: null, scene: null };
+  const [prop, scene = null] = name.split(".");
+  return model.propertyOf(x, prop) ? { prop, scene, tab: "scene" } : {};
+}
+// Has the map go to what the address chose, as a press of it would.
+function lead() {
+  const pair = now.pair && model.pairOf(x, now.pair);
+  const setting = now.setting && model.settingOf(x, now.setting);
+  const mutation = x.mutations.find((one) => one.id === place.at);
+  const target = pair ? seats.ofPair(x, pair)[0] : setting ? seats.ofSetting(x, setting)[0] : mutation && seats.ofMutation(mutation);
+  if (target) toTarget(target, !pair || !narrow());
+}
+/// Takes that the map stands where the page opened it.
+export function arrived() {
+  if (!leading || !x || !map.there) return;
+  leading = false;
+  lead();
+}
+
+// What of the map is chosen, as a target.
+const chosen = () => (canvas.view.sel ? { kind: "node", id: canvas.view.sel } : canvas.view.at);
+function letGo() {
+  canvas.view.sel = canvas.view.at = null;
+  canvas.render();
+}
+// Shows `target` on the map, in the level it has a card in, and unless
+// told not to, chosen.
+function toTarget(target, choosing = true) {
+  hover.rest();
+  canvas.whenStill(() => {
+    const id = canvas.nodeOf(target);
+    if (!canvas.seated(target)) canvas.goTo(id ? canvas.parentOf(id) : "root");
+    if (!choosing) return;
+    canvas.view.sel = target.kind === "node" ? id : null;
+    canvas.view.at = target.kind === "node" ? null : target;
+    canvas.render();
+  });
+}
+function toSetting(key) {
+  if (!x) return;
+  const on = now.setting === key;
+  change({ setting: on ? null : key });
+  const target = !on && seats.ofSetting(x, model.settingOf(x, key))[0];
+  if (target) toTarget(target);
+}
+chips.onPress(toSetting, (target) => toTarget(target));
+
+function reveal(pair) {
+  if (now.tab === "quint") {
+    const link = model.pairOf(x, pair)?.links.find((one) => one.quint.length);
+    if (link) doc.reveal(`.qnt .cl[data-k~="${link.key}"]`);
+    return;
+  }
+  doc.reveal(".pin");
+  doc.reveal(`.prow[data-pair="${CSS.escape(pair)}"]`);
+}
+// The scenario shown: its property at the left, or in one column, where the
+// scenario is under all of them, the scenario.
+function revealScene() {
+  if (narrow()) doc.reveal("#colb", "start");
+  else doc.reveal(`.pline[data-property="${CSS.escape(now.prop)}"]`);
+}
+// Whether what is chosen on the map is what the pair or the setting chose.
+function pinnedThere() {
+  const pair = now.pair && model.pairOf(x, now.pair);
+  const setting = now.setting && model.settingOf(x, now.setting);
+  const own = [...(pair ? seats.ofPair(x, pair) : []), ...(setting ? seats.ofSetting(x, setting) : [])];
+  return Boolean(chosen()) && own.some((one) => seats.keyOf(one) === seats.keyOf(chosen()));
+}
+// Lets go of the pair and the setting, and of what of the map they chose.
+function unpin() {
+  const there = pinnedThere();
+  change({ pair: null, setting: null });
+  if (there) letGo();
+}
+// Pins `pair`: its row opens, unless it was pressed `here`, where it is
+// in sight, and what it is of is chosen on the map, or on a narrow page,
+// where that would cover the row, only shown.
+function pin(pair, here = false) {
+  hover.rest();
+  change({ pair: pair.id, setting: null, tab: now.tab === "quint" ? "quint" : "model" });
+  if (!here) reveal(pair.id);
+  const target = seats.ofPair(x, pair)[0];
+  if (target) toTarget(target, !narrow());
+  else if (chosen()) letGo();
+}
+function pick(pair) {
+  if (now.pair !== pair.id) return pin(pair);
+  hover.rest();
+  unpin();
+}
+// The Quint is pressed line by line and name by name, but for what is
+// selected to be copied.
+function pressQuint(event) {
+  if (!x || now.tab !== "quint" || event.target.closest("button, a, summary") || !getSelection().isCollapsed) return;
+  const found = hover.pairAt(event.target);
+  if (found && found.pair.id !== now.pair) pin(found.pair, true);
+}
+at("colb").addEventListener("click", pressQuint);
+at("colb").addEventListener("keydown", (event) => {
+  if (!event.target.matches(".cl") || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  pressQuint(event);
+});
+
+// The contract open on the map: what it touches pulled out, or the rest
+// faint.
+function pull() {
+  arrange();
+  main.classList.toggle("pulls", Boolean(canvas.view.pull));
+  main.classList.toggle("stays", stays);
+}
+function arrange() {
+  if (!x || !map.there) return canvas.pull(null);
+  map.whole();
+  const targets = seats.touched(x);
+  const counts = {};
+  for (const one of x.settings) {
+    const id = canvas.nodeOf(seats.ofSetting(x, one)[0] ?? { kind: "none" });
+    if (id) counts[id] = (counts[id] ?? 0) + 1;
+  }
+  canvas.pull(targets.length ? { own: seats.heart(x), name: x.pattern?.subject.id ?? x.title, targets, stays, counts } : null);
+}
+// Whether the drift or the states are listed, which have the column to
+// themselves.
+const elsewhere = () => drift.isOpen() || states.isOpen();
+function unlisted() {
+  if (!elsewhere()) return false;
+  drift.hide();
+  states.hide();
+  return true;
+}
+/// Takes the list of the contracts out of the column, for another.
+export function unlist() {
+  beside = false;
+  if (place?.view === "list" && !main.classList.contains("nomap")) close();
+}
+// What is told at the right of the part of the map chosen, or of the
+// contract open.
+function side() {
+  const pane = at("at");
+  const target = chosen();
+  // What is chosen is told in place of a list.
+  if (target) {
+    beside = false;
+    if (unlisted()) canvas.draw();
+  }
+  const other = elsewhere();
+  const contracts = all.filter(Boolean);
+  const typed = target?.kind === "node" && canvas.node(target.id).kind === "type";
+  // Beside what is drawn as it always was, which tells of itself in its
+  // own place, the list says what else there is.
+  const asked = beside || place?.view === "list";
+  const listing = Boolean(place) && !other && !target && (asked || (!x && !narrow()));
+  at("ls").classList.toggle("on", listing);
+  button.classList.toggle("on", listing);
+  if (listing && listed) fill(at("ls"), list.draw(listed, place.name, asked && !main.classList.contains("nomap") ? shut : null));
+  let body = null;
+  if (other || listing) body = null;
+  else if (target && !(typed && !component.told(target, contracts)))
+    body = component.draw(target, x, contracts, {
+      open: openContract,
+      close: letGo,
+    });
+  else if (x && !target && !narrow()) body = rested.draw(x);
+  pane.classList.toggle("on", Boolean(body));
+  const key = target ? seats.keyOf(target) : "";
+  const top = pane.dataset.key === key ? drawer.at.scrollTop : 0;
+  const anew = pane.dataset.key !== key;
+  fill(pane, body ?? []);
+  pane.dataset.key = key;
+  if (body && (anew || drawer.at.scrollTop !== top)) drawer.at.scrollTop = top;
+}
+function fill(pane, body) {
+  const refocus = keepFocus(pane, ".close");
+  pane.replaceChildren(...body.flat(9).filter(Boolean));
+  refocus();
+}
+// Closes the list of the contracts that was asked for.
+function shut() {
+  if (!beside) return close();
+  beside = false;
+  side();
+}
+
+function drawDoc() {
+  doc.draw(x, { pick, close });
+  if (now.tab === "table") plain.shown(told, null, true);
+  else plain.hide();
+  hover.over(x);
+}
+onChange((was) => {
+  if (!x) return;
+  drawDoc();
+  if (now.pair && now.tab === "quint" && was.tab !== "quint") reveal(now.pair);
+  if (now.tab === "scene" && (was.tab !== now.tab || was.prop !== now.prop || was.scene !== now.scene)) revealScene();
+  side();
+  settle("contract", x.name, where());
+});
+
+// Draws what coxd told of the place, read `again` or first.
+function shown(json, again) {
+  told = json;
+  const drawn = json.state === "drawn";
+  const next = drawn && place.view === "contract" ? model.read(json) : null;
+  if (next && !next.modelled && !next.pattern) x = null;
+  else x = next;
+  const over = place.view !== "list";
+  document.title = json[place.view]?.title ?? json.name ?? "Map";
+  main.classList.toggle("cut", over);
+  below.hidden = !over;
+  at("sizer").hidden = !over;
+  at("doc").hidden = !x;
+  lowbar.hidden = !over || Boolean(x);
+  said.hidden = drawn || !over;
+  for (const [view, one] of Object.entries(PLAIN)) if (x || !drawn || view !== place.view) one.hide();
+  if (!over) {
+    if (json.state !== "listed") fill(at("ls"), list.note(json, place));
+  } else if (!drawn) {
+    at("title").textContent = "";
+    fill(said, list.note(json, place));
+  } else if (x) {
+    if (!again) {
+      leading = true;
+      forgetChosen();
+      folds.forget();
+      Object.assign(now, choose(place.at));
+      if (now.pair) now.tab = "model";
+    }
+    drawDoc();
+    if (!again && now.pair) reveal(now.pair);
+    if (!again && now.tab === "scene") revealScene();
+  } else {
+    hover.over(null);
+    PLAIN[place.view].shown(json, place.at, again);
+  }
+  if (!x) hover.over(null);
+  // The project is drawn closed at the top, and a contract is on what is
+  // in it.
+  if (x && !again && map.there) {
+    map.whole();
+    if (canvas.view.stack.length < 2 && canvas.canOpen(canvas.center())) canvas.whenStill(() => canvas.goTo(canvas.center()));
+  }
+  pull();
+  side();
+  crumb();
+  arrived();
+}
+
+// Nothing is over the map.
+function cleared() {
+  told = null;
+  x = null;
+  document.title = "Map";
+  main.classList.remove("cut");
+  for (const id of ["below", "sizer", "doc"]) at(id).hidden = true;
+  for (const one of Object.values(PLAIN)) one.hide();
+  hover.over(null);
+  pull();
+  side();
+  crumb();
+}
+
+let crumb = () => {};
+/// Has `hook` draw the bar anew, as what is open changes.
+export const onTitle = (hook) => (crumb = hook);
+/// The title of what is open over the map, if something is.
+export const title = () => (place && place.view !== "list" ? (told?.[place.view]?.title ?? place.name) : null);
+
+// What the list says: on its button, on the map, and with no map, in
+// place of it.
+function drawList() {
+  const { any, broken, says } = list.summary(listed);
+  button.hidden = !any;
+  button.textContent = says;
+  button.classList.toggle("bad", broken);
+  bare();
+  side();
+}
+function bare() {
+  const none = map.none && list.summary(listed ?? {}).any;
+  main.classList.toggle("nomap", Boolean(none));
+  if (none && !place) history.replaceState(null, "", LIST);
+  if (none && !place) go();
+}
+
+// How many contracts broken each part of the map has a part in.
+function marks() {
+  const counts = {};
+  for (const one of all) {
+    if (!one || !one.properties.some(({ status }) => status === "broken")) continue;
+    const ids = new Set(seats.touched(one).map(canvas.nodeOf).filter(Boolean).flatMap(canvas.chain));
+    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
+  }
+  canvas.view.broken = counts;
+}
+
+// Reads every contract that the list has, as the list changes.
+async function readAll() {
+  const names = (listed.contracts ?? []).filter((one) => one.state === "reads").map((one) => one.name);
+  const next = [];
+  for (const name of names) {
+    const { json } = await reader.read({ view: "contract", name });
+    next.push(json.state === "drawn" ? model.read(json) : null);
+  }
+  all = next;
+  marks();
+  canvas.draw();
+  side();
+}
+
+let asks = 0;
+async function load() {
+  const ask = ++asks;
+  const asked = place;
+  const list0 = await reader.read({ view: "list", name: null });
+  at("stale").hidden = list0.answered;
+  const listNew = list0.fresh || !listed;
+  if (list0.json.state === "listed") {
+    listed = list0.json;
+    if (listNew) drawList();
+  }
+  if (ask === asks && asked && asked === place) {
+    if (asked.view === "list") {
+      if (listNew || !told) shown(list0.json, Boolean(told));
+    } else {
+      const { json, fresh } = await reader.read(asked);
+      if (ask !== asks || asked !== place) return;
+      const was = told;
+      if (fresh || !was) shown(json, was?.state === "drawn" && json.state === "drawn");
+    }
+  }
+  if (listNew && listed) await readAll();
+}
+
+/// Goes where the hash says, as it changes: whether it is of what stands
+/// over the map.
+export function go() {
+  const next = parsed(location.hash);
+  const same = next && place && next.view === place.view && next.name === place.name;
+  place = next;
+  beside = false;
+  if (next && unlisted()) canvas.draw();
+  if (!next) {
+    cleared();
+    bare();
+    return Boolean(place);
+  }
+  if (x && pinnedThere()) letGo();
+  if (same && told) {
+    if (x) {
+      change({ pair: null, setting: null, ...choose(next.at) });
+      if (now.pair) reveal(now.pair);
+      lead();
+    }
+    else if (told.state === "drawn" && next.view !== "list") PLAIN[next.view].go(next.at);
+    return true;
+  }
+  told = null;
+  for (const one of Object.values(PLAIN)) one.forget();
+  doc.forget();
+  const last = reader.last(next);
+  if (last && last.state !== "listed") shown(last, false);
+  load();
+  return true;
+}
+
+/// Takes the map as it is drawn anew: whether it is `there`, or the
+/// project has `none` at all.
+export function onMap({ json, there, none }) {
+  map = { ...map, there, none };
+  seats.setSeats(there ? json : null);
+  marks();
+  bare();
+  if (x) {
+    pull();
+    drawDoc();
+  }
+  side();
+}
+
+canvas.afterRender(side);
+canvas.whenPointed(hover.fromMap);
+onTurn(() => {
+  if (x) drawDoc();
+  side();
+});
+// Takes a list away; lets go of a pair or a setting, with what of the map
+// it chose; and then closes what is open.
+canvas.onEscape((event) => {
+  if (unlisted()) {
+    canvas.render();
+    return true;
+  }
+  if (beside) {
+    shut();
+    return true;
+  }
+  if (x && (now.pair || now.setting) && (!chosen() || pinnedThere())) {
+    unpin();
+    return true;
+  }
+  if (!place || chosen()) return false;
+  if (x) {
+    close();
+  } else if (told?.state !== "drawn" || place.view === "list" || !PLAIN[place.view].key(event)) close();
+  return true;
+});
+addEventListener("keydown", (event) => {
+  if (event.key === "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (place?.view === "trace" && told?.state === "drawn") trace.key(event);
+});
+
+button.addEventListener("click", () => {
+  if (button.classList.contains("on") && (beside || place.view === "list")) return shut();
+  unlisted();
+  if (place && (x || narrow())) beside = true;
+  else if (place?.view !== "list") location.hash = LIST;
+  letGo();
+});
+at("lowclose").addEventListener("click", close);
+for (const one of document.querySelectorAll("[data-stays]"))
+  one.addEventListener("click", () => {
+    stays = one.dataset.stays === "true";
+    for (const each of document.querySelectorAll("[data-stays]")) each.setAttribute("aria-pressed", String(each === one));
+    pull();
+  });
+
+async function follow() {
+  try {
+    if (!document.hidden) await load();
+  } catch (error) {
+    // What breaks drawing one answer does not stop the page reading the next.
+    console.error(error);
+  }
+  setTimeout(follow, EVERY);
+}
+follow();

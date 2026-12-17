@@ -10,7 +10,7 @@
 // coxd words each row and says which count is off. What is worked out
 // here is only where a row is drawn, from its kind.
 
-import { el } from "./detail.js";
+import { el } from "../plain/detail.js";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -79,7 +79,7 @@ export function figure(told, { caption = [], chip, pick, rules = false } = {}) {
     made.type = "button";
     made.dataset.since = since ?? step;
     made.dataset.step = step;
-    made.setAttribute("aria-label", since ? `Steps ${since} to ${step}` : `Step ${step}`);
+    made.setAttribute("aria-label", since ? `手順 ${since}〜${step}` : `手順 ${step}`);
     made.addEventListener("click", () => pick(step));
     return made;
   };
@@ -93,7 +93,7 @@ export function figure(told, { caption = [], chip, pick, rules = false } = {}) {
         "div",
         "",
         el("p", "", ...say(event.says)),
-        event.why ? el("p", "why", el("b", "", event.label ?? "Why"), el("span", "", ...say(event.why))) : null,
+        event.why ? el("p", "why", el("b", "", event.label ?? "理由"), el("span", "", ...say(event.why))) : null,
         event.counts?.length ? counts(event.counts) : null,
       ),
     );
@@ -103,9 +103,9 @@ export function figure(told, { caption = [], chip, pick, rules = false } = {}) {
     return el(
       "div",
       "server fork",
-      el("h4", "", "By the contract rules"),
+      el("h4", "", "契約のルール"),
       card("card expected", event.expected, number(event, false)),
-      el("h4", event.over ? "bad" : "", "What the real code did"),
+      el("h4", event.over ? "bad" : "", "実コードの動作"),
       card("card", event, number(event)),
     );
   };
@@ -142,7 +142,7 @@ export function figure(told, { caption = [], chip, pick, rules = false } = {}) {
     "figure",
     `figure${rules ? " rules" : ""}`,
     caption.length ? el("figcaption", "", ...caption) : null,
-    el("div", "flow", el("div", "r ends", el("b", "client", told.client), el("span", "network", "network"), el("b", "server", told.server)), ...rows),
+    el("div", "flow", el("div", "r ends", el("b", "client", told.client), el("span", "network", "ネットワーク"), el("b", "server", told.server)), ...rows),
     el(
       "dl",
       "ended",

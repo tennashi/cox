@@ -1,4 +1,4 @@
-//! A trace as the Contracts page draws it, [`Trace`], and as a file of any
+//! A trace as the Map page draws it, [`Trace`], and as a file of any
 //! form is read before that, [`Sheet`]: whole columns, with nothing
 //! worked out of them yet. [`finish`] alone works out what a cell is
 //! against the truth, what changed, what is overdue, which steps' order
@@ -15,7 +15,7 @@ use crate::pattern;
 use crate::refs::{Atlas, Ref};
 pub use crate::refs::{Link, Place};
 
-/// A trace as the Contracts page draws it, whatever file it was read from:
+/// A trace as the Map page draws it, whatever file it was read from:
 /// steps as columns, from the start, step 0; bands of rows, each with a
 /// cell per step that says already what it is; and the messages between
 /// the lanes. The page lays it out and draws it, and judges nothing.

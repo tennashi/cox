@@ -491,7 +491,7 @@ impl Stage {
 
     /// Shows the trace of the project named `trace`, at `step`, a step's
     /// number, or as the page opens it when none, as the agent asks: on
-    /// the Contracts page's tab, or a new one, with the keyboard in it.
+    /// the Map page's tab, or a new one, with the keyboard in it.
     pub(super) fn show_trace_at(
         &mut self,
         trace: &str,
@@ -499,12 +499,12 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_plugin("contract", &trace_fragment(trace, step), window, cx);
+        self.show_plugin("map", &trace_fragment(trace, step), window, cx);
     }
 
     /// Shows the contract of the project named `contract`, `at` an
     /// item's id, a situation or a cell, or at its top when none, as the
-    /// agent asks: on the Contracts page's tab, or a new one, with the
+    /// agent asks: on the Map page's tab, or a new one, with the
     /// keyboard in it.
     pub(super) fn show_contract_at(
         &mut self,
@@ -513,7 +513,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_plugin("contract", &contract_fragment(contract, at), window, cx);
+        self.show_plugin("map", &contract_fragment(contract, at), window, cx);
     }
 }
 
@@ -524,13 +524,10 @@ pub const ACTIVITY_URL: &str = "cox://activity/";
 /// The pages a link to opens on the tab that shows the page, wherever it
 /// has gone, which goes to the link's hash (see [`Stage::show_plugin`]):
 /// those that are opened at a place by their hash.
-const HASHED: &[&str] = &["map", "contract"];
+const HASHED: &[&str] = &["map"];
 
 /// The address of the Map page.
 const MAP_URL: &str = "cox://map/";
-
-/// The address of the Contracts page.
-const CONTRACT_URL: &str = "cox://contract/";
 
 /// The address of the Map page open at the map `map`, or the project's
 /// first, `at`, as the agent showed it (see [`map_fragment`]).
@@ -552,44 +549,45 @@ pub(super) fn page_linked(url: &str) -> Option<(&'static str, String)> {
     })
 }
 
-/// The address of the Contracts page open at the trace `trace`, at `step`,
+/// The address of the Map page open at the trace `trace`, at `step`,
 /// as the agent showed it (see [`trace_fragment`]).
 #[must_use]
 pub fn trace_url(trace: &str, step: Option<usize>) -> String {
-    format!("{CONTRACT_URL}{}", trace_fragment(trace, step))
+    format!("{MAP_URL}{}", trace_fragment(trace, step))
 }
 
-/// The hash of the Contracts page open at the trace `trace`, its name
-/// written as [`percent_encoded`] says, at `step`: `#trace/outage:5`, or
-/// `#trace/order%2Fnormal` where the page chooses the step, the verdict's
-/// or else the start. The `/` after `trace` is in no contract's hash, so
-/// the two are told apart.
+/// The hash of the Map page open at the trace `trace`, its name
+/// written as [`percent_encoded`] says, at `step`: `#/trace/outage:5`, or
+/// `#/trace/order%2Fnormal` where the page chooses the step, the verdict's
+/// or else the start. No map's hash starts with `/`, so the two are told
+/// apart.
 fn trace_fragment(trace: &str, step: Option<usize>) -> String {
     let trace = percent_encoded(trace);
     match step {
-        Some(step) => format!("#trace/{trace}:{step}"),
-        None => format!("#trace/{trace}"),
+        Some(step) => format!("#/trace/{trace}:{step}"),
+        None => format!("#/trace/{trace}"),
     }
 }
 
-/// The address of the Contracts page open at the contract `contract`,
+/// The address of the Map page open at the contract `contract`,
 /// `at` what the agent named there, as it showed it (see
 /// [`contract_fragment`]).
 #[must_use]
 pub fn contract_url(contract: &str, at: Option<&str>) -> String {
-    format!("{CONTRACT_URL}{}", contract_fragment(contract, at))
+    format!("{MAP_URL}{}", contract_fragment(contract, at))
 }
 
-/// The hash of the Contracts page open at the contract `contract`, `at`
+/// The hash of the Map page open at the contract `contract`, `at`
 /// an item's id, a situation or a cell, each written as
 /// [`percent_encoded`] says, as a repository's contract and a cell have
-/// a `/` in them: `#order:retry-after-commit`,
-/// `#shop%2Forder:placed%2Funknown%2Fretry`, or `#order` for its top.
+/// a `/` in them: `#/contract/order:retry-after-commit`,
+/// `#/contract/shop%2Forder:placed%2Funknown%2Fretry`, or
+/// `#/contract/order` for its top.
 fn contract_fragment(contract: &str, at: Option<&str>) -> String {
     let contract = percent_encoded(contract);
     match at {
-        Some(at) => format!("#{contract}:{}", percent_encoded(at)),
-        None => format!("#{contract}"),
+        Some(at) => format!("#/contract/{contract}:{}", percent_encoded(at)),
+        None => format!("#/contract/{contract}"),
     }
 }
 
@@ -733,69 +731,62 @@ mod tests {
     }
 
     #[test]
-    fn the_contracts_page_is_opened_at_a_trace_by_its_name_and_a_step() {
-        assert_eq!(
-            trace_url("outage", Some(5)),
-            "cox://contract/#trace/outage:5"
-        );
-        assert_eq!(
-            trace_url("outage", Some(0)),
-            "cox://contract/#trace/outage:0"
-        );
+    fn the_map_page_is_opened_at_a_trace_by_its_name_and_a_step() {
+        assert_eq!(trace_url("outage", Some(5)), "cox://map/#/trace/outage:5");
+        assert_eq!(trace_url("outage", Some(0)), "cox://map/#/trace/outage:0");
         // One that does not read has no step: the page shows its problems.
-        assert_eq!(trace_url("outage", None), "cox://contract/#trace/outage");
+        assert_eq!(trace_url("outage", None), "cox://map/#/trace/outage");
         // A run is named after its contract.
         let url = trace_url("order/lost", Some(12));
-        assert_eq!(url, "cox://contract/#trace/order%2Flost:12");
+        assert_eq!(url, "cox://map/#/trace/order%2Flost:12");
         // A row of the conversation opens on the tab that shows the page,
         // though a file's link reads it too.
-        let at_trace = ("contract", "#trace/order%2Flost:12".to_owned());
-        assert_eq!(page_linked(&url), Some(at_trace.clone()));
+        let at_trace = ("map", "#/trace/order%2Flost:12".to_owned());
+        assert_eq!(page_linked(&url), Some(at_trace));
         assert!(crate::ui::markdown::file_link(&url).is_some());
     }
 
     #[test]
-    fn a_link_to_the_traces_page_cox_had_opens_the_trace_on_the_contracts_page() {
-        let at_trace = |fragment: &str| Some(("contract", fragment.to_owned()));
-        assert_eq!(
-            page_linked("cox://trace/#order%2Flost:12"),
-            at_trace("#trace/order%2Flost:12")
-        );
-        assert_eq!(
-            page_linked("cox://trace/#outage"),
-            at_trace("#trace/outage")
-        );
-        assert_eq!(page_linked("cox://trace/#"), at_trace(""));
-        assert_eq!(page_linked("cox://trace/"), at_trace(""));
-        assert_eq!(page_linked("cox://trace/app.js"), None);
-    }
-
-    #[test]
-    fn the_contracts_page_is_opened_at_a_contract_by_its_name_and_an_item() {
+    fn the_map_page_is_opened_at_a_contract_by_its_name_and_an_item() {
         assert_eq!(
             contract_url("order", Some("retry-after-commit")),
-            "cox://contract/#order:retry-after-commit"
+            "cox://map/#/contract/order:retry-after-commit"
         );
         // One shown at its top, and one that does not read.
-        assert_eq!(contract_url("order", None), "cox://contract/#order");
+        assert_eq!(contract_url("order", None), "cox://map/#/contract/order");
         // A repository's contract, at a cell: the `/` of each is the
         // name's and the cell's own, and the `:` between them the hash's.
         let url = contract_url("shop/order", Some("placed/unknown/retry"));
-        assert_eq!(url, "cox://contract/#shop%2Forder:placed%2Funknown%2Fretry");
-        assert_eq!(
-            page_linked(&url),
-            Some((
-                "contract",
-                "#shop%2Forder:placed%2Funknown%2Fretry".to_owned()
-            ))
-        );
+        let fragment = "#/contract/shop%2Forder:placed%2Funknown%2Fretry";
+        assert_eq!(url, format!("cox://map/{fragment}"));
+        assert_eq!(page_linked(&url), Some(("map", fragment.to_owned())));
         assert!(crate::ui::markdown::file_link(&url).is_some());
-        assert_eq!(
-            page_linked("cox://contract/"),
-            Some(("contract", String::new()))
-        );
+    }
+
+    #[test]
+    fn a_link_to_the_contracts_and_the_traces_page_cox_had_opens_the_map_page_there() {
+        for (url, fragment) in [
+            ("cox://contract/", "#/contracts"),
+            ("cox://contract/#", "#/contracts"),
+            ("cox://contract/#order", "#/contract/order"),
+            (
+                "cox://contract/#shop%2Forder:placed%2Funknown%2Fretry",
+                "#/contract/shop%2Forder:placed%2Funknown%2Fretry",
+            ),
+            ("cox://contract/#trace/outage:5", "#/trace/outage:5"),
+            ("cox://trace/", "#/contracts"),
+            ("cox://trace/#", "#/contracts"),
+            ("cox://trace/#order%2Flost:12", "#/trace/order%2Flost:12"),
+        ] {
+            assert_eq!(
+                page_linked(url),
+                Some(("map", fragment.to_owned())),
+                "{url}"
+            );
+        }
         assert_eq!(page_linked("cox://contract/app.js"), None);
         assert_eq!(page_linked("cox://contracts/#order"), None);
+        assert_eq!(page_linked("cox://trace/app.js"), None);
     }
 
     #[test]

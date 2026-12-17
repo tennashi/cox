@@ -1,9 +1,11 @@
 // A contract, as what needs attention of it, what it protects and how
 // each case came out, how it is formalised, and what backs that, as coxd
 // reads it from its folder; with its runs at the end. Nothing of it is
-// judged here. A contract of a pattern has a page of its own, in
-// pattern.js, which shows what is chosen in its place, not in a panel.
+// judged here. What a contract says by a pattern and a model is drawn by
+// `contract/`.
 
+import { settle } from "../place.js";
+import { below } from "../wide.js";
 import * as backing from "./backing.js";
 import * as conclusion from "./conclusion.js";
 import * as detail from "./detail.js";
@@ -11,8 +13,6 @@ import * as folds from "./folds.js";
 import * as formal from "./formal.js";
 import { invariants } from "./items.js";
 import * as matrix from "./matrix.js";
-import * as pattern from "./pattern.js";
-import { settle } from "./place.js";
 import * as recovery from "./recovery.js";
 import * as runs from "./runs.js";
 
@@ -22,14 +22,11 @@ const sheet = document.getElementById("sheet");
 const pane = document.getElementById("detail");
 // Not wide enough for the panel beside the contract: it goes under the
 // part that holds what is chosen.
-const under = matchMedia("(max-width: 1040px)");
+const under = below(1040);
 
 // The contract shown, as coxd told it, and what is chosen of it.
 let told = null;
 let chosenAt = null;
-// Where a variable of a pattern's contract was gone to from, to go back
-// to.
-let from = null;
 
 // Marks what is chosen wherever the contract draws it, and the cells the
 // same rule decides.
@@ -82,8 +79,6 @@ function reveal() {
   one.scrollIntoView({ block: centered ? "center" : "nearest", inline: "nearest" });
 }
 
-const ofPattern = () => Boolean(told?.contract?.pattern);
-
 // Chooses what `at` names, or nothing. `look` brings it into view, for a
 // choice made anywhere but on it; the panel at the bottom of a narrow page
 // is not to cover it either.
@@ -92,53 +87,12 @@ function choose(at, look) {
   const before = pane.contains(document.activeElement) ? chosen() : null;
   chosenAt = at || null;
   settle("contract", told.name, chosenAt);
-  if (ofPattern()) {
-    pattern.open(told, chosenAt);
-    redraw(told);
-    if (look) pattern.reveal(sheet, told, chosenAt);
-    return;
-  }
   mark(detail.show(told, chosenAt));
   pane.scrollTop = 0;
   seat();
   if (chosenAt && (look || under.matches)) reveal();
   // The focus does not go with the panel.
   if (!chosenAt && before) (before.matches("button") ? before : before.querySelector("button"))?.focus();
-}
-
-// The page's two widths scroll by different elements.
-const scroller = () => (under.matches ? contractAt : scroll);
-
-// A press on the page of a pattern's contract, on something to choose or
-// on a run to draw.
-function press(one) {
-  const { at, run, of } = one.dataset;
-  if (run) {
-    pattern.pick(of, run);
-    redraw(told);
-  } else if (one.getAttribute("aria-expanded") === "true") {
-    pattern.shut(told, at);
-    choose(null, false);
-  } else {
-    const variable = one.matches("[data-var]");
-    from = variable ? { at: chosenAt, top: scroller().scrollTop, focus: focused() } : null;
-    choose(at, variable || one.matches(".jump"));
-  }
-}
-
-// Leaves what is chosen of a pattern's contract: a variable for where it
-// was gone to from, and a property shut.
-function leave() {
-  const back = from;
-  from = null;
-  const variable = chosenAt.startsWith("world.");
-  const left = chosenAt;
-  pattern.shut(told, left);
-  choose(variable && back ? back.at : null, false);
-  if (variable && back) {
-    scroller().scrollTop = back.top;
-    back.focus?.();
-  } else pattern.rest(sheet, told, left);
 }
 
 function parts(json) {
@@ -176,20 +130,10 @@ function focused() {
 function redraw(json) {
   const refocus = focused();
   const keeps = (one) => one.dataset.keep;
-  const patterned = Boolean(json.contract.pattern);
   const scrolled = [scroll, contractAt, pane].map((one) => [one, one.scrollTop]);
   const within = new Map([...sheet.querySelectorAll("[data-keep]")].map((one) => [keeps(one), [one.scrollLeft, one.scrollTop]]));
-  sheet.classList.toggle("patterned", patterned);
-  // A pattern's contract says most of its page, in a language the page
-  // does not know.
-  sheet.lang = patterned ? "" : "en";
-  if (patterned) {
-    pane.hidden = true;
-    detail.fill(sheet, ...pattern.draw(json, chosenAt));
-  } else {
-    detail.fill(sheet, ...parts(json));
-    mark(detail.show(json, chosenAt));
-  }
+  detail.fill(sheet, ...parts(json));
+  mark(detail.show(json, chosenAt));
   seat();
   for (const one of sheet.querySelectorAll("[data-keep]")) {
     const [left, top] = within.get(keeps(one)) ?? [0, 0];
@@ -207,12 +151,10 @@ export function shown(json, at, again) {
   if (!again) chosenAt = at;
   contractAt.hidden = false;
   detail.bar(json.contract.title, [detail.el("code", "", json.name)]);
-  if (ofPattern() && !again) pattern.open(json, chosenAt, true);
   redraw(json);
   if (again) return;
   for (const one of [scroll, contractAt]) one.scrollTop = 0;
-  if (ofPattern()) pattern.reveal(sheet, json, chosenAt);
-  else reveal();
+  reveal();
 }
 
 export function hide() {
@@ -222,30 +164,25 @@ export function hide() {
 // Has nothing left of the contract shown, as another thing is asked for.
 export function forget() {
   told = null;
-  from = null;
   folds.forget();
   matrix.forget();
-  pattern.forget();
 }
 
 export const go = (at) => choose(at, true);
 
 contractAt.addEventListener("click", (event) => {
   if (event.target.closest("a")) return;
-  const to = event.target.closest("[data-at], [data-run]");
+  const to = event.target.closest("[data-at]");
   if (!to) return;
-  if (ofPattern()) {
-    press(to);
-    return;
-  }
   // What is chosen where it is drawn stays where it is; a name of it
   // elsewhere leads to it.
   const home = to.closest(":is(.rowi, .unk, .cell, .rowhead)");
   choose(to.dataset.at, home?.dataset.at !== to.dataset.at);
 });
 
+// Lets go of what is chosen; whether something was.
 export function key(event) {
-  if (event.key !== "Escape" || !told || !chosenAt) return;
-  if (ofPattern()) leave();
-  else choose(null, false);
+  if (event.key !== "Escape" || !told || !chosenAt) return false;
+  choose(null, false);
+  return true;
 }

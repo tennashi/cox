@@ -5,7 +5,7 @@
 
 import { count, el } from "./detail.js";
 import { fold, folds } from "./folds.js";
-import { hashOf } from "./place.js";
+import { hashOf } from "../place.js";
 import { VERDICTS, formWord, outOfDate, sourceWord, verdictChip } from "./step.js";
 
 // How a check that no longer stands is said in a word: the sentence is

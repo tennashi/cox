@@ -2117,19 +2117,6 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
     assert_eq!(summary.mutations.unwrap().killed, 1);
 }
 
-#[test]
-fn the_page_is_the_files_of_its_folder() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/contract");
-    let mut files: Vec<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    files.sort();
-    let mut page: Vec<&str> = PAGE.iter().map(|(file, _)| *file).collect();
-    page.sort_unstable();
-    assert_eq!(files, page);
-}
-
 /// Writes what the Contracts page is told of the fixtures, as JSON,
 /// into the folder `COX_CONTRACT_DUMP` names, for drawing the page with
 /// no Cox running:

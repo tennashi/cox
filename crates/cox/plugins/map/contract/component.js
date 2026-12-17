@@ -1,0 +1,192 @@
+// What a part of the map answers for: of a box that opens, its numbers
+// and a line for each box inside it; of one that does not, each property
+// it has a part in and how it is tried; of a state and a line, what they
+// are between. With a contract open, only what that one rests on comes
+// first, and the others are folded.
+
+import { canOpen, chain, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf } from "../canvas.js";
+import { h } from "../dom.js";
+import { driftIn } from "../drift.js";
+import { ICON } from "../icons.js";
+import { row as fold } from "../plain/folds.js";
+import { place } from "./chips.js";
+import { coded } from "./figure.js";
+import { resultOf } from "./model.js";
+import { property, unitsOf } from "./proof.js";
+import { toScene } from "./properties.js";
+import { keyOf, ofMutation, standing, within } from "./seats.js";
+import { row as settingRow } from "./settings.js";
+import { statusOf } from "./words.js";
+
+// Whether `id` is made of other boxes: what opens on its types alone is
+// told of as what does not open.
+const composed = (id) => canOpen(id) && partsOf(id).some((inner) => node(inner).kind !== "type");
+
+const aNode = (id) => ({ kind: "node", id });
+const named = (id) => place(aNode(id), node(id).name);
+const aState = (state) => place({ kind: "state", id: state.id }, state.name);
+
+function iconOf(id) {
+  const made = h("span.ic");
+  made.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${ICON[node(id).icon] ?? ICON[node(id).kind === "type" ? "braces" : "box"] ?? ""}</svg>`;
+  return made;
+}
+
+const part = (name, ...body) => {
+  const kept = body.flat(9).filter(Boolean);
+  return kept.length ? h("section.part", h("h3", name), kept) : null;
+};
+
+// The card of a contract: its title on top, and in it what is of it here.
+function card(x, open, ...body) {
+  const bad = x.properties.filter((one) => one.status === "broken").length;
+  const is = bad ? statusOf("broken") : x.properties.every((one) => one.status === "verified") ? statusOf("verified") : statusOf("partial");
+  return h(
+    "section.cgroup",
+    h("button.chead", { onclick: () => open(x) }, h("span.kind1", "契約"), h("b", x.title), h(`span.res.t-${is.tone}`, h("i", is.glyph), ` ${bad ? `${is.word} ${bad} / ${x.properties.length}` : is.word}`)),
+    h("div.cbody", ...body),
+  );
+}
+
+const count = (n, word = "なし") => h(`span.num1${n ? "" : ".dim"}`, n ? `${n} 件` : word);
+function caught(mutations) {
+  if (!mutations.length) return h("span.num1.dim", "未実施");
+  const missed = mutations.filter((one) => resultOf(one) !== "killed").length;
+  return missed ? h("span.num1.t-bad", h("i", "✕"), ` ${missed} 件未検知`) : h("span.num1.t-ok", h("i", "✓"), " 検知");
+}
+
+// The boxes inside `id` the contract stands on, those in trouble first.
+const kidsOf = (x, id) =>
+  partsOf(id)
+    .map((kid) => ({ id: kid, at: standing(x, aNode(kid)) }))
+    .filter((kid) => kid.at.any)
+    .sort((a, b) => b.at.broken.length - a.at.broken.length);
+
+function table(x, kids) {
+  return h(
+    "div.inners",
+    h("div.inner1.heads1", h("span", `構成要素 ${kids.length} 件`), h("span", "契約テスト"), h("span", "単体テスト"), h("span", "検知確認")),
+    kids.map(({ id, at }) =>
+      h(
+        "div.inner1",
+        named(id),
+        count(at.scenes.size),
+        count(unitsOf(x, at.mutations).length),
+        caught(at.mutations),
+        at.broken.length ? h("small.t-bad", h("i", "✕"), ` 違反: ${[...new Set(at.broken.map(({ scene }) => scene.name))].join("、")}`) : null,
+      ),
+    ),
+  );
+}
+
+// Where in the box a property breaks.
+function brokenAt(one, kids) {
+  const at = kids.filter((kid) => kid.at.broken.some(({ property: of }) => of === one)).map((kid) => node(kid.id).name);
+  return at.length ? `違反箇所: ${at.join("、")}` : statusOf(one.status).word;
+}
+
+// A box that opens, under the contract `x`.
+const composite = (x, open, id, kids) =>
+  card(
+    x,
+    open,
+    h("h4", "守りたい性質 ", h("small", `${x.properties.length} 件`)),
+    h(
+      "ul.plist",
+      x.properties.map((one) => {
+        const is = statusOf(one.status);
+        return h("li", { "data-property": one.id }, h(`span.res.t-${is.tone}`, h("i", is.glyph)), h("span", h("button.link.plain", { onclick: () => toScene(one, null) }, ...coded(one.says)), h(`small.t-${is.tone}`, brokenAt(one, kids))));
+      }),
+    ),
+    table(x, kids),
+  );
+
+const tile = (tone, n, of, what, more = null) => h(`div.number.n-${tone}${n ? "" : ".zero"}`, h("span.count", n, h("small", ` / ${of}`)), h("span.what", what), more);
+
+// Two numbers of a box that opens: of the open contract, the boxes inside
+// that break it; of none, the contracts broken; and how many of the boxes
+// had a break noticed.
+function sums(x, all, id) {
+  const kids = x ? kidsOf(x, id).map((kid) => kid.id) : partsOf(id);
+  const of = x ? [x] : all;
+  const tries = (kid) => of.flatMap((one) => one.mutations.filter((mutation) => within(ofMutation(mutation) ?? { kind: "none" }, kid)));
+  const state = (kid) => {
+    const made = tries(kid);
+    return !made.length ? "" : made.every((one) => resultOf(one) === "killed") ? "ok" : "bad";
+  };
+  const states = kids.map(state).sort((a, b) => ["ok", "bad", ""].indexOf(a) - ["ok", "bad", ""].indexOf(b));
+  const bad = x ? kids.filter((kid) => standing(x, aNode(kid)).broken.length).length : all.filter((one) => one.properties.some(({ status }) => status === "broken")).length;
+  return h(
+    "div.numbers",
+    tile("bad", bad, x ? kids.length : all.length, x ? "違反の構成要素" : "違反の契約"),
+    tile(states.includes("bad") ? "bad" : "ok", states.filter((one) => one === "ok").length, kids.length, "検知確認済み", h("span.bar", { "aria-hidden": "true" }, states.map((one) => h(`i${one ? `.${one}` : ""}`)))),
+  );
+}
+
+// A box that does not open, under the contract `x`.
+function leaf(x, open, at) {
+  return card(x, open, h("h4", "関わる性質 ", h("small", `${at.properties.length} 件`)), at.properties.length ? at.properties.map((one) => property(x, one, at)) : h("p.dim", "なし"));
+}
+
+function rested(x, at) {
+  return at.settings.length ? part(h("span", "前提・設定 ", h("small", `${at.settings.length} 件`)), at.settings.map((one) => settingRow(x, one))) : null;
+}
+
+// What the map says `target` is tied to.
+function tied(target) {
+  if (target.kind === "state") {
+    const state = stateOf(target.id);
+    if (!state) return null;
+    return [part("保存場所", h("p.refs", named(state.node))), part("書き込み元", state.writers.length ? h("p.refs", [...new Set(state.writers.map((one) => one.box).filter(Boolean))].map(named)) : null)];
+  }
+  if (target.kind === "line") {
+    const where = [target.from, target.to].map(placeOf).map((id) => placesDrawn().find((one) => one.id === id)?.name ?? "—");
+    return [part("接続元と接続先", h("p.refs", named(target.from), "→", named(target.to))), where.some((one) => one !== "—") ? part("実行場所", h("p", where[0] === where[1] ? where[0] : where.join(" → "))) : null];
+  }
+  const held = statesDrawn().filter((state) => chain(state.node).includes(target.id));
+  const wrote = statesDrawn().filter((state) => state.writers.some((one) => one.box && chain(one.box).includes(target.id)));
+  const ties = tiesOf(target.id);
+  return [part("共有状態", held.length ? h("p.refs", held.map(aState)) : null), part("書き込み先", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("接続", ties.length ? h("p.refs", ties.map(named)) : null)];
+}
+
+function head(target, close) {
+  const id = target.kind === "node" ? target.id : null;
+  const name = id ? node(id).name : target.kind === "state" ? (stateOf(target.id)?.name ?? target.id) : (target.name ?? `${node(target.from).name} → ${node(target.to).name}`);
+  const where = id && placeOf(id);
+  return h(
+    "div.hd",
+    h("div.ttl", id ? iconOf(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "共有状態" : "接続"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "詳細を閉じる", onclick: close }, "×")),
+    id && node(id).says ? h("p.doc", node(id).says) : null,
+  );
+}
+
+/// What is told at `target`, with the contract `x` open, or none, of
+/// `all` those read; `open` opens one, and `close` lets go of the target.
+export function draw(target, x, all, { open, close }) {
+  const box = target.kind === "node" && composed(target.id) ? target.id : null;
+  const there = all.map((one) => ({ x: one, at: standing(one, target) })).filter(({ at }) => at.any);
+  const of = ({ x: one, at }) => (box ? composite(one, open, box, kidsOf(one, box)) : leaf(one, open, at));
+  const mine = x && there.find((one) => one.x.name === x.name);
+  const others = there.filter((one) => one !== mine);
+  const drift = target.kind === "node" ? driftIn(target.id) : 0;
+  const rest = box && x ? partsOf(box).filter((id) => !standing(x, aNode(id)).any) : [];
+  return [
+    head(target, close),
+    h(
+      "div.body",
+      box ? sums(x, there.map((one) => one.x), box) : null,
+      mine && !box ? rested(x, mine.at) : null,
+      mine ? of(mine) : x ? h("p.dim", "この契約には関わりません") : null,
+      mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "前提・設定"), h("small", `${mine.at.settings.length} 件`)], mine.at.settings.map((one) => settingRow(x, one))) : null,
+      rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "この契約に関わらない構成要素"), h("small", `${rest.length} 件`)], h("p.refs", rest.map(named))) : null,
+      others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "ほかの契約"), h("small", `${others.length} 件`)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "契約なし"),
+      target.kind === "node" && !x && !there.length ? part(box ? "構成要素" : "型", partsOf(target.id).length ? h("p.refs", partsOf(target.id).map(named)) : null) : null,
+      drift ? part("Drift", h("p.warnp", `${drift} 件`)) : null,
+      tied(target),
+    ),
+  ];
+}
+
+/// Whether anything is told at `target` besides what the map's own pane
+/// has of a type.
+export const told = (target, all) => all.some((one) => standing(one, target).any);
