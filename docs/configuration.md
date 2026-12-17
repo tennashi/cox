@@ -1841,6 +1841,14 @@ a trace bound to more than one contract which contract, and draws the
 verdict without its color. Check the trace again to renew
 it.
 
+When the contract of a [verification pattern](#verification-patterns)
+changed and a run of it did not, Cox judges the run again by the
+contract as it is now. While that comes to the same, the check stands:
+other words, or other `paths`, put no check out of date. Where it comes
+to something else, the check is out of date. The Contracts page then
+tells each record that says what the run no longer shows as out of
+date, and keeps the others.
+
 A history is what the real parts logged, taken in as a trace of Cox's
 own form. It is JSON Lines: one line is the header, the one with
 `actors`, and each other line is a step. The header of a run of a
@@ -2310,7 +2318,7 @@ Under it is a list of what to look at, in this order:
 | Could not tell | Records that say `inconclusive`. |
 | Tests let it pass | A mutation that survived. |
 | No way out | A situation whose outcome the asker cannot tell, with no way out, or with none within a deadline. |
-| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, a file that a contract of a pattern rests on and does not watch, and a map that is not drawn or not whole. |
+| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, a file that a contract of a pattern rests on and whose changes are not seen, and a map that is not drawn or not whole. |
 
 Next is what the contract protects and how each case came out: the
 invariants, the decision table and the ways out. "How this is
@@ -2453,7 +2461,12 @@ that says what it rests on:
 | `at` | The lines of the code it is read from, one place or a list of them: `code` as `src/orders/rules.ts:22-26`. With `has`, a text that those lines are to have, Cox tells when they no longer do. `"comment": true` says that the ground is a comment, which no test holds to what the code does. |
 
 A file that a contract rests on and does not watch, through `paths`,
-is told too: a change to it would make nothing out of date.
+is told too: a change to it would make nothing out of date. No path of
+`paths` watches a file outside the repository the contract is measured
+in, as the code of a client that has a repository of its own: a record
+names a commit of the one repository alone. Give such a place a `has`.
+Cox then tells once its lines no longer have that text, and sees no
+other change of the file.
 
 | Fault | What happens |
 | --- | --- |
@@ -2669,7 +2682,9 @@ each a link to its scenario with what to do there in a few words, come:
 - "The world outside and the mechanism": each switch of `world` with the
   value it has, the values it can have, the lines of code it was read
   from as they are now, and whether a change of them is noticed. `Not
-  watched` is a file that no path of `paths` has, `No source` a switch
+  watched` is a file that no path of `paths` has, or one outside the
+  repository the contract is measured in, `Watched by its text` such a
+  file whose lines are held to their `has`, and `No source` a switch
   with no `at`.
 - "What was run", from `grounding.ran_with`.
 - "All checks", a row for each scenario with its test, its mutations and

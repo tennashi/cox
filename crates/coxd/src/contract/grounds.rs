@@ -172,6 +172,13 @@ pub enum Watched {
     /// stale.
     Watched,
     NotWatched,
+    /// It is not in the repository the contract is measured in, whose
+    /// commits are all that evidence is told fresh by: no path the
+    /// contract watches could have it.
+    Outside,
+    /// It is as [`Self::Outside`], and the contract names a text its lines
+    /// have: a change that takes the text away is seen, and no other.
+    ByText,
     /// It is a comment, which no run follows.
     Comment,
     /// The contract is measured in no repository.
@@ -186,7 +193,9 @@ impl Watched {
     pub(crate) fn of(all: &[Rests]) -> Self {
         let order = [
             Self::NotWatched,
+            Self::Outside,
             Self::Unknown,
+            Self::ByText,
             Self::Watched,
             Self::Comment,
         ];
@@ -217,7 +226,9 @@ pub(super) fn rests(
             _ if ground.comment => Watched::Comment,
             Measured::Nowhere { .. } => Watched::Unknown,
             Measured::In(_) if watch.has(Item::Invariant(0), &ground.file) => Watched::Watched,
-            Measured::In(_) => Watched::NotWatched,
+            Measured::In(_) if watch.may_have(&ground.file) => Watched::NotWatched,
+            Measured::In(_) if ground.has.is_some() => Watched::ByText,
+            Measured::In(_) => Watched::Outside,
         },
         excerpt: excerpt(ground, places),
     }

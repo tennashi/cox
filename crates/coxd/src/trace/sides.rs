@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::checked::{Check, Stands, contract_href};
 use super::drawn::{Judged, Sheet, Source};
 use crate::contract::OfPattern;
-use crate::pattern::{self, By, Figure, Met, Pattern, Search, Under};
+use crate::pattern::{self, By, Checking, Figure, Met, Pattern, Search, Under};
 
 /// A contract of a pattern, with everything a run of it was of.
 #[derive(Debug, PartialEq, Serialize)]
@@ -128,6 +128,7 @@ impl OfSide {
 pub(super) struct Ran {
     pub on: Which,
     by: By,
+    checking: Checking,
     told: pattern::Told,
     figures: Vec<Figure>,
     run: OfSide,
@@ -139,7 +140,12 @@ impl Ran {
     pub fn of(name: &str, sheet: &Sheet, check: Option<&Check>) -> Option<Self> {
         let drawn = sheet.pattern.as_ref()?;
         let own = sheet.verdict.as_ref().map(|verdict| verdict.is);
-        let stands = check.is_none_or(|check| check.stands == Stands::Current);
+        let checking = match check.map(|check| &check.stands) {
+            None | Some(Stands::Current) => Checking::Stands,
+            Some(Stands::Stale { trace: false, .. }) => Checking::Earlier,
+            Some(Stands::Stale { .. } | Stands::Unknown { .. }) => Checking::Gone,
+        };
+        let stands = checking == Checking::Stands;
         let checked = check.filter(|_| stands).and_then(|check| check.is);
         let (on, by) = match sheet.about.source {
             Some(Source::ModelCheck) => (Which::Model, By::Model(sheet.about.tool.clone())),
@@ -165,6 +171,7 @@ impl Ran {
                 },
             },
             by,
+            checking,
         })
     }
 
@@ -174,7 +181,7 @@ impl Ran {
             trace: self.run.trace,
             title: self.run.title,
             by: self.by,
-            stands: self.run.doubt != Some(Doubt::Check),
+            checking: self.checking,
             told: self.told,
             figures: self.figures,
         }

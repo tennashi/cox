@@ -360,10 +360,22 @@ impl Watch {
             .collect()
     }
 
+    /// `file`, as the contract names it, from the checkout's top, if it is
+    /// in the checkout.
+    fn within<'f>(&self, file: &'f str) -> Option<&'f str> {
+        self.paths.within(file.strip_prefix("./").unwrap_or(file))
+    }
+
+    /// Whether `file`, as the contract names it, is in the checkout, so
+    /// that a path of the contract's may have it watched.
+    pub fn may_have(&self, file: &str) -> bool {
+        self.within(file).is_some()
+    }
+
     /// Whether `item` watches `file`, as the contract names it.
     pub fn has(&self, item: Item, file: &str) -> bool {
-        let within = self.paths.within(file.strip_prefix("./").unwrap_or(file));
-        within.is_some_and(|file| self.of_item(item).any(|watched| under(file, watched)))
+        self.within(file)
+            .is_some_and(|file| self.of_item(item).any(|watched| under(file, watched)))
     }
 
     /// What `item` watches, from the checkout's top.
@@ -785,7 +797,9 @@ fn uncommitted(status: &str) -> BTreeSet<String> {
 
 impl Facts {
     /// How `record` stands, for the target `item`, named `id`, which
-    /// watches what `watch` says and is written now as `now`.
+    /// watches what `watch` says and is written now as `now`. A
+    /// record `undone` says what the contract no longer finds of its run:
+    /// a contract in no repository has no text of then to tell it by.
     pub fn of(
         &self,
         record: &Record,
@@ -793,6 +807,7 @@ impl Facts {
         item: Item,
         id: &str,
         now: Option<&str>,
+        undone: bool,
     ) -> Fresh {
         let unknown = |why: String| Fresh::Unknown { why };
         if let Some(why) = &self.untold {
@@ -836,9 +851,8 @@ impl Facts {
             let (files, more) = named(dirty);
             why.push(Why::Uncommitted { files, more });
         }
-        if let Some(then) = &since.written
-            && then.get(id).map(String::as_str) != now
-        {
+        let written = since.written.as_ref();
+        if undone || written.is_some_and(|then| then.get(id).map(String::as_str) != now) {
             why.push(Why::Rewritten);
         }
         if !why.is_empty() {

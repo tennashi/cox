@@ -153,11 +153,24 @@ pub(crate) struct Ran {
     pub trace: String,
     pub title: String,
     pub by: By,
-    /// Neither it nor the contract changed after it was checked.
-    pub stands: bool,
+    pub checking: Checking,
     pub told: Told,
     /// The run under each property of the contract, in its order.
     pub figures: Vec<Figure>,
+}
+
+/// Whether what a run was found to be when it was checked is so still.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Checking {
+    /// The run is the one that was checked, and the contract finds the same
+    /// of it; or it was not checked, as the evidence tells.
+    Stands,
+    /// The contract changed since, and finds something else of it: each
+    /// record of it stands while the run shows that still ([`shows`]).
+    Earlier,
+    /// The run is another than the one checked, or what it was checked
+    /// against cannot be told.
+    Gone,
 }
 
 /// What made a run.
@@ -191,6 +204,17 @@ pub(crate) fn standings(
             of.standing()
         })
         .collect()
+}
+
+/// What `told`, a run of `declared`, shows of `target`: a property, or a
+/// property in one scenario; none of a scenario the run is not of.
+pub(crate) fn shows(declared: &Declared, told: &Told, target: &str) -> Option<Judged> {
+    let mut each = declared.properties.iter().zip(&told.each);
+    let (_, finding) = each.find(|(property, finding)| {
+        let scenario = finding.scenario.map(|one| property.target(one));
+        property.id == target || scenario.as_deref() == Some(target)
+    })?;
+    Some(finding.verdict.is)
 }
 
 /// What the rules of `declared` come to for its property at `place` in
@@ -300,7 +324,7 @@ impl<'s> Of<'s> {
             parts: ran.told.parts,
             evidence: match ran.by {
                 By::Hand => Proven::ByHand,
-                By::Model(_) | By::Code if !ran.stands => Proven::None,
+                By::Model(_) | By::Code if ran.checking == Checking::Gone => Proven::None,
                 By::Model(_) | By::Code => (self.recorded)(target, &ran.trace),
             },
         }

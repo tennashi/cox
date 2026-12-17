@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::pattern::{OfScenario, Standing, Status, of_code, of_model};
+use crate::trace::Stands;
 
 pub(super) const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 
@@ -255,6 +256,68 @@ fn a_run_verifies_once_it_is_checked_and_no_longer_once_the_code_changed() {
     assert_eq!(contract.headline.says, "Nothing is broken");
 }
 
+/// The check's file has the hash of the whole contract, and a run says
+/// the same of the code whatever else the contract says.
+#[test]
+fn a_run_stays_verified_while_the_contract_as_it_is_now_finds_the_same_of_it() {
+    let project = built(&keyed(), &keyed(), &[]);
+    let before = project.drawn("place-order");
+    let edit = |change: &dyn Fn(&mut Value)| {
+        project.write("contracts/place-order.json", &edited(&keyed(), change));
+    };
+    edit(&|contract| {
+        contract["about"] = json!("Said in other words.");
+        contract["paths"] = json!(["src/orders/", "src/web/"]);
+    });
+    let now = project.drawn("place-order");
+    assert_eq!(
+        standing(&project),
+        [
+            "no-duplicate-order Verified",
+            "no-dropped-order Verified",
+            "order-and-receipt-match Verified",
+        ]
+    );
+    assert_eq!(now.headline.says, before.headline.says);
+    let of_its_check = || match crate::trace::told(&project.0, "normal", None) {
+        crate::trace::Told::Drawn { trace, .. } => trace.check.unwrap().stands,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of_its_check(), Stands::Current);
+
+    // Two receipts are asked for now, and the runs made one: what they
+    // show of the other properties stays.
+    edit(&|contract| contract["invariants"][2]["times"] = json!(2));
+    let target = "order-and-receipt-match.normal";
+    let of_each: Vec<Status> = (properties(&project).iter())
+        .map(|property| property.status)
+        .collect();
+    assert_eq!(
+        of_each,
+        [Status::Verified, Status::Verified, Status::Broken]
+    );
+    let out_of_date = |target: &str| {
+        let contract = project.drawn("place-order");
+        let mut all = contract.invariants.iter();
+        all.find(|one| one.id == target).unwrap().proof.tally.stale
+    };
+    assert_eq!(out_of_date(target), 1);
+    assert_eq!(out_of_date("no-duplicate-order.request-lost"), 0);
+    assert!(matches!(of_its_check(), Stands::Stale { .. }));
+    for (name, _) in of_code(&keyed(), &keyed()) {
+        check(&project, &name);
+    }
+
+    // A check that found it broken, by a contract by which it holds now,
+    // which is written as it was at the record's commit.
+    edit(&|_| {});
+    let found = scenario(&project, target);
+    assert_eq!(
+        (found.status, found.made.as_deref()),
+        (Status::Stale, Some("1 order and 1 receipt email"))
+    );
+}
+
 /// What breaks a property in a scenario it is not tried with, or in
 /// several at once, is one more broken scenario of it.
 #[test]
@@ -486,6 +549,86 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
             "The code that the contract rests on is not as it says, for server.dedup.when."
         )),
         "{stale:?}"
+    );
+}
+
+/// A contract is measured in one repository: what it rests on in another
+/// is held to the text it names there, and no path of `paths` helps.
+#[test]
+fn the_code_a_contract_rests_on_in_another_repository_is_held_to_its_text_alone() {
+    let send = "directories/web/send.ts";
+    let of_shop = PLACE_ORDER.replace("src/orders/", "directories/shop/src/orders/");
+    let of_shop = edited(&of_shop, |contract| {
+        contract["repository"] = json!("shop");
+        contract["paths"].as_array_mut().unwrap().push(json!(send));
+    });
+    let rests = |timeout: Value| {
+        let retry = json!({ "code": format!("{send}:2"), "has": "retry: 0" });
+        turned(
+            &of_shop,
+            &[
+                ("/world/client/auto_retry", json!({ "is": 0, "at": retry })),
+                (
+                    "/world/client/timeout",
+                    json!({ "is": "10s", "at": timeout }),
+                ),
+            ],
+        )
+    };
+    let with_text = rests(json!({ "code": format!("{send}:1"), "has": "10_000" }));
+    let without = rests(json!({ "code": format!("{send}:1") }));
+    let project = Project::with(&[
+        ("contracts/place-order.json", &without),
+        (
+            "directories/shop/src/orders/service.ts",
+            &"a line\n".repeat(50),
+        ),
+        (
+            "directories/shop/src/orders/rules.ts",
+            "keeps: 30 s\nreplays: undelivered\n",
+        ),
+        (send, "timeout: 10_000\nretry: 0\n"),
+    ]);
+    for repository in ["directories/shop", "directories/web"] {
+        project.init(repository);
+        project.commit(repository);
+    }
+    let watch = |key: &str| {
+        let pattern = project.drawn("place-order").pattern.unwrap();
+        let mut switches =
+            (pattern.sheet.unwrap().page.world.into_iter()).flat_map(|one| one.switches);
+        switches.find(|switch| switch.key == key).unwrap().watch
+    };
+    let says = || -> Vec<String> {
+        let all = project.drawn("place-order").attention.into_iter();
+        all.filter(|one| !one.of.is_empty())
+            .map(|one| format!("{} {}", one.says, one.detail.unwrap_or_default()))
+            .collect()
+    };
+    assert_eq!(watch("client.auto_retry"), Some(Watched::ByText));
+    assert_eq!(watch("client.timeout"), Some(Watched::Outside));
+    assert_eq!(
+        says(),
+        [
+            "The contract rests on 1 file outside the repository it is measured in, so its changes \
+             are not seen. Beside each `at` in directories/web/send.ts, name a text of its lines \
+             in `has`, to be told once the text is gone."
+        ]
+    );
+
+    project.write("contracts/place-order.json", &with_text);
+    assert_eq!(watch("client.timeout"), Some(Watched::ByText));
+    assert_eq!(says(), Vec::<String>::new());
+
+    project.write(send, "timeout: 20_000\nretry: 0\n");
+    let [one] = &says()[..] else {
+        panic!("{:?}", says())
+    };
+    assert!(
+        one.starts_with(
+            "The code that the contract rests on is not as it says, for client.timeout."
+        ),
+        "{one}"
     );
 }
 

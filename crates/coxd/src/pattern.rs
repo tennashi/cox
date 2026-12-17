@@ -16,12 +16,13 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::contract::Rests;
+use crate::trace::Judged;
 
 #[cfg(test)]
 pub(crate) use self::idempotent_retry::tests::{lines, of_code, of_model};
 pub(crate) use self::idempotent_retry::{
-    Acts, By, Finds, Given, Ground, Itf, MODEL, Met, Ran, Recorded, STEPS, Search, Told, asks,
-    capitalized, is_helper, listed, made, tried,
+    Acts, By, Checking, Finds, Given, Ground, Itf, MODEL, Met, Ran, Recorded, STEPS, Search, Told,
+    asks, capitalized, is_helper, listed, made, tried,
 };
 pub use self::idempotent_retry::{
     Case, Drawn, Figure, Grounded, Model, Modelled, Mutated, OfCode, OfScenario, Page, Part,
@@ -100,6 +101,14 @@ impl Pattern {
             Self::IdempotentRetry(declared) => {
                 idempotent_retry::standings(declared, runs, recorded)
             }
+        }
+    }
+
+    /// What `told`, a run of the contract, shows of `target`, an invariant
+    /// of the contract it is expanded to; none of what it did not meet.
+    pub fn shows(&self, told: &Told, target: &str) -> Option<Judged> {
+        match self {
+            Self::IdempotentRetry(declared) => idempotent_retry::shows(declared, told, target),
         }
     }
 

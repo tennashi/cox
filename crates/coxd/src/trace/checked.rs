@@ -207,7 +207,9 @@ pub(crate) struct Met {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Stands {
-    /// The trace, its lens and the contract are as they were checked.
+    /// The trace, its lens and the contract are as they were checked, or
+    /// the trace is a run of a pattern, and the contract as it is now
+    /// finds the same of it.
     Current,
     /// One of them changed since.
     Stale {
@@ -428,6 +430,28 @@ pub(crate) struct Part<'c> {
 }
 
 impl Part<'_> {
+    /// Whether a check that came to `verdict`, `given` and `findings` says
+    /// the same of a run of a pattern, in whatever words: such a run shows
+    /// requests and ways out of no contract.
+    pub fn says_the_same(
+        &self,
+        verdict: &Said,
+        given: &[GivenJudged],
+        findings: &[Finding],
+    ) -> bool {
+        fn of_given(all: &[GivenJudged]) -> Vec<(&str, Judged, Option<usize>)> {
+            let all = all.iter();
+            all.map(|one| (one.invariant.as_str(), one.is, one.at))
+                .collect()
+        }
+        fn of_findings(all: &[Finding]) -> Vec<(FindingIs, Option<usize>)> {
+            all.iter().map(|one| (one.is, one.at)).collect()
+        }
+        (self.verdict.is, self.verdict.at) == (verdict.is, verdict.at)
+            && of_given(self.given) == of_given(given)
+            && of_findings(self.findings) == of_findings(findings)
+    }
+
     /// `says`, with whose binding it is of, of a trace bound more than
     /// once.
     fn says(&self, says: &str) -> String {

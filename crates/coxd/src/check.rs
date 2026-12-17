@@ -776,6 +776,21 @@ impl Found {
     }
 }
 
+/// Whether `observed`, a run of a pattern, judged by its contract as it is
+/// now comes to what `before` says. Nothing is written.
+pub(crate) fn comes_to(project: &Project, observed: &Observations, before: &Written) -> bool {
+    let Ok(contracts) = contracts(project, observed) else {
+        return false;
+    };
+    let Ok(walks) = contracts.judged(observed, &[]) else {
+        return false;
+    };
+    let parts = before.parts();
+    parts.len() == walks.len()
+        && (parts.iter().zip(&walks))
+            .all(|(part, walk)| part.says_the_same(&walk.verdict, &walk.given, &walk.findings))
+}
+
 /// Writes a mutation's result into the evidence of `asked.contract`, at
 /// the commit checked out where the contract is measured.
 ///
