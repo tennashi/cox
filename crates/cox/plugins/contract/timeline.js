@@ -7,7 +7,8 @@
 // it `changed`, or where its `status` or `overdue` is not the cell
 // before's: that is the only comparison made here.
 
-import { MARKS, STATUS, el, markGlyph, markWord, named, runText, sentence, timed } from "./detail.js";
+import { el } from "./detail.js";
+import { MARKS, STATUS, markGlyph, markWord, named, runText, sentence, timed } from "./step.js";
 
 const scroller = document.getElementById("tl");
 const SVG = "http://www.w3.org/2000/svg";
@@ -295,6 +296,14 @@ export function draw(next) {
     grid.append(...band(of, steps));
   }
   select(Math.min(chosen, steps.length - 1), true);
+}
+
+// Has nothing drawn while the page shows something else, whose style sheet
+// has none of the sizes.
+export function clear() {
+  trace = null;
+  grid = null;
+  scroller.replaceChildren();
 }
 
 export function select(n, atOnce = false) {

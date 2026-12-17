@@ -501,10 +501,6 @@ impl Property {
 }
 
 impl Declared {
-    pub fn title(&self) -> Option<&str> {
-        self.whole.title.as_deref()
-    }
-
     /// The Map its parts are on, if it names one.
     pub fn map(&self) -> Option<&str> {
         self.whole.map.as_deref()

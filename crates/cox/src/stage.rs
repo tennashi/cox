@@ -425,7 +425,7 @@ impl Stage {
                 // A page of a plugin Cox no longer has does not open again.
                 KeptTab::Page { url, .. } if plugins::gone(&url) => {}
                 KeptTab::Page { url, .. } => {
-                    stage.open_tab(&url, show, window, cx);
+                    stage.open_tab(&plugins::moved(&url), show, window, cx);
                 }
                 KeptTab::Markdown { path } => {
                     // What the file says now; the tab says so if it cannot
@@ -978,7 +978,7 @@ impl Stage {
                 // to the place the link names: a link to it from
                 // another of them opens no second one.
                 Opens::Tab(url) => match links::page_linked(url) {
-                    Some((page, fragment)) => stage.show_plugin(page, fragment, window, cx),
+                    Some((page, fragment)) => stage.show_plugin(page, &fragment, window, cx),
                     None => {
                         stage.open_tab(url, true, window, cx);
                     }

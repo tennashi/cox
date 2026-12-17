@@ -2665,17 +2665,16 @@ function openMap(shown, whose = `kept=${chat.kept}`) {
   openFramed(mapShownName(shown), mapAddress(shown, whose));
 }
 
-// Where the phone shows the Traces page, beside its own, open at the trace
-// the agent showed, as the window's stage opens it: the trace's name,
-// encoded, then `:` and the step, unless the trace did not read; of the
-// project where the chat kept as `kept` works.
+// Where the phone shows the Contracts page, beside its own, open at the
+// trace the agent showed, as the window's stage opens it: `trace/` and the
+// trace's name, encoded, then `:` and the step, unless the trace did not
+// read; of the project where the chat kept as `kept` works.
 function traceAddress(shown, kept) {
   const step = shown.step == null ? "" : `:${shown.step}`;
-  return `/trace/?kept=${kept}#${encodeURIComponent(shown.trace)}${step}`;
+  return `/contract/?kept=${kept}#trace/${encodeURIComponent(shown.trace)}${step}`;
 }
 
-// Where the phone shows the Contracts page, likewise, open at the contract
-// the agent showed: its name, encoded, then `:` and the place of it the
+// The same, open at the contract the agent showed: its name, encoded, then `:` and the place of it the
 // agent named, encoded, as coxd keeps it, unless its top.
 function contractAddress(shown, kept) {
   const at = shown.at == null ? "" : `:${encodeURIComponent(shown.at)}`;

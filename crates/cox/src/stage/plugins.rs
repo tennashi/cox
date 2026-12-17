@@ -22,17 +22,17 @@
 //!   the detail of the type of that id alone. Asked with `?seen=<tag>`,
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]).
-//! - `cox://api/trace`: the traces of the project, in `traces` in its
-//!   folder and its repositories', each glanced at (see
-//!   [`coxd::trace::listed`]); and `cox://api/trace/<name>`, a trace, read
-//!   and drawn, or the problems of one that does not read. Asked with
+//! - `cox://api/trace/<name>`: a trace of the project, read and drawn, or
+//!   the problems of one that does not read. Asked with
 //!   `?seen=<tag>`, the tag of the trace the page has, it tells the trace
 //!   again only once its file, its lens or a map changed (see
 //!   [`coxd::trace::told`]).
 //! - `cox://api/contract`: the contracts of the project, in `contracts`
-//!   in its folder and its repositories', each glanced at (see
+//!   in its folder and its repositories', and the traces that are no run
+//!   of one, in `traces`, each glanced at (see
 //!   [`coxd::contract::listed`]); and `cox://api/contract/<name>`, a
-//!   contract, read and drawn with its evidence, or the problems of one
+//!   contract, read and drawn with its evidence and its runs, or the
+//!   problems of one
 //!   that does not read. Asked with `?seen=<tag>`, the tag of the
 //!   contract the page has, it tells the contract again only once it,
 //!   its evidence, the code it watches or what coxd kept of the Map
@@ -104,6 +104,7 @@
 //! A plugin opens a file on a tab of the stage by going to
 //! `cox://open/<path>#L<line>`, as the Map plugin does for a box's code.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -128,6 +129,24 @@ type Files = &'static [(&'static str, &'static [u8])];
 /// now.
 const GONE: &[&str] = &["cox://commands/"];
 
+/// The address of the Traces page Cox had, whose traces the Contracts page
+/// shows now.
+const TRACES: &str = "cox://trace/";
+
+/// `url`, or where what it names is now: a trace on the Traces page Cox
+/// had, which a tab kept or a conversation may name, is on the Contracts
+/// page.
+#[must_use]
+pub fn moved(url: &str) -> Cow<'_, str> {
+    match url.strip_prefix(TRACES) {
+        Some("" | "#") => Cow::Borrowed("cox://contract/"),
+        Some(rest) if rest.starts_with('#') => {
+            Cow::Owned(format!("cox://contract/#trace/{}", &rest[1..]))
+        }
+        _ => Cow::Borrowed(url),
+    }
+}
+
 /// Whether `url` is of a page of a plugin Cox had built in and no longer
 /// has, which a tab kept of it does not open again.
 #[must_use]
@@ -135,7 +154,7 @@ pub fn gone(url: &str) -> bool {
     GONE.iter().any(|gone| url.starts_with(gone))
 }
 
-/// What is built into Cox at `cox://<name>/`: the Activity, Map, Traces,
+/// What is built into Cox at `cox://<name>/`: the Activity, Map,
 /// Contracts, Knowledge and Triggers plugins, with their files.
 const BUILT_IN: &[(&str, Files)] = &[
     (
@@ -154,7 +173,6 @@ const BUILT_IN: &[(&str, Files)] = &[
     ),
     // The phone serves the same files (see [`coxd::map::PAGE`]).
     ("map", coxd::map::PAGE),
-    ("trace", coxd::trace::PAGE),
     ("contract", coxd::contract::PAGE),
     (
         "wiki",
@@ -320,15 +338,11 @@ impl Plugins {
         }
         let json = match what {
             "map" => return self.map(rest, query),
+            "trace" if rest.is_empty() => return None,
             "trace" => {
                 let seen = seen(query);
-                let seen = seen.as_deref();
-                if rest.is_empty() {
-                    serde_json::to_value(coxd::trace::listed(&self.root, seen)).ok()?
-                } else {
-                    let told = coxd::trace::told(&self.root, &percent_decoded(rest), seen);
-                    serde_json::to_value(told).ok()?
-                }
+                let told = coxd::trace::told(&self.root, &percent_decoded(rest), seen.as_deref());
+                serde_json::to_value(told).ok()?
             }
             "contract" => self.contract(rest, query, &|map| map::wanted(&self.root, map))?,
             "wiki" => {
@@ -924,7 +938,6 @@ mod tests {
         let theme = coxd::theme::css().into_bytes();
         for beside in [
             "cox://map/theme.css",
-            "cox://trace/theme.css",
             "cox://contract/theme.css",
             "cox://tour/theme.css",
         ] {
@@ -941,7 +954,7 @@ mod tests {
 
     #[test]
     fn the_pages_the_phone_serves_too_are_their_own_files_alone() {
-        for page in ["map", "trace", "contract"] {
+        for page in ["map", "contract"] {
             let (_, files) = BUILT_IN.iter().find(|(name, _)| *name == page).unwrap();
             for (name, body) in *files {
                 let text = std::str::from_utf8(body).unwrap();
@@ -1001,7 +1014,8 @@ mod tests {
             })
         };
 
-        let listed = asked("cox://api/trace").unwrap();
+        // No contract's, they are listed with the contracts.
+        let listed = asked("cox://api/contract").unwrap();
         let names: Vec<&str> = listed["traces"]
             .as_array()
             .unwrap()
@@ -1009,19 +1023,10 @@ mod tests {
             .map(|trace| trace["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["broken", "my order"]);
-        assert_eq!(listed["state"], "listed");
         assert_eq!(listed["traces"][0]["state"], "invalid");
         assert_eq!(listed["traces"][1]["title"], "An order placed");
-        let tag = listed["tag"].as_str().unwrap();
-        let same = asked(&format!("cox://api/trace?seen={tag}")).unwrap();
-        assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
-        assert_eq!(asked("cox://api/trace?seen=another").unwrap(), listed);
-        std::fs::write(root.join("traces/broken.json"), "{}").unwrap();
-        let changed = asked(&format!("cox://api/trace?seen={tag}")).unwrap();
-        assert_eq!(changed["state"], "listed");
-        assert_ne!(changed["tag"], listed["tag"]);
-        assert_ne!(changed["traces"][0]["first"], listed["traces"][0]["first"]);
-        std::fs::write(root.join("traces/broken.json"), "{").unwrap();
+        assert_eq!(listed["contracts"], serde_json::json!([]));
+        assert!(serve("cox://api/trace", Asker::Anyone).is_none());
 
         let told = asked("cox://api/trace/my%20order").unwrap();
         assert_eq!(told["state"], "drawn");
@@ -1294,18 +1299,15 @@ mod tests {
         let names: Vec<&str> = listed.iter().map(|plugin| plugin.name.as_str()).collect();
         assert_eq!(
             names,
-            [
-                "activity", "map", "trace", "contract", "wiki", "triggers", "tour"
-            ]
+            ["activity", "map", "contract", "wiki", "triggers", "tour"]
         );
         assert_eq!(listed[0].title, "Activity");
         assert_eq!(listed[1].title, "Map");
-        assert_eq!(listed[2].title, "Traces");
-        assert_eq!(listed[3].title, "Contracts");
-        assert_eq!(listed[4].title, "Knowledge");
-        assert_eq!(listed[5].title, "Triggers");
-        assert_eq!(listed[6].title, "A tour");
-        assert_eq!(listed[6].url(), "cox://tour/");
+        assert_eq!(listed[2].title, "Contracts");
+        assert_eq!(listed[3].title, "Knowledge");
+        assert_eq!(listed[4].title, "Triggers");
+        assert_eq!(listed[5].title, "A tour");
+        assert_eq!(listed[5].url(), "cox://tour/");
         assert_eq!(
             plugins.resource("cox://tour/").unwrap().body,
             b"<h1>Tour</h1>"

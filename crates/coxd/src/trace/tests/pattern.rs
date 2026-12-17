@@ -425,22 +425,24 @@ fn side(side: &Side) -> String {
     }
 }
 
+/// What the project's runs say both sides say, each once, in the order of
+/// its words.
 fn rows(project: &Project) -> Vec<[String; 3]> {
-    let listing = project.listing();
-    let [of] = listing.contracts.as_slice() else {
-        panic!("{:?}", listing.contracts);
-    };
-    assert_eq!(of.name, "place-order");
-    let scenarios = of.scenarios.iter();
-    scenarios
+    let listing = project.listing().into_iter();
+    let told = listing.filter_map(|listed| match told(&project.0, &listed.name, None) {
+        Told::Drawn { beside, .. } => Some(beside?.paired),
+        _ => None,
+    });
+    let rows: std::collections::BTreeSet<[String; 3]> = told
         .map(|row| [row.says.clone(), side(&row.model), side(&row.code)])
-        .collect()
+        .collect();
+    rows.into_iter().collect()
 }
 
 /// What happened in a run tells what it is told beside, whatever its file
 /// is called and however often it happened.
 #[test]
-fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
+fn runs_in_which_the_same_went_wrong_are_told_together() {
     let project = with(DONE_AGAIN);
     let closed = tool_of(&project, "answer-lost-closed");
     let late = edited(
@@ -480,14 +482,14 @@ fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
         [
             says("Nothing goes wrong", "not run", "Conformant: well"),
             says(
-                "The answer is lost, and orders-api sees that Shop is gone",
-                "Conformant: designed",
-                "NonConformant: unkept, once, twice",
-            ),
-            says(
                 "The answer is lost on a connection that still looks open to orders-api",
                 "not run",
                 "NonConformant: run",
+            ),
+            says(
+                "The answer is lost, and orders-api sees that Shop is gone",
+                "Conformant: designed",
+                "NonConformant: unkept, once, twice",
             ),
             says(
                 "The answer is lost, and the request is sent again 31 s after the first",
@@ -496,10 +498,6 @@ fn runs_in_which_the_same_went_wrong_are_one_row_of_the_list() {
             ),
         ]
     );
-    // What is no run of a pattern, or does not read, stays a row alone.
-    let traces = project.listing().traces;
-    let names: Vec<&str> = traces.iter().map(|trace| trace.name.as_str()).collect();
-    assert_eq!(names, ["order", "place-order/broken"]);
 }
 
 #[test]
@@ -517,7 +515,7 @@ fn what_is_no_scenario_of_the_contract_is_a_row_the_model_is_not_asked_of() {
     let both = run_with("test", "", &[lost("closed"), lost("silent")], false);
     project.write("contracts/place-order/runs/both.json", &both);
     assert_eq!(
-        rows(&project)[1],
+        rows(&project)[0],
         [
             "The answer is lost, and orders-api sees that Shop is gone. The answer is lost on a \
              connection that still looks open to orders-api",
@@ -577,18 +575,6 @@ fn a_run_is_told_beside_those_of_its_own_contract_alone() {
     project.write(
         &within("contracts/place-order/runs/run.json"),
         &run_with("test", "", &[lost("closed")], true),
-    );
-    let listing = project.listing();
-    let contracts = listing.contracts.iter();
-    let told: Vec<(&str, String)> = contracts
-        .map(|of| (of.name.as_str(), side(&of.scenarios[0].code)))
-        .collect();
-    assert_eq!(
-        told,
-        [
-            ("place-order", "Conformant: run".to_owned()),
-            ("shop/place-order", "NonConformant: shop/run".to_owned()),
-        ]
     );
     let beside = |name: &str, seen: Option<&str>| match told_of(&project, name, seen) {
         Told::Drawn { beside, tag, .. } => (side(&beside.unwrap().paired.code), tag),

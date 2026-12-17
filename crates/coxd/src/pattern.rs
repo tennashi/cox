@@ -66,13 +66,6 @@ impl Pattern {
         }
     }
 
-    /// The contract's title, if it says one.
-    pub fn title(&self) -> Option<&str> {
-        match self {
-            Self::IdempotentRetry(declared) => declared.title(),
-        }
-    }
-
     /// Every place of the code the contract rests on.
     pub fn grounds(&self) -> Vec<&Ground> {
         match self {

@@ -136,6 +136,15 @@ impl Shelf {
         }
     }
 
+    /// That contract, as `show_contract` takes it.
+    pub fn contract_named(&self) -> Option<String> {
+        let contract = self.contract()?;
+        Some(match &self.repository {
+            Some(repository) => format!("{repository}/{contract}"),
+            None => contract.to_owned(),
+        })
+    }
+
     /// The folder of that contract.
     pub fn home(&self) -> Option<Home> {
         self.contract().map(|contract| Home {

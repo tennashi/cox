@@ -1439,11 +1439,12 @@ A trace shows what the project's parts did, step by step: what was true,
 what each part believed meanwhile, and the messages between them. It is
 for a run that went wrong, or might have: a model checker's
 counterexample, the log of a test that injects a fault, a history read
-back from production. The stage's Traces page draws each step as a
+back from production. The stage's Contracts page draws each step as a
 column, the truth on top and a lane for each actor under it, so that
-where a belief parts from the truth reads at a glance. Its button is on
-the stage's bar once the project has a trace, and opens the list of
-them.
+where a belief parts from the truth reads at a glance. A run of a
+contract is opened from that contract, under "Runs", and any other trace
+from the list, under the contracts. The page's button is on the stage's
+bar once the project has a contract or a trace.
 
 Where a trace is kept, in the project's folder or in a repository's,
 says what it is a trace of:
@@ -1629,11 +1630,11 @@ trace's check found; for a trace that does not read, its problems, and
 how a trace is written. The
 conversation keeps a row for each trace the agent showed, which opens
 it there again: on the stage, or on the phone, over the chat, where
-coxd serves the page with no window open. On the stage a reference
-opens the Map at what it names, or the code at its line; on the phone
-it is text. A reference to the Map or to a contract opens on that
-page's own tab, and the trace stays on its tab as you left it. The Contracts page opens its
-references to the Map and to traces the same way.
+coxd serves the page with no window open. Above a run is its contract,
+and the property and the scenario it is of, each a link to where the
+contract shows it; `Esc` goes there too. These open in place, on the
+phone as well. On the stage a reference opens the Map at what it names,
+on the Map's own tab, or the code at its line; on the phone it is text.
 
 What a trace cannot say: a belief is compared with the truth as a text,
 by equality, so the two must use the same words; a lens cannot say that
@@ -1882,13 +1883,12 @@ is a run of the code as it is now. The files Cox writes are not watched,
 whatever `paths` say (see [freshness](#contracts)), so no check makes
 its own records, or another check's, dirty or stale.
 
-The Traces page shows the check under the trace's own verdict: the
-verdict, the contract, which on the stage opens the Contracts page at
-it, the reason, and a button to the step. Of a
-trace bound more than once it shows a line for each binding under
-that, and a step says whose binding found what there. The list
-of traces shows each trace's check too, as a second, smaller chip under
-the trace's own verdict. The check
+A trace is shown with its check under its own verdict: the check's
+verdict, the contract, which is a link to it, the reason, and a button
+to the step. Of a trace bound more than once there is a line for each
+binding under that, and a step says whose binding found what there. A
+list of traces shows each one's check too, as a second, smaller chip
+under the trace's own verdict. The check
 is out of date once the trace, its lens or the contract changes, since
 its hashes no longer match. The page then says which changed, and of
 a trace bound to more than one contract which contract, and draws the
@@ -2075,9 +2075,9 @@ situation: when the request is new, when it is sent again, when it is
 cancelled, and when the request or its answer is lost. It is for the
 cases a list of tests leaves out, because nobody thought of them. The
 contract is a table, so a case that nobody decided is an empty cell,
-and the stage's Contracts page shows it as one. The page's button is on
-the stage's bar once the project has a contract, and opens the list of
-them.
+and the stage's Contracts page shows it as one. The page opens with the
+list of the contracts, and of the [traces](#traces) that are no run of
+one.
 
 A contract is a folder of `contracts` in the project's folder, or in a
 repository's, and holds all that is of it. It is named by the folder:
@@ -2404,15 +2404,17 @@ Next is what the contract protects and how each case came out: the
 invariants, the decision table and the ways out. "How this is
 formalised" is folded under that. It says what the states, the views,
 the events and the rules are and how each is told from a run. "Backing
-and watch" comes last, with the mutations, who writes the data, the
-files watched and the records. Choosing an item or a cell shows all that
-is told of it beside the page, or at its bottom on a narrow screen. Esc
-closes it. A contract of a pattern is shown by its properties instead:
-see [what the page shows of a pattern](#what-the-page-shows-of-a-pattern).
+and watch" is next, with the mutations, who writes the data, the files
+watched and the records. "Runs" comes last: each opens in place, as
+[a trace](#traces). Choosing an item or a cell shows all that is told of
+it beside the page, or at its bottom on a narrow screen. Esc closes it.
+A contract of a pattern is shown by its properties instead, with its
+runs last too: see
+[what the page shows of a pattern](#what-the-page-shows-of-a-pattern).
 
 The list of contracts says the same kinds in a few words each, from the
 contract's file, its evidence and the checks of its runs alone. It asks
-neither Git nor the map and reads no trace, so what is out of date, the
+neither Git nor the map and reads no run, so what is out of date, the
 drift and what the model says are told only once a contract is opened.
 Of a contract of a pattern it plays the rules, and tells what they
 break.
@@ -2637,28 +2639,23 @@ intents for what was made after the last request was handled, as no one
 can tell which intent made it. A run written by hand shows nothing of
 the code. `at`, `note` and
 `see` are as in any trace. A history of a run is the same in JSON
-Lines: a header with `run_of`, then an event a line. The Traces page
-draws a run as the same figure as the Contracts page, with why the
-server did each thing by the contract's rules, and where it did
-something else. The timeline is a button away. Above the run is the
-contract, the property and the scenario it is of, which on the stage
-opens the Contracts page there.
+Lines: a header with `run_of`, then an event a line. A run is drawn as
+the same figure as its contract has of it, with why the server did each
+thing by the contract's rules, and where it did something else. The
+timeline is a button away.
 
-The list of traces has a heading for each contract of a pattern that has
-runs, and under it a row for each scenario they are of, with two results
-side by side: `Model`, whether the contract's rules keep the properties
-there, and `Code`, whether what was built does.
-
-A run whose `about.source` is `model_check` is the model's,
+`show_trace` also answers what the other runs of the contract say of
+what went wrong in this one, on two sides: `Model`, whether the
+contract's rules keep the properties there, and `Code`, whether what was
+built does. A run whose `about.source` is `model_check` is the model's,
 and any other is the code's. Several runs of one side give the strictest
-result, and the row says how many there are. The result is the run's verdict, or
-its check's where that is stricter, and `~`, inconclusive, when neither
-can tell. A word beside a side says what to know of it:
+result. The result is the run's verdict, or its check's where that is
+stricter. A word beside a side says what to know of it:
 
 | Word | Meaning |
 | --- | --- |
 | not run | There is no such run yet. |
-| not asked | The model is asked of each scenario of the contract, and this row is none of them, as a run in which two things went wrong. |
+| not asked | The model is asked of each scenario of the contract, and this is none of them, as a run in which two things went wrong. |
 | out of date | The model of the contract as it is now did not make the run. Run the model again, or delete the run if the contract no longer has its scenario. |
 | by hand | The run's `about.source` is `hand`, or is not said, so it shows nothing of the code. It counts only when the side has no other run. |
 | check out of date | The run or the contract changed since the check, which the result leaves out. Check the run again. |

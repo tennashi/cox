@@ -1759,6 +1759,53 @@ fn the_contracts_are_listed_with_what_their_files_say_alone() {
 }
 
 #[test]
+fn a_run_is_shown_with_its_contract_and_every_other_trace_in_the_list() {
+    let trace = |title: &str| {
+        json!({
+            "title": title,
+            "actors": [{ "id": "api", "name": "API" }],
+            "facts": [],
+            "steps": [{ "by": "api", "does": "starts" }]
+        })
+        .to_string()
+    };
+    let project = Project::order();
+    project.write("contracts/order/runs/lost.json", &trace("Lost"));
+    project.write("contracts/order/model/quick.json", &trace("Quick"));
+    project.write("contracts/gone/runs/left.json", &trace("Left"));
+    project.write("traces/outage.json", &trace("Outage"));
+    let names = |all: &[crate::trace::Listed]| -> Vec<String> {
+        all.iter().map(|listed| listed.name.clone()).collect()
+    };
+
+    // A run whose contract is gone is in the list, so that it is found.
+    assert_eq!(names(&project.listing().traces), ["outage", "gone/left"]);
+    let Told::Drawn { runs, .. } = project.told("order") else {
+        panic!("the contract is not drawn");
+    };
+    assert_eq!(names(&runs), ["order/lost", "order/model/quick"]);
+
+    let contract_of = |name: &str| match crate::trace::told(&project.0, name, None) {
+        crate::trace::Told::Drawn { contract, .. } => contract,
+        other => panic!("{name} is not drawn: {other:?}"),
+    };
+    assert_eq!(contract_of("order/lost").as_deref(), Some("order"));
+    assert_eq!(contract_of("outage"), None);
+
+    let before = project.listing().tag;
+    project.write("traces/outage.json", &trace("Outage again"));
+    assert_ne!(project.listing().tag, before);
+}
+
+#[test]
+fn a_project_of_traces_alone_has_the_page() {
+    let project = Project::with(&[("traces/outage.json", "{}")]);
+    assert!(any(&project.0));
+    assert_eq!(project.listing().contracts, []);
+    assert_eq!(project.listing().traces.len(), 1);
+}
+
+#[test]
 fn what_is_told_is_what_the_page_reads() {
     let project = Project::order();
     let told = serde_json::to_value(project.answer("order", None)).unwrap();
@@ -1830,7 +1877,7 @@ fn what_is_told_is_what_the_page_reads() {
     let told = serde_json::to_value(project.answer("order", None)).unwrap();
     assert_eq!(
         told["contract"]["rules"][4]["records"][0]["trace"],
-        json!({ "text": "order-commit-lost", "href": "cox://trace/#order-commit-lost", "missing": false })
+        json!({ "text": "order-commit-lost", "href": "cox://contract/#trace/order-commit-lost", "missing": false })
     );
 }
 
@@ -1852,13 +1899,21 @@ fn a_repositorys_record_links_the_trace_a_check_named_and_no_other() {
     // A run of the contract's own is named by its file alone, or whole.
     for name in ["lost", "order/lost"] {
         let (of_shop, of_project) = links(name);
-        assert_eq!(href(&of_shop), "cox://trace/#shop%2Forder%2Flost", "{name}");
-        assert_eq!(href(&of_project), "cox://trace/#order%2Flost", "{name}");
+        assert_eq!(
+            href(&of_shop),
+            "cox://contract/#trace/shop%2Forder%2Flost",
+            "{name}"
+        );
+        assert_eq!(
+            href(&of_project),
+            "cox://contract/#trace/order%2Flost",
+            "{name}"
+        );
     }
     // Another repository's trace is named whole, from either.
     let (of_shop, of_project) = links("app/run");
-    assert_eq!(href(&of_shop), "cox://trace/#app%2Frun");
-    assert_eq!(href(&of_project), "cox://trace/#app%2Frun");
+    assert_eq!(href(&of_shop), "cox://contract/#trace/app%2Frun");
+    assert_eq!(href(&of_project), "cox://contract/#trace/app%2Frun");
 }
 
 #[test]

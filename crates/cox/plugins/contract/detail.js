@@ -113,17 +113,30 @@ export function chip(cls, said) {
   return el("span", `chip ${cls}`, el("span", "g", said.glyph), said.word);
 }
 
-// What goes elsewhere: a link on the stage, where Cox opens it, and its
-// words alone on the phone. `lacking` says what a missing one is missing
+// This page's own address, as coxd writes links to it.
+const OWN = "cox://contract/#";
+
+// Whether what `href` names opens from here: on the phone, this page's own
+// alone, as nothing else of the stage is there.
+export const opens = (href) => Boolean(href) && (onStage || href.startsWith(OWN));
+
+// Has the link `a` go to `href`: in place, of this page's own; on a tab
+// of its own, of another page of the stage, so that this one stays as it
+// is read. A file's link is the stage's to open.
+export function goes(a, href) {
+  if (href.startsWith(OWN)) a.href = href.slice(OWN.length - 1);
+  else {
+    a.href = href;
+    if (!href.startsWith("cox://open/")) a.target = "_blank";
+  }
+  return a;
+}
+
+// What goes elsewhere: a link where what it names opens, and else its
+// words alone. `lacking` says what a missing one is missing
 // from.
 export function link(see, lacking = "not on the map") {
-  const where = onStage && see.href ? el("a", "see", see.text) : el("span", "see", see.text);
-  if (where.tagName === "A") {
-    where.href = see.href;
-    // Another page of the stage opens on its own tab, and this one
-    // stays as it is read. A file's link is the stage's to open.
-    if (!see.href.startsWith("cox://open/")) where.target = "_blank";
-  }
+  const where = opens(see.href) ? goes(el("a", "see", see.text), see.href) : el("span", "see", see.text);
   return see.missing ? el("span", "see-missing", where, el("i", "", ` ${lacking}`)) : where;
 }
 
@@ -201,10 +214,17 @@ export function find(contract, at) {
 const titleAt = document.getElementById("title");
 const sep = document.getElementById("sep");
 const about = document.getElementById("about");
+const ofAt = document.getElementById("of");
+const ofSep = document.getElementById("of-sep");
 const pane = document.getElementById("detail");
 
-// The bar's words: the title of what is shown, and what is known of it.
-export function bar(title, facts = []) {
+// The bar's words: the title of what is shown, and what is known of it;
+// before it, of a trace, the contract it is a run `of`, a way back to it.
+export function bar(title, facts = [], of = null) {
+  ofAt.textContent = of?.name ?? "";
+  ofAt.hidden = !of;
+  ofSep.hidden = !of;
+  if (of) ofAt.href = of.hash;
   titleAt.textContent = title ?? "";
   sep.hidden = !title;
   about.replaceChildren(...facts.filter(Boolean).map((fact) => el("span", "said", fact)));

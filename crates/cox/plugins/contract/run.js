@@ -4,9 +4,8 @@
 // with. Where the code parts from the contract, what the contract's
 // rules would do is drawn beside what the code did.
 //
-// The Contracts page draws it under a scenario and the Traces page for a
-// trace, each from this one file, served beside a `detail.js` of its own
-// whose `el` it draws with.
+// A contract draws it under a scenario, and a trace in place of its
+// timeline.
 //
 // coxd words each row and says which count is off. What is worked out
 // here is only where a row is drawn, from its kind.

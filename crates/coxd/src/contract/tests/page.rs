@@ -680,7 +680,7 @@ fn the_page_is_told_by_the_names_it_reads() {
     assert_eq!(
         (&run["href"], &run["on"], &run["name"]),
         (
-            &json!("cox://trace/#place-order%2Fsame-again"),
+            &json!("cox://contract/#trace/place-order%2Fsame-again"),
             &json!("code"),
             &json!("Test of the real code")
         )
