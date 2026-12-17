@@ -7,6 +7,7 @@
 use super::declared::{Declared, Fault, Keeps, Var, World};
 use super::words::Words;
 use crate::contract::{millis, span};
+use crate::japanese::{amid, length, named};
 
 /// How long after the first send the same thing is asked for again, and
 /// how long after it another terminal asks for it, unless the server
@@ -218,7 +219,8 @@ impl Scenario {
         self.row().vars
     }
 
-    /// What happens in it, as a page names it.
+    /// What happens in it, as an agent is told it and a run of it is
+    /// called.
     pub fn name(self, declared: &Declared) -> String {
         let Words { client, server, .. } = Words::of(declared);
         match self {
@@ -243,65 +245,83 @@ impl Scenario {
         }
     }
 
-    /// It in a few words, for a list of them.
+    /// When the last of it is sent, where that is not as soon as the
+    /// client gave up, as the page tells it.
+    fn after(self, declared: &Declared) -> String {
+        let plays = self.plays(&declared.world);
+        let last = plays.first().and_then(|play| play.sends.last()?.at);
+        length(millis(last.unwrap_or_default()))
+    }
+
+    /// It in a few words, as the page names it.
     pub fn short(self, declared: &Declared) -> String {
-        let world = &declared.world;
-        let after = || {
-            let plays = self.plays(world);
-            let last = plays.first().and_then(|play| play.sends.last()?.at);
-            span(millis(last.unwrap_or_default()))
-        };
         match self {
-            Self::Normal => "No fault".to_owned(),
-            Self::RequestLost => "Request lost".to_owned(),
-            Self::AnswerLostClosed => "Disconnect seen".to_owned(),
-            Self::AnswerLostSilent => "Silent disconnect".to_owned(),
-            Self::RequestLate => "Request handled late".to_owned(),
-            Self::RequestTwice => "Request delivered twice".to_owned(),
-            Self::ResendLate => format!("Sent again after {}", after()),
-            Self::SameAgain => format!("The same again after {}", after()),
-            Self::OtherTerminal => format!("The same from another terminal after {}", after()),
+            Self::Normal => "正常系".to_owned(),
+            Self::RequestLost => "リクエスト喪失".to_owned(),
+            Self::AnswerLostClosed => "切断検知".to_owned(),
+            Self::AnswerLostSilent => "サイレント切断".to_owned(),
+            Self::RequestLate => "リクエスト遅延".to_owned(),
+            Self::RequestTwice => "リクエスト重複".to_owned(),
+            Self::ResendLate if declared.world.resends_past_window() => {
+                format!("{}超の押し直し", Words::of(declared).window.ja)
+            }
+            Self::ResendLate => format!("{}後の押し直し", self.after(declared)),
+            Self::SameAgain => "意図したもう 1 回".to_owned(),
+            Self::OtherTerminal => "別端末から同じ内容".to_owned(),
         }
     }
 
-    /// What happens in it, beside [`Self::short`].
+    /// What happens in it, as the page tells it beside [`Self::short`].
     pub fn tells(self, declared: &Declared) -> String {
-        let Words { server, .. } = Words::of(declared);
+        let Words { client, server, .. } = Words::of(declared);
         match self {
-            Self::Normal => "One request is sent, and its answer is read.".to_owned(),
-            Self::SameAgain => {
-                "The first is answered. Then the same is asked for again, on purpose.".to_owned()
+            Self::Normal => "応答がそのまま届く。".to_owned(),
+            Self::RequestLost => {
+                format!("リクエストが{}に届く前に消える。", amid(server))
             }
-            Self::OtherTerminal if declared.world.lists(Fault::AnswerLostClosed) => format!(
-                "The answer to the first is lost, and {server} sees it. Then another terminal \
-                 asks for the same, for itself."
+            Self::AnswerLostClosed => format!("応答が消え、{}が切断を検知する。", named(server)),
+            Self::AnswerLostSilent => format!(
+                "応答が消えるが、{}からは接続が続いているように見える。",
+                named(server)
             ),
-            Self::OtherTerminal => {
-                "The first is answered. Then another terminal asks for the same, for itself."
-                    .to_owned()
+            Self::RequestLate => {
+                format!(
+                    "{}のタイムアウト後に、リクエストが処理される。",
+                    named(client)
+                )
             }
-            _ => format!("{}.", self.name(declared)),
+            Self::RequestTwice => "同じリクエストが 2 回届く。".to_owned(),
+            Self::ResendLate => format!("応答が消え、{}後に押し直す。", self.after(declared)),
+            Self::SameAgain => format!(
+                "応答が届き、{}後に同じ内容を意図してもう 1 回送る。",
+                self.after(declared)
+            ),
+            Self::OtherTerminal if declared.world.lists(Fault::AnswerLostClosed) => format!(
+                "1 台目の応答が消え、{}後に別の端末が同じ内容を送る。",
+                self.after(declared)
+            ),
+            Self::OtherTerminal => format!(
+                "1 台目に応答が届き、{}後に別の端末が同じ内容を送る。",
+                self.after(declared)
+            ),
         }
     }
 
-    /// What a test does to have it happen, in a few words.
+    /// What a test does to have it happen, in a few words, as the page
+    /// tells it.
     pub fn injected(self, declared: &Declared) -> String {
-        let short = |what: &str| what.to_owned();
-        let after = || {
-            let name = self.short(declared);
-            name.rsplit_once(" after ")
-                .map_or_else(String::new, |(_, after)| after.to_owned())
-        };
         match self {
-            Self::Normal => short("No fault"),
-            Self::RequestLost => short("Drops the request"),
-            Self::AnswerLostClosed => short("Disconnects before the answer"),
-            Self::AnswerLostSilent => short("Drops the answer, and stays connected"),
-            Self::RequestLate => short("Holds the request back past the timeout"),
-            Self::RequestTwice => short("Delivers the request twice"),
-            Self::ResendLate => format!("Holds the resend back until {}", after()),
-            Self::SameAgain => format!("Sends the same again at {}", after()),
-            Self::OtherTerminal => format!("Sends the same from a second terminal at {}", after()),
+            Self::Normal => "障害なし".to_owned(),
+            Self::RequestLost => "リクエストを破棄".to_owned(),
+            Self::AnswerLostClosed => "応答の前に切断".to_owned(),
+            Self::AnswerLostSilent => "接続したまま応答を破棄".to_owned(),
+            Self::RequestLate => "タイムアウトまでリクエストを保留".to_owned(),
+            Self::RequestTwice => "リクエストを 2 回配信".to_owned(),
+            Self::ResendLate => format!("{}後に再送", self.after(declared)),
+            Self::SameAgain => format!("{}後に同じ内容を送信", self.after(declared)),
+            Self::OtherTerminal => {
+                format!("{}後に 2 台目から同じ内容を送信", self.after(declared))
+            }
         }
     }
 
@@ -433,16 +453,49 @@ impl Play {
         }
     }
 
-    /// How often it goes wrong, beside the scenario's name.
+    /// How often it goes wrong, beside the scenario's name, as the page
+    /// tells it.
     pub fn times(&self) -> &'static str {
         if self.twice {
-            "lost twice in a row"
+            "2 回喪失"
         } else {
-            "lost once"
+            "1 回喪失"
         }
     }
 
-    /// What the helper does to have it happen.
+    /// What the helper does to have it happen, as the page tells it: the
+    /// same as [`Self::cause`].
+    pub fn did(&self) -> String {
+        let mut said = Vec::new();
+        // What is done twice is done to the first send and its resend.
+        if let Some(Meets::Fault(fault)) = self.sends.first().map(|send| send.meets) {
+            let of = match (self.twice, self.sends.len()) {
+                (true, _) => "1 回目と 2 回目の送信は、",
+                (false, 1) => "",
+                (false, _) => "1 回目の送信は、",
+            };
+            let injected = match fault {
+                Fault::RequestLost => "サーバーが読む前に中断する",
+                Fault::AnswerLostClosed => "処理の完了後、応答を書き込む前に切断する",
+                Fault::AnswerLostSilent => "応答を破棄し、切断は通知しない",
+                Fault::RequestLate => "タイムアウトの後、再送の直前にサーバーへ渡す",
+                Fault::RequestTwice => "処理が終わった後、もう一度サーバーへ渡す",
+            };
+            said.push(format!("{of}{injected}。"));
+        }
+        let held = self.sends.iter().zip(1..);
+        said.extend(held.filter_map(|(send, n)| {
+            let after = length(millis(send.at?));
+            Some(format!("{n} 回目は、開始から{}後に送る。", amid(&after)))
+        }));
+        if said.is_empty() {
+            "障害は起こさない。".to_owned()
+        } else {
+            said.concat()
+        }
+    }
+
+    /// What the helper does to have it happen, as a run's file says it.
     pub fn cause(&self) -> String {
         let each = self.sends.iter().zip(1..).filter_map(|(send, n)| {
             let Meets::Fault(fault) = send.meets else {

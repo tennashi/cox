@@ -34,7 +34,7 @@ pub(super) fn tool() -> Value {
             a contract with `history` takes each file in as the run of its name, and deletes \
             the runs taken in before that are not among them, with their checks; what people \
             and other tools wrote is kept. One of these instead, of a contract: `model` tries \
-            it on its pattern's model, before there is any code; `mutation` records what the \
+            it on its pattern's model or its own, before there is any code; `mutation` records what the \
             tests did with a guard broken; `test_helper` writes the helper that plays its \
             scenarios in the project's tests. Answers the verdict, a line for each thing \
             judged, and the files written or deleted, and shows the human what was checked; \
@@ -72,7 +72,9 @@ pub(super) fn tool() -> Value {
                     "type": "boolean",
                     "description": "Of a contract that names a `pattern`: for each property \
                         and each scenario that tries it, whether a server that does what the \
-                        contract says can still break the property. Cox runs Quint (`quint` \
+                        contract says can still break the property. Of one with a `model` of \
+                        its own: whether a run breaks each `val` that says a property. Cox \
+                        runs Quint (`quint` \
                         on the PATH, else the one `npx` fetches), which tries random runs, \
                         and writes a run of each in `contracts/<contract>/model/` in place \
                         of those before. Use it when a contract is drafted or a switch of \
@@ -300,7 +302,7 @@ fn done(folder: &Path, asked: Asked) -> Result<(String, Shows), Refused> {
         },
         Asked::Model(contract) => {
             let modelled = crate::check::model(folder, &contract)?;
-            let breaks = modelled.breaks();
+            let breaks = modelled.shows();
             let shows = breaks.map(|trace| (show_trace(trace, None), format!("the trace {trace}")));
             (modelled.to_string(), shows)
         }

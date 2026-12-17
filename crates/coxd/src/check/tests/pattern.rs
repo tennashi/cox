@@ -231,7 +231,7 @@ fn a_run_that_breaks_one_property_is_evidence_of_the_others() {
         "no-duplicate-order: 2 orders for one intent."
     );
     assert_eq!(
-        trace.pattern.unwrap().headline,
+        trace.pattern.unwrap().headline.en,
         "The answer was lost on the way, and the resend did the work again: 2 orders and 2 \
          receipt emails."
     );

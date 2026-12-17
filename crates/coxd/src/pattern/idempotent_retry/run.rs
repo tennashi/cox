@@ -12,8 +12,9 @@ use serde_json::{Map, Value};
 use super::declared::{Declared, Fault, Keeps, World};
 use super::rule::{Decision, Request, Rule, Time, apart};
 use super::scenario::{Meets, Play, Scenario};
-use super::words::{Words, capitalized, listed};
+use super::words::{Words, counts};
 use crate::contract::millis;
+use crate::japanese::{Phrase, amid, named};
 use crate::refs::Ref;
 use crate::trace::{AboutSaid, At, Judged, TimeSaid};
 
@@ -235,13 +236,13 @@ impl Sent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Verdict {
     pub is: Judged,
-    pub reason: String,
+    pub reason: Phrase,
     /// The event it is at, by its place in `events`.
     pub at: Option<usize>,
     /// What the property counts, as `2 orders`.
-    pub made: String,
-    /// The same beside what it was to be, where it was not that, as
-    /// `2 orders (expected 1)`.
+    pub made: Phrase,
+    /// The same beside what it was to be, where it was not that, as the
+    /// page tells it: `注文 2 件（期待 1 件）`.
     pub against: String,
 }
 
@@ -685,7 +686,8 @@ impl<'d> Run<'d> {
         let (property, worst) = each.min_by_key(|(_, verdict)| verdict.is.leniency())?;
         Some(Verdict {
             reason: if self.declared.properties.len() > 1 {
-                format!("{}: {}", property.id, worst.reason)
+                let named = |reason: &str| format!("{}: {reason}", property.id);
+                Phrase::new(named(&worst.reason.en), named(&worst.reason.ja))
             } else {
                 worst.reason
             },
@@ -701,9 +703,9 @@ impl<'d> Run<'d> {
     }
 
     /// The counts at the end, as `2 orders and 2 receipt emails`.
-    pub(super) fn made_text(&self) -> String {
+    pub(super) fn made_text(&self) -> Phrase {
         let effects = self.declared.effects().iter().zip(self.made());
-        listed(effects.map(|(effect, count)| effect.counted(count)))
+        counts(effects.map(|(effect, count)| effect.counted(count)))
     }
 
     /// What is made of each intent of the effect at `of`, with the event
@@ -747,21 +749,30 @@ impl<'d> Run<'d> {
     /// Why a run that broke nothing verifies nothing either: it has to go
     /// on until the client has its answer and nothing is on its way to
     /// the server, as what is made later would not be seen.
-    fn unfinished(&self, words: &Words<'_>) -> Option<String> {
+    fn unfinished(&self, words: &Words<'_>) -> Option<Phrase> {
         let Words { client, server, .. } = words;
         if self.sends.iter().all(|send| send.handled.is_empty()) {
-            return Some(format!("{server} handled no request in this run."));
+            return Some(Phrase::new(
+                format!("{server} handled no request in this run."),
+                format!("{}が処理したリクエストがない。", named(server)),
+            ));
         }
         if !self.sends.iter().all(Sent::is_settled) {
-            return Some(format!(
-                "The run ends while a request is on its way to {server} still."
+            return Some(Phrase::new(
+                format!("The run ends while a request is on its way to {server} still."),
+                format!("リクエストが{}に届く前に記録が終わっている。", amid(server)),
             ));
         }
         let answered = self
             .sends
             .last()
             .is_some_and(|send| send.answered.is_some());
-        (!answered).then(|| format!("The run ends before {client} has an answer."))
+        (!answered).then(|| {
+            Phrase::new(
+                format!("The run ends before {client} has an answer."),
+                format!("{}が応答を受け取る前に記録が終わっている。", named(client)),
+            )
+        })
     }
 
     /// Whether a property that `keeps` breaks by how often the server did
@@ -791,8 +802,8 @@ impl<'d> Run<'d> {
     }
 
     /// What was made of the effect `of`, and the same beside what was due
-    /// when the property `is` broken by it.
-    fn made_of(&self, keeps: Keeps, of: usize, is: Judged) -> (String, String) {
+    /// when the property `is` broken by it, which the page alone tells.
+    fn made_of(&self, keeps: Keeps, of: usize, is: Judged) -> (Phrase, String) {
         let effects = self.declared.effects();
         let made = self.made();
         let intents = self.intents().len();
@@ -800,15 +811,18 @@ impl<'d> Run<'d> {
         let due = self.declared.amounts()[of].saturating_mul(due);
         let count = effects[of].counted(made[of]);
         let apart = is == Judged::NonConformant && made[of] != due;
-        let expected = format!("{count} (expected {due})");
+        let expected = format!("{}（期待 {due} 件）", count.ja);
         let told = match keeps {
-            Keeps::Matches { per, .. } => listed([effects[per].counted(made[per]), count]),
+            Keeps::Matches { per, .. } => counts([effects[per].counted(made[per]), count]),
             _ if intents == 1 => count,
-            _ => format!("{count} for {intents} intents"),
+            _ => Phrase::new(
+                format!("{} for {intents} intents", count.en),
+                format!("{}（intent {intents} 件）", count.ja),
+            ),
         };
         let against = match keeps {
             Keeps::AtMostOnce | Keeps::OnceAcknowledged if apart => expected,
-            _ => told.clone(),
+            _ => told.ja.clone(),
         };
         (told, against)
     }
@@ -830,46 +844,26 @@ impl<'d> Run<'d> {
                 against,
             }
         };
-        let held = |reason: String| match self.unfinished(&words) {
+        let held = |reason: Phrase| match self.unfinished(&words) {
             Some(why) => verdict(Judged::Inconclusive, why, None),
             None => verdict(Judged::Conformant, reason, None),
         };
-        let whose = |intent: u32| {
-            if one {
-                "one intent".to_owned()
-            } else {
-                format!("intent {intent}")
-            }
-        };
         let unattributed = |(at, count): (usize, u32)| {
-            verdict(
-                Judged::Inconclusive,
-                format!(
-                    "{} came after the last request was handled, and the run does not say of \
-                     which intent.",
-                    effect.counted(count)
-                ),
-                Some(at),
-            )
+            let reason = said_of_nobody(&effect.counted(count));
+            verdict(Judged::Inconclusive, reason, Some(at))
         };
         match keeps {
             Keeps::AtMostOnce => {
                 let told = self.attributed(of);
                 if let Some((at, intent)) = told.over {
                     let count = effect.counted(told.made[&intent]);
-                    return verdict(
-                        Judged::NonConformant,
-                        format!("{count} for {}.", whose(intent)),
-                        Some(at),
-                    );
+                    let whose = if one { Whose::One } else { Whose::Of(intent) };
+                    return verdict(Judged::NonConformant, whose.made(&count), Some(at));
                 }
+                let whose = if one { Whose::One } else { Whose::All(intents) };
                 match told.nobodys {
                     Some(at) => unattributed(at),
-                    None if one => held(format!("{} for one intent.", effect.counted(made[of]))),
-                    None => held(format!(
-                        "{} for {intents} intents.",
-                        effect.counted(made[of])
-                    )),
+                    None => held(whose.made(&effect.counted(made[of]))),
                 }
             }
             Keeps::OnceAcknowledged => {
@@ -880,30 +874,38 @@ impl<'d> Run<'d> {
                 });
                 match (dropped, told.nobodys) {
                     (Some(_), Some(at)) => unattributed(at),
-                    (Some((read, intent)), None) => verdict(
-                        Judged::NonConformant,
-                        format!(
-                            "{} has an answer, and nothing was made for it: {}.",
-                            capitalized(&whose(intent)),
-                            effect.counted(0)
-                        ),
-                        Some(read),
-                    ),
-                    (None, _) => held(format!(
-                        "Every intent that was answered made {}.",
-                        effect.counted(1)
-                    )),
+                    (Some((read, intent)), None) => {
+                        let whose = if one { Whose::One } else { Whose::Of(intent) };
+                        let reason = whose.dropped(&effect.counted(0));
+                        verdict(Judged::NonConformant, reason, Some(read))
+                    }
+                    (None, _) => {
+                        let count = effect.counted(1);
+                        held(Phrase::new(
+                            format!("Every intent that was answered made {}.", count.en),
+                            format!("応答を受け取った intent は、どれも{}。", amid(&count.ja)),
+                        ))
+                    }
                 }
             }
             Keeps::Matches { per, times } => {
                 let (count, against) = (made[of], made[per]);
-                let has = listed([effects[per].counted(against), effect.counted(count)]);
+                let has = counts([effects[per].counted(against), effect.counted(count)]);
                 if u64::from(count) == u64::from(against) * u64::from(times) {
-                    return held(format!("{has}."));
+                    let Phrase { en, ja } = has;
+                    return held(Phrase::new(format!("{en}."), format!("{ja}。")));
                 }
+                let due = effects[per].counted(1).ja;
                 verdict(
                     Judged::NonConformant,
-                    format!("{has}, where 1 comes with {times}."),
+                    Phrase::new(
+                        format!("{}, where 1 comes with {times}.", has.en),
+                        format!(
+                            "{}。{due}につき{}のはず。",
+                            has.ja,
+                            amid(&effect.counted(times).ja)
+                        ),
+                    ),
                     self.events
                         .iter()
                         .rposition(|event| event.is.counts().is_some()),
@@ -984,6 +986,63 @@ impl<'d> Run<'d> {
         }
         made.run
     }
+}
+
+/// The intents a verdict tells of.
+#[derive(Clone, Copy)]
+enum Whose {
+    /// The only one there is.
+    One,
+    /// One of several, by its number.
+    Of(u32),
+    /// That many.
+    All(usize),
+}
+
+impl Whose {
+    /// That `count` was made for them.
+    fn made(self, count: &Phrase) -> Phrase {
+        let Phrase { en, ja } = count;
+        let (whose, of) = match self {
+            Self::One => ("one intent".to_owned(), "1 つの intent ".to_owned()),
+            Self::Of(n) => (format!("intent {n}"), format!("intent #{n} ")),
+            Self::All(n) => (format!("{n} intents"), format!("{n} つの intent ")),
+        };
+        Phrase::new(
+            format!("{en} for {whose}."),
+            format!("{of}に対して{}。", amid(ja)),
+        )
+    }
+
+    /// That they were answered, with only `count` to show for it.
+    fn dropped(self, count: &Phrase) -> Phrase {
+        let (whose, of) = match self {
+            Self::One | Self::All(_) => ("One intent".to_owned(), String::new()),
+            Self::Of(n) => (format!("Intent {n}"), format!("intent #{n} は")),
+        };
+        Phrase::new(
+            format!(
+                "{whose} has an answer, and nothing was made for it: {}.",
+                count.en
+            ),
+            format!("{of}応答を受け取ったのに、{}。", count.ja),
+        )
+    }
+}
+
+/// That `count` came when no request was there to have made it.
+fn said_of_nobody(count: &Phrase) -> Phrase {
+    Phrase::new(
+        format!(
+            "{} came after the last request was handled, and the run does not say of which \
+             intent.",
+            count.en
+        ),
+        format!(
+            "最後のリクエストの処理後に{}が増えた。どの intent のものかは記録にない。",
+            amid(&count.ja)
+        ),
+    )
 }
 
 /// What is made of an effect, by intent.
@@ -1084,13 +1143,7 @@ impl Met {
         if let Some(scenario) = self.scenario() {
             return scenario.name(declared);
         }
-        let of = |fault: &Fault| {
-            Scenario::ALL
-                .into_iter()
-                .find(|one| one.fault() == Some(*fault))
-        };
-        let faults = self.faults.iter().filter_map(of);
-        let mut says: Vec<String> = faults.map(|of| of.name(declared)).collect();
+        let mut says: Vec<String> = self.each_fault().map(|of| of.name(declared)).collect();
         if self.late {
             says.push("A resend comes late".to_owned());
         }
@@ -1107,6 +1160,40 @@ impl Met {
             says.push("The run does not say all that went wrong".to_owned());
         }
         says.join(". ")
+    }
+
+    /// The scenario of each fault in it alone.
+    fn each_fault(&self) -> impl Iterator<Item = Scenario> {
+        let of = |fault: &Fault| {
+            let mut all = Scenario::ALL.into_iter();
+            all.find(|one| one.fault() == Some(*fault))
+        };
+        self.faults.iter().filter_map(of)
+    }
+
+    /// The same as [`Self::says`], as the page tells it: a sentence for
+    /// each thing that happened.
+    pub(super) fn tells(&self, declared: &Declared) -> String {
+        if let Some(scenario) = self.scenario() {
+            return scenario.tells(declared);
+        }
+        let mut tells: Vec<String> = self.each_fault().map(|of| of.tells(declared)).collect();
+        if self.late {
+            tells.push("時間をおいて再送する。".to_owned());
+        }
+        tells.extend(self.second.map(|second| match second {
+            Second::Again => "同じ内容を意図してもう 1 回送る。".to_owned(),
+            Second::Elsewhere => "別の端末が同じ内容を送る。".to_owned(),
+            Second::Other => "別の intent のリクエストも送る。".to_owned(),
+        }));
+        if self.stopped {
+            let server = named(&declared.world.server.party.name);
+            tells.push(format!("{server}が書き込みの途中で止まる。"));
+        }
+        if self.untold {
+            tells.push("記録だけでは分からない部分もある。".to_owned());
+        }
+        tells.concat()
     }
 }
 

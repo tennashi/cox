@@ -396,15 +396,22 @@ async fn the_runs_of_a_contract_are_checked_together_and_the_contract_shown() {
 #[tokio::test]
 async fn a_contract_of_no_pattern_has_no_model_and_no_test_helper() {
     let project = project();
-    for arguments in [
-        json!({ "name": "order", "model": true }),
-        json!({ "name": "order", "test_helper": "retry.ts" }),
+    for (arguments, why) in [
+        (
+            json!({ "name": "order", "model": true }),
+            "has no model: it names no `pattern`, and no specification of its own in `model`",
+        ),
+        (
+            json!({ "name": "order", "test_helper": "retry.ts" }),
+            "names no `pattern`: only a contract of one has a test helper",
+        ),
     ] {
         let (answered, shown) = checked(&project, arguments).await;
         assert_eq!(
             answered.unwrap_err(),
-            "what is asked does not fit the contract:\n- contracts/order/contract.json names no \
-             `pattern`: only a contract of one has a model and a test helper"
+            format!(
+                "what is asked does not fit the contract:\n- contracts/order/contract.json {why}"
+            )
         );
         assert_eq!(shown, []);
     }

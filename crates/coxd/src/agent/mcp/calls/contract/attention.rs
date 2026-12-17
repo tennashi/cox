@@ -140,7 +140,7 @@ fn in_scenario(scenario: &OfScenario) -> String {
         let _ = write!(text, " Not run: {}.", missing.join("; "));
     }
     if let Some(why) = &scenario.why_not {
-        let _ = write!(text, " {why}");
+        let _ = write!(text, " {}", why.en);
     }
     if let Some(fix) = &scenario.fix {
         let _ = write!(text, " {}", fix.says);
@@ -179,7 +179,7 @@ fn code(runs: &[OfCode]) -> String {
         .map(|run| {
             let evidence = match &run.evidence {
                 Proven::Fresh => String::new(),
-                Proven::Stale { why, .. } => format!(", out of date: {why}"),
+                Proven::Stale { why, .. } => format!(", out of date: {}", why.en),
                 Proven::None => ", not checked".to_owned(),
                 Proven::ByHand => ", but written by hand, so it does not count".to_owned(),
             };

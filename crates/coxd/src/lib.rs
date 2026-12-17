@@ -80,6 +80,7 @@ pub mod daemon;
 pub mod diagram;
 pub mod github;
 pub mod home;
+pub mod japanese;
 pub mod login;
 pub mod logs;
 pub mod machines;

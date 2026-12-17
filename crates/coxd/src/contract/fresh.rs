@@ -29,12 +29,14 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::evidence::Record;
+use super::model::VALS;
 use super::table::{Item, Table};
+use crate::japanese::{Phrase, named};
 use crate::map::writers::Writers;
 use crate::named::{Kept, Project};
 use crate::refs::Link;
 use crate::settings::DIRECTORIES;
-use crate::shelf::{EVIDENCE, TRACES, within_home};
+use crate::shelf::{EVIDENCE, MODEL, TRACES, within_home};
 use crate::trace::written_by_a_check;
 
 /// How many of the files and folders watched are looked at each time
@@ -65,7 +67,8 @@ pub enum Fresh {
     /// repository has not the record's commit, the record names none or
     /// says its check ran on uncommitted changes, or nothing is watched.
     Unknown {
-        why: String,
+        #[serde(serialize_with = "Phrase::for_agents")]
+        why: Phrase,
     },
 }
 
@@ -102,6 +105,24 @@ impl Display for Why {
             }
             Self::Rewritten => f.write_str("the contract does not write it as it did then"),
             Self::Another => f.write_str("its trace changed since it was checked"),
+        }
+    }
+}
+
+impl Why {
+    /// The same as it is displayed, as the page tells it.
+    pub(super) fn tells(&self) -> String {
+        let named = |files: &[String], more: usize| match more {
+            0 => files.join("、"),
+            more => format!("{} ほか {more} 件", files.join("、")),
+        };
+        match self {
+            Self::Changed { files, more } => format!("{} が変更された", named(files, *more)),
+            Self::Uncommitted { files, more } => {
+                format!("{} に未コミットの変更がある", named(files, *more))
+            }
+            Self::Rewritten => "契約の記述が変更された".to_owned(),
+            Self::Another => "確認後にトレースが変更された".to_owned(),
         }
     }
 }
@@ -154,8 +175,16 @@ pub(super) enum Measured {
     /// In no repository: every record's freshness is unknown, for this
     /// reason.
     Nowhere {
-        why: String,
+        why: Phrase,
     },
+}
+
+/// The checkout `shown` to the human, before a word in Japanese.
+fn folder(shown: &str) -> String {
+    match shown {
+        "." => "プロジェクトのフォルダー".to_owned(),
+        shown => named(shown),
+    }
 }
 
 /// The checkout a contract is measured in.
@@ -217,12 +246,17 @@ impl Measured {
                 paths,
             }),
             None if place.repository.is_none() && repository.is_none() => Self::Nowhere {
-                why: "the contract is the project's folder's and names no `repository` to be \
-                      measured in"
-                    .to_owned(),
+                why: Phrase::new(
+                    "the contract is the project's folder's and names no `repository` to be \
+                     measured in",
+                    "契約に `repository` の指定がなく、どのリポジトリのコードか分からない",
+                ),
             },
             None => Self::Nowhere {
-                why: format!("{shown} is no Git checkout"),
+                why: Phrase::new(
+                    format!("{shown} is no Git checkout"),
+                    format!("{}は Git のチェックアウトではない", folder(&shown)),
+                ),
             },
         }
     }
@@ -377,6 +411,11 @@ impl Watch {
         self.within(file).is_some()
     }
 
+    /// Whether any item of the contract watches `file`.
+    pub fn has_any(&self, file: &str) -> bool {
+        self.items.keys().any(|item| self.has(*item, file))
+    }
+
     /// Whether `item` watches `file`, as the contract names it.
     pub fn has(&self, item: Item, file: &str) -> bool {
         self.within(file)
@@ -423,7 +462,7 @@ pub(super) fn stamp(sum: &mut Sha256, measured: &Measured, watch: &Watch) {
     let checkout = match measured {
         Measured::In(checkout) => checkout,
         Measured::Nowhere { why } => {
-            sum.update(why);
+            sum.update(&why.en);
             return;
         }
     };
@@ -558,7 +597,7 @@ fn lines<'w>(checkout: &'w Checkout, watch: &'w Watch) -> impl Iterator<Item = S
 #[derive(Debug)]
 pub(super) struct Facts {
     /// Why nothing is told, if nothing is.
-    untold: Option<String>,
+    untold: Option<Phrase>,
     /// The commit checked out, by its full name.
     pub head: Option<String>,
     /// What is changed and not committed, untracked files too, of the
@@ -568,7 +607,7 @@ pub(super) struct Facts {
     /// between it and the commit checked out, and the contract's items
     /// as it had them, if the contract is in the checkout; or why the
     /// commit cannot be compared.
-    since: BTreeMap<String, Result<Since, String>>,
+    since: BTreeMap<String, Result<Since, Phrase>>,
 }
 
 #[derive(Debug)]
@@ -588,9 +627,9 @@ thread_local! {
 
 impl Facts {
     /// The facts of a contract whose freshness is not told, for `why`.
-    pub fn untold(why: &str) -> Self {
+    pub fn untold(why: Phrase) -> Self {
         Self {
-            untold: Some(why.to_owned()),
+            untold: Some(why),
             head: None,
             dirty: Ok(BTreeSet::new()),
             since: BTreeMap::new(),
@@ -609,7 +648,7 @@ pub(super) fn facts(
 ) -> Arc<Facts> {
     let checkout = match measured {
         Measured::In(checkout) => checkout,
-        Measured::Nowhere { why } => return Arc::new(Facts::untold(why)),
+        Measured::Nowhere { why } => return Arc::new(Facts::untold(why.clone())),
     };
     let mut key = Sha256::new();
     key.update(checkout.top.as_os_str().as_encoded_bytes());
@@ -637,15 +676,17 @@ pub(super) fn facts(
 
 /// Whether `file`, from the top of a checkout at `top`, is one Cox writes
 /// itself: a contract's evidence, a check's file, a trace taken in from
-/// a history, or a run of a pattern's model. Such a file is what was
+/// a history, a run of a pattern's model, or what was found of a model of
+/// the contract's own. Such a file is what was
 /// found of the code, or of the contract, not the code a record was
 /// verified against, so it is never watched, whatever `paths` say: a
 /// check would else make its own records stale by writing them, and
 /// committing them would make them stale again. Nor is a run that is
 /// gone: who wrote it cannot be told, and what it showed went with it.
-fn written_by_cox(top: &Path, file: &str) -> bool {
+pub(super) fn written_by_cox(top: &Path, file: &str) -> bool {
     match within_home(file) {
         Some((_, None, name)) => name == EVIDENCE,
+        Some((_, Some(MODEL), VALS)) => true,
         Some((..)) => {
             let file = top.join(file);
             !file.exists() || written_by_a_check(&file)
@@ -663,7 +704,10 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
     ASKED.with(|asked| asked.set(asked.get() + 1));
     let top = &checkout.top;
     let Some(head) = cox_git::commits::head(top) else {
-        return Facts::untold(&format!("{} has no commit yet", checkout.shown));
+        return Facts::untold(Phrase::new(
+            format!("{} has no commit yet", checkout.shown),
+            format!("{}にコミットがない", folder(&checkout.shown)),
+        ));
     };
     // Git is given each path as it is written, not as a pattern, and is
     // kept from refreshing its index as `status` would: the index is of
@@ -699,7 +743,10 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
             let hash = if is_hash(commit) {
                 Ok(commit)
             } else {
-                Err(format!("`{commit}` is no commit's hash"))
+                Err(Phrase::new(
+                    format!("`{commit}` is no commit's hash"),
+                    format!("`{commit}` はコミットのハッシュではない"),
+                ))
             };
             let since = hash
                 .and_then(|commit| {
@@ -712,7 +759,12 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
                             &format!("{commit}^{{commit}}"),
                         ],
                     )
-                    .map_err(|_| format!("{} has no commit `{commit}`", checkout.shown))
+                    .map_err(|_| {
+                        Phrase::new(
+                            format!("{} has no commit `{commit}`", checkout.shown),
+                            format!("{}にコミット `{commit}` がない", folder(&checkout.shown)),
+                        )
+                    })
                 })
                 .and_then(|full| {
                     let changed = if paths.is_empty() {
@@ -721,7 +773,8 @@ fn asked(checkout: &Checkout, watch: &Watch, commits: &BTreeSet<String>) -> Fact
                         let differ = git::raw(
                             top,
                             &with_paths(&["diff", "--name-only", "-z", &full, &head]),
-                        )?;
+                        )
+                        .map_err(Phrase::as_said)?;
                         let differ = differ.split('\0').filter(|file| !file.is_empty());
                         watched(differ.map(str::to_owned).collect())
                     };
@@ -823,7 +876,7 @@ impl Facts {
         if record.changed.trace {
             why.push(Why::Another);
         }
-        let unknown = |untold: String| {
+        let unknown = |untold: Phrase| {
             if record.changed.trace {
                 let why = vec![Why::Another];
                 Fresh::Stale { why }
@@ -835,15 +888,26 @@ impl Facts {
             return unknown(why.clone());
         }
         if record.dirty {
-            return unknown("its check ran on changes that were not committed".to_owned());
+            return unknown(Phrase::new(
+                "its check ran on changes that were not committed",
+                "未コミットの変更がある状態で確認した記録",
+            ));
         }
         let Some(commit) = &record.commit else {
-            return unknown("it names no commit".to_owned());
+            return unknown(Phrase::new(
+                "it names no commit",
+                "どのコミットで確認したかが記録にない",
+            ));
         };
         let since = match self.since.get(commit) {
             Some(Ok(since)) => since,
             Some(Err(why)) => return unknown(why.clone()),
-            None => return unknown(format!("the commit `{commit}` was not looked up")),
+            None => {
+                return unknown(Phrase::new(
+                    format!("the commit `{commit}` was not looked up"),
+                    format!("コミット `{commit}` を調べていない"),
+                ));
+            }
         };
         let watched: Vec<&str> = watch.of_item(item).collect();
         let of_target = |files: &BTreeSet<String>| -> Vec<String> {
@@ -865,7 +929,7 @@ impl Facts {
         }
         let dirty = match &self.dirty {
             Ok(dirty) => of_target(dirty),
-            Err(error) => return unknown(error.clone()),
+            Err(error) => return unknown(Phrase::as_said(error)),
         };
         if !dirty.is_empty() {
             let (files, more) = named(dirty);
@@ -885,10 +949,10 @@ impl Facts {
             return Fresh::Stale { why };
         }
         if watched.is_empty() {
-            return unknown(
-                "nothing is watched: give the contract `paths`, or name a state of the map"
-                    .to_owned(),
-            );
+            return unknown(Phrase::new(
+                "nothing is watched: give the contract `paths`, or name a state of the map",
+                "監視するファイルがない。契約に `paths` か Map の状態を指定する",
+            ));
         }
         Fresh::Fresh
     }

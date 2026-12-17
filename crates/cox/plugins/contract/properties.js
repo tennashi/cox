@@ -186,7 +186,7 @@ function property(pattern, one) {
       "div",
       "line",
       badge(one.status, one.scenarios),
-      el("div", "says", el("b", "", hit, ...chips(one.vars)), el("span", "formal", el("code", "", one.id), el("code", "", one.formal))),
+      el("div", "says", el("b", "", hit, ...chips(one.vars)), el("span", "formal", el("code", "", one.id))),
       el("span", `tally${one.status === "broken" ? " over" : ""}`, one.tally),
       el("span", "turn", on ? "▾" : "▸"),
     ),

@@ -11,18 +11,19 @@
 mod idempotent_retry;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::contract::Rests;
+use crate::contract::{ModelDeclared, Rests};
 use crate::trace::Judged;
 
 #[cfg(test)]
 pub(crate) use self::idempotent_retry::tests::{lines, of_code, of_model};
 pub(crate) use self::idempotent_retry::{
-    Acts, By, Checking, Finds, Given, Ground, Itf, Met, Ran, Recorded, STEPS, Search, Told, asks,
-    capitalized, is_helper, listed, made, tried,
+    Acts, By, Checking, Finds, Given, Ground, Itf, Met, Ran, Recorded, Runs, STEPS, Search, Told,
+    Tried, asks, capitalized, is_helper, listed, made,
 };
 pub use self::idempotent_retry::{
     Case, Drawn, Figure, Grounded, Model, Modelled, Mutated, OfCode, OfScenario, Page, Part,
@@ -85,6 +86,37 @@ impl Pattern {
     pub fn page(&self, given: &Given<'_>) -> Page {
         match self {
             Self::IdempotentRetry(declared) => declared.page(given),
+        }
+    }
+
+    /// Its name, as a contract writes it.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::IdempotentRetry(_) => idempotent_retry::ID,
+        }
+    }
+
+    /// What each property is called, by its id.
+    pub fn titles(&self) -> BTreeMap<String, String> {
+        match self {
+            Self::IdempotentRetry(declared) => (declared.properties.iter())
+                .map(|one| (one.id.clone(), one.says.clone()))
+                .collect(),
+        }
+    }
+
+    /// The pattern's own specification beside the contract.
+    pub fn modelled(&self) -> ModelDeclared {
+        match self {
+            Self::IdempotentRetry(declared) => declared.modelled(),
+        }
+    }
+
+    /// The scenarios that the switch `key` of the contract decides, if it
+    /// has the switch.
+    pub fn decided_by(&self, key: &str) -> Option<Vec<String>> {
+        match self {
+            Self::IdempotentRetry(declared) => declared.decided_by(key),
         }
     }
 

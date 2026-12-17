@@ -12,6 +12,7 @@ use super::model::{searches, together};
 use super::run::Run;
 use super::scenario::{Meets, Play, Scenario, Send};
 use super::words::Words;
+use crate::japanese::Phrase;
 use crate::trace::Judged;
 
 /// The worst first: what several come to together is the first of them.
@@ -54,18 +55,22 @@ pub struct OfScenario {
     pub target: String,
     /// None for what is no scenario of the property, and broke it.
     pub id: Option<&'static str>,
+    /// As an agent is told it.
     pub name: String,
+    /// What happened, as the page tells it.
+    pub tells: String,
     /// The switches the scenario is there by, as `client.timeout`.
     pub vars: Vec<&'static str>,
     pub status: Status,
     /// What the property counts came to, as `2 orders`.
     pub made: Option<String>,
-    /// The same beside what it was to be, as `2 orders (expected 1)`.
+    /// The same beside what it was to be, as the page tells it:
+    /// `注文 2 件（期待 1 件）`.
     pub against: Option<String>,
     /// Each way to run it that was not run.
     pub missing: Vec<Missing>,
     /// Why it is not verified, when no run says.
-    pub why_not: Option<String>,
+    pub why_not: Option<Phrase>,
     pub because: Option<Why>,
     pub fix: Option<Fix>,
     /// Whether the contract's own rules keep it.
@@ -80,7 +85,7 @@ pub struct OfScenario {
 pub struct Missing {
     /// What its run would be called.
     pub says: String,
-    /// The same beside the scenario's name.
+    /// The same beside the scenario's name, as the page tells it.
     pub short: &'static str,
 }
 
@@ -122,8 +127,9 @@ pub struct OfCode {
     pub trace: String,
     pub title: String,
     pub is: Judged,
-    pub reason: String,
-    pub made: String,
+    pub reason: Phrase,
+    pub made: Phrase,
+    /// What it made beside what that was to be, as the page tells it.
     pub against: String,
     /// It did something else than the contract's rules somewhere.
     pub parts: bool,
@@ -136,7 +142,7 @@ pub enum Proven {
     Fresh,
     /// What it rests on changed since, or whether it did is not known.
     Stale {
-        why: String,
+        why: Phrase,
         /// The files that changed, where that is why.
         files: Vec<String>,
     },
@@ -255,7 +261,7 @@ struct Shown<'s> {
 struct Seen {
     status: Status,
     missing: Vec<Missing>,
-    why_not: Option<String>,
+    why_not: Option<Phrase>,
 }
 
 impl Default for Seen {
@@ -400,9 +406,10 @@ impl<'s> Of<'s> {
         OfScenario {
             id: Some(scenario.id()),
             name: scenario.name(self.declared),
+            tells: scenario.tells(self.declared),
             vars: scenario.vars().iter().map(|var| var.key()).collect(),
             status,
-            made: decides.map(|finding| finding.verdict.made.clone()),
+            made: decides.map(|finding| finding.verdict.made.en.clone()),
             against: decides.map(|finding| finding.verdict.against.clone()),
             missing: seen.missing,
             why_not: seen.why_not,
@@ -440,9 +447,15 @@ impl<'s> Of<'s> {
                     short: play.times(),
                 });
                 if let Some(run) = of_play.first() {
-                    seen.why_not = Some(format!(
-                        "{} holds, and no check of it is in the evidence: run `cox --check` on it.",
-                        run.trace
+                    let trace = &run.trace;
+                    seen.why_not = Some(Phrase::new(
+                        format!(
+                            "{trace} holds, and no check of it is in the evidence: run `cox \
+                             --check` on it."
+                        ),
+                        format!(
+                            "{trace} は成立しているが、確認の記録がない。`cox --check` で確認する。"
+                        ),
                     ));
                 }
                 Status::NotVerified
@@ -456,9 +469,15 @@ impl<'s> Of<'s> {
             let tried = counted.iter().map(|run| &run.code);
             let tried = tried.clone().find(|run| run.is == Judged::Inconclusive);
             seen.why_not = Some(match tried {
-                Some(run) => format!("{}: {}", run.trace, run.reason),
-                None if none => "No run of the code is of it.".to_owned(),
-                None => "Its runs were written by hand, and show nothing of the code.".to_owned(),
+                Some(run) => {
+                    let of = |reason: &str| format!("{}: {reason}", run.trace);
+                    Phrase::new(of(&run.reason.en), of(&run.reason.ja))
+                }
+                None if none => Phrase::new("No run of the code is of it.", "実コードでは未実行。"),
+                None => Phrase::new(
+                    "Its runs were written by hand, and show nothing of the code.",
+                    "手書きの記録だけでは、実コードの動作は分からない。",
+                ),
             });
         }
         seen
@@ -474,7 +493,8 @@ impl<'s> Of<'s> {
                 continue;
             }
             let run = self.told(&self.property.id, ran, finding);
-            if let Some(row) = others.iter_mut().find(|row| row.name == ran.told.happened) {
+            let happened = &ran.told.happened;
+            if let Some(row) = others.iter_mut().find(|row| row.name == happened.en) {
                 row.runs.push(run);
                 continue;
             }
@@ -482,10 +502,11 @@ impl<'s> Of<'s> {
             others.push(OfScenario {
                 target: self.property.id.clone(),
                 id: None,
-                name: ran.told.happened.clone(),
+                name: happened.en.clone(),
+                tells: happened.ja.clone(),
                 vars: Vec::new(),
                 status: Status::Broken,
-                made: Some(finding.verdict.made.clone()),
+                made: Some(finding.verdict.made.en.clone()),
                 against: Some(finding.verdict.against.clone()),
                 missing: Vec::new(),
                 why_not: None,
@@ -518,10 +539,11 @@ impl<'s> Of<'s> {
         Some(OfScenario {
             target: self.property.id.clone(),
             id: None,
-            name: ran.told.happened.clone(),
+            name: ran.told.happened.en.clone(),
+            tells: ran.told.happened.ja.clone(),
             vars: Vec::new(),
             status: Status::Broken,
-            made: Some(finding.verdict.made.clone()),
+            made: Some(finding.verdict.made.en.clone()),
             against: Some(finding.verdict.against.clone()),
             missing: Vec::new(),
             why_not: None,

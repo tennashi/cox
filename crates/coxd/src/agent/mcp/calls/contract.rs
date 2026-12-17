@@ -50,7 +50,8 @@ pub(super) fn tool() -> Value {
             results of its mutations in `evidence.json`. A contract of a \
             verification pattern has no matrix: it says what its operation is to keep, the \
             switches of the mechanism that keeps it, and what each rests on in the code, and \
-            `check_contract` with `model` tries it on the pattern's model. Answers what the page says: first \
+            `check_contract` with `model` tries it on the pattern's model. Any contract may have \
+            a Quint model of its own, shown beside the code it stands for. Answers what the page says: first \
             what needs attention, the worst first, or that nothing does; for a pattern's \
             contract, how each property stands in each scenario, why, and what to change; then \
             the counts, the undecided cells of the situations the rules reach, the targets no \
@@ -779,7 +780,7 @@ fn shared_unknown(contract: &Contract) -> Option<&str> {
     let mut whys = of_targets
         .chain(of_mutations)
         .filter_map(|fresh| match fresh {
-            Fresh::Unknown { why } => Some(why.as_str()),
+            Fresh::Unknown { why } => Some(why.en.as_str()),
             Fresh::Fresh | Fresh::Stale { .. } => None,
         });
     let first = whys.next()?;
@@ -946,7 +947,8 @@ fn record_said<F: Copy>(
         }
         None => &[],
     };
-    let told_once = matches!(&record.fresh, Fresh::Unknown { why } if Some(why.as_str()) == untold);
+    let told_once =
+        matches!(&record.fresh, Fresh::Unknown { why } if Some(why.en.as_str()) == untold);
     match (told_once, &record.reason) {
         (true, None) => text.push('.'),
         (true, Some(reason)) => {
@@ -979,7 +981,7 @@ fn record_said<F: Copy>(
 fn fresh_said(fresh: &Fresh) -> String {
     match fresh {
         Fresh::Fresh => "fresh.".to_owned(),
-        Fresh::Unknown { why } => format!("freshness unknown, {why}."),
+        Fresh::Unknown { why } => format!("freshness unknown, {}.", why.en),
         Fresh::Stale { why } => {
             let why: Vec<String> = why.iter().map(ToString::to_string).collect();
             format!("stale: {}.", why.join("; "))

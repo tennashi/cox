@@ -51,14 +51,16 @@ names, for each asking party.
   --baseline-passed  No test failed without the mutation. With neither, the record says
                      that the baseline was not told.
   --diff <file>      The change that broke the guard, as `git diff` prints it: the record
-                     keeps it, and the Contracts page shows it.
+                     keeps it, and the Map page shows it.
 
-And of a contract that names a `pattern`:
+And of a contract that names a `pattern`, or for --model has a `model` of its own:
 
   --model            Tries each property of the contract in each scenario that tries it, on the
                      pattern's model, in Quint, and writes a run of each as
                      `contracts/<contract>/model/<property>.<scenario>.json`, in place of those
-                     it wrote before. It shows nothing of the code, and is no evidence.
+                     it wrote before. Tries each `val` that its own model names a property by,
+                     and keeps what it found in `contracts/<contract>/model/vals.jsonl`. It shows
+                     nothing of the code, and is no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers: it writes
                      the histories that --history takes in.
@@ -347,7 +349,7 @@ impl Program {
             Ok(Asked::Pattern(contract, OfPattern::Model)) => {
                 match super::model(folder, &contract) {
                     Ok(modelled) => Ran {
-                        status: u8::from(modelled.breaks().is_some()),
+                        status: u8::from(modelled.breaks()),
                         out: modelled.to_string(),
                         err: String::new(),
                     },

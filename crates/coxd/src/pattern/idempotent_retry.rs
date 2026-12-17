@@ -18,7 +18,7 @@
 //!   change of its switches, and [`page`] all of it as its page shows it,
 //!   with [`under`] where that shows a run.
 //! - [`model`] is the same in Quint, for a simulator to try each scenario
-//!   on, and [`helper`] the client and the network for a test of the real
+//!   on, [`modelled`] that beside the code, and [`helper`] the client and the network for a test of the real
 //!   server.
 //!
 //! What is left out on purpose: two requests handled at the same time,
@@ -37,6 +37,7 @@ mod figure;
 mod grounded;
 mod helper;
 mod model;
+mod modelled;
 mod page;
 mod rule;
 mod run;
@@ -55,7 +56,9 @@ pub use self::figure::{Figure, Part};
 pub use self::grounded::Grounded;
 pub(crate) use self::helper::{filled, is_helper};
 pub use self::model::Modelled;
-pub(crate) use self::model::{Finds, Itf, STEPS, Search, asks, made, searches, together, tried};
+pub(crate) use self::model::{
+    Finds, Itf, Runs, STEPS, Search, Tried, asks, made, searches, together,
+};
 pub(crate) use self::page::Given;
 pub use self::page::{Case, Mutated, Page, Promise, Tone};
 pub(crate) use self::run::{Acts, Met, Run, acts};

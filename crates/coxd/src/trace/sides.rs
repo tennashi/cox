@@ -149,7 +149,7 @@ impl Ran {
             run: OfSide {
                 trace: name.to_owned(),
                 title: sheet.title.clone(),
-                made: drawn.told.made.clone(),
+                made: drawn.told.made.en.clone(),
                 is: Judged::strictest([own, checked].into_iter().flatten())
                     .unwrap_or(Judged::Inconclusive),
                 doubt: if matches!(by, By::Hand) {
@@ -215,7 +215,7 @@ fn paired(pattern: &Pattern, told: &pattern::Told, runs: Vec<Ran>) -> Paired {
         }
     }
     Paired {
-        says: told.happened.clone(),
+        says: told.happened.en.clone(),
         model: side(model).unwrap_or(match pattern.place_of(&told.met) {
             Some(_) => Side::NotRun,
             None => Side::NotAsked,

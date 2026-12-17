@@ -3,6 +3,7 @@
 //! was checked. What each property comes to is the pattern's to say
 //! ([`Pattern::standings`], [`Pattern::page`]), and what needs attention
 //! is [`super::attention`]'s: the rows here are told from that list alone.
+//! The page is told all of it in Japanese.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -16,6 +17,7 @@ use super::drawn::{Contract, Drawing, Finding, Invariant, Mutation, Record};
 use super::evidence::{Baseline, Outcome};
 use super::fresh::{Fresh, Why};
 use super::grounds::{self, Excerpt, Places};
+use crate::japanese::{self, Phrase};
 use crate::pattern::{
     Case, Given, Ground, Grounded, Modelled, Mutated, Page, Part, Pattern, Promise, Proven, Ran,
     Standing, Status, Tone, listed,
@@ -149,7 +151,10 @@ pub(super) fn patterned(
             Some(Fresh::Fresh) => Proven::Fresh,
             Some(Fresh::Stale { why }) => Proven::Stale {
                 files: changed(why).cloned().collect(),
-                why: listed(why.iter().map(ToString::to_string)),
+                why: Phrase::new(
+                    listed(why.iter().map(ToString::to_string)),
+                    why.iter().map(Why::tells).collect::<Vec<_>>().join("、"),
+                ),
             },
             Some(Fresh::Unknown { why }) => Proven::Stale {
                 why: why.clone(),
@@ -193,7 +198,7 @@ pub(super) fn sheet(contract: &Contract, of: &OfPattern<'_>) -> Option<Sheet> {
             } else {
                 Tone::Look
             },
-            says: contract.headline.says.clone(),
+            says: contract.headline.page.clone(),
         },
         rows: rows(contract, &page),
         checked: checked(contract),
@@ -279,7 +284,7 @@ impl<'p> Rows<'p> {
                 for (property, case) in at {
                     match case.status {
                         Status::Partial => {
-                            let todo = format!("{} not run", case.missing.join(", "));
+                            let todo = format!("{}が未実行", case.missing.join("、"));
                             self.jump(Of::Partial, (property, case), Some(todo));
                         }
                         Status::NotVerified => self.jump(Of::NotVerified, (property, case), None),
@@ -289,19 +294,19 @@ impl<'p> Rows<'p> {
                         self.jump(Of::Model, (property, case), None);
                     }
                 }
-                self.mutations(one, "mutation not run");
+                self.mutations(one, "ミューテーション未実行");
             }
-            Needs::Survived => self.mutations(one, "mutation not caught"),
+            Needs::Survived => self.mutations(one, "ミューテーション未検知"),
             Needs::Stale => {
                 for (property, case) in at {
                     if matches!(case.model, Some(Modelled::NotRun { says: Some(_) })) {
-                        let todo = "run on an earlier contract".to_owned();
+                        let todo = "契約の変更前に実行".to_owned();
                         self.jump(Of::Model, (property, case), Some(todo));
                     } else {
                         self.jump(Of::Stale, (property, case), None);
                     }
                 }
-                self.mutations(one, "run the mutation again");
+                self.mutations(one, "ミューテーションを再実行");
             }
             _ => {}
         }
@@ -333,15 +338,19 @@ impl<'p> Rows<'p> {
         let switches = self.page.world.iter().flat_map(|group| &group.switches);
         let of = switches.map(|switch| switch.key);
         let of: Vec<&'static str> = of.filter(|key| one.of.iter().any(|of| of == key)).collect();
+        let (says, detail) = match &one.page {
+            Some(page) => (&page.says, &page.detail),
+            None => (&one.says, &one.detail),
+        };
         if of.is_empty() || of.len() < one.of.len() {
-            let detail = one.detail.iter().map(|detail| format!(" {detail}"));
-            return Part::plain(format!("{}{}", one.says, detail.collect::<String>()));
+            let all = std::iter::once(says).chain(detail).cloned();
+            return Part::plain(japanese::sentences(all));
         }
         Part {
             text: if one.kind == Needs::Stale {
-                "The code no longer says what the contract read there.".to_owned()
+                "契約が指す行のコードが変更されている。".to_owned()
             } else {
-                one.says.clone()
+                says.clone()
             },
             vars: of,
         }
@@ -412,7 +421,7 @@ impl Row {
         if self.property.is_none() && all > 1 && self.scenarios.len() == all && alike {
             let todo = self.scenarios[0].todo.take();
             let todo = todo.map_or_else(String::new, |todo| format!(": {todo}"));
-            self.says = vec![Part::plain(format!("All {all} scenarios{todo}"))];
+            self.says = vec![Part::plain(format!("全 {all} シナリオ{todo}"))];
             self.scenarios.clear();
         }
     }
@@ -438,29 +447,31 @@ fn checked(contract: &Contract) -> Option<Checked> {
     });
     let files: BTreeSet<&String> = whys.clone().flat_map(|why| changed(why)).collect();
     let since = match files.len() {
-        0 if whys.count() > 0 => Some("The contract changed since the check".to_owned()),
+        0 if whys.count() > 0 => Some("確認後に契約が変更された".to_owned()),
         0 => None,
-        1 => Some("1 file changed since the check".to_owned()),
-        n => Some(format!("{n} files changed since the check")),
+        n => Some(format!("確認後に {n} ファイルが変更された")),
     };
     if let Some(says) = since {
         return Some(Checked { says, stale: true });
     }
     let times = records.iter().filter_map(|(at, _)| *at);
     let newest = times.filter_map(|at| at.parse::<Timestamp>().ok()).max();
-    let at = newest.map_or_else(String::new, |at| {
-        let at = at.to_zoned(TimeZone::system());
-        format!(" {}", at.strftime("%Y-%m-%d %H:%M"))
-    });
+    let at = newest.map_or_else(
+        || "確認済み".to_owned(),
+        |at| {
+            let at = at.to_zoned(TimeZone::system());
+            format!("{} に確認", at.strftime("%Y-%m-%d %H:%M"))
+        },
+    );
     let unknown = |(_, fresh): &(_, &Fresh)| matches!(fresh, Fresh::Unknown { .. });
     let stale = records.iter().any(unknown);
     let current = if stale {
-        "not known if current"
+        "最新かどうか不明"
     } else {
-        "current"
+        "最新"
     };
     Some(Checked {
-        says: format!("Checked{at}, {current}"),
+        says: format!("{at}（{current}）"),
         stale,
     })
 }

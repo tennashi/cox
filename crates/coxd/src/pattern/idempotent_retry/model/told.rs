@@ -1,5 +1,6 @@
 //! What a page tells of a question to the model: what was asked of which
-//! specification, how far it was tried, and what the specification can do.
+//! specification, how far it was tried, and what the specification can do,
+//! in Japanese but for the specification's own names.
 //! What it tells of the specification's own text is found in it by name.
 
 use serde::Serialize;
@@ -64,27 +65,27 @@ pub struct Variable {
 const VARIABLES: [Variable; 6] = [
     Variable {
         id: "clients",
-        says: "What the client of each intent can tell: nothing sent, waiting, gave up, answered",
+        says: "intent ごとのクライアントの状態（未送信・応答待ち・タイムアウト・応答済み）",
     },
     Variable {
         id: "network",
-        says: "The requests and the answers on their way",
+        says: "送信中のリクエストと応答",
     },
     Variable {
         id: "kept",
-        says: "The answers the server kept: whose, since when, and whether delivered",
+        says: "保持した応答（どの intent のものか、いつ保持したか、配達済みか）",
     },
     Variable {
         id: "made",
-        says: "How many times the work of each intent was done",
+        says: "intent ごとの実行回数",
     },
     Variable {
         id: "counts",
-        says: "How much of the work was written, its first part and the rest",
+        says: "書き込んだ件数（最初の書き込みと、残りの書き込み）",
     },
     Variable {
         id: "clock",
-        says: "The time, in milliseconds",
+        says: "時刻（ミリ秒）",
     },
 ];
 
@@ -109,7 +110,7 @@ impl Search<'_> {
             Model::NotRun => return Modelled::NotRun { says: None },
             Model::Old { .. } => {
                 return Modelled::NotRun {
-                    says: Some("The contract changed since it was run"),
+                    says: Some("契約の変更後は未実行"),
                 };
             }
             Model::Holds { .. } => false,
@@ -119,29 +120,26 @@ impl Search<'_> {
         let resends = self.resends();
         let facts = [
             (
-                "Runs",
+                "試行",
                 if broke {
-                    format!("Up to {}. Stops at the first violation", grouped(RUNS))
+                    format!("最大 {} 回。違反が見つかった時点で終了", grouped(RUNS))
                 } else {
-                    grouped(RUNS)
+                    format!("{} 回", grouped(RUNS))
                 },
             ),
             (
-                "Length",
-                format!(
-                    "Up to {STEPS} steps each, with up to {resends} resend{}",
-                    if resends == 1 { "" } else { "s" }
-                ),
+                "1 回の長さ",
+                format!("最大 {STEPS} 手順。再送は最大 {resends} 回"),
             ),
-            ("From the contract", format!("`{}`", self.switches())),
+            ("契約の設定", format!("`{}`", self.switches())),
         ];
         let (result, tone) = if broke {
-            ("Violation found", Tone::Bad)
+            ("違反あり", Tone::Bad)
         } else {
-            ("No violation found", Tone::Ok)
+            ("違反なし", Tone::Ok)
         };
         Modelled::Ran(Box::new(Searched {
-            says: format!("Up to {} random runs", grouped(RUNS)),
+            says: format!("ランダムに最大 {} 回試行", grouped(RUNS)),
             result,
             tone,
             invariant: defined(self.sought()),
@@ -159,34 +157,34 @@ impl Search<'_> {
         let mut all = vec![action(
             SEND,
             match self.second {
-                "never" => "The intent is sent for the first time",
-                _ => "Each of the two intents is sent for the first time",
+                "never" => "最初のリクエストを送る",
+                _ => "2 つの intent が、それぞれ最初のリクエストを送る",
             },
             self.scenario.is_some() && self.second != "never",
         )];
         if self.resends() > 0 {
-            all.push(action("resend", "It is sent again after a give-up", false));
+            all.push(action("resend", "タイムアウト後に再送する", false));
         }
         let late = Fault::RequestLate.word();
         all.push(action(
             GIVE_UP,
             if self.faults.contains(&late) {
-                "The client times out, even while its request is on the way"
+                "リクエストが届く前でも、クライアントがタイムアウトする"
             } else {
-                "The client times out"
+                "クライアントがタイムアウトする"
             },
             sought(late),
         ));
         all.push(action(
             "handle",
-            "The server does the work, or gives an answer it kept",
+            "サーバーが実行するか、保持した応答を返す",
             false,
         ));
         if !self.same_tx {
-            let stops = "The server stops when it wrote a part of the work";
+            let stops = "サーバーが書き込みの途中で止まる";
             all.push(action("stop", stops, false));
         }
-        all.push(action("readAnswer", "The client reads the answer", false));
+        all.push(action("readAnswer", "クライアントが応答を受け取る", false));
         for (fault, id) in FAULTS {
             let word = fault.word();
             if !self.faults.contains(&word) {
@@ -195,15 +193,14 @@ impl Search<'_> {
             // The two ways to lose an answer are one action there.
             match all.last_mut().filter(|last| last.id == id) {
                 Some(last) => {
-                    last.says =
-                        "The answer is lost, whether the server sees the client gone or not";
+                    last.says = "応答が消える（サーバーが切断を検知する場合と、しない場合）";
                     last.this |= sought(word);
                 }
                 None => all.push(action(id, fault.says(), sought(word))),
             }
         }
         if self.faults.contains(&RESEND_LATE) {
-            let says = "It is sent again once the server looks for its answer no more";
+            let says = "応答を探す期間を過ぎてから再送する";
             all.push(action(RESENDS_LATE, says, sought(RESEND_LATE)));
         }
         all
@@ -233,7 +230,7 @@ fn defined(name: &str) -> Excerpt {
 }
 
 /// `count` with its thousands apart, as `10,000`.
-fn grouped(count: u32) -> String {
+pub(super) fn grouped(count: u32) -> String {
     let digits = count.to_string();
     let mut text = String::new();
     for (place, digit) in digits.chars().enumerate() {
