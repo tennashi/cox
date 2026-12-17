@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::check::model::{Quint, Simulates, Start, named, tried_by};
+use crate::check::model::{Quint, Simulates, Start, kept, named, tried_by, vals_by};
 use crate::testing::{TempDir, program};
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
@@ -87,7 +87,7 @@ fn a_run_of_each_property_in_each_scenario_is_written_as_a_trace_and_nothing_els
     let before = project.files();
     let modelled = project.modelled(&plays).unwrap();
 
-    assert_eq!(modelled.breaks(), Some(NAMED));
+    assert_eq!(modelled.shows(), Some(NAMED));
     assert_eq!(
         modelled.to_string(),
         "\
@@ -127,7 +127,7 @@ fn everything_at_once_is_tried_of_a_property_that_broke_in_no_scenario() {
     let project = project(&["answer_lost_closed"]);
     let (together, modelled) = asked(&project);
     assert!(together);
-    assert_eq!(modelled.breaks(), None);
+    assert_eq!(modelled.shows(), None);
     assert!(
         modelled
             .to_string()
@@ -315,19 +315,102 @@ fn a_test_helper_is_written_with_the_contracts_runs_over_one_before() {
     assert_eq!(project.text("test/mine.ts"), mine);
 }
 
+/// Each `val` a contract names a property by is tried in the
+/// specification it has of its own, and what was found is kept once.
+#[test]
+fn a_specification_of_its_own_is_tried_by_the_vals_it_names() {
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "one", "says": "One" }, { "id": "told", "says": "Told" }],
+        "model": { "file": "orders.qnt", "main": "now",
+                   "properties": { "one": "atMostOnce", "told": "onceTold" } },
+    });
+    let project = Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", "module now { }\n"),
+    ]);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let simulates = |within: &Path, args: &[String]| {
+        assert_eq!(args[..3], ["run", "orders.qnt", "--main=now"]);
+        assert!(within.join("orders.qnt").exists());
+        let told = |option: &str| {
+            args.iter()
+                .find_map(|arg| arg.strip_prefix(option))
+                .unwrap()
+        };
+        let steps: usize = told("--max-steps=").parse().unwrap();
+        let breaks = told("--invariant=") == "atMostOnce" && steps >= 6;
+        let run = if breaks {
+            SILENT.to_owned()
+        } else {
+            SILENT.replace("\"violation\"", "\"ok\"")
+        };
+        std::fs::write(within.join(told("--out-itf=")), run)?;
+        Ok(String::new())
+    };
+    let vals = vals_by(&own, &simulates).unwrap();
+    let found: Vec<_> = (vals.iter())
+        .map(|(id, ran)| (id.as_str(), ran.breaks, ran.steps.len()))
+        .collect();
+    assert_eq!(found, [("one", true, 7), ("told", false, 0)]);
+    let wrote = kept(&named, &own, &vals).unwrap();
+    assert_eq!(
+        (wrote.file.as_str(), wrote.changed),
+        ("contracts/orders/model/vals.jsonl", true)
+    );
+    assert!(!kept(&named, &own, &vals).unwrap().changed);
+}
+
+/// The simulator is asked no more once a run of no step breaks it, and
+/// once alone for a `val` that says two properties.
+#[test]
+fn a_val_that_the_first_state_breaks_ends_the_search() {
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "one", "says": "One" }, { "id": "same", "says": "Same" }],
+        "model": { "file": "orders.qnt", "main": "now",
+                   "properties": { "one": "atMostOnce", "same": "atMostOnce" } },
+    });
+    let project = Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", "module now { }\n"),
+    ]);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let mut run: Value = serde_json::from_str(SILENT).unwrap();
+    run["states"].as_array_mut().unwrap().truncate(1);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let simulates = |within: &Path, args: &[String]| {
+        let before = asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(before, 0, "asked again");
+        let out = args.iter().find_map(|arg| arg.strip_prefix("--out-itf="));
+        std::fs::write(within.join(out.unwrap()), run.to_string())?;
+        Ok(String::new())
+    };
+    let vals = vals_by(&own, &simulates).unwrap();
+    assert!(vals.iter().all(|(_, ran)| ran.breaks));
+    assert_eq!(vals.len(), 2);
+}
+
 #[test]
 fn only_a_contract_of_a_pattern_has_a_model_and_a_test_helper() {
     let project = Project::order();
     let before = project.files();
-    let plain = "what is asked does not fit the contract:\n- contracts/order/contract.json names no \
-                 `pattern`: only a contract of one has a model and a test helper";
+    let asked = "what is asked does not fit the contract:\n- contracts/order/contract.json";
     let file = Path::new("retry.ts");
-    assert_eq!(model(&project.0, "order").unwrap_err().to_string(), plain);
+    assert_eq!(
+        model(&project.0, "order").unwrap_err().to_string(),
+        format!(
+            "{asked} has no model: it names no `pattern`, and no specification of its own in \
+             `model`"
+        )
+    );
     assert_eq!(
         test_helper(&project.0, "order", file)
             .unwrap_err()
             .to_string(),
-        plain
+        format!("{asked} names no `pattern`: only a contract of one has a test helper")
     );
     assert!(matches!(
         model(&project.0, "nothing"),

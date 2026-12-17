@@ -33,6 +33,10 @@
 // the detail of a type is read as the type is chosen, from the same
 // address, asked with `detail=<id>` (see detail.js).
 //
+// What stands over the map, the contracts and the traces, has a hash of
+// its own, which starts with `#/` (see place.js and over.js): the map
+// stays where it was under it.
+//
 // The page draws from the JSON alone: on the phone, where nothing else
 // of Cox's is there, it is the same, but for the JSON's address. On the
 // stage, a file of the code opens on a tab of its own; on the phone, its
@@ -60,9 +64,13 @@ import {
   whenElsewhere,
   whenStill,
 } from "./canvas.js";
+import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
-import { setDrift, show as showDrift } from "./drift.js";
-import { setStates, show as showStates } from "./states.js";
+import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
+import * as over from "./over.js";
+import { parsed as parsedOver } from "./place.js";
+import "./split.js";
+import { hide as hideStates, setStates, show as showStates } from "./states.js";
 
 // Where the map's JSON is: on the stage, Cox's own address; elsewhere,
 // as on the phone, beside the page, asked with the page's own query,
@@ -92,6 +100,8 @@ let tag = null;
 let drawn = null;
 // Where the hash asks the page to be once its map is drawn.
 let wanted = null;
+// The hash of the map alone, as it was before something stood over it.
+let mapHash = parsedOver(location.hash) ? "" : location.hash;
 // Of a map with drivers, whose slice is drawn: a driver's id, `EVERYTHING`
 // for all of it, or null for the drivers alone.
 let driver = null;
@@ -171,18 +181,16 @@ driverBar.addEventListener("click", (e) => {
   if (id) choose(id === driver ? null : id);
 });
 // The drift is of all of the map, and so are the states: their lists
-// open on all of it, and one at a time.
+// open on all of it, each in place of the other and of the contracts'.
 document.addEventListener(
   "click",
   (e) => {
     const list = e.target.closest("#dfb,#stb");
     if (!list) return;
-    if (list.id === "dfb") showStates(false);
-    else showDrift(false);
-    if (slices().length && driver !== EVERYTHING) {
-      drawFor(EVERYTHING);
-      stay();
-    }
+    if (list.id === "dfb") hideStates();
+    else hideDrift();
+    over.unlist();
+    whole();
   },
   true,
 );
@@ -232,7 +240,7 @@ function parsed(hash) {
 }
 /// The map the page is to show: the one the hash names, or else the
 /// project's first.
-const mapAsked = () => parsed(location.hash).map;
+const mapAsked = () => parsed(mapHash).map;
 // Where the map named `name`, or the project's first, is asked `asks`,
 // the names and values of a query, making its failed indexes again when
 // `again`.
@@ -350,8 +358,8 @@ function fragment() {
 }
 afterRender(() => {
   if (!told?.map) return;
-  const hash = fragment();
-  if (hash !== location.hash && !(hash === "#" && !location.hash)) history.replaceState(null, "", hash);
+  const hash = (mapHash = fragment());
+  if (!parsedOver(location.hash) && hash !== location.hash && !(hash === "#" && !location.hash)) history.replaceState(null, "", hash);
   bar();
   drivers();
 });
@@ -359,8 +367,15 @@ afterRender(() => {
 // The bar: the project, then the map's tabs at the top, or the levels
 // opened below it.
 function bar() {
+  if (!told?.project) return;
   const project = `<b>${esc(told.project)}</b><span>›</span>`;
   const label = (m) => m.says || m.name;
+  const title = over.title();
+  const open = title ? `<span>›</span><span class="here of">${esc(title)}</span>` : "";
+  if (!told.map) {
+    crumb.innerHTML = `<b>${esc(told.project)}</b>${open}`;
+    return;
+  }
   if (view.stack.length <= 1) {
     crumb.innerHTML =
       project +
@@ -369,7 +384,8 @@ function bar() {
           (m) =>
             `<button class="tab${m.name === told.name ? " on" : ""}" data-map="${esc(m.name)}" title="${esc(m.says || m.name)}">${esc(label(m))}</button>`,
         )
-        .join("");
+        .join("") +
+      open;
     return;
   }
   const here = told.maps.find((m) => m.name === told.name);
@@ -383,7 +399,8 @@ function bar() {
           ? `<span>›</span><span class="here">${esc(node(f).name)}</span>`
           : `<span>›</span><button data-up="${i + 1}">${esc(node(f).name)}</button>`,
       )
-      .join("");
+      .join("") +
+    open;
 }
 
 // How each index of the code stands, a line for each that is not ready.
@@ -430,19 +447,13 @@ function why() {
 }
 const relative = (file) => (file && told.root && file.startsWith(`${told.root}/`) ? file.slice(told.root.length + 1) : (file ?? ""));
 
-// Lays the bars over the drawing: where the drawing starts under them.
-function layout() {
+// Draws the bars over the drawing.
+function bars() {
   const lines = told.map ? noteLines() : "";
   note.innerHTML = lines;
   note.hidden = !lines;
   drivers();
   placesBar();
-  const under = 44 + (driverBar.hidden ? 0 : driverBar.offsetHeight);
-  placeBar.style.top = `${under}px`;
-  const bars = under + (placeBar.hidden ? 0 : placeBar.offsetHeight);
-  note.style.top = `${bars}px`;
-  const below = bars + (note.hidden ? 0 : note.offsetHeight);
-  document.documentElement.style.setProperty("--top", `${below}px`);
 }
 
 /// Shows what coxd told of the map.
@@ -452,17 +463,18 @@ function shown(json) {
   told.maps ??= [];
   empty.hidden = Boolean(told.map);
   if (!told.map) {
-    for (const pane of ["dt", "fl", "dr", "st"]) document.getElementById(pane).classList.remove("on");
+    for (const pane of ["dt", "dr", "st"]) document.getElementById(pane).classList.remove("on");
     view.sel = null;
     empty.innerHTML = why();
-    crumb.innerHTML = told.project ? `<b>${esc(told.project)}</b>` : "";
     note.hidden = true;
     driverBar.hidden = true;
     placeBar.hidden = true;
     document.getElementById("dfb").hidden = true;
     document.getElementById("stb").hidden = true;
     drawn = null;
-    layout();
+    bars();
+    bar();
+    over.onMap({ there: false, none: told.state === "none" && !told.maps.length });
     return;
   }
   const map = told.map;
@@ -471,15 +483,18 @@ function shown(json) {
   setTypes(map, tag, detail, told.root, onStage);
   setDrift(map, relative(told.file), told.state === "ready");
   setStates(map, relative(told.file), told.state === "ready", told.root, onStage);
-  layout();
+  bars();
+  over.onMap({ json: map, there: true, none: false });
   if (was !== told.name) {
-    // A map drawn first: where the hash says, if it says.
+    // A map drawn first: where the hash says, if it says; with something
+    // open over it, inside the project, where that is.
     drawn = told.name;
-    const at = wanted ?? parsed(location.hash).at;
+    const at = wanted ?? parsed(mapHash).at;
     wanted = null;
     view.stack = ["root"];
     view.sel = null;
-    goWhere(at);
+    goWhere(at.length || !over.title() ? at : [map.top.center]);
+    over.arrived();
     return;
   }
   // The same map drawn again: the page stays where it is, as far as what
@@ -492,7 +507,8 @@ document.addEventListener("click", (e) => {
   const tab = e.target.closest("[data-map]");
   if (tab && tab.dataset.map !== told?.name) {
     const first = told.maps[0]?.name;
-    history.replaceState(null, "", tab.dataset.map === first ? "#" : `#${encodeURIComponent(tab.dataset.map)}:`);
+    mapHash = tab.dataset.map === first ? "#" : `#${encodeURIComponent(tab.dataset.map)}:`;
+    if (!parsedOver(location.hash)) history.replaceState(null, "", mapHash);
     lastText = null;
     load();
   }
@@ -501,8 +517,11 @@ document.addEventListener("click", (e) => {
     load(true);
   }
 });
-addEventListener("hashchange", () => {
-  const { map, at } = parsed(location.hash);
+function go() {
+  if (over.go()) return;
+  if (location.hash === mapHash || (!location.hash && mapHash === "#")) return;
+  mapHash = location.hash;
+  const { map, at } = parsed(mapHash);
   if ((map ?? told?.maps?.[0]?.name) !== told?.name) {
     wanted = at;
     lastText = null;
@@ -512,8 +531,25 @@ addEventListener("hashchange", () => {
     showStates(false);
     goWhere(at);
   }
+}
+addEventListener("hashchange", go);
+// Has all of the map drawn, whoever starts it: the slice of one may
+// leave out what a list, or what is over the map, is on.
+function whole() {
+  if (!slices().length || driver === EVERYTHING) return;
+  drawFor(EVERYTHING);
+  stay();
+}
+over.join({ hash: () => mapHash || "#", whole });
+over.onTitle(bar);
+drawer.onShut(() => {
+  hideDrift();
+  hideStates();
+  over.unlist();
+  view.sel = null;
+  view.at = null;
+  render();
 });
-addEventListener("resize", () => told && layout());
 
 async function follow() {
   try {

@@ -14,6 +14,7 @@ use super::declared::{MatchBy, Server, Var, When, World};
 use super::run::How;
 use super::words::Words;
 use crate::contract::millis;
+use crate::japanese::{amid, named};
 
 /// A time of a run in milliseconds, earliest and latest.
 pub(super) type Time = (f64, f64);
@@ -243,9 +244,10 @@ impl Because {
         }
     }
 
-    /// Why, in a sentence.
+    /// Why, in a sentence, as an agent is told it.
     pub fn says(self, words: &Words<'_>, world: &World) -> String {
         let Words { server, window, .. } = words;
+        let window = &window.en;
         let step = |event: usize| event + 1;
         let alike = match world.server.match_by.is {
             MatchBy::Key => "key",
@@ -287,47 +289,85 @@ impl Because {
         }
     }
 
+    /// Why, beside the step it is the reason of, as the page tells it.
+    pub fn tells(self, words: &Words<'_>, world: &World) -> String {
+        let window = amid(&words.window.ja);
+        let step = |event: usize| event + 1;
+        let alike = alike(world);
+        match self {
+            Self::First {
+                earlier_lost: false,
+            } => "保持した応答なし".to_owned(),
+            Self::First { earlier_lost: true } => {
+                "前のリクエストは喪失 → これが最初のリクエスト".to_owned()
+            }
+            Self::Kept {
+                event,
+                delivered: false,
+            } => format!("手順 {} の応答（同じ{alike}）が未配達", step(event)),
+            Self::Kept {
+                event,
+                delivered: true,
+            } => format!(
+                "手順 {} の応答（同じ{alike}）を、配達済みでも返す設定",
+                step(event)
+            ),
+            Self::TakenAsDelivered { event } => {
+                format!("手順 {} の応答は配達済み → 返す応答なし", step(event))
+            }
+            Self::PastWindow { event } => {
+                format!("手順 {} の応答は検索範囲の{window}を超過", step(event))
+            }
+            Self::OtherKey | Self::OtherBody => format!("同じ{alike}の応答なし"),
+            Self::NeverReplays => "保持した応答は返さない設定".to_owned(),
+        }
+    }
+
     /// The same of every run it decides, with what comes of it, in a
     /// sentence or two that name no step.
     pub fn in_general(self, words: &Words<'_>, world: &World) -> String {
         let Words { server, window, .. } = words;
-        let alike = match world.server.match_by.is {
-            MatchBy::Key => "key",
-            MatchBy::Body => "body",
-        };
+        let window = &window.ja;
+        let server = named(server);
+        let alike = alike(world);
         match self {
             Self::First { .. } => {
-                format!("It is the first request {server} reads, so it does the work.")
+                format!("{server}に初めて届いたリクエストなので、実行する。")
             }
             Self::Kept {
                 delivered: false, ..
             } => format!(
-                "{server} saw that the answer was not delivered, so it gives it again to a \
-                 request with the same {alike}, and runs nothing."
+                "{server}は、切断を検知した応答を未配達として保持する。同じ{alike}のリクエスト\
+                 にはその応答を返し、実行しない。"
             ),
             Self::Kept {
                 delivered: true, ..
             } => format!(
-                "Within {window}, {server} gives the answer it kept to any request with the same \
-                 {alike}, delivered or not, and runs nothing."
+                "{server}は、{window}以内に同じ{alike}のリクエストが届くと、配達済みかどうかに\
+                 関係なく保持した応答を返し、実行しない。"
             ),
             Self::TakenAsDelivered { .. } => format!(
-                "{server} gives an answer again only when it saw that it was not delivered. It \
-                 takes this one for delivered, so it does the work."
+                "{server}が応答を返し直すのは、切断を検知したときだけ。この応答は配達済みの扱い\
+                 なので、もう一度実行する。"
             ),
             Self::PastWindow { .. } => format!(
-                "{server} looks back {window}. The request comes later than that, so it does the \
-                 work."
+                "{server}が前の応答を探すのは{}以内だけ。それより後に届いたリクエストなので、\
+                 もう一度実行する。",
+                amid(window)
             ),
-            Self::OtherKey => {
-                format!("Each intent has a key of its own, so {server} does the work of each.")
+            Self::OtherKey => "キーは intent ごとに別なので、それぞれ実行する。".to_owned(),
+            Self::OtherBody => "同じ本文の応答がないので、実行する。".to_owned(),
+            Self::NeverReplays => {
+                format!("{server}は保持した応答を返さないので、届くたびに実行する。")
             }
-            Self::OtherBody => {
-                format!("No answer is kept for this body, so {server} does the work.")
-            }
-            Self::NeverReplays => format!(
-                "{server} never gives an answer again, so it does the work of every request."
-            ),
         }
+    }
+}
+
+/// What the server tells a resend by, as the page calls it.
+fn alike(world: &World) -> &'static str {
+    match world.server.match_by.is {
+        MatchBy::Key => "キー",
+        MatchBy::Body => "本文",
     }
 }

@@ -9,13 +9,11 @@
 // and the boxes that write it; a writer pointed at lights its own, and
 // pressed, the page goes to it.
 
-import { canOpen, center, draw, esc, fitAbove, fitAll, fitBeside, goTo, node, parentOf, placed, render, view } from "./canvas.js";
+import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, node, parentOf, placed, render, view } from "./canvas.js";
 import { showType } from "./detail.js";
 
 const button = document.getElementById("stb");
 const st = document.getElementById("st");
-const narrow = () => matchMedia("(max-width:700px)").matches;
-const RIGHT = 420;
 // How many places of a writer are told before the rest are asked for.
 const FIRST = 3;
 
@@ -59,7 +57,8 @@ export function setStates(map, file, told, root, link) {
   if (isOpen()) light();
 }
 
-const isOpen = () => st.classList.contains("on");
+/// Whether the list is shown.
+export const isOpen = () => st.classList.contains("on");
 
 // A file and a line, short, opening on the stage where it can.
 function place(file, line) {
@@ -138,13 +137,23 @@ function light() {
   draw();
 }
 
+function turn(on) {
+  st.classList.toggle("on", on);
+  button.classList.toggle("on", on);
+}
+/// Takes the list away for what is told in its place, the drawing left as
+/// it is until it is drawn next.
+export function hide() {
+  if (!isOpen()) return;
+  turn(false);
+  view.mark = new Set();
+}
 /// Shows the list, or hides it.
 export function show(on) {
   const was = isOpen();
-  st.classList.toggle("on", on);
-  button.classList.toggle("on", on);
+  turn(on);
   if (on) {
-    view.sel = null;
+    view.sel = view.at = null;
     if (!chosen && states.length === 1) chosen = states[0].id;
     list();
     // The boxes are inside the project's: the top shows it closed.
@@ -153,9 +162,7 @@ export function show(on) {
   if (on || was) {
     view.mark = on ? boxes() : new Set();
     render();
-    // The list covers a side of the drawing: the map moves aside, and back.
-    if (!on) fitAll();
-    else fitBeside(narrow() ? 0 : RIGHT);
+    fitAll();
   }
 }
 
@@ -173,8 +180,7 @@ function go(id) {
   if (view.stack.at(-1) !== level) goTo(level);
   view.mark = new Set([id]);
   draw();
-  if (narrow()) fitAbove(id);
-  else fitAbove(id, 0, RIGHT);
+  fitAbove(id);
 }
 
 button.addEventListener("click", () => show(!isOpen()));

@@ -75,6 +75,7 @@ fn each_scenario_that_breaks_a_property_is_one_thing_broken() {
         Headline {
             says: "2 of 3 properties are broken".to_owned(),
             more: Some("1 more thing to look at".to_owned()),
+            page: "性質 3 件中 2 件で違反".to_owned(),
         }
     );
     let told = told_of(&contract);

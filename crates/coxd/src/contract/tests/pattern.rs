@@ -199,7 +199,11 @@ fn rules_that_break_a_property_break_it_with_nothing_run() {
     // What the rules keep is not verified by that.
     let closed = scenario(&project, "no-duplicate-order.answer-lost-closed");
     assert_eq!(
-        (closed.status, closed.rules, closed.why_not.as_deref()),
+        (
+            closed.status,
+            closed.rules,
+            closed.why_not.as_ref().map(|why| why.en.as_str())
+        ),
         (
             Status::NotVerified,
             Judged::Conformant,
@@ -540,11 +544,8 @@ fn the_code_a_contract_rests_on_is_held_to_what_it_says() {
     project.write("src/orders/rules.ts", "keeps: 30 s\nreplays: any\n");
     let when = switch(&project, "server.dedup.when");
     assert_eq!(
-        when.excerpts[0].problem.as_deref(),
-        Some(
-            "`replays: undelivered` is not in src/orders/rules.ts:2: the lines it rests on \
-             changed"
-        )
+        when.excerpts[0].problem.as_ref().unwrap().en,
+        "`replays: undelivered` is not in src/orders/rules.ts:2: the lines it rests on changed"
     );
     let stale = says(&project, Needs::Stale);
     assert!(
@@ -655,7 +656,7 @@ fn the_code_a_contract_rests_on_is_read_in_the_project_alone() {
         let pattern = project.drawn("place-order").pattern.unwrap();
         let mut rests = pattern.grounded.rests();
         let (_, when) = rests.find(|(of, _)| *of == "server.dedup.when").unwrap();
-        when.excerpt.problem.clone()
+        when.excerpt.problem.clone().map(|problem| problem.en)
     };
     assert_eq!(problem().as_deref(), Some("src/rules.ts is not there"));
 

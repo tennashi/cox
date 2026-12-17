@@ -41,7 +41,9 @@ cox --check <contract> --model
 cox --check <contract> --test-helper <file.ts>
 ```
 
-The last two are of a contract that names a pattern. See
+`--model` is of a contract that names a pattern or has a
+[Quint model](#the-quint-model-of-a-contract) of its own, and
+`--test-helper` of one that names a pattern. See
 [Verification patterns](#verification-patterns).
 
 ## The data folder
@@ -1439,7 +1441,7 @@ A trace shows what the project's parts did, step by step: what was true,
 what each part believed meanwhile, and the messages between them. It is
 for a run that went wrong, or might have: a model checker's
 counterexample, the log of a test that injects a fault, a history read
-back from production. The stage's Contracts page draws each step as a
+back from production. The stage's Map page draws each step as a
 column, the truth on top and a lane for each actor under it, so that
 where a belief parts from the truth reads at a glance. A run of a
 contract is opened from that contract, under "Runs", and any other trace
@@ -1746,7 +1748,7 @@ A check never says more than it saw. A rule no request exercised gets
 no record. A step the check has no cell for makes the run inconclusive
 and is named, but is recorded against no rule. A request that is a cell
 no rule decides is such a step: the check's file names the cell, and
-the Contracts page shows the trace at that cell. A stay in an unknown
+the Map page shows the trace at that cell. A stay in an unknown
 situation that an event left which is the `on` of none of its ways out
 gets no record and no finding: the contract says nothing of that exit.
 A request whose message, or whose answer, is lost when the binding's
@@ -1845,7 +1847,7 @@ and way out judged; what had no cell, with the cell's
 `state/view/event` where no rule decides it; the hashes of the trace,
 its lens and the contract as they were checked; and, as `evidence`, a
 record for each rule, invariant and way out the run showed, with the
-commit it was checked at. The Contracts page reads those records as the
+commit it was checked at. The Map page reads those records as the
 contract's evidence, so a run that is deleted takes its evidence with
 it.
 
@@ -1899,7 +1901,7 @@ When the contract of a [verification pattern](#verification-patterns)
 changed and a run of it did not, Cox judges the run again by the
 contract as it is now. While that comes to the same, the check stands:
 other words, or other `paths`, put no check out of date. Where it comes
-to something else, the check is out of date. The Contracts page then
+to something else, the check is out of date. The Map page then
 tells each record that says what the run no longer shows as out of
 date, and keeps the others.
 
@@ -2075,9 +2077,11 @@ situation: when the request is new, when it is sent again, when it is
 cancelled, and when the request or its answer is lost. It is for the
 cases a list of tests leaves out, because nobody thought of them. The
 contract is a table, so a case that nobody decided is an empty cell,
-and the stage's Contracts page shows it as one. The page opens with the
-list of the contracts, and of the [traces](#traces) that are no run of
-one.
+and the stage's Map page shows it as one. "Contracts" at the top of the
+page lists the contracts, and the [traces](#traces) that are no run of
+one. One that is chosen opens under the map, which stays in sight with
+the parts the contract is of. A project with contracts or traces and no
+map has the same page without the map.
 
 A contract is a folder of `contracts` in the project's folder, or in a
 repository's, and holds all that is of it. It is named by the folder:
@@ -2091,10 +2095,11 @@ repository's contracts from the worktree.
 | `runs/<run>.json` | A run of the code, as a [trace](#traces). | Cox, of a history it took in; or a person or a tool. |
 | `runs/<run>.check.json` | What a [check](#checking-traces-against-contracts) of that run found: the contract's evidence of its rules, invariants and ways out. | Cox. |
 | `evidence.json` | The results of its mutations, and what other tools found. | Cox the mutations, and each tool its own records. |
-| `model/` | The runs of its [model](#verification-patterns), and their checks. | Cox alone. |
+| `<model>.qnt` | Its own [Quint model](#the-quint-model-of-a-contract), if it has one, which `contract.json` names in `model`. | People, or an agent that drafts it with them. |
+| `model/` | The runs of its [model](#verification-patterns) and their checks, and what Quint found of its own one, in `vals.jsonl`. | Cox alone. |
 
 They are apart so that a tool never rewrites what people agreed on.
-The Contracts page works out no verdict. It shows what the checks and
+The Map page works out no verdict. It shows what the checks and
 the evidence say, and whether the code changed since.
 
 Before, a contract was the files `contracts/<name>.json` and
@@ -2154,6 +2159,7 @@ first check takes the old records of traces out of the evidence. The runs of a m
 | `mutations` | Deliberate breaks of the code that the tests are to catch. |
 | `paths` | The files and folders whose change makes the evidence stale. A rule and an invariant take `paths` of their own too. See [the paths of a contract](#the-paths-of-a-contract). |
 | `repository` | For a contract of the project's folder, the repository its evidence is measured in. |
+| `model` | The contract's own [Quint model](#the-quint-model-of-a-contract), and the code that each part of it stands for. |
 | `map`, `see` | `see` lists what the contract is about beside it, as a trace's does: `{"node"}`, `{"line": [from, to]}`, `{"state"}` or `{"place"}` of the map `map` names, the project's first unless given, or `{"code": "path:line"}`. A rule, an invariant and a way out take `see` too. |
 
 A contract of `invariants` alone leaves out `states`, `views` and
@@ -2392,8 +2398,8 @@ Under it is a list of what to look at, in this order:
 | Broken | A run did not go as the contract says. It is counted by what went wrong: the records of one trace, or else of one test, are one thing, and so is a property of a [pattern](#verification-patterns) in one scenario, with what its rules, its model and its code come to. `Model` and `Code` say which side broke: a trace whose `about.source` is `model_check` tells of the model, and any other of the code. |
 | The code and the contract part | By the rules a contract of a pattern states, a property breaks, and the code does something else that keeps it: decide which is right. |
 | No rule decides it | A checked trace met an undecided cell. An undecided cell that no trace met is not in the list: the table's heading counts it. |
-| Not verified | Items with no record and mutations that were not run. For a pattern the scenarios that no run of the code shows, those run in one of their two ways alone, and those the model was not run for. |
-| Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and code that no longer has what the contract says it rests on. |
+| Not verified | Items with no record and mutations that were not run. For a pattern the scenarios that no run of the code shows, those run in one of their two ways alone, and those the model was not run for. Also the properties that Quint was not asked about in the contract's [own model](#the-quint-model-of-a-contract). |
+| Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and code that no longer has what the contract says it rests on. Also a model of its own that changed since Quint ran it, and a text that `model` names and that is gone. |
 | Map drift | A writer of the contract's data that the map does not list. |
 | Could not tell | Records that say `inconclusive`. |
 | Tests let it pass | A mutation that survived. |
@@ -2511,7 +2517,7 @@ with, the `grounding`:
 | `grounding.ran_with` | What the runs were made with, each a `name` and what it `is`. |
 | `grounding.inputs` | What plays, `by` what, the part that each `stands_for`: `client`, `network`, `disconnect` or `clock`. |
 | `grounding.real` | The parts of the real code that the runs go through: each with an `id`, a `name`, what it `says` it does, the lines it is `at`, and how it `reacts` in a scenario, as `"reacts": { "answer-lost-closed": { "says": "...", "at": ... } }`. |
-| `title`, `about`, `paths`, `repository`, `map`, `see`, `mutations` | As in any contract. A mutation protects a property, `no-duplicate-order`, or one scenario of it, `no-duplicate-order.answer-lost-closed`. |
+| `title`, `about`, `paths`, `repository`, `map`, `see`, `model`, `mutations` | As in any contract. A mutation protects a property, `no-duplicate-order`, or one scenario of it, `no-duplicate-order.answer-lost-closed`. |
 
 | `keeps` | What must hold |
 | --- | --- |
@@ -2748,35 +2754,34 @@ a server that refuses.
 
 #### What the page shows of a pattern
 
-The Contracts page shows a contract of a pattern from what is to hold to
-what it rests on. After the conclusion and what there is to look at,
-each a link to its scenario with what to do there in a few words, come:
+The Map page shows a contract of a pattern with the map above it, its
+[properties](#verification-patterns) at the left and the code at the
+right, so that each is read against the others:
 
-- "Properties to keep". Each property says how it stands, and opens with
-  what is measured of it and its scenarios, the worst first. A scenario
-  shows its run as a figure of the client, the network and the server,
-  with a switch between the test of the real code and the model's
-  example, and where the code did something else than the rules, the two
-  beside each other. Under the figure is the combination of switches that
-  keeps the property or breaks it, and what to change. The change named
-  is the fewest switches that keep the property and break no other.
-  "Details" has what the test put in and where the real code met it, the
-  mutations with what they changed, and what the model was asked.
-- "The world outside and the mechanism": each switch of `world` with the
-  value it has, the values it can have, the lines of code it was read
-  from as they are now, and whether a change of them is noticed. `Not
-  watched` is a file that no path of `paths` has, or one outside the
-  repository the contract is measured in, `Watched by its text` such a
-  file whose lines are held to their `has`, and `No source` a switch
-  with no `at`.
-- "What was run", from `grounding.ran_with`.
-- "All checks", a row for each scenario with its test, its mutations and
-  its model, "Contract and model sources", and the writers, the files
-  watched and the records.
+- Over them, the map draws the parts the contract is of side by side, or
+  leaves them where they are and fades the rest, as chosen at its top.
+- At the left is each property to keep: how it stands, what the model
+  says of it, and its scenarios. A name in it that stands for something
+  in the code can be pressed.
+- "モデルと実装" lists what of the model is what in the code and where on
+  the map, and what is taken for granted of libraries and the world
+  around. A row opens the lines of both, with what is the same on each
+  side in one color and number, and what the code has nothing for.
+- "Quint" is the model as it is written, with the code of the line
+  pointed at under it.
+- "シナリオ検証" shows a scenario's run as a figure of the client, the
+  network and the server, whether the model agrees, why it went so, and
+  what to change. The change named is the fewest switches that keep the
+  property and break no other.
+- The pane at the right tells of the part of the map that is chosen: the
+  switches read from its code, the properties it has a say in, and how
+  each is tried there, by the contract's tests, by unit tests, and by
+  mutations. With none chosen it lists the switches of the contract.
 
-A small box such as `when: undelivered_only` beside a sentence is a
-switch it rests on: choosing it goes to where the switch is told, and
-pointing at it marks each place that rests on the same.
+Pointing at a row, a name, a switch or a part of the map marks what goes
+with it in the others, and moves nothing. A click keeps it marked, opens
+the map at it, and scrolls to it; Escape lets it go. The lower pane's
+edge can be dragged, and a double click puts it back.
 
 Lines of code are read when the page asks, from files of the project
 alone: a path or a link that leaves the project's folder is said not to
@@ -2788,13 +2793,126 @@ The address says what is shown, so a link can name it:
 
 | Address | What it opens |
 | --- | --- |
-| `cox://contract/#<contract>` | The contract. |
-| `cox://contract/#<contract>:<property>` | The property, at its worst scenario. |
-| `cox://contract/#<contract>:<property>.<scenario>` | The property at that scenario, as in `#place-order:no-duplicate-order.answer-lost-silent`. |
-| `cox://contract/#<contract>:world.<switch>` | The switch, as in `#place-order:world.server.dedup.when`. |
+| `cox://map/#/contracts` | The list of the contracts and the traces. |
+| `cox://map/#/contract/<contract>` | The contract. |
+| `cox://map/#/contract/<contract>:<property>` | The property, at its worst scenario. |
+| `cox://map/#/contract/<contract>:<property>.<scenario>` | The property at that scenario, as in `#/contract/place-order:no-duplicate-order.answer-lost-silent`. |
+| `cox://map/#/contract/<contract>:world.<switch>` | The switch, as in `#/contract/place-order:world.server.dedup.when`. |
+| `cox://map/#/contract/<contract>:model.<pair>` | What of the model is what in the code, by its id. |
+| `cox://map/#/trace/<trace>:<step>` | The trace, at that step. |
 
-On the phone the page shows the same, and the paths, the runs and the
-other pages it names are text, not links.
+The addresses of before, under `cox://contract/` and `cox://trace/`, go
+there.
+
+On the phone the page shows the same, one under the other, and a tap
+does what a click does. The paths, the runs and the other pages it names
+are text, not links.
+
+### The Quint model of a contract
+
+Any contract can have a [Quint](https://quint.sh) model of its own, with
+or without a pattern. It is a `.qnt` file in the contract's folder, and
+`model` in `contract.json` says which `val` each invariant is, and which
+code each definition stands for. The page then shows the two beside each
+other:
+
+```json
+"model": {
+  "file": "place_order.qnt",
+  "main": "place_order_now",
+  "properties": { "no-duplicate-order": "noDuplicateOrder" },
+  "pairs": [
+    { "id": "orders", "symbols": ["orders"],
+      "code": { "name": "Cart.orders", "type": "Order[]" },
+      "see": [{ "state": "orders" }],
+      "links": [
+        { "says": "What was ordered", "quint": [{ "in": "Order", "has": "body: str" }],
+          "code": [{ "code": "src/orders/types.ts", "has": "lines: readonly Line[]" }] },
+        { "says": "The intent", "quint": ["intent: int"], "gap": true,
+          "note": "No field has it", "tag": "Model only", "symbols": ["Order.intent"] }
+      ] }
+  ],
+  "assumptions": [
+    { "id": "timeout", "symbols": ["TIMEOUT_MS"], "code": { "name": "REQUEST_TIMEOUT_MS" },
+      "test": "The times of the sends",
+      "links": [{ "says": "How long it waits", "quint": ["TIMEOUT_MS = 10000"],
+                  "code": [{ "code": "directories/web/src/client.ts", "has": "REQUEST_TIMEOUT_MS = 10_000" }] }] },
+    { "id": "clock", "symbols": ["clock"], "state": "substituted", "test": "A fake clock" }
+  ],
+  "observed": [{ "id": "orders", "quint": "orders.size()", "by": "`GET /orders`", "says": "Orders" }]
+}
+```
+
+| Key | What it says |
+| --- | --- |
+| `file` | The model, a `.qnt` file of the contract's folder. It imports no other file. |
+| `main` | The module that is run: the one that gives every constant its value. |
+| `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
+| `pairs` | The parts of your own code, each with the definitions that stand for it. |
+| `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
+| `observed` | What a test reads, `by` what, and the expression of the model, `quint`, that it is. |
+
+| Key of a pair or an assumption | What it says |
+| --- | --- |
+| `symbols` | The definitions it is of, by name: a constant, a type, one of a type's variants, a variable, a `val`, a `def` or an action, or a field as `Order.intent`. The page shows the first. |
+| `code` | What the code calls it, a `name` and a `type`. Left out, the first text that its links find in the code. |
+| `says`, `why` | What it means here, and why it is so. |
+| `see` | Where it is on the Map, as in any contract. |
+| `links` | What in the model is what in the code, one by one. |
+| `switches`, `scenarios` | Of a contract of a pattern: the switches and the scenarios that it decides. A switch brings its scenarios. |
+| `state` | Of an assumption, why no change of the code would tell that it fails: `unconfirmed`, nobody tried it on the real thing, or `substituted`, a test puts something else in its place. |
+| `test` | How a test has it. |
+
+A link has what it `says`, the texts of the model as `quint`, and the
+texts of the code as `code`. With `gap`, the code has nothing for it, and
+`note` and `tag` say so in your words. `symbols` names what of the pair
+the link is of, when that is not all.
+
+No line number is written. Cox looks each text up in the files as they
+are now, and follows it as they change. A text is to be in the file once.
+When it is there more often, say more of its line, or where: of the
+model, `{"in": "Order", "has": "body: str"}` names the definition or the
+module it is in, and of the code, `"code": "src/orders/rules.ts:22-26"`
+names the lines to look in first. A text that is not found is told on the
+page and by `show_contract`, with the pair it is of, under what
+[needs attention](#what-the-contracts-page-says).
+
+How each pair is watched follows from the files that it names:
+
+| State | What it means |
+| --- | --- |
+| `watched` | Every file is watched through `paths`, so that a change makes the evidence stale. |
+| `by_text` | A file is in another repository. Cox tells once the text is gone from it, and sees no other change. |
+| `not_watched` | A file is in the repository the contract is measured in, and no path of `paths` watches it. Add it. |
+| `unconfirmed`, `substituted` | What the assumption says of itself. |
+| `not_said` | The pair names no code, and says nothing of itself. |
+| `comment` | Only a comment of the code says it, so that no test does. |
+| `outside` | A file is in another repository, and only its lines are named. Say a text of it in `has`. |
+| `unknown` | The contract is measured in no repository. |
+
+What a pair affects is not written either. A property is affected
+directly by a pair whose symbol is in its `val`, and indirectly by one
+that a definition or an action goes by which makes or changes a variable
+in it.
+
+`cox --check <contract> --model` has Quint look for a run that breaks
+each `val` of `properties`, and prints a line for each after what it
+found of the pattern's model, if the contract names a pattern:
+
+```
+  no-duplicate-order (noDuplicateOrder)  breaks, in 5 steps
+```
+
+What it found is kept in `contracts/<contract>/model/vals.jsonl`, with a
+run that breaks the `val`, for the page to show. It counts until the
+model's file changes. As with a pattern's model, finding no run proves
+nothing, and no evidence is written.
+
+A contract that names a pattern and has no `model` is told in the same
+form: the model is the pattern's own, its pairs are made from the
+switches and from `grounding`, and the texts of the code are those of
+each `at`. So such a contract needs no change. Write a model of its own
+when the pattern's words are too far from the code to be read beside it.
 
 ### Plugins
 

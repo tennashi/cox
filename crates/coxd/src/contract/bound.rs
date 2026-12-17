@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 
 use super::evidence::{Baseline, New};
 use super::fresh::{self, Measured, Watch};
+use super::grounds;
 use super::judge::{self, Given, Target, Unfit, Walk};
+use super::model;
 use super::table::{Item, Table};
 use super::{File, Outcome, named, read_text, text_of};
+use crate::japanese::Phrase;
 use crate::named::Project;
 use crate::pattern::Pattern;
 use crate::shelf::Home;
@@ -143,6 +146,34 @@ pub(crate) fn of_pattern(
         name: file.name.clone(),
         home: file.home.clone(),
         pattern: pattern.map_err(unreadable)?,
+    })
+}
+
+/// A contract with a Quint specification of its own, which a pattern's
+/// may have too.
+pub(crate) struct OfModel {
+    /// As `show_contract` names it.
+    pub name: String,
+    pub home: Home,
+    pub said: model::Said,
+    /// The specification, or why it is not read.
+    pub text: Result<String, Phrase>,
+}
+
+/// The specification of its own that the contract `name` of a place of
+/// `repository` has, if it has one; none too for a contract that does not
+/// read, or is not there, which [`of_pattern`] tells of.
+pub(crate) fn of_model(project: &Project, name: &str, repository: Option<&str>) -> Option<OfModel> {
+    let all = named(project);
+    let file = file_named(&all, name, repository)?;
+    let text = text_of(project, file).ok()?;
+    let said = read_text(project, file, &text).ok()?.model?;
+    let spec = grounds::text(&file.home.folder().join(&said.file), &project.root);
+    Some(OfModel {
+        name: file.name.clone(),
+        home: file.home.clone(),
+        text: (spec.map(|(_, text)| text)).map_err(|why| why.says(&said.file)),
+        said,
     })
 }
 

@@ -1,37 +1,41 @@
 //! How the pattern's sentences say a count, a list and which send it
-//! is. The page and the agent are told plain English.
+//! is. An agent is told plain English, and the page Japanese
+//! ([`crate::japanese`]).
 
 use super::declared::{Declared, Effect};
 use crate::contract::{millis, span};
+use crate::japanese::{self, Phrase};
 
 /// What the pattern's sentences say of one contract.
 pub(super) struct Words<'d> {
     pub client: &'d str,
     pub server: &'d str,
     /// How long the server looks back, as `30 s`.
-    pub window: String,
+    pub window: Phrase,
 }
 
 impl<'d> Words<'d> {
     pub fn of(declared: &'d Declared) -> Self {
         let world = &declared.world;
+        let window = millis(world.server.window.is.millis);
         Self {
             client: &world.client.party.name,
             server: &world.server.party.name,
-            window: span(millis(world.server.window.is.millis)),
+            window: Phrase::new(span(window), japanese::length(window)),
         }
     }
 }
 
 impl Effect {
     /// `count` of it, as `1 order` or `2 kitchen slips`.
-    pub fn counted(&self, count: u32) -> String {
+    pub fn counted(&self, count: u32) -> Phrase {
         let name = self.named();
-        if count == 1 {
+        let en = if count == 1 {
             format!("1 {name}")
         } else {
             format!("{count} {}", plural(&name))
-        }
+        };
+        Phrase::new(en, japanese::counted(&self.name, count))
     }
 
     /// Its name within a sentence, as `order`.
@@ -68,14 +72,11 @@ fn plural(name: &str) -> String {
     }
 }
 
-/// A length of time in milliseconds, as `3 ms`, `10.003 s` or `1m 15s`:
-/// what happens within a second of each other stays apart.
-pub(super) fn length(millis: f64) -> String {
-    if (1000.0..60_000.0).contains(&millis) {
-        format!("{} s", millis.round() / 1000.0)
-    } else {
-        span(millis)
-    }
+/// The counts of several effects, as `1 order and 1 kitchen slip`.
+pub(super) fn counts(all: impl IntoIterator<Item = Phrase>) -> Phrase {
+    let (en, ja): (Vec<String>, Vec<String>) =
+        all.into_iter().map(|count| (count.en, count.ja)).unzip();
+    Phrase::new(listed(en), ja.join("・"))
 }
 
 /// `items` as `a`, `a and b` or `a, b and c`.
@@ -127,12 +128,6 @@ mod tests {
             assert_eq!(format!("1 {}", in_a_sentence(name)), one);
             assert_eq!(format!("2 {}", plural(&in_a_sentence(name))), many);
         }
-    }
-
-    #[test]
-    fn a_length_of_time_keeps_its_milliseconds_up_to_a_minute() {
-        let all = [3.0, 1000.0, 10_003.0, 31_000.0, 75_000.0].map(length);
-        assert_eq!(all.join(", "), "3 ms, 1 s, 10.003 s, 31 s, 1m 15s");
     }
 
     #[test]

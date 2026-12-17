@@ -30,6 +30,7 @@
 //! - [`fresh`] is Git and the files of the checkout: whether a record
 //!   still holds.
 //! - [`grounds`] is the code that a contract of a pattern rests on.
+//! - [`model`] is a contract's Quint model beside that code.
 //! - [`drawn`] is what the page draws, and the one place it is worked
 //!   out.
 //! - [`attention`] is what of that a person is to look at first.
@@ -47,6 +48,7 @@ mod evidence;
 mod fresh;
 mod grounds;
 mod judge;
+mod model;
 mod patterned;
 mod recovery;
 mod table;
@@ -63,7 +65,8 @@ use sha2::{Digest as _, Sha256};
 
 pub use self::attention::{Attention, Headline, Needed, Needs};
 pub(crate) use self::bound::{
-    Bound, OfPattern, Patternless, Stamp, Unbound, bound, home_named, of_pattern, path_named,
+    Bound, OfModel, OfPattern, Patternless, Stamp, Unbound, bound, home_named, of_model,
+    of_pattern, path_named,
 };
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
@@ -80,11 +83,18 @@ pub use self::fresh::{Fresh, Misplaced, Why};
 pub use self::grounds::{Excerpt, Line, Rests, Watched};
 pub use self::judge::Given;
 pub(crate) use self::judge::{Unfit, Walk, millis, span};
+pub use self::model::Model;
+pub(crate) use self::model::{
+    Declared as ModelDeclared, In as ModelIn, LinkSaid as ModelLink, Observed as ModelSeen,
+    PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan, Said as ModelSaid,
+    SpotSaid as ModelSpot, Taken as ModelTaken, vals_of, vals_written,
+};
 pub use self::patterned::Patterned;
 pub use self::recovery::By;
 pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
 pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
+use crate::japanese::Phrase;
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::pattern::Pattern;
@@ -101,127 +111,6 @@ pub(crate) const EVIDENCE_BEFORE: &str = ".evidence.json";
 /// that a contract wants (see [`map_due`]).
 const MAP_AGAIN: Duration = Duration::from_secs(20);
 
-/// The Contracts page's files, by their paths within it, built into Cox:
-/// the stage serves them at `cox://contract/`, the phone at `/contract/`.
-pub const PAGE: &[(&str, &[u8])] = &[
-    (
-        "plugin.json",
-        include_bytes!("../../cox/plugins/contract/plugin.json"),
-    ),
-    (
-        "index.html",
-        include_bytes!("../../cox/plugins/contract/index.html"),
-    ),
-    (
-        "page.css",
-        include_bytes!("../../cox/plugins/contract/page.css"),
-    ),
-    (
-        "contract.css",
-        include_bytes!("../../cox/plugins/contract/contract.css"),
-    ),
-    (
-        "pattern.css",
-        include_bytes!("../../cox/plugins/contract/pattern.css"),
-    ),
-    (
-        "trace.css",
-        include_bytes!("../../cox/plugins/contract/trace.css"),
-    ),
-    (
-        "run.css",
-        include_bytes!("../../cox/plugins/contract/run.css"),
-    ),
-    (
-        "app.js",
-        include_bytes!("../../cox/plugins/contract/app.js"),
-    ),
-    (
-        "place.js",
-        include_bytes!("../../cox/plugins/contract/place.js"),
-    ),
-    (
-        "list.js",
-        include_bytes!("../../cox/plugins/contract/list.js"),
-    ),
-    (
-        "runs.js",
-        include_bytes!("../../cox/plugins/contract/runs.js"),
-    ),
-    (
-        "contract.js",
-        include_bytes!("../../cox/plugins/contract/contract.js"),
-    ),
-    (
-        "folds.js",
-        include_bytes!("../../cox/plugins/contract/folds.js"),
-    ),
-    (
-        "conclusion.js",
-        include_bytes!("../../cox/plugins/contract/conclusion.js"),
-    ),
-    (
-        "pattern.js",
-        include_bytes!("../../cox/plugins/contract/pattern.js"),
-    ),
-    (
-        "properties.js",
-        include_bytes!("../../cox/plugins/contract/properties.js"),
-    ),
-    (
-        "checks.js",
-        include_bytes!("../../cox/plugins/contract/checks.js"),
-    ),
-    (
-        "world.js",
-        include_bytes!("../../cox/plugins/contract/world.js"),
-    ),
-    (
-        "code.js",
-        include_bytes!("../../cox/plugins/contract/code.js"),
-    ),
-    (
-        "matrix.js",
-        include_bytes!("../../cox/plugins/contract/matrix.js"),
-    ),
-    (
-        "recovery.js",
-        include_bytes!("../../cox/plugins/contract/recovery.js"),
-    ),
-    (
-        "items.js",
-        include_bytes!("../../cox/plugins/contract/items.js"),
-    ),
-    (
-        "formal.js",
-        include_bytes!("../../cox/plugins/contract/formal.js"),
-    ),
-    (
-        "backing.js",
-        include_bytes!("../../cox/plugins/contract/backing.js"),
-    ),
-    (
-        "detail.js",
-        include_bytes!("../../cox/plugins/contract/detail.js"),
-    ),
-    (
-        "run.js",
-        include_bytes!("../../cox/plugins/contract/run.js"),
-    ),
-    (
-        "trace.js",
-        include_bytes!("../../cox/plugins/contract/trace.js"),
-    ),
-    (
-        "timeline.js",
-        include_bytes!("../../cox/plugins/contract/timeline.js"),
-    ),
-    (
-        "step.js",
-        include_bytes!("../../cox/plugins/contract/step.js"),
-    ),
-];
-
 /// How a contract and its evidence are written, as the agent is told
 /// when it names a contract there is none of, or one that does not read.
 pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project's folder, or in a repository's, with all that is of it:
@@ -229,7 +118,8 @@ pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project
 - `contracts/<name>/contract.json`: what a resource's operations are to do in each situation, written and reviewed by people.
 - `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
 - `contracts/<name>/evidence.json`: the results of its mutations, and what other tools found, written by the tools that ran them.
-- `contracts/<name>/model/`: the runs of its model, of a contract of a pattern. Cox alone writes it, and writes it anew each time.
+- `contracts/<name>/<model>.qnt`: its own Quint model, if it has one, which `contract.json` names in `model`.
+- `contracts/<name>/model/`: the runs of its model, and what Quint found of it. Cox alone writes it, and writes it anew each time.
 
 The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
 
@@ -310,6 +200,27 @@ A contract of a verification pattern has no states and no rules. It says what mu
 - From the switches follow the scenarios: `normal`, `request-lost`, `answer-lost-closed`, `answer-lost-silent`, `request-late`, `request-twice` (also when there is no `double_tap_guard`), `resend-late`, `same-again` and `other-terminal`. Each property in each scenario that tries it is a target of evidence, as `no-duplicate-order.answer-lost-silent`, and so is the property alone. A mutation's `protects` names either.
 - `about`, `repository`, `map`, `see`, `paths` and `mutations` are as above. The form with `client`, `server`, `effects` and `faults` at the top is the one before this, and is refused with where each key went.
 - `check_contract` with `model`, or `cox --check <contract> --model`, tries each property in each scenario on the pattern's model, before there is code, and writes a run of each in `model/`: no evidence. With `test_helper`, or `cox --check <contract> --test-helper <file.ts>`, it writes the helper that plays every scenario against the real server in the project's tests, and writes each run as a history, `<contract>/<run>.jsonl`, to be checked with `history`.
+
+Any contract may have a Quint model of its own, shown beside the code it stands for. Write it when the pattern's model is too far from the code's words to be read beside it, or when there is no pattern:
+
+"model": {
+  "file": "place_order.qnt",
+  "main": "place_order_now",
+  "properties": { "no-duplicate-order": "noDuplicateOrder" },
+  "pairs": [
+    { "id": "orders", "symbols": ["orders"], "code": { "name": "Cart.orders", "type": "Order[]" }, "see": [{ "state": "orders" }],
+      "links": [
+        { "says": "What was ordered", "quint": [{ "in": "Order", "has": "body: str" }], "code": [{ "code": "src/orders/types.ts", "has": "lines: readonly Line[]" }] },
+        { "says": "The intent", "quint": ["intent: int"], "gap": true, "note": "No field has it", "tag": "Model only", "symbols": ["Order.intent"] } ] } ],
+  "assumptions": [
+    { "id": "clock", "symbols": ["clock"], "state": "substituted", "test": "A fake clock" } ],
+  "observed": [{ "id": "orders", "quint": "orders.size()", "by": "`GET /orders`", "says": "Orders" }]
+}
+
+- `file` is a `.qnt` file of the contract's folder, which imports no other; `main` the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
+- `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around. `symbols`: the definitions it is of, a type's variant, or a field as `Order.intent`; the first is the one shown. `code`: what the code calls it. `see`: where it is on the map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
+- `links`: what in the model is what in the code, one by one. Each side is texts, and never a line number: Cox finds where each is now, and tells when it is gone. A text is to be there once; else say more of its line, or where: `{"in": "<definition or module>", "has"}` in the model, `"code": "path:22-26"` in the code. `gap` says that the code has nothing for it, and `note` and `tag` say so in words.
+- `observed`: what a test reads, `by` what, and the expression of the model it is.
 
 `check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
 
@@ -499,14 +410,16 @@ fn glance(project: &Project, named: &File) -> Glance {
     };
     let (found, _) = crate::trace::found_of(project, &named.home);
     let evidence = evidence_of(named, &table).joined(&table, found);
-    let measured = Measured::Nowhere { why: String::new() };
+    let measured = Measured::Nowhere {
+        why: Phrase::default(),
+    };
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.home.stem),
         table: &table,
         evidence: &evidence,
         measured: &measured,
         watch: &Watch::default(),
-        facts: &Facts::untold("a list tells no freshness"),
+        facts: &Facts::untold(Phrase::as_said("a list tells no freshness")),
         map: None,
         atlas: &Atlas::bare(&named.home.within),
         root: &project.root,
@@ -523,6 +436,8 @@ fn glance(project: &Project, named: &File) -> Glance {
             within: &named.home.within,
             runs: Vec::new(),
         }),
+        model: model_of(&table, pattern.as_ref()),
+        home: &named.home,
         side: &|_| Which::Code,
         alone: true,
     });
@@ -637,9 +552,17 @@ pub(crate) fn told_in(
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
     sum.update(&standing);
+    let model = model_of(&table, pattern.as_ref());
     // What it rests on may be in nothing it watches.
     for ground in pattern.iter().flat_map(Pattern::grounds) {
         stamp_file(&mut sum, &named.home.within.join(&ground.file));
+    }
+    for file in model.iter().flat_map(|model| model.said.files()) {
+        stamp_file(&mut sum, &named.home.within.join(file));
+    }
+    if let Some(model) = &model {
+        stamp_file(&mut sum, &named.home.folder().join(&model.said.file));
+        stamp_file(&mut sum, &vals_of(&named.home.folder()));
     }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
@@ -673,6 +596,8 @@ pub(crate) fn told_in(
         trace: &trace,
         met: &met,
         pattern,
+        model,
+        home: &named.home,
         side: &|trace| crate::trace::side_of(&project, trace),
         alone: false,
     });
@@ -1001,6 +926,15 @@ fn read(project: &Project, named: &File) -> Result<Read, Vec<String>> {
         table,
         pattern,
     })
+}
+
+/// The model of a contract: its own, and else its pattern's.
+fn model_of(table: &table::Table, pattern: Option<&Pattern>) -> Option<ModelDeclared> {
+    let own = table.model.clone().map(|said| ModelDeclared {
+        said,
+        library: Vec::new(),
+    });
+    own.or_else(|| pattern.map(Pattern::modelled))
 }
 
 /// The text of `named`, which is read from its folder alone.

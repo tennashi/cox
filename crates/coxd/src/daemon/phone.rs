@@ -88,14 +88,13 @@
 //! project's own folder, not of a worktree one of its chats works in.
 //!
 //! A contract the agent showed opens the same way, at the place of it the
-//! agent showed: the window's Contracts page, whose files coxd serves at
-//! `/contract/` (see [`crate::contract::PAGE`]), reads the contracts of the
-//! project where the chat its query names works at
-//! `/contract/api/contract`, and one of them at
-//! `/contract/api/contract/<name>`, as the window's stage tells them at
+//! agent showed, on the same page, which reads the contracts of what its
+//! query names at `/map/api/contract`, and one of them at
+//! `/map/api/contract/<name>`, as the window's stage tells them at
 //! `cox://api/contract` (see [`named_asked`]). So does a trace the agent
-//! showed, at its step, on the same page, which reads it at
-//! `/contract/api/trace/<name>`. coxd reads them itself, so the page opens
+//! showed, at its step, which the page reads at `/map/api/trace/<name>`.
+//! What opens the Contracts page coxd had, at `/contract/`, is sent to the
+//! Map page (see [`moved`]). coxd reads them itself, so the page opens
 //! with no window there. A contract whose freshness needs who writes a
 //! state of a map coxd has not kept has coxd draw the map, which the
 //! page is not made to wait for: it is told the freshness as it asks
@@ -818,11 +817,11 @@ impl Page {
         if let Some(project) = path.strip_prefix("/project-icon/") {
             return project_icon(project);
         }
-        if let Some((page, file)) = FRAMED
-            .iter()
-            .find_map(|(at, page)| Some((*page, path.strip_prefix(at)?)))
-        {
-            return framed_page(page, file);
+        if path == CONTRACTS {
+            return moved(request.uri().query());
+        }
+        if let Some(file) = path.strip_prefix("/map/") {
+            return framed_page(crate::map::PAGE, file);
         }
         match FILES.iter().find(|(at, _, _)| *at == path) {
             Some((at, kind, text)) if *at == "/" => {
@@ -1097,7 +1096,10 @@ impl Page {
         let (asked, folder) = tokio::sync::oneshot::channel();
         if self
             .internal
-            .send(Internal::Folder { key, answer: asked })
+            .send(Internal::Folder {
+                of: WhoseFolder::Chat(key),
+                answer: asked,
+            })
             .is_err()
         {
             return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
@@ -1223,9 +1225,8 @@ impl Page {
         answer(StatusCode::OK, "application/json", told)
     }
 
-    /// The trace the path names after `api/trace/`, of the project where
-    /// the chat `request` names works, `?kept=<number>`, read and drawn as
-    /// JSON (see [`crate::trace::told`]); without the trace when the query
+    /// The trace the path names after `api/trace/`, of the project
+    /// `request` names (see [`Self::whose`]), read and drawn as JSON (see [`crate::trace::told`]); without the trace when the query
     /// gives the tag of what the page has, `seen=<tag>`, and it is the
     /// same.
     async fn trace(&self, request: &Request<Incoming>) -> Response<Body> {
@@ -1243,15 +1244,14 @@ impl Page {
         .await
     }
 
-    /// The contracts of the project where the chat `request` names
-    /// works, `?kept=<number>`, as JSON, as the window's Contracts page
-    /// is told them (see [`crate::contract::listed`]); or the one the
+    /// The contracts of the project `request` names (see
+    /// [`Self::whose`]), as JSON, as the window's Map page is told them (see [`crate::contract::listed`]); or the one the
     /// path names after `api/contract/`, with its evidence (see
     /// [`crate::contract::told`]), without either when the query's
     /// `seen=<tag>` is the tag still. A contract that wants a map drawn
     /// has coxd draw it, and is answered at once, without it.
     async fn contract(&self, request: &Request<Incoming>) -> Response<Body> {
-        let (asked_for, key, folder) = match self.named(request, CONTRACT_API).await {
+        let (asked_for, of, folder) = match self.named(request, CONTRACT_API).await {
             Ok(named) => named,
             Err((status, why)) => return answer(status, TEXT, why),
         };
@@ -1270,7 +1270,7 @@ impl Page {
                     // the drawing kept.
                     let (answer, _) = tokio::sync::oneshot::channel();
                     let _ = internal.send(Internal::Map {
-                        of: WhoseFolder::Chat(key),
+                        of,
                         name: Some(map.clone()),
                         again: false,
                         part: crate::map::Part::Nothing,
@@ -1283,34 +1283,34 @@ impl Page {
         .await
     }
 
-    /// What a page asks for under `api` at `request`'s path, the chat
-    /// its query names, `?kept=<number>`, and the folder that chat works
-    /// in; or the answer to a phone that is not paired, to a path that
-    /// asks for nothing of `api`, or to a chat there is none of.
+    /// What a page asks for under `api` at `request`'s path, whose folder
+    /// its query names (see [`Self::whose`]), and that folder; or the
+    /// answer to a phone that is not paired, to a path that asks for
+    /// nothing of `api`, or to a chat or a project there is none of.
     async fn named(
         &self,
         request: &Request<Incoming>,
         api: &str,
-    ) -> Result<(Asked, u64, PathBuf), Refused> {
+    ) -> Result<(Asked, WhoseFolder, PathBuf), Refused> {
         if !self.paired(request) {
             return Err((StatusCode::UNAUTHORIZED, "Not paired"));
         }
         let Some(asked_for) = named_asked(request.uri().path(), api) else {
             return Err((StatusCode::NOT_FOUND, "Not found"));
         };
-        let key = self.chat_named(request).await?;
+        let of = self.whose(request).await?;
         let (asked, folder) = tokio::sync::oneshot::channel();
         if self
             .internal
-            .send(Internal::Folder { key, answer: asked })
+            .send(Internal::Folder { of, answer: asked })
             .is_err()
         {
             return Err((StatusCode::SERVICE_UNAVAILABLE, "coxd is stopping"));
         }
         let Ok(Some(folder)) = self.telemetry.waited("folder", folder).await else {
-            return Err((StatusCode::NOT_FOUND, "No such chat"));
+            return Err((StatusCode::NOT_FOUND, "No such chat or project"));
         };
-        Ok((asked_for, key, folder))
+        Ok((asked_for, of, folder))
     }
 
     /// How the chats stand, as coxd lists them, and what the agent of
@@ -2029,22 +2029,18 @@ fn map_asked(path: &str) -> Option<(Option<String>, bool)> {
 /// Where the Map page reads its map, beside itself, at `/map/`.
 const MAP_API: &str = "/map/api/map";
 
-/// Where the Contracts page reads the contracts, beside itself, at
-/// `/contract/`, and a trace.
-const CONTRACT_API: &str = "/contract/api/contract";
-const TRACE_API: &str = "/contract/api/trace";
+/// Where it reads the contracts, and a trace.
+const CONTRACT_API: &str = "/map/api/contract";
+const TRACE_API: &str = "/map/api/trace";
+
+/// Where the Contracts page was, which a phone's page open since before
+/// the Map page had the contracts still opens.
+const CONTRACTS: &str = "/contract/";
 
 /// The files of a page of the window's stage, each by its name.
 type Files = &'static [(&'static str, &'static [u8])];
 
-/// The pages of the window's stage the phone's page frames over the
-/// chat, each by where coxd serves its files.
-const FRAMED: [(&str, Files); 2] = [
-    ("/map/", crate::map::PAGE),
-    ("/contract/", crate::contract::PAGE),
-];
-
-/// What the Contracts page asks for under its `api`.
+/// What the Map page asks for of the contracts or the traces.
 #[derive(Debug, PartialEq, Eq)]
 enum Asked {
     /// All of them, each glanced at.
@@ -2086,8 +2082,7 @@ async fn told_as_json(
 }
 
 /// The file `file` of the page whose files are `page`, as the window's
-/// stage serves it at the page's `cox:` address (see [`FRAMED`]), and
-/// the window's colors beside it, as `theme.css`; the page itself for
+/// stage serves it at the page's `cox:` address, and the window's colors beside it, as `theme.css`; the page itself for
 /// none. The phone's page shows it in a frame, over the chat.
 fn framed_page(page: Files, file: &str) -> Response<Body> {
     let file = if file.is_empty() { "index.html" } else { file };
@@ -2103,6 +2098,18 @@ fn framed_page(page: Files, file: &str) -> Response<Body> {
     response
 }
 
+/// Sends what opens the Contracts page with `query` to the Map page. The
+/// browser keeps the hash, which says the contract as that page had it and
+/// is not sent to coxd, so the query says whose it is.
+fn moved(query: Option<&str>) -> Response<Body> {
+    let mut response = answer(StatusCode::SEE_OTHER, TEXT, "Moved");
+    let to = format!("/map/?{}&was=contract", query.unwrap_or_default());
+    if let Ok(to) = HeaderValue::from_str(&to) {
+        response.headers_mut().insert(header::LOCATION, to);
+    }
+    response
+}
+
 /// The type of a file of a page, by the end of its name.
 fn kind_of(file: &str) -> &'static str {
     match file.rsplit_once('.').map(|(_, end)| end) {
@@ -2114,8 +2121,8 @@ fn kind_of(file: &str) -> &'static str {
     }
 }
 
-/// Lets the phone's own page frame `response`, as it shows the pages
-/// of [`FRAMED`] over the chat; still no other page.
+/// Lets the phone's own page frame `response`, as it shows the Map page
+/// over the chat; still no other page.
 fn frameable(response: &mut Response<Body>) {
     response.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
@@ -4298,7 +4305,7 @@ mod tests {
             let cookie = "Cookie: cox_phone=secret\r\n";
 
             // Read by coxd itself, as the window's Contracts page asks.
-            let unnamed = ask(port, &get("/contract/api/trace/my%20order", cookie), "").await;
+            let unnamed = ask(port, &get("/map/api/trace/my%20order", cookie), "").await;
             assert!(unnamed.starts_with("HTTP/1.1 400"), "{unnamed}");
             let mut told = async |path: &str| {
                 let request = get(path, cookie);
@@ -4307,7 +4314,11 @@ mod tests {
                     panic!("coxd is not asked the key of the chat kept as 12");
                 };
                 answer.send(Some(7)).unwrap();
-                let Some(Internal::Folder { key: 7, answer }) = heard.recv().await else {
+                let Some(Internal::Folder {
+                    of: WhoseFolder::Chat(7),
+                    answer,
+                }) = heard.recv().await
+                else {
                     panic!("coxd is not asked where the chat 7 works");
                 };
                 answer.send(Some(project.to_path_buf())).unwrap();
@@ -4318,25 +4329,22 @@ mod tests {
                 serde_json::from_str::<serde_json::Value>(body).unwrap()
             };
             // On the list as a single trace, and each told by its name.
-            let listed = told("/contract/api/contract?kept=12").await;
+            let listed = told("/map/api/contract?kept=12").await;
             assert_eq!(listed["contracts"], serde_json::json!([]));
             assert_eq!(listed["traces"][0]["name"], "my order");
             assert_eq!(listed["traces"][0]["verdict"], "conformant");
-            let drawn = told("/contract/api/trace/my%20order?kept=12").await;
+            let drawn = told("/map/api/trace/my%20order?kept=12").await;
             assert_eq!(drawn["state"], "drawn");
             assert_eq!(drawn["file"], "traces/my order.json");
             assert_eq!(drawn["trace"]["steps"].as_array().unwrap().len(), 10);
             let tag = drawn["tag"].as_str().unwrap();
-            let again = told(&format!(
-                "/contract/api/trace/my%20order?kept=12&seen={tag}"
-            ))
-            .await;
+            let again = told(&format!("/map/api/trace/my%20order?kept=12&seen={tag}")).await;
             assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
-            let other = told("/contract/api/trace/lease?kept=12").await;
+            let other = told("/map/api/trace/lease?kept=12").await;
             assert_eq!(other["state"], "missing");
             assert_eq!(other["names"], serde_json::json!(["my order"]));
 
-            let request = get("/contract/api/trace/my%20order?kept=13", cookie);
+            let request = get("/map/api/trace/my%20order?kept=13", cookie);
             let gone = tokio::task::spawn_local(async move { ask(port, &request, "").await });
             let Some(Internal::Key { number: 13, answer }) = heard.recv().await else {
                 panic!("coxd is not asked the key of the chat kept as 13");
@@ -4344,7 +4352,7 @@ mod tests {
             answer.send(None).unwrap();
             let gone = gone.await.unwrap();
             assert!(gone.starts_with("HTTP/1.1 404"), "{gone}");
-            let deeper = ask(port, &get("/contract/api/trace/a/b?kept=12", cookie), "").await;
+            let deeper = ask(port, &get("/map/api/trace/a/b?kept=12", cookie), "").await;
             assert!(deeper.starts_with("HTTP/1.1 404"), "{deeper}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
@@ -4353,7 +4361,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn serves_the_contracts_page_to_a_paired_phone_alone() {
+    async fn sends_what_opens_the_contracts_page_it_had_to_the_map_page() {
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
             let (port, _heard) = served(Telemetry::off()).await;
@@ -4363,45 +4371,51 @@ mod tests {
             let cookie = "Cookie: cox_phone=secret\r\n";
 
             for path in [
-                "/contract/",
-                "/contract/app.js",
-                "/contract/theme.css",
-                "/contract/api/contract?kept=12",
-                "/contract/api/contract/order?kept=12",
+                "/contract/?kept=12",
+                "/map/api/contract?kept=12",
+                "/map/api/contract/order?kept=12",
             ] {
                 let unpaired = ask(port, &get(path, ""), "").await;
                 assert!(unpaired.starts_with("HTTP/1.1 401"), "{path}: {unpaired}");
             }
+            let sent = ask(port, &get("/contract/?kept=12", cookie), "").await;
+            assert!(sent.starts_with("HTTP/1.1 303"), "{sent}");
+            assert!(
+                sent.contains("location: /map/?kept=12&was=contract\r\n"),
+                "{sent}"
+            );
+            let file = ask(port, &get("/contract/app.js", cookie), "").await;
+            assert!(file.starts_with("HTTP/1.1 404"), "{file}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
 
-            let page = ask(port, &get("/contract/", cookie), "").await;
-            assert!(page.starts_with("HTTP/1.1 200"), "{page}");
-            assert!(
-                page.contains("content-type: text/html; charset=utf-8"),
-                "{page}"
-            );
-            assert!(
-                page.contains(&format!("content-security-policy: {FRAMED_POLICY}")),
-                "{page}"
-            );
-            assert!(page.contains("href=\"./theme.css\""), "{page}");
-            assert!(
-                !page.contains("\"cox:"),
-                "nothing the phone refuses: {page}"
-            );
-            for (file, bytes) in crate::contract::PAGE {
-                let served = ask(port, &get(&format!("/contract/{file}"), cookie), "").await;
-                assert!(served.starts_with("HTTP/1.1 200"), "{file}: {served}");
-                assert!(served.contains(kind_of(file)), "{file}: {served}");
-                assert!(served.contains(FRAMED_POLICY), "{file}: {served}");
-                assert!(
-                    served.ends_with(std::str::from_utf8(bytes).unwrap()),
-                    "{file} is served as it is"
-                );
-            }
-            let theme = ask(port, &get("/contract/theme.css", cookie), "").await;
-            assert!(theme.contains("text/css"), "{theme}");
-            let missing = ask(port, &get("/contract/../app.js", cookie), "").await;
-            assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+    #[tokio::test(flavor = "current_thread")]
+    async fn tells_a_paired_phone_the_contracts_of_the_project_it_names() {
+        let folder = TempDir::new();
+        std::fs::create_dir_all(folder.join("contracts/order")).unwrap();
+        std::fs::write(
+            folder.join("contracts/order/contract.json"),
+            include_str!("../contract/fixtures/order.json"),
+        )
+        .unwrap();
+        let project: ProjectId = serde_json::from_str("3").unwrap();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let request = "GET /map/api/contract?project=3 HTTP/1.1\r\nHost: x\r\n\
+                Cookie: cox_phone=secret\r\nConnection: close\r\n\r\n";
+            let told = tokio::task::spawn_local(async move { ask(port, request, "").await });
+            let Some(Internal::Folder { of, answer }) = heard.recv().await else {
+                panic!("coxd is not asked where the project is");
+            };
+            assert_eq!(of, WhoseFolder::Project(project));
+            answer.send(Some(folder.to_path_buf())).unwrap();
+            let told = told.await.unwrap();
+            assert!(told.starts_with("HTTP/1.1 200"), "{told}");
+            assert!(told.contains(r#""name":"order""#), "{told}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -4425,7 +4439,11 @@ mod tests {
             panic!("coxd is not asked the key of the chat kept as 12");
         };
         answer.send(Some(7)).unwrap();
-        let Some(Internal::Folder { key: 7, answer }) = heard.recv().await else {
+        let Some(Internal::Folder {
+            of: WhoseFolder::Chat(7),
+            answer,
+        }) = heard.recv().await
+        else {
             panic!("coxd is not asked where the chat 7 works");
         };
         answer.send(Some(project.to_path_buf())).unwrap();
@@ -4462,35 +4480,32 @@ mod tests {
                 )
             };
 
-            let unnamed = ask(port, &get("/contract/api/contract"), "").await;
+            let unnamed = ask(port, &get("/map/api/contract"), "").await;
             assert!(unnamed.starts_with("HTTP/1.1 400"), "{unnamed}");
             let mut told =
                 async |path: &str| told_of_the_chat(port, &mut heard, &project, path).await;
-            let listed = told("/contract/api/contract?kept=12").await;
+            let listed = told("/map/api/contract?kept=12").await;
             assert_eq!(listed["state"], "listed");
             assert_eq!(listed["contracts"][0]["name"], "my order");
-            assert_eq!(listed, told("/contract/api/contract/?kept=12").await);
+            assert_eq!(listed, told("/map/api/contract/?kept=12").await);
             let tag = listed["tag"].as_str().unwrap();
-            let same = told(&format!("/contract/api/contract?kept=12&seen={tag}")).await;
+            let same = told(&format!("/map/api/contract?kept=12&seen={tag}")).await;
             assert_eq!(same, serde_json::json!({ "state": "same", "tag": tag }));
-            let drawn = told("/contract/api/contract/my%20order?kept=12").await;
+            let drawn = told("/map/api/contract/my%20order?kept=12").await;
             assert_eq!(drawn["state"], "drawn");
             assert_eq!(drawn["file"], "contracts/my order/contract.json");
             assert_eq!(drawn["contract"]["title"], "Place an order");
             let tag = drawn["tag"].as_str().unwrap();
-            let again = told(&format!(
-                "/contract/api/contract/my%20order?kept=12&seen={tag}"
-            ))
-            .await;
+            let again = told(&format!("/map/api/contract/my%20order?kept=12&seen={tag}")).await;
             assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
-            let other = told("/contract/api/contract/lease?kept=12").await;
+            let other = told("/map/api/contract/lease?kept=12").await;
             assert_eq!(other["state"], "missing");
             assert_eq!(other["names"], serde_json::json!(["my order"]));
             // A contract of the project's folder is measured in no
             // repository, and wants no map of it drawn.
             assert!(heard.try_recv().is_err());
 
-            let request = get("/contract/api/contract?kept=13");
+            let request = get("/map/api/contract?kept=13");
             let gone = tokio::task::spawn_local(async move { ask(port, &request, "").await });
             let Some(Internal::Key { number: 13, answer }) = heard.recv().await else {
                 panic!("coxd is not asked the key of the chat kept as 13");
@@ -4498,7 +4513,7 @@ mod tests {
             answer.send(None).unwrap();
             let gone = gone.await.unwrap();
             assert!(gone.starts_with("HTTP/1.1 404"), "{gone}");
-            let deeper = ask(port, &get("/contract/api/contract/a/b?kept=12"), "").await;
+            let deeper = ask(port, &get("/map/api/contract/a/b?kept=12"), "").await;
             assert!(deeper.starts_with("HTTP/1.1 404"), "{deeper}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
@@ -4538,7 +4553,7 @@ mod tests {
             let mut told =
                 async |path: &str| told_of_the_chat(port, &mut heard, &project, path).await;
 
-            let drawn = told("/contract/api/contract/shop%2Forder?kept=12").await;
+            let drawn = told("/map/api/contract/shop%2Forder?kept=12").await;
             assert_eq!(drawn["state"], "drawn");
             assert_eq!(drawn["contract"]["map"]["is"], "wanted");
             assert_eq!(drawn.get("map_wanted"), None, "the page is not told it");
@@ -4558,7 +4573,7 @@ mod tests {
             assert_eq!(name.as_deref(), Some("use"));
             let mut told =
                 async |path: &str| told_of_the_chat(port, &mut heard, &project, path).await;
-            let again = told("/contract/api/contract/shop%2Forder?kept=12").await;
+            let again = told("/map/api/contract/shop%2Forder?kept=12").await;
             assert_eq!(again["contract"]["map"]["is"], "wanted");
             assert!(heard.try_recv().is_err(), "the map is asked for once");
         });
@@ -4574,7 +4589,7 @@ mod tests {
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
             let (port, mut heard) = served(Telemetry::off()).await;
-            let request = "GET /contract/api/trace/my%20order?kept=12 HTTP/1.1\r\nHost: x\r\n\
+            let request = "GET /map/api/trace/my%20order?kept=12 HTTP/1.1\r\nHost: x\r\n\
                 Cookie: cox_phone=secret\r\nAccept-Encoding: gzip, deflate, br\r\n\
                 Connection: close\r\n\r\n";
             let told = tokio::task::spawn_local(async move { ask_bytes(port, request).await });
@@ -4582,7 +4597,11 @@ mod tests {
                 panic!("coxd is not asked the key of the chat kept as 12");
             };
             answer.send(Some(7)).unwrap();
-            let Some(Internal::Folder { key: 7, answer }) = heard.recv().await else {
+            let Some(Internal::Folder {
+                of: WhoseFolder::Chat(7),
+                answer,
+            }) = heard.recv().await
+            else {
                 panic!("coxd is not asked where the chat 7 works");
             };
             answer.send(Some(project.to_path_buf())).unwrap();
@@ -4810,31 +4829,31 @@ mod tests {
     #[test]
     fn reads_which_trace_the_contracts_page_asks_for_as_the_stage_has_it() {
         assert_eq!(
-            named_asked("/contract/api/trace", TRACE_API),
+            named_asked("/map/api/trace", TRACE_API),
             Some(Asked::Listed)
         );
         assert_eq!(
-            named_asked("/contract/api/trace/", TRACE_API),
+            named_asked("/map/api/trace/", TRACE_API),
             Some(Asked::Listed)
         );
         assert_eq!(
-            named_asked("/contract/api/trace/order", TRACE_API),
+            named_asked("/map/api/trace/order", TRACE_API),
             Some(Asked::Named("order".to_owned()))
         );
         // A repository's trace, named after it, has its `/` encoded.
         assert_eq!(
-            named_asked("/contract/api/trace/app%2Forder-1", TRACE_API),
+            named_asked("/map/api/trace/app%2Forder-1", TRACE_API),
             Some(Asked::Named("app/order-1".to_owned()))
         );
-        assert_eq!(named_asked("/contract/api/traces", TRACE_API), None);
-        assert_eq!(named_asked("/contract/api/trace/a/b", TRACE_API), None);
+        assert_eq!(named_asked("/map/api/traces", TRACE_API), None);
+        assert_eq!(named_asked("/map/api/trace/a/b", TRACE_API), None);
         assert_eq!(named_asked("/trace/app.js", TRACE_API), None);
         assert_eq!(named_asked("/map/api/map", TRACE_API), None);
         assert_eq!(
-            named_asked("/contract/api/contract/shop%2Forder", CONTRACT_API),
+            named_asked("/map/api/contract/shop%2Forder", CONTRACT_API),
             Some(Asked::Named("shop/order".to_owned()))
         );
-        assert_eq!(named_asked("/contract/api/contract", TRACE_API), None);
+        assert_eq!(named_asked("/map/api/contract", TRACE_API), None);
     }
 
     #[test]

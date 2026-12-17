@@ -14,6 +14,7 @@
 mod told;
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ use super::declared::{Declared, Fault, Keeps, MatchBy, Property, When};
 use super::fields::word_of;
 use super::run::Run;
 use super::scenario::{Meets, Scenario};
+use crate::japanese::Phrase;
 use crate::trace::{Judged, Source, sha256};
 
 pub use self::told::Modelled;
@@ -31,7 +33,7 @@ pub use self::told::Modelled;
 pub(super) const LIBRARY: (&str, &str) =
     ("idempotent_retry.qnt", include_str!("idempotent_retry.qnt"));
 /// The file of the instance, and its module.
-const INSTANCE: (&str, &str) = ("contract.qnt", "contract");
+pub(super) const INSTANCE: (&str, &str) = ("contract.qnt", "contract");
 
 /// How many random runs are tried, and how long each may be.
 const RUNS: u32 = 10_000;
@@ -210,15 +212,36 @@ impl<'d> Search<'d> {
 
     /// The contract's switches, as the specification takes them.
     fn switches(&self) -> String {
+        let values = self.values();
+        let switches = values[..5].iter();
+        let switches = switches.map(|(name, value)| format!("{name}={value}"));
+        switches.collect::<Vec<_>>().join(", ")
+    }
+
+    /// What each constant of the specification is in it, the contract's
+    /// switches first.
+    fn values(&self) -> [(&'static str, String); 10] {
         let world = &self.declared.world;
-        format!(
-            "TIMEOUT={}, WINDOW={}, MATCH_BY=\"{}\", WHEN=\"{}\", SAME_TX={}",
-            world.client.timeout.is.millis,
-            world.server.window.is.millis,
-            word_of(&MatchBy::ALL, world.server.match_by.is),
-            word_of(&When::ALL, world.server.when.is),
-            self.same_tx,
-        )
+        let text = |word: &str| format!("\"{word}\"");
+        let set = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| text(word)).collect();
+            format!("Set({})", words.join(", "))
+        };
+        [
+            ("TIMEOUT", world.client.timeout.is.millis.to_string()),
+            ("WINDOW", world.server.window.is.millis.to_string()),
+            (
+                "MATCH_BY",
+                text(word_of(&MatchBy::ALL, world.server.match_by.is)),
+            ),
+            ("WHEN", text(word_of(&When::ALL, world.server.when.is))),
+            ("SAME_TX", self.same_tx.to_string()),
+            ("RESENDS", self.resends().to_string()),
+            ("SECOND", text(self.second)),
+            ("FAULTS", set(&self.faults)),
+            ("SEEKS", set(&self.seeks)),
+            ("SEEN", self.seen.to_string()),
+        ]
     }
 
     /// How many times one intent is sent again in it, at most.
@@ -236,20 +259,11 @@ impl<'d> Search<'d> {
     /// The files of the specification, each its name and its text, the
     /// one to run first.
     pub fn files(&self) -> [(&'static str, String); 2] {
-        let set = |words: &[&str]| {
-            let words: Vec<String> = words.iter().map(|word| format!("\"{word}\"")).collect();
-            format!("Set({})", words.join(", "))
-        };
+        let values = self.values().map(|(name, value)| format!("{name}={value}"));
         let instance = format!(
-            "module {} {{\n  import idempotent_retry({}, RESENDS={}, SECOND=\"{}\", FAULTS={}, \
-             SEEKS={}, SEEN={}).* from \"./idempotent_retry\"\n}}\n",
+            "module {} {{\n  import idempotent_retry({}).* from \"./idempotent_retry\"\n}}\n",
             INSTANCE.1,
-            self.switches(),
-            self.resends(),
-            self.second,
-            set(&self.faults),
-            set(&self.seeks),
-            self.seen,
+            values.join(", "),
         );
         [(INSTANCE.0, instance), (LIBRARY.0, LIBRARY.1.to_owned())]
     }
@@ -292,7 +306,7 @@ impl<'d> Search<'d> {
     /// as Cox reads them do not agree with it.
     pub fn run(&self, contract: &str, finds: Finds, itf: &Itf) -> Result<String, String> {
         let events = self.events(itf)?;
-        let tried = tried();
+        let tried = Tried::ASKED;
         let id = &self.property.id;
         let cause = match finds {
             Finds::Break => format!(
@@ -423,20 +437,74 @@ impl<'d> Search<'d> {
     }
 }
 
-/// How many ways the two sides can go were tried, in words: a search
-/// that finds nothing says this much, and no more.
-pub(crate) fn tried() -> String {
-    format!("{RUNS} random runs of up to {STEPS} steps")
+/// The instance that `search` runs, written for a person to read.
+pub(super) fn instance(search: &Search<'_>) -> String {
+    let values = search.values();
+    let values = values.map(|(name, value)| format!("    {name} = {value}"));
+    format!(
+        "module {} {{\n  import idempotent_retry(\n{}\n  ).* from \"./idempotent_retry\"\n}}\n",
+        INSTANCE.1,
+        values.join(",\n"),
+    )
+}
+
+/// How many ways a model can go were tried: a search that finds nothing
+/// says this much, and no more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct Tried {
+    pub runs: u32,
+    pub steps: usize,
+}
+
+impl Tried {
+    /// What [`asks`] has Quint try.
+    pub const ASKED: Self = Self {
+        runs: RUNS,
+        steps: STEPS,
+    };
+
+    pub fn says(&self) -> Phrase {
+        Phrase::new(
+            self.to_string(),
+            format!(
+                "{} 回試行・最大 {} 手順",
+                told::grouped(self.runs),
+                self.steps
+            ),
+        )
+    }
+}
+
+impl fmt::Display for Tried {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { runs, steps } = self;
+        write!(f, "{runs} random runs of up to {steps} steps")
+    }
+}
+
+/// A module to run, and the file it is in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Runs<'r> {
+    pub file: &'r str,
+    pub main: &'r str,
+}
+
+impl Runs<'static> {
+    /// The instance of a contract of the pattern.
+    pub const INSTANCE: Self = Self {
+        file: INSTANCE.0,
+        main: INSTANCE.1,
+    };
 }
 
 /// How the simulator is asked: the arguments after its name, to look for
-/// a run of up to `steps` steps that breaks `invariant`, and to write
-/// what it found to `out`.
-pub(crate) fn asks(invariant: &str, steps: usize, out: &str) -> Vec<String> {
+/// a run of up to `steps` steps of `of` that breaks `invariant`, and to
+/// write what it found to `out`.
+pub(crate) fn asks(of: Runs<'_>, invariant: &str, steps: usize, out: &str) -> Vec<String> {
     [
         "run".to_owned(),
-        INSTANCE.0.to_owned(),
-        format!("--main={}", INSTANCE.1),
+        of.file.to_owned(),
+        format!("--main={}", of.main),
         format!("--invariant={invariant}"),
         "--seed=1".to_owned(),
         format!("--max-samples={RUNS}"),
@@ -566,9 +634,79 @@ impl Itf {
         self.meta.status == Status::Violation
     }
 
+    /// The variables that each state gives another value than the one
+    /// before it, as the specification writes them.
+    pub fn changes(&self) -> Vec<BTreeMap<String, String>> {
+        let mut before: BTreeMap<String, String> = BTreeMap::new();
+        let states = self.states.iter().map(|state| {
+            let vars = state.iter().filter(|(name, _)| !name.starts_with('#'));
+            let now: BTreeMap<String, String> = vars
+                .map(|(name, value)| {
+                    let name = name.rsplit("::").next().unwrap_or(name);
+                    (name.to_owned(), quint(value))
+                })
+                .collect();
+            let changed = now
+                .iter()
+                .filter(|(name, value)| before.get(*name) != Some(value));
+            let changed = changed.map(|(name, value)| (name.clone(), value.clone()));
+            let changed = changed.collect();
+            before = now;
+            changed
+        });
+        states.collect()
+    }
+
     /// How many steps it has after the first state.
     pub fn steps(&self) -> usize {
         self.states.len().saturating_sub(1)
+    }
+}
+
+/// `value`, as ITF writes it, in Quint.
+fn quint(value: &Value) -> String {
+    let all = |values: &[Value]| values.iter().map(quint).collect::<Vec<_>>().join(", ");
+    match value {
+        Value::Array(values) => format!("[{}]", all(values)),
+        Value::Object(fields) => {
+            let only = |key: &str| fields.get(key).filter(|_| fields.len() == 1);
+            if let Some(Value::String(digits)) = only("#bigint") {
+                return digits.clone();
+            }
+            if let Some(Value::Array(values)) = only("#set") {
+                return format!("Set({})", all(values));
+            }
+            if let Some(Value::Array(values)) = only("#tup") {
+                return format!("({})", all(values));
+            }
+            if let Some(Value::Array(pairs)) = only("#map") {
+                let pairs = pairs
+                    .iter()
+                    .map(|pair| match pair.as_array().map(Vec::as_slice) {
+                        Some([key, value]) => format!("{} -> {}", quint(key), quint(value)),
+                        _ => quint(pair),
+                    });
+                return format!("Map({})", pairs.collect::<Vec<_>>().join(", "));
+            }
+            if let (2, Some(Value::String(tag)), Some(value)) =
+                (fields.len(), fields.get("tag"), fields.get("value"))
+            {
+                let empty = value
+                    .get("#tup")
+                    .and_then(Value::as_array)
+                    .is_some_and(Vec::is_empty);
+                return if empty {
+                    tag.clone()
+                } else {
+                    format!("{tag}({})", quint(value))
+                };
+            }
+            let fields = fields
+                .iter()
+                .map(|(name, value)| format!("{name}: {}", quint(value)));
+            format!("{{ {} }}", fields.collect::<Vec<_>>().join(", "))
+        }
+        other => other.to_string(),
     }
 }
 

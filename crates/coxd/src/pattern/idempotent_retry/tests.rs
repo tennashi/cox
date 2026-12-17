@@ -231,9 +231,14 @@ fn breaks(declared: &Declared) -> Vec<String> {
                 match verdict.is {
                     Judged::Conformant => {}
                     Judged::NonConformant => {
-                        broken.push(format!("{} {}: {}", property.id, play.id(), verdict.reason));
+                        broken.push(format!(
+                            "{} {}: {}",
+                            property.id,
+                            play.id(),
+                            verdict.reason.en
+                        ));
                     }
-                    Judged::Inconclusive => panic!("{}: {}", play.id(), verdict.reason),
+                    Judged::Inconclusive => panic!("{}: {}", play.id(), verdict.reason.en),
                 }
             }
         }

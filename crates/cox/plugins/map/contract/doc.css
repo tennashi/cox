@@ -1,0 +1,578 @@
+/* The lower pane with a contract open: what it protects at the left, and
+   the tabs at the right, each scrolled by itself. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  :scope.doc {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 9fr) minmax(0, 11fr);
+  }
+  .cola,
+  .colb {
+    min-width: 0;
+    overflow: hidden auto;
+    padding: 12px 14px 20px;
+  }
+  .colb {
+    padding-top: 0;
+    padding-bottom: 0;
+    border-left: 1px solid var(--border);
+  }
+  :scope.doc h1 {
+    font-size: 16px;
+    line-height: 1.4;
+  }
+  :scope.doc h3,
+  :scope.side h3 {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  :scope.doc :is(h3, h4) small,
+  :scope.side :is(h3, h4, summary) small,
+  :scope.doc summary small {
+    margin: 0 6px;
+    color: var(--dim);
+    font-weight: 400;
+  }
+  :scope.doc section + section,
+  .cola > * + *,
+  :scope.doc .tabbody > * + * {
+    margin-top: 14px;
+  }
+  .sees,
+  :scope.doc p.refs,
+  :scope.side p.refs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .headline {
+    display: flex;
+    align-items: start;
+    gap: 10px;
+  }
+  .headline > h1 {
+    flex: 1;
+    min-width: 0;
+  }
+  .headline > .close {
+    display: none;
+  }
+  .dim {
+    color: var(--dim);
+  }
+  .warnp {
+    color: var(--unknown);
+  }
+  .head .origin,
+  .head .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin-top: 3px;
+  }
+  .kindm {
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: var(--foreground);
+    color: var(--ground);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .tag {
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--dim);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .problems {
+    padding: 8px 12px;
+    border: 1px solid var(--unknown);
+    border-radius: 8px;
+    color: var(--unknown);
+    overflow-wrap: anywhere;
+  }
+  .problems > * + * {
+    margin-top: 6px;
+  }
+  .problems pre {
+    white-space: pre-wrap;
+  }
+
+  /* A status: its glyph and its word in the color of its tone. */
+  .t-bad {
+    --t: var(--failed);
+  }
+  .t-ok {
+    --t: var(--ok);
+  }
+  .t-part {
+    --t: var(--unknown);
+  }
+  .t-none {
+    --t: var(--dim);
+  }
+  :is(.res, p, small, .num1):is(.t-bad, .t-ok, .t-part, .t-none),
+  .mini > button > i {
+    color: var(--t);
+  }
+  :is(.res, p, small, .num1, .mini > button):is(.t-bad, .t-ok, .t-part, .t-none) > i {
+    font-style: normal;
+    font-weight: 700;
+  }
+  .res {
+    white-space: nowrap;
+  }
+
+  /* How the properties stand. */
+  .numbers {
+    display: flex;
+    gap: 8px;
+  }
+  .number {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 8px;
+    padding: 5px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--quiet-fill);
+  }
+  .number .count {
+    font-size: 18px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .number .count small {
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .n-bad .count {
+    color: var(--failed);
+  }
+  .n-ok .count {
+    color: var(--ok);
+  }
+  .n-part .count {
+    color: var(--unknown);
+  }
+  .number.zero .count {
+    color: var(--faint);
+  }
+  .offnote {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .offnote b {
+    color: var(--unknown);
+  }
+
+  /* A property, with what the model says of it as it is written. A name in
+     it that stands for something in the code is pressed. */
+  .props {
+    margin-top: 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .props > article + article {
+    border-top: 1px solid var(--border);
+  }
+  .pline {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 0 6px;
+    padding: 8px 11px 9px 8px;
+    border-left: 3px solid transparent;
+  }
+  .pline.lit {
+    border-left-color: var(--accent);
+  }
+  .props > .open > .pline {
+    background: var(--surface);
+  }
+  .pline > .hit {
+    font-weight: 600;
+  }
+  .pline > .hit:hover {
+    color: var(--link);
+  }
+  .tally {
+    color: var(--dim);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tally.over {
+    color: var(--failed);
+    font-weight: 650;
+  }
+  .qval,
+  .mini {
+    grid-column: 2 / -1;
+  }
+  .qval {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 12.5px;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .qval b {
+    color: var(--foreground);
+  }
+  .sym {
+    cursor: pointer;
+    color: var(--link);
+    border-bottom: 1px solid currentColor;
+  }
+  .sym.lit,
+  .sym.on {
+    background: var(--accent-ground);
+  }
+  .sym.lk {
+    border-bottom: 2px solid var(--k);
+  }
+  .sym.via {
+    background: color-mix(in srgb, var(--accent-ground) 60%, transparent);
+    outline: 1px dashed var(--accent);
+  }
+  .mini {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 6px;
+  }
+  .mini > button {
+    padding: 0 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  .mini > button:is(:hover, .lit) {
+    border-color: var(--accent);
+  }
+  .mini > [aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-ground);
+  }
+  .props .inner {
+    display: grid;
+    gap: 6px;
+    padding: 4px 12px 10px 35px;
+    background: var(--surface);
+  }
+  .found {
+    margin: 4px 0 0;
+    padding-left: 22px;
+    display: grid;
+    gap: 4px;
+  }
+  .found code {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .guard {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 9px;
+    font-size: 12px;
+  }
+  .link {
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .link.plain {
+    color: inherit;
+    text-decoration-color: var(--border-strong);
+  }
+  .link:hover {
+    color: var(--accent);
+  }
+  .var {
+    padding: 1px 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--quiet-fill);
+    color: var(--dim);
+    font: 11.5px/1.6 var(--mono);
+  }
+  .var b {
+    color: var(--foreground);
+    font-weight: 500;
+  }
+  .var:is(:hover, .lit, .on) {
+    border-color: var(--accent);
+  }
+  .var.on {
+    background: var(--accent-ground);
+  }
+  .mapref {
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--ground);
+    color: var(--link);
+    font-size: 12px;
+  }
+  .mapref i {
+    font-style: normal;
+  }
+  .mapref:hover {
+    border-color: var(--accent);
+  }
+
+  /* The tabs, over what each shows. */
+  .tabbody {
+    padding-bottom: 20px;
+  }
+  .tabs {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    margin: 0 -14px;
+    padding: 9px 14px 8px;
+    background: var(--ground);
+  }
+  .ptab {
+    margin-top: 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .env .ptab {
+    border-style: dashed;
+  }
+  .prow {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 11fr) minmax(0, 12fr) minmax(0, 7fr);
+    gap: 10px;
+    align-items: baseline;
+    padding: 3px 11px;
+    border-left: 3px solid transparent;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .env .prow {
+    grid-template-columns: minmax(0, 9fr) minmax(0, 11fr) minmax(0, 8fr) minmax(0, 6fr);
+  }
+  .prow + .prow,
+  .pin + .prow {
+    border-top: 1px solid var(--border);
+  }
+  .prow,
+  .qnt .cl {
+    scroll-margin-top: 46px;
+  }
+  .qnt .cl {
+    scroll-margin-bottom: 270px;
+  }
+  .prow.heads1 {
+    background: var(--surface);
+    color: var(--dim);
+    font-size: 12px;
+  }
+  /* All of a row is pressed, but for what is a button of its own. */
+  .phit::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .prow :is(.mapref, .link) {
+    position: relative;
+    z-index: 1;
+  }
+  .prow .mapref {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  /* Each place an item of its own, whose first line is the row's. */
+  .prow > .refs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+  }
+  .prow .mapref:hover {
+    text-decoration: underline;
+  }
+  .prow[data-pair]:is(:hover, .lit) {
+    background: var(--hover);
+    border-left-color: var(--accent);
+  }
+  .prow.on {
+    background: var(--accent-ground);
+    border-left-color: var(--accent);
+  }
+  .seen .prow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .seen .wide {
+    grid-column: 2 / -1;
+  }
+  .by,
+  .st1 {
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .st1.warnp {
+    color: var(--unknown);
+    font-weight: 600;
+  }
+  .pin {
+    display: grid;
+    gap: 8px;
+    padding: 8px 10px 12px;
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+  }
+  :scope.doc details,
+  :scope.side details {
+    min-width: 0;
+  }
+  :scope.doc summary,
+  :scope.side summary {
+    cursor: pointer;
+    color: var(--dim);
+  }
+  :scope.doc summary b,
+  :scope.side summary b {
+    color: var(--foreground);
+  }
+  :scope.doc details > .in > * + *,
+  :scope.side details > .in > * + * {
+    margin-top: 6px;
+  }
+  .none {
+    padding: 10px 12px;
+    color: var(--dim);
+  }
+
+  /* The model as it is written. */
+  .shead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .tries1 {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 14px;
+    margin-top: 6px;
+    font-size: 12px;
+  }
+  .qntview h4 {
+    margin: 12px 0 2px;
+    font-size: 12px;
+  }
+
+  /* A scenario. */
+  .scene > * + * {
+    margin-top: 9px;
+  }
+  .model1 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 10px;
+    color: var(--foreground);
+  }
+  .model1.note {
+    display: flex;
+    padding: 6px 10px;
+    border: 1px solid var(--unknown);
+    border-radius: 7px;
+    background: var(--unknown-fill);
+  }
+  .model1 small {
+    color: var(--dim);
+  }
+  .runs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .hole {
+    display: grid;
+    gap: 3px;
+    padding: 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    color: var(--dim);
+  }
+  .because {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 14px;
+    padding: 9px 12px;
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--t);
+    border-radius: 8px;
+  }
+  .because .var {
+    margin: 0 5px 4px 0;
+  }
+  .bench dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 5px 14px;
+    margin: 6px 0;
+  }
+  .bench dt {
+    color: var(--dim);
+  }
+  .bench li + li {
+    margin-top: 3px;
+  }
+
+  @container below (max-width: 759px) {
+    :scope.doc {
+      display: block;
+      overflow: hidden auto;
+    }
+    .cola,
+    .colb {
+      overflow: visible;
+    }
+    .colb {
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+  @media (max-width: 900px) {
+    :scope.doc {
+      overflow: visible;
+    }
+    .headline > .close {
+      display: grid;
+    }
+  }
+  @container below (max-width: 480px) {
+    .tabs .levels > button {
+      padding: 4px 8px;
+    }
+    .env .prow {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .bench dl,
+    .because {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+  }
+}

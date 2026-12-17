@@ -4,6 +4,10 @@
 //! what it answers reads, is [`crate::pattern`]'s; Quint, a program of
 //! its own, is run here.
 //!
+//! A contract with a specification of its own has each `val` that it
+//! names a property by tried too, as the specification has it, and what
+//! was found is kept in its folder `model`, in `vals.jsonl`.
+//!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
 //! folder `model`, and no evidence is written. What is there of an
@@ -11,6 +15,7 @@
 //! writes and deletes nothing, and the same contract tried again changes
 //! no file, as each search begins from the same seed.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::DirBuilder;
 use std::io;
@@ -21,9 +26,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
-use crate::contract::{OfPattern, Patternless, of_pattern};
+use crate::contract::{
+    OfModel, OfPattern, Patternless, ValRan, of_model, of_pattern, vals_of, vals_written,
+};
 use crate::named::Project;
-use crate::pattern::{Finds, Itf, STEPS, Search, asks, is_helper, tried};
+use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
 use crate::process::{Output, run_with_deadline};
 use crate::shelf::MODEL;
 use crate::trace::{made_in, of_the_model};
@@ -51,6 +58,9 @@ pub struct Modelled {
     /// The contract, as `show_contract` names it.
     pub contract: String,
     searched: Vec<Searched>,
+    /// What was found of each `val` of its own specification, by the
+    /// property it says.
+    vals: Vec<(String, ValRan)>,
     pub wrote: Vec<Wrote>,
     /// The traces of an earlier run of the model that this one did not
     /// make again, and their checks, deleted.
@@ -70,10 +80,17 @@ struct Searched {
 }
 
 impl Modelled {
+    /// Whether a property does not hold.
+    #[must_use]
+    pub fn breaks(&self) -> bool {
+        self.searched.iter().any(|searched| searched.breaks)
+            || self.vals.iter().any(|(_, ran)| ran.breaks)
+    }
+
     /// The first trace in which a property does not hold, as `show_trace`
     /// names it, if there is one.
     #[must_use]
-    pub fn breaks(&self) -> Option<&str> {
+    pub fn shows(&self) -> Option<&str> {
         let broken = self.searched.iter().find(|searched| searched.breaks);
         broken?.trace.as_deref()
     }
@@ -101,10 +118,118 @@ pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> +
 /// [`Refused`], with nothing written.
 pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
     let project = Project::of(folder);
-    let of = named(&project, contract)?;
+    let mut own = of_model(&project, contract, project.directory.as_deref());
+    let of = match of_named(&project, contract) {
+        Ok(of) => Some(of),
+        Err(Patternless::Plain { .. }) if own.is_some() => None,
+        Err(why) => return Err(refused(why)),
+    };
+    if of.is_some() {
+        own = own.filter(|own| !own.said.properties.is_empty());
+    }
     let quint = Quint::found(&QUINTS, &std::env::temp_dir()).map_err(not_tried)?;
-    tried_by(&project, &of, &|within, args| {
-        quint.run(within, args).map(|output| quint.ended(&output))
+    let simulates =
+        |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
+    // First, as a specification that does not read is told at once.
+    let vals = own
+        .as_ref()
+        .map(|own| vals_by(own, &simulates))
+        .transpose()?;
+    let mut modelled = match &of {
+        Some(of) => tried_by(&project, of, &simulates)?,
+        None => Modelled::of(own.as_ref().map_or(contract, |own| &own.name)),
+    };
+    if let (Some(own), Some(vals)) = (own, vals) {
+        modelled.wrote.push(kept(&project, &own, &vals)?);
+        modelled.vals = vals;
+    }
+    Ok(modelled)
+}
+
+impl Modelled {
+    /// Of the contract `name`, with nothing tried yet.
+    fn of(name: &str) -> Self {
+        Self {
+            contract: name.to_owned(),
+            searched: Vec::new(),
+            vals: Vec::new(),
+            wrote: Vec::new(),
+            gone: Vec::new(),
+        }
+    }
+}
+
+/// Tries each `val` that the contract `of` names a property by, in the
+/// specification it has of its own.
+pub(super) fn vals_by(
+    of: &OfModel,
+    simulates: &Simulates<'_>,
+) -> Result<Vec<(String, ValRan)>, Refused> {
+    let file = &of.said.file;
+    let text = of.text.as_ref().map_err(|why| not_tried(why.en.clone()))?;
+    if of.said.properties.is_empty() {
+        return Err(Refused::Asked {
+            problems: vec![
+                "model.properties names no `val`: say which one each invariant is".to_owned(),
+            ],
+        });
+    }
+    let sum = ValRan::sum(text, &of.said.main);
+    let runs = Runs {
+        file,
+        main: &of.said.main,
+    };
+    let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
+    std::fs::write(scratch.0.join(file), text)
+        .map_err(|error| not_tried(format!("{file}: {error}")))?;
+    let look = |val: &str| -> Result<ValRan, String> {
+        let found = shortest(runs, val, &scratch.0, simulates)?;
+        Ok(ValRan {
+            val: val.to_owned(),
+            of: sum.clone(),
+            breaks: found.is_some(),
+            tried: Tried::ASKED,
+            steps: found.map_or_else(Vec::new, |itf| itf.changes()),
+        })
+    };
+    // Two properties may be one `val`.
+    let vals: BTreeSet<&String> = of.said.properties.values().collect();
+    let found = std::thread::scope(|scope| {
+        let looking = vals.iter().map(|val| scope.spawn(|| look(val)));
+        let looking: Vec<_> = looking.collect();
+        let found = looking.into_iter().map(|looking| {
+            let found = looking.join();
+            found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        found.collect::<Result<Vec<_>, _>>()
+    });
+    let found = found.map_err(not_tried)?;
+    let of_val = |val: &String| found.iter().find(|ran| ran.val == *val).cloned();
+    let ran = of.said.properties.iter();
+    let ran = ran.filter_map(|(id, val)| Some((id.clone(), of_val(val)?)));
+    Ok(ran.collect())
+}
+
+/// Keeps `vals` in the folder of the contract `of`.
+pub(super) fn kept(
+    project: &Project,
+    of: &OfModel,
+    vals: &[(String, ValRan)],
+) -> Result<Wrote, Refused> {
+    let home = of.home.folder();
+    let _lock = write::lock(&home).map_err(super::io(project, &home))?;
+    // Two properties may be one `val`.
+    let mut all: Vec<ValRan> = Vec::new();
+    for (_, ran) in vals {
+        if all.iter().all(|one| one.val != ran.val) {
+            all.push(ran.clone());
+        }
+    }
+    let file = vals_of(&home);
+    Ok(Wrote {
+        file: project.shown(&file),
+        changed: write::file(&file, &vals_written(&all)).map_err(super::io(project, &file))?,
+        of: None,
     })
 }
 
@@ -112,13 +237,30 @@ fn not_tried(problem: String) -> Refused {
     Refused::Model { problem }
 }
 
-/// The contract of a pattern that a chat in `project` names `contract`.
-pub(super) fn named(project: &Project, contract: &str) -> Result<OfPattern, Refused> {
-    of_pattern(project, contract, project.directory.as_deref()).map_err(|why| match why {
+fn of_named(project: &Project, contract: &str) -> Result<OfPattern, Patternless> {
+    of_pattern(project, contract, project.directory.as_deref())
+}
+
+/// Why a contract of no pattern has no model.
+fn refused(why: Patternless) -> Refused {
+    match why {
         Patternless::Unbound(why) => unbound(why),
         Patternless::Plain { file } => Refused::Asked {
             problems: vec![format!(
-                "{file} names no `pattern`: only a contract of one has a model and a test helper"
+                "{file} has no model: it names no `pattern`, and no specification of its own in \
+                 `model`"
+            )],
+        },
+    }
+}
+
+/// The contract of a pattern that a chat in `project` names `contract`.
+pub(super) fn named(project: &Project, contract: &str) -> Result<OfPattern, Refused> {
+    of_named(project, contract).map_err(|why| match why {
+        Patternless::Unbound(why) => unbound(why),
+        Patternless::Plain { file } => Refused::Asked {
+            problems: vec![format!(
+                "{file} names no `pattern`: only a contract of one has a test helper"
             )],
         },
     })
@@ -177,7 +319,7 @@ fn looked(
     };
     files().map_err(|error| format!("{}: {error}", within.display()))?;
     let run = |finds: Finds| {
-        shortest(search.invariant(finds), &within, simulates)?
+        shortest(Runs::INSTANCE, search.invariant(finds), &within, simulates)?
             .map(|itf| search.run(contract, finds, &itf))
             .transpose()
     };
@@ -191,6 +333,7 @@ fn looked(
 /// found, then one of fewer steps for as long as there is one, as a
 /// random run wanders, and a person is to read it.
 fn shortest(
+    of: Runs<'_>,
     invariant: &str,
     within: &Path,
     simulates: &Simulates<'_>,
@@ -199,7 +342,7 @@ fn shortest(
     let mut steps = STEPS;
     while steps > 0 {
         let out = format!("{invariant}-{steps}.itf.json");
-        let ended = simulates(within, &asks(invariant, steps, &out))
+        let ended = simulates(within, &asks(of, invariant, steps, &out))
             .map_err(|error| format!("Quint does not start: {error}"))?;
         let text = std::fs::read_to_string(within.join(&out)).map_err(|_| ended)?;
         let itf =
@@ -208,7 +351,7 @@ fn shortest(
             break;
         }
         // Fewer each time, whatever the simulator answers.
-        steps = itf.steps().min(steps) - 1;
+        steps = itf.steps().min(steps).saturating_sub(1);
         found = Some(itf);
     }
     Ok(found)
@@ -266,6 +409,7 @@ fn written(
     Ok(Modelled {
         contract: of.name.clone(),
         searched,
+        vals: Vec::new(),
         wrote,
         gone,
     })
@@ -477,12 +621,25 @@ impl fmt::Display for Modelled {
             let found = if searched.breaks {
                 "breaks".to_owned()
             } else {
-                format!("no break found in {}", tried())
+                format!("no break found in {}", Tried::ASKED)
             };
             write!(f, "  {:width$}  {found}", searched.target)?;
             match &searched.trace {
                 Some(trace) => writeln!(f, ": {trace}")?,
                 None => writeln!(f, ", and no run in which it happened and was answered")?,
+            }
+        }
+        let width = self.vals.iter().map(|(id, ran)| id.len() + ran.val.len());
+        let width = width.max().unwrap_or(0) + 3;
+        for (id, ran) in &self.vals {
+            let name = format!("{id} ({})", ran.val);
+            write!(f, "  {name:width$}  ")?;
+            if ran.breaks {
+                let steps = ran.steps.len().saturating_sub(1);
+                let s = if steps == 1 { "" } else { "s" };
+                writeln!(f, "breaks, in {steps} step{s}")?;
+            } else {
+                writeln!(f, "no break found in {}", ran.tried)?;
             }
         }
         for wrote in &self.wrote {

@@ -41,6 +41,9 @@ struct Whole {
     see: Vec<Ref>,
     paths: Vec<String>,
     mutations: Value,
+    /// The contract's own specification, which it has beside the
+    /// pattern's.
+    model: Option<Value>,
 }
 
 /// What the properties are said of: one wish of a person, however many
@@ -286,14 +289,14 @@ impl Fault {
         word_of(&Self::ALL, self)
     }
 
-    /// What happens, in a few words.
+    /// What happens, in a few words, as the page tells it.
     pub fn says(self) -> &'static str {
         match self {
-            Self::RequestLost => "The request is lost",
-            Self::AnswerLostClosed => "The answer is lost, and the server sees the client gone",
-            Self::AnswerLostSilent => "The answer is lost, and the server sees nothing of it",
-            Self::RequestLate => "The request is handled only after the client gave it up",
-            Self::RequestTwice => "The network makes a copy of the request",
+            Self::RequestLost => "リクエストが届く前に消える",
+            Self::AnswerLostClosed => "応答が消え、サーバーが切断を検知する",
+            Self::AnswerLostSilent => "応答が消えるが、サーバーからは接続が続いているように見える",
+            Self::RequestLate => "クライアントのタイムアウト後に、リクエストが処理される",
+            Self::RequestTwice => "ネットワークがリクエストを複製する",
         }
     }
 }
@@ -571,10 +574,12 @@ impl Declared {
             see,
             paths,
             mutations,
+            model,
         } = &self.whole;
         json!({
             "title": title, "about": about, "map": map, "repository": repository, "see": see,
             "paths": paths, "mutations": mutations, "invariants": invariants,
+            "model": model,
         })
     }
 
@@ -582,18 +587,18 @@ impl Declared {
     pub fn holds(&self, property: &Property) -> String {
         let of = &self.effects()[property.of];
         match property.keeps {
-            Keeps::AtMostOnce => format!("One intent makes no more than {}", of.counted(1)),
+            Keeps::AtMostOnce => format!("One intent makes no more than {}", of.counted(1).en),
             Keeps::OnceAcknowledged => {
                 format!(
                     "An intent whose answer was read made {} or more",
-                    of.counted(1)
+                    of.counted(1).en
                 )
             }
             Keeps::Matches { per, times } => format!(
                 "For each {} there {} {}",
                 self.effects()[per].named(),
                 if times == 1 { "is" } else { "are" },
-                of.counted(times)
+                of.counted(times).en
             ),
         }
     }
@@ -677,6 +682,7 @@ fn declared(said: &mut Fields<'_>) -> Option<Declared> {
             said.may::<Vec<MutationSaid>>("mutations")
                 .unwrap_or_default()
         ),
+        model: said.take("model"),
     };
     let operation = said.text("operation", "say what the client asks, as `POST /orders`");
     let subject = said

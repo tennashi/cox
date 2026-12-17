@@ -1,7 +1,9 @@
 //! A contract of the pattern as the Contracts page shows it: what each
 //! property comes to in each scenario, what it rests on there, how that
 //! is known, and what to change. Every word the page shows of it but its
-//! headings is chosen here, from the contract, its runs and its evidence.
+//! headings is chosen here, from the contract, its runs and its evidence,
+//! and is Japanese: names and texts of the contract stay as they are
+//! written there.
 
 use std::collections::BTreeSet;
 
@@ -18,6 +20,7 @@ use super::scenario::Scenario;
 use super::status::{Fix, Model, OfCode, OfScenario, Proven, Ran, Standing, Status, Target};
 use super::words::Words;
 use crate::contract::{Excerpt, Outcome, Rests, Watched};
+use crate::japanese::{amid, named};
 use crate::trace::{Judged, href};
 
 /// The contract, but for what is told of every contract alike.
@@ -55,7 +58,6 @@ pub struct Promise {
     /// As the contract says it.
     pub says: String,
     pub vars: Vec<&'static str>,
-    pub formal: String,
     pub status: Status,
     pub tally: String,
     pub test: Measured,
@@ -111,8 +113,9 @@ pub struct Case {
     pub model: Option<Modelled>,
 }
 
-/// What a case of no scenario of its property goes by.
+/// What a case of no scenario of its property goes by, and is called.
 const OUTSIDE: &str = "outside";
+const UNLISTED: &str = "シナリオにない状況";
 
 /// How good what is said is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -363,43 +366,38 @@ impl Telling<'_> {
         let of = &self.declared.effects()[property.of];
         let reads = |effect: &Effect| {
             let reads = effect.reads.clone();
-            reads.unwrap_or_else(|| format!("How many of {}", effect.name))
+            reads.unwrap_or_else(|| format!("{}の件数", named(&effect.name)))
         };
-        let count = |effect: &Effect| format!("count({})", effect.id);
         let subject = &self.declared.subject.id;
-        let (formal, vars, test) = match property.keeps {
+        let (vars, test) = match property.keeps {
             Keeps::AtMostOnce => (
-                format!("∀ {subject}: {} <= 1", count(of)),
                 vec![Var::MatchBy],
                 Measured {
                     reads: reads(of),
-                    note: Some(format!("Counts {} for each {subject}", of.name)),
+                    note: Some(format!("`{subject}` ごとに{}の件数を計測", amid(&of.name))),
                 },
             ),
             Keeps::OnceAcknowledged => (
-                format!("∀ {subject}: answered => {} >= 1", count(of)),
                 vec![Var::IdentifiesIntent, Var::MatchBy],
                 Measured {
                     reads: reads(of),
                     note: Some(format!(
-                        "Compares {} with how many {subject}s were answered",
-                        of.name
+                        "応答を受け取った `{subject}` の数と、{}の件数を比較",
+                        named(&of.name)
                     )),
                 },
             ),
-            Keeps::Matches { per, times } => {
+            Keeps::Matches { per, .. } => {
                 let per = &self.declared.effects()[per];
-                let each = if times == 1 {
-                    count(per)
-                } else {
-                    format!("{times} * {}", count(per))
-                };
                 (
-                    format!("{} == {each}", count(of)),
                     vec![Var::SameTx],
                     Measured {
-                        reads: format!("{} and {}", reads(per), reads(of)),
-                        note: Some(format!("Compares {} with {}", of.name, per.name)),
+                        reads: format!("{}、{}", reads(per), reads(of)),
+                        note: Some(format!(
+                            "{}と{}の件数を比較",
+                            named(&per.name),
+                            amid(&of.name)
+                        )),
                     },
                 )
             }
@@ -418,12 +416,11 @@ impl Telling<'_> {
             id: property.id.clone(),
             says: property.says.clone(),
             vars: vars.into_iter().map(Var::key).collect(),
-            formal,
             status: standing.status,
             tally: tally(standing),
             test,
             model: Looked {
-                says: format!("Looks for a run that breaks `{invariant}`"),
+                says: format!("`{invariant}` に違反する例を探索"),
             },
             scenarios: cases.collect(),
         }
@@ -437,9 +434,9 @@ impl Telling<'_> {
         let made = told.against.clone().unwrap_or_else(|| {
             let by_hand = |run: &OfCode| run.evidence == Proven::ByHand;
             match told.runs.first() {
-                None => "Not run".to_owned(),
-                Some(_) if told.runs.iter().all(by_hand) => "Written by hand only".to_owned(),
-                Some(_) => "Could not tell".to_owned(),
+                None => "未実行".to_owned(),
+                Some(_) if told.runs.iter().all(by_hand) => "手書きの記録のみ".to_owned(),
+                Some(_) => "判定不能".to_owned(),
             }
         });
         let files = told.runs.iter().flat_map(|run| match &run.evidence {
@@ -449,7 +446,7 @@ impl Telling<'_> {
         let stale: BTreeSet<&String> = files.collect();
         // Why its evidence does not count, where no file tells.
         let aged = told.runs.iter().find_map(|run| match &run.evidence {
-            Proven::Stale { why, files } if files.is_empty() => Some(why.clone()),
+            Proven::Stale { why, files } if files.is_empty() => Some(why.ja.clone()),
             _ => None,
         });
         let aged = aged.filter(|_| told.status == Status::Stale);
@@ -471,17 +468,14 @@ impl Telling<'_> {
             id,
             outside: scenario.is_none(),
             name: scenario.map_or_else(
-                || "Several things at once".to_owned(),
+                || UNLISTED.to_owned(),
                 |scenario| scenario.short(self.declared),
             ),
             vars: self.vars(scenario),
-            says: vec![Part::plain(scenario.map_or_else(
-                || format!("{}.", told.name),
-                |scenario| scenario.tells(self.declared),
-            ))],
+            says: vec![Part::plain(&told.tells)],
             status: told.status,
             made: if by_rules {
-                format!("{made}, by the rules")
+                format!("契約どおりなら{}", amid(&made))
             } else {
                 made
             },
@@ -491,7 +485,10 @@ impl Telling<'_> {
             } else {
                 Vec::new()
             },
-            why_not: (told.why_not.clone().filter(|_| !told.runs.is_empty())).or(aged),
+            why_not: (told.why_not.as_ref())
+                .filter(|_| !told.runs.is_empty())
+                .map(|why| why.ja.clone())
+                .or(aged),
             because: self.fork(property, told, scenario),
             fix: (told.fix.as_ref()).map(|fix| self.fix(told, fix)),
             stale: stale.into_iter().cloned().collect(),
@@ -524,16 +521,16 @@ impl Telling<'_> {
         scenario: Option<Scenario>,
     ) -> Option<Fork> {
         let world = &self.declared.world;
-        let server = self.words.server;
+        let server = named(self.words.server);
         let broken = told.status == Status::Broken;
         if let Keeps::Matches { .. } = property.keeps {
             let parts = broken && told.rules != Judged::NonConformant;
             let says = if world.server.same_tx.is {
-                format!("{server} writes all that a request makes in one transaction.")
+                format!("{server}は、リクエストの書き込みをすべて 1 つのトランザクションで行う。")
             } else {
                 format!(
-                    "{server} does not write all that a request makes at once, so when it stops \
-                     in between, a part is there without the rest."
+                    "{server}は書き込みを 1 つのトランザクションにまとめていない。途中で止まると、\
+                     一部だけが残る。"
                 )
             };
             let (tone, title) = titled(told, parts);
@@ -551,10 +548,10 @@ impl Telling<'_> {
             let seen = told.runs.iter().find(|run| is_broken(run));
             return Some(Fork {
                 tone: Tone::Parts,
-                title: "Not explained by these switches",
+                title: "この設定では説明できない違反",
                 vars: why.vars.clone(),
                 says: seen
-                    .map(|run| Part::plain(&run.reason))
+                    .map(|run| Part::plain(&run.reason.ja))
                     .into_iter()
                     .collect(),
             });
@@ -576,24 +573,23 @@ impl Telling<'_> {
         let mut says = because.in_general(&self.words, world);
         if parts {
             let did = match why.rule.how {
-                How::Ran => "gives the answer it kept",
-                How::Kept => "does the work",
+                How::Ran => "実行せず、保持した応答を返した",
+                How::Kept => "保持した応答を返さず、実行した",
             };
             // The title says it of a mismatch.
             let by = if told.status == Status::Mismatch {
                 ""
             } else {
-                "By the contract: "
+                "契約: "
             };
-            says = format!("{by}{says} The real code {did} instead.");
+            says = format!("{by}{says}実コード: {did}。");
         } else if broken {
             says.push_str(match (property.keeps, because) {
                 (Keeps::OnceAcknowledged, Because::Kept { .. }) => {
-                    " This one is of another intent: it is told that it is done, and nothing is \
-                     made for it."
+                    "別の intent のリクエストにも同じ応答を返すので、完了と伝えたのに何も実行されない。"
                 }
                 (Keeps::AtMostOnce, Because::First { .. }) => "",
-                (Keeps::AtMostOnce, _) => " This one is a resend, so the work is done twice.",
+                (Keeps::AtMostOnce, _) => "再送なので、二重の実行になる。",
                 _ => "",
             });
         }
@@ -607,7 +603,7 @@ impl Telling<'_> {
     }
 
     fn fix(&self, told: &OfScenario, fix: &Fix) -> ToFix {
-        let server = self.words.server;
+        let server = named(self.words.server);
         let follows = told.runs.iter().find_map(|run| self.ran(run)?.told.follows);
         let does = |other: Other| {
             let var = other.var();
@@ -619,41 +615,59 @@ impl Telling<'_> {
         };
         let (target, todo, says) = match fix.target {
             Target::Rules => (
-                "Contract rules",
-                "change the rules",
-                self.advice.says(&told.target),
+                "契約の設定",
+                "契約を修正",
+                self.advice.says(&told.target).unwrap_or_else(|| {
+                    "契約の設定を見直し、実コードも直す。いまの設定どおりに動くと違反になる。"
+                        .to_owned()
+                }),
             ),
             Target::Code => (
-                "Real code",
-                "fix the code",
-                follows.map(|other| {
-                    let (code, contract) = does(other);
-                    format!(
-                        "{server} does as with {code}. Make it do as the contract says, \
-                         {contract}."
-                    )
-                }),
+                "実コード",
+                "コードを修正",
+                follows.map_or_else(
+                    || {
+                        format!(
+                            "契約どおりに動けば成立する。{server}は契約と違う動作をしているので、\
+                             実コードを直す。"
+                        )
+                    },
+                    |other| {
+                        let (code, contract) = does(other);
+                        format!(
+                            "{server}は {code} の動作をしている。契約の {contract} に合わせる。"
+                        )
+                    },
+                ),
             ),
             Target::Either => (
-                "Contract file or real code",
-                "decide which is right",
-                follows.map(|other| {
-                    let (code, contract) = does(other);
-                    let breaks = self.advice.with(other).map_or_else(
-                        || " Nothing else would break with it.".to_owned(),
-                        |breaks| format!(" With it, the contract would break {breaks}."),
-                    );
-                    format!(
-                        "Decide which is right. The contract says {contract}, and {server} does \
-                         as with {code}.{breaks}"
-                    )
-                }),
+                "契約または実コード",
+                "どちらに合わせるか決める",
+                follows.map_or_else(
+                    || {
+                        format!(
+                            "契約と実コードのどちらに合わせるか決める。契約どおりなら違反だが、\
+                             {server}は契約と違う動作をして成立している。"
+                        )
+                    },
+                    |other| {
+                        let (code, contract) = does(other);
+                        let breaks = self.advice.with(other).map_or_else(
+                            || "ても、新しい違反は出ない".to_owned(),
+                            |breaks| format!("ると、{breaks}が違反になる"),
+                        );
+                        format!(
+                            "契約と実コードのどちらに合わせるか決める。契約は {contract}、{server}の\
+                             動作は {code}。契約を {code} に変え{breaks}。"
+                        )
+                    },
+                ),
             ),
         };
         ToFix {
             target,
             todo,
-            says: vec![Part::plain(says.unwrap_or_else(|| fix.says.clone()))],
+            says: vec![Part::plain(says)],
         }
     }
 
@@ -671,30 +685,42 @@ impl Telling<'_> {
                 href: href(&ran.trace),
                 on,
                 name,
-                made: verdict.made.clone(),
+                made: verdict.made.ja.clone(),
                 over: verdict.is == Judged::NonConformant,
                 figure: ran.figures.get(place)?.clone(),
             })
         };
-        let plays = scenario.map_or(1, |one| one.plays(&self.declared.world).len());
+        let world = &self.declared.world;
+        let plays = scenario.map_or(1, |one| one.plays(world).len());
         let mut runs: Vec<Shown> = Vec::new();
         for run in &told.runs {
             let Some(ran) = self.ran(run) else { continue };
             let mut name = match ran.told.twice {
-                _ if run.evidence == Proven::ByHand => "Written by hand",
-                _ if plays < 2 => "Test of the real code",
-                false => "Once",
-                true => "Twice in a row",
+                _ if run.evidence == Proven::ByHand => "手書きの記録",
+                _ if plays < 2 => "実コードのテスト",
+                false => "1 回喪失",
+                true => "2 回喪失",
             }
             .to_owned();
             if runs.iter().any(|one| one.name == name) {
-                name = format!("{name}: {}", ran.title);
+                // What the helper calls a run is an agent's, and tells no
+                // two runs of a scenario apart.
+                let helpers = scenario.into_iter().flat_map(|one| one.plays(world));
+                let title = if helpers
+                    .map(|play| play.title(self.declared))
+                    .any(|title| title == ran.title)
+                {
+                    ran.trace.rsplit('/').next().unwrap_or_default()
+                } else {
+                    &ran.title
+                };
+                name = format!("{name}: {title}");
             }
             runs.extend(shown(ran, On::Code, name));
         }
         if let Model::Holds { trace } | Model::Breaks { trace } = &told.model {
             let ran = self.given.runs.iter().find(|ran| ran.trace == *trace);
-            let name = "Model check example".to_owned();
+            let name = "モデル検査の例".to_owned();
             runs.extend(ran.and_then(|ran| shown(ran, On::Model, name)));
         }
         runs
@@ -715,8 +741,11 @@ impl Telling<'_> {
             let mut plays = plays.into_iter();
             plays.find(|play| play.twice == ran.told.twice)
         });
-        let did = ran.told.cause.clone();
-        let did = did.or_else(|| Some(play?.cause()));
+        // What the helper did is told in the page's own words, and what
+        // anyone wrote of a run as it is.
+        let cause = ran.told.cause.clone();
+        let did = cause.filter(|cause| play.as_ref().is_none_or(|play| *cause != play.cause()));
+        let did = did.or_else(|| Some(play?.did()));
         let put = scenario.and_then(|scenario| self.put(scenario));
         let reacts: Vec<(&grounded::Real, &Reacts)> = (self.given.grounded.real.iter())
             .flat_map(|real| real.reacts.iter().map(move |reacts| (real, reacts)))
@@ -733,10 +762,10 @@ impl Telling<'_> {
         let saw: Vec<String> = saw.collect();
         Test::Ran(Box::new(Tested {
             injected: scenario.map_or_else(
-                || "Several things at once".to_owned(),
+                || UNLISTED.to_owned(),
                 |scenario| scenario.injected(self.declared),
             ),
-            result: ran.told.made.clone(),
+            result: ran.told.made.ja.clone(),
             tone: match verdict {
                 Some(Judged::Conformant) => Tone::Ok,
                 Some(Judged::NonConformant) => Tone::Bad,
@@ -744,7 +773,7 @@ impl Telling<'_> {
             },
             put: put.map(|(id, _)| id.clone()),
             at: reacts.first().map(|(real, _)| real.id.clone()),
-            did: did.unwrap_or_else(|| format!("{}.", told.name)),
+            did: did.unwrap_or_else(|| told.tells.clone()),
             saw: (!saw.is_empty()).then(|| saw.join(" ")),
             excerpts: Sides {
                 did: put.map_or_else(Vec::new, |(_, input)| excerpts(&input.at)),
@@ -802,10 +831,9 @@ impl Telling<'_> {
                     if switch.var == Var::Faults {
                         options = faults.iter().map(|fault| fault.word()).collect();
                         let each = faults.iter();
-                        let each = each.map(|one| format!("`{}`: {}.", one.word(), one.says()));
-                        let each: Vec<String> = each.collect();
-                        told[0].get_or_insert("What the scenarios put in".to_owned());
-                        told[1].get_or_insert(each.join(" "));
+                        let each = each.map(|one| format!("`{}`: {}。", one.word(), one.says()));
+                        told[0].get_or_insert("シナリオで起こす障害".to_owned());
+                        told[1].get_or_insert(each.collect());
                     } else if !options.contains(&switch.value.as_str()) {
                         options.clear();
                     }
@@ -831,10 +859,10 @@ impl Telling<'_> {
         let inputs = self.inputs.iter().map(|(id, input)| StandIn {
             id: id.clone(),
             name: match input.stands_for {
-                StandsFor::Client => format!("Simulated {}", self.words.client),
-                StandsFor::Network => "Network".to_owned(),
-                StandsFor::Disconnect => "Disconnect".to_owned(),
-                StandsFor::Clock => "Clock".to_owned(),
+                StandsFor::Client => self.words.client.to_owned(),
+                StandsFor::Network => "ネットワーク".to_owned(),
+                StandsFor::Disconnect => "切断".to_owned(),
+                StandsFor::Clock => "時計".to_owned(),
             },
             by: input.by.clone(),
         });
@@ -878,11 +906,11 @@ fn label(var: Var) -> &'static str {
 /// code breaks what the rules keep.
 fn titled(told: &OfScenario, parts: bool) -> (Tone, &'static str) {
     match told.status {
-        Status::Mismatch => (Tone::Parts, "By the contract, broken by this combination"),
-        Status::Broken if !parts => (Tone::Bad, "Broken by this combination"),
-        _ if parts => (Tone::Parts, "The real code departs from these switches"),
-        Status::NotVerified => (Tone::Ok, "By the contract's rules, kept by these switches"),
-        _ => (Tone::Ok, "Kept by these switches"),
+        Status::Mismatch => (Tone::Parts, "契約どおりなら、この組み合わせで違反"),
+        Status::Broken if !parts => (Tone::Bad, "この組み合わせで違反"),
+        _ if parts => (Tone::Parts, "実コードの動作がこの設定と違う"),
+        Status::NotVerified => (Tone::Ok, "契約どおりなら、この設定で成立"),
+        _ => (Tone::Ok, "この設定で成立"),
     }
 }
 
@@ -892,14 +920,12 @@ fn tally(standing: &Standing) -> String {
     let alike = standing.scenarios.iter();
     let alike = alike.filter(|one| one.status == standing.status).count();
     let what = match standing.status {
-        Status::Broken => "Broken",
-        Status::Mismatch => "Mismatch",
-        Status::Stale => "Out of date",
-        Status::Partial => "Partly run",
-        Status::NotVerified => "Not verified",
-        Status::Verified => {
-            return format!("{all} scenario{}", if all == 1 { "" } else { "s" });
-        }
+        Status::Broken => "で違反",
+        Status::Mismatch => "で契約と実コードが不一致",
+        Status::Stale => "で再確認が必要",
+        Status::Partial => "が一部未実行",
+        Status::NotVerified => "が未確認",
+        Status::Verified => return format!("シナリオ {all} 件"),
     };
-    format!("{what} in {alike} of {all}")
+    format!("シナリオ {all} 件中 {alike} 件{what}")
 }

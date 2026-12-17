@@ -1,37 +1,10 @@
-/* The Map page. Its colors are the window's, which `theme.css` beside
-   the page gives after this file, on the stage as on the phone; these
-   stand in until it does. */
-:root {
-  color-scheme: dark;
-  --ground: #0e0e0f;
-  --surface: #151517;
-  --raised: #1f1f23;
-  --hover: #222226;
-  --button: #26262b;
-  --button-hover: #303036;
-  --selected: #2a2a2f;
-  --border: #2c2c31;
-  --border-strong: #36363b;
-  --foreground: #e4e4e6;
-  --dim: #a5a5ab;
-  --faint: #8e8e95;
-  --disabled: #5f5f66;
-  --accent: #6fd3c5;
-  --accent-ground: #152c2a;
-  --link: #a6ebe1;
-  --added-word: #7fd88f;
-  --removed-word: #f08b8b;
-  --failed: #f08b8b;
-  --sans: -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, Menlo, "DejaVu Sans Mono", monospace;
-}
 /* What only the map has: the edge of what the pointer is on, the color
-   of drift, where the drawing starts under the bars above it, and how
-   much larger than the drawing the mark that closes a box is drawn. */
+   of drift, and how much larger than the drawing the mark that closes a
+   box is drawn. */
 :root {
-  --focused-edge: #5a5a61;
-  --drift: #e2a64f;
-  --top: 44px;
+  --focused-edge: var(--faint);
+  --drift: light-dark(#a8660a, #e2a64f);
+  --on-drift: light-dark(#ffffff, #1b1408);
   --shut: 1;
 }
 /* The colours of the places a map's boxes run in, given to them in the
@@ -48,31 +21,10 @@
   --place-7: #e0685a;
 }
 
-* {
-  box-sizing: border-box;
-}
-html,
-body {
-  margin: 0;
-  height: 100%;
-  background: var(--ground);
-  color: var(--foreground);
-  font: 14px/1.5 var(--sans);
-  overflow: hidden;
-}
-button {
-  all: unset;
-  cursor: pointer;
-}
-[hidden] {
-  display: none !important;
-}
-
 /* The bar at the top: the project, the map's tabs or the levels opened,
-   and the drift. */
+   what is open over the map, and the lists. */
 .top {
-  position: fixed;
-  inset: 0 0 auto 0;
+  flex: none;
   height: 44px;
   display: flex;
   align-items: center;
@@ -80,7 +32,6 @@ button {
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  z-index: 6;
 }
 .top .grow {
   flex: 1;
@@ -142,8 +93,7 @@ button {
    working, to choose whose slice of the map is drawn, and how much of
    the map that is. */
 .drivers {
-  position: fixed;
-  inset: 44px 0 auto 0;
+  flex: none;
   height: 36px;
   display: flex;
   align-items: center;
@@ -155,7 +105,6 @@ button {
   scrollbar-width: none;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  z-index: 6;
 }
 .drivers .says,
 .drivers .count {
@@ -171,8 +120,7 @@ button {
 /* The bar of a map's places, under the drivers': each with its colour,
    and what the ring on a line says. */
 .places {
-  position: fixed;
-  inset: 44px 0 auto 0;
+  flex: none;
   height: 30px;
   display: flex;
   align-items: center;
@@ -184,7 +132,6 @@ button {
   scrollbar-width: none;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  z-index: 6;
 }
 .places::-webkit-scrollbar {
   display: none;
@@ -275,7 +222,7 @@ svg .pick {
 }
 .drift-button.on {
   background: var(--drift);
-  color: #1b1408;
+  color: var(--on-drift);
 }
 .states-button {
   flex: none;
@@ -297,25 +244,21 @@ svg .pick {
 
 /* How the indexes of the code stand, under the bar, while one is made,
    or is not there. */
-.note {
-  position: fixed;
-  top: 44px;
-  left: 0;
-  right: 0;
-  z-index: 5;
+#note {
+  flex: none;
   padding: 6px 14px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--dim);
 }
-.note .line {
+#note .line {
   display: flex;
   align-items: baseline;
   gap: 8px;
   padding: 2px 0;
 }
-.note .dot {
+#note .dot {
   flex: none;
   width: 7px;
   height: 7px;
@@ -324,68 +267,68 @@ svg .pick {
   transform: translateY(-1px);
 }
 /* Still: a page of the stage that moves is drawn again and again. */
-.note .indexing .dot {
+#note .indexing .dot {
   background: var(--accent);
 }
-.note .failed .dot,
-.note .missing .dot {
+#note .failed .dot,
+#note .missing .dot {
   background: var(--drift);
 }
-.note .text {
+#note .text {
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.note .mono {
+#note .mono {
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--foreground);
 }
-.note .again {
+#note .again {
   flex: none;
   color: var(--accent);
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--accent-ground);
 }
-.note .again:hover {
+#note .again:hover {
   background: var(--accent-ground);
 }
 
 /* Where there is no map to draw: why, and what to do. */
-.empty {
-  position: fixed;
-  inset: var(--top) 0 0 0;
+#empty {
+  position: absolute;
+  inset: 0;
   display: grid;
   place-items: center;
   padding: 24px;
   z-index: 4;
   background: var(--ground);
 }
-.empty .card {
+#empty .card {
   max-width: 560px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 20px 24px;
 }
-.empty h2 {
+#empty h2 {
   margin: 0 0 8px;
   font-size: 16px;
 }
-.empty p {
+#empty p {
   margin: 6px 0;
   color: var(--dim);
   font-size: 13px;
 }
-.empty ul {
+#empty ul {
   margin: 10px 0 0;
   padding-left: 18px;
   font-family: var(--mono);
   font-size: 12px;
   color: var(--foreground);
 }
-.empty code {
+#empty code {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--foreground);
@@ -394,8 +337,8 @@ svg .pick {
 /* The drawing, which a finger or the pointer moves: its words are not
    selected, nor looked up by a phone's browser as they are tapped. */
 #cv {
-  position: fixed;
-  inset: var(--top) 0 0 0;
+  flex: 1;
+  min-height: 0;
   cursor: grab;
   background: var(--ground);
   touch-action: none;
@@ -406,7 +349,7 @@ svg .pick {
 #cv.drag {
   cursor: grabbing;
 }
-svg {
+#s {
   display: block;
   width: 100%;
   height: 100%;
@@ -417,18 +360,18 @@ svg text {
 svg .mono {
   font-family: var(--mono);
 }
-.obj {
+#w .obj {
   cursor: pointer;
 }
-.obj:hover .body {
+#w .obj:hover .body {
   stroke: var(--focused-edge);
 }
-.obj.in:hover .body {
+#w .obj.in:hover .body {
   stroke: var(--accent);
 }
 /* A line lit flows toward where it goes for a few seconds, then stands:
    a page of the stage that moves is drawn again and again. */
-.lit {
+#w .lit {
   stroke: var(--accent) !important;
   stroke-width: 1.8;
   stroke-dasharray: 6 6;
@@ -439,52 +382,39 @@ svg .mono {
     stroke-dashoffset: -12;
   }
 }
-.open {
+#w .open {
   cursor: zoom-in;
 }
-.open:hover rect {
+#w .open:hover rect {
   fill: var(--button-hover);
 }
 /* The mark that closes a box, as large on the screen however far the
    drawing is zoomed out: the page tells how much larger to draw it. */
-.shut {
+#w .shut {
   cursor: zoom-out;
   transform: scale(var(--shut));
 }
-.shut:hover .face {
+#w .shut:hover .face {
   fill: var(--button-hover);
 }
-.obj .dn,
-.obj .ch {
+#w .obj .dn,
+#w .obj .ch {
   pointer-events: none;
 }
 .zoom {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
   display: flex;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 9px;
   overflow: hidden;
-  z-index: 2;
-  transition:
-    right 0.25s ease,
-    bottom 0.28s ease;
-}
-/* A pane open on the right would cover them: they stand beside it. */
-#dt.on ~ .zoom,
-#dr.on ~ .zoom,
-#st.on ~ .zoom {
-  right: 436px;
 }
 .zoom button {
-  width: 34px;
-  height: 32px;
+  width: 30px;
+  height: 26px;
   display: grid;
   place-items: center;
   color: var(--dim);
-  font-size: 16px;
+  font-size: 15px;
 }
 .zoom button:hover {
   background: var(--hover);
@@ -494,42 +424,14 @@ svg .mono {
   border-left: 1px solid var(--border);
 }
 
-/* The detail of a type on the right, and its fields on the left. */
-#dt {
-  position: fixed;
-  top: var(--top);
-  right: 0;
-  bottom: 0;
-  width: 420px;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  overflow: auto;
-  z-index: 3;
-  transform: translateX(100%);
+/* The panes of the column at the right: the detail of a type, the drift
+   and the states. */
+.pane {
+  display: none;
   font-size: 13px;
 }
-/* A pane closed is not drawn once it has slid away, nor reached by the
-   keyboard: a phone's browser drew one just off its screen over the
-   drawing. */
-#dt,
-#dr,
-#st {
-  visibility: hidden;
-  transition:
-    transform 0.25s ease,
-    visibility 0s 0.25s;
-}
-#dt.on,
-#dr.on,
-#st.on {
-  visibility: visible;
-  transition: transform 0.25s ease;
-}
-#dt.on {
-  transform: none;
-}
-#dt {
-  overflow-x: hidden;
+.pane.on {
+  display: block;
 }
 #dt .u {
   flex-wrap: wrap;
@@ -672,14 +574,14 @@ svg .mono {
   color: var(--dim);
 }
 .pane .tag.w {
-  background: rgba(111, 211, 197, 0.16);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
 .pane .chip {
   font-size: 10.5px;
   padding: 0 6px;
   border-radius: 9px;
-  border: 1px solid rgba(111, 211, 197, 0.45);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
   white-space: nowrap;
 }
@@ -688,14 +590,11 @@ svg .mono {
   font-size: 11.5px;
   padding-left: 12px;
 }
-.pane .grip {
-  display: none;
-}
 .pane .m.fn {
   transition: background 0.6s;
 }
 .pane .m.fn.flash {
-  background: rgba(111, 211, 197, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   transition: none;
 }
 .pane .f.jump {
@@ -716,15 +615,15 @@ svg .mono {
 .pane .us > .sub:first-child {
   margin-top: 2px;
 }
-#fl.focus .m.fld.hit .u {
+.pane.focus .m.fld.hit .u {
   opacity: 0.4;
 }
-#fl.focus .m.fld.hit .u.me {
+.pane.focus .m.fld.hit .u.me {
   opacity: 1;
   border-left-color: var(--accent);
-  background: rgba(111, 211, 197, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-#fl.focus .m.fld.hit .u.me .f {
+.pane.focus .m.fld.hit .u.me .f {
   color: var(--accent);
   font-weight: 600;
 }
@@ -733,7 +632,7 @@ svg .mono {
 }
 .pane.focus .m.fld.hit {
   opacity: 1;
-  background: rgba(111, 211, 197, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .pane .m.fn.act {
@@ -744,105 +643,18 @@ svg .mono {
   font-size: 11.5px;
   padding: 1px 7px;
   border-radius: 9px;
-  border: 1px solid rgba(111, 211, 197, 0.45);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
   margin-right: 4px;
   cursor: pointer;
   white-space: nowrap;
 }
 .pane .fc.w {
-  background: rgba(111, 211, 197, 0.16);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .pane .fc.other {
   border-color: var(--border-strong);
   color: var(--dim);
-}
-#fl {
-  position: fixed;
-  top: calc(var(--top) + 12px);
-  left: 12px;
-  width: 300px;
-  max-height: calc(100vh - var(--top) - 96px);
-  overflow: auto;
-  overflow-x: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  z-index: 3;
-  font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  opacity: 0;
-  transform: translateX(-12px);
-  pointer-events: none;
-  transition:
-    opacity 0.2s,
-    transform 0.2s;
-}
-#fl.on {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-}
-#fl > * {
-  flex: none;
-}
-#fl .fh {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  padding: 12px 14px 8px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  z-index: 1;
-}
-#fl .fh b {
-  font-family: var(--mono);
-  font-size: 14px;
-}
-#fl .fh span {
-  font-size: 11.5px;
-  color: var(--dim);
-}
-#fl .m {
-  padding: 7px 14px;
-}
-#fl .u {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-#fl .tag {
-  white-space: nowrap;
-}
-/* With a function chosen, the fields it uses come first, the rest fold
-   into one row below them, which opens downward. */
-#fl.focus .rest {
-  order: 1;
-  display: block;
-}
-#fl.focus .m.fld:not(.hit) {
-  order: 2;
-  display: none;
-}
-#fl.focus.rest .m.fld:not(.hit) {
-  display: block;
-}
-#fl .rest {
-  display: none;
-  padding: 9px 14px;
-  font-size: 11.5px;
-  color: var(--dim);
-  cursor: pointer;
-  border-top: 1px solid var(--border);
-}
-#fl .rest:hover {
-  color: var(--foreground);
-}
-#fl .rest.nothing {
-  visibility: hidden;
 }
 .pane .hw {
   display: none;
@@ -852,24 +664,6 @@ svg .mono {
 }
 
 /* The drift, and the states. */
-#dr,
-#st {
-  position: fixed;
-  top: var(--top);
-  right: 0;
-  bottom: 0;
-  width: 420px;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  overflow: auto;
-  z-index: 5;
-  transform: translateX(100%);
-  font-size: 13px;
-}
-#dr.on,
-#st.on {
-  transform: none;
-}
 #dr .dk {
   font-size: 11px;
   color: var(--dim);
@@ -883,7 +677,7 @@ svg .mono {
 }
 #dr .di:hover,
 #dr .di.hot {
-  background: rgba(226, 166, 79, 0.08);
+  background: color-mix(in srgb, var(--drift) 8%, transparent);
   border-left-color: var(--drift);
 }
 #dr .di .tx {
@@ -983,7 +777,7 @@ svg .mono {
 }
 #st .sw.off {
   border-left-color: var(--drift);
-  background: rgba(226, 166, 79, 0.08);
+  background: color-mix(in srgb, var(--drift) 8%, transparent);
 }
 #st .sw .nm {
   font-size: 12.5px;
@@ -1003,7 +797,7 @@ svg .mono {
 #st .tag.unlisted {
   white-space: nowrap;
   background: var(--drift);
-  color: #1b1408;
+  color: var(--on-drift);
   font-weight: 600;
 }
 #st .by,
@@ -1024,15 +818,103 @@ svg .mono {
   color: var(--accent);
   padding: 2px 0;
 }
+.contracts-button {
+  flex: none;
+  font-size: 12.5px;
+  padding: 3px 10px;
+  margin-left: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  color: var(--dim);
+}
+.contracts-button.bad {
+  border-color: var(--failed);
+  color: var(--failed);
+}
+.contracts-button.on {
+  background: var(--selected);
+}
 
-/* A narrow screen: the bar's levels scroll, the detail is a drawer from
-   below, half up at first, pulled up to all of it or down to close, and
-   the fields are in it. */
-@media (max-width: 700px) {
+/* What a contract open, or one broken, says on the map: how much of it
+   rests on a card, the states it counts under the card that keeps each,
+   and the names of what is pointed at inside a card. */
+#w .region .ground {
+  cursor: pointer;
+}
+#w .region .ground:is(:hover, :focus-visible) {
+  stroke: var(--accent);
+}
+/* What the keyboard is on has its own edge lit, not the square around it. */
+#w :focus-visible {
+  outline: none;
+}
+#w .obj:focus-visible .body,
+#w .region .ground:focus-visible,
+#w .state:focus-visible rect,
+#w .shut:focus-visible .face {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+#w .writes {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 4;
+}
+#w .ct,
+#w .inner {
+  pointer-events: none;
+}
+#w .ct rect {
+  fill: var(--ground);
+  stroke: var(--border-strong);
+}
+#w .ct text {
+  fill: var(--foreground);
+}
+#w .ct.broken rect {
+  fill: var(--failed-tint);
+  stroke: var(--failed);
+}
+#w .ct.broken text {
+  fill: var(--failed);
+}
+#w .state {
+  cursor: pointer;
+}
+#w .state rect {
+  fill: var(--accent-ground);
+  stroke: color-mix(in srgb, var(--accent) 55%, var(--ground));
+}
+#w .state text {
+  fill: var(--link);
+  font-family: var(--mono);
+}
+#w .state:is(.hot, :hover) rect {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+#w .inner rect {
+  fill: var(--accent);
+}
+#w .inner text {
+  fill: var(--ground);
+  font-weight: 600;
+}
+
+/* A narrow screen: the lists go under the levels, which scroll, where
+   the two do not fit, and rows are taller. */
+@media (max-width: 900px) {
+  .top {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
   .crumb {
     overflow-x: auto;
     scrollbar-width: none;
-    flex: 1;
+    flex: 1 0 auto;
+    max-width: 100%;
   }
   .crumb::-webkit-scrollbar {
     display: none;
@@ -1040,79 +922,10 @@ svg .mono {
   .top .grow {
     display: none;
   }
-  #dt {
-    top: auto;
-    left: 0;
-    width: auto;
-    height: 88vh;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    border-radius: 14px 14px 0 0;
-    transform: translateY(100%);
-    transition:
-      transform 0.28s ease,
-      visibility 0s 0.28s;
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
-    overscroll-behavior: contain;
-  }
-  #dt.on {
-    transform: translateY(calc(88vh - 50vh));
-    transition: transform 0.28s ease;
-  }
-  #dt.on.full {
-    transform: none;
-  }
-  #dt.drag {
-    transition: none;
-  }
-  .pane .grip {
-    display: block;
-    position: sticky;
-    top: 0;
-    height: 22px;
-    margin-bottom: -22px;
-    z-index: 2;
-    touch-action: none;
-    cursor: grab;
-  }
-  .pane .grip::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 8px;
-    width: 38px;
-    height: 4px;
-    margin-left: -19px;
-    border-radius: 2px;
-    background: var(--border-strong);
-  }
   .pane .hd {
-    padding-top: 22px;
     touch-action: none;
   }
   .pane .m {
     padding: 10px 18px;
-  }
-  #fl {
-    display: none !important;
-  }
-  #dr,
-  #st {
-    width: auto;
-    left: 0;
-    top: 45vh;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
-  /* The zoom buttons stand above a drawer half up, or the drift's pane;
-     a drawer pulled up to all of it covers them with the drawing. */
-  #dt.on ~ .zoom {
-    right: 16px;
-    bottom: calc(50vh + 12px);
-  }
-  #dr.on ~ .zoom,
-  #st.on ~ .zoom {
-    right: 16px;
-    bottom: calc(55vh + 12px);
   }
 }

@@ -1050,3 +1050,25 @@ fn a_worktree_cox_makes_has_the_maps_of_its_project_there_or_taken_away() {
     );
     assert_eq!(fake.runs(), []);
 }
+
+#[test]
+fn the_page_is_the_files_of_its_folder() {
+    fn files(folder: &Path, under: &str, into: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{under}{}", entry.file_name().into_string().unwrap());
+            if entry.path().is_dir() {
+                files(&entry.path(), &format!("{name}/"), into);
+            } else {
+                into.push(name);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/map");
+    files(&folder, "", &mut found);
+    found.sort();
+    let mut page: Vec<&str> = PAGE.iter().map(|(file, _)| *file).collect();
+    page.sort_unstable();
+    assert_eq!(found, page);
+}

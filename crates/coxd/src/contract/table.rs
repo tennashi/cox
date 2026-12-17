@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::model;
 use super::recovery::{self, By, Deadline, Via};
 use crate::pattern;
 use crate::refs::Ref;
@@ -163,6 +164,8 @@ pub(super) struct Table {
     pub invariants: Vec<Invariant>,
     pub recovery: Vec<recovery::Path>,
     pub mutations: Vec<Mutation>,
+    /// The contract's own specification, beside the code.
+    pub model: Option<model::Said>,
     grid: Vec<Option<RuleIx>>,
     ids: BTreeMap<String, Item>,
     /// Each item as the file writes it (see [`written`]).
@@ -408,6 +411,7 @@ struct Said {
     recovery: Vec<PathSaid>,
     #[serde(default)]
     mutations: Vec<MutationSaid>,
+    model: Option<model::Said>,
 }
 
 #[derive(Deserialize)]
@@ -758,6 +762,15 @@ pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
         });
     }
 
+    if let Some(model) = &said.model {
+        let invariants = invariants
+            .iter()
+            .map(|invariant: &Invariant| invariant.id.as_str());
+        reading
+            .problems
+            .extend(model.problems(&invariants.collect()));
+    }
+
     let mut table = Table {
         title: said.title,
         about: said.about,
@@ -773,6 +786,7 @@ pub(super) fn read(text: &str) -> Result<Table, Vec<String>> {
         invariants,
         recovery: paths,
         mutations,
+        model: said.model,
         grid: Vec::new(),
         ids,
         written,

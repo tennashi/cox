@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::fresh::{Measured, Watch};
-use super::table::Item;
+use crate::japanese::Phrase;
 use crate::pattern::Ground;
 use crate::repositories::MOST_OF_A_FILE;
 
@@ -38,8 +38,11 @@ pub struct Excerpt {
     pub href: Option<String>,
     pub lines: Vec<Line>,
     /// Why the lines do not say what the contract rests on them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub problem: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "Phrase::any_for_the_page"
+    )]
+    pub problem: Option<Phrase>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -69,10 +72,7 @@ impl Line {
 /// The lines of an excerpt that are shown, and what stands for the others:
 /// from a little above the first marked one when that is further down.
 fn bounded(mut lines: Vec<Line>) -> Vec<Line> {
-    let more = |n: usize, whole: &str| {
-        let s = if n == 1 { "" } else { "s" };
-        Line::left_out(format!("… {n} {whole} line{s}"))
-    };
+    let more = |n: usize, whole: &str| Line::left_out(format!("… {whole} {n} 行"));
     if lines.len() > MOST_LINES {
         let marked = lines.iter().position(|line| line.mark).unwrap_or(0);
         let from = if marked < MOST_LINES {
@@ -83,10 +83,10 @@ fn bounded(mut lines: Vec<Line>) -> Vec<Line> {
         let after = lines.split_off(from + MOST_LINES).len();
         lines.drain(..from);
         if from > 0 {
-            lines.insert(0, more(from, "earlier"));
+            lines.insert(0, more(from, "前に"));
         }
         if after > 0 {
-            lines.push(more(after, "more"));
+            lines.push(more(after, "残り"));
         }
     }
     for line in &mut lines {
@@ -191,6 +191,10 @@ impl Watched {
     /// What `all` that one thing rests on come to: what is not seen of
     /// any of them is not seen of it.
     pub(crate) fn of(all: &[Rests]) -> Self {
+        Self::of_all(&all.iter().map(|one| one.watch).collect::<Vec<_>>())
+    }
+
+    pub(super) fn of_all(all: &[Self]) -> Self {
         let order = [
             Self::NotWatched,
             Self::Outside,
@@ -199,8 +203,8 @@ impl Watched {
             Self::Watched,
             Self::Comment,
         ];
-        let found = |is: &Self| all.iter().any(|one| one.watch == *is);
-        order.into_iter().find(found).unwrap_or(Self::NotSaid)
+        let found = order.into_iter().find(|is| all.contains(is));
+        found.unwrap_or(Self::NotSaid)
     }
 }
 
@@ -213,8 +217,26 @@ pub(super) struct Places<'p> {
     pub root: &'p Path,
 }
 
-/// How `ground` stands for a contract with its files in `places`. A
-/// contract of a pattern has one watch for all its invariants.
+/// Whether a change of `file` is seen, where the contract names a text of
+/// it if `has`, and a comment if `comment`.
+pub(super) fn watched(
+    file: &str,
+    has: bool,
+    comment: bool,
+    measured: &Measured,
+    watch: &Watch,
+) -> Watched {
+    match measured {
+        _ if comment => Watched::Comment,
+        Measured::Nowhere { .. } => Watched::Unknown,
+        Measured::In(_) if watch.has_any(file) => Watched::Watched,
+        Measured::In(_) if watch.may_have(file) => Watched::NotWatched,
+        Measured::In(_) if has => Watched::ByText,
+        Measured::In(_) => Watched::Outside,
+    }
+}
+
+/// How `ground` stands for a contract with its files in `places`.
 pub(super) fn rests(
     ground: &Ground,
     places: Places<'_>,
@@ -222,14 +244,13 @@ pub(super) fn rests(
     watch: &Watch,
 ) -> Rests {
     Rests {
-        watch: match measured {
-            _ if ground.comment => Watched::Comment,
-            Measured::Nowhere { .. } => Watched::Unknown,
-            Measured::In(_) if watch.has(Item::Invariant(0), &ground.file) => Watched::Watched,
-            Measured::In(_) if watch.may_have(&ground.file) => Watched::NotWatched,
-            Measured::In(_) if ground.has.is_some() => Watched::ByText,
-            Measured::In(_) => Watched::Outside,
-        },
+        watch: watched(
+            &ground.file,
+            ground.has.is_some(),
+            ground.comment,
+            measured,
+            watch,
+        ),
         excerpt: excerpt(ground, places),
     }
 }
@@ -256,14 +277,7 @@ fn excerpt(ground: &Ground, places: Places<'_>) -> Excerpt {
     let (path, text) = match text(&places.within.join(file), places.root) {
         Ok(read) => read,
         Err(why) => {
-            excerpt.problem = Some(match why {
-                Unread::Missing => format!("{file} is not there"),
-                Unread::Outside => format!("{file} leads out of the project, so it is not read"),
-                Unread::NoFile => format!("{file} is no file"),
-                Unread::TooLong => format!("{file} is too long to read"),
-                Unread::NoText => format!("{file} is no text"),
-                Unread::Failed(error) => format!("{file} does not read: {error}"),
-            });
+            excerpt.problem = Some(why.says(file));
             return excerpt;
         }
     };
@@ -272,12 +286,14 @@ fn excerpt(ground: &Ground, places: Places<'_>) -> Excerpt {
     let marked = has.as_ref().map(|has| marked(found, has));
     if to > all.len() {
         let (count, s) = (all.len(), if all.len() == 1 { "" } else { "s" });
-        excerpt.problem = Some(format!(
-            "{file} has {count} line{s}, and the contract rests on {shown}"
+        excerpt.problem = Some(Phrase::new(
+            format!("{file} has {count} line{s}, and the contract rests on {shown}"),
+            format!("{file} は {count} 行しかなく、契約が指す {shown} 行目がない"),
         ));
     } else if let (Some(has), Some(None)) = (has, &marked) {
-        excerpt.problem = Some(format!(
-            "`{has}` is not in {file}:{shown}: the lines it rests on changed"
+        excerpt.problem = Some(Phrase::new(
+            format!("`{has}` is not in {file}:{shown}: the lines it rests on changed"),
+            format!("{file}:{shown} に `{has}` がない。契約が指す行が変更されている"),
         ));
     }
     let marked = marked.flatten().unwrap_or(0..0);
@@ -305,7 +321,7 @@ fn marked(lines: &[&str], text: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// Why a file is not read.
-enum Unread {
+pub(super) enum Unread {
     Missing,
     Outside,
     NoFile,
@@ -314,8 +330,32 @@ enum Unread {
     Failed(io::Error),
 }
 
+impl Unread {
+    /// Why `file` is not read, in a sentence.
+    pub fn says(&self, file: &str) -> Phrase {
+        let (en, ja) = match self {
+            Self::Missing => ("is not there".to_owned(), "がない".to_owned()),
+            Self::Outside => (
+                "leads out of the project, so it is not read".to_owned(),
+                "はプロジェクトの外を指すため読み込まない".to_owned(),
+            ),
+            Self::NoFile => ("is no file".to_owned(), "はファイルではない".to_owned()),
+            Self::TooLong => (
+                "is too long to read".to_owned(),
+                "は大きすぎて読み込めない".to_owned(),
+            ),
+            Self::NoText => ("is no text".to_owned(), "はテキストではない".to_owned()),
+            Self::Failed(error) => (
+                format!("does not read: {error}"),
+                format!("を読み込めない: {error}"),
+            ),
+        };
+        Phrase::new(format!("{file} {en}"), format!("{file} {ja}"))
+    }
+}
+
 /// The text of `file`, with where it is once every link is followed.
-fn text(file: &Path, root: &Path) -> Result<(PathBuf, String), Unread> {
+pub(super) fn text(file: &Path, root: &Path) -> Result<(PathBuf, String), Unread> {
     let failed = |error: io::Error| match error.kind() {
         io::ErrorKind::NotFound => Unread::Missing,
         _ => Unread::Failed(error),

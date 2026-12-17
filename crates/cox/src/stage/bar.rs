@@ -100,20 +100,13 @@ struct Own {
     any: fn(&Path) -> bool,
 }
 
-/// Those pages, in the order of their buttons: the Map and
-/// Contracts.
-const OWN: [Own; 2] = [
-    Own {
-        name: "map",
-        icon: Icon::Map,
-        any: |folder| !coxd::map::list(folder).is_empty(),
-    },
-    Own {
-        name: "contract",
-        icon: Icon::Contract,
-        any: coxd::contract::any,
-    },
-];
+/// Those pages, in the order of their buttons: the Map, which shows the
+/// contracts and the traces too.
+const OWN: [Own; 1] = [Own {
+    name: "map",
+    icon: Icon::Map,
+    any: |folder| !coxd::map::list(folder).is_empty() || coxd::contract::any(folder),
+}];
 
 /// The pages of [`OWN`] the project in `folder` has files of.
 fn owned(folder: &Path) -> Vec<&'static str> {
@@ -604,7 +597,7 @@ impl Stage {
 /// project with one among its directories (see
 /// [`coxd::repositories::of`]), with the count of the files of all of
 /// them, each in the checkout its tab of what changed shows (see
-/// [`coxd::repositories::count`]), "Map", "Traces" and "Contracts" only
+/// [`coxd::repositories::count`]), "Map" only
 /// for a project with one, and the count on "Activity".
 pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
     cx.spawn(async move |this, cx| {
@@ -722,24 +715,25 @@ mod tests {
         // A file of evidence alone is no contract.
         write("contracts/order/evidence.json", "{}");
         assert_eq!(owned(&project), [] as [&str; 0]);
-        // A trace that is no contract's is on the Contracts page too.
+        // The Map page shows the traces and the contracts, with no map too.
         write("traces/outage.json", "{}");
-        assert_eq!(owned(&project), ["contract"]);
+        assert_eq!(owned(&project), ["map"]);
         std::fs::remove_file(project.join("traces/outage.json")).unwrap();
         write("contracts/order/contract.json", "{}");
-        assert_eq!(owned(&project), ["contract"]);
+        assert_eq!(owned(&project), ["map"]);
+        std::fs::remove_dir_all(project.join("contracts")).unwrap();
         write("maps/use.json", "{}");
-        assert_eq!(owned(&project), ["map", "contract"]);
+        assert_eq!(owned(&project), ["map"]);
 
         // A tab of a page shows its button with no file of it, and no
         // other tab does.
         let tabs = [
             View::Changes,
             View::Plugin("wiki".to_owned()),
-            View::Plugin("contract".to_owned()),
+            View::Plugin("map".to_owned()),
         ];
-        assert_eq!(shown_of(&[], &tabs), ["contract"]);
-        assert_eq!(shown_of(&["map"], &tabs), ["map", "contract"]);
-        assert_eq!(shown_of(&["contract"], &[]), ["contract"]);
+        assert_eq!(shown_of(&[], &tabs), ["map"]);
+        assert_eq!(shown_of(&[], &tabs[..2]), [] as [&str; 0]);
+        assert_eq!(shown_of(&["map"], &[]), ["map"]);
     }
 }

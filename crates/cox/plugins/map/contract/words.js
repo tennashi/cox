@@ -1,0 +1,42 @@
+// What coxd's words of a contract are called on the page, each with the
+// glyph and the tone it has: never a color alone.
+
+const UNKNOWN = { tone: "none", glyph: "○", word: "未確認" };
+
+const STATUS = {
+  broken: { tone: "bad", glyph: "✕", word: "違反" },
+  mismatch: { tone: "part", glyph: "△", word: "モデルと不一致" },
+  stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
+  partial: { tone: "part", glyph: "○", word: "一部未実行" },
+  not_verified: { tone: "none", glyph: "○", word: "未実行" },
+  verified: { tone: "ok", glyph: "✓", word: "成立" },
+};
+export const statusOf = (status) => STATUS[status] ?? UNKNOWN;
+
+// How what a pair or a setting says is watched.
+const WATCH = {
+  watched: { tone: "ok", word: "監視中" },
+  by_text: { tone: "quiet", word: "文字列監視" },
+  unconfirmed: { tone: "part", word: "実機未確認" },
+  substituted: { tone: "quiet", word: "代用" },
+  not_watched: { tone: "part", word: "監視対象外" },
+  outside: { tone: "part", word: "監視対象外" },
+};
+export const watchOf = (state) => WATCH[state] ?? { tone: "part", word: "未確認" };
+
+const FOUND = {
+  breaks: { tone: "bad", glyph: "✕", word: "違反" },
+  holds: { tone: "ok", glyph: "✓", word: "違反なし" },
+  stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
+  not_run: { tone: "none", glyph: "○", word: "未実行" },
+};
+export const foundOf = (found) => FOUND[found?.is] ?? FOUND.not_run;
+
+const CAUGHT = {
+  killed: { tone: "ok", glyph: "✓", word: "検知" },
+  survived: { tone: "bad", glyph: "✕", word: "未検知" },
+  not_run: { tone: "none", glyph: "○", word: "未実施" },
+};
+export const caughtOf = (result) => CAUGHT[result] ?? CAUGHT.not_run;
+
+export const ORIGIN = { domain: "ドメインモデル", library: "ライブラリモデル" };

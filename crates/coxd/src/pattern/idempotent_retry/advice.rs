@@ -1,7 +1,8 @@
 //! What to change of a contract whose own rules break a property: the
 //! switches are turned one by one and together, and each time the rules
 //! are played through every scenario again. So a change that mends one
-//! property and breaks another is told with what it breaks.
+//! property and breaks another is told with what it breaks. The page alone
+//! is told it, in Japanese.
 
 use std::collections::BTreeSet;
 
@@ -10,7 +11,6 @@ use super::fields::word_of;
 use super::run::Run;
 use super::scenario::Scenario;
 use super::status::by_rules;
-use super::words::{capitalized, listed};
 use crate::trace::Judged;
 
 /// A way to turn a switch, or the two that go together.
@@ -69,20 +69,17 @@ impl Turn {
         }
     }
 
-    /// What it does, as a clause.
+    /// What to do, as a noun and what it is done to.
     fn does(self, world: &World) -> String {
         let code = self.code(world);
         match self {
-            Self::Key => format!("send a key with each intent and match by it ({code})"),
-            Self::When(When::Any) => {
-                format!("give any kept answer again, delivered or not ({code})")
+            Self::Key => format!("リクエストに intent ごとのキーを追加し、キーで照合（{code}）"),
+            Self::When(When::Any) => format!("配達済みでも、保持した応答を返却（{code}）"),
+            Self::When(_) => format!("未配達の応答だけを返却（{code}）"),
+            Self::Within => {
+                format!("応答を探す期間を過ぎたら再送しない（`retry_on_error` の {code}）")
             }
-            Self::When(_) => format!("give again only an answer that was not delivered ({code})"),
-            Self::Within => format!(
-                "send nothing again once the server looks for it no more ({code} of \
-                 `retry_on_error`)"
-            ),
-            Self::SameTx => format!("write all that a request makes at once ({code})"),
+            Self::SameTx => format!("書き込みを 1 つのトランザクションに統合（{code}）"),
         }
     }
 }
@@ -143,46 +140,53 @@ impl<'d> Advice<'d> {
             .find(|tried| !spoils(tried))
             .or_else(|| self.tried.iter().find(mends))?;
         let world = &self.declared.world;
-        let does = |turns: &[Turn]| listed(turns.iter().map(|turn| turn.does(world)));
-        let mut says = vec![format!("{}.", capitalized(&does(&best.turns)))];
+        let does = |turns: &[Turn]| -> String {
+            let does: Vec<String> = turns.iter().map(|turn| turn.does(world)).collect();
+            does.join("。")
+        };
+        let mut says = vec![format!("{}。", does(&best.turns))];
         let smaller = self.tried.iter().filter(mends).filter(spoils);
         let mut smaller = smaller.filter(|tried| tried.turns.len() <= best.turns.len());
         if let Some(tried) = smaller.next() {
-            let codes = tried.turns.iter().map(|turn| turn.code(world));
-            let alone = if tried.turns.len() < best.turns.len() {
-                " alone"
+            let codes: Vec<String> = tried.turns.iter().map(|turn| turn.code(world)).collect();
+            let codes = codes.join(" と ");
+            let with = if tried.turns.len() < best.turns.len() {
+                "だけを変えると"
             } else {
-                ""
+                "に変えると"
             };
-            says.push(format!(
-                "{}{alone} would break {}.",
-                listed(codes),
-                self.newly(&tried.breaks)
-            ));
+            let newly = self.newly(&tried.breaks);
+            says.push(format!("{codes} {with}、{newly}が新たに違反になる。"));
         }
         let whole = self.tried.iter().find(|tried| tried.breaks.is_empty());
         if let Some(whole) = whole.filter(|_| !best.breaks.is_empty()) {
             let rest = whole.turns.iter().filter(|turn| !best.turns.contains(turn));
             let rest: Vec<Turn> = rest.copied().collect();
             let added = rest.len() + best.turns.len() == whole.turns.len();
-            let turns = if added { &rest } else { &whole.turns };
-            let too = if added { " too" } else { "" };
-            says.push(format!("For every property to hold, {}{too}.", does(turns)));
+            let (turns, too) = if added {
+                (&rest, "も")
+            } else {
+                (&whole.turns, "が")
+            };
+            let does = does(turns);
+            says.push(format!(
+                "すべての性質を成立させるには、次{too}必要: {does}。"
+            ));
         }
-        Some(says.join(" "))
+        Some(says.concat())
     }
 
     /// The first of `breaks` that the contract does not break now, as
-    /// `no-dropped-order` and when, and how many more there are.
+    /// `no-dropped-order` and its scenario, and how many more there are.
     fn newly(&self, breaks: &BTreeSet<String>) -> String {
         let new: Vec<&String> = breaks.difference(&self.breaks).collect();
         let first = self.targets().find(|(target, ..)| new.contains(&target));
         let first = first.map_or_else(String::new, |(_, property, scenario)| {
-            format!("`{}` when {}", property.id, scenario.when(self.declared))
+            format!("`{}`（{}）", property.id, scenario.short(self.declared))
         });
         match new.len() {
             0 | 1 => first,
-            n => format!("{first}, and {} more", n - 1),
+            n => format!("{first}ほか {} 件", n - 1),
         }
     }
 

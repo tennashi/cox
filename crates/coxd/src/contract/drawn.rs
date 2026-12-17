@@ -21,12 +21,15 @@ use serde::Serialize;
 use super::attention::{self, Attention, Headline};
 use super::evidence::{self, Baseline, Evidence, Orphan, Outcome, Said};
 use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
+use super::grounds::Places;
+use super::model::{self, Model};
 use super::patterned::{self, OfPattern, Patterned};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
 use crate::map::writers::Writers;
-use crate::pattern::{Checking, Standing};
+use crate::pattern::{Checking, Pattern, Standing};
 use crate::refs::{Atlas, Link, Ref};
+use crate::shelf::Home;
 use crate::trace::{Judged, Stands, Which};
 
 /// How many places a drift names: the rest are counted.
@@ -50,6 +53,10 @@ pub struct Contract {
     /// from it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pattern: Option<Box<Patterned>>,
+    /// Its Quint model beside the code; none of a contract with neither a
+    /// model of its own nor a pattern.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<Box<Model>>,
     pub summary: Summary,
     pub matrix: Matrix,
     pub rules: Vec<Rule>,
@@ -758,6 +765,9 @@ pub(super) struct Drawing<'d> {
     pub met: &'d [crate::trace::Met],
     /// Of a contract that names a pattern.
     pub pattern: Option<OfPattern<'d>>,
+    pub model: Option<model::Declared>,
+    /// The contract's folder.
+    pub home: &'d Home,
     /// Which side a trace tells of, by its name as `trace` links it.
     pub side: &'d dyn Fn(&str) -> Which,
     /// Drawn from its own two files for a list, with no trace, no Git and
@@ -847,6 +857,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         attention: Vec::new(),
         pattern: (drawing.pattern.as_ref())
             .map(|of| Box::new(patterned::patterned(drawing, of, &invariants))),
+        model: None,
         summary,
         matrix,
         rules,
@@ -857,6 +868,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         freshness,
         map,
     };
+    contract.model = modelled(drawing, &contract).map(Box::new);
     contract.attention = attention::of(&contract, drawing.side, drawing.alone);
     contract.headline = attention::headline(&contract, &contract.attention);
     let of = drawing.pattern.as_ref().filter(|_| !drawing.alone);
@@ -865,6 +877,27 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         pattern.sheet = sheet;
     }
     contract
+}
+
+fn modelled(drawing: &Drawing<'_>, contract: &Contract) -> Option<Model> {
+    let pattern = drawing.pattern.as_ref().map(|of| of.pattern);
+    let decided_by = |key: &str| pattern.and_then(|pattern| pattern.decided_by(key));
+    Some(drawing.model.as_ref()?.told(&model::Given {
+        home: &drawing.home.folder(),
+        places: Places {
+            within: &drawing.home.within,
+            root: drawing.root,
+        },
+        measured: drawing.measured,
+        watch: drawing.watch,
+        atlas: drawing.atlas,
+        invariants: &contract.invariants,
+        standings: pattern.map(|_| contract.properties()),
+        titles: &pattern.map_or_else(Default::default, Pattern::titles),
+        pattern: pattern.map(Pattern::id),
+        decided_by: &decided_by,
+        alone: drawing.alone,
+    }))
 }
 
 fn evidence_note(evidence: &Evidence) -> EvidenceNote {
@@ -903,7 +936,7 @@ fn freshness_note(drawing: &Drawing<'_>) -> FreshnessNote {
         head: drawing.facts.head.clone(),
         unknown: match drawing.measured {
             Measured::In(_) => None,
-            Measured::Nowhere { why } => Some(why.clone()),
+            Measured::Nowhere { why } => Some(why.en.clone()),
         },
         watched: drawing.watch.told(),
         outside: drawing.watch.outside.iter().cloned().collect(),

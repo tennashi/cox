@@ -345,7 +345,7 @@ fn others(beside: &Beside, name: &str) -> String {
 fn of_pattern(drawn: &Drawn) -> String {
     let mut text = format!(
         "A run of the pattern {}, of the contract {}: {}",
-        drawn.name, drawn.contract, drawn.headline
+        drawn.name, drawn.contract, drawn.headline.en
     );
     for effect in drawn.effects.iter().filter(|effect| effect.over) {
         let _ = write!(

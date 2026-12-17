@@ -18,7 +18,7 @@ impl Run<'_> {
         let verdict = self.worst().map(|verdict| {
             json!({
                 "is": verdict.is,
-                "reason": verdict.reason,
+                "reason": verdict.reason.en,
                 "at": verdict.at.map(|at| at + 1),
                 "by": ID,
             })

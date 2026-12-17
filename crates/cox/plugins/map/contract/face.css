@@ -1,0 +1,223 @@
+/* A pair of the model and the code, face to face: over the right column
+   as it is pointed at, in its row once it is opened, and under the Quint.
+   Each link of it has a color, `--k`, and a number, and what is pointed
+   at is told by both at every place it is. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .k1 {
+    --k: var(--k1);
+  }
+  .k2 {
+    --k: var(--k2);
+  }
+  .k3 {
+    --k: var(--k3);
+  }
+  .k4 {
+    --k: var(--k4);
+  }
+  .k5 {
+    --k: var(--k5);
+  }
+  .face {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--ground);
+    overflow: hidden;
+    font-size: 12px;
+  }
+  .fhead,
+  .frow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .fhead {
+    background: var(--surface);
+    color: var(--dim);
+  }
+  .fhead > span {
+    padding: 4px 10px;
+    overflow-wrap: anywhere;
+  }
+  .fhead b {
+    color: var(--foreground);
+  }
+  .fhead > span + span,
+  .ft {
+    border-left: 1px solid var(--border);
+  }
+  .frow {
+    border-top: 1px solid var(--border);
+    box-shadow: inset 4px 0 0 var(--k);
+  }
+  .flab {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px 0 12px;
+    font-weight: 600;
+  }
+  .flab .no {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--k);
+    color: var(--ground);
+    font-size: 10.5px;
+    line-height: 15px;
+    text-align: center;
+  }
+  .fq,
+  .ft {
+    min-width: 0;
+    padding: 1px 8px 6px 10px;
+  }
+  .file {
+    display: block;
+    padding-left: 34px;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .nopair {
+    display: block;
+    padding: 2px 0 2px 8px;
+    color: var(--dim);
+  }
+  .bad1 {
+    color: var(--failed);
+  }
+  .cl {
+    display: flex;
+    gap: 9px;
+    font: 11.5px/1.6 var(--mono);
+  }
+  .cl .ln {
+    flex: none;
+    width: 26px;
+    color: var(--faint);
+    text-align: right;
+    user-select: none;
+  }
+  .cl .tx {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .tok {
+    border-bottom: 2px solid var(--k);
+    transition: opacity 0.12s;
+  }
+  .tok.lk,
+  .sym.lk {
+    background: color-mix(in srgb, var(--k) 24%, transparent);
+    border-radius: 2px 2px 0 0;
+  }
+  .frow.lk {
+    background: color-mix(in srgb, var(--k) 8%, transparent);
+  }
+  .face.some .frow:not(.lk) {
+    opacity: 0.42;
+  }
+
+  :scope.peek > header,
+  .dock > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 8px;
+    margin-bottom: 7px;
+  }
+  :scope.peek header > i,
+  .dock header > i {
+    color: var(--dim);
+    font-style: normal;
+  }
+  .hint {
+    margin-left: auto;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .impl > code {
+    border-bottom: 1px dotted var(--dim);
+  }
+  .impl > small {
+    margin-left: 7px;
+    color: var(--dim);
+  }
+  :scope.peek {
+    position: fixed;
+    z-index: 9;
+    overflow: hidden;
+    padding: 10px;
+    background: var(--ground);
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+    pointer-events: none;
+  }
+  .dock {
+    position: sticky;
+    bottom: 0;
+    height: 236px;
+    margin: 0 -14px -20px;
+    padding: 10px 14px;
+    overflow-y: auto;
+    background: var(--surface);
+    border-top: 1px solid var(--accent);
+  }
+  @media (max-width: 900px) {
+    .dock {
+      position: static;
+      height: auto;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tok {
+      transition: none;
+    }
+  }
+
+  /* Lines of a file. */
+  .excerpt {
+    margin-top: 6px;
+  }
+  .excerpt .from {
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .src {
+    margin-top: 4px;
+    padding: 6px 4px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--ground);
+  }
+  .src .leap {
+    color: var(--faint);
+  }
+  .src .add {
+    background: var(--ok-tint);
+  }
+  .src .del {
+    background: var(--failed-tint);
+  }
+  .src .mark {
+    background: var(--unknown-fill);
+  }
+  .qnt .cl[data-pair] .ln {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .qntview .cl[data-pair],
+  .qntview .tok,
+  .dock .cl[data-k] {
+    cursor: pointer;
+  }
+  .qnt .cl.lit {
+    background: var(--hover);
+  }
+  .qnt .cl.on {
+    box-shadow: inset 3px 0 0 var(--accent);
+    background: var(--accent-ground);
+  }
+}

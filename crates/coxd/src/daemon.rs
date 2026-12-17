@@ -346,11 +346,11 @@ pub enum Internal {
     /// The human did `message` on their phone, as they would in the
     /// window (see [`phone`]).
     Act { message: ToDaemon },
-    /// Where the stage of the chat `key` is (see [`Daemon::staged_in`]),
-    /// for the phone to show what changed there, told on `answer`, or
-    /// nothing of a chat there is none of.
+    /// Where the stage of the chat or the project `of` names is (see
+    /// [`Daemon::folder_of`]), for the phone to show what is there, told on
+    /// `answer`, or nothing of a chat or a project there is none of.
     Folder {
-        key: u64,
+        of: WhoseFolder,
         answer: oneshot::Sender<Option<PathBuf>>,
     },
     /// The `part` the phone's Map page asks for of the map named `name`,
@@ -3255,10 +3255,8 @@ impl Daemon {
                 self.tell_listing();
                 answer.send(key).ok();
             }
-            Internal::Folder { key, answer } => {
-                answer
-                    .send(self.slot(key).map(|slot| self.staged_in(slot)))
-                    .ok();
+            Internal::Folder { of, answer } => {
+                answer.send(self.folder_of(of)).ok();
             }
             Internal::Map {
                 of,
@@ -7865,7 +7863,7 @@ mod tests {
             let folder = |daemon: &mut Daemon| {
                 let (answer, mut told) = oneshot::channel();
                 daemon.hear(Internal::Folder {
-                    key: number,
+                    of: WhoseFolder::Chat(number),
                     answer,
                 });
                 told.try_recv().unwrap()

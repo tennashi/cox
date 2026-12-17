@@ -86,7 +86,7 @@ impl Declared {
         let world = self.world.switches().into_iter();
         let world = world.map(|(party, switches)| Side {
             id: party.map_or("network", |party| &party.id).to_owned(),
-            name: party.map_or("The network", |party| &party.name).to_owned(),
+            name: party.map_or("ネットワーク", |party| &party.name).to_owned(),
             switches: (switches.into_iter())
                 .map(|switch| {
                     let at = all(switch.at);

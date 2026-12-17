@@ -11,6 +11,7 @@ use crate::trace::Judged;
 mod attention;
 mod before;
 mod bound;
+mod model;
 mod page;
 mod pattern;
 
@@ -903,7 +904,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
         ]),
     );
     let why = |id: &str| match fresh(&project, id) {
-        Fresh::Unknown { why } => why,
+        Fresh::Unknown { why } => why.en,
         other => panic!("{id} is {other:?}"),
     };
     assert_eq!(why("place-new"), ". has no commit `0123456789abcdef`");
@@ -938,7 +939,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
         &json!([{ "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }]),
     );
     assert!(
-        matches!(fresh(&project, "place-new"), Fresh::Unknown { ref why } if why.starts_with("nothing is watched"))
+        matches!(fresh(&project, "place-new"), Fresh::Unknown { ref why } if why.en.starts_with("nothing is watched"))
     );
 }
 
@@ -1078,7 +1079,7 @@ fn a_contract_that_names_a_directory_with_no_git_is_read_and_tells_no_freshness(
     assert_eq!(
         fresh(&project, "place-new"),
         Fresh::Unknown {
-            why: why.to_owned()
+            why: Phrase::new(why, "directories/shop は Git のチェックアウトではない")
         }
     );
 
@@ -2041,7 +2042,7 @@ fn the_format_s_examples_read_as_it_says() {
     );
     assert!(matches!(
         &rule(&contract, "retry-after-commit").proof.records[0].fresh,
-        Fresh::Unknown { why } if why.contains("3a4fe4ef")
+        Fresh::Unknown { why } if why.en.contains("3a4fe4ef")
     ));
 }
 
@@ -2114,19 +2115,6 @@ fn the_contract_the_configuration_documents_reads_as_it_says() {
     assert_eq!((records.conformant, records.inconclusive), (1, 1));
     assert_eq!(summary.unverified, Some(3));
     assert_eq!(summary.mutations.unwrap().killed, 1);
-}
-
-#[test]
-fn the_page_is_the_files_of_its_folder() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cox/plugins/contract");
-    let mut files: Vec<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    files.sort();
-    let mut page: Vec<&str> = PAGE.iter().map(|(file, _)| *file).collect();
-    page.sort_unstable();
-    assert_eq!(files, page);
 }
 
 /// Writes what the Contracts page is told of the fixtures, as JSON,
