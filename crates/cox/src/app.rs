@@ -45,7 +45,8 @@ Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
        cox [--data <dir>] --inspect [<tool> [<arguments>...]]
        cox [--data <dir>] --phone-link
        cox --read-page <url>
-       cox --check <trace> [--history <file>]... [--holds <invariant>]... [--violates <invariant>]...
+       cox --check <contract> [--history <file>...]
+       cox --check <contract>/<run>|<trace> [--history <file>...] [--holds <invariant>]...
        cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
        cox --check <contract> --model
        cox --check <contract> --test-helper <file.ts>
@@ -84,10 +85,10 @@ pub enum Mode {
     /// The reader of the web page at the URL given, for `raw_keep`, as
     /// `cox --read-page <url>` (see [`coxd::raw::page`]).
     ReadPage(String),
-    /// A check of a trace against its contract, a mutation's result to
+    /// A check of a contract by its runs, or of one trace, a mutation's result to
     /// record, or the model or the test helper of a contract of a
     /// pattern, in the folder `cox` is started in, with no Cox running,
-    /// as `cox --check <trace> ...`: what follows `--check`
+    /// as `cox --check <contract> ...`: what follows `--check`
     /// (see [`coxd::check::cli`]).
     Check(Vec<String>),
     /// The window that shows a window waiting for coxd, as `cox

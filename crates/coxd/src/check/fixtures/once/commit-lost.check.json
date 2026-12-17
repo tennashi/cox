@@ -1,12 +1,12 @@
 {
   "contract": {
     "name": "order",
-    "file": "contracts/order.json",
+    "file": "contracts/order/contract.json",
     "sha256": "fef9d89d84d8e6417c2ea3001bba598ac80493557e6e77c01eea5697cfe660f8"
   },
   "trace": [
     {
-      "file": "traces/order.json",
+      "file": "contracts/order/runs/commit-lost.json",
       "sha256": "e7daf98f32f51c5158802480569a6be98b611ede78eab4efb1554137411d1b4b"
     }
   ],
@@ -65,5 +65,34 @@
       "says": "The trace's own verdict: The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order."
     }
   ],
-  "findings": []
+  "findings": [],
+  "evidence": [
+    {
+      "contract": "order",
+      "commit": "3a4fe4ef",
+      "at": "2026-12-15T05:40:12Z",
+      "records": [
+        {
+          "for": "lost-after-commit",
+          "verdict": "conformant",
+          "reason": "POST /orders at step 1 in absent/none; its answer lost at step 5; client learns at step 6: placed/unknown, as the rule expects."
+        },
+        {
+          "for": "retry-after-commit",
+          "verdict": "conformant",
+          "reason": "retry with the same key at step 7 in placed/unknown; client learns at step 9: placed/placed, as the rule expects."
+        },
+        {
+          "for": "one-order-per-key",
+          "verdict": "conformant",
+          "reason": "The trace's own verdict: The client's unknown about the order resolved to placed at step 9, before its recovery deadline (36000 ms), and key k1 holds one order."
+        },
+        {
+          "for": "retry-same-key",
+          "verdict": "conformant",
+          "reason": "client is out of unknown at step 9, 1006–1018 ms after step 6, by retry, within 24h."
+        }
+      ]
+    }
+  ]
 }

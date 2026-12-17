@@ -49,7 +49,7 @@ impl Run {
         Self {
             seen: Observed {
                 name: "run".to_owned(),
-                local: "run".to_owned(),
+                stem: "run".to_owned(),
                 files: Vec::new(),
                 binding: binding(),
                 several: false,
@@ -71,8 +71,11 @@ impl Run {
                 of_the_model: false,
                 judges: Judges::Requests,
                 status: None,
-                within: PathBuf::new(),
-                repository: None,
+                shelf: crate::shelf::Shelf {
+                    within: PathBuf::new(),
+                    repository: None,
+                    holds: crate::shelf::Holds::Single,
+                },
             },
         }
     }

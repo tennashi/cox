@@ -20,11 +20,11 @@ impl Project {
 /// other that found a breach at step 9 and could not tell at step 6.
 fn checked_project() -> Project {
     let project = Project::with(&[
-        ("traces/order.json", ORDER),
-        ("contracts/order.json", CONTRACT),
+        ("contracts/order/runs/lost.json", ORDER),
+        ("contracts/order/contract.json", CONTRACT),
     ]);
     project.write(
-        "traces/order.check.json",
+        "contracts/order/runs/lost.check.json",
         &checked::text(&Written::One(a_check())),
     );
     project
@@ -34,13 +34,14 @@ fn a_check() -> CheckFile {
     CheckFile {
         contract: Against {
             name: "order".to_owned(),
-            file: "contracts/order.json".to_owned(),
+            file: "contracts/order/contract.json".to_owned(),
             sha256: checked::sha256(CONTRACT.as_bytes()),
         },
         trace: vec![Hashed {
-            file: "traces/order.json".to_owned(),
+            file: "contracts/order/runs/lost.json".to_owned(),
             sha256: checked::sha256(ORDER.as_bytes()),
         }],
+        by_hand: false,
         verdict: CheckSaid {
             is: Judged::NonConformant,
             at: Some(9),
@@ -86,6 +87,7 @@ fn a_check() -> CheckFile {
             from: GivenFrom::Verdict,
             at: Some(9),
             says: "Key k1 holds one order.".to_owned(),
+            of: None,
         }],
         findings: vec![
             Finding {
@@ -101,6 +103,7 @@ fn a_check() -> CheckFile {
                 says: "Of the whole run.".to_owned(),
             },
         ],
+        evidence: Vec::new(),
     }
 }
 
@@ -131,13 +134,13 @@ fn a_checks_file_is_no_trace() {
         .into_iter()
         .map(|trace| trace.name)
         .collect();
-    assert_eq!(names, ["order"]);
+    assert_eq!(names, ["order/lost"]);
     assert_eq!(names, super::names(&project.0));
 
     // Alone, it is no trace of the project either.
     let alone = Project::new();
     alone.write(
-        "traces/order.check.json",
+        "contracts/order/runs/lost.check.json",
         &checked::text(&Written::One(a_check())),
     );
     assert!(!any(&alone.0));
@@ -151,11 +154,11 @@ fn a_checks_file_is_no_trace() {
 #[test]
 fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
     let project = checked_project();
-    let trace = project.drawn("order");
+    let trace = project.drawn("order/lost");
     assert_eq!(
         trace.check,
         Some(Check {
-            file: "traces/order.check.json".to_owned(),
+            file: "contracts/order/runs/lost.check.json".to_owned(),
             stands: Stands::Current,
             contract: Some("order".to_owned()),
             contract_href: Some("cox://contract/#order".to_owned()),
@@ -214,7 +217,7 @@ fn a_check_that_stands_is_told_as_its_file_says_with_its_steps_marked() {
         Some(Judged::Conformant)
     );
 
-    let value = serde_json::to_value(project.drawn("order").check).unwrap();
+    let value = serde_json::to_value(project.drawn("order/lost").check).unwrap();
     assert_eq!(value["stands"], json!({ "is": "current" }));
     assert_eq!(value["is"], "non_conformant");
     assert_eq!(
@@ -235,16 +238,16 @@ fn a_trace_with_no_check_is_told_none() {
 
 #[test]
 fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
-    let stands = |project: &Project| project.drawn("order").check.unwrap().stands;
+    let stands = |project: &Project| project.drawn("order/lost").check.unwrap().stands;
 
     // The trace changed: its steps' numbers are another trace's, so none
     // is marked and the verdict names no step.
     let project = checked_project();
     project.write(
-        "traces/order.json",
+        "contracts/order/runs/lost.json",
         &edited(ORDER, |trace| trace["title"] = json!("Another title")),
     );
-    let trace = project.drawn("order");
+    let trace = project.drawn("order/lost");
     let check = trace.check.clone().unwrap();
     assert_eq!(
         check.stands,
@@ -266,10 +269,10 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
     // The contract changed: the steps are the trace's still.
     let project = checked_project();
     project.write(
-        "contracts/order.json",
+        "contracts/order/contract.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
-    let trace = project.drawn("order");
+    let trace = project.drawn("order/lost");
     assert_eq!(
         trace.check.as_ref().unwrap().stands,
         Stands::Stale {
@@ -281,7 +284,7 @@ fn a_check_is_stale_once_its_trace_or_its_contract_changed() {
     assert_eq!(marks(&trace), CHECKED);
 
     // Both.
-    project.write("traces/order.json", &format!("{ORDER}\n"));
+    project.write("contracts/order/runs/lost.json", &format!("{ORDER}\n"));
     assert_eq!(
         stands(&project),
         Stands::Stale {
@@ -297,33 +300,33 @@ fn a_check_seen_through_a_lens_is_stale_once_the_lens_changed() {
     let mut check = a_check();
     check.trace = vec![
         Hashed {
-            file: "traces/order-retry.itf.json".to_owned(),
+            file: "contracts/order/runs/order-retry.itf.json".to_owned(),
             sha256: checked::sha256(RETRY.as_bytes()),
         },
         Hashed {
-            file: "traces/order.lens.json".to_owned(),
+            file: "contracts/order/runs/order.lens.json".to_owned(),
             sha256: checked::sha256(LENS.as_bytes()),
         },
     ];
     let project = Project::with(&[
-        ("traces/order-retry.itf.json", RETRY),
-        ("traces/order.lens.json", LENS),
-        ("contracts/order.json", CONTRACT),
+        ("contracts/order/runs/order-retry.itf.json", RETRY),
+        ("contracts/order/runs/order.lens.json", LENS),
+        ("contracts/order/contract.json", CONTRACT),
         (
-            "traces/order-retry.check.json",
+            "contracts/order/runs/order-retry.check.json",
             &checked::text(&Written::One(check.clone())),
         ),
     ]);
     assert_eq!(
-        project.drawn("order-retry").check.unwrap().stands,
+        project.drawn("order/order-retry").check.unwrap().stands,
         Stands::Current
     );
     project.write(
-        "traces/order.lens.json",
+        "contracts/order/runs/order.lens.json",
         &edited(LENS, |lens| lens["title"] = json!("Another title")),
     );
     assert_eq!(
-        project.drawn("order-retry").check.unwrap().stands,
+        project.drawn("order/order-retry").check.unwrap().stands,
         Stands::Stale {
             trace: true,
             contract: false,
@@ -335,8 +338,8 @@ fn a_check_seen_through_a_lens_is_stale_once_the_lens_changed() {
 #[test]
 fn a_check_whose_contract_is_gone_or_that_does_not_read_cannot_be_told() {
     let project = checked_project();
-    std::fs::remove_file(project.0.join("contracts/order.json")).unwrap();
-    let trace = project.drawn("order");
+    std::fs::remove_file(project.0.join("contracts/order/contract.json")).unwrap();
+    let trace = project.drawn("order/lost");
     let check = trace.check.clone().unwrap();
     assert_eq!(
         check.stands,
@@ -361,8 +364,8 @@ fn a_check_whose_contract_is_gone_or_that_does_not_read_cannot_be_told() {
         r#"{ "verdict": { "is": "conformant", "reason": "by hand" } }"#,
     ] {
         let project = checked_project();
-        project.write("traces/order.check.json", text);
-        let trace = project.drawn("order");
+        project.write("contracts/order/runs/lost.check.json", text);
+        let trace = project.drawn("order/lost");
         let check = trace.check.clone().unwrap();
         assert!(
             matches!(&check.stands, Stands::Unknown { why }
@@ -384,36 +387,36 @@ fn a_check_whose_contract_is_gone_or_that_does_not_read_cannot_be_told() {
 #[test]
 fn a_page_that_has_a_trace_is_told_it_again_once_its_check_or_a_contract_changed() {
     let project = Project::with(&[
-        ("traces/order.json", ORDER),
-        ("contracts/order.json", CONTRACT),
+        ("contracts/order/runs/lost.json", ORDER),
+        ("contracts/order/contract.json", CONTRACT),
     ]);
-    let unchecked = project.tag("order");
+    let unchecked = project.tag("order/lost");
     assert_eq!(
-        told(&project.0, "order", Some(&unchecked)),
+        told(&project.0, "order/lost", Some(&unchecked)),
         Told::Same {
             tag: unchecked.clone()
         }
     );
     project.write(
-        "traces/order.check.json",
+        "contracts/order/runs/lost.check.json",
         &checked::text(&Written::One(a_check())),
     );
-    let checked = project.tag("order");
+    let checked = project.tag("order/lost");
     assert_ne!(checked, unchecked);
     // Another trace's check is not this one's.
     project.write(
-        "traces/other.check.json",
+        "contracts/order/runs/other.check.json",
         &checked::text(&Written::One(a_check())),
     );
-    assert_eq!(project.tag("order"), checked);
+    assert_eq!(project.tag("order/lost"), checked);
     project.write(
-        "contracts/order.json",
+        "contracts/order/contract.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
-    let stale = project.tag("order");
+    let stale = project.tag("order/lost");
     assert_ne!(stale, checked);
-    std::fs::remove_file(project.0.join("traces/order.check.json")).unwrap();
-    assert_ne!(project.tag("order"), stale);
+    std::fs::remove_file(project.0.join("contracts/order/runs/lost.check.json")).unwrap();
+    assert_ne!(project.tag("order/lost"), stale);
 }
 
 #[test]
@@ -423,8 +426,8 @@ fn a_check_is_written_as_it_reads_and_the_same_each_time() {
     assert!(text.ends_with("}\n"));
     assert_eq!(text, checked::text(&Written::One(check.clone())));
     let project = Project::new();
-    project.write("traces/order.check.json", &text);
-    let file = checked::file_of(&project.0.join("traces"), "order");
+    project.write("contracts/order/runs/lost.check.json", &text);
+    let file = checked::file_of(&project.0.join("contracts/order/runs"), "lost");
     assert_eq!(checked::before(&file), Some(Written::One(check)));
     // What is not there is left out, not null.
     let value: Value = serde_json::from_str(&text).unwrap();
@@ -440,10 +443,13 @@ fn a_check_is_written_as_it_reads_and_the_same_each_time() {
         value["findings"][1],
         json!({ "is": "nothing", "says": "Of the whole run." })
     );
-    project.write("traces/order.check.json", "{");
+    project.write("contracts/order/runs/lost.check.json", "{");
     assert_eq!(checked::before(&file), None);
     assert_eq!(
-        checked::before(&checked::file_of(&project.0.join("traces"), "none")),
+        checked::before(&checked::file_of(
+            &project.0.join("contracts/order/runs"),
+            "none"
+        )),
         None
     );
 }
@@ -508,10 +514,7 @@ fn a_lenss_binding_names_an_actor_whose_belief_of_the_fact_it_reads() {
 fn a_cox_trace_is_seen_through_its_binding() {
     let project = Project::with(&[("traces/order.json", ORDER)]);
     let seen = project.observed("order").unwrap();
-    assert_eq!(
-        (seen.name.as_str(), seen.local.as_str()),
-        ("order", "order")
-    );
+    assert_eq!((seen.name.as_str(), seen.stem.as_str()), ("order", "order"));
     assert_eq!(
         seen.files,
         [Hashed {
@@ -521,7 +524,7 @@ fn a_cox_trace_is_seen_through_its_binding() {
     );
     assert_eq!(seen.carrier(), "traces/order.json");
     assert_eq!(
-        (seen.within.as_path(), &seen.repository),
+        (seen.shelf.within.as_path(), &seen.shelf.repository),
         (&*project.0, &None)
     );
     assert_eq!(seen.commit.as_deref(), Some("3a4fe4ef"));
@@ -887,7 +890,7 @@ fn the_list_says_each_traces_check_beside_its_own_verdict() {
     let project = checked_project();
     project.write("traces/lease.json", LEASE);
     assert_eq!(
-        glimpsed(&project, "order"),
+        glimpsed(&project, "order/lost"),
         Some(Glimpse {
             is: Some(Judged::NonConformant),
             stands: Stands::Current,
@@ -912,12 +915,12 @@ fn the_list_says_each_traces_check_beside_its_own_verdict() {
         Traces::Same { tag: tag.clone() }
     );
     project.write(
-        "contracts/order.json",
+        "contracts/order/contract.json",
         &CONTRACT.replace("Place an order", "Order"),
     );
     assert_ne!(project.listing().tag, tag);
     assert_eq!(
-        glimpsed(&project, "order"),
+        glimpsed(&project, "order/lost"),
         Some(Glimpse {
             is: Some(Judged::NonConformant),
             stands: Stands::Stale {
@@ -928,8 +931,8 @@ fn the_list_says_each_traces_check_beside_its_own_verdict() {
         })
     );
 
-    project.write("traces/order.check.json", "{");
-    let unread = glimpsed(&project, "order").unwrap();
+    project.write("contracts/order/runs/lost.check.json", "{");
+    let unread = glimpsed(&project, "order/lost").unwrap();
     assert_eq!(unread.is, None);
     assert!(matches!(unread.stands, Stands::Unknown { .. }));
 }

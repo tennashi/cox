@@ -44,13 +44,13 @@ pub(super) fn tool() -> Value {
             matrix whose undecided cells show; the ways out of unknown outcomes and their \
             deadlines; the invariants; the mutations; and what the evidence says of each, \
             with each verdict counted apart, what is unverified, and what is stale against \
-            Git. A contract is a file of `contracts` in the project's folder or a \
-            repository's, `<name>.json`, which you draft with the human, with what tools \
-            found beside it in `<name>.evidence.json`: `check_trace` writes there what a \
-            trace showed, `record_mutation` a mutation's result. A contract of a \
+            Git. A contract is a folder of `contracts` in the project's folder or a \
+            repository's: `contracts/<name>/contract.json`, which you draft with the human, \
+            its runs in `runs/` with what `check_contract` found of each beside it, and the \
+            results of its mutations in `evidence.json`. A contract of a \
             verification pattern has no matrix: it says what its operation is to keep, the \
             switches of the mechanism that keeps it, and what each rests on in the code, and \
-            `check_model` tries it on the pattern's model. Answers what the page says: first \
+            `check_contract` with `model` tries it on the pattern's model. Answers what the page says: first \
             what needs attention, the worst first, or that nothing does; for a pattern's \
             contract, how each property stands in each scenario, why, and what to change; then \
             the counts, the undecided cells of the situations the rules reach, the targets no \
@@ -63,9 +63,8 @@ pub(super) fn tool() -> Value {
             "properties": {
                 "contract": {
                     "type": "string",
-                    "description": "The contract's name: its file in `contracts` without \
-                        `.json`, after its repository's name and `/` for a repository's, as \
-                        `shop/order`.",
+                    "description": "The contract's name: its folder's in `contracts`, after its \
+                        repository's name and `/` for a repository's, as `shop/order`.",
                 },
                 "at": {
                     "type": "string",

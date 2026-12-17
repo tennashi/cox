@@ -34,6 +34,8 @@ use crate::map::writers::Writers;
 use crate::named::{Kept, Project};
 use crate::refs::Link;
 use crate::settings::DIRECTORIES;
+use crate::shelf::{EVIDENCE, TRACES, within_home};
+use crate::trace::written_by_a_check;
 
 /// How many of the files and folders watched are looked at each time
 /// the stamp is made, and how many more once in [`COARSE`] seconds: a
@@ -83,6 +85,8 @@ pub enum Why {
     /// Its target is not written in the contract as it was at its
     /// commit.
     Rewritten,
+    /// Its trace is another now than the one that was checked.
+    Another,
 }
 
 impl Display for Why {
@@ -97,6 +101,7 @@ impl Display for Why {
                 write!(f, "{} has changes not committed", named(files, *more))
             }
             Self::Rewritten => f.write_str("the contract does not write it as it did then"),
+            Self::Another => f.write_str("its trace changed since it was checked"),
         }
     }
 }
@@ -636,15 +641,19 @@ pub(super) fn facts(
 /// found of the code, or of the contract, not the code a record was
 /// verified against, so it is never watched, whatever `paths` say: a
 /// check would else make its own records stale by writing them, and
-/// committing them would make them stale again.
+/// committing them would make them stale again. Nor is a run that is
+/// gone: who wrote it cannot be told, and what it showed went with it.
 fn written_by_cox(top: &Path, file: &str) -> bool {
-    let Some((folder, name)) = file.split_once('/') else {
-        return false;
-    };
-    match folder {
-        super::FOLDER => name.ends_with(super::EVIDENCE),
-        crate::trace::FOLDER => crate::trace::written_by_a_check(&top.join(folder), name),
-        _ => false,
+    match within_home(file) {
+        Some((_, None, name)) => name == EVIDENCE,
+        Some((..)) => {
+            let file = top.join(file);
+            !file.exists() || written_by_a_check(&file)
+        }
+        None => {
+            (file.strip_prefix(TRACES)).is_some_and(|name| name.starts_with('/'))
+                && written_by_a_check(&top.join(file))
+        }
     }
 }
 
@@ -809,7 +818,19 @@ impl Facts {
         now: Option<&str>,
         undone: bool,
     ) -> Fresh {
-        let unknown = |why: String| Fresh::Unknown { why };
+        // That needs no Git to tell.
+        let mut why = Vec::new();
+        if record.changed.trace {
+            why.push(Why::Another);
+        }
+        let unknown = |untold: String| {
+            if record.changed.trace {
+                let why = vec![Why::Another];
+                Fresh::Stale { why }
+            } else {
+                Fresh::Unknown { why: untold }
+            }
+        };
         if let Some(why) = &self.untold {
             return unknown(why.clone());
         }
@@ -837,7 +858,6 @@ impl Facts {
             files.truncate(FILES);
             (files, more)
         };
-        let mut why = Vec::new();
         let changed = of_target(&since.changed);
         if !changed.is_empty() {
             let (files, more) = named(changed);
@@ -851,8 +871,14 @@ impl Facts {
             let (files, more) = named(dirty);
             why.push(Why::Uncommitted { files, more });
         }
-        let written = since.written.as_ref();
-        if undone || written.is_some_and(|then| then.get(id).map(String::as_str) != now) {
+        // What was judged by the contract as it is now is of no other,
+        // whatever the contract said at the commit of the code.
+        let rewritten = match (record.changed.contract, &since.written) {
+            (Some(false), _) => false,
+            (_, Some(then)) => then.get(id).map(String::as_str) != now,
+            (changed, None) => changed.unwrap_or_default(),
+        };
+        if undone || rewritten {
             why.push(Why::Rewritten);
         }
         if !why.is_empty() {

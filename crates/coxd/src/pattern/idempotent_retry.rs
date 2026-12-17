@@ -55,9 +55,7 @@ pub use self::figure::{Figure, Part};
 pub use self::grounded::Grounded;
 pub(crate) use self::helper::{filled, is_helper};
 pub use self::model::Modelled;
-pub(crate) use self::model::{
-    Finds, Itf, MODEL, STEPS, Search, asks, made, searches, together, tried,
-};
+pub(crate) use self::model::{Finds, Itf, STEPS, Search, asks, made, searches, together, tried};
 pub(crate) use self::page::Given;
 pub use self::page::{Case, Mutated, Page, Promise, Tone};
 pub(crate) use self::run::{Acts, Met, Run, acts};

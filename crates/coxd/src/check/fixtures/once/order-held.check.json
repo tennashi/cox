@@ -1,16 +1,16 @@
 {
   "contract": {
     "name": "order",
-    "file": "contracts/order.json",
+    "file": "contracts/order/contract.json",
     "sha256": "fef9d89d84d8e6417c2ea3001bba598ac80493557e6e77c01eea5697cfe660f8"
   },
   "trace": [
     {
-      "file": "traces/order-held.itf.json",
+      "file": "contracts/order/runs/order-held.itf.json",
       "sha256": "5fa8be62091cda4aeb1f17942f2301100e08023a4aee3eabc15bf67a343c8a32"
     },
     {
-      "file": "traces/order.lens.json",
+      "file": "contracts/order/runs/order.lens.json",
       "sha256": "bcb4bcc677526f028eb699b4b3cf374e9fdf0c7b97222e431a7df8a851aeb559"
     }
   ],
@@ -53,7 +53,8 @@
       "invariant": "one-order-per-key",
       "is": "conformant",
       "from": "holds",
-      "says": "Holds, as given (#meta.status: ok)."
+      "says": "Holds, as given (#meta.status: ok).",
+      "of": "A key holds at most one order, whatever is lost or retried."
     }
   ],
   "findings": [
@@ -66,6 +67,29 @@
       "at": 20,
       "is": "ends_unknown",
       "says": "the run ends with client in unknown, 13 s after step 7: the deadlines of its ways out are not all certainly past"
+    }
+  ],
+  "evidence": [
+    {
+      "contract": "order",
+      "at": "2026-12-15T05:40:12Z",
+      "records": [
+        {
+          "for": "lost-after-commit",
+          "verdict": "conformant",
+          "reason": "clientSend at step 2 in absent/none; its answer lost at step 4; client learns at step 7: placed/unknown, as the rule expects."
+        },
+        {
+          "for": "lost-again",
+          "verdict": "conformant",
+          "reason": "clientRetry at step 8 in placed/unknown; its request lost at step 9; client learns at step 14: placed/unknown, as the rule expects."
+        },
+        {
+          "for": "one-order-per-key",
+          "verdict": "conformant",
+          "reason": "Holds, as given (#meta.status: ok)."
+        }
+      ]
     }
   ]
 }

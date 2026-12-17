@@ -54,7 +54,7 @@ pub(crate) fn of_model(contract: &str) -> Vec<(String, String)> {
             let scenario = Scenario::named(scenario).unwrap();
             let run = Run::by_rules(&contract, &scenario.plays(&contract.world)[0]);
             let about = json!({ "source": "model_check", "tool": search.tool() });
-            (search.trace("place-order"), text_of(&run, &about))
+            (target, text_of(&run, &about))
         })
         .collect()
 }

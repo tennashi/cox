@@ -1,9 +1,9 @@
-//! `check_trace`, `record_mutation` and `check_model`: the agent's way
-//! to [`crate::check`], which the command line reaches as `cox --check`.
-//! Each writes files of the project, and answers what the command line
-//! prints. A trace checked is shown on the stage at the step of its
-//! verdict, where the page draws what the check wrote, and so is the
-//! first run of a model that breaks the contract.
+//! `check_contract`: the agent's way to [`crate::check`], which the
+//! command line reaches as `cox --check`. It writes files of the
+//! project, and answers what the command line prints. What was checked is
+//! shown on the stage: one trace at the step of its verdict, where the
+//! page draws what the check wrote, a contract whose runs were all
+//! checked, and the first run of a model that breaks the contract.
 
 use std::path::{Path, PathBuf};
 
@@ -12,148 +12,135 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::check::{Baseline, Given, MutationAsked, Outcome, TraceAsked};
+use crate::check::{Answer, Baseline, Given, MutationAsked, Outcome, Refused, TraceAsked};
 
-pub(super) const CHECK_TRACE: &str = "check_trace";
-pub(super) const RECORD_MUTATION: &str = "record_mutation";
-pub(super) const CHECK_MODEL: &str = "check_model";
-/// The argument of `record_mutation` that lists what failed without the
+pub(super) const CHECK_CONTRACT: &str = "check_contract";
+/// The key of a mutation's result that lists what failed without the
 /// mutation.
 const BASELINE_FAILED: &str = "baseline_failed";
 
-pub(super) fn check_trace_tool() -> Value {
+pub(super) fn tool() -> Value {
     json!({
-        "name": CHECK_TRACE,
-        "description": "Checks a trace of the project against the contract its `contract` \
-            key names, and writes what it found. Each request of the asking party is \
-            judged against the rule of the situation it was sent in, each stay in an \
-            unknown situation against the contract's ways out of it: conformant, \
-            non_conformant, or inconclusive when the trace does not show enough to tell. \
-            A trace whose `contract` is a list of bindings is checked for each asking \
-            party, and its verdict is the strictest of theirs. \
-            Writes the records of `cox check` into `contracts/<contract>.evidence.json`, \
-            leaving every other record as it is, and `traces/<trace>.check.json`, then \
-            shows the human the trace at the step of the verdict, where the page says \
-            the verdict and marks the steps. With `history`, first takes a JSON Lines \
-            history in as the trace: a header line, then a step a line, in one file or \
-            one for each process. The same check again changes no file. It is what `cox \
-            --check` does from a test script or CI. Answers the verdict, for each binding \
-            of several its own, a line for each \
-            thing judged, and the files written; for a trace whose binding is missing or \
-            does not fit, the problems and how a binding is written, with nothing \
-            written.",
+        "name": CHECK_CONTRACT,
+        "description": "Checks the code against a contract of the project, and writes what it \
+            found, as `cox --check` does from a test script or CI. Given a contract's name \
+            alone, it checks all its runs, the traces of `contracts/<contract>/runs/`; given \
+            one run as `<contract>/<run>`, or a trace of `traces`, that one. Each request of \
+            the asking party is judged against the rule of the situation it was sent in, each \
+            stay in an unknown situation against the contract's ways out of it: conformant, \
+            non_conformant, or inconclusive when the trace does not show enough to tell. What \
+            was found is written beside each trace, as `<trace>.check.json`, and is the \
+            contract's evidence. With `history`, first takes JSON Lines histories in. Checking \
+            a contract with `history` takes each file in as the run of its name, and deletes \
+            the runs taken in before that are not among them, with their checks; what people \
+            and other tools wrote is kept. One of these instead, of a contract: `model` tries \
+            it on its pattern's model, before there is any code; `mutation` records what the \
+            tests did with a guard broken; `test_helper` writes the helper that plays its \
+            scenarios in the project's tests. Answers the verdict, a line for each thing \
+            judged, and the files written or deleted, and shows the human what was checked; \
+            for what cannot be checked, the problems, with nothing written.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "trace": {
+                "name": {
                     "type": "string",
-                    "description": "The trace's name, as `show_trace` takes it. With \
-                        `history`, the name to keep the history under.",
+                    "description": "A contract, as `show_contract` takes it, or a trace, as \
+                        `show_trace` does: `order` for all the runs of the contract, \
+                        `order/normal` for one. With `history` and the name of a trace, the \
+                        name to keep the history under.",
                 },
                 "history": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The files of a JSON Lines history to take in as the \
-                        trace first, each from the chat's folder.",
+                    "description": "The files of JSON Lines histories to take in first, each \
+                        from the chat's folder: one run each for a contract, and the parts of \
+                        one history for a trace.",
                 },
                 "holds": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The invariants of the contract a model checker found \
-                        to hold in this run, by id: `<contract>:<id>` when the trace is \
-                        bound to two contracts that both have the id.",
+                    "description": "Of one trace: the invariants of the contract a model \
+                        checker found to hold in it, by id: `<contract>:<id>` when the trace \
+                        is bound to two contracts that both have the id.",
                 },
                 "violates": {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "The invariants it found violated, named as in `holds`.",
                 },
+                "model": {
+                    "type": "boolean",
+                    "description": "Of a contract that names a `pattern`: for each property \
+                        and each scenario that tries it, whether a server that does what the \
+                        contract says can still break the property. Cox runs Quint (`quint` \
+                        on the PATH, else the one `npx` fetches), which tries random runs, \
+                        and writes a run of each in `contracts/<contract>/model/` in place \
+                        of those before. Use it when a contract is drafted or a switch of \
+                        its `world` changes. It is a sample and no proof, and shows nothing \
+                        of the code, so it is no evidence. It may take a minute.",
+                },
+                "test_helper": {
+                    "type": "string",
+                    "description": "Of a contract that names a `pattern`: the TypeScript file \
+                        to write its test helper to, from the chat's folder.",
+                },
+                "mutation": mutation_schema(),
             },
-            "required": ["trace"],
+            "required": ["name"],
         },
     })
 }
 
-pub(super) fn record_mutation_tool() -> Value {
+/// What the key `mutation` of the tool takes.
+fn mutation_schema() -> Value {
     json!({
-        "name": RECORD_MUTATION,
-        "description": "Records the result of a mutation of a contract in \
-            `contracts/<contract>.evidence.json`, as a record of `cox check` at the \
-            commit checked out: run the tests with the guard the mutation names broken, \
-            then say whether one failed. `killed` when a test failed, with the tests in \
-            `failed`; `survived` when none did, which says the guard is not tested; \
-            `not_run` when it could not be tried. Run the tests without the break first, \
-            and give those that failed there as `baseline_failed`, `[]` when none did: a \
-            test that fails without the break too is no evidence of the mutation, so it \
-            is recorded apart, and `killed` by such tests alone is refused, with nothing \
-            written. Without `baseline_failed` the record says that the baseline was not \
-            told. Give the change that broke the guard as `diff`, what `git diff` prints \
-            with it made: the record keeps it, and the page shows it. Replaces the record of \
-            that mutation `cox check` wrote before, and leaves every other record as it is.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "contract": {
-                    "type": "string",
-                    "description": "The contract's name, as `show_contract` takes it.",
-                },
-                "mutation": {
-                    "type": "string",
-                    "description": "The id of one of the contract's `mutations`.",
-                },
-                "result": {
-                    "type": "string",
-                    "enum": ["killed", "survived", "not_run"],
-                },
-                "failed": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "The tests that failed under the mutation.",
-                },
-                (BASELINE_FAILED): {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "The tests that failed with the mutation not applied: \
-                        `[]` when the tests were run so and none failed. Leave it out when \
-                        they were not run so.",
-                },
-                "diff": {
-                    "type": "string",
-                    "description": "The change that broke the guard, as a unified diff: its \
-                        text, as `git diff` prints it.",
-                },
+        "type": "object",
+        "description": "The result of a mutation of the contract, recorded in \
+            its `evidence.json` in place of the one Cox wrote before. Run the \
+            tests without the break first, then with the guard the mutation \
+            names broken.",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "The id of one of the contract's `mutations`.",
             },
-            "required": ["contract", "mutation", "result"],
+            "result": {
+                "type": "string",
+                "enum": ["killed", "survived", "not_run"],
+                "description": "`killed` when a test failed; `survived` when \
+                    none did, which says the guard is not tested; `not_run` \
+                    when it could not be tried.",
+            },
+            "failed": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "The tests that failed under the mutation.",
+            },
+            (BASELINE_FAILED): {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "The tests that failed with the mutation not \
+                    applied: `[]` when the tests were run so and none failed. \
+                    They are no evidence of the mutation, so they are recorded \
+                    apart, and `killed` by such tests alone is refused. Leave \
+                    it out when the tests were not run so.",
+            },
+            "diff": {
+                "type": "string",
+                "description": "The change that broke the guard, as a unified \
+                    diff: its text, as `git diff` prints it. The page shows it.",
+            },
         },
+        "required": ["id", "result"],
     })
 }
 
-pub(super) fn check_model_tool() -> Value {
-    json!({
-        "name": CHECK_MODEL,
-        "description": "Tries a contract that names a `pattern` on the pattern's model, \
-            before there is any code: for each property of the contract and each scenario \
-            that tries it, whether a server that does what the contract says can still \
-            break the property. Cox runs Quint (`quint` on the PATH, else the one `npx` \
-            fetches), which tries random runs, and writes a run of each as the trace \
-            `<contract>-model-<property>-<scenario>`: one that breaks the property, or one \
-            in which the same happened and nothing broke. Use it when a contract is drafted \
-            or a switch of its `world` changes. It is a sample and no proof, and it shows \
-            nothing of the code, so it writes no evidence: runs of the code are checked \
-            with `check_trace`. It may take a minute. Answers a line for each, and the \
-            files written, and shows the human the first trace that breaks, if one does. It \
-            is what `cox --check <contract> --model` does.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "contract": {
-                    "type": "string",
-                    "description": "The contract's name, as `show_contract` takes it.",
-                },
-            },
-            "required": ["contract"],
-        },
-    })
+/// What is asked of a contract or a trace.
+enum Asked {
+    Check(TraceAsked),
+    Model(String),
+    TestHelper(String, PathBuf),
+    Mutation(MutationAsked),
 }
 
 /// The string `key` of `arguments`, which is to be there.
@@ -178,58 +165,54 @@ fn strings(arguments: &Value, key: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Checks the trace `arguments` name in the chat's folder, and asks the
-/// stage to show it at the step of the verdict; an error, with nothing
-/// written or shown, for a trace that cannot be checked.
-pub(super) async fn check_trace(
-    arguments: &Value,
-    cwd: &Path,
-    requests: &UnboundedSender<ToolRequest>,
-) -> Result<String, String> {
+/// What `arguments` ask: a check, or one of what else a contract takes.
+fn asked(arguments: &Value) -> Result<Asked, String> {
+    let name = string(arguments, "name", "the name of a contract or a trace")?;
+    let there = |key: &str| arguments.get(key).filter(|value| !value.is_null());
     let given = |key, holds| {
-        let ids = strings(arguments, key)?;
-        let given = ids
-            .into_iter()
-            .map(move |invariant| Given { invariant, holds });
-        Ok::<_, String>(given)
+        let ids = strings(arguments, key)?.into_iter();
+        Ok::<_, String>(ids.map(move |invariant| Given { invariant, holds }))
     };
-    let asked = TraceAsked {
-        trace: string(arguments, "trace", "a trace's name")?,
-        history: strings(arguments, "history")?
-            .into_iter()
-            .map(PathBuf::from)
-            .collect(),
+    let model = match there("model") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("model is to be true or false")?,
+    };
+    let others = ["history", "holds", "violates"];
+    let checks = others.into_iter().filter(|key| there(key).is_some());
+    let mut alone = vec!["test_helper", "mutation"];
+    alone.retain(|key| there(key).is_some());
+    alone.extend(model.then_some("model"));
+    if let [mode, rest @ ..] = alone.as_slice()
+        && let Some(with) = rest.iter().copied().chain(checks).next()
+    {
+        return Err(format!("{mode} is asked alone, not with {with}"));
+    }
+    if model {
+        return Ok(Asked::Model(name));
+    }
+    if there("test_helper").is_some() {
+        let file = string(arguments, "test_helper", "the file to write")?;
+        return Ok(Asked::TestHelper(name, PathBuf::from(file)));
+    }
+    if let Some(result) = there("mutation") {
+        return mutation(name, result).map(Asked::Mutation);
+    }
+    let history = strings(arguments, "history")?.into_iter();
+    Ok(Asked::Check(TraceAsked {
+        trace: name,
+        history: history.map(PathBuf::from).collect(),
         given: given("holds", true)?
             .chain(given("violates", false)?)
             .collect(),
-    };
-    let folder = cwd.to_owned();
-    let checked = tokio::task::spawn_blocking(move || crate::check::trace(&folder, &asked))
-        .await
-        .map_err(|error| format!("the trace could not be checked: {error}"))?
-        .map_err(|why| {
-            if why.of_binding() {
-                format!("{why}\n\n{}", crate::trace::BINDING)
-            } else {
-                why.to_string()
-            }
-        })?;
-    ask(
-        requests,
-        ToolRequest::ShowTrace {
-            trace: checked.trace.clone(),
-            step: checked.at,
-        },
-    )?;
-    Ok(format!(
-        "{checked}The stage shows the human the trace, with the check under its banner."
-    ))
+    }))
 }
 
-/// Records the mutation's result `arguments` say in the evidence of the
-/// contract they name.
-pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<String, String> {
-    let result = match string(arguments, "result", "killed, survived or not_run")?.as_str() {
+/// The result of a mutation of `contract`, as the key `mutation` says it.
+fn mutation(contract: String, said: &Value) -> Result<MutationAsked, String> {
+    if !said.is_object() {
+        return Err("mutation is to be an object: its `id` and its `result`".to_owned());
+    }
+    let result = match string(said, "result", "killed, survived or not_run")?.as_str() {
         "killed" => Outcome::Killed,
         "survived" => Outcome::Survived,
         "not_run" => Outcome::NotRun,
@@ -239,55 +222,94 @@ pub(super) async fn record_mutation(arguments: &Value, cwd: &Path) -> Result<Str
             ));
         }
     };
-    let asked = MutationAsked {
-        contract: string(arguments, "contract", "a contract's name")?,
-        mutation: string(arguments, "mutation", "a mutation's id")?,
+    Ok(MutationAsked {
+        contract,
+        mutation: string(said, "id", "a mutation's id")?,
         result,
-        failed: strings(arguments, "failed")?,
-        baseline: match arguments.get(BASELINE_FAILED) {
+        failed: strings(said, "failed")?,
+        baseline: match said.get(BASELINE_FAILED) {
             None | Some(Value::Null) => Baseline::NotTold,
-            Some(_) => Baseline::Told(strings(arguments, BASELINE_FAILED)?),
+            Some(_) => Baseline::Told(strings(said, BASELINE_FAILED)?),
         },
-        diff: match arguments.get("diff") {
+        diff: match said.get("diff") {
             None | Some(Value::Null) => None,
             Some(Value::String(diff)) => Some(diff.clone()),
             Some(_) => return Err("diff is to be a string: the text of a unified diff".to_owned()),
         },
-    };
-    let folder = cwd.to_owned();
-    let recorded = tokio::task::spawn_blocking(move || crate::check::mutation(&folder, &asked))
-        .await
-        .map_err(|error| format!("the result could not be recorded: {error}"))?
-        .map_err(|why| why.to_string())?;
-    Ok(recorded.to_string())
+    })
 }
 
-/// Tries the model of the contract `arguments` name, and asks the stage
-/// to show the first run in which a fault breaks it.
-pub(super) async fn check_model(
+/// Why nothing was checked, with how a binding is written when it is for
+/// want of one that fits.
+fn refused(why: &Refused) -> String {
+    if why.of_binding() {
+        format!("{why}\n\n{}", crate::trace::BINDING)
+    } else {
+        why.to_string()
+    }
+}
+
+/// Does what `arguments` ask in the chat's folder, and asks the stage to
+/// show what was checked; an error, with nothing written or shown, for
+/// what cannot be.
+pub(super) async fn check_contract(
     arguments: &Value,
     cwd: &Path,
     requests: &UnboundedSender<ToolRequest>,
 ) -> Result<String, String> {
-    let contract = string(arguments, "contract", "a contract's name")?;
+    let asked = asked(arguments)?;
     let folder = cwd.to_owned();
-    let modelled = tokio::task::spawn_blocking(move || crate::check::model(&folder, &contract))
+    let (said, shows) = tokio::task::spawn_blocking(move || done(&folder, asked))
         .await
-        .map_err(|error| format!("the model could not be tried: {error}"))?
-        .map_err(|why| why.to_string())?;
-    let Some(trace) = modelled.breaks() else {
-        return Ok(modelled.to_string());
+        .map_err(|error| format!("the contract could not be checked: {error}"))?
+        .map_err(|why| refused(&why))?;
+    let Some((request, what)) = shows else {
+        return Ok(said);
     };
-    ask(
-        requests,
-        ToolRequest::ShowTrace {
-            trace: trace.to_owned(),
-            step: None,
+    ask(requests, request)?;
+    Ok(format!("{said}The stage shows the human {what}."))
+}
+
+/// What the stage is asked to show, and as what the agent is told it.
+type Shows = Option<(ToolRequest, String)>;
+
+/// Does what is `asked` in `folder`: the summary, and what there is to
+/// show of it.
+fn done(folder: &Path, asked: Asked) -> Result<(String, Shows), Refused> {
+    let show_trace = |trace: &str, step| ToolRequest::ShowTrace {
+        trace: trace.to_owned(),
+        step,
+    };
+    Ok(match asked {
+        Asked::Check(asked) => match crate::check::asked(folder, &asked)? {
+            Answer::Run(run) => {
+                let shown = "the trace, with the check under its banner".to_owned();
+                (
+                    run.to_string(),
+                    Some((show_trace(&run.trace, run.at), shown)),
+                )
+            }
+            Answer::Contract(all) => {
+                let request = ToolRequest::ShowContract {
+                    contract: all.contract.clone(),
+                    at: None,
+                };
+                let shown = format!("the contract {}", all.contract);
+                (all.to_string(), Some((request, shown)))
+            }
         },
-    )?;
-    Ok(format!(
-        "{modelled}The stage shows the human the trace {trace}."
-    ))
+        Asked::Model(contract) => {
+            let modelled = crate::check::model(folder, &contract)?;
+            let breaks = modelled.breaks();
+            let shows = breaks.map(|trace| (show_trace(trace, None), format!("the trace {trace}")));
+            (modelled.to_string(), shows)
+        }
+        Asked::TestHelper(contract, file) => {
+            let wrote = crate::check::test_helper(folder, &contract, &file)?;
+            (format!("{wrote}\n"), None)
+        }
+        Asked::Mutation(asked) => (crate::check::mutation(folder, &asked)?.to_string(), None),
+    })
 }
 
 #[cfg(test)]

@@ -1214,9 +1214,9 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
     };
     let project = Project::with(&[
         ("traces/example.json", trace),
-        ("traces/run.json", run),
+        ("contracts/place-order/runs/run.json", run),
         (
-            "contracts/place-order.json",
+            "contracts/place-order/contract.json",
             include_str!("../pattern/fixtures/place-order.json"),
         ),
         ("traces/order.itf.json", ITF),
@@ -1238,7 +1238,7 @@ fn the_format_an_agent_is_told_reads_as_it_says() {
             &[Mark::Unknown, Mark::Verdict]
         ]
     );
-    let run = project.drawn("run");
+    let run = project.drawn("place-order/run");
     assert_eq!(run.verdict.unwrap().is, Judged::Conformant);
     assert_eq!(run.pattern.unwrap().contract, "place-order");
     let through = project.drawn("order");

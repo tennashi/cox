@@ -622,7 +622,7 @@ fn stale(contract: &Contract) -> Option<Attention> {
     }
 
     let (mut changed, mut unsaved) = (BTreeSet::new(), BTreeSet::new());
-    let mut rewritten: Vec<&str> = Vec::new();
+    let (mut rewritten, mut another): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for (id, fresh) in targets.into_iter().chain(mutations) {
         let Fresh::Stale { why } = fresh else {
             continue;
@@ -632,7 +632,8 @@ fn stale(contract: &Contract) -> Option<Attention> {
                 Why::Changed { files, .. } => changed.extend(files),
                 Why::Uncommitted { files, .. } => unsaved.extend(files),
                 Why::Rewritten if !rewritten.contains(&id) => rewritten.push(id),
-                Why::Rewritten => {}
+                Why::Another if !another.contains(&id) => another.push(id),
+                Why::Rewritten | Why::Another => {}
             }
         }
     }
@@ -645,6 +646,10 @@ fn stale(contract: &Contract) -> Option<Attention> {
         (!rewritten.is_empty()).then(|| {
             let ids = rewritten.into_iter().map(str::to_owned);
             format!("The contract no longer says the same of {}.", some(ids))
+        }),
+        (!another.is_empty()).then(|| {
+            let ids = another.into_iter().map(str::to_owned);
+            format!("A trace changed since it was checked: {}.", some(ids))
         }),
         models.map(|models| models.says),
     ];

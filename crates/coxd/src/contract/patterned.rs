@@ -168,7 +168,7 @@ pub(super) fn patterned(
 fn changed(why: &[Why]) -> impl Iterator<Item = &String> {
     why.iter().flat_map(|why| match why {
         Why::Changed { files, .. } | Why::Uncommitted { files, .. } => files.as_slice(),
-        Why::Rewritten => &[],
+        Why::Rewritten | Why::Another => &[],
     })
 }
 

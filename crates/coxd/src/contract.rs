@@ -3,18 +3,19 @@
 //! every situation (a state of the resource, and a view the party that
 //! asks has of it), what always holds, how an unknown outcome is got out
 //! of and by when, and which deliberate breaks the tests should catch.
-//! They are read from [`FOLDER`] in the project's folder and in each
-//! repository's, named as traces are (see [`crate::named`]), each with
-//! what tests, traces and checks found of it beside it, in
-//! `<name>.evidence.json`, for the Contracts page, on the stage and on
-//! the phone, and for `show_contract`.
+//! They are read from the folder `contracts` of the project's folder and
+//! of each repository's, a folder each (see [`crate::shelf`]), named as
+//! traces are (see [`crate::named`]), each with what the checks of its
+//! runs found, which is in the files of those checks, and what mutations
+//! and other tools found, in its `evidence.json`, for the Contracts page,
+//! on the stage and on the phone, and for `show_contract`.
 //!
 //! Every rule is here, behind [`any`], [`listed`] and [`told`]: the page
 //! draws what it is told and judges nothing, so that the stage, the
 //! phone and the agent are told the same. Reading works out no verdict:
 //! it tells what the evidence says. The one verdict Cox works out is of
 //! a trace checked against its contract ([`crate::check`], judged by
-//! `judge` here), which is written to the evidence as any tool's is.
+//! `judge` here), which is kept beside the trace alone.
 //! What reading works out is what the table
 //! decides and leaves undecided, which situations the rules reach,
 //! whether each unknown situation has a way out within a deadline,
@@ -52,7 +53,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -62,7 +63,7 @@ use sha2::{Digest as _, Sha256};
 
 pub use self::attention::{Attention, Headline, Needed, Needs};
 pub(crate) use self::bound::{
-    Bound, OfPattern, Patternless, Stamp, Unbound, bound, of_pattern, path_named,
+    Bound, OfPattern, Patternless, Stamp, Unbound, bound, home_named, of_pattern, path_named,
 };
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
@@ -72,7 +73,7 @@ pub use self::drawn::{
 };
 use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
-pub(crate) use self::evidence::{BY, Key, New, Replaced, replaced_keeping};
+pub(crate) use self::evidence::{BY, Key, has_none, replaced_keeping};
 pub use self::evidence::{Baseline, Orphan, Outcome};
 use self::fresh::{Facts, Measured, Watch};
 pub use self::fresh::{Fresh, Misplaced, Why};
@@ -89,15 +90,12 @@ use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::pattern::Pattern;
 use crate::refs::{Atlas, Link};
 use crate::settings::DIRECTORIES;
-use crate::trace::Which;
+use crate::shelf::{self, CONTRACT, CONTRACTS, Home};
+use crate::trace::{Which, quoted};
 
-/// Where a project keeps its contracts, under its folder and each
-/// repository's: a file each, as `contracts/order.json` for the contract
-/// named `order`.
-pub const FOLDER: &str = "contracts";
-
-/// What the file of a contract's evidence ends in.
-const EVIDENCE: &str = ".evidence.json";
+/// What the file of a contract's evidence ended in before a contract had
+/// a folder of its own.
+pub(crate) const EVIDENCE_BEFORE: &str = ".evidence.json";
 
 /// How long a caller waits before it asks again for a map to be drawn
 /// that a contract wants (see [`map_due`]).
@@ -194,7 +192,14 @@ pub const PAGE: &[(&str, &[u8])] = &[
 
 /// How a contract and its evidence are written, as the agent is told
 /// when it names a contract there is none of, or one that does not read.
-pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's folder, or in a repository's: `contracts/<name>.json`, what a resource's operations are to do in each situation, written and reviewed by people. Beside it, `contracts/<name>.evidence.json` holds what tests, traces and checks found, written by the tools that ran them. The page works out no verdict: it shows what the evidence says, and whether the code changed since.
+pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project's folder, or in a repository's, with all that is of it:
+
+- `contracts/<name>/contract.json`: what a resource's operations are to do in each situation, written and reviewed by people.
+- `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
+- `contracts/<name>/evidence.json`: the results of its mutations, and what other tools found, written by the tools that ran them.
+- `contracts/<name>/model/`: the runs of its model, of a contract of a pattern. Cox alone writes it, and writes it anew each time.
+
+The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
 
 {
   "title": "Place an order",
@@ -226,7 +231,7 @@ pub const FORMAT: &str = r#"A contract is a file of `contracts` in the project's
 - `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
 - `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
 - `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
-- `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What Cox writes itself (evidence, a check's file, a trace taken in from a history, a run of a model) is never watched.
+- `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What is in a contract's folder beside `contract.json` is never watched.
 - Every path is written from the folder that holds `contracts`: `paths`, a rule's or an invariant's `paths`, a mutation's `at`, and `{"code"}` in `see`. A contract of the project's folder says the `repository` it is measured in, and writes that repository's files as `directories/<repository>/src/orders/`; a repository's own contract writes `src/orders/`. What is watched, and the files that made a record stale, are told as written. A path written from the repository's top by mistake is not read, and is told with what to write instead.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
@@ -272,20 +277,21 @@ A contract of a verification pattern has no states and no rules. It says what mu
 - `grounding`: `counts`, what a test counts, each `commit` or `irreversible`, read back as `reads` says; `ran_with`, what the runs were made with; `inputs`, what plays the `client`, the `network`, the `disconnect` or the `clock`; `real`, the parts of the real code they go through, and how each `reacts` in a scenario.
 - From the switches follow the scenarios: `normal`, `request-lost`, `answer-lost-closed`, `answer-lost-silent`, `request-late`, `request-twice` (also when there is no `double_tap_guard`), `resend-late`, `same-again` and `other-terminal`. Each property in each scenario that tries it is a target of evidence, as `no-duplicate-order.answer-lost-silent`, and so is the property alone. A mutation's `protects` names either.
 - `about`, `repository`, `map`, `see`, `paths` and `mutations` are as above. The form with `client`, `server`, `effects` and `faults` at the top is the one before this, and is refused with where each key went.
-- `check_model`, or `cox --check <contract> --model`, tries each property in each scenario on the pattern's model, before there is code, and writes a run of each as a trace: no evidence. `cox --check <contract> --test-helper <file.ts>` writes the helper that plays every scenario against the real server in the project's tests, and writes each run as a history for `check_trace`.
+- `check_contract` with `model`, or `cox --check <contract> --model`, tries each property in each scenario on the pattern's model, before there is code, and writes a run of each in `model/`: no evidence. With `test_helper`, or `cox --check <contract> --test-helper <file.ts>`, it writes the helper that plays every scenario against the real server in the project's tests, and writes each run as a history, `<contract>/<run>.jsonl`, to be checked with `history`.
 
-Evidence, `contracts/<name>.evidence.json`:
+`check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
+
+Evidence, `contracts/<name>/evidence.json`, of mutations and of other tools' checks:
 
 { "records": [
   { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
-    "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    "trace": "commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
   { "for": "skip-key-lookup", "result": "killed", "failed": ["orders::retry_twice"], "commit": "3a4fe4ef", "by": "mutants" } ] }
 
-- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. The targets are the rules that `expect`, the invariants and the ways out. A rule that says `impossible` is none, and owes no record: only a checked trace that meets one of its cells writes one, `non_conformant`. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`. When the tests were run without the break too, `failed` lists those that failed only with it, and `already_failing` those that failed with and without it, `[]` for none: they are no evidence of the mutation. A record with no `already_failing` is shown as "baseline not told". `diff`, of a mutation, is the change that broke the guard, as a unified diff.
+- `for` is the id the record is of, or a list of ids. `verdict`: `conformant`, `non_conformant` or `inconclusive`, for a rule, an invariant or a way out; say `inconclusive` when it cannot be told, and write no record rather than guess: a target with none is unverified. The targets are the rules that `expect`, the invariants and the ways out. A rule that says `impossible` is none, and owes no record: only a checked run that meets one of its cells is one, `non_conformant`. `result`: `killed`, `survived` or `not_run`, for a mutation, with the tests that `failed`. When the tests were run without the break too, `failed` lists those that failed only with it, and `already_failing` those that failed with and without it, `[]` for none: they are no evidence of the mutation. A record with no `already_failing` is shown as "baseline not told". `diff`, of a mutation, is the change that broke the guard, as a unified diff.
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
-- `test`, `trace` (a trace of `traces`, by name), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
-- A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge.
-- Cox writes records itself, with `"by": "cox check"`, when a trace that names the contract is checked against it (`check_trace`, or `cox --check <trace>` in a shell): one for each rule, invariant and way out the trace showed, with the trace's name and what it saw as `reason`. `record_mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result so, once a script ran the tests with the guard broken.
+- `test`, `trace` (a run of the contract by its name in `runs/`, or any trace as `show_trace` names it), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
+- A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge. Cox's own are the mutations' with `"by": "cox check"`: write no verdict of a run here under that name, as it is in the run's check.
 "#;
 
 /// What a caller is answered of one contract: what the page is told,
@@ -398,11 +404,7 @@ pub enum Glance {
 /// few seconds.
 #[must_use]
 pub fn any(folder: &Path) -> bool {
-    Project::of(folder).places.iter().any(|place| {
-        stats(&place.within.join(FOLDER))
-            .keys()
-            .any(|file| stem_of(file).is_some())
-    })
+    !named(&Project::of(folder)).is_empty()
 }
 
 /// The contracts of the project in `folder`, each glanced at: the
@@ -414,8 +416,9 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
     let project = Project::of(folder);
     let mut sum = Sha256::new();
     for place in &project.places {
-        stamp(&mut sum, &place.within.join(FOLDER), |_| true);
+        stamp_all(&mut sum, &place.within);
     }
+    crate::trace::stamp_all(&project, &mut sum);
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
         return Contracts::Same { tag };
@@ -425,7 +428,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
         .map(|named| Listed {
             name: named.name.clone(),
             file: project.shown(&named.path),
-            evidence: named.evidence.as_deref().map(|file| project.shown(file)),
+            evidence: named.evidence().map(|file| project.shown(&file)),
             glance: glance(&project, named),
         })
         .collect();
@@ -450,29 +453,30 @@ fn glance(project: &Project, named: &File) -> Glance {
             };
         }
     };
-    let evidence = evidence_of(named, &table);
+    let (found, _) = crate::trace::found_of(project, &named.home);
+    let evidence = evidence_of(named, &table).joined(&table, found);
     let measured = Measured::Nowhere { why: String::new() };
     let contract = drawn::finish(&Drawing {
-        title: table.title.as_deref().unwrap_or(&named.stem),
+        title: table.title.as_deref().unwrap_or(&named.home.stem),
         table: &table,
         evidence: &evidence,
         measured: &measured,
         watch: &Watch::default(),
         facts: &Facts::untold("a list tells no freshness"),
         map: None,
-        atlas: &Atlas::bare(&named.within),
+        atlas: &Atlas::bare(&named.home.within),
         root: &project.root,
         trace: &|name| Link {
             text: name.to_owned(),
             href: None,
             missing: true,
         },
-        // A list reads no trace, and none's check.
+        // A list shows no cell of its own.
         met: &[],
         pattern: pattern.as_ref().map(|pattern| patterned::OfPattern {
             pattern,
             written: &text,
-            within: &named.within,
+            within: &named.home.within,
             runs: Vec::new(),
         }),
         side: &|_| Which::Code,
@@ -521,12 +525,13 @@ pub(crate) fn told_in(
     };
     let name = named.name.clone();
     let file = project.shown(&named.path);
-    let evidence_file = named.evidence.as_deref().map(|file| project.shown(file));
+    let evidence_file = named.evidence().map(|file| project.shown(&file));
     let mut sum = Sha256::new();
-    stamp(&mut sum, &named.within.join(FOLDER), |file| {
-        stem_of(file).is_some_and(|stem| stem == named.stem)
-            || file.strip_suffix(EVIDENCE) == Some(&named.stem)
-    });
+    stamp_home(&mut sum, &named.home);
+    if named.before.is_some() {
+        // The commands that move it name the traces that go with it.
+        crate::trace::stamp_all(&project, &mut sum);
+    }
     let Read {
         table,
         pattern,
@@ -556,7 +561,7 @@ pub(crate) fn told_in(
         folder,
         table.map.as_deref(),
         place.repository.as_deref(),
-        &named.within,
+        &named.home.within,
     );
     let measured = Measured::of(&project, place, &named.path, table.repository.as_deref());
     let names_a_state = std::iter::once(None)
@@ -583,16 +588,14 @@ pub(crate) fn told_in(
     let watch = Watch::of(&table, &measured, kept.as_ref());
 
     project.stamp_maps(&mut sum);
-    for place in &project.places {
-        stamp(&mut sum, &place.within.join(crate::trace::FOLDER), |_| true);
-    }
+    crate::trace::stamp_all(&project, &mut sum);
     let mut standing = Sha256::new();
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
     sum.update(&standing);
     // What it rests on may be in nothing it watches.
     for ground in pattern.iter().flat_map(Pattern::grounds) {
-        stamp_file(&mut sum, &named.within.join(&ground.file));
+        stamp_file(&mut sum, &named.home.within.join(&ground.file));
     }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
@@ -602,19 +605,19 @@ pub(crate) fn told_in(
         };
     }
 
-    let evidence = evidence_of(named, &table);
+    let (found, met) = crate::trace::found_of(&project, &named.home);
+    let evidence = evidence_of(named, &table).joined(&table, found);
     let facts = fresh::facts(&measured, &watch, &evidence.commits(), &standing);
     let traces = crate::trace::names(folder);
-    let trace = |trace: &str| trace_link(&traces, place.repository.as_deref(), trace);
-    let met = crate::trace::met_undecided(&project, &named.path);
+    let trace = |trace: &str| trace_link(&traces, &named.name, place.repository.as_deref(), trace);
     let pattern = pattern.as_ref().map(|pattern| patterned::OfPattern {
         pattern,
         written: &text,
-        within: &named.within,
+        within: &named.home.within,
         runs: crate::trace::runs_told(&project, &name),
     });
     let contract = drawn::finish(&Drawing {
-        title: table.title.as_deref().unwrap_or(&named.stem),
+        title: table.title.as_deref().unwrap_or(&named.home.stem),
         table: &table,
         evidence: &evidence,
         measured: &measured,
@@ -642,15 +645,16 @@ pub(crate) fn told_in(
 }
 
 /// The trace a record names as `trace`, of those the project has by
-/// `traces`, as a link to it, as a check names it: a record of a
-/// repository's contract names its repository's traces by their names
-/// in its `traces`, and any other trace by its name whole.
-fn trace_link(traces: &[String], repository: Option<&str>, trace: &str) -> Link {
-    let named = match repository {
-        Some(repository) if !trace.contains('/') => format!("{repository}/{trace}"),
-        _ => trace.to_owned(),
-    };
-    let found = traces.iter().find(|name| **name == named);
+/// `traces`, as a link to it: a run of its `contract` by the run's name
+/// alone, a trace of its repository without the repository's name, and
+/// any by its name whole.
+fn trace_link(traces: &[String], contract: &str, repository: Option<&str>, trace: &str) -> Link {
+    let of_repository = repository.map(|repository| format!("{repository}/{trace}"));
+    let found = [Some(format!("{contract}/{trace}")), of_repository]
+        .into_iter()
+        .flatten()
+        .chain([trace.to_owned()])
+        .find_map(|named| traces.iter().find(|name| **name == named));
     match found {
         Some(name) => Link {
             text: name.clone(),
@@ -748,39 +752,153 @@ fn stamp_file(sum: &mut Sha256, file: &Path) {
     sum.update(format!("{}\0{stat:?}\0", file.display()));
 }
 
-/// A contract file of the project, before it is read.
+/// A contract of the project, before it is read.
 struct File {
     /// As `show_contract` takes it.
     name: String,
-    /// Its file's name without `.json`, which its evidence is named
-    /// after.
-    stem: String,
+    home: Home,
+    /// Its file: in its folder, or where it was before it had one.
     path: PathBuf,
-    /// Its evidence's file, if there is one.
-    evidence: Option<PathBuf>,
-    /// The folder its [`FOLDER`] is in, which its paths are from.
-    within: PathBuf,
+    /// The file of its name beside the contracts' folders, where one was
+    /// before each had its own, if it is still there: it is not read.
+    before: Option<PathBuf>,
     /// Which of the project's places it is of.
     place: usize,
 }
 
-/// The project's contract files: its own by name, then each
-/// repository's, named after the repository too.
+impl File {
+    /// Its evidence's file, if there is one.
+    fn evidence(&self) -> Option<PathBuf> {
+        Some(self.home.evidence()).filter(|file| file.is_file())
+    }
+
+    /// Why it is not read, if a file of it is where contracts were before
+    /// each had a folder: with the commands that move it and its runs.
+    fn misplaced(&self, project: &Project) -> Option<String> {
+        let Some(before) = &self.before else {
+            let evidence = self.evidence_before()?;
+            let shown = |file: &Path| quoted(&project.shown(file));
+            let (from, to) = (shown(&evidence), shown(&self.home.evidence()));
+            return Some(if self.evidence().is_some() {
+                format!(
+                    "{from} is where the contract's evidence was before, and only {to} is read: \
+                     take what is newer of the two into that one, and delete {from}"
+                )
+            } else {
+                format!(
+                    "its evidence is read from its folder, and {from} is where it was before. To \
+                     move it, run in the project's folder:\nmv -n {from} {to}"
+                )
+            });
+        };
+        let shown = project.shown(before);
+        if self.home.contract().is_file() {
+            return Some(format!(
+                "{shown} is beside the folder of the contract of its name, and only {} is read: \
+                 take what is newer of the two into that one, and delete {shown}",
+                project.shown(&self.home.contract())
+            ));
+        }
+        Some(format!(
+            "a contract is read from a folder of its own, and {shown} is where one was before. \
+             To move it and its runs, run in the project's folder:\n{}",
+            self.moves(project).join("\n")
+        ))
+    }
+
+    /// The commands that bring what is of the contract into its folder,
+    /// and check it there.
+    fn moves(&self, project: &Project) -> Vec<String> {
+        let shown = |file: &Path| quoted(&project.shown(file));
+        let mut commands = Vec::new();
+        if let Some(before) = &self.before {
+            commands.push(format!("mkdir -p {}", shown(&self.home.folder())));
+            commands.push(format!(
+                "mv -n {} {}",
+                shown(before),
+                shown(&self.home.contract())
+            ));
+            if let Some(evidence) = self.evidence_before() {
+                commands.push(format!(
+                    "mv -n {} {}",
+                    shown(&evidence),
+                    shown(&self.home.evidence())
+                ));
+            }
+        }
+        let runs = crate::trace::moves(project, &self.home);
+        let moved = runs.iter().any(|command| command.starts_with("mv "));
+        commands.extend(runs);
+        if moved || !crate::trace::names_in(project, &self.home.runs()).is_empty() {
+            commands.push(self.checks(project));
+        }
+        commands
+    }
+
+    /// The command that checks it, run in the project's folder: of a
+    /// worktree's, there, as the name is else the one's of the
+    /// repository's own checkout.
+    fn checks(&self, project: &Project) -> String {
+        let place = &project.places[self.place];
+        if place.repository.is_some() && place.repository == project.directory {
+            let folder = quoted(&project.shown(&place.within));
+            return format!("(cd {folder} && cox --check {})", quoted(&self.home.stem));
+        }
+        format!("cox --check {}", quoted(&self.name))
+    }
+
+    /// The file its evidence was before it had a folder, if it is there.
+    fn evidence_before(&self) -> Option<PathBuf> {
+        let name = format!("{}{EVIDENCE_BEFORE}", self.home.stem);
+        Some(self.home.folder().with_file_name(name)).filter(|file| file.is_file())
+    }
+}
+
+/// The names of the contracts of `project`, as `show_contract` takes
+/// them.
+pub(crate) fn names(project: &Project) -> Vec<String> {
+    named(project).into_iter().map(|file| file.name).collect()
+}
+
+/// The commands that bring the single traces that are runs of the
+/// contract of `home` alone into its folder, and check them there; with
+/// the contract, while it is where contracts were before.
+pub(crate) fn moves(project: &Project, home: &Home) -> Vec<String> {
+    let all = named(project);
+    let file = all.iter().find(|file| file.home == *home);
+    file.map_or_else(Vec::new, |file| file.moves(project))
+}
+
+/// The project's contracts: its own by name, then each repository's,
+/// named after the repository too.
 fn named(project: &Project) -> Vec<File> {
     let mut all = Vec::new();
     for (index, place) in project.places.iter().enumerate() {
-        let folder = place.within.join(FOLDER);
+        let folder = place.within.join(CONTRACTS);
         let files = stats(&folder);
-        let mut stems: Vec<&str> = files.keys().filter_map(|file| stem_of(file)).collect();
-        stems.sort_unstable();
+        let before: BTreeSet<&str> = files.keys().filter_map(|file| stem_before(file)).collect();
+        let home = |stem: &str| Home {
+            within: place.within.clone(),
+            stem: stem.to_owned(),
+        };
+        let mut stems: BTreeSet<String> = shelf::homes(&place.within)
+            .into_iter()
+            .filter(|stem| home(stem).contract().is_file())
+            .collect();
+        stems.extend(before.iter().map(|stem| (*stem).to_owned()));
         for stem in stems {
-            let evidence = format!("{stem}{EVIDENCE}");
+            let home = home(&stem);
+            let before =
+                (before.contains(stem.as_str())).then(|| folder.join(format!("{stem}.json")));
+            let own = home.contract();
             all.push(File {
-                name: place.name(stem),
-                stem: stem.to_owned(),
-                path: folder.join(format!("{stem}.json")),
-                evidence: files.contains_key(&evidence).then(|| folder.join(evidence)),
-                within: place.within.clone(),
+                name: place.name(&stem),
+                path: match &before {
+                    Some(before) if !own.is_file() => before.clone(),
+                    _ => own,
+                },
+                home,
+                before,
                 place: index,
             });
         }
@@ -788,13 +906,33 @@ fn named(project: &Project) -> Vec<File> {
     all
 }
 
-/// The contract a file named `file` is, by the name it has within its
-/// folder; none for a file of evidence, and for what is no JSON.
-fn stem_of(file: &str) -> Option<&str> {
-    if file.ends_with(EVIDENCE) {
+/// The contract a file named `file` beside the contracts' folders was,
+/// before each had its own; none for one of evidence, and for what is no
+/// JSON.
+fn stem_before(file: &str) -> Option<&str> {
+    if file.ends_with(EVIDENCE_BEFORE) {
         return None;
     }
     file.strip_suffix(".json").filter(|stem| !stem.is_empty())
+}
+
+/// Adds the files of the contracts of `within`, the folder that holds
+/// `contracts`, as they are now to `sum`, but for their runs.
+pub(crate) fn stamp_all(sum: &mut Sha256, within: &Path) {
+    stamp(sum, &within.join(CONTRACTS), |_| true);
+    for stem in shelf::homes(within) {
+        stamp(sum, &within.join(CONTRACTS).join(stem), |_| true);
+    }
+}
+
+/// Adds the files of the contract of `home` to `sum`, and the one beside
+/// it that is not read.
+fn stamp_home(sum: &mut Sha256, home: &Home) {
+    stamp(sum, &home.folder(), |_| true);
+    stamp(sum, &home.within.join(CONTRACTS), |file| {
+        file.strip_suffix(EVIDENCE_BEFORE) == Some(&home.stem)
+            || stem_before(file) == Some(&home.stem)
+    });
 }
 
 /// A contract's file, read.
@@ -808,10 +946,7 @@ struct Read {
 /// Reads `named`, with every problem when it does not read: those of its
 /// text, and that of a `repository` it may not name.
 fn read(project: &Project, named: &File) -> Result<Read, Vec<String>> {
-    let text = std::fs::read_to_string(&named.path).map_err(|error| {
-        let file = named.path.file_name().unwrap_or_default().to_string_lossy();
-        vec![format!("{file}: {error}")]
-    })?;
+    let text = text_of(project, named)?;
     let table = read_text(project, named, &text)?;
     let pattern = Pattern::of(&text).transpose()?;
     Ok(Read {
@@ -819,6 +954,14 @@ fn read(project: &Project, named: &File) -> Result<Read, Vec<String>> {
         table,
         pattern,
     })
+}
+
+/// The text of `named`, which is read from its folder alone.
+fn text_of(project: &Project, named: &File) -> Result<String, Vec<String>> {
+    if let Some(why) = named.misplaced(project) {
+        return Err(vec![why]);
+    }
+    std::fs::read_to_string(&named.path).map_err(|error| vec![format!("{CONTRACT}: {error}")])
 }
 
 /// The table of the text `named` has.
@@ -864,9 +1007,9 @@ fn is_plain(project: &Project, named: &str) -> bool {
     one && folder.is_dir() && !folder.join(".git").exists()
 }
 
-/// The evidence beside `named`, of the contract `table`.
+/// The evidence file of `named`, of the contract `table`.
 fn evidence_of(named: &File, table: &table::Table) -> Evidence {
-    let Some(file) = &named.evidence else {
+    let Some(file) = named.evidence() else {
         return Evidence::Absent;
     };
     match std::fs::read_to_string(file) {

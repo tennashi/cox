@@ -98,6 +98,7 @@ pub mod repositories;
 pub mod schedule;
 pub mod scratch;
 pub mod settings;
+mod shelf;
 pub mod storage;
 pub mod telemetry;
 pub mod terminal;

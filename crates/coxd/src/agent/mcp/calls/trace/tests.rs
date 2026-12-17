@@ -252,15 +252,15 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
         .to_string()
     };
     for (file, text) in [
-        ("contracts/place-order.json", PLACE_ORDER),
-        ("traces/again.json", &run(false)),
-        ("traces/parted.json", &run(true)),
+        ("contracts/place-order/contract.json", PLACE_ORDER),
+        ("contracts/place-order/runs/again.json", &run(false)),
+        ("contracts/place-order/runs/parted.json", &run(true)),
     ] {
         std::fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
         std::fs::write(project.join(file), text).unwrap();
     }
 
-    let (again, _) = shown(&project, json!({ "trace": "again" })).await;
+    let (again, _) = shown(&project, json!({ "trace": "place-order/again" })).await;
     let again = again.unwrap();
     let said = "\nA run of the pattern Idempotent retry, of the contract place-order: The answer was \
          lost on the way, and the resend did the work again: 2 orders and 2 receipt emails.\n\
@@ -275,17 +275,17 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
     let others = "\nThis is a run of the code. The runs in which the same went wrong (The answer is \
                   lost on a connection that still looks open to orders-api):\n\
                   - Model: not run\n\
-                  - Code: non-conformant (`again`, shown), inconclusive (`parted`)";
+                  - Code: non-conformant (`place-order/again`, shown), inconclusive (`place-order/parted`)";
     assert!(again.ends_with(others), "{again}");
 
     // The property, and its scenario, each have a record of the break.
     let asked = crate::check::TraceAsked {
-        trace: "again".to_owned(),
+        trace: "place-order/again".to_owned(),
         history: Vec::new(),
         given: Vec::new(),
     };
     crate::check::trace(&project, &asked).unwrap();
-    let (checked, _) = shown(&project, json!({ "trace": "again" })).await;
+    let (checked, _) = shown(&project, json!({ "trace": "place-order/again" })).await;
     let checked = checked.unwrap();
     for id in [
         "no-duplicate-order",
@@ -295,7 +295,7 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
         assert!(checked.contains(&said), "{said:?} is not in:\n{checked}");
     }
 
-    let (parted, _) = shown(&project, json!({ "trace": "parted" })).await;
+    let (parted, _) = shown(&project, json!({ "trace": "place-order/parted" })).await;
     let parted = parted.unwrap();
     let said = "\nAt step 6 the server parts from the contract. By the contract, orders-api does the \
                 work here.";

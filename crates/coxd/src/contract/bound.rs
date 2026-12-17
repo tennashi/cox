@@ -1,20 +1,21 @@
-//! A contract as a check judges by it and writes into its evidence:
-//! found from the trace's place, read, hashed and measured, with the
-//! table kept behind it. It reads the contract and asks Git; it writes
-//! nothing: the door of `cox --check` writes what [`super::evidence::replaced`]
-//! answers.
+//! A contract as a check judges by it: found from the trace's place,
+//! read, hashed and measured, with the table kept behind it. It reads the
+//! contract and asks Git; it writes nothing: the door of `cox --check`
+//! writes what was found beside the trace, and a mutation's result into
+//! the evidence.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::evidence::{Baseline, New, Said};
+use super::evidence::{Baseline, New};
 use super::fresh::{self, Measured, Watch};
 use super::judge::{self, Given, Target, Unfit, Walk};
 use super::table::{Item, Table};
-use super::{EVIDENCE, FOLDER, File, Outcome, named, read_text};
+use super::{File, Outcome, named, read_text, text_of};
 use crate::named::Project;
 use crate::pattern::Pattern;
-use crate::trace::{Judged, Observed, sha256};
+use crate::shelf::Home;
+use crate::trace::{Judged, Observed, Recorded, sha256};
 
 /// A contract a check is to judge by.
 pub(crate) struct Bound {
@@ -26,11 +27,7 @@ pub(crate) struct Bound {
     pub evidence_file: String,
     /// The hash of the bytes it was read from.
     pub sha256: String,
-    stem: String,
-    /// The folder its `contracts` is in, and the repository that folder
-    /// is, if it is one.
-    within: PathBuf,
-    repository: Option<String>,
+    pub home: Home,
     table: Table,
     measured: Measured,
 }
@@ -82,15 +79,23 @@ pub(crate) fn path_named(
     file_named(&named(project), name, repository).map(|file| (file.path.clone(), file.name.clone()))
 }
 
+/// The folder of the contract a trace of a place of `repository` names
+/// `name`, if the project has one, and its name as `show_contract` takes
+/// it.
+pub(crate) fn home_named(
+    project: &Project,
+    name: &str,
+    repository: Option<&str>,
+) -> Option<(Home, String)> {
+    file_named(&named(project), name, repository).map(|file| (file.home.clone(), file.name.clone()))
+}
+
 /// A contract of a pattern, as what is made from its declaration alone
 /// needs it: a run's trace, the model, the test helper.
 pub(crate) struct OfPattern {
     /// As `show_contract` names it.
     pub name: String,
-    /// As a trace of its own place names it.
-    pub stem: String,
-    /// The folder its `contracts` is in.
-    pub within: PathBuf,
+    pub home: Home,
     pub pattern: Pattern,
 }
 
@@ -130,15 +135,13 @@ pub(crate) fn of_pattern(
             problems,
         })
     };
-    let text =
-        std::fs::read_to_string(&file.path).map_err(|error| unreadable(vec![error.to_string()]))?;
+    let text = text_of(project, file).map_err(unreadable)?;
     let Some(pattern) = Pattern::of(&text) else {
         return Err(Patternless::Plain { file: shown });
     };
     Ok(OfPattern {
         name: file.name.clone(),
-        stem: file.stem.clone(),
-        within: file.within.clone(),
+        home: file.home.clone(),
         pattern: pattern.map_err(unreadable)?,
     })
 }
@@ -165,79 +168,30 @@ pub(crate) fn bound(
         file: shown.clone(),
         problems,
     };
-    let text =
-        std::fs::read_to_string(&file.path).map_err(|error| unreadable(vec![error.to_string()]))?;
+    let text = text_of(project, file).map_err(unreadable)?;
     let table = read_text(project, file, &text).map_err(unreadable)?;
     let place = &project.places[file.place];
     let measured = Measured::of(project, place, &file.path, table.repository.as_deref());
-    let evidence = file
-        .within
-        .join(FOLDER)
-        .join(format!("{}{EVIDENCE}", file.stem));
     Ok(Bound {
         name: file.name.clone(),
-        evidence_file: project.shown(&evidence),
+        evidence_file: project.shown(&file.home.evidence()),
         file: shown,
         sha256: sha256(text.as_bytes()),
-        stem: file.stem.clone(),
-        within: file.within.clone(),
-        repository: place.repository.clone(),
+        home: file.home.clone(),
         table,
         measured,
     })
 }
 
 impl Bound {
-    /// The folder the contract and its evidence are in.
-    pub fn folder(&self) -> PathBuf {
-        self.within.join(FOLDER)
-    }
-
-    /// Its evidence's file, there or not.
-    pub fn evidence(&self) -> PathBuf {
-        self.folder().join(format!("{}{EVIDENCE}", self.stem))
-    }
-
     /// Its file as a check of a trace of the folder `within` names it:
     /// from that folder when the contract is of it too, so that a check
     /// in CI and one in Cox write the same, else from the project's.
     pub fn file_from(&self, within: &Path) -> String {
-        if self.within == within {
-            format!("{FOLDER}/{}.json", self.stem)
+        if self.home.within == within {
+            self.home.local()
         } else {
             self.file.clone()
-        }
-    }
-
-    /// `observed` as a record of this contract names it: by its name in
-    /// its `traces` when the contract is of the same place, else by its
-    /// name whole, as `show_trace` takes it from the project's folder.
-    ///
-    /// # Errors
-    ///
-    /// For a trace of the project's folder and a contract of a
-    /// repository: a repository's records name its own traces by their
-    /// names in its `traces`, which a trace of the project's folder has
-    /// too, so no name tells the two apart.
-    pub fn trace_named(&self, observed: &Observed) -> Result<String, String> {
-        if self.within == observed.within {
-            return Ok(observed.local.clone());
-        }
-        match (&self.repository, &observed.repository) {
-            (Some(repository), None) => Err(format!(
-                "the trace {} is of the project's folder, and the contract {} of the \
-                 repository {repository}, whose records name its own traces by their names in \
-                 its `traces`: a record could not tell this trace from \
-                 {}/traces/{}.json. Keep the trace in the repository's `traces`, or bind it to \
-                 a contract of the project's folder",
-                observed.name,
-                self.name,
-                self.file
-                    .rsplit_once("/contracts/")
-                    .map_or("", |(at, _)| at),
-                observed.local
-            )),
-            _ => Ok(observed.name.clone()),
         }
     }
 
@@ -290,23 +244,23 @@ impl Bound {
         invariants.map(|invariant| invariant.id.as_str()).collect()
     }
 
-    /// The records of what `walks` found, one a target, of the trace
-    /// the records name `trace`: each walk is of one binding of the
-    /// contract, with who it is of when the trace has several. A target
-    /// several bindings met has one record still, of the strictest of
-    /// their verdicts, which says whose each is: a rule kept for one
-    /// party and broken for another is broken.
-    pub fn records(&self, walks: &[(Option<&str>, &Walk)], stamp: &Stamp, trace: &str) -> Vec<New> {
-        let record = |target: &str, is: Judged, reason: String| New {
+    /// What it says of its invariant `id`.
+    pub fn invariant(&self, id: &str) -> Option<&str> {
+        let mut invariants = self.table.invariants.iter();
+        let invariant = invariants.find(|invariant| invariant.id == id)?;
+        Some(&invariant.says)
+    }
+
+    /// The records of what `walks` found, one a target: each walk is of
+    /// one binding of the contract, with who it is of when the trace has
+    /// several. A target several bindings met has one record still, of
+    /// the strictest of their verdicts, which says whose each is: a rule
+    /// kept for one party and broken for another is broken.
+    pub fn records(&self, walks: &[(Option<&str>, &Walk)]) -> Vec<Recorded> {
+        let record = |target: &str, verdict: Judged, reason: String| Recorded {
             target: target.to_owned(),
-            said: Said::Verdict(is),
-            failed: Vec::new(),
-            baseline: Baseline::NotTold,
-            diff: None,
-            trace: Some(trace.to_owned()),
-            commit: stamp.commit.clone(),
-            dirty: stamp.dirty,
-            reason: Some(reason),
+            verdict,
+            reason,
         };
         if let [(None, walk)] = walks {
             let targets = walk.targets.iter();
@@ -412,14 +366,12 @@ impl Bound {
         };
         Ok(New {
             target: id.to_owned(),
-            said: Said::Result(result),
+            result,
             failed,
             baseline,
             diff: diff.map(str::to_owned),
-            trace: None,
             commit: stamp.commit.clone(),
             dirty: stamp.dirty,
-            reason: None,
         })
     }
 }

@@ -7,13 +7,13 @@
 //! reads (see [`crate::contract`]): here they are still words.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::{Deserialize, Serialize};
 
 use super::checked::Hashed;
 use super::drawn::{BandKind, Belief, Held, Judged, Sheet, Verdict, unordered};
+use crate::shelf::Shelf;
 
 /// The `contract` key, as a trace's or a lens's file has it: one
 /// binding, or a list of them.
@@ -355,11 +355,12 @@ fn matches(pattern: &str, text: &str) -> bool {
 pub(crate) struct Observed {
     /// As `show_trace` names it.
     pub name: String,
-    /// As a record of its place's contract names it: without its
-    /// repository's name.
-    pub local: String,
-    /// The trace's file, and its lens's, each from [`Self::within`], with
-    /// the hash of the bytes read.
+    /// Its file's name without what it ends in, and the folder it is in:
+    /// its binding's contract is looked for in that folder's place first.
+    pub stem: String,
+    pub shelf: Shelf,
+    /// The trace's file, and its lens's, each from the folder that holds
+    /// `contracts`, with the hash of the bytes read.
     pub files: Vec<Hashed>,
     pub binding: Binding,
     /// The trace has other bindings too: this is one asking party of
@@ -387,10 +388,6 @@ pub(crate) struct Observed {
     pub judges: Judges,
     /// ITF's `#meta.status`, as Quint wrote it.
     pub status: Option<String>,
-    /// The folder that holds its `traces`, and its repository, if any:
-    /// where its binding's contract is looked for first.
-    pub within: PathBuf,
-    pub repository: Option<String>,
 }
 
 /// What of a run is judged by its contract.

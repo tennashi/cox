@@ -31,21 +31,24 @@ pub(super) fn tool() -> Value {
             timeline: each step as a column, the true state of the facts it is about, what \
             each actor believes of them meanwhile (agreeing, differing, pending or unknown, \
             with deadlines), the messages between them, those lost marked ✕, and the verdict \
-            if the trace says one. A trace is a file of `traces` in the project's folder or a \
-            repository's: Cox's own form, `<name>.json`, which you write from a test's log or \
-            a history, or ITF as Quint or Apalache write it, `<name>.itf.json`, drawn as lanes \
-            through a lens, `<name>.lens.json`. Answers what is at the step shown, the \
+            if the trace says one. A trace is a run of one contract, a file of \
+            `contracts/<contract>/runs/` (`model/` for a run of its model), or any other, a \
+            file of `traces` in the project's folder or a repository's. It is Cox's own \
+            form, `<name>.json`, which you write from a test's log or a history, or ITF as \
+            Quint or Apalache write it, `<name>.itf.json`, drawn as lanes through a lens, \
+            `<name>.lens.json`. Answers what is at the step shown, the \
             marked steps, and what a check of the trace against its contract found \
-            (`check_trace` makes one); for a trace that does not read, its problems and how one is \
+            (`check_contract` makes one); for a trace that does not read, its problems and how one is \
             written, which a name the project has no trace of answers too.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "trace": {
                     "type": "string",
-                    "description": "The trace's name: its file in `traces` without `.json` or \
-                        `.itf.json`, after its repository's name and `/` for a repository's, \
-                        as `app/order`.",
+                    "description": "The trace's name: its file's without `.json` or `.itf.json`, \
+                        after its contract's and `/` for a run of one, as `order/normal` or \
+                        `order/model/no-duplicate-order.normal`, and all of it after its \
+                        repository's and `/` for a repository's, as `app/order/normal`.",
                 },
                 "step": {
                     "type": ["integer", "string"],
@@ -420,12 +423,12 @@ fn checked(check: &Check) -> String {
             };
             write!(
                 text,
-                " Out of date: {changed} changed since. Check it again with `check_trace`."
+                " Out of date: {changed} changed since. Check it again with `check_contract`."
             )
         }
         Stands::Unknown { why } => write!(
             text,
-            " Whether it still stands cannot be told: {why}. Check it again with `check_trace`."
+            " Whether it still stands cannot be told: {why}. Check it again with `check_contract`."
         ),
     };
     for of in &check.bindings {

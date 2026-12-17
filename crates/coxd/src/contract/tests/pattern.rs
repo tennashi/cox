@@ -47,27 +47,27 @@ pub(super) fn keyed() -> String {
 /// but for those `left` out; each run is checked.
 pub(super) fn built(contract: &str, behaves: &str, left: &[&str]) -> Project {
     let project = Project::with(&[
-        ("contracts/place-order.json", contract),
+        ("contracts/place-order/contract.json", contract),
         ("src/orders/service.ts", &"a line\n".repeat(50)),
         ("src/orders/rules.ts", "keeps: 30 s\nreplays: undelivered\n"),
     ]);
     project.init("");
     project.commit("");
     for (name, run) in of_model(contract) {
-        project.write(&format!("traces/{name}.json"), &run);
+        project.write(&format!("contracts/place-order/model/{name}.json"), &run);
     }
     for (name, run) in of_code(contract, behaves) {
         if !left.contains(&name.as_str()) {
-            project.write(&format!("traces/{name}.json"), &run);
+            project.write(&format!("contracts/place-order/runs/{name}.json"), &run);
             check(&project, &name);
         }
     }
     project
 }
 
-pub(super) fn check(project: &Project, trace: &str) {
+pub(super) fn check(project: &Project, run: &str) {
     let asked = crate::check::TraceAsked {
-        trace: trace.to_owned(),
+        trace: format!("place-order/{run}"),
         history: Vec::new(),
         given: Vec::new(),
     };
@@ -131,12 +131,12 @@ fn a_design_that_breaks_and_code_that_follows_it_are_broken_by_the_rules() {
     let because = silent.because.unwrap();
     assert_eq!(because.vars, ["server.dedup.when"]);
     assert!(!because.parts);
-    assert_eq!(silent.runs[0].trace, "answer-lost-silent");
+    assert_eq!(silent.runs[0].trace, "place-order/answer-lost-silent");
     assert_eq!(silent.rules, Judged::NonConformant);
     assert_eq!(
         silent.model,
         crate::pattern::Model::Breaks {
-            trace: "place-order-model-no-duplicate-order-answer-lost-silent".to_owned()
+            trace: "place-order/model/no-duplicate-order.answer-lost-silent".to_owned()
         }
     );
 }
@@ -192,7 +192,7 @@ fn code_that_parts_from_the_rules_is_to_be_changed_where_it_breaks_and_decided_w
 
 #[test]
 fn rules_that_break_a_property_break_it_with_nothing_run() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
     let silent = scenario(&project, "no-duplicate-order.answer-lost-silent");
     assert_eq!(silent.status, Status::Broken);
     assert_eq!(silent.runs, []);
@@ -236,7 +236,7 @@ fn a_run_verifies_once_it_is_checked_and_no_longer_once_the_code_changed() {
         .find(|(name, _)| name == "request-lost")
         .unwrap();
     project.write(
-        "traces/by-hand.json",
+        "contracts/place-order/runs/by-hand.json",
         &edited(run, |run| {
             run["about"]["source"] = json!("hand");
         }),
@@ -244,7 +244,7 @@ fn a_run_verifies_once_it_is_checked_and_no_longer_once_the_code_changed() {
     let found = scenario(&project, target);
     assert_eq!(found.status, Status::Partial, "a run by hand shows nothing");
 
-    project.write("traces/request-lost.json", run);
+    project.write("contracts/place-order/runs/request-lost.json", run);
     let found = scenario(&project, target);
     assert_eq!(found.status, Status::Partial);
     check(&project, "request-lost");
@@ -263,7 +263,10 @@ fn a_run_stays_verified_while_the_contract_as_it_is_now_finds_the_same_of_it() {
     let project = built(&keyed(), &keyed(), &[]);
     let before = project.drawn("place-order");
     let edit = |change: &dyn Fn(&mut Value)| {
-        project.write("contracts/place-order.json", &edited(&keyed(), change));
+        project.write(
+            "contracts/place-order/contract.json",
+            &edited(&keyed(), change),
+        );
     };
     edit(&|contract| {
         contract["about"] = json!("Said in other words.");
@@ -279,7 +282,7 @@ fn a_run_stays_verified_while_the_contract_as_it_is_now_finds_the_same_of_it() {
         ]
     );
     assert_eq!(now.headline.says, before.headline.says);
-    let of_its_check = || match crate::trace::told(&project.0, "normal", None) {
+    let of_its_check = || match crate::trace::told(&project.0, "place-order/normal", None) {
         crate::trace::Told::Drawn { trace, .. } => trace.check.unwrap().stands,
         other => panic!("{other:?}"),
     };
@@ -336,7 +339,7 @@ fn a_break_outside_the_scenarios_of_a_property_is_not_lost() {
             }
         }
     });
-    project.write("traces/rolled-back.json", &rolled_back);
+    project.write("contracts/place-order/runs/rolled-back.json", &rolled_back);
     check(&project, "rolled-back");
     assert_eq!(
         standing(&project),
@@ -391,7 +394,7 @@ fn writes_that_are_not_one_transaction_break_what_is_to_match() {
         ],
     });
     project.write(
-        "traces/place-order-model-no-duplicate-order.json",
+        "contracts/place-order/model/no-duplicate-order.json",
         &run.to_string(),
     );
     let found = &properties(&project)[0];
@@ -407,7 +410,7 @@ fn writes_that_are_not_one_transaction_break_what_is_to_match() {
 
 #[test]
 fn a_pattern_s_contract_is_its_properties_and_their_scenarios_and_has_no_table() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
     let contract = project.drawn("place-order");
     assert_eq!(contract.title.as_str(), "Place an order, and send it again");
     assert_eq!(contract.summary.cells.all, 0);
@@ -578,7 +581,7 @@ fn the_code_a_contract_rests_on_in_another_repository_is_held_to_its_text_alone(
     let with_text = rests(json!({ "code": format!("{send}:1"), "has": "10_000" }));
     let without = rests(json!({ "code": format!("{send}:1") }));
     let project = Project::with(&[
-        ("contracts/place-order.json", &without),
+        ("contracts/place-order/contract.json", &without),
         (
             "directories/shop/src/orders/service.ts",
             &"a line\n".repeat(50),
@@ -616,7 +619,7 @@ fn the_code_a_contract_rests_on_in_another_repository_is_held_to_its_text_alone(
         ]
     );
 
-    project.write("contracts/place-order.json", &with_text);
+    project.write("contracts/place-order/contract.json", &with_text);
     assert_eq!(watch("client.timeout"), Some(Watched::ByText));
     assert_eq!(says(), Vec::<String>::new());
 
@@ -643,7 +646,7 @@ fn the_code_a_contract_rests_on_is_read_in_the_project_alone() {
             json!({ "is": "undelivered_only", "at": { "code": "src/rules.ts:1-2", "has": "replays" } }),
         )],
     );
-    let project = Project::with(&[("contracts/place-order.json", &contract)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", &contract)]);
     let elsewhere = TempDir::new();
     std::fs::write(elsewhere.join("rules.ts"), "replays: undelivered\nsecret\n").unwrap();
     let rules = project.0.join("src/rules.ts");
@@ -689,7 +692,7 @@ fn a_change_of_code_that_is_not_watched_is_told() {
     let at = json!({ "is": "10s", "at": { "code": "shop/send.ts:1", "has": "10_000" } });
     let contract = turned(PLACE_ORDER, &[("/world/client/timeout", at)]);
     let project = Project::with(&[
-        ("contracts/place-order.json", &contract),
+        ("contracts/place-order/contract.json", &contract),
         ("shop/send.ts", "timeout: 10_000\n"),
     ]);
     let before = project.tag("place-order");
@@ -717,7 +720,7 @@ fn every_problem_of_a_pattern_s_contract_is_told_at_once_with_its_place() {
         world["server"].as_object_mut().unwrap().remove("same_tx");
         contract["grounding"]["inputs"][0]["stands_for"] = json!("weather");
     });
-    let project = Project::with(&[("contracts/place-order.json", &wrong)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", &wrong)]);
     assert_eq!(
         project.problems("place-order"),
         [
@@ -785,8 +788,10 @@ fn switches_that_cannot_be_together_are_a_problem() {
              `resend-late`, `same-again`, `other-terminal`",
         ),
     ] {
-        let project =
-            Project::with(&[("contracts/place-order.json", &turned(PLACE_ORDER, &turns))]);
+        let project = Project::with(&[(
+            "contracts/place-order/contract.json",
+            &turned(PLACE_ORDER, &turns),
+        )]);
         assert_eq!(project.problems("place-order"), [problem]);
     }
     // With nothing sent again, how soon the answer is forgotten is no
@@ -800,7 +805,7 @@ fn switches_that_cannot_be_together_are_a_problem() {
             ("/mutations", json!([])),
         ],
     );
-    Project::with(&[("contracts/place-order.json", &never)]).drawn("place-order");
+    Project::with(&[("contracts/place-order/contract.json", &never)]).drawn("place-order");
 }
 
 #[test]
@@ -814,7 +819,7 @@ fn the_form_before_this_one_is_refused_with_where_each_key_goes() {
         "effects": [{ "id": "order", "effect": "commit" }],
         "faults": ["request_lost", "resend_late"],
     });
-    let project = Project::with(&[("contracts/place-order.json", &old.to_string())]);
+    let project = Project::with(&[("contracts/place-order/contract.json", &old.to_string())]);
     assert_eq!(
         project.problems("place-order"),
         [
@@ -849,7 +854,7 @@ fn what_a_contract_of_a_pattern_does_not_have_is_a_problem() {
                 contract[key] = value.clone();
             }
         });
-        let project = Project::with(&[("contracts/place-order.json", &text)]);
+        let project = Project::with(&[("contracts/place-order/contract.json", &text)]);
         let problems = project.problems("place-order");
         assert!(
             problems.len() == 1 && problems[0].starts_with(problem),
@@ -864,7 +869,7 @@ fn what_a_contract_of_a_pattern_does_not_have_is_a_problem() {
 #[test]
 fn a_record_of_a_property_is_stale_once_what_it_asks_changed() {
     let project = Project::with(&[
-        ("contracts/place-order.json", PLACE_ORDER),
+        ("contracts/place-order/contract.json", PLACE_ORDER),
         ("src/orders/service.ts", "export const place = 1;\n"),
     ]);
     project.init("");
@@ -872,14 +877,14 @@ fn a_record_of_a_property_is_stale_once_what_it_asks_changed() {
     let of =
         |id: &str| json!({ "for": id, "verdict": "conformant", "commit": commit, "test": "a" });
     project.write(
-        "contracts/place-order.evidence.json",
+        "contracts/place-order/evidence.json",
         &json!({ "records": [
             of("no-duplicate-order"), of("no-duplicate-order.resend-late"), of("order-and-receipt-match"),
         ] })
         .to_string(),
     );
     let stale = |text: &str| -> Vec<String> {
-        project.write("contracts/place-order.json", text);
+        project.write("contracts/place-order/contract.json", text);
         let contract = project.drawn("place-order");
         let invariants = contract.invariants.iter();
         let stale = invariants.filter(|one| {

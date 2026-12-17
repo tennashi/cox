@@ -239,6 +239,7 @@ function files(why) {
 const WHYS = {
   changed: (why) => el("li", "", "Changed since its commit: ", files(why)),
   uncommitted: (why) => el("li", "", "Changed and not committed: ", files(why)),
+  another: () => el("li", "", "Its trace changed since it was checked: check it again."),
   rewritten: () => el("li", "", "The contract no longer says its target as it did at its commit."),
 };
 

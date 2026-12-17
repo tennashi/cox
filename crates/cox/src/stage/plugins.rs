@@ -1040,18 +1040,20 @@ mod tests {
     #[test]
     fn the_contracts_of_the_project_are_told_as_listed_and_one_as_named() {
         let root = TempDir::new();
-        std::fs::create_dir_all(root.join("contracts")).unwrap();
+        for folder in ["contracts/my order", "contracts/broken"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
         std::fs::write(
-            root.join("contracts/my order.json"),
+            root.join("contracts/my order/contract.json"),
             include_str!("../../../coxd/src/contract/fixtures/order.json"),
         )
         .unwrap();
         std::fs::write(
-            root.join("contracts/my order.evidence.json"),
+            root.join("contracts/my order/evidence.json"),
             include_str!("../../../coxd/src/contract/fixtures/order.evidence.json"),
         )
         .unwrap();
-        std::fs::write(root.join("contracts/broken.json"), "{").unwrap();
+        std::fs::write(root.join("contracts/broken/contract.json"), "{").unwrap();
         let serve = Plugins::new(root.to_path_buf()).serve();
         let asked = |url: &str| {
             serve(url, Asker::Anyone).map(|resource| {
@@ -1073,7 +1075,7 @@ mod tests {
         assert_eq!(listed["contracts"][1]["title"], "Place an order");
         assert_eq!(
             listed["contracts"][1]["evidence"],
-            "contracts/my order.evidence.json"
+            "contracts/my order/evidence.json"
         );
         let tag = listed["tag"].as_str().unwrap();
         let same = asked(&format!("cox://api/contract?seen={tag}")).unwrap();
@@ -1082,7 +1084,7 @@ mod tests {
 
         let told = asked("cox://api/contract/my%20order").unwrap();
         assert_eq!(told["state"], "drawn");
-        assert_eq!(told["file"], "contracts/my order.json");
+        assert_eq!(told["file"], "contracts/my order/contract.json");
         assert_eq!(told["contract"]["summary"]["cells"]["all"], 72);
         // What is for the caller alone is no part of what the page reads.
         assert_eq!(told.get("map_wanted"), None);
@@ -1104,7 +1106,7 @@ mod tests {
         coxd::storage::keep_on_this_thread(Some(kept.to_path_buf()));
         for (file, text) in [
             (
-                "contracts/order.json",
+                "contracts/order/contract.json",
                 include_str!("../../../coxd/src/contract/fixtures/order.json"),
             ),
             (

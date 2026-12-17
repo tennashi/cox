@@ -1256,12 +1256,19 @@ impl<'w> Walking<'w> {
                         (verdict.is, verdict.at, says)
                     }
                 };
+                let of = match from {
+                    GivenFrom::Holds | GivenFrom::Violates => {
+                        Some(self.table.invariants[*invariant].says.clone())
+                    }
+                    GivenFrom::Verdict => None,
+                };
                 Some(GivenJudged {
                     invariant: id.clone(),
                     is,
                     from: *from,
                     at,
                     says,
+                    of,
                 })
             })
             .collect()

@@ -9,9 +9,9 @@ const HISTORY: &str = include_str!("../../trace/fixtures/two-clients.jsonl");
 /// The order contract and the two traces of two clients.
 fn two() -> Project {
     Project::with(&[
-        ("contracts/order.json", CONTRACT),
-        ("traces/two-clients.json", TWO),
-        ("traces/two-clients-unkept.json", UNKEPT),
+        ("contracts/order/contract.json", CONTRACT),
+        ("contracts/order/runs/two-clients.json", TWO),
+        ("contracts/order/runs/two-clients-unkept.json", UNKEPT),
         ("target/histories/two-clients.jsonl", HISTORY),
     ])
 }
@@ -21,7 +21,7 @@ fn args(line: &str) -> Vec<String> {
 }
 
 fn several(project: &Project, trace: &str) -> CheckOfSeveral {
-    let file = project.0.join(format!("traces/{trace}.check.json"));
+    let file = project.0.join(Project::check_of(trace));
     match crate::trace::check_before(&file) {
         Some(Written::Several(check)) => check,
         other => panic!("{trace} has no check of several bindings: {other:?}"),
@@ -31,13 +31,13 @@ fn several(project: &Project, trace: &str) -> CheckOfSeveral {
 #[test]
 fn a_trace_of_two_clients_is_checked_for_each_and_says_what_it_found_for_each() {
     let project = two();
-    let ran = cli::Program::COX.ran(&project.0, &args("two-clients"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/two-clients"));
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
             0,
             "\
-two-clients through 2 bindings: conformant
+order/two-clients through 2 bindings: conformant
   2 bindings were checked, each conformant.
 client-a against the contract order: conformant
   1 item of the contract was exercised, as it says.
@@ -45,8 +45,7 @@ client-a against the contract order: conformant
 client-b against the contract order: conformant
   1 item of the contract was exercised, as it says.
   steps 4–6  place-new  conformant  absent/none on place → placed/placed
-wrote contracts/order.evidence.json: 1 record of cox check for two-clients (1 new)
-wrote traces/two-clients.check.json
+wrote contracts/order/runs/two-clients.check.json
 ",
             ""
         )
@@ -54,7 +53,7 @@ wrote traces/two-clients.check.json
 
     // The file says the trace's verdict, then what was found through
     // each binding, with the contract each was judged by.
-    let check = several(&project, "two-clients");
+    let check = several(&project, "order/two-clients");
     assert_eq!(check.verdict.is, Judged::Conformant);
     assert_eq!(check.trace.len(), 1);
     let through: Vec<_> = check
@@ -72,7 +71,7 @@ wrote traces/two-clients.check.json
         .collect();
     let order = Against {
         name: "order".to_owned(),
-        file: "contracts/order.json".to_owned(),
+        file: "contracts/order/contract.json".to_owned(),
         sha256: crate::trace::sha256(CONTRACT.as_bytes()),
     };
     assert_eq!(
@@ -88,43 +87,40 @@ wrote traces/two-clients.check.json
             (order, "order-k2", "client-b", Judged::Conformant, [4, 6]),
         ]
     );
-    let text = project.text("traces/two-clients.check.json");
+    let text = project.text("contracts/order/runs/two-clients.check.json");
     assert!(
         text.starts_with("{\n  \"trace\": [\n") && text.contains("\n  \"bindings\": [\n"),
         "{text}"
     );
 
-    // One record a rule, which says whose each request was. The same
-    // check again, from the door, keeps when the first ran.
-    project.check(&of("two-clients"), NOW).unwrap();
-    let records = project.records();
-    let [record] = records.as_slice() else {
-        panic!("one record, of the one rule: {records:?}");
-    };
-    assert!(
-        record.starts_with(
-            r#"{ "for": "place-new", "verdict": "conformant", "trace": "two-clients", "at": ""#
-        ),
-        "{record}"
-    );
-    assert!(
-        record.ends_with(
-            r#""by": "cox check", "reason": "client-a: POST /orders at step 1 in absent/none; client-a learns at step 3: placed/placed, as the rule expects. client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: placed/placed, as the rule expects." }"#
-        ),
-        "{record}"
+    // One record a rule, which says whose each request was.
+    let found = project.found("order/two-clients").remove(0);
+    assert_eq!(
+        found.records,
+        [record(
+            "place-new",
+            Judged::Conformant,
+            "client-a: POST /orders at step 1 in absent/none; client-a learns at step 3: \
+             placed/placed, as the rule expects. client-b: POST /orders at step 4 in absent/none; \
+             client-b learns at step 6: placed/placed, as the rule expects."
+        )]
     );
 }
 
 #[test]
 fn the_same_check_of_two_clients_again_changes_no_file() {
     let project = two();
-    for trace in ["two-clients", "two-clients-unkept"] {
+    for trace in ["order/two-clients", "order/two-clients-unkept"] {
         project.checked(&of(trace));
     }
-    let asked = history("two-taken", &["target/histories/two-clients.jsonl"]);
+    let asked = history("order/two-taken", &["target/histories/two-clients.jsonl"]);
     project.checked(&asked);
     let before = project.files();
-    for asked in [of("two-clients"), of("two-clients-unkept"), asked] {
+    for asked in [
+        of("order/two-clients"),
+        of("order/two-clients-unkept"),
+        asked,
+    ] {
         let again = project.check(&asked, LATER).unwrap();
         assert!(again.wrote.iter().all(|wrote| !wrote.changed), "{again}");
     }
@@ -134,9 +130,9 @@ fn the_same_check_of_two_clients_again_changes_no_file() {
 #[test]
 fn a_rule_kept_for_one_client_and_broken_for_the_other_is_broken_and_says_for_whom() {
     let project = two();
-    let ran = cli::Program::COX.ran(&project.0, &args("two-clients-unkept"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/two-clients-unkept"));
     assert_eq!(ran.status, 1, "{}{}", ran.out, ran.err);
-    let checked = project.checked(&of("two-clients-unkept"));
+    let checked = project.checked(&of("order/two-clients-unkept"));
     assert_eq!(
         (checked.verdict, checked.at, checked.contracts.as_slice()),
         (Judged::NonConformant, Some(6), &["order".to_owned()][..])
@@ -144,7 +140,7 @@ fn a_rule_kept_for_one_client_and_broken_for_the_other_is_broken_and_says_for_wh
     assert_eq!(
         checked.to_string(),
         "\
-two-clients-unkept through 2 bindings: non_conformant at step 6
+order/two-clients-unkept through 2 bindings: non_conformant at step 6
   client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
 client-a against the contract order: conformant
   1 item of the contract was exercised, as it says.
@@ -152,25 +148,18 @@ client-a against the contract order: conformant
 client-b against the contract order: non_conformant at step 6
   POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
   steps 4–6  place-new  non_conformant  absent/none on place → absent/placed: the rule leads to placed/placed
-contracts/order.evidence.json is as it was: 1 record of cox check for two-clients-unkept
-traces/two-clients-unkept.check.json is as it was
+contracts/order/runs/two-clients-unkept.check.json is as it was
 "
     );
-    let records = project.records();
-    let [record] = records.as_slice() else {
-        panic!("one record, of the one rule: {records:?}");
-    };
-    assert!(
-        record.starts_with(
-            r#"{ "for": "place-new", "verdict": "non_conformant", "trace": "two-clients-unkept", "#
-        ),
-        "{record}"
-    );
-    assert!(
-        record.ends_with(
-            r#""reason": "client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed. client-a: conformant." }"#
-        ),
-        "{record}"
+    let found = project.found("order/two-clients-unkept").remove(0);
+    assert_eq!(
+        found.records,
+        [record(
+            "place-new",
+            Judged::NonConformant,
+            "client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: \
+             absent/placed, where the rule expects placed/placed. client-a: conformant."
+        )]
     );
 }
 
@@ -179,8 +168,8 @@ traces/two-clients-unkept.check.json is as it was
 #[test]
 fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_finding_is() {
     let project = two();
-    project.checked(&of("two-clients-unkept"));
-    let trace = project.drawn("two-clients-unkept");
+    project.checked(&of("order/two-clients-unkept"));
+    let trace = project.drawn("order/two-clients-unkept");
     let told = trace.check.clone().unwrap();
     assert_eq!(
         (told.stands.clone(), told.contract.clone(), told.is, told.at),
@@ -253,7 +242,7 @@ fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_findin
         crate::trace::Traces::Listed(listing) => listing
             .traces
             .into_iter()
-            .find(|listed| listed.name == "two-clients-unkept")
+            .find(|listed| listed.name == "order/two-clients-unkept")
             .map(|listed| listed.glance),
         crate::trace::Traces::Same { .. } => None,
     };
@@ -266,13 +255,13 @@ fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_findin
 #[test]
 fn a_history_of_two_clients_is_taken_in_and_checked_for_each() {
     let project = two();
-    let asked = history("two-taken", &["target/histories/two-clients.jsonl"]);
+    let asked = history("order/two-taken", &["target/histories/two-clients.jsonl"]);
     let checked = project.checked(&asked);
     assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
-    let taken = project.text("traces/two-taken.json");
+    let taken = project.text("contracts/order/runs/two-taken.json");
     let said: serde_json::Value = serde_json::from_str(&taken).unwrap();
     assert_eq!(said["contract"].as_array().map(Vec::len), Some(2));
-    let check = several(&project, "two-taken");
+    let check = several(&project, "order/two-taken");
     let parties: Vec<_> = check
         .bindings
         .iter()
@@ -295,9 +284,9 @@ fn one_asks() -> String {
 #[test]
 fn a_bound_party_that_asks_nothing_leaves_the_whole_check_inconclusive() {
     let project = two();
-    project.write("traces/one-asks.json", &one_asks());
+    project.write("contracts/order/runs/one-asks.json", &one_asks());
     // Whatever is given of an invariant, which is no party's.
-    for line in ["one-asks", "one-asks --holds one-order-per-key"] {
+    for line in ["order/one-asks", "order/one-asks --holds one-order-per-key"] {
         let ran = cli::Program::COX.ran(&project.0, &args(line));
         assert_eq!(ran.status, 3, "{line}: {}{}", ran.out, ran.err);
         // The party is named once, and its reason said once under the
@@ -305,7 +294,7 @@ fn a_bound_party_that_asks_nothing_leaves_the_whole_check_inconclusive() {
         assert!(
             ran.out.starts_with(
                 "\
-one-asks through 2 bindings: inconclusive
+order/one-asks through 2 bindings: inconclusive
   client-b sends no request: nothing of the contract happened for it in the trace
 client-a against the contract order: conformant
 "
@@ -325,29 +314,19 @@ client-a against the contract order: conformant
         );
     }
     // What client-a showed is recorded, and what was given, once.
-    let records = project.records();
-    let said: Vec<_> = records
-        .iter()
-        .map(|record| {
-            let said: serde_json::Value = serde_json::from_str(record).unwrap();
-            let text = |key: &str| said[key].as_str().unwrap().to_owned();
-            (text("for"), text("verdict"), text("reason"))
-        })
-        .collect();
     assert_eq!(
-        said,
+        project.found("order/one-asks").remove(0).records,
         [
-            (
-                "place-new".to_owned(),
-                "conformant".to_owned(),
+            record(
+                "place-new",
+                Judged::Conformant,
                 "client-a: POST /orders at step 1 in absent/none; client-a learns at step 3: \
                  placed/placed, as the rule expects."
-                    .to_owned()
             ),
-            (
-                "one-order-per-key".to_owned(),
-                "conformant".to_owned(),
-                "one-order-per-key holds, as given.".to_owned()
+            record(
+                "one-order-per-key",
+                Judged::Conformant,
+                "one-order-per-key holds, as given."
             ),
         ]
     );
@@ -365,9 +344,9 @@ fn a_list_one_binding_of_which_does_not_fit_is_refused_whole_with_where_it_is() 
     let project = two();
     let before = project.files();
     let refused = |text: String| {
-        project.write("traces/two-clients.json", &text);
-        let ran = cli::Program::COX.ran(&project.0, &args("two-clients"));
-        project.write("traces/two-clients.json", TWO);
+        project.write("contracts/order/runs/two-clients.json", &text);
+        let ran = cli::Program::COX.ran(&project.0, &args("order/two-clients"));
+        project.write("contracts/order/runs/two-clients.json", TWO);
         assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{}", ran.err);
         ran.err
     };
@@ -389,7 +368,7 @@ fn a_list_one_binding_of_which_does_not_fit_is_refused_whole_with_where_it_is() 
     assert!(
         err.starts_with(
             "\
-cox: traces/two-clients.json does not bind the trace to a contract:
+cox: contracts/order/runs/two-clients.json does not bind the trace to a contract:
 - contract[1].view.none: `nothing` is no view of the contract; it has: none, unknown, placed, cancelled
 - contract[1].events.refund: the contract has no event `refund`; it has: place, query, retry, cancel, lost-request, lost-answer
 "
@@ -404,7 +383,7 @@ cox: traces/two-clients.json does not bind the trace to a contract:
     assert!(
         err.starts_with(
             "\
-cox: traces/two-clients.json does not read:
+cox: contracts/order/runs/two-clients.json does not read:
 - contract[1].view.of: no actor `client-c`
 "
         ),
@@ -417,7 +396,7 @@ cox: traces/two-clients.json does not read:
     assert!(
         err.starts_with(
             "\
-cox: traces/two-clients.json does not read:
+cox: contracts/order/runs/two-clients.json does not read:
 - contract[1]: the contract, the fact and the party of contract[0] again: a binding is one party's view of one fact by one contract
 "
         ),
@@ -428,7 +407,7 @@ cox: traces/two-clients.json does not read:
     assert!(
         err.starts_with(
             "\
-cox: traces/two-clients.json does not read:
+cox: contracts/order/runs/two-clients.json does not read:
 - contract: a list of bindings has one at least
 "
         ),
@@ -452,9 +431,9 @@ cox: traces/two-clients.json does not read:
 
 /// The two clients, the second bound to a contract `refund` that has the
 /// order contract's ids.
-fn two_contracts() -> Project {
+pub(super) fn two_contracts() -> Project {
     let project = two();
-    project.write("contracts/refund.json", CONTRACT);
+    project.write("contracts/refund/contract.json", CONTRACT);
     project.write(
         "traces/two-clients.json",
         &rebound(|bindings| bindings[1]["name"] = "refund".into()),
@@ -498,39 +477,33 @@ cox: what is asked does not fit the contract:
     );
     assert_eq!(ran.status, 1, "{}{}", ran.out, ran.err);
     assert!(
-        ran.out.ends_with(
-            "\
-wrote contracts/order.evidence.json: 2 records of cox check for two-clients (2 new)
-wrote contracts/refund.evidence.json: 2 records of cox check for two-clients (2 new)
-wrote traces/two-clients.check.json
-"
-        ),
+        ran.out.ends_with("\nwrote traces/two-clients.check.json\n"),
         "{}",
         ran.out
     );
-    let targets = |file: &str| -> Vec<(String, String)> {
-        let said: serde_json::Value = serde_json::from_str(&project.text(file)).unwrap();
-        let records = said["records"].as_array().unwrap().iter();
+    let found = project.found("two-clients");
+    let targets = |at: usize| -> Vec<(&str, Judged)> {
+        let records = found[at].records.iter();
         records
-            .map(|record| {
-                let text = |key: &str| record[key].as_str().unwrap().to_owned();
-                (text("for"), text("verdict"))
-            })
+            .map(|record| (record.target.as_str(), record.verdict))
             .collect()
     };
-    let said = |target: &str, verdict: &str| (target.to_owned(), verdict.to_owned());
     assert_eq!(
-        targets("contracts/order.evidence.json"),
+        [found[0].contract.as_str(), found[1].contract.as_str()],
+        ["order", "refund"]
+    );
+    assert_eq!(
+        targets(0),
         [
-            said("place-new", "conformant"),
-            said("retry-answers-the-first", "conformant")
+            ("place-new", Judged::Conformant),
+            ("retry-answers-the-first", Judged::Conformant)
         ]
     );
     assert_eq!(
-        targets("contracts/refund.evidence.json"),
+        targets(1),
         [
-            said("place-new", "conformant"),
-            said("one-order-per-key", "non_conformant")
+            ("place-new", Judged::Conformant),
+            ("one-order-per-key", Judged::NonConformant)
         ]
     );
     let check = several(&project, "two-clients");
@@ -542,58 +515,33 @@ wrote traces/two-clients.check.json
     assert_eq!(
         contracts,
         [
-            ("contracts/order.json", Judged::Conformant),
-            ("contracts/refund.json", Judged::NonConformant)
+            ("contracts/order/contract.json", Judged::Conformant),
+            ("contracts/refund/contract.json", Judged::NonConformant)
         ]
     );
 }
 
 #[test]
-fn a_binding_taken_to_another_contract_leaves_no_record_with_the_one_it_left() {
+fn a_contract_the_trace_is_bound_to_no_more_is_told_nothing_of_it() {
     let project = two_contracts();
     project.checked(&of("two-clients"));
-    assert!(
-        project
-            .text("contracts/refund.evidence.json")
-            .contains("two-clients")
-    );
+    let counted = |contract: &str| standing_of(&project, contract).0;
+    assert_eq!((counted("order"), counted("refund")), (1, 1));
 
-    project.write("traces/two-clients.json", TWO);
+    // Taken to a third, it is evidence of that one, and the one it left
+    // has none of it.
+    project.write("contracts/returns/contract.json", CONTRACT);
+    project.write(
+        "traces/two-clients.json",
+        &rebound(|bindings| bindings[1]["name"] = "returns".into()),
+    );
     let checked = project.checked(&of("two-clients"));
     assert_eq!(
         checked.wrote,
-        [
-            wrote(
-                "contracts/refund.evidence.json",
-                true,
-                Some(("two-clients", 0, 0))
-            ),
-            wrote(
-                "contracts/order.evidence.json",
-                true,
-                Some(("two-clients", 1, 1))
-            ),
-            wrote("traces/two-clients.check.json", true, None),
-        ]
+        [wrote("traces/two-clients.check.json", true)]
     );
-    assert_eq!(
-        project.text("contracts/refund.evidence.json"),
-        "{\n  \"records\": []\n}\n"
-    );
-
-    // Bound once again, its check's file is a trace's bound once, and
-    // the same check again changes nothing.
-    project.write(
-        "traces/two-clients.json",
-        &rebound(|bindings| bindings.truncate(1)),
-    );
-    let checked = project.checked(&of("two-clients"));
-    assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
-    let once = project.check_file("two-clients");
-    assert_eq!(once.contract.name, "order");
-    let before = project.files();
-    project.check(&of("two-clients"), LATER).unwrap();
-    assert_eq!(project.files(), before);
+    assert_eq!((counted("order"), counted("returns")), (1, 1));
+    assert_eq!(counted("refund"), 0);
 }
 
 #[test]
@@ -609,14 +557,14 @@ fn a_list_of_one_binding_is_checked_and_written_as_the_one_binding_is() {
     };
     let written = |trace: &str| {
         let project = Project::with(&[
-            ("contracts/order.json", CONTRACT),
-            ("traces/order.json", trace),
+            ("contracts/order/contract.json", CONTRACT),
+            ("contracts/order/runs/commit-lost.json", trace),
         ]);
-        let checked = project.checked(&of("order"));
-        let check = project.check_file("order");
+        let checked = project.checked(&of("order/commit-lost"));
+        let check = project.check_file("order/commit-lost");
         (
             checked.to_string(),
-            project.text("contracts/order.evidence.json"),
+            project.found("order/commit-lost")[0].records.clone(),
             (check.contract, check.verdict, check.exercises, check.ways),
             (check.given, check.findings),
         )
@@ -635,13 +583,13 @@ fn a_lens_binds_its_traces_for_several_parties_too_and_says_where_one_does_not_r
     };
     let project = Project::order();
     project.write(
-        "traces/order.lens.json",
+        "contracts/order/runs/order.lens.json",
         &lens(&|second| second["view"]["of"] = "api".into()),
     );
     assert_eq!(
-        project.refused(&of("order-retry")),
+        project.refused(&of("order/order-retry")),
         Refused::Unreadable {
-            file: "traces/order-retry.itf.json".to_owned(),
+            file: "contracts/order/runs/order-retry.itf.json".to_owned(),
             problems: vec![
                 "order.lens.json: contract[1].view.of: the lens reads no belief of `api` about \
                  `order`: give the actor `believes.order`"
@@ -656,10 +604,10 @@ fn a_lens_binds_its_traces_for_several_parties_too_and_says_where_one_does_not_r
         said["contract"] = serde_json::json!([said["contract"].clone()]);
         serde_json::to_string_pretty(&said).unwrap()
     };
-    project.write("traces/order.lens.json", &listed);
-    let checked = project.checked(&of("order-retry"));
+    project.write("contracts/order/runs/order.lens.json", &listed);
+    let checked = project.checked(&of("order/order-retry"));
     assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
-    assert_eq!(project.check_file("order-retry").exercises.len(), 2);
+    assert_eq!(project.check_file("order/order-retry").exercises.len(), 2);
 }
 
 /// `TWO` with both clients bound to the one fact `order-k1`, which the
@@ -677,8 +625,8 @@ fn two_parties_bound_to_one_fact_leave_what_the_other_changes_or_waits_on_inconc
     let project = two();
     // One after the other: the first client's order changes the truth
     // under the second, which has no request open.
-    project.write("traces/in-turn.json", &one_fact(|_| {}));
-    let ran = cli::Program::COX.ran(&project.0, &args("in-turn"));
+    project.write("contracts/order/runs/in-turn.json", &one_fact(|_| {}));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/in-turn"));
     assert_eq!(ran.status, 3, "{}{}", ran.out, ran.err);
     assert!(
         ran.out.contains(
@@ -693,15 +641,15 @@ fn two_parties_bound_to_one_fact_leave_what_the_other_changes_or_waits_on_inconc
 
     // At once: each waits on the fact while the other's request is open.
     project.write(
-        "traces/at-once.json",
+        "contracts/order/runs/at-once.json",
         &one_fact(|steps| {
             let second = steps.remove(3);
             steps.insert(1, second);
         }),
     );
-    let ran = cli::Program::COX.ran(&project.0, &args("at-once"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/at-once"));
     assert_eq!(ran.status, 3, "{}{}", ran.out, ran.err);
-    let check = several(&project, "at-once");
+    let check = several(&project, "order/at-once");
     let first = &check.bindings[0];
     assert_eq!(
         (first.exercises[0].why, first.exercises[0].says.as_str()),
@@ -718,7 +666,7 @@ fn two_parties_bound_to_one_fact_leave_what_the_other_changes_or_waits_on_inconc
 /// contract and a file it watches, committed: the commit.
 fn repository(project: &Project, name: &str) -> String {
     let at = format!("directories/{name}");
-    project.write(&format!("{at}/contracts/order.json"), CONTRACT);
+    project.write(&format!("{at}/contracts/order/contract.json"), CONTRACT);
     project.write(&format!("{at}/src/orders/service.ts"), "export {};\n");
     let folder = project.0.join(at);
     run_git(&folder, &["init", "--quiet"]).unwrap();
@@ -734,20 +682,14 @@ fn a_history_bound_to_contracts_of_two_repositories_says_no_commit_of_its_own() 
     let shop = repository(&project, "shop");
     let pay = repository(&project, "pay");
     assert_ne!(shop, pay);
-    let commit_of = |file: &str| -> Vec<String> {
-        let said: serde_json::Value = serde_json::from_str(&project.text(file)).unwrap();
-        let records = said["records"].as_array().unwrap().iter();
-        records
-            .map(|record| record["commit"].as_str().unwrap().to_owned())
-            .collect()
-    };
 
     // Both bindings by the repository's own contract: its commit is the
     // history's.
-    let asked = history("shop/two", &["target/histories/two.jsonl"]);
+    let asked = history("shop/order/two", &["target/histories/two.jsonl"]);
     project.checked(&asked);
     let taken: serde_json::Value =
-        serde_json::from_str(&project.text("directories/shop/traces/two.json")).unwrap();
+        serde_json::from_str(&project.text("directories/shop/contracts/order/runs/two.json"))
+            .unwrap();
     assert_eq!(taken["about"]["commit"].as_str(), Some(shop.as_str()));
 
     // The second client by the other repository's: no one commit is the
@@ -759,19 +701,24 @@ fn a_history_bound_to_contracts_of_two_repositories_says_no_commit_of_its_own() 
     );
     assert_ne!(header, HISTORY);
     project.write("target/histories/two.jsonl", &header);
+    let asked = history("shop/two", &["target/histories/two.jsonl"]);
     let checked = project.checked(&asked);
     assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
     assert_eq!(checked.contracts, ["shop/order", "pay/order"]);
     let taken: serde_json::Value =
         serde_json::from_str(&project.text("directories/shop/traces/two.json")).unwrap();
     assert_eq!(taken["about"].get("commit"), None, "{taken}");
+    let check = project.0.join("directories/shop/traces/two.check.json");
+    let check = crate::trace::check_before(&check).unwrap();
+    let commits: Vec<_> = (check.evidence().iter())
+        .map(|found| (found.contract.as_str(), found.commit.as_deref()))
+        .collect();
     assert_eq!(
-        commit_of("directories/shop/contracts/order.evidence.json"),
-        [shop]
-    );
-    assert_eq!(
-        commit_of("directories/pay/contracts/order.evidence.json"),
-        [pay]
+        commits,
+        [
+            ("order", Some(shop.as_str())),
+            ("pay/order", Some(pay.as_str()))
+        ]
     );
 
     // And the same check again changes no file.
@@ -799,8 +746,8 @@ fn standing_of(project: &Project, contract: &str) -> (usize, usize, usize) {
 fn what_a_check_of_two_contracts_writes_makes_no_record_of_either_stale() {
     let project = two_contracts();
     let whole = CONTRACT.replace(r#""paths": ["src/orders/"]"#, r#""paths": ["."]"#);
-    project.write("contracts/order.json", &whole);
-    project.write("contracts/refund.json", &whole);
+    project.write("contracts/order/contract.json", &whole);
+    project.write("contracts/refund/contract.json", &whole);
     project.write(
         "target/histories/two-clients.jsonl",
         &HISTORY.replacen(
@@ -833,18 +780,19 @@ fn what_a_check_of_two_contracts_writes_makes_no_record_of_either_stale() {
         )
     };
 
-    // Each contract's evidence, the check's file and the trace taken in
-    // are written; none of them makes a record of either contract dirty
+    // The check's file and the trace taken in are written; neither makes a record of either contract dirty
     // or stale.
     check(NOW);
     let fresh = ((2, 0, 0), (2, 0, 0));
     assert_eq!(both(&project), fresh);
-    for file in [
-        "contracts/order.evidence.json",
-        "contracts/refund.evidence.json",
-    ] {
-        assert!(!project.text(file).contains("dirty"), "{file}");
-    }
+    let stamps = || {
+        let runs = ["two-clients", "two-clients-history"].into_iter();
+        let found = runs.flat_map(|run| project.found(run));
+        found
+            .map(|found| (found.commit, found.dirty))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(stamps(), vec![(Some(made.clone()), false); 4]);
     let taken: serde_json::Value =
         serde_json::from_str(&project.text("traces/two-clients-history.json")).unwrap();
     assert_eq!(taken["about"]["commit"], made.as_str());
@@ -872,19 +820,7 @@ fn what_a_check_of_two_contracts_writes_makes_no_record_of_either_stale() {
         assert_eq!(project.files(), written);
         assert_eq!(both(&project), fresh);
     }
-    for file in [
-        "contracts/order.evidence.json",
-        "contracts/refund.evidence.json",
-    ] {
-        let evidence: serde_json::Value = serde_json::from_str(&project.text(file)).unwrap();
-        let records = evidence["records"].as_array().unwrap();
-        assert!(
-            records
-                .iter()
-                .all(|record| record["commit"] == made.as_str()),
-            "{file}: {records:?}"
-        );
-    }
+    assert_eq!(stamps(), vec![(Some(made), false); 4]);
 
     // An edit of the code still makes the records of both stale.
     project.write("src/orders/service.ts", "export const place = 2;\n");
@@ -897,21 +833,21 @@ const KEYS: &str = include_str!("../../trace/fixtures/one-client-two-keys.json")
 /// for each key's fact, its steps named by key.
 fn keys() -> Project {
     Project::with(&[
-        ("contracts/order.json", CONTRACT),
-        ("traces/one-client-two-keys.json", KEYS),
+        ("contracts/order/contract.json", CONTRACT),
+        ("contracts/order/runs/one-client-two-keys.json", KEYS),
     ])
 }
 
 #[test]
 fn one_party_bound_to_two_facts_is_judged_by_each_binding_for_its_own_requests_alone() {
     let project = keys();
-    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/one-client-two-keys"));
     assert_eq!(
         (ran.status, ran.out.as_str(), ran.err.as_str()),
         (
             0,
             "\
-one-client-two-keys through 2 bindings: conformant
+order/one-client-two-keys through 2 bindings: conformant
   2 bindings were checked, each conformant.
 client-a on order-k1 against the contract order: conformant
   1 item of the contract was exercised, as it says.
@@ -919,15 +855,14 @@ client-a on order-k1 against the contract order: conformant
 client-a on order-k2 against the contract order: conformant
   1 item of the contract was exercised, as it says.
   steps 4–6  place-new  conformant  absent/none on place → placed/placed
-wrote contracts/order.evidence.json: 1 record of cox check for one-client-two-keys (1 new)
-wrote traces/one-client-two-keys.check.json
+wrote contracts/order/runs/one-client-two-keys.check.json
 ",
             ""
         )
     );
     // Each binding judged its own request and found nothing of the
     // other's: the step the other binding names is no finding of it.
-    let check = several(&project, "one-client-two-keys");
+    let check = several(&project, "order/one-client-two-keys");
     let through: Vec<_> = (check.bindings.iter())
         .map(|through| {
             let steps: Vec<_> = through.exercises.iter().map(|e| e.steps).collect();
@@ -939,7 +874,7 @@ wrote traces/one-client-two-keys.check.json
         [("order-k1", vec![[1, 3]], 0), ("order-k2", vec![[4, 6]], 0)]
     );
     let before = project.files();
-    let again = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    let again = cli::Program::COX.ran(&project.0, &args("order/one-client-two-keys"));
     assert_eq!(again.status, 0, "{}", again.err);
     assert_eq!(project.files(), before);
 }
@@ -952,13 +887,13 @@ fn two_bindings_of_one_party_that_name_one_step_are_refused_with_where_and_how()
     let alike = KEYS
         .replace("POST /orders k1", "POST /orders")
         .replace("POST /orders k2", "POST /orders");
-    project.write("traces/one-client-two-keys.json", &alike);
+    project.write("contracts/order/runs/one-client-two-keys.json", &alike);
     let before = project.files();
-    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/one-client-two-keys"));
     assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{}", ran.err);
     assert!(
         ran.err.starts_with(
-            "cox: traces/one-client-two-keys.json does not bind the trace to a contract:
+            "cox: contracts/order/runs/one-client-two-keys.json does not bind the trace to a contract:
 - contract[0] and contract[1]: both bind client-a and both name step 1 (POST /orders), at \
              which it sends, so whether its request is about order-k1 or order-k2 cannot be \
              told: name the steps of each fact apart in the trace, and give each binding \
@@ -976,15 +911,15 @@ fn two_bindings_of_one_party_that_name_one_step_are_refused_with_where_and_how()
 fn a_step_of_a_party_bound_twice_that_no_binding_names_is_a_finding_of_each() {
     let project = keys();
     project.write(
-        "traces/one-client-two-keys.json",
+        "contracts/order/runs/one-client-two-keys.json",
         &KEYS.replace(
             "\"does\": \"POST /orders k2\", \"at\"",
             "\"does\": \"GET /orders\", \"at\"",
         ),
     );
-    let ran = cli::Program::COX.ran(&project.0, &args("one-client-two-keys"));
+    let ran = cli::Program::COX.ran(&project.0, &args("order/one-client-two-keys"));
     assert_eq!(ran.status, 3, "{}{}", ran.out, ran.err);
-    let check = several(&project, "one-client-two-keys");
+    let check = several(&project, "order/one-client-two-keys");
     let findings: Vec<_> = (check.bindings.iter())
         .map(|through| {
             let says = through.findings.iter().map(|f| f.says.as_str());
@@ -1016,11 +951,9 @@ fn a_step_of_a_party_bound_twice_that_no_binding_names_is_a_finding_of_each() {
             ),
         ]
     );
-    assert!(
-        !project
-            .text("contracts/order.evidence.json")
-            .contains("non_conformant")
-    );
+    let found = project.found("order/one-client-two-keys").remove(0);
+    let mut records = found.records.iter();
+    assert!(records.all(|record| record.verdict != Judged::NonConformant));
 }
 
 #[test]
@@ -1028,20 +961,20 @@ fn a_verdict_given_of_a_trace_bound_more_than_once_names_its_invariant() {
     let project = two();
     let ran = cli::Program::COX.ran(
         &project.0,
-        &args("two-clients --violates one-order-per-key"),
+        &args("order/two-clients --violates one-order-per-key"),
     );
     assert_eq!(ran.status, 1, "{}{}", ran.out, ran.err);
     assert!(
         ran.out.starts_with(
             "\
-two-clients through 2 bindings: non_conformant
+order/two-clients through 2 bindings: non_conformant
   client-a: one-order-per-key is violated, as given.
 "
         ),
         "{}",
         ran.out
     );
-    let check = several(&project, "two-clients");
+    let check = several(&project, "order/two-clients");
     let reasons: Vec<_> = (check.bindings.iter())
         .map(|through| through.verdict.reason.as_str())
         .collect();
@@ -1055,8 +988,8 @@ fn a_check_out_of_date_names_the_contracts_that_changed_of_several() {
     let stands = || project.drawn("two-clients").check.unwrap().stands;
     assert_eq!(stands(), crate::trace::Stands::Current);
 
-    let refund = project.text("contracts/refund.json");
-    project.write("contracts/refund.json", &format!("{refund}\n"));
+    let refund = project.text("contracts/refund/contract.json");
+    project.write("contracts/refund/contract.json", &format!("{refund}\n"));
     assert_eq!(
         stands(),
         crate::trace::Stands::Stale {
@@ -1065,7 +998,7 @@ fn a_check_out_of_date_names_the_contracts_that_changed_of_several() {
             contracts: vec!["refund".to_owned()],
         }
     );
-    project.write("contracts/order.json", &format!("{CONTRACT}\n"));
+    project.write("contracts/order/contract.json", &format!("{CONTRACT}\n"));
     assert_eq!(
         stands(),
         crate::trace::Stands::Stale {

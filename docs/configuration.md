@@ -1121,8 +1121,8 @@ more, so move them up out of it.
 | `wiki/` | The project's own wiki, for what holds only of it. Only its chats see it. |
 | `raw/` | The project's own sources, what its chats read (`raw_keep`), as they read it. Only its chats see them. |
 | `maps/<name>.json` | The project's maps; a repository of the project keeps its own the same way. See [Maps](#maps). |
-| `traces/<name>.json`, `traces/<name>.itf.json` | The project's traces, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
-| `contracts/<name>.json` | The project's contracts, and `contracts/<name>.evidence.json`, what tests, traces and checks found of each; a repository of the project keeps its own the same way. See [Contracts](#contracts). |
+| `contracts/<name>/` | The project's contracts, a folder each: the contract, its runs with what their checks found, and its evidence; a repository of the project keeps its own the same way. See [Contracts](#contracts). |
+| `traces/<name>.json`, `traces/<name>.itf.json` | The traces that are no run of one contract, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
 | `plugins/<name>/` | A [plugin](#plugins): a view of the project's own on the stage. |
 | `servers.json` | Language servers for the project. See [Language servers](#language-servers). |
 
@@ -1445,19 +1445,35 @@ where a belief parts from the truth reads at a glance. Its button is on
 the stage's bar once the project has a trace, and opens the list of
 them.
 
-A trace is a file of `traces` in the project's folder, or in a
-repository's, and is named as a map is: `order` for
-`traces/order.json`, `app/order` for the repository `app`'s. A chat that
-works in a worktree Cox made reads its repository's traces from the
-worktree, so an agent shows the trace it just wrote on its branch. A
-trace has one of three forms:
+Where a trace is kept, in the project's folder or in a repository's,
+says what it is a trace of:
+
+| Folder | What is there | Its name |
+| --- | --- | --- |
+| `contracts/<contract>/runs/` | The runs of one [contract](#contracts). | `order/lost-answer` for `contracts/order/runs/lost-answer.json`. |
+| `contracts/<contract>/model/` | The runs of its [model](#verification-patterns), which Cox alone writes. | `order/model/no-duplicate-order.normal`. |
+| `traces/` | Every other trace: of no contract, as the log of an outage, or of several. | `outage` for `traces/outage.json`. |
+
+A repository's trace has the repository's name before that, as
+`app/order/lost-answer`. A chat that works in a worktree Cox made reads
+its repository's traces from the worktree, so an agent shows the trace
+it just wrote on its branch.
+
+A trace of `traces` that names one contract alone, with `contract` or
+`run_of`, is a run of it in the wrong folder. Cox does not read it
+there. The page, `show_trace` and `cox --check` each say so, with the
+commands that move it, and every other trace of the contract, into the
+contract's folder.
+
+A trace has one of two forms, and may have a lens and a check beside
+it, in the same folder:
 
 | File | What it is |
 | --- | --- |
-| `traces/<name>.json` | Cox's own form, which you or an agent write from a test's log or a history, or a run of a [verification pattern](#verification-patterns), which says only what happened. |
-| `traces/<name>.itf.json` | ITF, the Informal Trace Format, as Quint and Apalache write it, read as it is. |
-| `traces/<name>.lens.json` | A lens, which says how the ITF trace of its name is drawn as lanes. It may name more traces of its folder with `for`. |
-| `traces/<name>.check.json` | What a check of the trace against its contract found. `cox --check` writes it. It is no trace, and the list does not show it. |
+| `<name>.json` | Cox's own form, which you or an agent write from a test's log or a history, or a run of a [verification pattern](#verification-patterns), which says only what happened. |
+| `<name>.itf.json` | ITF, the Informal Trace Format, as Quint and Apalache write it, read as it is. |
+| `<name>.lens.json` | A lens, which says how the ITF trace of its name is drawn as lanes. It may name more traces of its folder with `for`. |
+| `<name>.check.json` | What a check of the trace against its contract found. `cox --check` writes it. It is no trace, and the list does not show it. |
 
 Two files that are traces of one name, as `order.json` beside
 `order.itf.json`, are one trace that does not read.
@@ -1525,12 +1541,12 @@ it changed:
 - `see`, which an actor and a fact take too, lists what the step is
   about beside the trace: `{"node": id}`, `{"line": [from, to]}`,
   `{"state": id}` or `{"place": id}` of the map, or
-  `{"code": "path:line"}`, from the folder that holds `traces`. A
-  fact's `state` and an actor's `place` name the map's too. A node or
-  a line is a link that opens the map there. A state or a place is
-  named as the map names it, with no link: the Map page opens at
-  nodes. A trace reads without a map, and a reference the map does not
-  have is drawn as its text, marked as not on the map.
+  `{"code": "path:line"}`, from the folder that holds `traces` and
+  `contracts`. A fact's `state` and an actor's `place` name the map's
+  too. A node or a line is a link that opens the map there. A state or a
+  place is named as the map names it, with no link: the Map page opens
+  at nodes. A trace reads without a map, and a reference the map does
+  not have is drawn as its text, marked as not on the map.
 
 A key the form does not have, an id nothing has, or a message received
 before it is sent is a problem. The page shows every problem of a trace
@@ -1630,21 +1646,48 @@ names one.
 A check reads a trace as a run of a [contract](#contracts), and says
 whether the run went as the contract says. It is the one place Cox
 works out a verdict. `cox --check` runs it from a shell, a test script
-or CI, with no Cox running. The agent's `check_trace` tool runs the
+or CI, with no Cox running. The agent's `check_contract` tool runs the
 same check. The pages only show what it wrote.
 
+What to check is one name:
+
+| Command | What it checks |
+| --- | --- |
+| `cox --check order` | Every run of the contract `order`, the traces of `contracts/order/runs/`. |
+| `cox --check order --history <file>...` | The same, once each file is taken in as the run of its name. See [histories](#histories). |
+| `cox --check order/order-retry` | One run. |
+| `cox --check two-shops` | A trace of `traces`, against the contracts it names. |
+
+Given a contract, it answers a line for each run:
+
 ```sh
-cox --check order-retry
+cox --check order
 ```
 
 ```
-order-retry against the contract order: conformant
+the contract order: inconclusive in 2 runs
+  order-held   inconclusive  step 15: the run ends while client waits on its clientRetry of step 15
+  order-retry  conformant    3 items of the contract were exercised, each as it says.
+wrote contracts/order/runs/order-held.check.json
+wrote contracts/order/runs/order-retry.check.json
+Check one run alone to be told each step it was judged at: order/order-held
+```
+
+The verdict is the strictest of the runs'. When one run cannot be
+checked, none is, and nothing is written. Given one run, it answers
+what it judged at each step:
+
+```sh
+cox --check order/order-retry
+```
+
+```
+order/order-retry against the contract order: conformant
   3 items of the contract were exercised, each as it says.
   steps 4–10   lost-after-commit   conformant  absent/none on lost-answer → placed/unknown
   steps 12–18  retry-after-commit  conformant  placed/unknown on retry → placed/placed
   steps 10–18  retry-same-key      conformant  out of unknown in 8 s, within 24h
-wrote contracts/order.evidence.json: 3 records of cox check for order-retry (3 new)
-wrote traces/order-retry.check.json
+wrote contracts/order/runs/order-retry.check.json
 ```
 
 A trace names its contract with the key `contract`, which says how the
@@ -1714,9 +1757,14 @@ cannot see that in one run. Give it with `--holds <id>` or
 `--violates <id>`, by the invariant's id in the contract:
 
 ```sh
-quint run specs/order.qnt --invariant=oneOrderPerKey --mbt --out-itf=traces/order-held.itf.json
-cox --check order-held --holds one-order-per-key
+quint run specs/order.qnt --invariant=oneOrderPerKey --mbt --out-itf=contracts/order/runs/order-held.itf.json
+cox --check order/order-held --holds one-order-per-key
 ```
+
+A check of the whole contract takes neither option. What a run was given
+is kept, however it is checked again and whatever its lens says by then,
+while its trace is the same and the contract says the same of the
+invariant. What is given anew replaces it.
 
 The trace's own `verdict` counts as a verdict of the invariants that
 `verdict_for` lists. An invariant given twice, or given and listed
@@ -1737,11 +1785,11 @@ and no two name the same three. A list of one binding is that binding.
 ```
 
 ```sh
-cox --check two-clients-unkept
+cox --check order/two-clients-unkept
 ```
 
 ```
-two-clients-unkept through 2 bindings: non_conformant at step 6
+order/two-clients-unkept through 2 bindings: non_conformant at step 6
   client-b: POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
 client-a against the contract order: conformant
   1 item of the contract was exercised, as it says.
@@ -1749,8 +1797,7 @@ client-a against the contract order: conformant
 client-b against the contract order: non_conformant at step 6
   POST /orders at step 4 in absent/none; client-b learns at step 6: absent/placed, where the rule expects placed/placed.
   steps 4–6  place-new  non_conformant  absent/none on place → absent/placed: the rule leads to placed/placed
-wrote contracts/order.evidence.json: 1 record of cox check for two-clients-unkept (1 new)
-wrote traces/two-clients-unkept.check.json
+wrote contracts/order/runs/two-clients-unkept.check.json
 ```
 
 Each binding is judged alone, by its own contract, as the one binding
@@ -1791,42 +1838,49 @@ the one contract among the bindings that has the id. When two have it,
 say which, as `--holds <contract>:<id>`. `verdict_for` names an
 invariant in one binding of its contract.
 
-A check writes two things, in one run:
-
-| File | What is written |
-| --- | --- |
-| `contracts/<contract>.evidence.json` | A record for each rule, invariant and way out the run showed, with `"by": "cox check"` and the trace's name: its name in `traces` when the trace is of the contract's own place, else its name whole, as `show_trace` takes it. The records `cox check` wrote for that trace before are replaced. Every other record is left as it is, byte for byte. |
-| `traces/<trace>.check.json` | The verdict, its step and its reason, each request and way out judged, what had no cell, with the cell's `state/view/event` where no rule decides it, and the hashes of the trace, its lens and the contract as they were checked. |
+What a check found is written beside the trace, in `<name>.check.json`,
+and nowhere else: the verdict, its step and its reason; each request
+and way out judged; what had no cell, with the cell's
+`state/view/event` where no rule decides it; the hashes of the trace,
+its lens and the contract as they were checked; and, as `evidence`, a
+record for each rule, invariant and way out the run showed, with the
+commit it was checked at. The Contracts page reads those records as the
+contract's evidence, so a run that is deleted takes its evidence with
+it.
 
 Of a trace bound more than once, the check's file has another form:
 the hashes of the trace and its lens as `trace`, the trace's `verdict`,
 and `bindings`, which says for each binding its `contract` with that
 file's hash, its `fact`, its `party`, and what the file of a trace
 bound once says: `verdict`, `exercises`, `ways`, `given` and
-`findings`. Each contract's evidence still gets one record for each
-rule, invariant and way out. Where two bindings of one contract met
-the same one, the record says the strictest of the two verdicts, and
-its reason says whose each is: a rule kept for one party and broken
-for another is broken. Records the check left with a contract the
-trace is bound to no more are taken out.
+`findings`. Each contract still gets one record for each rule,
+invariant and way out. Where two bindings of one contract met the same
+one, the record says the strictest of the two verdicts, and its reason
+says whose each is: a rule kept for one party and broken for another is
+broken.
 
-The evidence is written first and the check's file last, each whole.
-A check that is cut short leaves files that the same check completes.
 The same check again changes no file, so a check in CI makes no diff
 unless something changed. That holds after what it wrote is committed
 too: the commit a record names stays as long as no watched file
-changes, and moves with the first commit that changes one. An evidence file that does not read refuses
-the check: Cox does not write over what it cannot read. It is to be
-`{"records": [...]}` and nothing else.
+changes, and moves with the first commit that changes one.
+
+A check of the whole contract leaves nothing of a run there is no more:
+it deletes a check's file whose trace is gone, and names each file it
+deleted. It deletes only what Cox wrote. A run is Cox's while its check
+is of its very bytes. A copy of one, one somebody changed since, or one
+whose check is gone or was an earlier Cox's, is kept, and no history that
+says anything else is taken in over it: delete it to take one in.
 
 A record says the commit checked out in the repository the contract is
 measured in, and `"dirty": true` when a watched file is not committed.
 A trace that says its own `about.commit` is recorded at that commit:
-it says what the code did then. The files Cox writes are not watched,
+it says what the code did then. A trace that says none is recorded at
+the commit checked out when it is first checked, `dirty` if it was, and
+stays there when the whole contract is checked again: the same run shows
+nothing of newer code, nor of what was committed since. Check it alone, as `cox --check order/order-retry`, to say that it
+is a run of the code as it is now. The files Cox writes are not watched,
 whatever `paths` say (see [freshness](#contracts)), so no check makes
-its own records, or another check's, dirty or stale. A trace of the project's folder is not checked against a
-repository's contract: that repository's records name its own traces
-by their names in its `traces`, so no name would tell the two apart.
+its own records, or another check's, dirty or stale.
 
 The Traces page shows the check under the trace's own verdict: the
 verdict, the contract, which on the stage opens the Contracts page at
@@ -1849,6 +1903,8 @@ to something else, the check is out of date. The Contracts page then
 tells each record that says what the run no longer shows as out of
 date, and keeps the others.
 
+#### Histories
+
 A history is what the real parts logged, taken in as a trace of Cox's
 own form. It is JSON Lines: one line is the header, the one with
 `actors`, and each other line is a step. The header of a run of a
@@ -1856,7 +1912,7 @@ own form. It is JSON Lines: one line is the header, the one with
 each other line is an event.
 
 ```sh
-cox --check order-lost-answer --history target/histories/lost-answer.jsonl
+cox --check order/lost-answer --history target/histories/lost-answer.jsonl
 ```
 
 ```json
@@ -1865,20 +1921,20 @@ cox --check order-lost-answer --history target/histories/lost-answer.jsonl
 {"by":"api","does":"COMMIT order o1","at":[1008,1010],"receives":"req1","truth":{"order":"placed"},"sends":[{"id":"res1","to":"client","says":"201 Created"}]}
 ```
 
-The header has every key of a trace but `steps`. Give `--history` once
-for each file when each process wrote its own: one file holds the
-header. The steps are put in an order that keeps the lines one actor
-wrote in one file as it wrote them, and each message sent before it is
-received or lost. The order of lines of different actors, or of one
-actor in two files, is not kept: only their times and messages order
-them.
-Where that leaves a choice, the earlier time goes first, then the file
-given first. Every step says `at`, or none does. A last line that is
-cut short, as of a process that was killed, is left out, and the check
-says so. Any other line that does not read refuses the check.
+The header has every key of a trace but `steps`. Given one run, name
+every file of it after `--history` when each process wrote its own: one
+file holds the header. The steps are put in an order that keeps the
+lines one actor wrote in one file as it wrote them, and each message
+sent before it is received or lost. The order of lines of different
+actors, or of one actor in two files, is not kept: only their times and
+messages order them. Where that leaves a choice, the earlier time goes
+first, then the file given first. Every step says `at`, or none does. A
+last line that is cut short, as of a process that was killed, is left
+out, and the check says so. Any other line that does not read refuses
+the check.
 
-The history is written as `traces/<name>.json`, with the files it is
-from as `about.history`, each from the folder that holds `traces`, or
+The history is written as the trace of that name, with the files it is
+from as `about.history`, each from the folder that holds `contracts`, or
 by its file name alone when it is outside that folder, and with the
 commit checked out as `about.commit` unless the header says one or a
 watched file is not committed. A history taken in again keeps the
@@ -1887,17 +1943,34 @@ checked as any trace. A trace of that name that was not taken in from
 a history is not written over. Where the header binds the history to
 contracts that are measured in two repositories, or at two commits, no
 one commit is the history's: none is written, and each contract's
-records say the commit checked out where that contract is measured. A
-name is the name of the file in
-`traces` without `.json`: not empty, beginning with no `.`, and with no
-space at its start or end.
+records say the commit checked out where that contract is measured. The
+name of a trace is its file's without `.json`: not empty, beginning
+with no `.`, and with no space at its start or end.
+
+A test that writes a history for each of its runs has them all taken in
+and checked at once. Given the contract, each file is a whole run, of
+the file's name:
+
+```sh
+cox --check order --history target/histories/order/*.jsonl
+```
+
+The runs of the contract are then the ones these files are of. A run
+that was taken in before and is not among them is deleted with its
+check, as one whose test was renamed or whose scenario is gone, so no
+old run stays to be counted. A trace that a person or another tool
+wrote is judged with them, and is never deleted.
 
 `cox --check <contract> --mutation <id> <result>` records the result
 of a mutation instead: `killed` when a test failed with the guard
 broken, with each test as `--failed <test>`, `survived` when none did,
 or `not_run`. Cox runs no test and breaks no code. The script that did
-says what it found, and the record is written as a check's is. The
-agent's `record_mutation` tool does the same.
+says what it found, and the record is written into the contract's
+`evidence.json`, in place of the one Cox wrote of that mutation before.
+Every other record is left as it is, byte for byte. An evidence file
+that does not read is refused: Cox does not write over what it cannot
+read. It is to be `{"records": [...]}` and nothing else. The agent's
+`check_contract` tool does the same with `mutation`.
 
 A test that fails without the break too, as one that needs a port the
 machine refuses, is no evidence that the mutation was killed. So the
@@ -1934,7 +2007,7 @@ as `diff`.
 | 0 | `conformant`, a mutation's result recorded, a test helper written, or a model in which no property broke. |
 | 1 | `non_conformant`, or a property broke in the model. |
 | 3 | `inconclusive`. |
-| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written: the same check run again completes them. The reason is on the standard error. |
+| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written, and the reason names those that were deleted: the same check run again completes it. The reason is on the standard error. |
 
 The summary is on the standard output. A script that treats only a
 breach as a failure tests for 1.
@@ -1950,7 +2023,7 @@ of Cox:
 
 ```sh
 cargo install --locked --path crates/coxd --bin cox-check
-cox-check order-retry
+cox-check order
 ```
 
 `cargo build --release -p coxd --bin cox-check` builds it as
@@ -2006,22 +2079,33 @@ and the stage's Contracts page shows it as one. The page's button is on
 the stage's bar once the project has a contract, and opens the list of
 them.
 
-A contract is two files of `contracts` in the project's folder, or in a
-repository's. It is named as a map is: `order` for
-`contracts/order.json`, `shop/order` for the repository `shop`'s. A
-chat that works in a worktree Cox made reads its repository's contracts
-from the worktree.
+A contract is a folder of `contracts` in the project's folder, or in a
+repository's, and holds all that is of it. It is named by the folder:
+`order` for `contracts/order/`, `shop/order` for the repository
+`shop`'s. A chat that works in a worktree Cox made reads its
+repository's contracts from the worktree.
 
-| File | What it is |
-| --- | --- |
-| `contracts/<name>.json` | The contract: what is to happen. People write and review it, or an agent drafts it with them. One that names a [verification pattern](#verification-patterns) says what must hold and how the code goes about it, and Cox works out the rest. |
-| `contracts/<name>.evidence.json` | The evidence: what tests, traces and checks found. The tools that ran them write it. |
+| File | What it is | Who writes it |
+| --- | --- | --- |
+| `contract.json` | The contract: what is to happen. One that names a [verification pattern](#verification-patterns) says what must hold and how the code goes about it, and Cox works out the rest. | People, or an agent that drafts it with them. |
+| `runs/<run>.json` | A run of the code, as a [trace](#traces). | Cox, of a history it took in; or a person or a tool. |
+| `runs/<run>.check.json` | What a [check](#checking-traces-against-contracts) of that run found: the contract's evidence of its rules, invariants and ways out. | Cox. |
+| `evidence.json` | The results of its mutations, and what other tools found. | Cox the mutations, and each tool its own records. |
+| `model/` | The runs of its [model](#verification-patterns), and their checks. | Cox alone. |
 
-The two are apart so that a tool never rewrites what people agreed on.
-The Contracts page works out no verdict. It shows what the evidence
-says, and whether the code changed since. `cox --check` is a tool that
-writes evidence, as a test runner is. See
-[Checking traces against contracts](#checking-traces-against-contracts).
+They are apart so that a tool never rewrites what people agreed on.
+The Contracts page works out no verdict. It shows what the checks and
+the evidence say, and whether the code changed since.
+
+Before, a contract was the files `contracts/<name>.json` and
+`contracts/<name>.evidence.json`, and its runs were in `traces/`. Cox
+does not read a contract there. The page, `show_contract` and `cox
+--check <name>` say that it is where contracts were before, with the
+commands to run in the project's folder: they make the folder, move the
+contract, its evidence and its runs into it, and check it there. Run
+them once. A check moves with its trace, as it has what a model checker
+[was said](#checking-traces-against-contracts) to have found of it. The
+first check takes the old records of traces out of the evidence. The runs of a model are to be made again with `--model`.
 
 ```json
 {
@@ -2104,13 +2188,13 @@ the rules do not reach behind one line of the table.
 
 An undecided cell matters most once a run did what it leaves open. When
 a check of a trace finds a request that is such a cell, the page lists
-it at its top among what [needs attention](#what-the-contracts-page-says),
-marks the cell, and names the trace, its step and what the check said in
-the cell's detail; `show_contract` tells it too.
-This is read from `traces/<trace>.check.json`, not from the evidence:
-it is evidence of no rule, so no record is of it. It goes away when the
-trace is checked again after a rule decides the cell, and is said to be
-out of date once the trace or the contract changed since the check.
+it at its top among what [needs
+attention](#what-the-contracts-page-says), marks the cell, and names the
+trace, its step and what the check said in the cell's detail;
+`show_contract` tells it too. It is evidence of no rule, so no record is
+of it. It goes away when the trace is checked again after a rule decides
+the cell, and is said to be out of date once the trace or the contract
+changed since the check.
 
 A way out says how the party that is stuck in an unknown view gets out
 of it. `from` is the view, because that party cannot tell which state
@@ -2136,13 +2220,13 @@ form does not have, an id nothing has, or two rules on one cell is a
 problem. A contract with a problem is not drawn. The page shows every
 problem instead, each with where it is in the file.
 
-The evidence is a list of records, one a line, so that the changes of
-two branches merge:
+The evidence file is a list of records, one a line, so that the changes
+of two branches merge:
 
 ```json
 { "records": [
   { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
-    "trace": "order-commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
+    "trace": "commit-lost", "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test" },
   { "for": "one-order-per-key", "verdict": "inconclusive", "test": "orders::concurrent_retries",
     "commit": "3a4fe4ef", "at": "2026-12-14T09:12:40Z", "by": "cargo test",
     "reason": "The test sends its two requests one after the other." },
@@ -2159,7 +2243,7 @@ two branches merge:
 | `already_failing` | For a mutation whose tests were also run without the break: the tests that failed both times, `[]` for none. They are not in `failed`, and are no evidence of the mutation. Without the key, the baseline was not told. A Cox older than this key does not read a record that has it: it tells the record as one that does not read, and the other records still count. |
 | `diff` | For a mutation: the change that broke the guard, as a unified diff. The page shows it with the result. A Cox older than this key does not read a record that has it, as with `already_failing`. |
 | `commit`, `dirty` | The commit the check ran at. `"dirty": true` says that it ran on changes that were not committed. |
-| `test`, `trace`, `by` | Where the record is from: the test, a trace of `traces` by name, and the tool. |
+| `test`, `trace`, `by` | Where the record is from: the test, the trace, and the tool. A run of the contract is named by its file in `runs/` alone, and any other trace whole, as `show_trace` takes it. |
 | `at`, `reason` | When, as an RFC 3339 date, and why the record says what it says. |
 
 A record's verdict or result is a finding: it is what a check found,
@@ -2171,8 +2255,8 @@ invariants and the ways out. A target with no record is unverified, and
 a mutation with no record counts as not run. A rule that says
 `impossible` is not a target, because no check can show what never
 happens: it is counted neither among the targets nor as unverified. A
-checked trace that meets one of its cells writes a `non_conformant`
-record for the rule, and that record is shown and counted as any
+checked run that meets one of its cells has a `non_conformant`
+record of the rule, and that record is shown and counted as any
 other. A record that does not read, or that
 is for an id the contract does not have, is told with where it is, and
 the other records still count. When the whole file does not read, the
@@ -2186,15 +2270,13 @@ the current one. The earlier records are kept, and shown as earlier
 runs. A tool that writes evidence replaces the records with its own `by`
 and leaves the others.
 
-`cox --check` writes its records with `"by": "cox check"`, the trace's
-name as `trace`, and what it saw as `reason`:
-
-```json
-{ "for": "retry-same-key", "verdict": "non_conformant", "trace": "order-late-retry", "commit": "3a4fe4ef", "at": "2026-12-15T05:40:12Z", "by": "cox check", "reason": "client is out of unknown at step 7, 1d 14m 55s after step 4, by retry: the way says within 24h." }
-```
-
-It replaces only its own records of that trace, or of that mutation,
-and keeps the `at` of a record that says nothing new.
+What a check found of a run is a record as well, shown and counted with
+these: its `by` is `cox check`, its `trace` the run, and its `reason`
+what the check saw. It is kept in the run's check, and not in this file,
+where `cox check` writes the results of mutations alone. A record of a
+trace with that `by` in this file is of an earlier Cox: it is told as a
+problem and counts for nothing, and the next check of the contract takes
+it out.
 
 Freshness is a second question beside the verdict: does the record
 still hold of the code as it is now? Each record is fresh, stale or
@@ -2262,13 +2344,11 @@ path that was written from the repository's top by mistake, as
 it apart, with what to write instead. A file under it is still watched
 when something else names it, as a mutation's `at` does.
 
-The files Cox writes itself are never watched, even under a folder
-that `paths` names, as with `"paths": ["."]`: an evidence file
-(`contracts/<name>.evidence.json`), a check's file
-(`traces/<name>.check.json`), a trace taken in from a history (one
-that says `about.history`), and a run of a
-[pattern's model](#verification-patterns). They are what was found of
-the code or of the contract, not the code a record was verified
+The files Cox writes itself are never watched, even under a folder that
+`paths` names, as with `"paths": ["."]`: a contract's `evidence.json`
+and `model/`, a check's file (`<name>.check.json`), and a trace taken in
+from a history (one that says `about.history`). They are what was found
+of the code or of the contract, not the code a record was verified
 against. So writing them, and committing them, leaves every record as
 fresh as it was. The contract's own file, a trace or a lens that a
 person or a model checker wrote, and a history's own files are watched
@@ -2331,10 +2411,11 @@ closes it. A contract of a pattern is shown by its properties instead:
 see [what the page shows of a pattern](#what-the-page-shows-of-a-pattern).
 
 The list of contracts says the same kinds in a few words each, from the
-contract's two files alone. It asks neither Git nor the map and reads no
-trace, so what is out of date, the drift and what the model says are
-told only once a contract is opened. Of a contract of a pattern it plays
-the rules, and tells what they break.
+contract's file, its evidence and the checks of its runs alone. It asks
+neither Git nor the map and reads no trace, so what is out of date, the
+drift and what the model says are told only once a contract is opened.
+Of a contract of a pattern it plays the rules, and tells what they
+break.
 
 The agent's `show_contract` tool opens a contract on the page. It takes
 the contract's name and, as `at`, where to open it: the id of a rule,
@@ -2583,19 +2664,20 @@ can tell. A word beside a side says what to know of it:
 | check out of date | The run or the contract changed since the check, which the result leaves out. Check the run again. |
 
 `cox --check <contract> --model` tries the contract before there is any
-code, and so does the agent's `check_model` tool. Of the contract above:
+code, and so does the agent's `check_contract` tool with `model`. Of the
+contract above:
 
 ```
 the model of the contract place-order:
-  no-duplicate-order.normal              no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-normal
-  no-duplicate-order.request-lost        no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-request-lost
-  no-duplicate-order.answer-lost-closed  no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-answer-lost-closed
-  no-duplicate-order.answer-lost-silent  breaks: place-order-model-no-duplicate-order-answer-lost-silent
-  no-duplicate-order.resend-late         no break found in 10000 random runs of up to 20 steps: place-order-model-no-duplicate-order-resend-late
-  no-dropped-order.normal                no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order-normal
-  no-dropped-order.same-again            no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order-same-again
-  order-and-receipt-match.normal         no break found in 10000 random runs of up to 20 steps: place-order-model-order-and-receipt-match-normal
-  no-dropped-order                       no break found in 10000 random runs of up to 20 steps: place-order-model-no-dropped-order
+  no-duplicate-order.normal              no break found in 10000 random runs of up to 20 steps: place-order/model/no-duplicate-order.normal
+  no-duplicate-order.request-lost        no break found in 10000 random runs of up to 20 steps: place-order/model/no-duplicate-order.request-lost
+  no-duplicate-order.answer-lost-closed  no break found in 10000 random runs of up to 20 steps: place-order/model/no-duplicate-order.answer-lost-closed
+  no-duplicate-order.answer-lost-silent  breaks: place-order/model/no-duplicate-order.answer-lost-silent
+  no-duplicate-order.resend-late         no break found in 10000 random runs of up to 20 steps: place-order/model/no-duplicate-order.resend-late
+  no-dropped-order.normal                no break found in 10000 random runs of up to 20 steps: place-order/model/no-dropped-order.normal
+  no-dropped-order.same-again            no break found in 10000 random runs of up to 20 steps: place-order/model/no-dropped-order.same-again
+  order-and-receipt-match.normal         no break found in 10000 random runs of up to 20 steps: place-order/model/order-and-receipt-match.normal
+  no-dropped-order                       no break found in 10000 random runs of up to 20 steps: place-order/model/no-dropped-order
 ```
 
 It asks, for each property in each scenario, whether a server that does
@@ -2607,10 +2689,11 @@ fetches. Where npm may not write its own cache, as in an agent's
 sandbox, Cox gives it one in the temporary folder, which only you may
 open. The cache is kept, so only the first run there needs the network,
 to reach npm's registry. It writes a run of each as
-`traces/<contract>-model-<property>-<scenario>.json`: one that breaks
+`contracts/<contract>/model/<property>.<scenario>.json`: one that breaks
 the property, or one in which the scenario happened and nothing broke.
-It writes over no
-other trace. The runs are random, so finding none proves nothing. The
+The runs of the model before are deleted, so the folder holds those of
+the contract as it is now. A file there that Cox did not write is left.
+The runs are random, so finding none proves nothing. The
 model is made from the contract alone, so it shows nothing of the code,
 and no evidence is written of it, nor when one of its runs is checked.
 Cox plays the contract's rules itself too, and refuses a run of the
@@ -2644,8 +2727,11 @@ run({
 ```sh
 cox --check place-order --test-helper test/retry.ts
 node --test test/
-cox --check place-order-answer-lost-silent --history target/histories/place-order-answer-lost-silent.jsonl
+cox --check place-order --history target/histories/place-order/*.jsonl
 ```
+
+The helper writes each run as `<out>/<contract>/<run>.jsonl`, and first
+deletes the histories it wrote there before.
 
 `send` gives the server one request and answers `{ ok, says }`. It
 calls `handled("ran")` right after the commit, or `handled("kept")`

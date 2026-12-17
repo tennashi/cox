@@ -288,7 +288,7 @@ fn code_that_parts_from_the_rules_is_drawn_beside_what_they_expect() {
 
 #[test]
 fn what_was_not_run_is_told_as_a_hole_and_what_the_rules_break_is_broken() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
     let told = page(&project);
     assert!(told.get("checked").is_none());
     let silent = case(&told, "no-duplicate-order.answer-lost-silent");
@@ -330,9 +330,9 @@ fn what_was_not_run_is_told_as_a_hole_and_what_the_rules_break_is_broken() {
 /// A run that the model made of the contract as it was does not count.
 #[test]
 fn a_model_run_of_an_earlier_contract_is_told_as_not_run() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
     for (name, run) in of_model(&with_when("any")) {
-        project.write(&format!("traces/{name}.json"), &run);
+        project.write(&format!("contracts/place-order/model/{name}.json"), &run);
     }
     let told = page(&project);
     let silent = case(&told, "no-duplicate-order.answer-lost-silent");
@@ -500,7 +500,7 @@ fn the_code_a_switch_was_read_from_is_shown_as_it_is_now() {
 #[cfg(unix)]
 #[test]
 fn no_line_of_a_file_outside_the_project_is_shown() {
-    let project = Project::with(&[("contracts/place-order.json", PLACE_ORDER)]);
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
     let elsewhere = TempDir::new();
     std::fs::write(elsewhere.join("rules.ts"), "secret\nsecret\n").unwrap();
     std::fs::create_dir_all(project.0.join("src")).unwrap();
@@ -513,10 +513,9 @@ fn no_line_of_a_file_outside_the_project_is_shown() {
 #[test]
 fn a_mutation_is_told_under_the_scenario_it_protects_with_its_change_if_it_is_kept() {
     let project = built(PLACE_ORDER, PLACE_ORDER, &[]);
-    let file = "contracts/place-order.evidence.json";
-    let checked = std::fs::read_to_string(project.0.join(file)).unwrap();
+    let file = "contracts/place-order/evidence.json";
     let record = |record: &Value| {
-        let evidence = edited(&checked, |evidence| {
+        let evidence = edited(r#"{ "records": [] }"#, |evidence| {
             evidence["records"]
                 .as_array_mut()
                 .unwrap()
@@ -578,17 +577,17 @@ fn the_check_is_told_with_its_time_until_the_code_changes() {
         says.starts_with("Checked 20") && says.ends_with(", current"),
         "{says}"
     );
-    let file = "contracts/place-order.evidence.json";
-    let caught = edited(
-        &std::fs::read_to_string(project.0.join(file)).unwrap(),
-        |evidence| {
-            let records = evidence["records"].as_array_mut().unwrap();
-            let commit = records[0]["commit"].clone();
-            records.push(json!({
-                "for": "skip-lookup", "result": "killed", "by": "mutants", "commit": commit,
-            }));
-        },
-    );
+    let file = "contracts/place-order/evidence.json";
+    let caught = edited(r#"{ "records": [] }"#, |evidence| {
+        let records = evidence["records"].as_array_mut().unwrap();
+        let run = "contracts/place-order/runs/normal.check.json";
+        let run = std::fs::read_to_string(project.0.join(run)).unwrap();
+        let run: Value = serde_json::from_str(&run).unwrap();
+        let commit = run["evidence"][0]["commit"].clone();
+        records.push(json!({
+            "for": "skip-lookup", "result": "killed", "by": "mutants", "commit": commit,
+        }));
+    });
     project.write(file, &caught);
     let mutation = |page: &Value| {
         let case = case(page, "no-duplicate-order.answer-lost-closed");
@@ -626,7 +625,7 @@ fn a_break_outside_the_scenarios_is_told_where_it_can_be_gone_to() {
             }
         }
     });
-    project.write("traces/rolled-back.json", &rolled_back);
+    project.write("contracts/place-order/runs/rolled-back.json", &rolled_back);
     check(&project, "rolled-back");
     let told = page(&project);
     assert_eq!(
@@ -638,7 +637,7 @@ fn a_break_outside_the_scenarios_is_told_where_it_can_be_gone_to() {
         said(&outside["says"]),
         "The answer is lost, and orders-api sees that Shop is gone."
     );
-    assert_eq!(outside["runs"][0]["trace"], "rolled-back");
+    assert_eq!(outside["runs"][0]["trace"], "place-order/rolled-back");
 }
 
 /// The names the page reads, which nothing else holds it to.
@@ -681,7 +680,7 @@ fn the_page_is_told_by_the_names_it_reads() {
     assert_eq!(
         (&run["href"], &run["on"], &run["name"]),
         (
-            &json!("cox://trace/#same-again"),
+            &json!("cox://trace/#place-order%2Fsame-again"),
             &json!("code"),
             &json!("Test of the real code")
         )
