@@ -66,8 +66,12 @@ And of a contract that names a `pattern`, or for --model has a `model` of its ow
                      in its main module and in each of its `scenes`, and keeps what it found
                      in `contracts/<contract>/model/vals.jsonl`. Where one holds, looks for
                      a run that reaches each state `reaches` lists for it, and warns of one
-                     that none reaches, which is no failure. It shows nothing of the code,
-                     and is no evidence.
+                     that none reaches, which is no failure. Runs each module once more for
+                     each switch it gives `true` (a constant something holds only with, as
+                     `DEDUP implies …`), with that switch given `false`, and tells the
+                     properties that break without it; a switch that none breaks without is
+                     a warning, and no failure. It shows nothing of the code, and is no
+                     evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers: it writes
                      the histories that --history takes in.

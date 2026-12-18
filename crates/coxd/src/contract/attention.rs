@@ -20,7 +20,7 @@ use super::drawn::{
 };
 use super::fresh::{Fresh, Why};
 use super::grounds::{Rests, Watched};
-use super::model::{self, Is, Whose};
+use super::model::{self, Is, Switched, Whose};
 use crate::japanese::{self, Phrase};
 use crate::pattern::{Model, OfScenario, Proven, Standing, Status, Step, capitalized, listed};
 use crate::refs::Link;
@@ -938,7 +938,35 @@ fn vals(contract: &Contract) -> Vec<Attention> {
             &never,
         ),
     ];
-    all.into_iter().flatten().collect()
+    let idle = idle_switches(model);
+    all.into_iter().flatten().chain(idle).collect()
+}
+
+/// Each switch of `model` that no property breaks without, as what is
+/// not verified: it may guard nothing, and breaks nothing.
+fn idle_switches(model: &model::Model) -> impl Iterator<Item = Attention> + '_ {
+    let name = &model.name;
+    let idle = model.switches.iter().filter(|one| one.is == Switched::Idle);
+    idle.map(move |one| {
+        let switch = &one.name;
+        let detail = Phrase::new(
+            "Each property that holds with it on holds with it off too, in each module that \
+             gives it `true`: it may guard nothing that a property says. It is a warning, and \
+             no break.",
+            "ON で成立する性質は、OFF にしても成立する。このスイッチが守るものを語る性質がない可能性がある（警告で、違反ではない）。",
+        );
+        Attention {
+            page: Some(OnPage {
+                says: format!("`{switch}` を外してもどの性質も破れない。"),
+                detail: Some(detail.ja),
+            }),
+            detail: Some(detail.en),
+            ..Attention::new(
+                Needs::Unverified,
+                format!("No property of {name} breaks with `{switch}` off."),
+            )
+        }
+    })
 }
 
 /// The run that breaks each of the properties `broken` of `model`, in
@@ -961,9 +989,10 @@ fn walks_of(model: &model::Model, broken: &[String]) -> Phrase {
 }
 
 /// `not_run`, with the properties of `model` that hold where a state
-/// they speak of was not looked for: it is looked for with them.
+/// they speak of was not looked for, or a switch was not turned off:
+/// both are done with them.
 fn not_run_of(model: &model::Model, mut not_run: Vec<String>) -> Vec<String> {
-    for one in model.properties.iter().filter(|one| one.reach_not_run()) {
+    for one in model.properties.iter().filter(|one| one.part_not_run()) {
         if !not_run.contains(&one.id) {
             not_run.push(one.id.clone());
         }

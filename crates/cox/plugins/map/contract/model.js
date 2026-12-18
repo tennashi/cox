@@ -4,7 +4,7 @@
 // laid out as the page draws it. Nothing of it is judged here, and no
 // place in a file is worked out: each is where coxd says.
 
-const EMPTY = { files: [], properties: [], pairs: [], assumptions: [], observed: [], sources: [], problems: [], types: [], objects: [], actions: [], defs: [], stores: [], outside: [], unverified: [], contrasts: [] };
+const EMPTY = { files: [], properties: [], pairs: [], assumptions: [], observed: [], sources: [], problems: [], types: [], objects: [], actions: [], defs: [], stores: [], outside: [], unverified: [], contrasts: [], switches: [] };
 const HUES = 5;
 
 // What an operation does to its object, as the page calls it when the
@@ -105,7 +105,7 @@ function placed(objects) {
 }
 
 // A property as the pattern and the model tell it, one under the other.
-const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
+const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], switched: modelled?.switches ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
 
 /// What `json`, a contract drawn, tells, or nothing when it is told by
 /// neither a pattern nor a model.

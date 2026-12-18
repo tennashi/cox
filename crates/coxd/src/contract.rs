@@ -87,8 +87,11 @@ pub use self::model::Model;
 pub(crate) use self::model::{
     Declared as ModelDeclared, In as ModelIn, LinkSaid as ModelLink, Observed as ModelSeen,
     PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan, Said as ModelSaid,
-    Seeks as ValSeeks, SpotSaid as ModelSpot, Taken as ModelTaken, Unpaired, VAL_RUN, val_runs_of,
-    vals_of, vals_written,
+    Seeks as ValSeeks, SpotSaid as ModelSpot, SwitchCell, Taken as ModelTaken, Unpaired, VAL_RUN,
+    switch_judged, switches_of, val_runs_of, vals_of, vals_written,
+};
+pub(crate) use self::model::{
+    Is as ValIs, ModelSwitch, Module as ModelModule, SwitchOff, Switched,
 };
 pub use self::patterned::Patterned;
 pub use self::recovery::By;
@@ -123,7 +126,7 @@ macro_rules! folder {
 - `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
 - `contracts/<name>/evidence.json`: the results of its mutations, and what other tools found, written by the tools that ran them.
 - `contracts/<name>/<model>.qnt`: its own Quint model, if it has one, which `contract.json` names in `model`, with the `.qnt` files it imports, which may be elsewhere in the project's folder.
-- `contracts/<name>/model/`: the runs of its model, and what Quint found of it: in `vals.jsonl`, each `val` in each module that was run, with the steps of a run that breaks it there, or that reaches it, of a `val` of `reaches`, each step its action, what the action picked and what it changed, and in `itf/<module>.<val>.itf.json` that run as Quint wrote it. Cox alone writes it, and writes it anew each time.
+- `contracts/<name>/model/`: the runs of its model, and what Quint found of it: in `vals.jsonl`, each `val` in each module that was run, with the steps of a run that breaks it there, or that reaches it, of a `val` of `reaches`, each step its action, what the action picked and what it changed, and in `itf/<module>.<val>.itf.json` that run as Quint wrote it. A line with `off` is of that module with the switch it names given `false`, and its run is in `itf/<module>.off-<switch>.<val>.itf.json`. Cox alone writes it, and writes it anew each time.
 
 The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
 "#
@@ -329,7 +332,7 @@ module place_order_unguarded { import place_order(DEDUP = false).* }
 - `unverified`: what no run of the model or of the code tells of a property, each `{property, says, note, gap_id}`: `property` is an invariant's id, `gap_id` that of the link, the entry of `outside` or the contrast it is about.
 - `observed`: what a test reads, each `{id, quint, by, says}`: `by` what, and the expression of the model it is.
 - A check of the contract is refused, and writes nothing, while `model` names what is not there: a text of the code or of the model that is gone, or there more than once, a definition, an object, an action as `like`, a store, a property, a gap, a module of `scenes`, a `val` of `reaches`, or an id of the Map. It says each, with the pair it is of.
-- `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, in `main` and in each of `scenes`, and, where a `val` holds, for a run that reaches each `val` of `reaches`, and writes what it found in `model/`. It names the action of each step of such a run. A step has no name where its action is an `any { … }` itself: make each branch an action of its own name, so that the run can be played in the code. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
+- `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, in `main` and in each of `scenes`, and, where a `val` holds, for a run that reaches each `val` of `reaches`, and writes what it found in `model/`. A switch is a constant of the model that something holds only with, as `DEDUP implies …`: for each that a module gives `true`, the module is run once more with it given `false`, for the `val`s that hold there, in a module Cox makes and you do not write. A `val` that breaks so shows what the switch guards, and is no break of the contract; a switch that no `val` breaks without is a warning, and no failure; one that every `val` breaks with, in each module that gives it `true`, is not decided. It names the action of each step of such a run. A step has no name where its action is an `any { … }` itself: make each branch an action of its own name, so that the run can be played in the code. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
 "#
     };
 }

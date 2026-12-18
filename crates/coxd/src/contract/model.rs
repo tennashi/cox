@@ -15,6 +15,7 @@ mod files;
 mod objects;
 mod quint;
 mod said;
+mod switches;
 mod typed;
 mod vals;
 
@@ -33,6 +34,12 @@ use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{
     Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Said, Taken,
 };
+pub use self::switches::Switched;
+pub(crate) use self::switches::{
+    Cell as SwitchCell, Off as SwitchOff, Switch as ModelSwitch, judged as switch_judged,
+    switches_of,
+};
+use self::switches::{Cell, Switch};
 use self::typed::{Declared as TypeDeclared, Typed};
 use self::vals::Vals;
 pub use self::vals::{Arrived, Found, Is};
@@ -44,7 +51,7 @@ use super::drawn::Invariant;
 use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
 use crate::japanese::Phrase;
-use crate::pattern::{Standing, Status};
+use crate::pattern::{Standing, Status, Step};
 use crate::refs::{Atlas, Ref};
 
 pub(crate) use self::said::Spot as SpotSaid;
@@ -101,6 +108,37 @@ pub struct Model {
     pub unverified: Vec<Unverified>,
     /// Where an operation and a property look at an object differently.
     pub contrasts: Vec<Contrast>,
+    /// The switches of a specification of the contract's own, each with
+    /// what turning it off alone came to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<OfSwitch<Broke>>,
+}
+
+/// A switch, and the runs that break something with it off alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct OfSwitch<B> {
+    pub name: String,
+    pub is: Switched,
+    pub breaks: Vec<B>,
+}
+
+/// A property that breaks in a module with a switch off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Broke {
+    pub property: String,
+    pub val: String,
+    pub module: String,
+    /// The run that breaks it, its first state too.
+    pub steps: Vec<Step>,
+}
+
+/// A module in which a property breaks with a switch off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BrokeIn {
+    pub module: String,
+    /// What happens in it, or its module's name.
+    pub says: String,
+    pub steps: Vec<Step>,
 }
 
 /// Where the code keeps something.
@@ -194,6 +232,14 @@ pub struct Property {
     /// The operations that create or remove one of its objects, or give
     /// a field it reads.
     pub operations: Vec<String>,
+    /// The switches that it breaks without, and those that an operation
+    /// of it has and that no property breaks without.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<OfSwitch<BrokeIn>>,
+    /// Whether it holds in a module that it was not tried in with a
+    /// switch of that module off.
+    #[serde(skip)]
+    pub(crate) switch_not_run: bool,
 }
 
 /// What was found of a property in one scene.
@@ -237,10 +283,10 @@ impl Property {
     }
 
     /// Whether a state it speaks of was not looked for in a module it
-    /// holds in.
-    pub(crate) fn reach_not_run(&self) -> bool {
+    /// holds in, or it was not tried there with a switch off.
+    pub(crate) fn part_not_run(&self) -> bool {
         let mut reaches = self.found_in("").flat_map(|(_, found)| &found.reaches);
-        reaches.any(|reach| reach.is == Arrived::NotRun)
+        reaches.any(|reach| reach.is == Arrived::NotRun) || self.switch_not_run
     }
 }
 
@@ -518,7 +564,8 @@ impl Declared {
             telling.scenes();
             telling.reaches();
         }
-        let properties = telling.properties();
+        let mut properties = telling.properties();
+        let switches = telling.switches(&mut properties);
         let exprs: Vec<OfVal<'_>> = (properties.iter())
             .map(|one| {
                 let symbols = one.expr.iter().filter_map(|piece| piece.symbol.as_deref());
@@ -574,6 +621,7 @@ impl Declared {
             outside,
             unverified: self.said.unverified.clone(),
             contrasts,
+            switches,
             files: spec.files,
         }
     }
@@ -833,7 +881,83 @@ impl Telling<'_> {
             objects: stands.objects,
             defs: stands.defs,
             operations: stands.operations,
+            switches: Vec::new(),
+            switch_not_run: false,
         }
+    }
+
+    /// What turning each switch of the specification off alone came to,
+    /// and tells each of `properties` those it has to do with.
+    fn switches(&self, properties: &mut [Property]) -> Vec<OfSwitch<Broke>> {
+        let Some(found) = &self.vals else {
+            return Vec::new();
+        };
+        let modules = self.said.modules();
+        let run: Vec<&str> = modules.iter().map(|module| module.name).collect();
+        let of = |name: &str| modules.iter().find(|module| module.name == name);
+        let kept = |name: &str| of(name).and_then(Module::kept);
+        let mut vals: Vec<&str> = Vec::new();
+        for val in self.said.properties.values().map(String::as_str) {
+            if !vals.contains(&val) {
+                vals.push(val);
+            }
+        }
+        let all = Switch::all(self.spec, &run);
+        let mut told = Vec::new();
+        for switch in &all {
+            let on = |module: &str, val: &str| found.of(val, kept(module), module, self.files).is;
+            let off = |module: &str, val: &str| {
+                found.off(&switch.name, val, kept(module), module, self.files)
+            };
+            let cells = switch.cells(&vals, &on, &off);
+            let whole = switches::judged(&cells).0;
+            let steps = |cell: &Cell<'_>| cell.off.map_or_else(Vec::new, |ran| ran.steps.clone());
+            let mut breaks = Vec::new();
+            for property in properties.iter_mut() {
+                let Some(val) = property.val.clone() else {
+                    continue;
+                };
+                let own: Vec<Cell<'_>> = (cells.iter().copied())
+                    .filter(|cell| cell.val == val)
+                    .collect();
+                let (is, broke) = switches::judged(&own);
+                property.switch_not_run |= own.iter().any(Cell::untried);
+                breaks.extend(broke.iter().map(|cell| Broke {
+                    property: property.id.clone(),
+                    val: val.clone(),
+                    module: cell.module.to_owned(),
+                    steps: steps(cell),
+                }));
+                let has = |operation: &String| {
+                    let made_of = self.spec.made_of(operation);
+                    made_of.contains(switch.name.as_str())
+                };
+                // One that guards another property is known for what it
+                // is, and one that no operation has says nothing here.
+                let open = whole != Switched::Guards && property.operations.iter().any(has);
+                if is != Switched::Guards && !open {
+                    continue;
+                }
+                let within = |cell: &Cell<'_>| BrokeIn {
+                    module: cell.module.to_owned(),
+                    says: (of(cell.module).and_then(|module| module.scene))
+                        .map_or(cell.module, |scene| scene.says())
+                        .to_owned(),
+                    steps: steps(cell),
+                };
+                property.switches.push(OfSwitch {
+                    name: switch.name.clone(),
+                    is,
+                    breaks: broke.iter().map(within).collect(),
+                });
+            }
+            told.push(OfSwitch {
+                name: switch.name.clone(),
+                is: whole,
+                breaks,
+            });
+        }
+        told
     }
 
     fn pair(&mut self, pair: &PairSaid, group: Option<Group>, exprs: &[OfVal<'_>]) -> Pair {

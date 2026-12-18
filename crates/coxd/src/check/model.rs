@@ -11,7 +11,11 @@
 //! property holds, a run is looked for that comes to each state the
 //! contract says it speaks of (`model.reaches`), and is kept there too:
 //! with none, the property may hold of nothing, which is told and breaks
-//! nothing.
+//! nothing. And each module is run once more for each switch it gives
+//! `true` (a constant that something holds only with, as `CHECKED
+//! implies …`), with that switch given `false`, for the properties that
+//! hold in it: a switch that none of them breaks without may guard
+//! nothing, which is told and breaks nothing either.
 //!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
@@ -33,8 +37,9 @@ use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
-    OfModel, OfPattern, Patternless, VAL_RUN, ValRan, ValSeeks, of_model, of_pattern, val_runs_of,
-    vals_of, vals_written,
+    ModelModule, ModelSwitch, OfModel, OfPattern, Patternless, SwitchCell, SwitchOff, Switched,
+    VAL_RUN, ValIs, ValRan, ValSeeks, of_model, of_pattern, switch_judged, switches_of,
+    val_runs_of, vals_of, vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -93,11 +98,12 @@ struct Searched {
 }
 
 impl Modelled {
-    /// Whether a property does not hold.
+    /// Whether a property does not hold. One that breaks with a switch
+    /// off alone holds: that is what the switch is for.
     #[must_use]
     pub fn breaks(&self) -> bool {
         self.searched.iter().any(|searched| searched.breaks)
-            || self.vals.ran.iter().any(|ran| ran.breaks)
+            || (self.vals.ran.iter()).any(|ran| ran.breaks && ran.off.is_none())
     }
 
     /// The first trace in which a property does not hold, as `show_trace`
@@ -196,8 +202,12 @@ impl Modelled {
         self.wrote.extend(kept.wrote);
         self.gone.extend(kept.gone);
         let properties = own.said.properties.iter();
-        let modules = own.said.modules().into_iter();
+        let modules = own.said.modules();
+        let names: Vec<&str> = modules.iter().map(|module| module.name).collect();
+        let files = own.files.as_ref().ok();
+        let modules = modules.into_iter();
         self.vals = OfVals {
+            switches: files.map_or_else(Vec::new, |files| switches_of(&files.all, &names)),
             properties: properties
                 .map(|(id, val)| Property {
                     id: id.clone(),
@@ -224,6 +234,8 @@ struct OfVals {
     properties: Vec<Property>,
     /// The main module, then the scenes.
     modules: Vec<Module>,
+    /// The switches of the specification.
+    switches: Vec<ModelSwitch>,
     ran: Vec<ValRan>,
 }
 
@@ -258,8 +270,35 @@ impl OfVals {
     fn line(&self, seeks: ValSeeks, nth: usize, val: &str) -> Option<&ValRan> {
         // The main module's is of no scene.
         let scene = (nth > 0).then(|| self.modules[nth].name.as_str());
-        let mut ran = self.ran.iter();
+        let mut ran = self.ran.iter().filter(|ran| ran.off.is_none());
         ran.find(|ran| ran.seeks == seeks && ran.val == val && ran.scene.as_deref() == scene)
+    }
+
+    /// What was found of each `val` of a property in each module that
+    /// `switch` is turned off in.
+    fn cells<'o>(&'o self, switch: &'o ModelSwitch) -> Vec<SwitchCell<'o>> {
+        let mut vals: Vec<&str> = Vec::new();
+        for property in &self.properties {
+            if !vals.contains(&property.val.as_str()) {
+                vals.push(&property.val);
+            }
+        }
+        let nth = |module: &str| self.modules.iter().position(|one| one.name == module);
+        let on = |module: &str, val: &str| match nth(module).and_then(|nth| self.of(nth, val)) {
+            Some(ran) if ran.breaks => ValIs::Breaks,
+            Some(_) => ValIs::Holds,
+            None => ValIs::NotRun,
+        };
+        let off = |module: &str, val: &str| {
+            let scene = nth(module).filter(|nth| *nth > 0).map(|_| module);
+            let mut ran = self.ran.iter();
+            ran.find(|ran| {
+                ran.off.as_deref() == Some(&switch.name)
+                    && ran.val == val
+                    && ran.scene.as_deref() == scene
+            })
+        };
+        switch.cells(&vals, &on, &off)
     }
 
     /// The searches for a run that reaches `val`, each with the module
@@ -287,6 +326,7 @@ pub(super) struct Looked {
 enum Look<'v> {
     /// For a run that breaks any of `vals`, which tells that none
     /// breaks with one run of Quint, where each alone takes as long.
+    /// `module` is the place of the module among those that are run.
     Together {
         module: usize,
         vals: Vec<&'v str>,
@@ -324,6 +364,12 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
         });
     }
     let modules = of.said.modules();
+    let names: Vec<&str> = modules.iter().map(|module| module.name).collect();
+    let switches = switches_of(&files.all, &names);
+    let offs = offs_of(&switches, &names);
+    // What is run: the modules, then those made of them.
+    let mains = names.iter().copied();
+    let mains: Vec<&str> = (mains.chain(offs.iter().map(|off| off.of.main.as_str()))).collect();
     // Two properties may be one `val`.
     let mut vals: Vec<&str> = Vec::new();
     for val in of.said.properties.values() {
@@ -336,7 +382,7 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
     let within = within.map_err(|error| not_tried(error.to_string()))?;
     let runs = |module: usize| Runs {
         file,
-        main: modules[module].name,
+        main: mains[module],
     };
     let look = |look| searched(look, &runs, &within, simulates);
     let first = (0..modules.len()).map(|module| Look::Together {
@@ -347,25 +393,11 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
     let mut found = pooled(first.collect(), AT_ONCE, &look).map_err(not_tried)?;
     let mut looked = Vec::new();
     for (nth, module) in modules.iter().enumerate() {
-        let sum = ValRan::sum(&files.all, module.name);
         for val in &vals {
             let mut at = found.iter();
             let at = at.position(|broke| broke.module == nth && broke.val == *val);
             let run = at.and_then(|at| found.swap_remove(at).run);
-            looked.push(Looked {
-                ran: ValRan {
-                    val: (*val).to_owned(),
-                    scene: module.kept().map(str::to_owned),
-                    seeks: ValSeeks::Break,
-                    of: sum.clone(),
-                    breaks: run.is_some(),
-                    reached: false,
-                    tried: Tried::ASKED,
-                    steps: run.as_ref().map_or_else(Vec::new, Itf::walk),
-                    itf: run.as_ref().map(|_| ValRan::kept_as(module.name, val)),
-                },
-                run: run.as_ref().map(Itf::kept),
-            });
+            looked.push(broke(&files.all, module, None, val, run.as_ref()));
         }
     }
     // A state that two properties speak of is looked for once in a module.
@@ -400,6 +432,7 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
             ran: ValRan {
                 val: val.to_owned(),
                 scene: module.kept().map(str::to_owned),
+                off: None,
                 seeks: ValSeeks::Reach,
                 of: ValRan::sum(&files.all, module.name),
                 breaks: false,
@@ -410,6 +443,122 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
             },
             run: run.as_ref().map(Itf::kept),
         });
+    }
+    let on = On {
+        files: &files.all,
+        modules: &modules,
+        vals: &vals,
+        looked: &looked,
+    };
+    let off = turned_off(&on, &offs, &within, &look)?;
+    looked.extend(off);
+    Ok(looked)
+}
+
+/// A module that is run with a switch off.
+struct OffIn<'s> {
+    /// The place of the module, as it is written, among those run.
+    module: usize,
+    switch: &'s str,
+    of: &'s SwitchOff,
+}
+
+/// Each module of `names` that is run with a switch of `switches` off.
+fn offs_of<'s>(switches: &'s [ModelSwitch], names: &[&str]) -> Vec<OffIn<'s>> {
+    let offs = switches.iter().flat_map(|switch| {
+        switch.off.iter().filter_map(|of| {
+            Some(OffIn {
+                module: names.iter().position(|name| *name == of.module)?,
+                switch: &switch.name,
+                of,
+            })
+        })
+    });
+    offs.collect()
+}
+
+/// What was found of `val` in `module`, of the specification of `files`,
+/// with the switch `off` off, if one is: `run` breaks it.
+fn broke(
+    files: &[(String, String)],
+    module: &ModelModule<'_>,
+    off: Option<&str>,
+    val: &str,
+    run: Option<&Itf>,
+) -> Looked {
+    Looked {
+        ran: ValRan {
+            val: val.to_owned(),
+            scene: module.kept().map(str::to_owned),
+            off: off.map(str::to_owned),
+            seeks: ValSeeks::Break,
+            of: ValRan::sum(files, module.name),
+            breaks: run.is_some(),
+            reached: false,
+            tried: Tried::ASKED,
+            steps: run.map_or_else(Vec::new, Itf::walk),
+            itf: run.map(|_| match off {
+                Some(switch) => ValRan::kept_as_off(module.name, switch, val),
+                None => ValRan::kept_as(module.name, val),
+            }),
+        },
+        run: run.map(Itf::kept),
+    }
+}
+
+/// What was found of the `val`s in the modules as they are written.
+struct On<'o, 'v> {
+    /// The specification's files, each its name and its text.
+    files: &'o [(String, String)],
+    /// The modules that are run.
+    modules: &'o [ModelModule<'o>],
+    vals: &'o [&'v str],
+    /// Of each module, of each of `vals`.
+    looked: &'o [Looked],
+}
+
+/// Tries each module of `offs` for the `val`s that hold in it as it is
+/// written, which `on` has: a switch is turned off for what holds with
+/// it on. The copy of the specification in `within` ends with the
+/// modules only now, with every run of those it has done, so that none
+/// reads a file as it grows.
+fn turned_off<'v>(
+    on: &On<'_, 'v>,
+    offs: &[OffIn<'_>],
+    within: &Path,
+    look: &(dyn Fn(Look<'v>) -> Result<Done<Look<'v>, Broke<'v>>, String> + Sync),
+) -> Result<Vec<Looked>, Refused> {
+    for off in offs {
+        let file = within.join(&off.of.file);
+        let ended = || -> io::Result<()> {
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("{text}\n{}\n", off.of.text))
+        };
+        ended().map_err(|error| not_tried(format!("{}: {error}", off.of.file)))?;
+    }
+    let held = |off: &OffIn<'_>| -> Vec<&'v str> {
+        let of = on.looked[off.module * on.vals.len()..][..on.vals.len()].iter();
+        let held = of.zip(on.vals).filter(|(looked, _)| !looked.ran.breaks);
+        held.map(|(_, val)| *val).collect()
+    };
+    let held: Vec<Vec<&'v str>> = offs.iter().map(held).collect();
+    let first = held.iter().enumerate().filter(|(_, vals)| !vals.is_empty());
+    let first = first.map(|(nth, vals)| Look::Together {
+        module: on.modules.len() + nth,
+        vals: vals.clone(),
+        nth: 0,
+    });
+    let mut found = pooled(first.collect(), AT_ONCE, look).map_err(not_tried)?;
+    let mut looked = Vec::new();
+    for (nth, off) in offs.iter().enumerate() {
+        for val in &held[nth] {
+            let at = on.modules.len() + nth;
+            let mut of = found.iter();
+            let of = of.position(|broke| broke.module == at && broke.val == *val);
+            let run = of.and_then(|of| found.swap_remove(of).run);
+            let module = &on.modules[off.module];
+            looked.push(broke(on.files, module, Some(off.switch), val, run.as_ref()));
+        }
     }
     Ok(looked)
 }
@@ -1153,6 +1302,7 @@ impl fmt::Display for OfVals {
                 self.reached(f, property)?;
             }
         }
+        self.switched(f)?;
         for property in &self.properties {
             for (nth, module) in self.modules.iter().enumerate() {
                 let Some(ran) = self.of(nth, &property.val) else {
@@ -1185,7 +1335,8 @@ impl fmt::Display for OfVals {
                 )?;
             }
         }
-        self.unreached(f)
+        self.unreached(f)?;
+        self.idle(f)
     }
 }
 
@@ -1265,6 +1416,99 @@ impl OfVals {
 }
 
 impl OfVals {
+    /// Each switch with what turning it off alone came to: the
+    /// properties that break without it, each with where and in how
+    /// many steps.
+    fn switched(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.switches.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "  with one switch off, in each module that gives it `true`, of what holds there:"
+        )?;
+        let width = self.switches.iter().map(|switch| switch.name.len());
+        let width = width.max().unwrap_or(0);
+        for switch in &self.switches {
+            let cells = self.cells(switch);
+            let (is, broke) = switch_judged(&cells);
+            let said = match is {
+                Switched::Guards => {
+                    for property in &self.properties {
+                        let within = broke.iter().filter(|cell| cell.val == property.val);
+                        let within: Vec<String> = within
+                            .filter_map(|cell| {
+                                let ran = cell.off?;
+                                Some(if self.modules.len() > 1 {
+                                    let steps = steps_of(ran.steps.len().saturating_sub(1));
+                                    format!("{} ({steps})", cell.module)
+                                } else {
+                                    in_steps(ran)
+                                })
+                            })
+                            .collect();
+                        let named = property.named();
+                        match within.as_slice() {
+                            [] => {}
+                            [breaks] if self.modules.len() == 1 => {
+                                writeln!(
+                                    f,
+                                    "    {:width$}  guards {named}: {breaks}",
+                                    switch.name
+                                )?;
+                            }
+                            within => writeln!(
+                                f,
+                                "    {:width$}  guards {named}: breaks in {}",
+                                switch.name,
+                                within.join(", ")
+                            )?,
+                        }
+                    }
+                    continue;
+                }
+                Switched::Idle => "no property breaks without it",
+                Switched::Undecided if cells.is_empty() => {
+                    "not decided: no module that is run gives it `true`"
+                }
+                Switched::Undecided => "not decided: no property holds with it on",
+                Switched::NotRun => "not tried",
+            };
+            writeln!(f, "    {:width$}  {said}", switch.name)?;
+        }
+        Ok(())
+    }
+
+    /// A warning of each switch that no property breaks without.
+    fn idle(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for switch in &self.switches {
+            let cells = self.cells(switch);
+            if switch_judged(&cells).0 != Switched::Idle {
+                continue;
+            }
+            let Some(ran) = cells.iter().find_map(|cell| cell.off) else {
+                continue;
+            };
+            let within = if self.modules.len() == 1 {
+                String::new()
+            } else {
+                let count = switch.off.len();
+                let s = if count == 1 { "" } else { "s" };
+                format!(
+                    " in the {count} module{s} that give{} it `true`",
+                    if count == 1 { "s" } else { "" }
+                )
+            };
+            writeln!(
+                f,
+                "warning: no property breaks with {} off{within}, in {}: it may guard nothing \
+                 that a property says. It is a warning, and no break.",
+                switch.name, ran.tried
+            )?;
+        }
+        Ok(())
+    }
+
     /// Of a contract with scenes: each property with the modules it
     /// breaks in, then each module with the runs that break one in it.
     fn by_scene(&self, f: &mut fmt::Formatter<'_>, width: usize) -> fmt::Result {

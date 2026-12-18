@@ -3017,12 +3017,45 @@ no such state does not prove that there is none. The page shows the
 module as 「未到達」 on the property's card and among what is not
 verified, and `show_contract` tells it as what needs attention.
 
+A switch is a constant of the model that something is said to hold only
+with, as `TABLE_CHECK implies not(inUse)`, anywhere in the model's
+files. For each switch that a module gives `true`, the check runs that
+module once more with the switch given `false`, for the `val`s that hold
+in it: in a module it makes of yours in its own copy of the model, so
+you write no `without_…` module, and `contract.json` names no switch.
+A module that gives a switch `true` more than once, or not at all, is
+not run without it. After the properties, the check prints what each
+switch came to:
+
+```
+  with one switch off, in each module that gives it `true`, of what holds there:
+    TABLE_CHECK  guards one-open-visit-per-table (oneOpenVisitPerTable): breaks in normal (2 steps)
+    NOOP         no property breaks without it
+    LOOKUP       not decided: no property holds with it on
+warning: no property breaks with NOOP off in the 2 modules that give it `true`, ...
+```
+
+A property that breaks with a switch off alone holds: that is what the
+switch guards, and the check does not fail for it. A switch that no
+property breaks without may guard nothing that a property says: it is a
+warning, the check still exits 0, and `show_contract` tells it as what
+needs attention. One that every property breaks with, in each module
+that gives it `true`, is not decided, and no warning. The page counts on
+a property's card the switches it breaks without, of all the model has,
+and shows each under what the property stands against, with the run
+that breaks it. A switch that no property breaks without is shown too,
+on the card of each property that an operation with the switch has to
+do with; one that guards another property is not, and a card with no
+switch to show counts none.
+
 What it found is kept in `contracts/<contract>/model/vals.jsonl`, a line
 for each `val` in each module, with a run that breaks the `val`, for the
 page to show, and that run as Quint wrote it in
 `model/itf/<module>.<val>.itf.json`. A state of `reaches` has a line of
 its own, with `"seeks": "reach"`, and the run that reaches it is kept
-the same way, for what plays it in the code. It counts until the
+the same way, for what plays it in the code. What was found with a
+switch off has a line of its own, with `"off": "<switch>"`, and its run
+is `model/itf/<module>.off-<switch>.<val>.itf.json`. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,
 finding no run proves nothing, and no evidence is written.
 

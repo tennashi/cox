@@ -79,7 +79,12 @@ pub(super) fn tool() -> Value {
                         its own: whether a run breaks each `val` that says a property, in \
                         its main module and in each of its `scenes`, and, where it holds, \
                         whether a run reaches each state `reaches` lists for it: one that \
-                        none reaches is a warning, and no failure. Cox runs Quint (`quint` \
+                        none reaches is a warning, and no failure. And, for each switch \
+                        of the model that a module gives `true` (a constant something \
+                        holds only with, as `DEDUP implies …`), whether a `val` that \
+                        holds there breaks with that switch alone given `false`: it \
+                        says what each switch guards, and warns of one that nothing \
+                        breaks without, which is no failure. Cox runs Quint (`quint` \
                         on the PATH, else the one `npx` fetches), which tries random runs, \
                         and writes a run of each in `contracts/<contract>/model/` in place \
                         of those before. Use it when a contract is drafted or a switch of \

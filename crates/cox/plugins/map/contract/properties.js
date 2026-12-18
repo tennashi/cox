@@ -13,6 +13,7 @@ import { pieces } from "./pieces.js";
 import { robust } from "./robust.js";
 import { missedOf, talliedOf } from "./scenes.js";
 import { change, now, toScene } from "./state.js";
+import { countedOf } from "./switches.js";
 import { ORIGIN, caughtOf, foundOf, statusOf } from "./words.js";
 
 function head(x, close) {
@@ -58,7 +59,8 @@ function formula(x, property, press) {
   return h("p.qval", h("code", property.val ? [h("b", `val ${property.val}`), " = "] : null, pieces(x, property.expr, press)));
 }
 
-function tally(x, { scenarios, scenes, status, found: main }) {
+function tally(x, property) {
+  const { scenarios, scenes, status, found: main } = property;
   const count = (is) => scenarios.filter((one) => one.status === is).length;
   const bad = count("broken");
   const unrun = count("not_verified");
@@ -67,8 +69,10 @@ function tally(x, { scenarios, scenes, status, found: main }) {
   const missed = missedOf(main);
   const short = missed.length ? `${scenes.length ? `${x.model.main} で` : ""}未到達 ${missed.join("、")}` : null;
   const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words, short].filter(Boolean).join(" · ");
+  const off = countedOf(property, x.model.switches);
   const tone = bad || found.over ? ".over" : found.short || short ? ".short" : "";
-  return h(`span.tally${tone}`, words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word));
+  const stands = words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word);
+  return h(`span.tally${tone}`, [stands, off.words].filter(Boolean).join(" · "));
 }
 
 function guard(x, property) {
