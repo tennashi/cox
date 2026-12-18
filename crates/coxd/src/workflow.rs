@@ -134,12 +134,29 @@ pub const SUBAGENT_SKETCH: Text = Text {
     own: include_str!("workflow/subagent/sketch.md"),
 };
 
+/// What the prompt `make_map` has an agent do, as the agent's client
+/// offers it, as a slash command: make the map `{name}` with the human,
+/// with what starts the project working as `{drivers}`. The form of a
+/// map's vocabulary follows it, whoever wrote the text.
+pub const MAP_MAKE: Text = Text {
+    name: "map/make.md",
+    own: include_str!("workflow/map/make.md"),
+};
+
+/// What the prompt `make_contract` has an agent do: make the contract
+/// `{name}` with the human, which is `{about}`. The form of a contract
+/// follows it, whoever wrote the text.
+pub const CONTRACT_MAKE: Text = Text {
+    name: "contract/make.md",
+    own: include_str!("workflow/contract/make.md"),
+};
+
 /// How much of what a subagent last said its report in
 /// [`SUBAGENT_REPORTS`] holds, in characters, from the start.
 pub const REPORT_LENGTH: usize = 2000;
 
 /// The texts Cox has of its own, by where the human keeps theirs.
-const OWN: [&Text; 13] = [
+const OWN: [&Text; 15] = [
     &SKETCH_START,
     &SKETCH_OPENED,
     &SKETCH_DISCARD,
@@ -153,6 +170,8 @@ const OWN: [&Text; 13] = [
     &SUBAGENT_SKETCH,
     &SUBAGENT_CI,
     &CI_ENDED,
+    &MAP_MAKE,
+    &CONTRACT_MAKE,
 ];
 
 /// The report of the subagent in the chat `number`, named `name`, that

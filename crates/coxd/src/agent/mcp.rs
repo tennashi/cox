@@ -22,7 +22,7 @@
 //! its stage, as a [`ToolRequest`], or of the window, as a
 //! [`ChatRequest`], such as opening another chat. So are the prompts,
 //! which the agent's client offers the human as slash commands, as
-//! `make_map`.
+//! `make_map` and `make_contract`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -1440,78 +1440,79 @@ mod tests {
     }
 
     #[test]
-    fn offers_the_prompt_that_makes_a_map() {
+    fn offers_the_prompts_that_make_a_map_and_a_contract() {
         let (sent, _requests) = unbounded_channel();
         let cwd = Path::new("/");
         let started = answer_now(&ask("initialize", &json!({})), cwd, &sent).unwrap();
         assert!(started["result"]["capabilities"]["prompts"].is_object());
         let listed = answer_now(&ask("prompts/list", &json!({})), cwd, &sent).unwrap();
         let prompts = listed["result"]["prompts"].as_array().unwrap();
-        let names: Vec<&str> = prompts.iter().filter_map(|p| p["name"].as_str()).collect();
-        assert_eq!(names, ["make_map"]);
-        let arguments: Vec<&str> = prompts[0]["arguments"]
-            .as_array()
-            .unwrap()
+        let offered: Vec<(&str, Vec<&str>)> = prompts
             .iter()
-            .filter_map(|a| a["name"].as_str())
+            .map(|prompt| {
+                let arguments = prompt["arguments"].as_array().unwrap();
+                (
+                    prompt["name"].as_str().unwrap(),
+                    arguments
+                        .iter()
+                        .filter_map(|a| a["name"].as_str())
+                        .collect(),
+                )
+            })
             .collect();
-        assert_eq!(arguments, ["name", "drivers"]);
+        assert_eq!(
+            offered,
+            [
+                ("make_map", vec!["name", "drivers"]),
+                ("make_contract", vec!["name", "about"]),
+            ]
+        );
     }
 
     #[test]
-    fn fills_the_map_prompt_with_its_arguments_or_their_defaults() {
+    fn answers_the_contract_prompt_with_the_form_of_a_contract_after_it() {
         let (sent, _requests) = unbounded_channel();
-        let cwd = Path::new("/");
-        let text = |arguments: Value| {
-            let got = ask(
-                "prompts/get",
-                &json!({ "name": "make_map", "arguments": arguments }),
-            );
-            let got = answer_now(&got, cwd, &sent).unwrap();
-            let messages = got["result"]["messages"].as_array().unwrap().clone();
-            assert_eq!(messages.len(), 1);
-            assert_eq!(messages[0]["role"], "user");
-            messages[0]["content"]["text"].as_str().unwrap().to_owned()
-        };
+        let got = ask(
+            "prompts/get",
+            &json!({ "name": "make_contract", "arguments": { "name": "place-order" } }),
+        );
+        let got = answer_now(&got, Path::new("/"), &sent).unwrap();
 
-        let given = text(json!({ "name": "shop", "drivers": "buyers, and the nightly job" }));
-        assert!(
-            given.starts_with(
-                "Make the map `shop` of this project with me. What starts the project \
-                 working: buyers, and the nightly job."
-            ),
-            "{given}"
+        assert_eq!(
+            got["result"]["description"],
+            "Make the contract `place-order` of the project"
         );
-        assert!(
-            given.contains("call `show_map` with the map `shop`"),
-            "{given}"
+        let messages = got["result"]["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], "user");
+        let text = messages[0]["content"]["text"].as_str().unwrap();
+        assert!(text.ends_with(crate::contract::FORMAT), "the format");
+    }
+
+    /// What `prompts/get` answers holds whatever text the human keeps
+    /// for the prompt in their workflow: what the text says is tried in
+    /// [`calls`], with no workflow.
+    #[test]
+    fn answers_the_map_prompt_with_the_form_of_a_vocabulary_after_it() {
+        let (sent, _requests) = unbounded_channel();
+        let got = ask(
+            "prompts/get",
+            &json!({ "name": "make_map", "arguments": { "name": "shop" } }),
         );
-        assert!(
-            !given.contains("{name}") && !given.contains("{drivers}"),
-            "{given}"
+        let got = answer_now(&got, Path::new("/"), &sent).unwrap();
+
+        assert_eq!(
+            got["result"]["description"],
+            "Make the map `shop` of the project"
         );
-        // It has the agent settle who starts the project before any box,
-        // and check what each sets working with the human.
-        let settles = given.find("Settle the drivers with me").unwrap();
-        assert!(settles < given.find("Split the project into boxes").unwrap());
+        let messages = got["result"]["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], "user");
+        let text = messages[0]["content"]["text"].as_str().unwrap();
         assert!(
-            given.contains("Check each driver's slice with me"),
-            "{given}"
-        );
-        assert!(
-            given.contains("`says`: one line on what the map shows"),
+            text.contains("`says`: one line on what the map shows"),
             "the format"
         );
-
-        let defaulted = text(json!({}));
-        assert!(
-            defaulted.starts_with(
-                "Make the map `map` of this project with me. What starts the project \
-                 working: for us to settle together."
-            ),
-            "{defaulted}"
-        );
-        assert_eq!(text(json!({ "name": "", "drivers": " " })), defaulted);
     }
 
     /// A server with no tools and no prompts of its own, as one that
@@ -1559,6 +1560,13 @@ mod tests {
         );
         let wrong = answer_now(&wrong, cwd, &sent).unwrap();
         assert_eq!(wrong["error"]["code"], INVALID_PARAMS);
+        let wrong = ask(
+            "prompts/get",
+            &json!({ "name": "make_contract", "arguments": { "about": 3 } }),
+        );
+        let wrong = answer_now(&wrong, cwd, &sent).unwrap();
+        assert_eq!(wrong["error"]["code"], INVALID_PARAMS);
+        assert_eq!(wrong["error"]["message"], "about is to be a string");
     }
 
     #[test]

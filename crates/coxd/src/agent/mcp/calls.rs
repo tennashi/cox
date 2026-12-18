@@ -147,7 +147,7 @@ fn of_the_standing_thread(tool: &mut Value) {
 
 /// The prompts, as the agent's client lists them, as slash commands.
 pub(super) fn prompts() -> Value {
-    json!([map::prompt()])
+    json!([map::prompt(), contract::prompt()])
 }
 
 /// The prompt `params`, those of `prompts/get`, name, with its arguments
@@ -159,8 +159,25 @@ pub(super) fn prompt(params: &Value) -> Answered {
         .unwrap_or_default();
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
     match name {
-        map::MAKE_MAP => map::make_map(arguments).map_err(|why| (INVALID_PARAMS, why)),
-        _ => Err((INVALID_PARAMS, format!("no prompt {name}"))),
+        map::MAKE_MAP => map::make_map(arguments),
+        contract::MAKE_CONTRACT => contract::make_contract(arguments),
+        _ => Err(format!("no prompt {name}")),
+    }
+    .map_err(|why| (INVALID_PARAMS, why))
+}
+
+/// What a prompt's `arguments` give as `name`, without the spaces around
+/// it, or `otherwise` when they give none or an empty one.
+///
+/// # Errors
+///
+/// When what they give is not text.
+fn argument<'a>(arguments: &'a Value, name: &str, otherwise: &'a str) -> Result<&'a str, String> {
+    match arguments.get(name) {
+        None | Some(Value::Null) => Ok(otherwise),
+        Some(Value::String(given)) if given.trim().is_empty() => Ok(otherwise),
+        Some(Value::String(given)) => Ok(given.trim()),
+        Some(_) => Err(format!("{name} is to be a string")),
     }
 }
 
