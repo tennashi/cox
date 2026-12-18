@@ -394,6 +394,65 @@ async fn the_runs_of_a_contract_are_checked_together_and_the_contract_shown() {
 }
 
 #[tokio::test]
+async fn a_contract_whose_model_names_what_is_not_there_is_an_error_that_says_each() {
+    let project = project();
+    let mut contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    contract["model"] = json!({
+        "file": "order.qnt",
+        "main": "now",
+        "properties": { "one-order-per-key": "oneOrder" },
+        "pairs": [{
+            "id": "orders",
+            "symbols": ["orders"],
+            "links": [{
+                "says": "Its key",
+                "quint": ["var orders"],
+                "code": [{ "code": "src/orders/service.ts", "has": "key: string" }],
+            }],
+        }],
+    });
+    let spec = "module now {\n  var orders: int\n}\n";
+    for (file, text) in [
+        (
+            "contracts/order/contract.json",
+            contract.to_string().as_str(),
+        ),
+        ("contracts/order/order.qnt", spec),
+        ("src/orders/service.ts", "export const key = 1;\n"),
+    ] {
+        let file = project.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let unpaired = "`model` in contracts/order/contract.json names what is not there, or is \
+                    there more than once:";
+    let val = "- order.qnt has no `oneOrder`, which is to say one-order-per-key";
+
+    let (answered, shown) = checked(&project, json!({ "name": "order" })).await;
+    assert_eq!(
+        answered.unwrap_err(),
+        format!(
+            "{unpaired}\n- `key: string` is not in src/orders/service.ts any more, for \
+             orders\n{val}"
+        )
+    );
+    assert_eq!(shown, []);
+    assert!(
+        !project
+            .join("contracts/order/runs/held.check.json")
+            .exists()
+    );
+
+    let (answered, shown) = checked(&project, json!({ "name": "order", "model": true })).await;
+    assert_eq!(answered.unwrap_err(), format!("{unpaired}\n{val}"));
+    assert_eq!(shown, []);
+
+    // One run is checked by the contract's rules alone.
+    let (answered, _) = checked(&project, json!({ "name": "order/held" })).await;
+    assert!(answered.is_ok(), "{answered:?}");
+}
+
+#[tokio::test]
 async fn a_contract_of_no_pattern_has_no_model_and_no_test_helper() {
     let project = project();
     for (arguments, why) in [

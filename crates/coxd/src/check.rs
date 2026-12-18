@@ -220,6 +220,9 @@ pub enum Refused {
         problems: Vec<String>,
         asked: Vec<String>,
     },
+    /// The contract's `model` names what is not there, or what is there
+    /// more than once: each, with the pair that names it.
+    Unpaired { file: String, problems: Vec<String> },
     /// What was asked does not fit the contract: an invariant it has
     /// none of, one given twice or also judged by the trace's verdict, a
     /// mutation it has none of, or a model, when it is of no pattern.
@@ -242,11 +245,20 @@ pub enum Refused {
         moves: Vec<String>,
     },
     /// Of a contract, whose runs are checked together or not at all: why
-    /// each of these is not.
+    /// each of these is not, and why the contract itself is not.
     Several(Vec<Refused>),
 }
 
 impl Refused {
+    /// `all`, of which there is one at least, as one refusal.
+    fn of_all(mut all: Vec<Self>) -> Self {
+        if all.len() == 1 {
+            all.remove(0)
+        } else {
+            Self::Several(all)
+        }
+    }
+
     /// The refusal, which came once the files `gone` were deleted: the one
     /// of the disk says which.
     fn after(self, gone: &[String]) -> Self {
@@ -382,6 +394,10 @@ fn contract_at(
     let home = bound()?.home.folder();
     let _lock = write::lock(&home).map_err(io(&project, &home))?;
     let of = bound()?;
+    let unpaired = unpaired(folder, &of.name, |all| {
+        let all = [all.code, all.spec, all.map];
+        all.into_iter().flatten().collect()
+    });
     let runs = of.home.runs();
     let mut asked = histories(&of.name, history)?;
     let taken_in = asked.clone();
@@ -406,11 +422,14 @@ fn contract_at(
     asked.sort_by(|one, other| one.trace.cmp(&other.trace));
     let elsewhere = crate::trace::moves(&project, &of.home);
     if asked.is_empty() && written.is_empty() {
-        return Err(Refused::NoRun {
+        let none = Refused::NoRun {
             contract: of.name,
             folder: project.shown(&runs),
             moves: elsewhere,
-        });
+        };
+        return Err(Refused::of_all(
+            unpaired.into_iter().chain([none]).collect(),
+        ));
     }
     // Read before anything is written: evidence that does not read
     // refuses the whole check.
@@ -419,17 +438,15 @@ fn contract_at(
         moved: evidence.is_some(),
     };
     let mut found = Vec::new();
-    let mut refused = Vec::new();
+    let mut refused: Vec<Refused> = unpaired.into_iter().collect();
     for asked in &asked {
         match self::found(&project, folder, asked, how, now) {
             Ok(one) => found.push(one),
             Err(why) => refused.push(why),
         }
     }
-    match refused.len() {
-        0 => {}
-        1 => return Err(refused.remove(0)),
-        _ => return Err(Refused::Several(refused)),
+    if !refused.is_empty() {
+        return Err(Refused::of_all(refused));
     }
     found
         .iter()
@@ -470,6 +487,19 @@ fn contract_at(
         elsewhere,
         contract: of.name,
     })
+}
+
+/// Why the contract `name` of the project in `folder` is not checked for
+/// what the model of its own names: what `of` takes of it, each a line,
+/// if there is any.
+fn unpaired(
+    folder: &Path,
+    name: &str,
+    of: impl FnOnce(crate::contract::Unpaired) -> Vec<crate::japanese::Phrase>,
+) -> Option<Refused> {
+    let (file, all) = crate::contract::unpaired(folder, name)?;
+    let problems: Vec<String> = of(all).into_iter().map(|one| one.en).collect();
+    (!problems.is_empty()).then_some(Refused::Unpaired { file, problems })
 }
 
 /// Each file of `history`, to be taken in as the run of `contract` of its
@@ -1655,6 +1685,13 @@ impl fmt::Display for Refused {
             }
             Self::Unreadable { file, problems } => {
                 write!(f, "{file} does not read:")?;
+                listed(f, problems)
+            }
+            Self::Unpaired { file, problems } => {
+                write!(
+                    f,
+                    "`model` in {file} names what is not there, or is there more than once:"
+                )?;
                 listed(f, problems)
             }
             Self::Unbound {

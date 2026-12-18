@@ -2029,6 +2029,7 @@ fn a_trace_bound_once_is_checked_and_written_as_the_fixtures_have_it() {
 
 mod kept;
 mod model;
+mod paired;
 mod pattern;
 mod several;
 mod whole;
