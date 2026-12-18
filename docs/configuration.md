@@ -2988,9 +2988,10 @@ import others in the same way.
   root of the disk, and a link that leads out of it.
 - **What is refused.** Files that import each other in a circle, which
   Quint refuses too, a file that is not there, and a model of more than
-  64 files. The page and `--model` say which import it is, as
+  64 files. The page says which import it is, as
   `../shared/retry.qnt is not there (place_order.qnt imports it)`, and
-  until it is put right the page shows no file of the model.
+  shows no file of the model until it is put right. A check of the
+  contract, and `--model`, are refused with the same line.
 - **The page.** It shows the files one after the other, the one that
   `file` names first, each under its path from the contract's folder.
 - **`symbols` and `quint`.** A name is looked up in all the files. When
