@@ -21,7 +21,8 @@ You need:
   brew install cmake ninja
   ```
 
-- Node.js, only to run a real agent with `npx`.
+- Node.js, which runs the tests of the stage's pages in `cargo xtask ci`,
+  and a real agent with `npx`.
 
 Then:
 
