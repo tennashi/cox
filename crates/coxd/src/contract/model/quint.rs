@@ -162,6 +162,9 @@ pub struct File {
     /// module it is imported in.
     #[serde(skip)]
     given: Vec<(String, String, String)>,
+    /// The file that each `import … from "…"` names, as it is written.
+    #[serde(skip)]
+    pub(super) imports: Vec<String>,
 }
 
 /// A piece of an expression, and what it names of the specification.
@@ -206,6 +209,7 @@ impl File {
             defs: Vec::new(),
             text: text.to_owned(),
             given: Vec::new(),
+            imports: Vec::new(),
         };
         let mut next = 0;
         while next < words.len() {
@@ -310,8 +314,14 @@ impl File {
     }
 
     /// What the import `words` in the module `within` gives the constants
-    /// of the module it imports.
+    /// of the module it imports, and the file it takes that module from.
     fn imported(&mut self, within: &str, words: &[Word<'_>]) {
+        if let [.., from, file] = words
+            && from.text == "from"
+            && file.is == Is::Text
+        {
+            self.imports.push(file.text.trim_matches('"').to_owned());
+        }
         let Some(open) = words.iter().position(|word| word.text == "(") else {
             return;
         };
@@ -415,10 +425,14 @@ fn starts(words: &[Word<'_>]) -> Vec<usize> {
     let mut depth = 0_usize;
     let mut starts = Vec::new();
     for (nth, word) in words.iter().enumerate() {
-        let after_pure = nth > 0 && words[nth - 1].text == "pure";
+        let before = nth.checked_sub(1).map_or("", |before| words[before].text);
+        let after_pure = before == "pure";
+        // A module may have the name of a kind, as `import invariant.*`.
+        let is_named = ["import", "export", "as", "."].contains(&before);
         let begins = word.is == Is::Name
             && depth == 0
             && !after_pure
+            && !is_named
             && (Kind::of(word.text).is_some()
                 || ["pure", "import", "export", "assume"].contains(&word.text));
         // What a definition has before its body with no braces, as
@@ -824,6 +838,28 @@ module now { import orders(WITHIN = 30, FAULTS = Set("late", "lost")).* }
         let behind = spec.behind("left");
         assert!(behind.contains("add"));
         assert!(!behind.contains("LATE") && !behind.contains("aTest"));
+    }
+
+    #[test]
+    fn the_file_of_each_import_is_told_as_it_is_written() {
+        let file = File::read(
+            "a.qnt",
+            "module a {
+  import types.* from \"./lib/types\"
+  import retry(MOST = 2) as r from \"../shared/retry\"
+  import b.*
+  val from = \"not/a/file\"
+  import invariant.* from \"./invariant\"
+  import spec.run as run from \"spec\" // the last
+}
+",
+        );
+        assert_eq!(
+            file.imports,
+            ["./lib/types", "../shared/retry", "./invariant", "spec"]
+        );
+        let most = file.defs.iter().map(|def| def.name.as_str());
+        assert_eq!(most.collect::<Vec<_>>(), ["a", "from"]);
     }
 
     #[test]

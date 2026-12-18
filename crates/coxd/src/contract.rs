@@ -118,7 +118,7 @@ pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project
 - `contracts/<name>/contract.json`: what a resource's operations are to do in each situation, written and reviewed by people.
 - `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
 - `contracts/<name>/evidence.json`: the results of its mutations, and what other tools found, written by the tools that ran them.
-- `contracts/<name>/<model>.qnt`: its own Quint model, if it has one, which `contract.json` names in `model`.
+- `contracts/<name>/<model>.qnt`: its own Quint model, if it has one, which `contract.json` names in `model`, with the `.qnt` files it imports, which may be elsewhere in the project's folder.
 - `contracts/<name>/model/`: the runs of its model, and what Quint found of it. Cox alone writes it, and writes it anew each time.
 
 The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
@@ -217,7 +217,7 @@ Any contract may have a Quint model of its own, shown beside the code it stands 
   "observed": [{ "id": "orders", "quint": "orders.size()", "by": "`GET /orders`", "says": "Orders" }]
 }
 
-- `file` is a `.qnt` file of the contract's folder, which imports no other; `main` the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
+- `file` is a `.qnt` file of the contract's folder. It may take modules from other `.qnt` files of the project's folder, as `import retry.* from "../shared/retry"`: the path is from the folder of the file that imports, without `.qnt`. `main` is the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
 - `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around. `symbols`: the definitions it is of, a type's variant, or a field as `Order.intent`; the first is the one shown. `code`: what the code calls it. `see`: where it is on the map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
 - `links`: what in the model is what in the code, one by one. Each side is texts, and never a line number: Cox finds where each is now, and tells when it is gone. A text is to be there once; else say more of its line, or where: `{"in": "<definition or module>", "has"}` in the model, `"code": "path:22-26"` in the code. `gap` says that the code has nothing for it, and `note` and `tag` say so in words.
 - `observed`: what a test reads, `by` what, and the expression of the model it is.
@@ -561,7 +561,7 @@ pub(crate) fn told_in(
         stamp_file(&mut sum, &named.home.within.join(file));
     }
     if let Some(model) = &model {
-        stamp_file(&mut sum, &named.home.folder().join(&model.said.file));
+        model.stamp(&mut sum, &named.home.folder(), &project.root);
         stamp_file(&mut sum, &vals_of(&named.home.folder()));
     }
     let tag = tagged(sum);

@@ -9,6 +9,7 @@
 //! the checkout), and a text that is not there any more is a problem that
 //! [`super::attention`] tells too.
 
+mod files;
 mod quint;
 mod said;
 mod vals;
@@ -17,7 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::files::Files;
 use self::quint::{Def, File, Kind, Piece, Spec, Token};
 pub(crate) use self::said::In;
 pub(crate) use self::said::{Link as LinkSaid, Observed, Pair as PairSaid, Place, Said, Taken};
@@ -238,10 +241,26 @@ impl Declared {
         if !self.library.is_empty() {
             return Ok(self.library.clone());
         }
-        let file = &self.said.file;
-        let read = grounds::text(&given.home.join(file), given.places.root);
-        let (_, text) = read.map_err(|why| why.says(file))?;
-        Ok(vec![(file.clone(), text)])
+        let files = Files::read(given.home, given.places.root, &self.said.file)?;
+        Ok(files.all)
+    }
+
+    /// Makes `sum` another once a file of a specification of the
+    /// contract's own in `home`, of the project in `root`, changes, or
+    /// what is wrong with them does.
+    pub(super) fn stamp(&self, sum: &mut Sha256, home: &Path, root: &Path) {
+        if !self.library.is_empty() {
+            return;
+        }
+        match Files::read(home, root, &self.said.file) {
+            Ok(files) => {
+                for part in files.all.iter().flat_map(|(name, text)| [name, text]) {
+                    sum.update(part);
+                    sum.update([0]);
+                }
+            }
+            Err(why) => sum.update(&why.en),
+        }
     }
 
     pub(super) fn told(&self, given: &Given<'_>) -> Model {
@@ -269,7 +288,7 @@ impl Declared {
             } else {
                 Some(Vals::read(given.home))
             },
-            text: files.first().map_or("", |(_, text)| text),
+            files: &files,
             sources: Sources::default(),
             problems,
         };
@@ -356,8 +375,8 @@ struct Telling<'t> {
     /// What was found of each `val`, of a specification of the contract's
     /// own.
     vals: Option<Vals>,
-    /// The specification's text.
-    text: &'t str,
+    /// The specification's files, each its name and its text.
+    files: &'t [(String, String)],
     sources: Sources,
     problems: Vec<Phrase>,
 }
@@ -412,7 +431,7 @@ impl Telling<'_> {
             }
         }
         let found = match (&val, &self.vals) {
-            (Some(val), Some(vals)) => vals.of(val, &self.said.main, self.text),
+            (Some(val), Some(vals)) => vals.of(val, &self.said.main, self.files),
             _ => Found::default(),
         };
         Property {

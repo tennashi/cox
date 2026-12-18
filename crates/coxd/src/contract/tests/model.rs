@@ -123,7 +123,7 @@ fn symbols(pieces: &Value) -> Vec<&str> {
 fn keep(project: &Project, text: &str) {
     let ran = |val: &str, breaks| ValRan {
         val: val.to_owned(),
-        of: ValRan::sum(text, "now"),
+        of: ValRan::sum(&[("orders.qnt".to_owned(), text.to_owned())], "now"),
         breaks,
         tried: Tried { runs: 10, steps: 5 },
         steps: Vec::new(),
@@ -281,6 +281,274 @@ fn a_specification_is_read_only_as_a_file_of_the_project() {
     let model = model_of(&project, "orders");
     assert_eq!(model["files"], json!([]));
     assert_eq!(model["problems"].as_array().unwrap().len(), 1);
+}
+
+/// The specification of [`SPEC`] in three files: its own, one of its
+/// folder, and one that other contracts import too.
+const OWN: &str = "\
+module orders {
+  import types.* from \"./lib/types\"
+  import retry(WITHIN = 30).* from \"../shared/retry\"
+  var orders: Set[Order]
+  var view: View
+  action init = all { orders' = Set(), view' = Waiting }
+  action receive = all {
+    not(isGivenAgain(0, 99)),
+    orders' = orders.union(Set({ id: orders.size(), intent: 1 })),
+    view' = Told,
+  }
+  action step = receive
+  // What is to hold
+  val oneOrder = Set(1).forall(i => orders.filter(o => o.intent == i).size() <= 1)
+  val toldOnce = view == Told implies orders.size() >= 1
+}
+";
+const TYPES: &str = "\
+module types {
+  type View = Waiting | Told
+  type Order = { id: int, intent: int }
+}
+";
+const RETRY: &str = "\
+// What every contract that sends again says of it.
+module retry {
+  const WITHIN: int
+  // Whether an answer is given again
+  pure def isGivenAgain(at: int, now: int): bool = at >= now - WITHIN
+}
+";
+
+fn of_several() -> Project {
+    let mut contract = said();
+    contract["model"]["main"] = json!("orders");
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", OWN);
+    project.write("contracts/orders/lib/types.qnt", TYPES);
+    project.write("contracts/shared/retry.qnt", RETRY);
+    project
+}
+
+fn problems_of(project: &Project) -> Vec<String> {
+    let model = model_of(project, "orders");
+    assert_eq!(model["files"], json!([]), "no file is told");
+    let problems = model["problems"].as_array().unwrap().iter();
+    problems
+        .map(|one| one.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_specification_is_told_with_the_files_it_imports() {
+    let project = of_several();
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    let names: Vec<&str> = (model["files"].as_array().unwrap().iter())
+        .map(|file| file["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["orders.qnt", "lib/types.qnt", "../shared/retry.qnt"]
+    );
+
+    let at = |pair: &Value, link: usize| {
+        let token = &pair["links"][link]["quint"][0];
+        (
+            token["file"].as_u64().unwrap(),
+            text_at(&model, "quint", token),
+        )
+    };
+    let orders = &model["pairs"][0];
+    assert_eq!(at(orders, 0), (1, "id: int"));
+    assert_eq!(at(orders, 1), (1, "intent: int"));
+    let judge = &model["pairs"][1];
+    assert_eq!(judge["group"], "rule");
+    assert_eq!(at(judge, 0), (2, "at >= now - WITHIN"));
+    assert_eq!(at(&model["assumptions"][1], 0), (0, "var view: View"));
+    // The module that is run gives the constant of another file its value.
+    assert_eq!(model["assumptions"][0]["value"], "30");
+    // `oneOrder` names `orders`, whose type is of another file.
+    assert_eq!(model["properties"][0]["at"]["file"], 0);
+    assert_eq!(orders["affects"][0]["property"], "one-order");
+}
+
+#[test]
+fn what_quint_found_counts_until_a_file_it_imports_changes() {
+    let project = of_several();
+    let files = |retry: &str| {
+        [
+            ("orders.qnt", OWN),
+            ("lib/types.qnt", TYPES),
+            ("../shared/retry.qnt", retry),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+    };
+    let ran = |val: &str, breaks| ValRan {
+        val: val.to_owned(),
+        of: ValRan::sum(&files(RETRY), "orders"),
+        breaks,
+        tried: Tried { runs: 10, steps: 5 },
+        steps: Vec::new(),
+    };
+    let file = vals_of(&project.0.join("contracts/orders"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let all = [ran("oneOrder", true), ran("toldOnce", false)];
+    std::fs::write(file, vals_written(&all)).unwrap();
+    let found = |project: &Project| {
+        let model = model_of(project, "orders");
+        [0, 1].map(|nth| model["properties"][nth]["found"]["is"].clone())
+    };
+    assert_eq!(found(&project), ["breaks", "holds"]);
+
+    let before = project.tag("orders");
+    let other = RETRY.replace("at >= now", "at > now");
+    project.write("contracts/shared/retry.qnt", &other);
+    assert_ne!(project.tag("orders"), before, "the page is told again");
+    assert_eq!(found(&project), ["stale", "stale"]);
+    let contract = project.drawn("orders");
+    let stale = contract
+        .attention
+        .iter()
+        .filter(|one| one.kind == Needs::Stale);
+    assert!(stale.count() > 0, "{:?}", contract.attention);
+}
+
+/// Two files may import one, which is told once.
+#[test]
+fn a_file_that_two_import_is_no_circle() {
+    let project = of_several();
+    let again = "{\n  import retry(WITHIN = 1) as again from \"../../shared/retry\"\n";
+    let types = TYPES.replacen("{\n", again, 1);
+    project.write("contracts/orders/lib/types.qnt", &types);
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    assert_eq!(model["files"].as_array().unwrap().len(), 3);
+}
+
+/// A page that was told what is wrong asks again, and is told anew.
+#[test]
+fn an_import_that_is_put_right_is_told_again() {
+    let project = of_several();
+    let retry = project.0.join("contracts/shared/retry.qnt");
+    std::fs::remove_file(&retry).unwrap();
+    let before = project.tag("orders");
+    assert_eq!(problems_of(&project).len(), 1);
+    project.write("contracts/shared/retry.qnt", RETRY);
+    assert_ne!(project.tag("orders"), before);
+    assert_eq!(model_of(&project, "orders")["problems"], json!([]));
+}
+
+#[test]
+fn a_model_of_too_many_files_is_refused() {
+    let project = of_several();
+    for nth in 0..64 {
+        let next = nth + 1;
+        let text = format!("module m{nth} {{\n  import m{next}.* from \"./m{next}\"\n}}\n");
+        project.write(&format!("contracts/orders/m{nth}.qnt"), &text);
+    }
+    let many = OWN.replace("\"./lib/types\"", "\"./m0\"");
+    project.write("contracts/orders/orders.qnt", &many);
+    assert_eq!(
+        problems_of(&project),
+        ["モデルのファイルが 64 を超える: m63.qnt は読み込まない"]
+    );
+}
+
+#[test]
+fn files_that_import_each_other_in_a_circle_are_refused() {
+    let project = of_several();
+    let circle = TYPES.replace(
+        "module types {",
+        "module types {\n  import orders.* from \"../orders\"",
+    );
+    project.write("contracts/orders/lib/types.qnt", &circle);
+    assert_eq!(
+        problems_of(&project),
+        ["モデルのファイルの `import` が循環している: orders.qnt → lib/types.qnt → orders.qnt"]
+    );
+    let itself = OWN.replace("\"./lib/types\"", "\"../orders/orders\"");
+    project.write("contracts/orders/orders.qnt", &itself);
+    assert_eq!(
+        problems_of(&project),
+        ["モデルのファイルの `import` が循環している: orders.qnt → orders.qnt"]
+    );
+}
+
+#[test]
+fn an_import_is_read_only_as_a_file_of_the_project() {
+    let outside = Project::with(&[("retry.qnt", RETRY), ("deep/retry.qnt", RETRY)]);
+
+    // By its path, whether the file is there or not.
+    for path in ["../../../retry", "../../../nothing/there"] {
+        let project = of_several();
+        let leaves = OWN.replace("../shared/retry", path);
+        project.write("contracts/orders/orders.qnt", &leaves);
+        assert_eq!(
+            problems_of(&project),
+            [format!(
+                "\"{path}\" はプロジェクトの外を指すため読み込まない（orders.qnt が `import` \
+                 している）"
+            )]
+        );
+    }
+    let project = of_several();
+    let there = outside.0.join("retry").display().to_string();
+    let leaves = OWN.replace("../shared/retry", &there);
+    project.write("contracts/orders/orders.qnt", &leaves);
+    assert_eq!(
+        problems_of(&project),
+        [format!(
+            "\"{there}\" はプロジェクトの外を指すため読み込まない（orders.qnt が `import` \
+             している）"
+        )]
+    );
+    let project = of_several();
+    project.write(
+        "contracts/orders/orders.qnt",
+        &OWN.replace("../shared/retry", "lib/.."),
+    );
+    assert_eq!(
+        problems_of(&project),
+        ["\"lib/..\" はファイルではない（orders.qnt が `import` している）"]
+    );
+
+    // A link to a file of the project is read.
+    let project = of_several();
+    let retry = project.0.join("contracts/shared/retry.qnt");
+    std::fs::rename(&retry, project.0.join("retry.qnt")).unwrap();
+    std::os::unix::fs::symlink(project.0.join("retry.qnt"), &retry).unwrap();
+    assert_eq!(model_of(&project, "orders")["problems"], json!([]));
+
+    // By a link, of the file and of a folder above it.
+    let told = "../shared/retry.qnt はプロジェクトの外を指すため読み込まない（orders.qnt が \
+                `import` している）";
+    let project = of_several();
+    let retry = project.0.join("contracts/shared/retry.qnt");
+    std::fs::remove_file(&retry).unwrap();
+    std::os::unix::fs::symlink(outside.0.join("retry.qnt"), &retry).unwrap();
+    assert_eq!(problems_of(&project), [told]);
+    let project = of_several();
+    let shared = project.0.join("contracts/shared");
+    std::fs::remove_dir_all(&shared).unwrap();
+    std::os::unix::fs::symlink(outside.0.join("deep"), &shared).unwrap();
+    assert_eq!(problems_of(&project), [told]);
+}
+
+#[test]
+fn an_import_that_is_not_there_is_told_with_the_file_that_has_it() {
+    let project = of_several();
+    std::fs::remove_file(project.0.join("contracts/shared/retry.qnt")).unwrap();
+    assert_eq!(
+        problems_of(&project),
+        ["../shared/retry.qnt がない（orders.qnt が `import` している）"]
+    );
+    // Quint adds `.qnt` to what is written, so a path with it names none.
+    let project = of_several();
+    let with = OWN.replace("\"./lib/types\"", "\"./lib/types.qnt\"");
+    project.write("contracts/orders/orders.qnt", &with);
+    assert_eq!(
+        problems_of(&project),
+        ["lib/types.qnt.qnt がない（orders.qnt が `import` している）"]
+    );
 }
 
 #[test]

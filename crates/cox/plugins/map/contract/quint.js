@@ -37,13 +37,13 @@ export const resting = (x) => pairOf(x, now.pair) ?? x.pairs.find((pair) => pair
 export const dock = (x, pair) => h("aside.dock", { "data-dock": pair.id }, brief(x, pair), face(x, pair));
 
 export function draw(x) {
-  const { files, main } = x.model;
+  const { files, name } = x.model;
   const tried = x.properties.filter((one) => one.val);
   const pair = resting(x);
   return [
     h(
       "section.qntview",
-      h("div.shead", h("h3", files.at(-1)?.name ?? main)),
+      h("div.shead", h("h3", name)),
       tried.length ? h("dl.tries1", tried.map((one) => [h("dt", h("code", one.val)), h("dd", glyph(foundOf(one.found)), one.found?.tried ? h("small.dim", ` ${one.found.tried}`) : null)])) : null,
       files.map((file, at) => [
         files.length > 1 ? h("h4.filename", h("code", file.name)) : null,
