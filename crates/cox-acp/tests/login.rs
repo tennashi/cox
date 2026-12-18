@@ -23,7 +23,11 @@ fn agent(error: &str) -> impl cox_acp::Transport {
   esac
 done"#
     );
-    cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]).unwrap()
+    cox_acp::launch(
+        ["sh".to_owned(), "-c".to_owned(), script],
+        std::path::Path::new("/"),
+    )
+    .unwrap()
 }
 
 /// Why the human is asked to log in, each time they are, by an agent

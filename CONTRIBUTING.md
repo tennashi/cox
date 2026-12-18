@@ -67,6 +67,10 @@ agent instead, give its command after `--`:
 cargo xtask run -- npx -y @agentclientprotocol/claude-agent-acp
 ```
 
+The agent starts in its chat's folder, not in the folder Cox was started
+in, so give a file among its arguments by an absolute path. Its program
+may be a relative path: Cox reads it from the folder it was started in.
+
 Cox keeps its data in `target/debug/cox-run`, apart from the Cox you use.
 
 To make a scenario from a real run, run:

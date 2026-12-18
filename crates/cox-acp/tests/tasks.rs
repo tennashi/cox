@@ -77,7 +77,11 @@ done"#,
             r#"{"sessionUpdate":"async_task_state_update","asyncTaskId":"ci","state":"completed"}"#
         ),
     );
-    cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]).unwrap()
+    cox_acp::launch(
+        ["sh".to_owned(), "-c".to_owned(), script],
+        std::path::Path::new("/"),
+    )
+    .unwrap()
 }
 
 /// What an update is, in short.

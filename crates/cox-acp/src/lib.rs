@@ -36,8 +36,8 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::{
-    AcpAgent, Agent, Client, ConnectTo, ConnectionTo, ErrorCode, Handled, LineDirection,
-    RequestCancellationHandle, Responder, UntypedMessage,
+    AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, ConnectionTo, ErrorCode, Handled,
+    LineDirection, RequestCancellationHandle, Responder, UntypedMessage,
 };
 use anyhow::Context;
 use base64::Engine as _;
@@ -66,7 +66,10 @@ pub const WIRE: &str = "cox_acp::wire";
 /// is said, at `info`.
 pub const STDERR: &str = "cox_acp::stderr";
 
-/// Starts `command` (the program, then its arguments) as an agent process.
+/// Starts `command` (the program, then its arguments, after what it sets
+/// of the environment, as `NAME=value`) as an agent process that works in
+/// `cwd`, whatever folder Cox itself runs in, which may be gone. A program
+/// named by a relative path is the one there from the folder Cox runs in.
 /// What Cox and the agent send each other, and what the agent writes to its
 /// standard error, is said a line at a time, under [`WIRE`] and
 /// [`STDERR`], in the span `launch` is called in, such as its chat's. What
@@ -75,10 +78,14 @@ pub const STDERR: &str = "cox_acp::stderr";
 /// # Errors
 ///
 /// Returns an error if `command` is empty.
-pub fn launch(command: impl IntoIterator<Item = String>) -> anyhow::Result<impl Transport> {
+pub fn launch<C: IntoIterator<Item = String>>(
+    command: C,
+    cwd: &Path,
+) -> anyhow::Result<impl Transport + use<C>> {
     let span = tracing::Span::current();
+    let asked = AcpAgent::from_args(command)?.into_config();
     Ok(
-        AcpAgent::from_args(command)?.with_debug(move |line, direction| {
+        AcpAgent::new(started_in(&asked, cwd)).with_debug(move |line, direction| {
             span.in_scope(|| match direction {
                 LineDirection::Stdin => {
                     tracing::debug!(target: WIRE, from = "cox", "{}", logged(line));
@@ -88,6 +95,29 @@ pub fn launch(command: impl IntoIterator<Item = String>) -> anyhow::Result<impl 
             });
         }),
     )
+}
+
+/// What a shell runs to become the program of its second argument on, in
+/// the folder of its first.
+const IN_FOLDER: &str = r#"cd -- "$1" && shift && exec "$@""#;
+
+/// `asked` as a shell starts it in `cwd`, since [`AcpAgent`] starts a
+/// program only in the folder Cox runs in. A program named by a relative
+/// path is named from the folder Cox runs in, as it was before the shell
+/// changed folder.
+fn started_in(asked: &AcpAgentConfig, cwd: &Path) -> AcpAgentConfig {
+    let program = asked.command();
+    let relative = program.is_relative() && program.components().count() > 1;
+    let program = match std::path::absolute(program) {
+        Ok(absolute) if relative => absolute,
+        _ => program.to_owned(),
+    };
+    AcpAgentConfig::new("/bin/sh")
+        .args(["-c", IN_FOLDER, "sh"])
+        .arg(cwd.to_string_lossy())
+        .arg(program.to_string_lossy())
+        .args(asked.arguments())
+        .envs(asked.environment())
 }
 
 /// The requests that hand the agent its MCP servers.

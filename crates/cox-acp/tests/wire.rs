@@ -81,7 +81,11 @@ done"#;
     let agent = {
         let span = tracing::info_span!("chat", id = 3);
         let _entered = span.enter();
-        cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script.to_owned()]).unwrap()
+        cox_acp::launch(
+            ["sh".to_owned(), "-c".to_owned(), script.to_owned()],
+            std::path::Path::new("/"),
+        )
+        .unwrap()
     };
     let folder = tempfile::TempDir::new().unwrap();
     let opening = cox_acp::Opening {
