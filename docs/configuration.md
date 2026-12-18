@@ -2863,6 +2863,7 @@ other:
   "main": "place_order_now",
   "scenes": [{ "module": "place_order_unguarded", "says": "Nothing looks for an order of the intent" }],
   "properties": { "no-duplicate-order": "noDuplicateOrder" },
+  "reaches": { "no-duplicate-order": ["hasOrder"] },
   "pairs": [
     { "id": "orders", "symbols": ["orders"],
       "code": { "name": "Cart.orders", "type": "Order[]" },
@@ -2891,6 +2892,7 @@ other:
 | `main` | The module that is run: the one that gives every constant its value. |
 | `scenes` | The other modules of the model that `--model` runs beside `main`, each `{module, says}`: one for each thing that may happen, as a day on which nothing fails, or one fault alone. `says` is what happens in it; left out, the page calls it by its module. `main` is not listed. A module that is not in the model, or is listed twice, refuses the check. |
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
+| `reaches` | By an invariant's id, the `val`s of the model that each say a state the invariant speaks of, as `val hasOrder = orders.size() > 0`. Where the invariant holds, `--model` looks for a run that reaches each: with none, the invariant may hold only because nothing happened. They are `val`s of their own, and none of `properties`. A `val` that is not in the model, or an id that `properties` does not have, refuses the check. |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
 | `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
 | `observed` | What a test reads, `by` what, and the expression of the model, `quint`, that it is. |
@@ -2998,10 +3000,29 @@ property stands against: the scenes it holds in, each one it breaks in
 with the steps of that run, and those not run yet. The check exits 1 when
 a property breaks in `main` or in any scene.
 
+With `reaches`, a property that holds in a module has a run looked for
+there that reaches each state listed for it, the shortest that is found.
+The check prints the modules a run reaches the state in, and warns of a
+state that no run reaches in any module the property holds in:
+
+```
+  no-duplicate-order (noDuplicateOrder)  no break found in 10000 random runs of up to 20 steps
+    reaches hasOrder, in 1 step: place
+warning: paid-total-stands (paidTotalStands) holds, but no run reaches hasPaid, ...
+```
+
+Such a property may hold only because what it speaks of never happens.
+It is a warning: the check still exits 0, as a random run that reaches
+no such state does not prove that there is none. The page shows the
+module as 「未到達」 on the property's card and among what is not
+verified, and `show_contract` tells it as what needs attention.
+
 What it found is kept in `contracts/<contract>/model/vals.jsonl`, a line
 for each `val` in each module, with a run that breaks the `val`, for the
 page to show, and that run as Quint wrote it in
-`model/itf/<module>.<val>.itf.json`. It counts until the
+`model/itf/<module>.<val>.itf.json`. A state of `reaches` has a line of
+its own, with `"seeks": "reach"`, and the run that reaches it is kept
+the same way, for what plays it in the code. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,
 finding no run proves nothing, and no evidence is written.
 

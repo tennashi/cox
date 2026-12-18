@@ -11,7 +11,7 @@ import { against, resultOf } from "./model.js";
 import { choose } from "./objects.js";
 import { pieces } from "./pieces.js";
 import { robust } from "./robust.js";
-import { talliedOf } from "./scenes.js";
+import { missedOf, talliedOf } from "./scenes.js";
 import { change, now, toScene } from "./state.js";
 import { ORIGIN, caughtOf, foundOf, statusOf } from "./words.js";
 
@@ -58,13 +58,17 @@ function formula(x, property, press) {
   return h("p.qval", h("code", property.val ? [h("b", `val ${property.val}`), " = "] : null, pieces(x, property.expr, press)));
 }
 
-function tally({ scenarios, scenes, status }) {
+function tally(x, { scenarios, scenes, status, found: main }) {
   const count = (is) => scenarios.filter((one) => one.status === is).length;
   const bad = count("broken");
   const unrun = count("not_verified");
   const found = talliedOf(scenes);
-  const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words].filter(Boolean).join(" · ");
-  return h(`span.tally${bad || found.over ? ".over" : ""}`, words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word));
+  // The main module has no button of its own to say so.
+  const missed = missedOf(main);
+  const short = missed.length ? `${scenes.length ? `${x.model.main} で` : ""}未到達 ${missed.join("、")}` : null;
+  const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words, short].filter(Boolean).join(" · ");
+  const tone = bad || found.over ? ".over" : found.short || short ? ".short" : "";
+  return h(`span.tally${tone}`, words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word));
 }
 
 function guard(x, property) {
@@ -114,7 +118,7 @@ function card(x, property, { press: pressed, gap }) {
       { "data-property": property.id },
       h(`span.res.t-${is.tone}`, { title: is.word }, h("i", is.glyph)),
       h("button.hit", { "aria-expanded": String(open), onclick: () => press(x, property, open) }, ...coded(property.says)),
-      tally(property),
+      tally(x, property),
       formula(x, property, pressed),
       scenes.length ? h("div.mini", scenes) : null,
       staged.length ? h("div.mini", staged) : null,

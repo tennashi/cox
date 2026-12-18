@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { entriesOf, sideOf, talliedOf } from "../../../plugins/map/contract/scenes.js";
+import { entriesOf, missedOf, reachedOf, saidOf, sideOf, talliedOf } from "../../../plugins/map/contract/scenes.js";
 import { calledOf, walkOf } from "../../../plugins/map/contract/walk.js";
+import { foundOf, standOf } from "../../../plugins/map/contract/words.js";
 
 const LOST = { is: "breaks", tried: "反例まで 3 手順", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "seat", picks: { t: "2" }, changes: { seated: "Set(2)" } }, { action: "lose", changes: { answered: "false" } }] };
 const LATE = { is: "breaks", tried: "反例まで 1 手順", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "resend", picks: { t: "1" }, changes: { sent: "2" } }] };
@@ -41,11 +42,60 @@ test("two scenes that break a property stay two, each with its own run", () => {
 
 test("a property with no scenes has nothing of them", () => {
   assert.deepEqual(entriesOf({ id: "p" }), []);
-  assert.deepEqual(talliedOf([]), { over: false, words: "" });
+  assert.deepEqual(talliedOf([]), { over: false, short: false, words: "" });
 });
 
 test("scenes count by those that break, were not run and are to be run again", () => {
-  assert.deepEqual(talliedOf(PROPERTY.scenes), { over: true, words: "違反 2 / 5 場面 · 未実行 1 / 5 場面 · 要再実行 1 / 5 場面" });
-  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(0, 1)), { over: false, words: "" });
-  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(3)), { over: false, words: "未実行 1 / 2 場面 · 要再実行 1 / 2 場面" });
+  assert.deepEqual(talliedOf(PROPERTY.scenes), { over: true, short: false, words: "違反 2 / 5 場面 · 未実行 1 / 5 場面 · 要再実行 1 / 5 場面" });
+  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(0, 1)), { over: false, short: false, words: "" });
+  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(3)), { over: false, short: false, words: "未実行 1 / 2 場面 · 要再実行 1 / 2 場面" });
+});
+
+const TO_CANCEL = { val: "reachesCancel", is: "reached", steps: [{ action: "init" }, { action: "seat", picks: { t: "2" } }, { action: "cancel" }] };
+const NEVER = { val: "reachesNever", is: "unreached" };
+const held = (...reaches) => ({ is: "holds", tried: "10,000 回試行・最大 20 手順", reaches });
+const REACHING = {
+  id: "cancel",
+  found: held(TO_CANCEL, NEVER),
+  scenes: [
+    { module: "normal", says: "何も起こらない日", found: held(TO_CANCEL) },
+    { module: "offline", says: "プリンタが落ちている", found: held(TO_CANCEL, NEVER, { val: "reachesPaid", is: "unreached" }) },
+    { module: "edited", says: "reaches を足したあと", found: held({ val: "reachesCancel", is: "not_run" }) },
+    { module: "lost", says: "応答が届かない", found: { ...LOST, reaches: [] } },
+  ],
+};
+
+test("what holds where no run came to a state it speaks of is not known to hold", () => {
+  const stands = [REACHING.found, ...REACHING.scenes.map((one) => one.found)].map(standOf);
+  assert.deepEqual(stands, ["unreached", "holds", "unreached", "unsought", "breaks"]);
+  assert.deepEqual(foundOf(REACHING.found), { tone: "part", glyph: "△", word: "未到達" });
+  assert.equal(standOf({ is: "holds" }), "holds", "as before a contract listed states to reach");
+  assert.equal(standOf({ is: "stale", reaches: [NEVER] }), "stale");
+  assert.equal(standOf(undefined), "not_run");
+  assert.deepEqual(entriesOf(REACHING).map((one) => one.side), ["ok", "none", "none", "bad"]);
+  assert.equal(sideOf(REACHING.found), "none");
+});
+
+test("a scene that holds with a state unreached says which, among what is not verified", () => {
+  const [normal, offline, edited] = entriesOf(REACHING);
+  assert.deepEqual([offline.glyph, offline.sub], ["△", "違反なし（未到達 reachesNever、reachesPaid）"]);
+  assert.equal(normal.sub, "10,000 回試行・最大 20 手順");
+  assert.deepEqual([edited.glyph, edited.sub], ["○", "違反なし（到達確認が未実行）"]);
+  assert.equal(saidOf(REACHING.found), "違反なし（未到達 reachesNever）");
+  assert.equal(saidOf(REACHING.scenes[0].found), "違反なし");
+  assert.deepEqual(missedOf(REACHING.found), ["reachesNever"]);
+  assert.deepEqual(missedOf({ is: "holds" }), []);
+});
+
+test("the run that comes to a state is kept with the scene it was found in", () => {
+  const [normal, offline, , lost] = entriesOf(REACHING);
+  assert.deepEqual(normal.reached.map((one) => [one.val, one.fold]), [["reachesCancel", "found-cancel-normal-reach-reachesCancel"]]);
+  assert.deepEqual(walkOf(offline.reached[0]).map(calledOf), ["init", "seat(t = 2)", "cancel"]);
+  assert.deepEqual(lost.reached, []);
+  assert.deepEqual(reachedOf(REACHING.found, "found-cancel").map((one) => one.fold), ["found-cancel-reach-reachesCancel"]);
+});
+
+test("scenes that hold with a state unreached are counted apart from those that break", () => {
+  assert.deepEqual(talliedOf(REACHING.scenes), { over: true, short: true, words: "違反 1 / 4 場面 · 未到達 1 / 4 場面" });
+  assert.deepEqual(talliedOf(REACHING.scenes.slice(0, 2)), { over: false, short: true, words: "未到達 1 / 2 場面" });
 });

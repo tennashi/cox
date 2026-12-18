@@ -22,10 +22,34 @@ pub(crate) const RUNS: &str = "itf";
 /// What the name of a file there ends with.
 pub(crate) const RUN: &str = ".itf.json";
 
+/// What a run was looked for to do to a `val`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Seeks {
+    /// To break it, as every line did before a run was looked for that
+    /// reaches one.
+    #[default]
+    Break,
+    /// To come to a state in which it is true.
+    Reach,
+}
+
+impl Seeks {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde asks it of a reference"
+    )]
+    fn is_break(&self) -> bool {
+        *self == Self::Break
+    }
+}
+
 /// What was found of a `val`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Ran {
     pub val: String,
+    #[serde(default, skip_serializing_if = "Seeks::is_break")]
+    pub seeks: Seeks,
     /// The scene it was found in, by its module; none of the main
     /// module, as before there were scenes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,9 +57,12 @@ pub(crate) struct Ran {
     /// What it was found of (see [`Ran::sum`]).
     pub of: String,
     pub breaks: bool,
+    /// Of a search for a run that reaches it, whether one was found.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reached: bool,
     pub tried: Tried,
-    /// A run that breaks it, its first state too. A line whose steps
-    /// are not these is of a Cox before, and does not read.
+    /// A run that breaks it, or reaches it, its first state too. A line
+    /// whose steps are not these is of a Cox before, and does not read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
     /// That run as Quint wrote it, by its file's name in [`RUNS`]
@@ -87,6 +114,32 @@ pub struct Found {
     /// The run that breaks it, its first state too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Of one that holds, each state it speaks of that a run was to come
+    /// to, as the contract lists them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reaches: Vec<Reach>,
+}
+
+/// A state a property speaks of, by its `val`, and whether a run of the
+/// module the property holds in came to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reach {
+    pub val: String,
+    pub is: Arrived,
+    /// The run that comes to it, its first state too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Arrived {
+    Reached,
+    /// No run that was tried came to it: the property may hold only
+    /// because what it speaks of never happened.
+    Unreached,
+    /// Not looked for, or for a specification that is another now.
+    NotRun,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -138,8 +191,7 @@ impl Vals {
         module: &str,
         files: &[(String, String)],
     ) -> Found {
-        let mut all = self.0.iter();
-        let Some(ran) = all.find(|ran| ran.val == val && ran.scene.as_deref() == scene) else {
+        let Some(ran) = self.line(Seeks::Break, val, scene) else {
             return Found::default();
         };
         if ran.of != Ran::sum(files, module) {
@@ -152,7 +204,39 @@ impl Vals {
             is: if ran.breaks { Is::Breaks } else { Is::Holds },
             tried: Some(ran.tried.says()),
             steps: ran.steps.clone(),
+            reaches: Vec::new(),
         }
+    }
+
+    /// Whether a run came to each of `vals` in the module `module`, which
+    /// is the scene `scene`, or the main one.
+    pub fn reaches(
+        &self,
+        vals: &[String],
+        scene: Option<&str>,
+        module: &str,
+        files: &[(String, String)],
+    ) -> Vec<Reach> {
+        let sum = Ran::sum(files, module);
+        let reach = |val: &String| {
+            let ran = self.line(Seeks::Reach, val, scene);
+            let ran = ran.filter(|ran| ran.of == sum);
+            Reach {
+                val: val.clone(),
+                is: match ran {
+                    Some(ran) if ran.reached => Arrived::Reached,
+                    Some(_) => Arrived::Unreached,
+                    None => Arrived::NotRun,
+                },
+                steps: ran.map_or_else(Vec::new, |ran| ran.steps.clone()),
+            }
+        };
+        vals.iter().map(reach).collect()
+    }
+
+    fn line(&self, seeks: Seeks, val: &str, scene: Option<&str>) -> Option<&Ran> {
+        let mut all = self.0.iter();
+        all.find(|ran| ran.seeks == seeks && ran.val == val && ran.scene.as_deref() == scene)
     }
 }
 
@@ -251,6 +335,8 @@ mod tests {
             tried: Tried { runs: 10, steps: 5 },
             steps: Vec::new(),
             itf: None,
+            seeks: Seeks::Break,
+            reached: false,
         };
         let all = [ran(None, "now", false), ran(Some("lost"), "lost", true)];
         let text = written(&all);
@@ -274,6 +360,82 @@ mod tests {
         assert_eq!(is(Some("late"), "late"), Is::NotRun);
         // The scene's module is another than the one it was run as.
         assert_eq!(is(Some("lost"), "other"), Is::Stale);
+    }
+
+    /// A line of a search for a run that reaches a `val` is no line of
+    /// what breaks it, and a file with none of them reads as it did.
+    #[test]
+    fn a_line_of_a_state_to_reach_is_kept_beside_those_of_what_breaks() {
+        use serde_json::json;
+        let home = crate::testing::TempDir::new();
+        let files = [("orders.qnt".to_owned(), "module now { }\n".to_owned())];
+        let walk: Vec<Step> = serde_json::from_value(json!([
+            { "action": "init", "changes": { "seated": "Set()" } },
+            { "action": "seat", "picks": { "t": "2" }, "changes": { "seated": "Set(2)" } },
+        ]))
+        .unwrap();
+        let ran = |val: &str, scene: Option<&str>, reached: Option<bool>| Ran {
+            val: val.to_owned(),
+            seeks: if reached.is_some() {
+                Seeks::Reach
+            } else {
+                Seeks::Break
+            },
+            scene: scene.map(str::to_owned),
+            of: Ran::sum(&files, scene.unwrap_or("now")),
+            breaks: false,
+            reached: reached == Some(true),
+            tried: Tried { runs: 10, steps: 5 },
+            steps: if reached == Some(true) {
+                walk.clone()
+            } else {
+                Vec::new()
+            },
+            itf: (reached == Some(true)).then(|| Ran::kept_as(scene.unwrap_or("now"), val)),
+        };
+        let all = [
+            ran("one", None, None),
+            ran("seated", None, Some(true)),
+            ran("never", None, Some(false)),
+            ran("seated", Some("lost"), Some(false)),
+        ];
+        let text = written(&all);
+        let lines: Vec<serde_json::Value> = (text.lines())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0].get("seeks"), None);
+        assert_eq!(lines[0].get("reached"), None);
+        assert_eq!(
+            lines[1],
+            json!({ "val": "seated", "seeks": "reach", "of": Ran::sum(&files, "now"),
+                    "breaks": false, "reached": true, "tried": { "runs": 10, "steps": 5 },
+                    "steps": serde_json::to_value(&walk).unwrap(), "itf": "now.seated" })
+        );
+        assert_eq!(lines[2]["seeks"], "reach");
+        assert_eq!(lines[2].get("reached"), None);
+
+        std::fs::create_dir_all(home.join(MODEL)).unwrap();
+        std::fs::write(file_of(&home), text).unwrap();
+        let vals = Vals::read(&home);
+        // A state to reach is not what was found of a property's `val`.
+        assert_eq!(vals.of("seated", None, "now", &files).is, Is::NotRun);
+        assert_eq!(vals.of("one", None, "now", &files).is, Is::Holds);
+        let named = ["seated", "never", "other"].map(str::to_owned);
+        let reaches = vals.reaches(&named, None, "now", &files);
+        let is: Vec<Arrived> = reaches.iter().map(|reach| reach.is).collect();
+        assert_eq!(is, [Arrived::Reached, Arrived::Unreached, Arrived::NotRun]);
+        assert_eq!(reaches[0].steps, walk);
+        let in_lost = vals.reaches(&named[..1], Some("lost"), "lost", &files);
+        assert_eq!(in_lost[0].is, Arrived::Unreached);
+        // Of the specification as it was: not known of the one it is now.
+        let edited = [(
+            "orders.qnt".to_owned(),
+            "module now { var x: int }\n".to_owned(),
+        )];
+        assert_eq!(
+            vals.reaches(&named[..1], None, "now", &edited)[0].is,
+            Arrived::NotRun
+        );
     }
 
     #[test]

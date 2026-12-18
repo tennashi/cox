@@ -64,7 +64,9 @@ And of a contract that names a `pattern`, or for --model has a `model` of its ow
                      `contracts/<contract>/model/<property>.<scenario>.json`, in place of those
                      it wrote before. Tries each `val` that its own model names a property by,
                      in its main module and in each of its `scenes`, and keeps what it found
-                     in `contracts/<contract>/model/vals.jsonl`. It shows nothing of the code,
+                     in `contracts/<contract>/model/vals.jsonl`. Where one holds, looks for
+                     a run that reaches each state `reaches` lists for it, and warns of one
+                     that none reaches, which is no failure. It shows nothing of the code,
                      and is no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers: it writes

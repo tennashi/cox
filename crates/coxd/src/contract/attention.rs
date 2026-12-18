@@ -885,19 +885,9 @@ fn vals(contract: &Contract) -> Vec<Attention> {
     };
     let mut broken = of(Is::Breaks);
     broken.retain(|id| !told_broken(id));
-    let walks = broken.iter().flat_map(|id| {
-        let of = model.properties.iter().find(|one| one.id == *id);
-        let found = of.into_iter().flat_map(|of| {
-            let scenes = !of.scenes.is_empty();
-            let found = of.found_in(&model.main);
-            found.map(move |(module, found)| (scenes.then_some(module), found))
-        });
-        let found = found.filter(|(_, found)| found.is == Is::Breaks);
-        found.filter_map(move |(module, found)| walked(id, module, found.steps.get(1..)?))
-    });
-    let (mut en, mut ja): (Vec<String>, Vec<String>) = walks.map(|walk| (walk.en, walk.ja)).unzip();
-    en.push("It is a run of the model, which shows nothing of the code.".to_owned());
-    ja.push("モデルだけの結果で、実コードの動作は示さない。".to_owned());
+    let walks = walks_of(model, &broken);
+    let not_run = not_run_of(model, of(Is::NotRun));
+    let (unreached, never) = never_reached(model);
     let all = [
         told(
             Needs::Broken,
@@ -909,7 +899,7 @@ fn vals(contract: &Contract) -> Vec<Attention> {
                     format!("{named}のモデル検査で違反: {ja}。"),
                 )
             },
-            &Phrase::new(en.join(" "), ja.concat()),
+            &walks,
         ),
         told(
             Needs::Stale,
@@ -925,7 +915,7 @@ fn vals(contract: &Contract) -> Vec<Attention> {
         ),
         told(
             Needs::Unverified,
-            of(Is::NotRun),
+            not_run,
             &|ids| {
                 let (en, ja) = each(ids);
                 Phrase::new(
@@ -935,8 +925,87 @@ fn vals(contract: &Contract) -> Vec<Attention> {
             },
             &run_again,
         ),
+        told(
+            Needs::Unverified,
+            unreached,
+            &|ids| {
+                let (en, ja) = each(ids);
+                Phrase::new(
+                    format!("No run of {name} reaches a state listed for {en}."),
+                    format!("{named}のモデル検査で未到達: {ja}。"),
+                )
+            },
+            &never,
+        ),
     ];
     all.into_iter().flatten().collect()
+}
+
+/// The run that breaks each of the properties `broken` of `model`, in
+/// each module it breaks in.
+fn walks_of(model: &model::Model, broken: &[String]) -> Phrase {
+    let walks = broken.iter().flat_map(|id| {
+        let of = model.properties.iter().find(|one| one.id == *id);
+        let found = of.into_iter().flat_map(|of| {
+            let scenes = !of.scenes.is_empty();
+            let found = of.found_in(&model.main);
+            found.map(move |(module, found)| (scenes.then_some(module), found))
+        });
+        let found = found.filter(|(_, found)| found.is == Is::Breaks);
+        found.filter_map(move |(module, found)| walked(id, module, found.steps.get(1..)?))
+    });
+    let (mut en, mut ja): (Vec<String>, Vec<String>) = walks.map(|walk| (walk.en, walk.ja)).unzip();
+    en.push("It is a run of the model, which shows nothing of the code.".to_owned());
+    ja.push("モデルだけの結果で、実コードの動作は示さない。".to_owned());
+    Phrase::new(en.join(" "), ja.concat())
+}
+
+/// `not_run`, with the properties of `model` that hold where a state
+/// they speak of was not looked for: it is looked for with them.
+fn not_run_of(model: &model::Model, mut not_run: Vec<String>) -> Vec<String> {
+    for one in model.properties.iter().filter(|one| one.reach_not_run()) {
+        if !not_run.contains(&one.id) {
+            not_run.push(one.id.clone());
+        }
+    }
+    not_run
+}
+
+/// The properties of `model` that hold with a state they speak of that
+/// no run came to, by their ids, and what is said of each.
+fn never_reached(model: &model::Model) -> (Vec<String>, Phrase) {
+    let unreached: Vec<(&model::Property, Vec<&str>)> = (model.properties.iter())
+        .map(|one| (one, one.never_reaches()))
+        .filter(|(_, vals)| !vals.is_empty())
+        .collect();
+    let never = unreached.iter().map(|(one, vals)| {
+        let id = &one.id;
+        let vals = || vals.iter().map(|val| format!("`{val}`"));
+        let (en, ja) = (some(vals()), vals().collect::<Vec<_>>().join("、"));
+        if one.scenes.is_empty() {
+            Phrase::new(
+                format!("{id} holds, but no run reaches {en}."),
+                format!("{id} は成立するが {ja} に届かない。"),
+            )
+        } else {
+            Phrase::new(
+                format!("{id} holds, but no run reaches {en} in any module it holds in."),
+                format!("{id} は成立するが {ja} にどの場面でも届かない。"),
+            )
+        }
+    });
+    let (mut en, mut ja): (Vec<String>, Vec<String>) =
+        never.map(|never| (never.en, never.ja)).unzip();
+    en.push(
+        "It may hold only because what it speaks of never happens: give the model a way there. \
+         It is a warning, and no break."
+            .to_owned(),
+    );
+    ja.push(
+        "語っている状態が起きないまま成立している可能性がある（警告で、違反ではない）。".to_owned(),
+    );
+    let ids = unreached.iter().map(|(one, _)| one.id.clone());
+    (ids.collect(), Phrase::new(en.join(" "), ja.concat()))
 }
 
 /// The actions of the run of `steps` that breaks the property `id`, in

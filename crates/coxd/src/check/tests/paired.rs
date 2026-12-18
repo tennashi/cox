@@ -232,6 +232,41 @@ fn scenes_that_are_no_modules_to_run_refuse_the_model() {
     );
 }
 
+/// A state to reach that is of no property with a `val`, or that is no
+/// `val` of the model, is told before Quint is looked for.
+#[test]
+fn states_to_reach_that_are_not_there_refuse_the_model() {
+    let listed = |reaches: Value| {
+        let project = project(|model| model["reaches"] = reaches);
+        project.write(
+            "contracts/order/order.qnt",
+            &SPEC.replace(
+                "}\nmodule now",
+                "  val hasOrder = orders.size() > 0\n}\nmodule now",
+            ),
+        );
+        project
+    };
+    let id = model()["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    assert_eq!(modelled(&listed(json!({ &id: ["hasOrder"] }))), NO_QUINT);
+    let problems = format!(
+        "\n- model.reaches names `no-such`, which model.properties has no `val` for\n- \
+         order.qnt has no `val isGone`, which {id} is to reach"
+    );
+    let project = listed(json!({ &id: ["isGone"], "no-such": ["hasOrder"] }));
+    assert_eq!(modelled(&project), format!("{UNPAIRED}{problems}"));
+    assert_eq!(
+        refused(&project, "order --model"),
+        format!("cox: {UNPAIRED}{problems}\n")
+    );
+}
+
 /// [`SPEC`] with its type in a file of its own, which it imports.
 const OF_TWO: &str = "\
 module orders {

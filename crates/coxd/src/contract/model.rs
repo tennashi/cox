@@ -35,11 +35,11 @@ pub(crate) use self::said::{
 };
 use self::typed::{Declared as TypeDeclared, Typed};
 use self::vals::Vals;
+pub use self::vals::{Arrived, Found, Is};
 pub(crate) use self::vals::{
-    FILE as VALS, RUN as VAL_RUN, Ran, file_of as vals_of, is_run as is_val_run,
+    FILE as VALS, RUN as VAL_RUN, Ran, Seeks, file_of as vals_of, is_run as is_val_run,
     runs_of as val_runs_of, written as vals_written,
 };
-pub use self::vals::{Found, Is};
 use super::drawn::Invariant;
 use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
@@ -215,6 +215,32 @@ impl Property {
         let scenes = self.scenes.iter();
         let scenes = scenes.map(|scene| (scene.module.as_str(), &scene.found));
         std::iter::once((main, &self.found)).chain(scenes)
+    }
+
+    /// The states it speaks of that no run came to in any module it
+    /// holds in, by their `val`s: there, nothing tells that it holds of
+    /// more than nothing.
+    pub(crate) fn never_reaches(&self) -> Vec<&str> {
+        let held = || {
+            let found = self.found_in("").map(|(_, found)| found);
+            found.filter(|found| found.is == Is::Holds)
+        };
+        let Some(first) = held().next() else {
+            return Vec::new();
+        };
+        let never = |val: &&str| {
+            let mut reaches = held().flat_map(|found| &found.reaches);
+            reaches.all(|reach| reach.val != *val || reach.is == Arrived::Unreached)
+        };
+        let vals = first.reaches.iter().map(|reach| reach.val.as_str());
+        vals.filter(never).collect()
+    }
+
+    /// Whether a state it speaks of was not looked for in a module it
+    /// holds in.
+    pub(crate) fn reach_not_run(&self) -> bool {
+        let mut reaches = self.found_in("").flat_map(|(_, found)| &found.reaches);
+        reaches.any(|reach| reach.is == Arrived::NotRun)
     }
 }
 
@@ -490,6 +516,7 @@ impl Declared {
         if !spec.files.is_empty() && !library {
             telling.main();
             telling.scenes();
+            telling.reaches();
         }
         let properties = telling.properties();
         let exprs: Vec<OfVal<'_>> = (properties.iter())
@@ -684,6 +711,43 @@ impl Telling<'_> {
         }
     }
 
+    /// What is wrong with the states to reach: one of a property that
+    /// has no `val`, one that is no `val` of the specification, and one
+    /// that is a property's own, which holds in every state, not in one.
+    fn reaches(&mut self) {
+        let file = &self.said.file;
+        for (id, vals) in &self.said.reaches {
+            if !self.said.properties.contains_key(id) {
+                self.problems.push(Phrase::new(
+                    format!("model.reaches names `{id}`, which model.properties has no `val` for"),
+                    format!("model.reaches の `{id}` は model.properties に `val` がない"),
+                ));
+            }
+            for val in vals {
+                let is_val = (self.spec.def(val)).is_some_and(|(_, def)| def.kind == Kind::Val);
+                let problem = if !is_val {
+                    Phrase::new(
+                        format!("{file} has no `val {val}`, which {id} is to reach"),
+                        format!("{file} に、{id} が到達を確かめる `val {val}` がない"),
+                    )
+                } else if self.said.properties.values().any(|own| own == val) {
+                    Phrase::new(
+                        format!(
+                            "model.reaches.{id} has `{val}`, which model.properties names: a \
+                             state to reach is said by a `val` of its own"
+                        ),
+                        format!(
+                            "model.reaches.{id} の `{val}` は model.properties の `val`（到達を確かめる状態は別の `val` で書く）"
+                        ),
+                    )
+                } else {
+                    continue;
+                };
+                self.problems.push(problem);
+            }
+        }
+    }
+
     /// The properties: each of a pattern's, and else each invariant.
     fn properties(&mut self) -> Vec<Property> {
         let given = self.given;
@@ -728,8 +792,16 @@ impl Telling<'_> {
                 ));
             }
         }
+        let reaches = self.said.reaches_of(&id);
         let found_in = |module: Module<'_>| match (&val, &self.vals) {
-            (Some(val), Some(vals)) => vals.of(val, module.kept(), module.name, self.files),
+            (Some(val), Some(vals)) => {
+                let mut found = vals.of(val, module.kept(), module.name, self.files);
+                // Where it breaks, what it speaks of happened.
+                if found.is == Is::Holds {
+                    found.reaches = vals.reaches(reaches, module.kept(), module.name, self.files);
+                }
+                found
+            }
             _ => Found::default(),
         };
         let mut modules = self.said.modules().into_iter();

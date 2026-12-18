@@ -683,6 +683,207 @@ fn a_val_is_tried_in_each_scene_and_what_breaks_it_in_two_is_kept_of_each() {
     assert_eq!(runs(&project), [IN_LATE]);
 }
 
+/// The lines kept of what was found, each read.
+fn kept_of(project: &Project) -> Vec<Value> {
+    let text = project.text(VALS);
+    let lines = text.lines().map(|line| serde_json::from_str(line).unwrap());
+    lines.collect()
+}
+
+/// The runs kept beside them, by their files.
+fn runs_of(project: &Project) -> Vec<String> {
+    let names = project.names().into_iter();
+    names.filter(|name| name.contains("/itf/")).collect()
+}
+
+/// Where a property holds, a run is looked for that comes to each state
+/// the contract lists for it, and is kept as Quint wrote it. A state
+/// that no run comes to is warned of and breaks nothing, so the check
+/// does not fail for it.
+#[test]
+fn a_state_a_property_speaks_of_is_looked_for_where_it_holds() {
+    let project = of_its_own();
+    let mut contract: Value =
+        serde_json::from_str(&project.text("contracts/orders/contract.json")).unwrap();
+    contract["model"]["reaches"] = json!({ "one": ["seated"], "told": ["seated", "never"] });
+    project.write("contracts/orders/contract.json", &contract.to_string());
+    let seated = "contracts/orders/model/itf/now.seated.itf.json";
+
+    let modelled = project.own_modelled(&finds(&["not(seated)"])).unwrap();
+    assert!(!modelled.breaks(), "a state no run reaches is no break");
+    let kept = kept_of(&project);
+    assert_eq!(
+        kept.len(),
+        4,
+        "a state two properties speak of is kept once"
+    );
+    assert_eq!(
+        (kept[0].get("seeks"), kept[1].get("seeks")),
+        (None, None),
+        "a line of what breaks is as it was"
+    );
+    assert_eq!(
+        kept[2],
+        json!({
+            "val": "seated", "seeks": "reach", "of": kept[0]["of"], "breaks": false,
+            "reached": true, "tried": { "runs": 10000, "steps": 20 },
+            "steps": kept[2]["steps"], "itf": "now.seated",
+        })
+    );
+    assert_eq!(kept[2]["steps"][1]["action"], "seat");
+    assert_eq!(
+        kept[3],
+        json!({ "val": "never", "seeks": "reach", "of": kept[0]["of"], "breaks": false,
+                "tried": { "runs": 10000, "steps": 20 } })
+    );
+    assert_eq!(runs_of(&project), [seated]);
+    let run: Value = serde_json::from_str(&project.text(seated)).unwrap();
+    assert_eq!(
+        run["#meta"],
+        json!({ "format": "ITF", "source": "orders.qnt", "status": "violation" })
+    );
+    assert_eq!(run["states"][1]["mbt::actionTaken"], "seat");
+
+    let told = modelled.to_string();
+    for line in [
+        "  one (atMostOnce)  no break found in 10000 random runs of up to 20 steps\n    \
+         reaches seated, in 3 steps: seat(t = 2) → (unnamed) → tick\n",
+        "  told (onceTold)   no break found in 10000 random runs of up to 20 steps\n    \
+         reaches seated, in 3 steps: seat(t = 2) → (unnamed) → tick\n    does not reach never\n",
+        "warning: told (onceTold) holds, but no run reaches never, in 10000 random runs of up to \
+         20 steps: it may hold only because what it speaks of never happens. It is a warning, \
+         and no break.\n",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    assert_eq!(told.matches("warning: ").count(), 1, "{told}");
+
+    let before = project.files();
+    let again = project.own_modelled(&finds(&["not(seated)"])).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+
+    // Where the property breaks, what it speaks of happened.
+    let modelled = project
+        .own_modelled(&finds(&["onceTold", "not(seated)"]))
+        .unwrap();
+    assert!(modelled.breaks());
+    let kept = kept_of(&project);
+    let sought = kept.iter().filter(|line| line["seeks"] == "reach");
+    let sought: Vec<&str> = sought.map(|line| line["val"].as_str().unwrap()).collect();
+    assert_eq!(sought, ["seated"]);
+    assert!(!modelled.to_string().contains("never"));
+
+    let modelled = project.own_modelled(&finds(&[])).unwrap();
+    assert!(!modelled.breaks());
+    let told = modelled.to_string();
+    assert!(told.contains(&format!("deleted {seated}: ")), "{told}");
+    assert_eq!(runs_of(&project), [] as [&str; 0]);
+    assert_eq!(told.matches("warning: ").count(), 3, "{told}");
+}
+
+/// A state is looked for in each module the property holds in, once for
+/// all the properties that speak of it, and told with the modules a run
+/// comes to it in.
+#[test]
+fn a_state_is_looked_for_in_each_scene_the_property_holds_in() {
+    let project = of_scenes();
+    let mut contract: Value =
+        serde_json::from_str(&project.text("contracts/orders/contract.json")).unwrap();
+    contract["model"]["reaches"] = json!({ "one": ["seated", "served"], "told": ["seated"] });
+    project.write("contracts/orders/contract.json", &contract.to_string());
+    let asked = Mutex::new(Vec::new());
+    let found = finds(&["lost.atMostOnce", "not(seated)", "calm.not(served)"]);
+    let heard = |within: &Path, args: &[String]| {
+        let main = args.iter().find_map(|arg| arg.strip_prefix("--main="));
+        let steps = args.iter().find_map(|arg| arg.strip_prefix("--max-steps="));
+        if let ([never], Some("20")) = (&invariants(args)[..], steps) {
+            let asked = &mut asked.lock().unwrap();
+            asked.push(format!("{}.{never}", main.unwrap()));
+        }
+        found(within, args)
+    };
+    let modelled = project.own_modelled(&heard).unwrap();
+    let mut asked = asked.into_inner().unwrap();
+    asked.retain(|one| one.contains(".not("));
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            "calm.not(seated)",
+            "calm.not(served)",
+            "late.not(seated)",
+            "late.not(served)",
+            "lost.not(seated)",
+            "now.not(seated)",
+            "now.not(served)",
+        ]
+    );
+
+    let kept = kept_of(&project);
+    let reaches: Vec<(Option<&str>, &str, bool)> = (kept.iter())
+        .filter(|line| line["seeks"] == "reach")
+        .map(|line| {
+            let val = line["val"].as_str().unwrap();
+            (line["scene"].as_str(), val, line["reached"] == true)
+        })
+        .collect();
+    assert_eq!(
+        reaches,
+        [
+            (None, "seated", true),
+            (None, "served", false),
+            (Some("calm"), "seated", true),
+            (Some("calm"), "served", true),
+            (Some("lost"), "seated", true),
+            (Some("late"), "seated", true),
+            (Some("late"), "served", false),
+        ]
+    );
+    assert_eq!(kept.len(), 8 + reaches.len());
+    let itf = |name: &str| format!("contracts/orders/model/itf/{name}.itf.json");
+    assert_eq!(
+        runs_of(&project),
+        [
+            "calm.seated",
+            "calm.served",
+            "late.seated",
+            "lost.atMostOnce",
+            "lost.seated",
+            "now.seated"
+        ]
+        .map(itf)
+    );
+
+    let told = modelled.to_string();
+    for line in [
+        "  one (atMostOnce)  breaks in 1 of 4: lost\n    reaches seated in now (3 steps), calm (3 \
+         steps), late (3 steps)\n    reaches served in calm (3 steps), and not in now, late\n",
+        "    reaches seated in now (3 steps), calm (3 steps), lost (3 steps), late (3 steps)\n",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    assert!(!told.contains("but no run reaches"), "{told}");
+
+    let nowhere = finds(&["lost.atMostOnce", "not(seated)"]);
+    let told = project.own_modelled(&nowhere).unwrap().to_string();
+    assert!(
+        told.contains("    does not reach served in now, calm, late\n"),
+        "{told}"
+    );
+    assert!(
+        told.contains(
+            "warning: one (atMostOnce) holds, but no run reaches served in any of the 3 modules \
+             it holds in, in 10000 random runs"
+        ),
+        "{told}"
+    );
+    assert!(
+        told.contains(&format!("deleted {}: ", itf("calm.served"))),
+        "{told}"
+    );
+}
+
 /// What the simulator was asked: the module, the invariants, and in how
 /// many steps.
 type Asked = Vec<(String, Vec<String>, usize)>;
@@ -1006,6 +1207,67 @@ module guarded { import orders(DEDUP = true).* }
             of(3, "20"),
             of(3, "20")
         ]
+    );
+}
+
+/// Quint itself, asked for a run that reaches a state: it takes
+/// `not(<val>)` for an invariant, with `--mbt` and `--out-itf`, and the
+/// run that breaks it is the shortest that comes to the state.
+#[test]
+#[ignore = "runs Quint, which npm fetches when it is not on the PATH"]
+fn quint_finds_the_run_that_reaches_a_state() {
+    let spec = "\
+module orders {
+  var sent: int
+  action init = sent' = 0
+  action send = sent' = sent + 1
+  action step = send
+  val sentSome = sent >= 0
+  val sentTwice = sent == 2
+  val sentBack = sent < 0
+}
+module now { import orders.* }
+";
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "some", "says": "Some" }],
+        "model": { "file": "orders.qnt", "main": "now", "properties": { "some": "sentSome" },
+                   "reaches": { "some": ["sentTwice", "sentBack"] } },
+    });
+    let project = Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", spec),
+    ]);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let temp = TempDir::new();
+    let quint = Quint::found(&QUINTS, &temp).unwrap();
+    let simulates =
+        |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
+    let vals = vals_by(&own, &simulates).unwrap();
+    let modelled = Modelled::of(&own.name)
+        .with_vals(&named, &own, vals)
+        .unwrap();
+    assert!(!modelled.breaks());
+    let told = modelled.to_string();
+    assert!(
+        told.contains(
+            "    reaches sentTwice, in 2 steps: step → step\n    does not reach sentBack\n"
+        ),
+        "{told}"
+    );
+    let run = project.text("contracts/orders/model/itf/now.sentTwice.itf.json");
+    let run: Value = serde_json::from_str(&run).unwrap();
+    let taken: Vec<&str> = (run["states"].as_array().unwrap().iter())
+        .map(|state| state["mbt::actionTaken"].as_str().unwrap())
+        .collect();
+    // Quint names the action that `step` is, where it is one alone.
+    assert_eq!(taken, ["init", "step", "step"]);
+    assert!(
+        !project
+            .0
+            .join("contracts/orders/model/itf/now.sentBack.itf.json")
+            .exists()
     );
 }
 

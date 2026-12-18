@@ -9,7 +9,7 @@ import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
 import { gap } from "./links.js";
 import { against, recordOf, resultOf } from "./model.js";
-import { entriesOf } from "./scenes.js";
+import { entriesOf, reachedOf, saidOf, sideOf as sideFound } from "./scenes.js";
 import { toScene } from "./state.js";
 import { calledOf, takenIn, walkOf } from "./walk.js";
 import { caughtOf, foundOf, statusOf } from "./words.js";
@@ -21,15 +21,18 @@ const SIDES = {
 };
 const sideOf = (tone) => (tone === "ok" || tone === "bad" ? tone : "none");
 
-// The run the model found that breaks the property: the first state,
-// then each action taken, with what it picked and the variables it
-// changed. `key` names its fold.
-function broke(key, found) {
+// A run the model found, of the steps of `found`: the first state, then
+// each action taken, with what it picked and the variables it changed.
+// `key` names its fold, and `says` what the run is, in parts.
+function run(key, says, found) {
   const walk = walkOf(found);
   if (!walk.length) return null;
   const step = (one) => h("li", h(one.action ? "b.act" : "b.act.unnamed", calledOf(one)), one.changes.map(([name, is]) => h("code", h("b", name), ` = ${is}`)));
-  return fold(key, ["違反に至る手順", " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
+  return fold(key, [...says, " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
 }
+const broke = (key, found) => run(key, ["違反に至る手順"], found);
+// The runs that come to a state the property speaks of.
+const reached = (all) => all.map((reach) => run(reach.fold, ["到達する手順 ", h("code", reach.val)], reach));
 
 const JUDGED = { conformant: "ok", non_conformant: "bad" };
 
@@ -53,8 +56,9 @@ function known(x, property, go) {
     return { side: sideOf(is.tone === "bad" ? "none" : is.tone), glyph: is.glyph, title: ["変異「", coded(mutation.breaks ?? mutation.id), `」: ${is.word}`], by: "変異テスト", sub: failed.length ? `落ちた検査 ${failed.length} 件` : null };
   });
   const { found } = property;
-  const searched = found ? { side: sideOf(foundOf(found).tone), glyph: foundOf(found).glyph, title: `モデル検査: ${foundOf(found).word}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: found.tried ?? null, body: broke(`found-${property.id}`, found) } : null;
-  const staged = entriesOf(property).map((one) => ({ ...one, body: broke(one.fold, one.found) }));
+  const key = `found-${property.id}`;
+  const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `モデル検査: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: found.tried ?? null, body: [broke(key, found), reached(reachedOf(found, key))] } : null;
+  const staged = entriesOf(property).map((one) => ({ ...one, body: [broke(one.fold, one.found), reached(one.reached)] }));
   const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "？", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));
   return [...scenes, ...records, ...tries, searched, ...staged, ...untried].filter(Boolean);
 }

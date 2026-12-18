@@ -148,6 +148,7 @@ impl Declared {
                 properties: properties
                     .filter_map(|one| Some((one.id.clone(), val(&one.id)?.to_owned())))
                     .collect(),
+                reaches: std::collections::BTreeMap::new(),
                 pairs: (self.effects().iter().map(|effect| self.counted(effect)))
                     .chain(OWN.iter().map(|is| self.switch(is)))
                     .chain(self.real())

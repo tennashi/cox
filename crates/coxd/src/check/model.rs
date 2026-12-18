@@ -7,7 +7,11 @@
 //! A contract with a specification of its own has each `val` that it
 //! names a property by tried too, as the specification has it, and what
 //! was found is kept in its folder `model`, in `vals.jsonl`, with each
-//! run that breaks one as Quint wrote it, in `model/itf`.
+//! run that breaks one as Quint wrote it, in `model/itf`. Where a
+//! property holds, a run is looked for that comes to each state the
+//! contract says it speaks of (`model.reaches`), and is kept there too:
+//! with none, the property may hold of nothing, which is told and breaks
+//! nothing.
 //!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
@@ -29,8 +33,8 @@ use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
-    OfModel, OfPattern, Patternless, VAL_RUN, ValRan, of_model, of_pattern, val_runs_of, vals_of,
-    vals_written,
+    OfModel, OfPattern, Patternless, VAL_RUN, ValRan, ValSeeks, of_model, of_pattern, val_runs_of,
+    vals_of, vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -195,7 +199,11 @@ impl Modelled {
         let modules = own.said.modules().into_iter();
         self.vals = OfVals {
             properties: properties
-                .map(|(id, val)| (id.clone(), val.clone()))
+                .map(|(id, val)| Property {
+                    id: id.clone(),
+                    val: val.clone(),
+                    reaches: own.said.reaches_of(id).to_vec(),
+                })
                 .collect(),
             modules: modules
                 .map(|module| Module {
@@ -213,11 +221,25 @@ impl Modelled {
 /// each, in each module that was run.
 #[derive(Debug, Default)]
 struct OfVals {
-    /// Each property with its `val`.
-    properties: Vec<(String, String)>,
+    properties: Vec<Property>,
     /// The main module, then the scenes.
     modules: Vec<Module>,
     ran: Vec<ValRan>,
+}
+
+/// A property, with its `val` and those of the states to reach where
+/// it holds.
+#[derive(Debug)]
+struct Property {
+    id: String,
+    val: String,
+    reaches: Vec<String>,
+}
+
+impl Property {
+    fn named(&self) -> String {
+        format!("{} ({})", self.id, self.val)
+    }
 }
 
 #[derive(Debug)]
@@ -230,15 +252,31 @@ struct Module {
 impl OfVals {
     /// What was found of `val` in the module at `nth`.
     fn of(&self, nth: usize, val: &str) -> Option<&ValRan> {
+        self.line(ValSeeks::Break, nth, val)
+    }
+
+    fn line(&self, seeks: ValSeeks, nth: usize, val: &str) -> Option<&ValRan> {
         // The main module's is of no scene.
         let scene = (nth > 0).then(|| self.modules[nth].name.as_str());
         let mut ran = self.ran.iter();
-        ran.find(|ran| ran.val == val && ran.scene.as_deref() == scene)
+        ran.find(|ran| ran.seeks == seeks && ran.val == val && ran.scene.as_deref() == scene)
+    }
+
+    /// The searches for a run that reaches `val`, each with the module
+    /// it was of: one for each module that `property` holds in.
+    fn reaches<'o>(&'o self, property: &Property, val: &str) -> Vec<(&'o Module, &'o ValRan)> {
+        let modules = self.modules.iter().enumerate();
+        let reaches = modules.filter_map(|(nth, module)| {
+            let held = !self.of(nth, &property.val)?.breaks;
+            let ran = self.line(ValSeeks::Reach, nth, val)?;
+            held.then_some((module, ran))
+        });
+        reaches.collect()
     }
 }
 
 /// What was found of a `val`: what is kept of it, and the run that breaks
-/// it, as its file is to say it.
+/// it, or reaches it, as its file is to say it.
 #[derive(Clone, Debug)]
 pub(super) struct Looked {
     pub ran: ValRan,
@@ -318,8 +356,10 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
                 ran: ValRan {
                     val: (*val).to_owned(),
                     scene: module.kept().map(str::to_owned),
+                    seeks: ValSeeks::Break,
                     of: sum.clone(),
                     breaks: run.is_some(),
+                    reached: false,
                     tried: Tried::ASKED,
                     steps: run.as_ref().map_or_else(Vec::new, Itf::walk),
                     itf: run.as_ref().map(|_| ValRan::kept_as(module.name, val)),
@@ -327,6 +367,49 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
                 run: run.as_ref().map(Itf::kept),
             });
         }
+    }
+    // A state that two properties speak of is looked for once in a module.
+    let mut to_reach: Vec<(usize, &str)> = Vec::new();
+    for nth in 0..modules.len() {
+        for (id, val) in &of.said.properties {
+            let at = nth * vals.len() + vals.iter().position(|one| one == val).unwrap_or(0);
+            if looked[at].ran.breaks {
+                continue;
+            }
+            for reach in of.said.reaches_of(id) {
+                if !to_reach.contains(&(nth, reach)) {
+                    to_reach.push((nth, reach));
+                }
+            }
+        }
+    }
+    let reach = |job: usize| {
+        let (module, val) = to_reach[job];
+        // A run that breaks "never so" is one that comes to it.
+        let never = format!("not({val})");
+        let run = shortest(runs(module), &never, None, &within, simulates)?;
+        Ok(Done::found((job, run)))
+    };
+    let jobs = (0..to_reach.len()).collect();
+    let mut reached = pooled(jobs, AT_ONCE, &reach).map_err(not_tried)?;
+    for (job, &(nth, val)) in to_reach.iter().enumerate() {
+        let module = &modules[nth];
+        let at = reached.iter().position(|(of, _)| *of == job);
+        let run = at.and_then(|at| reached.swap_remove(at).1);
+        looked.push(Looked {
+            ran: ValRan {
+                val: val.to_owned(),
+                scene: module.kept().map(str::to_owned),
+                seeks: ValSeeks::Reach,
+                of: ValRan::sum(&files.all, module.name),
+                breaks: false,
+                reached: run.is_some(),
+                tried: Tried::ASKED,
+                steps: run.as_ref().map_or_else(Vec::new, Itf::walk),
+                itf: run.as_ref().map(|_| ValRan::kept_as(module.name, val)),
+            },
+            run: run.as_ref().map(Itf::kept),
+        });
     }
     Ok(looked)
 }
@@ -512,7 +595,7 @@ pub(super) struct Kept {
 }
 
 /// Keeps `vals` in the folder of the contract `of`: what was found of
-/// each, and the run that breaks it. A run kept before that none of
+/// each, and the run that breaks it, or reaches it. A run kept before that none of
 /// `vals` is of now is deleted.
 pub(super) fn kept(project: &Project, of: &OfModel, vals: &[Looked]) -> Result<Kept, Refused> {
     let home = of.home.folder();
@@ -1037,30 +1120,42 @@ fn in_steps(ran: &ValRan) -> String {
     format!("breaks, in {steps} step{s}")
 }
 
+/// The actions of the run `ran`, after its first state, on one line.
+fn taken(ran: &ValRan) -> String {
+    let steps = ran.steps.iter().skip(1).map(ToString::to_string);
+    steps.collect::<Vec<_>>().join(" → ")
+}
+
+/// `count` steps, as it is said.
+fn steps_of(count: usize) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} step{s}")
+}
+
 impl fmt::Display for OfVals {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named = |(id, val): &(String, String)| format!("{id} ({val})");
-        let width = self.properties.iter().map(|one| named(one).len());
+        let width = self.properties.iter().map(|one| one.named().len());
         let width = width.max().unwrap_or(0);
         if self.modules.len() > 1 {
             self.by_scene(f, width)?;
         } else {
             for property in &self.properties {
-                let Some(ran) = self.of(0, &property.1) else {
+                let Some(ran) = self.of(0, &property.val) else {
                     continue;
                 };
-                write!(f, "  {:width$}  ", named(property))?;
+                write!(f, "  {:width$}  ", property.named())?;
                 if ran.breaks {
                     writeln!(f, "{}", in_steps(ran))?;
                     walked(f, ran, "    ")?;
                 } else {
                     writeln!(f, "no break found in {}", ran.tried)?;
                 }
+                self.reached(f, property)?;
             }
         }
         for property in &self.properties {
             for (nth, module) in self.modules.iter().enumerate() {
-                let Some(ran) = self.of(nth, &property.1) else {
+                let Some(ran) = self.of(nth, &property.val) else {
                     continue;
                 };
                 let steps = ran.steps.iter().enumerate().skip(1);
@@ -1085,8 +1180,83 @@ impl fmt::Display for OfVals {
                      run in the code cannot tell what to do there. Quint names no action that \
                      is an `any {{ … }}` itself: make each of its branches an action of its \
                      own name.",
-                    named(property),
+                    property.named(),
                     unnamed.join(", ")
+                )?;
+            }
+        }
+        self.unreached(f)
+    }
+}
+
+impl OfVals {
+    /// Under a property, each state it speaks of with the runs that come
+    /// to it where the property holds.
+    fn reached(&self, f: &mut fmt::Formatter<'_>, property: &Property) -> fmt::Result {
+        let scenes = self.modules.len() > 1;
+        for val in &property.reaches {
+            let all = self.reaches(property, val);
+            let (to, not): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, ran)| ran.reached);
+            let within = |(module, ran): &(&Module, &ValRan)| {
+                let steps = steps_of(ran.steps.len().saturating_sub(1));
+                format!("{} ({steps})", module.name)
+            };
+            let names = |all: &[(&Module, &ValRan)]| -> String {
+                let names = all.iter().map(|(module, _)| module.name.as_str());
+                names.collect::<Vec<_>>().join(", ")
+            };
+            match (to.as_slice(), not.as_slice()) {
+                ([], []) => {}
+                ([(_, ran)], []) if !scenes => {
+                    let steps = steps_of(ran.steps.len().saturating_sub(1));
+                    let taken = taken(ran);
+                    let colon = if taken.is_empty() { "" } else { ": " };
+                    writeln!(f, "    reaches {val}, in {steps}{colon}{taken}")?;
+                }
+                ([], [_]) if !scenes => writeln!(f, "    does not reach {val}")?,
+                (to, []) => {
+                    let to: Vec<String> = to.iter().map(within).collect();
+                    writeln!(f, "    reaches {val} in {}", to.join(", "))?;
+                }
+                ([], not) => writeln!(f, "    does not reach {val} in {}", names(not))?,
+                (to, not) => {
+                    let to: Vec<String> = to.iter().map(within).collect();
+                    writeln!(
+                        f,
+                        "    reaches {val} in {}, and not in {}",
+                        to.join(", "),
+                        names(not)
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A warning of each property that holds, and of which a state it
+    /// speaks of was come to in no module it holds in.
+    fn unreached(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for property in &self.properties {
+            for val in &property.reaches {
+                let all = self.reaches(property, val);
+                let Some((_, ran)) = all.first() else {
+                    continue;
+                };
+                if all.iter().any(|(_, ran)| ran.reached) {
+                    continue;
+                }
+                let within = match all.len() {
+                    _ if self.modules.len() == 1 => String::new(),
+                    1 => format!(" in {}, the one module it holds in", all[0].0.name),
+                    count => format!(" in any of the {count} modules it holds in"),
+                };
+                writeln!(
+                    f,
+                    "warning: {} holds, but no run reaches {val}{within}, in {}: it may hold \
+                     only because what it speaks of never happens. It is a warning, and no \
+                     break.",
+                    property.named(),
+                    ran.tried
                 )?;
             }
         }
@@ -1099,10 +1269,10 @@ impl OfVals {
     /// breaks in, then each module with the runs that break one in it.
     fn by_scene(&self, f: &mut fmt::Formatter<'_>, width: usize) -> fmt::Result {
         let all = self.modules.len();
-        for (id, val) in &self.properties {
-            let ran = (0..all).filter_map(|nth| Some((nth, self.of(nth, val)?)));
+        for property in &self.properties {
+            let ran = (0..all).filter_map(|nth| Some((nth, self.of(nth, &property.val)?)));
             let (broke, held): (Vec<_>, Vec<_>) = ran.partition(|(_, ran)| ran.breaks);
-            write!(f, "  {:width$}  ", format!("{id} ({val})"))?;
+            write!(f, "  {:width$}  ", property.named())?;
             if let Some((_, ran)) = held.first().filter(|_| broke.is_empty()) {
                 writeln!(f, "no break found in {all} modules, each {}", ran.tried)?;
             } else {
@@ -1117,10 +1287,11 @@ impl OfVals {
                     names.join(", ")
                 )?;
             }
+            self.reached(f, property)?;
         }
         for (nth, module) in self.modules.iter().enumerate() {
             let broke = self.properties.iter().filter_map(|property| {
-                let ran = self.of(nth, &property.1)?;
+                let ran = self.of(nth, &property.val)?;
                 ran.breaks.then_some((property, ran))
             });
             let broke: Vec<_> = broke.collect();
@@ -1132,13 +1303,8 @@ impl OfVals {
                 Some(says) if *says == module.name => writeln!(f, "  in {}:", module.name)?,
                 Some(says) => writeln!(f, "  in {}: {says}", module.name)?,
             }
-            for ((id, val), ran) in broke {
-                writeln!(
-                    f,
-                    "    {:width$}  {}",
-                    format!("{id} ({val})"),
-                    in_steps(ran)
-                )?;
+            for (property, ran) in broke {
+                writeln!(f, "    {:width$}  {}", property.named(), in_steps(ran))?;
                 walked(f, ran, "      ")?;
             }
         }

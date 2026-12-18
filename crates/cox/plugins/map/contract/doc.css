@@ -220,6 +220,10 @@
     color: var(--failed);
     font-weight: 650;
   }
+  .tally.short {
+    color: var(--unknown);
+    font-weight: 650;
+  }
   .qval,
   .mini {
     grid-column: 2 / -1;
