@@ -403,8 +403,9 @@ pub enum ChatRequest {
     /// one the chat opened, as its next line, starting its agent again on
     /// its session first if it is closed, as one cut off is, so that it
     /// goes on with what it has the context of, and the chat hears its
-    /// report as it did before; answer its number and title, or why it
-    /// cannot, as when it is at work still.
+    /// report as it did before; one at work takes it into its turn, or
+    /// once that ends. Answer its number and title, or why it cannot, as
+    /// when it waits for the human.
     ContinueChat {
         subagent: Subagent,
         text: String,
@@ -510,22 +511,35 @@ impl Default for Within {
 /// and how the line went.
 pub type WentOn = (i64, String, Went);
 
-/// How a line an agent sent another chat with `agent_continue` went.
+/// To whom a line an agent sent another chat with `agent_continue` went,
+/// and how the chat took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Went {
     /// To a subagent of the chat, whose report the chat hears.
-    Sent,
-    /// Not yet, to a subagent that works away: what the agent is to know
-    /// of where the line is.
-    Queued(String),
+    Sent(Took),
     /// To a chat the standing thread did not open, of the project named
     /// `project`, marked as the thread's: no report of it comes to the
-    /// thread. With `queued`, as [`Went::Queued`], when it did not go at
-    /// once.
-    Passed {
-        project: String,
-        queued: Option<String>,
-    },
+    /// thread.
+    Passed { project: String, took: Took },
+}
+
+/// How a chat took a line another chat's agent sent it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// As its next line: it waited for one, and its turn started on it.
+    Started,
+    /// Into the turn it takes, as its agent takes lines.
+    Steered,
+    /// Not yet: it is at work, and its agent takes no line into what it
+    /// does now, so that Cox holds the line and sends it once the chat
+    /// waits for one.
+    Held,
+    /// To the machine it works on, where it is at work: the coxd there
+    /// steers it into its turn, or holds it until the turn ends.
+    Away,
+    /// Not yet, to a chat that works away: what the agent is to know of
+    /// where the line is.
+    Owed(String),
 }
 
 /// What `agent_stop` stopped of a subagent.

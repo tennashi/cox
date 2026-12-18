@@ -71,8 +71,8 @@ use tokio::sync::oneshot;
 
 use crate::agent::instructions::Instructions;
 use crate::agent::mcp::{
-    ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, ToolRequest, Waited, Went, Whereabouts,
-    Within,
+    ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, Took, ToolRequest, Waited, Went,
+    Whereabouts, Within,
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
@@ -299,6 +299,9 @@ pub enum Internal {
     /// [`chat::BACKGROUND_SETTLES`] passed since the last of what the
     /// chat's agent ran in the background ended.
     Settled { key: u64 },
+    /// [`chat::GOES_ON_QUIET`] passed since a line held for the chat began
+    /// to wait for its agent, which went on by itself, to fall quiet.
+    HeldDue { key: u64 },
     /// The command `id`, which the window runs, or the look `id`, which
     /// it is to answer, is not waited for any more.
     Cancel { id: u64 },
@@ -501,6 +504,7 @@ named! {
     GatheredEnough { .. } => "gathered_enough",
     StopDue { .. } => "stop_due",
     Settled { .. } => "settled",
+    HeldDue { .. } => "held_due",
     Cancel { .. } => "cancel",
     Attach { .. } => "attach",
     Detach { .. } => "detach",
@@ -865,12 +869,16 @@ impl Slot {
         self.kept.filter(|_| open).map(ChatId::number)
     }
 
-    /// Whether the chat is at work at `now`: in a turn, or with its agent
-    /// at work by itself apart from one (see [`Chat::goes_on`]). Stopping
-    /// coxd, closing its agent, or sending it another line then would cut
-    /// it off.
+    /// Whether the chat is at work at `now`: in a turn, with its agent at
+    /// work by itself apart from one (see [`Chat::goes_on`]), or with a
+    /// line held that it has yet to take (see [`Chat::told_at_work`]).
+    /// Stopping coxd, or closing its agent, then would cut it off.
     fn at_work(&self, now: Instant) -> bool {
-        working(self.state) || self.chat.as_ref().is_some_and(|chat| chat.goes_on(now))
+        working(self.state)
+            || self
+                .chat
+                .as_ref()
+                .is_some_and(|chat| chat.goes_on(now) || chat.holds())
     }
 
     /// The chat named `name` as `named` says, keeping it in `store`.
@@ -3372,6 +3380,11 @@ impl Daemon {
                     chat.background_settles();
                 }
             }
+            Internal::HeldDue { key } => {
+                if let Some(chat) = self.chat(key) {
+                    chat.held_due();
+                }
+            }
             Internal::Glanced { folder, glance } => self.glances.keep(folder, glance),
             Internal::Schedules => {
                 let now = jiff::Zoned::now();
@@ -4345,7 +4358,8 @@ impl Daemon {
     }
 
     /// Answers `answer` with how the chat kept as `number`, of the
-    /// project of the chat `asking`, stands once it is not at work, or at
+    /// project of the chat `asking`, stands once it is not at work, nor
+    /// holds a line it has yet to take, or at
     /// once when it is not. Asking sends the chat nothing, so one marked
     /// done stays done, as its agent heard its report already.
     fn wait_chat(
@@ -4362,13 +4376,13 @@ impl Daemon {
             answer.send(Ok(Waited::default())).ok();
             return;
         };
-        let state = chat.conversation().state();
+        let (state, holds) = (chat.conversation().state(), chat.holds());
         let last = self.slot(key).map_or(state, |slot| slot.state);
         let state = self
             .mirrors
             .get(&key)
             .map_or(state, |mirror| mirror.state(last));
-        if at_work(state) {
+        if at_work(state) || holds {
             self.waiting.retain(|(_, answer)| !answer.is_closed());
             self.waiting.push((key, answer));
             self.wait_away(key);
@@ -4384,10 +4398,14 @@ impl Daemon {
     /// first if it is closed, as one cut off by a stop, or by coxd going,
     /// is. The chat `asking` hears its report once it ends, as it heard
     /// the first, even if the human took the chat meanwhile; a sketch
-    /// stays the human's to end. Answers its
-    /// number and title, or why it cannot go on: at work still, or waiting
-    /// for the human, it is not cut off, and the agent waits for its
-    /// report first.
+    /// stays the human's to end.
+    ///
+    /// A subagent at work is not cut off: the line goes into the turn it
+    /// takes, when its agent takes lines so, or else is held until it
+    /// waits for one (see [`Chat::told_at_work`]), and one report comes,
+    /// of the turn that took it. One waiting for the human is sent
+    /// nothing, as their answer comes first. Answers its number and
+    /// title, and how it took the line, or why it cannot go on.
     ///
     /// The standing thread sends a chat it did not open a line too, which
     /// is how it passes word (see [`Self::pass_word`]).
@@ -4430,18 +4448,10 @@ impl Daemon {
             ));
         }
         if slot.state == State::Asking {
-            return Err(format!(
-                "The subagent \"{name}\" waits for the human to answer: it goes on once they \
-                 do. Get its report with agent_report, giving its title, then continue it."
-            ));
+            return Err(waits_for_human(&name));
         }
-        if slot.at_work(Instant::now()) {
-            return Err(format!(
-                "The subagent \"{name}\" is at work still, so nothing is sent to it. Wait for \
-                 its report, as Cox tells it, or with agent_report, giving its title, then \
-                 continue it."
-            ));
-        }
+        let now = Instant::now();
+        let at_work = slot.at_work(now);
         if self.archived.iter().any(|slot| slot.key == child) {
             self.archive(child, false);
             // Back under the chat that opened it, as a subagent opened anew
@@ -4454,36 +4464,33 @@ impl Daemon {
             attached: Vec::new(),
             from: cox_core::peer::Speaker::Parent,
         };
-        if let Some(owed) = self.order_away(child, &line) {
-            if let Some(slot) = self.slot_mut(child) {
-                slot.whose = Whose::ran(asking, slot.setup.as_ref());
+        let took = if let Some(owed) = self.order_away(child, &line) {
+            took_away(owed, at_work)
+        } else {
+            self.start_again(child).map_err(|why| {
+                format!(
+                    "The subagent \"{name}\" cannot start again: the worktree it works in is \
+                     gone, and Cox cannot make it again: {why}."
+                )
+            })?;
+            let chat = self.chat(child).ok_or_else(|| format!("no chat {child}"))?;
+            match chat.conversation().state() {
+                State::Asking => return Err(waits_for_human(&name)),
+                State::Closed => {
+                    return Err(format!(
+                        "The subagent \"{name}\" is closed and cannot start again, as when the \
+                         folder of its sketch is gone: run the work anew with agent."
+                    ));
+                }
+                _ => chat.told_at_work(text, now),
             }
-            let went = match owed {
-                mirrors::Owed::Sent => Went::Sent,
-                mirrors::Owed::Waits(why) => Went::Queued(why),
-            };
-            return Ok((child, name, went));
-        }
-        self.start_again(child).map_err(|why| {
-            format!(
-                "The subagent \"{name}\" cannot start again: the worktree it works in is gone, \
-                 and Cox cannot make it again: {why}."
-            )
-        })?;
-        let chat = self.chat(child).ok_or_else(|| format!("no chat {child}"))?;
-        if chat.conversation().state() != State::Idle {
-            return Err(format!(
-                "The subagent \"{name}\" is closed and cannot start again, as when the folder \
-                 of its sketch is gone: run the work anew with agent."
-            ));
-        }
-        chat.told(text);
+        };
         // Whose it is goes back to what it was opened as: a sketch stays
         // the human's to end, its report heard by the agent too.
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(asking, slot.setup.as_ref());
         }
-        Ok((child, name, Went::Sent))
+        Ok((child, name, Went::Sent(took)))
     }
 
     /// Sends `text`, from the standing thread, whose chat goes by
@@ -4494,8 +4501,10 @@ impl Daemon {
     /// as a line of the human's does; one with no line yet is named after
     /// `text`. The chat stays whose it was: its
     /// report goes where it went, and none comes to the thread, which
-    /// reads it. Answers the chat and its project, or why the line did not
-    /// go: a chat at work, or waiting for the human, is sent nothing.
+    /// reads it. A chat at work takes the line as a subagent does (see
+    /// [`Self::continue_chat`]). Answers the chat, its project and how it
+    /// took the line, or why the line did not go: a chat waiting for the
+    /// human is sent nothing.
     fn pass_word(
         &mut self,
         thread: u64,
@@ -4509,19 +4518,15 @@ impl Daemon {
             "The chat \"{name}\" (chat {}), of the project \"{project}\",",
             self.number_of(to)?
         );
+        let asks = format!(
+            "{chat} waits for the human to answer it, so nothing is sent to it: your line did \
+             not go. Tell the human so; it takes a line once they answered."
+        );
         if slot.state == State::Asking {
-            return Err(format!(
-                "{chat} waits for the human to answer it, so nothing is sent to it: your line \
-                 did not go. Tell the human so; it takes a line once they answered."
-            ));
+            return Err(asks);
         }
-        if slot.at_work(Instant::now()) {
-            return Err(format!(
-                "{chat} is at work, so nothing is sent to it: your line did not go. Tell the \
-                 human so, or read what it does with read_chat and send the line once its \
-                 turn ended."
-            ));
-        }
+        let now = Instant::now();
+        let at_work = slot.at_work(now);
         if self.archived.iter().any(|slot| slot.key == to) {
             self.archive(to, false);
         }
@@ -4542,11 +4547,8 @@ impl Daemon {
             from: cox_core::peer::Speaker::Parent,
         };
         if let Some(owed) = self.order_away(to, &line) {
-            let queued = match owed {
-                mirrors::Owed::Sent => None,
-                mirrors::Owed::Waits(why) => Some(why),
-            };
-            return Ok((to, name, Went::Passed { project, queued }));
+            let took = took_away(owed, at_work);
+            return Ok((to, name, Went::Passed { project, took }));
         }
         self.start_again(to).map_err(|why| {
             format!(
@@ -4554,14 +4556,21 @@ impl Daemon {
                  make it again: {why}."
             )
         })?;
-        if !self.chat(to).is_some_and(|chat| chat.told(&text)) {
+        let took = self
+            .chat(to)
+            .and_then(|to| match to.conversation().state() {
+                State::Closed => None,
+                State::Asking => Some(Err(asks)),
+                _ => Some(Ok(to.told_at_work(&text, now))),
+            });
+        let Some(took) = took else {
             return Err(format!(
                 "{chat} is closed and cannot start again, so your line did not go: tell the \
                  human so."
             ));
-        }
-        let queued = None;
-        Ok((to, name, Went::Passed { project, queued }))
+        };
+        let took = took?;
+        Ok((to, name, Went::Passed { project, took }))
     }
 
     /// Stops, in the place of the chat `asking`, the subagent it names as
@@ -5180,10 +5189,15 @@ impl Daemon {
     /// Keeps and tells what changed: each chat's conversation, how each
     /// chat stands, the reports the chats' openers are owed, and the list.
     fn settle(&mut self) {
-        // A line written on a step while a turn ran goes once it ended.
+        // A line written on a step while a turn ran goes once it ended,
+        // then one another chat's agent sent meanwhile: ahead of the
+        // review, so that a turn that ends into a line held tells no
+        // report of its own.
+        let now = Instant::now();
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             if let Some(chat) = &mut slot.chat {
                 chat.send_on_steps();
+                chat.send_held(now);
             }
         }
         self.send_guests_lines();
@@ -5491,7 +5505,8 @@ impl Daemon {
             slot.goal = conversation.goal().map(|goal| goal.what().clone());
             let title = conversation.title().map(str::to_owned);
             let line = conversation.first_line().map(str::to_owned);
-            if !at_work(state) {
+            // A chat that holds a line goes on to the turn that takes it.
+            if !at_work(state) && !chat.holds() {
                 stands.extend(slot.stands().map(|stands| (slot.key, stands)));
             }
             slot.name_after(title.as_deref(), line.as_deref(), &store);
@@ -5674,6 +5689,24 @@ pub fn ends_sketch(
     is_project: impl FnOnce(&Path) -> bool,
 ) -> bool {
     !ending && sketch_of(setup).is_some_and(|(_, folder)| !is_project(&folder))
+}
+
+/// Why a subagent titled `name` that waits for the human is sent nothing.
+fn waits_for_human(name: &str) -> String {
+    format!(
+        "The subagent \"{name}\" waits for the human to answer: it goes on once they do. Get \
+         its report with agent_report, giving its title, then continue it."
+    )
+}
+
+/// How a chat that works on another machine took a line owed it as `owed`
+/// says, being `at_work` there or not.
+fn took_away(owed: mirrors::Owed, at_work: bool) -> Took {
+    match owed {
+        mirrors::Owed::Sent if at_work => Took::Away,
+        mirrors::Owed::Sent => Took::Started,
+        mirrors::Owed::Waits(why) => Took::Owed(why),
+    }
 }
 
 /// Whether an agent that stands as `state` is at work.
@@ -8566,21 +8599,10 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_at_work_or_not_the_openers_own_is_not_continued() {
+    fn a_chat_not_the_openers_own_is_not_continued() {
         on_daemon(async {
             let mut opener = Opener::new(&["Look"]).await;
             let look = opener.subagents[0];
-
-            assert_eq!(
-                opener.continues(Subagent::Number(opener.number(look)), "Go on."),
-                Err(
-                    "The subagent \"Look\" is at work still, so nothing is sent to it. Wait \
-                     for its report, as Cox tells it, or with agent_report, giving its title, \
-                     then continue it."
-                        .to_owned()
-                )
-            );
-            assert_eq!(opener.prompts_of(1), ["look"], "nothing more was sent");
 
             let (answer, mut went_on) = oneshot::channel();
             opener.daemon.asked(
@@ -8603,6 +8625,398 @@ mod tests {
                         .to_owned()
                 )
             );
+        });
+    }
+
+    impl Opener {
+        /// Has the chat's agent send its subagent `index` the line `text`,
+        /// as `agent_continue` does, and answers how it took it.
+        fn sends(&mut self, index: usize, text: &str) -> Result<Took, String> {
+            let (answer, mut went_on) = oneshot::channel();
+            let subagent = Subagent::Number(self.number(self.subagents[index]));
+            let text = text.to_owned();
+            self.daemon.asked(
+                self.key,
+                ChatRequest::ContinueChat {
+                    subagent,
+                    text,
+                    answer,
+                },
+            );
+            match went_on.try_recv().unwrap()? {
+                (_, _, Went::Sent(took)) => Ok(took),
+                (_, _, went) => panic!("it went as to a chat of another's: {went:?}"),
+            }
+        }
+
+        /// Has the agent of the subagent `index` say that it takes lines
+        /// into its turns.
+        fn steers(&self, index: usize) {
+            tells(
+                &self.agent(Some(index)),
+                [AgentEvent::Opened {
+                    id: format!("session-{index}"),
+                    how: crate::agent::Opened::New,
+                    steers: true,
+                }],
+            );
+        }
+
+        /// The lines the agent of the subagent `index` was sent since last
+        /// asked, each as its next line or into its turn.
+        fn lines_of(&self, index: usize) -> Vec<Line> {
+            let mut agents = self.agents.0.borrow_mut();
+            std::iter::from_fn(|| agents[index + 1].commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    crate::agent::Command::Prompt(prompt) => Some(Line::Next(prompt.text)),
+                    crate::agent::Command::Steer(prompt) => Some(Line::Into(prompt.text)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// What the subagent `index` is to its opener: whose it is.
+        fn report_of(&self, index: usize) -> Option<Report> {
+            self.daemon
+                .slot(self.subagents[index])
+                .unwrap()
+                .whose
+                .report()
+        }
+
+        /// The entries of the conversation of the subagent `index`.
+        fn entries_of(&mut self, index: usize) -> Vec<Entry> {
+            let key = self.subagents[index];
+            self.daemon
+                .chat(key)
+                .unwrap()
+                .conversation()
+                .entries()
+                .to_vec()
+        }
+    }
+
+    /// A line an agent was sent: as its next, or into the turn it takes.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Line {
+        Next(String),
+        Into(String),
+    }
+
+    fn next(text: &str) -> Line {
+        Line::Next(text.to_owned())
+    }
+
+    #[test]
+    fn a_line_for_a_subagent_at_work_goes_into_its_turn_and_one_report_comes() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.steers(0);
+            opener.pump().await;
+            opener.prompts();
+            assert_eq!(opener.lines_of(0), [next("look")]);
+
+            assert_eq!(opener.sends(0, "And the tests."), Ok(Took::Steered));
+            opener.pump().await;
+
+            assert_eq!(
+                opener.lines_of(0),
+                [Line::Into("And the tests.".to_owned())]
+            );
+            let entries = opener.entries_of(0);
+            assert!(
+                entries.contains(&Entry::Cox("And the tests.".to_owned())),
+                "kept as Cox's, not the human's: {entries:?}"
+            );
+            assert_eq!(opener.report_of(0), Some(Report::Working));
+            assert_eq!(opener.prompts(), Vec::<String>::new(), "no report yet");
+
+            // The agent side took the line, and the turn ends: one report.
+            tells(&opener.agent(Some(0)), [AgentEvent::Steered]);
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            let prompts = opener.prompts();
+            assert_eq!(prompts.len(), 1, "{prompts:?}");
+            assert!(prompts[0].starts_with(FOUND_IT), "{prompts:?}");
+        });
+    }
+
+    #[test]
+    fn a_line_steered_as_the_turn_ended_starts_a_turn_and_no_report_comes_between() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.steers(0);
+            opener.pump().await;
+            opener.prompts();
+            let waited = opener.wait(0);
+
+            assert_eq!(opener.sends(0, "And the tests."), Ok(Took::Steered));
+            // The turn ended before the agent side heard the line.
+            opener.ends(0, "Half of it.");
+            opener.pump().await;
+
+            assert_eq!(opener.prompts(), Vec::<String>::new(), "it goes on");
+            assert_eq!(opener.report_of(0), Some(Report::Working));
+
+            tells(&opener.agent(Some(0)), [AgentEvent::Steered]);
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            assert_eq!(
+                waited.await.unwrap().unwrap().said.as_deref(),
+                Some("Half of it.Found it."),
+                "what waits hears the turn that took the line"
+            );
+            assert_eq!(opener.prompts(), Vec::<String>::new(), "heard already");
+        });
+    }
+
+    #[test]
+    fn lines_for_a_subagent_whose_agent_takes_none_into_its_turn_go_in_order_once_it_ends() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.prompts();
+            opener.lines_of(0);
+
+            assert_eq!(opener.sends(0, "And the tests."), Ok(Took::Held));
+            assert_eq!(opener.sends(0, "Then the docs."), Ok(Took::Held));
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [], "not while the turn runs");
+            let waited = opener.wait(0);
+
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [next("And the tests.")]);
+            assert_eq!(opener.prompts(), Vec::<String>::new(), "no report between");
+            assert_eq!(opener.report_of(0), Some(Report::Working));
+
+            opener.ends(0, "Tested it.");
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [next("Then the docs.")]);
+            assert_eq!(opener.prompts(), Vec::<String>::new(), "no report between");
+
+            opener.ends(0, "Wrote them.");
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), []);
+            assert_eq!(
+                waited.await.unwrap().unwrap().said.as_deref(),
+                Some("Wrote them."),
+                "what waits hears the turn that took the last line"
+            );
+            let entries = opener.entries_of(0);
+            let told: Vec<&Entry> = entries
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Cox(_)))
+                .collect();
+            assert_eq!(
+                told,
+                [
+                    &Entry::Cox("look".to_owned()),
+                    &Entry::Cox("And the tests.".to_owned()),
+                    &Entry::Cox("Then the docs.".to_owned()),
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_for_a_subagent_at_work_in_the_background_goes_once_that_ended() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.prompts();
+            opener.lines_of(0);
+            let task = |running| {
+                AgentEvent::Task(cox_acp::Task {
+                    id: "sleep".to_owned(),
+                    running,
+                    started: running,
+                    name: Some("sleep 120".to_owned()),
+                    description: None,
+                    kind: Some("shell".to_owned()),
+                })
+            };
+            tells(&opener.agent(Some(0)), [task(true)]);
+            opener.ends(0, "Started it.");
+            opener.pump().await;
+            assert_eq!(opener.prompts().len(), 1, "it reported its turn");
+            tells(
+                &opener.agent(None),
+                [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
+            );
+            opener.pump().await;
+
+            assert_eq!(opener.sends(0, "And the tests."), Ok(Took::Held));
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [], "not while the command runs");
+            let waited = opener.wait(0);
+            opener.pump().await;
+
+            tells(&opener.agent(Some(0)), [task(false)]);
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [next("And the tests.")]);
+            opener.daemon.hear(Internal::Settled {
+                key: opener.subagents[0],
+            });
+            opener.pump().await;
+            assert_eq!(
+                opener.prompts(),
+                Vec::<String>::new(),
+                "it is at work again, so nothing is told of the background"
+            );
+
+            opener.ends(0, "Tested it.");
+            opener.pump().await;
+            assert_eq!(
+                waited.await.unwrap().unwrap().said.as_deref(),
+                Some("Tested it.")
+            );
+        });
+    }
+
+    #[test]
+    fn a_guest_at_work_takes_a_line_of_its_opener_s_into_its_turn_as_a_chat_here_does() {
+        on_daemon(async {
+            use cox_core::peer::Speaker;
+            let mut opener = Opener::new(&["Look"]).await;
+            let look = opener.subagents[0];
+            opener.lines_of(0);
+
+            // An agent that takes no line into its turn: held by the guest.
+            opener
+                .daemon
+                .guest_holds(look, &[("And the tests.", Speaker::Parent)]);
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), []);
+            assert_eq!(opener.daemon.guest_held(look), ["And the tests."]);
+
+            opener.steers(0);
+            opener.pump().await;
+            assert_eq!(
+                opener.lines_of(0),
+                [Line::Into("And the tests.".to_owned())]
+            );
+            assert_eq!(opener.daemon.guest_held(look), Vec::<String>::new());
+            let entries = opener.entries_of(0);
+            assert!(
+                entries.contains(&Entry::Cox("And the tests.".to_owned())),
+                "{entries:?}"
+            );
+
+            // A line of the human's waits for the turn to end, as before.
+            opener
+                .daemon
+                .guest_holds(look, &[("Stop there.", Speaker::Human)]);
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), []);
+            tells(&opener.agent(Some(0)), [AgentEvent::Steered]);
+            opener.ends(0, "Found it.");
+            opener.pump().await;
+            assert_eq!(opener.lines_of(0), [next("Stop there.")]);
+        });
+    }
+
+    #[test]
+    fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
+        on_daemon(async {
+            use cox_core::peer::{Order, Phase, Speaker};
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Chat 1").unwrap();
+            let away = store
+                .add_chat_away(parent, None, "Copy", None, None, "sub", &[])
+                .unwrap();
+            store.keep_report(away.chat(), Some("working")).unwrap();
+            let home = TempDir::new();
+            let (mut daemon, _told) = daemon_of_silent(&store, &home);
+            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+                away,
+                stands: there(Phase::Busy, 0),
+            });
+            daemon.settle();
+            let opener = keyed(&daemon, parent.number());
+            let copy = keyed(&daemon, away.chat().number());
+            assert!(daemon.slot(copy).unwrap().at_work(Instant::now()));
+            let before = store.owed(away).unwrap().len();
+
+            let went = sends(
+                &mut daemon,
+                opener,
+                Subagent::Number(away.chat().number()),
+                "And the tests.",
+            );
+
+            assert!(
+                matches!(&went, Ok((_, _, Went::Sent(Took::Owed(_))))),
+                "this Cox reaches no machine here: {went:?}"
+            );
+            let owed = store.owed(away).unwrap();
+            assert_eq!(owed.len(), before + 1);
+            assert!(
+                matches!(
+                    &owed.last().unwrap().1,
+                    Order::Line { text, from: Speaker::Parent, .. } if text == "And the tests."
+                ),
+                "its coxd steers or holds it: {owed:?}"
+            );
+            assert_eq!(took_away(mirrors::Owed::Sent, true), Took::Away);
+            assert_eq!(took_away(mirrors::Owed::Sent, false), Took::Started);
+        });
+    }
+
+    #[test]
+    fn a_subagent_that_asks_the_human_is_sent_nothing() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.steers(0);
+            opener.pump().await;
+            opener.lines_of(0);
+            tells(&opener.agent(Some(0)), [asks_permission()]);
+            opener.pump().await;
+
+            assert_eq!(
+                opener.sends(0, "And the tests."),
+                Err(
+                    "The subagent \"Look\" waits for the human to answer: it goes on once they \
+                     do. Get its report with agent_report, giving its title, then continue it."
+                        .to_owned()
+                )
+            );
+            assert_eq!(opener.lines_of(0), []);
+            let entries = opener.entries_of(0);
+            assert!(
+                !entries.contains(&Entry::Cox("And the tests.".to_owned())),
+                "{entries:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_line_held_for_a_subagent_that_is_stopped_does_not_go_and_its_chat_says_so() {
+        on_daemon(async {
+            let mut opener = Opener::new(&["Look"]).await;
+            opener.prompts();
+            opener.lines_of(0);
+            assert_eq!(opener.sends(0, "And the tests."), Ok(Took::Held));
+
+            opener
+                .stops(Subagent::Title("Look".to_owned()), None)
+                .unwrap();
+            tells(
+                &opener.agent(Some(0)),
+                [AgentEvent::TurnEnded(cox_acp::StopReason::Cancelled)],
+            );
+            opener.pump().await;
+
+            assert_eq!(opener.lines_of(0), [], "it stays stopped");
+            let entries = opener.entries_of(0);
+            assert!(
+                entries.contains(&Entry::Aside(
+                    "A line sent to this chat while it was at work did not go, as it was \
+                     stopped: And the tests."
+                        .to_owned()
+                )),
+                "{entries:?}"
+            );
+            let slot = opener.daemon.slot(opener.subagents[0]).unwrap();
+            assert!(!slot.at_work(Instant::now()));
         });
     }
 
@@ -12585,7 +12999,7 @@ mod tests {
             });
             let passed = |project: &str| Went::Passed {
                 project: project.to_owned(),
-                queued: None,
+                took: Took::Started,
             };
             let word = "The human's standing thread, \"Cox\", which they talk to outside any \
                         project, passes this on to this chat:\n\nThe demo moved to Friday.";
@@ -12626,23 +13040,6 @@ mod tests {
             let slot = daemon.slot(shop_key).unwrap();
             assert_eq!((slot.parent, &slot.whose), (None, &Whose::Human));
 
-            // At work, it is sent nothing, and the thread is told so.
-            assert_eq!(
-                sends(
-                    &mut daemon,
-                    thread,
-                    Subagent::Number(shop),
-                    "And bring tea."
-                ),
-                Err(
-                    "The chat \"The demo moved to Friday.\" (chat 1), of the project \"shop\", is at work, so nothing is sent \
-                     to it: your line did not go. Tell the human so, or read what it does with \
-                     read_chat and send the line once its turn ended."
-                        .to_owned()
-                )
-            );
-            assert_eq!(prompts_of(&agents, 1), Vec::<String>::new());
-
             // What it replied is not reported to the thread, which reads it.
             tells(
                 &agents.0.borrow()[1],
@@ -12671,6 +13068,95 @@ mod tests {
                 ))
             );
             assert_eq!(daemon.slot(notes_key).unwrap().resolved, None);
+        });
+    }
+
+    /// The lines the agent `index` of those `agents` plays was sent since
+    /// last asked: those that start a turn, then those steered into one.
+    fn lines_sent(agents: &PlayedAgents, index: usize) -> (Vec<String>, Vec<String>) {
+        let mut agents = agents.0.borrow_mut();
+        let (mut next, mut into) = (Vec::new(), Vec::new());
+        while let Ok(command) = agents[index].commands.try_recv() {
+            match command {
+                crate::agent::Command::Prompt(prompt) => next.push(prompt.text),
+                crate::agent::Command::Steer(prompt) => into.push(prompt.text),
+                _ => {}
+            }
+        }
+        (next, into)
+    }
+
+    #[test]
+    fn the_standing_thread_s_word_for_a_chat_at_work_is_held_or_goes_into_its_turn() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let (store, [shop_chat, _]) = shop_and_notes(&home);
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+            let thread = float_opens(&mut daemon);
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            thread_ends(&agents, "Done.");
+            pump(&mut daemon, &mut heard).await;
+            thread_prompts(&agents);
+            let shop = shop_chat.number();
+            let shop_key = keyed(&daemon, shop);
+            let passes = |daemon: &mut Daemon, text: &str| {
+                let (_, _, went) = sends(daemon, thread, Subagent::Number(shop), text).unwrap();
+                went
+            };
+            let took = |took| Went::Passed {
+                project: "shop".to_owned(),
+                took,
+            };
+            let word = |text: &str| standing::word("Cox", text);
+            assert_eq!(passes(&mut daemon, "The demo moved."), took(Took::Started));
+            pump(&mut daemon, &mut heard).await;
+            lines_sent(&agents, 1);
+
+            // At work, with an agent that takes no line into its turn, it
+            // holds the line, marked as the thread's, until its turn ends.
+            assert_eq!(passes(&mut daemon, "And bring tea."), took(Took::Held));
+            assert_eq!(lines_sent(&agents, 1), (Vec::new(), Vec::new()));
+            turn_ends(&agents, 1, Some("Noted."));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(
+                lines_sent(&agents, 1),
+                (vec![word("And bring tea.")], Vec::new()),
+                "the line held goes"
+            );
+            assert_eq!(thread_prompts(&agents), Vec::<String>::new(), "no report");
+
+            // Once its agent takes lines into its turn, the next goes in,
+            // marked the same, and the chat stays the human's.
+            tells(
+                &agents.0.borrow()[1],
+                [AgentEvent::Opened {
+                    id: "shop-1".to_owned(),
+                    how: crate::agent::Opened::New,
+                    steers: true,
+                }],
+            );
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(passes(&mut daemon, "With milk."), took(Took::Steered));
+            assert_eq!(
+                lines_sent(&agents, 1),
+                (Vec::new(), vec![word("With milk.")])
+            );
+            let conversation = daemon.chat(shop_key).unwrap().conversation();
+            assert!(
+                conversation
+                    .entries()
+                    .contains(&Entry::Cox(word("With milk."))),
+                "kept as Cox's"
+            );
+            let slot = daemon.slot(shop_key).unwrap();
+            assert_eq!((slot.parent, &slot.whose), (None, &Whose::Human));
+            tells(&agents.0.borrow()[1], [AgentEvent::Steered]);
+            turn_ends(&agents, 1, Some("Noted."));
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(thread_prompts(&agents), Vec::<String>::new(), "no report");
         });
     }
 

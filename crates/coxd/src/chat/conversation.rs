@@ -912,6 +912,28 @@ impl Conversation {
         self.start_turn(text, Entry::Cox(text.to_owned()))
     }
 
+    /// Whether a line another chat's agent sends now goes into the turn
+    /// the agent takes: the agent takes lines so, and a turn runs that
+    /// neither waits for the human, whose answer comes first, nor was
+    /// stopped.
+    #[must_use]
+    pub fn takes_told(&self) -> bool {
+        self.steers && self.state == State::Busy
+    }
+
+    /// Steers `text`, a line Cox sends for another chat's agent, into the
+    /// turn the agent takes, when it [`Conversation::takes_told`]: kept as
+    /// Cox's, so that the turn is no more the human's for it.
+    pub fn told_into(&mut self, text: &str) -> Option<Command> {
+        if text.trim().is_empty() || !self.takes_told() {
+            return None;
+        }
+        self.push(Entry::Cox(text.to_owned()));
+        self.steering += 1;
+        self.new_line();
+        Some(Command::Steer(text.to_owned().into()))
+    }
+
     /// Takes `wake`, a schedule waking the standing thread, and returns
     /// the prompt to send the agent, when it waits for one: its line, as
     /// [`Self::told`] sends one of Cox's, kept as the wake it is.
@@ -3059,6 +3081,89 @@ mod tests {
         conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
 
         assert_eq!(conversation.state(), State::Idle);
+    }
+
+    #[test]
+    fn a_line_cox_steers_into_a_turn_is_kept_as_cox_s_and_ends_with_the_turn() {
+        let mut conversation = steering();
+        assert_eq!(conversation.told_into("early"), None, "no turn runs");
+        conversation.submit("hello");
+        conversation.apply(AgentEvent::ReplyText("Working".to_owned()));
+
+        assert_eq!(conversation.told_into("  "), None);
+        assert_eq!(
+            conversation.told_into("and the tests"),
+            Some(Command::Steer("and the tests".to_owned().into()))
+        );
+        assert!(conversation.steering());
+        conversation.apply(AgentEvent::Steered);
+        conversation.apply(AgentEvent::ReplyText("Both done.".to_owned()));
+        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+
+        assert_eq!(
+            conversation.entries(),
+            [
+                Entry::Human("hello".to_owned()),
+                Entry::Reply("Working".to_owned()),
+                Entry::Cox("and the tests".to_owned()),
+                Entry::Reply("Both done.".to_owned()),
+            ]
+        );
+        assert_eq!(conversation.state(), State::Idle);
+        assert_eq!(conversation.turn_told(), Some("Both done."));
+    }
+
+    #[test]
+    fn a_line_cox_steers_into_a_wakes_turn_does_not_make_the_turn_the_human_s() {
+        let mut conversation = steering();
+        conversation.woken(Wake {
+            at: 0,
+            by: WokenBy::Schedule {
+                name: "hourly".to_owned(),
+            },
+            line: "Look.".to_owned(),
+        });
+
+        conversation.told_into("and at the reviews");
+
+        assert_eq!(
+            conversation.turn_opener(),
+            Some(&Entry::Cox("and at the reviews".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_turn_that_ends_before_the_agent_side_took_a_line_cox_steered_goes_on() {
+        let mut conversation = steering();
+        conversation.told("look");
+        conversation.told_into("and the tests");
+
+        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+        assert_eq!(conversation.state(), State::Busy);
+        conversation.apply(AgentEvent::Steered);
+        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+
+        assert_eq!(conversation.state(), State::Idle);
+    }
+
+    #[test]
+    fn cox_steers_no_line_into_a_turn_that_asks_was_stopped_or_takes_none() {
+        let mut asking = steering();
+        asking.submit("hello");
+        asking.apply(permission(None));
+        assert_eq!(asking.state(), State::Asking);
+        assert!(asking.steers(), "a line of the human's goes in");
+        assert_eq!(asking.told_into("and the tests"), None);
+
+        let mut stopped = steering();
+        stopped.submit("hello");
+        stopped.cancel();
+        assert_eq!(stopped.told_into("and the tests"), None);
+
+        let mut plain = Conversation::new();
+        plain.submit("hello");
+        assert_eq!(plain.told_into("and the tests"), None);
+        assert_eq!(plain.entries(), [Entry::Human("hello".to_owned())]);
     }
 
     #[test]

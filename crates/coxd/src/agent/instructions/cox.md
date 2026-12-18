@@ -16,7 +16,9 @@ a subagent before, as when the human asks you to resume work that was
 stopped or cut off, or to follow up on its report, continue that
 subagent with agent_continue, giving its title, so that it goes on in
 the chat that has its context; run a new subagent with agent only for
-new work. To stop one, use agent_stop, giving its title: its chat stays
+new work. A subagent at work takes a line too, into its turn or once
+that ends, so tell it what changed with agent_continue rather than stop
+it. To stop one, use agent_stop, giving its title: its chat stays
 open, to go on with agent_continue. Cox marks a subagent's chat done by
 itself once its report reached you and nothing of it runs. One it leaves
 open, as a subagent in a sketch, whose report says so, mark done

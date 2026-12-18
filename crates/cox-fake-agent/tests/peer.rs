@@ -372,13 +372,15 @@ fn a_runner_that_starts_again_does_no_order_again_and_is_followed_from_where_hom
     let mirror = Mirror::new();
     let mut home = Home::reach(&runner.homes());
     let (from, _) = placed(&mut home);
-    home.tell(vec![(Seq::OPEN, open(&from)), (Seq(2), line("Go on."))])
-        .unwrap();
+    home.tell(vec![(Seq::OPEN, open(&from))]).unwrap();
     home.ask(Ask::Follow {
         handle: handle(),
         since: Rev::default(),
     })
     .unwrap();
+    // A line sent while the first turn runs would go into it.
+    mirror.follow_until(&mut home, ended(1));
+    home.tell(vec![(Seq(2), line("Go on."))]).unwrap();
     mirror.follow_until(&mut home, ended(2));
     let before = mirror.entries().len();
     drop(home);

@@ -788,7 +788,8 @@ impl Daemon {
 
     /// Sends each guest that waits for a line the next its home sent it,
     /// starting its agent again first if it closed, going on with its
-    /// session.
+    /// session; one at work takes a line of the agent that opened it
+    /// into its turn, when its agent takes lines so.
     pub(super) fn send_guests_lines(&mut self) {
         let due: Vec<(Handle, u64)> = self
             .guests
@@ -798,16 +799,23 @@ impl Daemon {
             .map(|(handle, guest)| (handle.clone(), guest.key))
             .collect();
         for (handle, key) in due {
-            let state = self
-                .slot(key)
-                .and_then(|slot| slot.chat.as_ref())
-                .map_or(State::Closed, |chat| chat.conversation().state());
-            if !matches!(state, State::Idle | State::Closed) {
-                continue;
-            }
+            let chat = self.slot(key).and_then(|slot| slot.chat.as_ref());
+            let state = chat.map_or(State::Closed, |chat| chat.conversation().state());
+            let takes_told = chat.is_some_and(|chat| chat.conversation().takes_told());
             let Some(guest) = self.guests.runs.get_mut(&handle) else {
                 continue;
             };
+            // A line of the agent that opened the chat goes into the turn
+            // the chat takes, when its agent takes lines so, as one sent a
+            // chat of this machine does (see [`Chat::told_at_work`]).
+            let steers = takes_told
+                && guest
+                    .lines
+                    .front()
+                    .is_some_and(|line| line.from != Speaker::Human);
+            if !steers && !matches!(state, State::Idle | State::Closed) {
+                continue;
+            }
             let Some(line) = guest.lines.pop_front() else {
                 continue;
             };
@@ -823,7 +831,12 @@ impl Daemon {
             };
             let went = match line.from {
                 Speaker::Human => chat.submit(&line.text, line.attached, None),
-                Speaker::Parent | Speaker::Unknown => chat.told(&line.text),
+                Speaker::Parent | Speaker::Unknown => {
+                    chat.conversation().state() != State::Closed && {
+                        chat.told_at_work(&line.text, Instant::now());
+                        true
+                    }
+                }
             };
             if !went {
                 chat.note(format!(
@@ -919,6 +932,37 @@ impl Daemon {
             uncommitted,
             wanted: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+impl Daemon {
+    /// Has the daemon run the chat `key` for a home that sent it `lines`,
+    /// each from who it says, which it holds.
+    pub(super) fn guest_holds(&mut self, key: u64, lines: &[(&str, Speaker)]) {
+        let handle: Handle = "home-1/1".parse().expect("a handle");
+        let kept = self.slot(key).and_then(|slot| slot.kept).expect("kept");
+        let lines = lines
+            .iter()
+            .map(|(text, from)| Held {
+                text: (*text).to_owned(),
+                attached: Vec::new(),
+                from: *from,
+            })
+            .collect();
+        self.guests
+            .runs
+            .insert(handle, Guest::new(key, kept, Seq::OPEN, lines));
+    }
+
+    /// The lines its home sent the guest `key` that it holds still.
+    pub(super) fn guest_held(&self, key: u64) -> Vec<String> {
+        self.guests
+            .runs
+            .values()
+            .filter(|guest| guest.key == key)
+            .flat_map(|guest| guest.lines.iter().map(|line| line.text.clone()))
+            .collect()
     }
 }
 
