@@ -7,19 +7,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use super::typed::Note;
+
 /// A run of letters, digits and `_`, a string, or a mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Word<'t> {
-    text: &'t str,
+pub(super) struct Word<'t> {
+    pub text: &'t str,
     /// Where it begins in the text, its line, from 1, and where in that.
-    at: usize,
-    line: usize,
-    column: usize,
-    is: Is,
+    pub at: usize,
+    pub line: usize,
+    pub column: usize,
+    pub is: Is,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Is {
+pub(super) enum Is {
     Name,
     Text,
     Mark,
@@ -28,7 +30,7 @@ enum Is {
 /// The marks of more than one character, the longest first.
 const MARKS: [&str; 7] = ["==", "!=", "=>", "->", "<=", ">=", "::"];
 
-fn words(text: &str) -> Vec<Word<'_>> {
+pub(super) fn words(text: &str) -> Vec<Word<'_>> {
     let mut words = Vec::new();
     let (mut at, mut line, mut begins) = (0, 1, 0);
     while let Some(next) = text[at..].chars().next() {
@@ -123,6 +125,9 @@ pub struct Def {
     /// What the module that is run gives a constant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// Where its first word begins in the text.
+    #[serde(skip)]
+    at: usize,
     /// Its body, or a constant's and a variable's type, by its place in
     /// the text.
     #[serde(skip)]
@@ -173,6 +178,33 @@ pub struct Piece {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// What the name is: `var`, a name bound where it is read, `field`,
+    /// or a definition by its kind (`def`, `action`, `val`, `const`,
+    /// `state`, `type`, `variant`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+    /// Its type, where that is known.
+    #[serde(rename = "is", skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    /// The type of records it is of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// Of a field, the type that has it and its name: `Order.intent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+impl Piece {
+    fn plain(text: String) -> Self {
+        Self {
+            text,
+            symbol: None,
+            kind: None,
+            typed: None,
+            of: None,
+            field: None,
+        }
+    }
 }
 
 /// Where a text is in a file: its line, from 1, and where in the line, by
@@ -184,6 +216,10 @@ pub struct Token {
     pub line: usize,
     pub from: usize,
     pub to: usize,
+    /// The last line of what the text begins, when it is more than its
+    /// own line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<usize>,
 }
 
 impl Token {
@@ -195,6 +231,7 @@ impl Token {
             line: number,
             from: units(&line[..from]),
             to: units(&line[..to]),
+            until: None,
         }
     }
 }
@@ -237,6 +274,7 @@ impl File {
             to: words[end.min(words.len() - 1)].line,
             says: format!("module {}", name.text),
             value: None,
+            at: words[at].at,
             body: (words[at].at, words[at].at),
             uses: BTreeSet::new(),
             changes: BTreeSet::new(),
@@ -293,6 +331,7 @@ impl File {
             to: last.line + last.text.matches('\n').count(),
             says: says.split_whitespace().collect::<Vec<_>>().join(" "),
             value: None,
+            at: words[0].at,
             body: (body, end),
             uses: (names.clone().filter(|nth| !is_field(*nth)))
                 .map(|nth| words[nth].text.to_owned())
@@ -379,6 +418,25 @@ impl File {
     pub fn body(&self, def: &Def) -> &str {
         &self.text[def.body.0..def.body.1]
     }
+
+    /// All of `def`, from its first word, and where in that its body
+    /// begins.
+    pub(super) fn whole(&self, def: &Def) -> (&str, usize) {
+        let whole = self.text.get(def.at..def.body.1).unwrap_or_default();
+        (whole, def.body.0.saturating_sub(def.at))
+    }
+
+    /// The comment above `def`, on one line.
+    pub(super) fn above(&self, def: &Def) -> Option<String> {
+        let above = self.lines.get(..def.from.saturating_sub(1))?.iter().rev();
+        let comment = above.take_while(|line| line.trim().starts_with("//"));
+        let mut said: Vec<&str> = comment
+            .map(|line| line.trim().trim_start_matches('/').trim())
+            .collect();
+        said.reverse();
+        let said = said.join(" ");
+        (!said.is_empty()).then_some(said)
+    }
 }
 
 /// A definition of at most this many letters is told whole.
@@ -396,7 +454,7 @@ pub(super) fn whole_words<'l>(line: &'l str, has: &'l str) -> impl Iterator<Item
     })
 }
 
-fn deeper(depth: &mut usize, word: &Word<'_>) {
+pub(super) fn deeper(depth: &mut usize, word: &Word<'_>) {
     if word.is == Is::Mark {
         match word.text {
             "(" | "[" | "{" => *depth += 1,
@@ -581,7 +639,16 @@ impl Spec {
     /// its own; a field by the one of `fields`, written `Order.intent`,
     /// that is of its name. It comes on one line, without its comments.
     pub fn pieces(&self, text: &str, fields: &BTreeSet<&str>) -> Vec<Piece> {
-        let words = words(text);
+        self.pieces_of(&words(text), &[], fields)
+    }
+
+    /// [`Self::pieces`] of `words`, each with what `notes` has of it.
+    pub(super) fn pieces_of(
+        &self,
+        words: &[Word<'_>],
+        notes: &[Option<Note>],
+        fields: &BTreeSet<&str>,
+    ) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut plain = String::new();
         let mut end = 0;
@@ -605,28 +672,42 @@ impl Spec {
                 (Is::Name, true) => field(),
                 _ => None,
             };
-            let Some(symbol) = symbol else {
+            let note = notes.get(nth).and_then(Option::as_ref);
+            if symbol.is_none() && note.is_none() {
                 plain.push_str(word.text);
                 continue;
-            };
+            }
             if !plain.is_empty() {
-                pieces.push(Piece {
-                    text: std::mem::take(&mut plain),
-                    symbol: None,
-                });
+                pieces.push(Piece::plain(std::mem::take(&mut plain)));
             }
             pieces.push(Piece {
                 text: word.text.to_owned(),
-                symbol: Some(symbol),
+                symbol,
+                kind: note.map(|note| note.kind),
+                typed: note.and_then(|note| note.is.text()),
+                of: note.and_then(|note| note.of.clone()),
+                field: note.and_then(|note| note.field.clone()),
             });
         }
         if !plain.is_empty() {
-            pieces.push(Piece {
-                text: plain,
-                symbol: None,
-            });
+            pieces.push(Piece::plain(plain));
         }
         pieces
+    }
+
+    /// The constant `name`, when the module that is run gives it `true`.
+    pub(super) fn is_on(&self, name: &str) -> bool {
+        let constant = self.def(name).filter(|(_, def)| def.kind == Kind::Const);
+        constant.is_some_and(|(_, def)| def.value.as_deref() == Some("true"))
+    }
+
+    /// Every definition but the modules, in the order of the files.
+    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Def)> {
+        let files = self.files.iter().enumerate();
+        files.flat_map(|(place, file)| {
+            let defs = file.defs.iter().filter(|def| def.kind != Kind::Module);
+            defs.map(move |def| (place, def))
+        })
     }
 
     /// All that `name` is made of, itself too, through every definition
