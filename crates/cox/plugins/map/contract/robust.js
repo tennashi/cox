@@ -1,7 +1,8 @@
 // Against what a property is known to stand: what it bore, a scenario or
 // a run of the code that kept it, a break made on purpose that a test
-// noticed, a search of the model that found nothing; what broke it; and
-// what nothing tried, as the contract says, each with the gap it is of.
+// noticed, a search of the model that found nothing, a switch of the
+// model it breaks without; what broke it; and what nothing tried, as
+// the contract says, each with the gap it is of.
 
 import { h } from "../dom.js";
 import { goes, opens } from "../plain/detail.js";
@@ -11,6 +12,7 @@ import { gap } from "./links.js";
 import { against, recordOf, resultOf } from "./model.js";
 import { entriesOf, reachedOf, saidOf, sideOf as sideFound } from "./scenes.js";
 import { toScene } from "./state.js";
+import { entriesOf as switchesOf } from "./switches.js";
 import { calledOf, takenIn, walkOf } from "./walk.js";
 import { caughtOf, foundOf, statusOf } from "./words.js";
 
@@ -31,6 +33,8 @@ function run(key, says, found) {
   return fold(key, [...says, " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
 }
 const broke = (key, found) => run(key, ["違反に至る手順"], found);
+// The runs that break the property with a switch off, each in a module.
+const without = (runs) => runs.map((one) => run(one.fold, ["破れる手順 ", h("code", one.says || one.module)], one));
 // The runs that come to a state the property speaks of.
 const reached = (all) => all.map((reach) => run(reach.fold, ["到達する手順 ", h("code", reach.val)], reach));
 
@@ -59,8 +63,9 @@ function known(x, property, go) {
   const key = `found-${property.id}`;
   const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `モデル検査: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: found.tried ?? null, body: [broke(key, found), reached(reachedOf(found, key))] } : null;
   const staged = entriesOf(property).map((one) => ({ ...one, body: [broke(one.fold, one.found), reached(one.reached)] }));
+  const switched = switchesOf(property).map((one) => ({ ...one, body: without(one.runs) }));
   const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "？", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));
-  return [...scenes, ...records, ...tries, searched, ...staged, ...untried].filter(Boolean);
+  return [...scenes, ...records, ...tries, searched, ...staged, ...switched, ...untried].filter(Boolean);
 }
 
 /// What `property` stands against; `go` leads to a gap.

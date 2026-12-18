@@ -54,6 +54,11 @@ pub(crate) struct Ran {
     /// module, as before there were scenes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
+    /// The switch that was off as it was looked for, in a module made
+    /// of that one with the switch given `false`; none of the module as
+    /// it is written, as every line was before a switch was turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<String>,
     /// What it was found of (see [`Ran::sum`]).
     pub of: String,
     pub breaks: bool,
@@ -76,6 +81,12 @@ impl Ran {
     /// (see [`Ran::itf`]).
     pub fn kept_as(module: &str, val: &str) -> String {
         format!("{module}.{val}")
+    }
+
+    /// What the run that breaks `val` in the module `module` with the
+    /// switch `switch` off is kept as. No module has such a name.
+    pub fn kept_as_off(module: &str, switch: &str, val: &str) -> String {
+        format!("{module}.off-{switch}.{val}")
     }
 
     /// The sum of the specification of `files`, each its name and its
@@ -191,7 +202,7 @@ impl Vals {
         module: &str,
         files: &[(String, String)],
     ) -> Found {
-        let Some(ran) = self.line(Seeks::Break, val, scene) else {
+        let Some(ran) = self.line(Seeks::Break, None, val, scene) else {
             return Found::default();
         };
         if ran.of != Ran::sum(files, module) {
@@ -219,7 +230,7 @@ impl Vals {
     ) -> Vec<Reach> {
         let sum = Ran::sum(files, module);
         let reach = |val: &String| {
-            let ran = self.line(Seeks::Reach, val, scene);
+            let ran = self.line(Seeks::Reach, None, val, scene);
             let ran = ran.filter(|ran| ran.of == sum);
             Reach {
                 val: val.clone(),
@@ -234,9 +245,36 @@ impl Vals {
         vals.iter().map(reach).collect()
     }
 
-    fn line(&self, seeks: Seeks, val: &str, scene: Option<&str>) -> Option<&Ran> {
+    /// What was found of `val` with the switch `switch` off in the
+    /// module `module`, which is the scene `scene`, or the main one:
+    /// none where it was not looked for, or for a specification that is
+    /// another now.
+    pub fn off(
+        &self,
+        switch: &str,
+        val: &str,
+        scene: Option<&str>,
+        module: &str,
+        files: &[(String, String)],
+    ) -> Option<&Ran> {
+        let ran = self.line(Seeks::Break, Some(switch), val, scene)?;
+        (ran.of == Ran::sum(files, module)).then_some(ran)
+    }
+
+    fn line(
+        &self,
+        seeks: Seeks,
+        off: Option<&str>,
+        val: &str,
+        scene: Option<&str>,
+    ) -> Option<&Ran> {
         let mut all = self.0.iter();
-        all.find(|ran| ran.seeks == seeks && ran.val == val && ran.scene.as_deref() == scene)
+        all.find(|ran| {
+            ran.seeks == seeks
+                && ran.off.as_deref() == off
+                && ran.val == val
+                && ran.scene.as_deref() == scene
+        })
     }
 }
 
@@ -330,6 +368,7 @@ mod tests {
         let ran = |scene: Option<&str>, module: &str, breaks| Ran {
             val: "one".to_owned(),
             scene: scene.map(str::to_owned),
+            off: None,
             of: Ran::sum(&files, module),
             breaks,
             tried: Tried { runs: 10, steps: 5 },
@@ -382,6 +421,7 @@ mod tests {
                 Seeks::Break
             },
             scene: scene.map(str::to_owned),
+            off: None,
             of: Ran::sum(&files, scene.unwrap_or("now")),
             breaks: false,
             reached: reached == Some(true),
@@ -436,6 +476,70 @@ mod tests {
             vals.reaches(&named[..1], None, "now", &edited)[0].is,
             Arrived::NotRun
         );
+    }
+
+    /// A line of what was found with a switch off is no line of what
+    /// was found of the module as it is written, and a file with none
+    /// of them is written as it was.
+    #[test]
+    fn a_line_of_a_switch_turned_off_is_kept_beside_those_of_the_module_as_written() {
+        use serde_json::json;
+        let home = crate::testing::TempDir::new();
+        let files = [("orders.qnt".to_owned(), "module now { }\n".to_owned())];
+        let ran = |scene: Option<&str>, off: Option<&str>, breaks| Ran {
+            val: "one".to_owned(),
+            seeks: Seeks::Break,
+            scene: scene.map(str::to_owned),
+            off: off.map(str::to_owned),
+            of: Ran::sum(&files, scene.unwrap_or("now")),
+            breaks,
+            reached: false,
+            tried: Tried { runs: 10, steps: 5 },
+            steps: Vec::new(),
+            itf: breaks.then(|| Ran::kept_as_off(scene.unwrap_or("now"), "DEDUP", "one")),
+        };
+        let all = [
+            ran(None, Some("DEDUP"), true),
+            ran(None, None, false),
+            ran(Some("lost"), Some("DEDUP"), false),
+        ];
+        let text = written(&all);
+        let lines: Vec<serde_json::Value> = (text.lines())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            lines[0],
+            json!({ "val": "one", "off": "DEDUP", "of": Ran::sum(&files, "now"), "breaks": true,
+                    "tried": { "runs": 10, "steps": 5 }, "itf": "now.off-DEDUP.one" })
+        );
+        assert_eq!(lines[1].get("off"), None);
+        assert_eq!(
+            written(&all[1..2]),
+            format!(
+                "{{\"val\":\"one\",\"of\":\"{}\",\"breaks\":false,\"tried\":{{\"runs\":10,\"steps\":5}}}}\n",
+                Ran::sum(&files, "now")
+            ),
+            "a line of no switch is as it was before one was turned off"
+        );
+
+        std::fs::create_dir_all(home.join(MODEL)).unwrap();
+        std::fs::write(file_of(&home), text).unwrap();
+        let vals = Vals::read(&home);
+        // It breaks with the switch off alone.
+        assert_eq!(vals.of("one", None, "now", &files).is, Is::Holds);
+        assert_eq!(vals.of("one", Some("lost"), "lost", &files).is, Is::NotRun);
+        let off = |switch: &str, scene: Option<&str>| {
+            let ran = vals.off(switch, "one", scene, scene.unwrap_or("now"), &files);
+            ran.map(|ran| ran.breaks)
+        };
+        assert_eq!(off("DEDUP", None), Some(true));
+        assert_eq!(off("DEDUP", Some("lost")), Some(false));
+        assert_eq!(off("OTHER", None), None);
+        let edited = [(
+            "orders.qnt".to_owned(),
+            "module now { var x: int }\n".to_owned(),
+        )];
+        assert_eq!(vals.off("DEDUP", "one", None, "now", &edited), None);
     }
 
     #[test]

@@ -884,6 +884,272 @@ fn a_state_is_looked_for_in_each_scene_the_property_holds_in() {
     );
 }
 
+const SWITCHED: &str = "\
+module orders {
+  const DEDUP: bool
+  const NOOP: bool
+  const FAULTS: Set[str]
+  var seated: Set[int]
+  action seat = all { DEDUP implies seated == Set(), NOOP implies true, seated' = Set(2) }
+  val atMostOnce = seated.size() <= 1
+  val onceTold = true
+}
+// As the code is.
+module now { import orders(DEDUP = true, NOOP = true, FAULTS = Set()).* }
+module lost { import orders(DEDUP = true, NOOP = false, FAULTS = Set(\"lost\")).* }
+module bare { import orders(DEDUP = false, NOOP = false, FAULTS = Set()).* }
+";
+
+/// [`of_its_own`], with a specification of two switches and the scenes
+/// `scenes`: `now` gives both `true`, `lost` one, and `bare` none.
+fn of_switches(scenes: &[&str]) -> Project {
+    let scenes: Vec<Value> = (scenes.iter())
+        .map(|module| json!({ "module": module }))
+        .collect();
+    let mut contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "one", "says": "One" }, { "id": "told", "says": "Told" }],
+        "model": { "file": "orders.qnt", "main": "now",
+                   "properties": { "one": "atMostOnce", "told": "onceTold" } },
+    });
+    if !scenes.is_empty() {
+        contract["model"]["scenes"] = scenes.into();
+    }
+    Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", SWITCHED),
+    ])
+}
+
+/// The modules `simulates` is asked to run with a switch off, each with
+/// the `val`s it is first asked for there, as the contract of `project`
+/// is tried; each is in the copy of the specification by then.
+fn offs_asked(project: &Project, simulates: &Simulates<'_>) -> (Vec<String>, Modelled) {
+    let asked = Mutex::new(Vec::new());
+    let heard = |within: &Path, args: &[String]| {
+        let main = args.iter().find_map(|arg| arg.strip_prefix("--main="));
+        let steps = args.iter().find_map(|arg| arg.strip_prefix("--max-steps="));
+        let main = main.unwrap();
+        if main.starts_with("__cox_off_") {
+            let copy = std::fs::read_to_string(within.join("orders.qnt")).unwrap();
+            assert!(copy.contains(&format!("\nmodule {main} {{ import orders(")));
+            if steps == Some("20") {
+                let asked = &mut asked.lock().unwrap();
+                asked.push(format!("{main}: {}", invariants(args).join(" ")));
+            }
+        }
+        simulates(within, args)
+    };
+    let modelled = project.own_modelled(&heard).unwrap();
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
+    (asked, modelled)
+}
+
+/// Each module is run once more for each switch it gives `true`, with
+/// that switch off, for what holds in it. A property that breaks so
+/// holds: the switch guards it, and the run is kept. A switch that
+/// nothing breaks without is warned of, and is no failure.
+#[test]
+fn a_switch_is_turned_off_alone_where_a_property_holds() {
+    let project = of_switches(&[]);
+    let spec = project.text("contracts/orders/orders.qnt");
+    let broken = ["__cox_off_now_DEDUP.atMostOnce"];
+    let (asked, modelled) = offs_asked(&project, &finds(&broken));
+    assert_eq!(
+        asked,
+        [
+            "__cox_off_now_DEDUP: atMostOnce onceTold",
+            "__cox_off_now_DEDUP: onceTold",
+            "__cox_off_now_NOOP: atMostOnce onceTold",
+        ]
+    );
+    assert!(
+        !modelled.breaks(),
+        "what breaks with a switch off alone is no break of the contract"
+    );
+    assert_eq!(project.text("contracts/orders/orders.qnt"), spec);
+
+    let kept = kept_of(&project);
+    let off: Vec<(&str, &str, bool)> = (kept.iter().skip(2))
+        .map(|line| {
+            let of = |key: &str| line[key].as_str().unwrap();
+            (of("off"), of("val"), line["breaks"] == true)
+        })
+        .collect();
+    assert_eq!(
+        off,
+        [
+            ("DEDUP", "atMostOnce", true),
+            ("DEDUP", "onceTold", false),
+            ("NOOP", "atMostOnce", false),
+            ("NOOP", "onceTold", false),
+        ]
+    );
+    assert_eq!(
+        (kept[0].get("off"), kept[0]["breaks"] == false, kept.len()),
+        (None, true, 6)
+    );
+    assert_eq!(
+        kept[2],
+        json!({
+            "val": "atMostOnce", "off": "DEDUP", "of": kept[0]["of"], "breaks": true,
+            "tried": { "runs": 10000, "steps": 20 }, "steps": kept[2]["steps"],
+            "itf": "now.off-DEDUP.atMostOnce",
+        })
+    );
+    assert_eq!(kept[2]["steps"][1]["action"], "seat");
+    let run = "contracts/orders/model/itf/now.off-DEDUP.atMostOnce.itf.json";
+    assert_eq!(runs_of(&project), [run]);
+    let itf: Value = serde_json::from_str(&project.text(run)).unwrap();
+    assert_eq!(itf["#meta"]["source"], "orders.qnt");
+
+    let told = modelled.to_string();
+    for line in [
+        "  one (atMostOnce)  no break found in 10000 random runs of up to 20 steps\n",
+        "  with one switch off, in each module that gives it `true`, of what holds there:\n    \
+         DEDUP  guards one (atMostOnce): breaks, in 3 steps\n    NOOP   no property breaks \
+         without it\n",
+        "warning: no property breaks with NOOP off, in 10000 random runs of up to 20 steps: it \
+         may guard nothing that a property says. It is a warning, and no break.\n",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    assert_eq!(
+        told.matches("warning: no property breaks").count(),
+        1,
+        "{told}"
+    );
+
+    let before = project.files();
+    let again = project.own_modelled(&finds(&broken)).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+
+    let modelled = project.own_modelled(&finds(&[])).unwrap();
+    let told = modelled.to_string();
+    assert!(told.contains(&format!("deleted {run}: ")), "{told}");
+    assert_eq!(runs_of(&project), [] as [&str; 0]);
+    assert_eq!(
+        told.matches("warning: no property breaks").count(),
+        2,
+        "{told}"
+    );
+}
+
+/// A switch is turned off in each scene that gives it `true`, for what
+/// holds there alone: where everything breaks with it on, nothing tells
+/// what it guards, which is said and is no warning.
+#[test]
+fn a_switch_is_turned_off_in_each_module_that_gives_it_true() {
+    let project = of_switches(&["lost", "bare"]);
+    let broken = [
+        "lost.atMostOnce",
+        "__cox_off_now_DEDUP.atMostOnce",
+        "__cox_off_lost_DEDUP.onceTold",
+        "__cox_off_now_DEDUP.onceTold",
+    ];
+    let (asked, modelled) = offs_asked(&project, &finds(&broken));
+    assert_eq!(
+        asked,
+        [
+            "__cox_off_lost_DEDUP: onceTold",
+            "__cox_off_now_DEDUP: atMostOnce onceTold",
+            "__cox_off_now_DEDUP: onceTold",
+            "__cox_off_now_NOOP: atMostOnce onceTold",
+        ]
+    );
+    assert!(modelled.breaks(), "it breaks in lost, with every switch on");
+    let kept = kept_of(&project);
+    let off: Vec<(Option<&str>, &str, &str, bool)> = (kept.iter())
+        .filter(|line| line.get("off").is_some())
+        .map(|line| {
+            let of = |key: &str| line[key].as_str().unwrap();
+            (
+                line["scene"].as_str(),
+                of("off"),
+                of("val"),
+                line["breaks"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        off,
+        [
+            (None, "DEDUP", "atMostOnce", true),
+            (None, "DEDUP", "onceTold", true),
+            (Some("lost"), "DEDUP", "onceTold", true),
+            (None, "NOOP", "atMostOnce", false),
+            (None, "NOOP", "onceTold", false),
+        ]
+    );
+    let files = [(
+        "orders.qnt".to_owned(),
+        project.text("contracts/orders/orders.qnt"),
+    )];
+    assert_eq!(kept[kept.len() - 3]["of"], ValRan::sum(&files, "lost"));
+    let itf = |name: &str| format!("contracts/orders/model/itf/{name}.itf.json");
+    assert_eq!(
+        runs_of(&project),
+        [
+            "lost.atMostOnce",
+            "lost.off-DEDUP.onceTold",
+            "now.off-DEDUP.atMostOnce",
+            "now.off-DEDUP.onceTold",
+        ]
+        .map(itf)
+    );
+    let told = modelled.to_string();
+    for line in [
+        "    DEDUP  guards one (atMostOnce): breaks in now (3 steps)\n    DEDUP  guards told \
+         (onceTold): breaks in now (3 steps), lost (3 steps)\n    NOOP   no property breaks \
+         without it\n",
+        "warning: no property breaks with NOOP off in the 1 module that gives it `true`, in \
+         10000 random runs",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+
+    let all = ["atMostOnce", "onceTold"];
+    let (asked, modelled) = offs_asked(&project, &finds(&all));
+    assert_eq!(asked, [] as [&str; 0]);
+    let told = modelled.to_string();
+    assert!(
+        told.contains(
+            "    DEDUP  not decided: no property holds with it on\n    NOOP   not decided: no \
+             property holds with it on\n"
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("warning: no property breaks"), "{told}");
+    assert!(
+        kept_of(&project)
+            .iter()
+            .all(|line| line.get("off").is_none())
+    );
+    assert_eq!(
+        runs_of(&project).len(),
+        6,
+        "the runs kept with a switch off are deleted: {:?}",
+        runs_of(&project)
+    );
+}
+
+/// A contract whose specification has no switch is tried and told as
+/// before one was turned off.
+#[test]
+fn a_specification_with_no_switch_has_nothing_turned_off() {
+    let project = of_scenes();
+    let (asked, modelled) = offs_asked(&project, &finds(&[]));
+    assert_eq!(asked, [] as [&str; 0]);
+    assert!(!modelled.to_string().contains("switch"));
+    assert!(
+        kept_of(&project)
+            .iter()
+            .all(|line| line.get("off").is_none())
+    );
+}
+
 /// What the simulator was asked: the module, the invariants, and in how
 /// many steps.
 type Asked = Vec<(String, Vec<String>, usize)>;
@@ -1269,6 +1535,67 @@ module now { import orders.* }
             .join("contracts/orders/model/itf/now.sentBack.itf.json")
             .exists()
     );
+}
+
+/// Quint itself, asked for a module made of another with a switch off:
+/// it runs the module the copy of the specification ends with, and the
+/// run that breaks a `val` there is kept by the module it was made of.
+#[test]
+#[ignore = "runs Quint, which npm fetches when it is not on the PATH"]
+fn quint_runs_a_module_with_one_switch_off() {
+    let spec = "\
+module orders {
+  const DEDUP: bool
+  const NOOP: bool
+  var sent: int
+  action init = sent' = 0
+  action send = all { DEDUP implies sent < 1, NOOP implies true, sent' = sent + 1 }
+  action stay = sent' = sent
+  action step = any { send, stay }
+  val sentOnce = sent <= 1
+}
+module now {
+  // As the code is.
+  import orders(DEDUP = true, NOOP = true).*
+}
+";
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "once", "says": "Once" }],
+        "model": { "file": "orders.qnt", "main": "now", "properties": { "once": "sentOnce" } },
+    });
+    let project = Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", spec),
+    ]);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let temp = TempDir::new();
+    let quint = Quint::found(&QUINTS, &temp).unwrap();
+    let simulates =
+        |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
+    let vals = vals_by(&own, &simulates).unwrap();
+    let modelled = Modelled::of(&own.name)
+        .with_vals(&named, &own, vals)
+        .unwrap();
+    assert!(!modelled.breaks());
+    let told = modelled.to_string();
+    assert!(
+        told.contains(
+            "    DEDUP  guards once (sentOnce): breaks, in 2 steps\n    NOOP   no property \
+             breaks without it\n"
+        ),
+        "{told}"
+    );
+    assert!(
+        told.contains("warning: no property breaks with NOOP off, in "),
+        "{told}"
+    );
+    let run = project.text("contracts/orders/model/itf/now.off-DEDUP.sentOnce.itf.json");
+    let run: Value = serde_json::from_str(&run).unwrap();
+    assert_eq!(run["#meta"]["source"], "orders.qnt");
+    assert_eq!(run["states"].as_array().unwrap().len(), 3);
+    assert_eq!(project.text("contracts/orders/orders.qnt"), spec);
 }
 
 /// The simulator is asked no more once a run of no step breaks it, and

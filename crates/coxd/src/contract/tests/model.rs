@@ -124,6 +124,7 @@ fn keep(project: &Project, text: &str) {
     let ran = |val: &str, breaks| ValRan {
         val: val.to_owned(),
         scene: None,
+        off: None,
         of: ValRan::sum(&[("orders.qnt".to_owned(), text.to_owned())], "now"),
         breaks,
         tried: Tried { runs: 10, steps: 5 },
@@ -271,6 +272,7 @@ fn the_actions_of_a_run_that_breaks_a_property_are_told() {
     let ran = ValRan {
         val: "oneOrder".to_owned(),
         scene: None,
+        off: None,
         of: ValRan::sum(&[("orders.qnt".to_owned(), SPEC.to_owned())], "now"),
         breaks: true,
         tried: Tried { runs: 10, steps: 5 },
@@ -316,6 +318,7 @@ fn a_property_is_told_what_was_found_of_it_in_each_scene() {
     let ran = |scene: Option<&str>, breaks: bool| ValRan {
         val: "oneOrder".to_owned(),
         scene: scene.map(str::to_owned),
+        off: None,
         of: ValRan::sum(
             &[("orders.qnt".to_owned(), spec.clone())],
             scene.unwrap_or("now"),
@@ -462,6 +465,7 @@ fn line_of(
     ValRan {
         val: val.to_owned(),
         scene: scene.map(str::to_owned),
+        off: None,
         seeks: if reached.is_some() {
             ValSeeks::Reach
         } else {
@@ -614,6 +618,231 @@ fn a_state_the_main_module_alone_does_not_reach_is_told() {
     );
 }
 
+/// [`SPEC`], with a switch that `receive` asks for, one that no
+/// operation has, and a scene that gives the first `true` too.
+fn spec_with_switches() -> String {
+    SPEC.replace(
+        "  const WITHIN: int\n",
+        "  const WITHIN: int\n  const DEDUP: bool\n  const NOOP: bool\n",
+    )
+    .replace(
+        "    not(isGivenAgain(0, 9)),\n",
+        "    not(isGivenAgain(0, 9)),\n    DEDUP implies orders == Set(),\n",
+    )
+    .replace(
+        "}\nmodule now { import orders(WITHIN = 30).* }\n",
+        "  val calm = NOOP implies true\n}\nmodule now { import orders(WITHIN = 30, DEDUP = \
+             true, NOOP = true).* }\nmodule lost { import orders(WITHIN = 30, DEDUP = true, NOOP \
+             = false).* }\n",
+    )
+}
+
+/// [`line_of`] a search for a run that breaks `val` with `switch` off.
+fn off_line(spec: &str, switch: &str, val: &str, scene: Option<&str>, breaks: bool) -> ValRan {
+    ValRan {
+        off: Some(switch.to_owned()),
+        ..line_of(spec, val, scene, breaks, None)
+    }
+}
+
+/// A switch is told with what turning it off alone came to, and a
+/// property with the switches it breaks without and those an operation
+/// of it has. One that nothing breaks without needs attention, as what
+/// is not verified, and breaks nothing.
+#[test]
+fn a_switch_is_told_by_what_breaks_with_it_off_alone() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([{ "module": "lost", "says": "The answer is lost" }]);
+    let spec = spec_with_switches();
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let mut lines = Vec::new();
+    for scene in [None, Some("lost")] {
+        lines.push(line_of(&spec, "oneOrder", scene, false, None));
+        lines.push(line_of(&spec, "toldOnce", scene, scene.is_some(), None));
+    }
+    lines.extend([
+        off_line(&spec, "DEDUP", "oneOrder", None, false),
+        off_line(&spec, "DEDUP", "toldOnce", None, false),
+        off_line(&spec, "DEDUP", "oneOrder", Some("lost"), true),
+        off_line(&spec, "NOOP", "oneOrder", None, false),
+        off_line(&spec, "NOOP", "toldOnce", None, false),
+    ]);
+    keep_lines(&project, &lines);
+
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
+    assert_eq!(
+        model["switches"],
+        json!([
+            { "name": "DEDUP", "is": "guards",
+              "breaks": [{ "property": "one-order", "val": "oneOrder", "module": "lost",
+                           "steps": walk }] },
+            { "name": "NOOP", "is": "idle", "breaks": [] },
+        ])
+    );
+    let (one, told) = (&model["properties"][0], &model["properties"][1]);
+    assert_eq!(
+        one["found"]["is"], "holds",
+        "it breaks with the switch off alone"
+    );
+    assert_eq!(one["scenes"][0]["found"]["is"], "holds");
+    assert_eq!(one["status"], "not_verified");
+    assert_eq!(
+        one["switches"],
+        json!([{ "name": "DEDUP", "is": "guards",
+                 "breaks": [{ "module": "lost", "says": "The answer is lost", "steps": walk }] }]),
+        "NOOP is of no operation of it: {}",
+        one["operations"]
+    );
+    assert_eq!(
+        told.get("switches"),
+        None,
+        "DEDUP guards another property, though an operation of this one has it: {}",
+        told["operations"]
+    );
+
+    let drawn = project.drawn("orders");
+    let idle: Vec<_> = (drawn.attention.iter())
+        .filter(|one| one.says.contains("off."))
+        .collect();
+    let [idle] = idle[..] else {
+        panic!("{:?}", of_model(&drawn));
+    };
+    assert_eq!(idle.kind, Needs::Unverified);
+    assert_eq!(
+        idle.says,
+        "No property of orders.qnt breaks with `NOOP` off."
+    );
+    assert!(
+        idle.detail
+            .as_deref()
+            .unwrap()
+            .ends_with("It is a warning, and no break."),
+        "{idle:?}"
+    );
+    assert_eq!(
+        idle.page.as_ref().unwrap().says,
+        "`NOOP` を外してもどの性質も破れない。"
+    );
+    let mut all = drawn.attention.iter();
+    assert!(
+        !all.any(|one| one.says.contains("was not tried")),
+        "{:?}",
+        of_model(&drawn)
+    );
+}
+
+/// A switch that no property breaks without is told of each property
+/// that an operation with the switch has to do with, and of no other.
+#[test]
+fn a_switch_that_guards_nothing_is_told_of_the_properties_its_operations_are_of() {
+    let spec = spec_with_switches();
+    let project = built(&said());
+    project.write("contracts/orders/orders.qnt", &spec);
+    let mut lines = vec![
+        line_of(&spec, "oneOrder", None, false, None),
+        line_of(&spec, "toldOnce", None, false, None),
+    ];
+    for switch in ["DEDUP", "NOOP"] {
+        lines.push(off_line(&spec, switch, "oneOrder", None, false));
+        lines.push(off_line(&spec, switch, "toldOnce", None, false));
+    }
+    keep_lines(&project, &lines);
+    let model = model_of(&project, "orders");
+    assert_eq!(
+        model["switches"],
+        json!([{ "name": "DEDUP", "is": "idle", "breaks": [] },
+               { "name": "NOOP", "is": "idle", "breaks": [] }])
+    );
+    for property in model["properties"].as_array().unwrap() {
+        assert_eq!(
+            property["switches"],
+            json!([{ "name": "DEDUP", "is": "idle", "breaks": [] }]),
+            "NOOP is of no operation: {}",
+            property["operations"]
+        );
+    }
+}
+
+/// A property that holds where no switch was turned off yet, as one
+/// tried by a Cox before, or since a switch came to the model, is told
+/// as not tried; a switch that everything breaks with is not decided,
+/// and no warning.
+#[test]
+fn a_switch_that_was_not_turned_off_is_told_as_not_tried() {
+    let spec = spec_with_switches();
+    let project = built(&said());
+    project.write("contracts/orders/orders.qnt", &spec);
+    let on = [
+        line_of(&spec, "oneOrder", None, false, None),
+        line_of(&spec, "toldOnce", None, true, None),
+    ];
+    keep_lines(&project, &on);
+    let model = model_of(&project, "orders");
+    let is = |model: &Value| -> Vec<String> {
+        let all = model["switches"].as_array().unwrap().iter();
+        all.map(|one| {
+            format!(
+                "{} {}",
+                one["name"].as_str().unwrap(),
+                one["is"].as_str().unwrap()
+            )
+        })
+        .collect()
+    };
+    assert_eq!(is(&model), ["DEDUP not_run", "NOOP not_run"]);
+    assert_eq!(model["properties"][0]["switches"][0]["is"], "not_run");
+    let drawn = project.drawn("orders");
+    let mut all = drawn.attention.iter();
+    assert!(
+        all.any(|one| one.says == "orders.qnt was not tried for one-order."),
+        "{:?}",
+        of_model(&drawn)
+    );
+
+    // Tried with it off for a specification that is another now.
+    let mut lines = on.to_vec();
+    lines.push(off_line(
+        "module now { }\n",
+        "DEDUP",
+        "oneOrder",
+        None,
+        true,
+    ));
+    lines.push(off_line(&spec, "NOOP", "oneOrder", None, false));
+    keep_lines(&project, &lines);
+    assert_eq!(
+        is(&model_of(&project, "orders")),
+        ["DEDUP not_run", "NOOP idle"]
+    );
+
+    let broken = [
+        line_of(&spec, "oneOrder", None, true, None),
+        line_of(&spec, "toldOnce", None, true, None),
+    ];
+    keep_lines(&project, &broken);
+    let model = model_of(&project, "orders");
+    assert_eq!(is(&model), ["DEDUP undecided", "NOOP undecided"]);
+    assert_eq!(model["properties"][0]["switches"][0]["is"], "undecided");
+    let drawn = project.drawn("orders");
+    let mut all = drawn.attention.iter();
+    assert!(
+        !all.any(|one| one.says.contains("off.") || one.says.contains("was not tried")),
+        "{:?}",
+        of_model(&drawn)
+    );
+}
+
+/// A model with no switch tells none.
+#[test]
+fn a_model_with_no_switch_tells_none() {
+    let model = model_of(&built(&said()), "orders");
+    assert_eq!(model.get("switches"), None);
+    assert_eq!(model["properties"][0].get("switches"), None);
+}
+
 /// `paths` may name the folder of contracts, where what Quint found is
 /// kept too.
 #[test]
@@ -749,6 +978,7 @@ fn what_quint_found_counts_until_a_file_it_imports_changes() {
     let ran = |val: &str, breaks| ValRan {
         val: val.to_owned(),
         scene: None,
+        off: None,
         of: ValRan::sum(&files(RETRY), "orders"),
         breaks,
         tried: Tried { runs: 10, steps: 5 },

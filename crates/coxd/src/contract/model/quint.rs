@@ -166,10 +166,33 @@ pub struct File {
     /// What each constant is given where a module is imported, in the
     /// module it is imported in.
     #[serde(skip)]
-    given: Vec<(String, String, String)>,
+    given: Vec<Given>,
+    /// Where each module is in the text.
+    #[serde(skip)]
+    modules: Vec<Whole>,
     /// The file that each `import … from "…"` names, as it is written.
     #[serde(skip)]
     pub(super) imports: Vec<String>,
+}
+
+/// What an import gives a constant of the module it imports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Given {
+    /// The module the import is in.
+    within: String,
+    name: String,
+    value: String,
+    /// Where the value begins in the text.
+    at: usize,
+}
+
+/// A module that is closed, by where in the text its name ends and it
+/// ends itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Whole {
+    name: String,
+    named: usize,
+    end: usize,
 }
 
 /// A piece of an expression, and what it names of the specification.
@@ -246,6 +269,7 @@ impl File {
             defs: Vec::new(),
             text: text.to_owned(),
             given: Vec::new(),
+            modules: Vec::new(),
             imports: Vec::new(),
         };
         let mut next = 0;
@@ -267,6 +291,13 @@ impl File {
             return at + 1;
         };
         let end = closing(words, at + 2);
+        if let Some(closes) = words.get(end) {
+            self.modules.push(Whole {
+                name: name.text.to_owned(),
+                named: name.at + name.text.len(),
+                end: closes.at + closes.text.len(),
+            });
+        }
         self.defs.push(Def {
             name: name.text.to_owned(),
             kind: Kind::Module,
@@ -378,9 +409,12 @@ impl File {
                 && equals.text == "="
             {
                 let last = &words[nth - 1];
-                let value = &self.text[value.at..last.at + last.text.len()];
-                let given = (within.to_owned(), name.text.to_owned(), value.to_owned());
-                self.given.push(given);
+                self.given.push(Given {
+                    within: within.to_owned(),
+                    name: name.text.to_owned(),
+                    value: self.text[value.at..last.at + last.text.len()].to_owned(),
+                    at: value.at,
+                });
             }
             from = nth + 1;
         }
@@ -570,9 +604,11 @@ impl Spec {
             files: files.collect(),
             ..Self::default()
         };
-        let given = spec.files.iter().flat_map(|file| file.given.clone());
-        let given = given.filter(|(within, ..)| main.is_none_or(|main| main == within));
-        let given: BTreeMap<String, String> = given.map(|(_, name, value)| (name, value)).collect();
+        let given = spec.files.iter().flat_map(|file| &file.given);
+        let given = given.filter(|given| main.is_none_or(|main| main == given.within));
+        let given: BTreeMap<String, String> = given
+            .map(|given| (given.name.clone(), given.value.clone()))
+            .collect();
         for (place, file) in spec.files.iter_mut().enumerate() {
             for (nth, def) in file.defs.iter_mut().enumerate() {
                 if def.kind == Kind::Const {
@@ -701,6 +737,55 @@ impl Spec {
         constant.is_some_and(|(_, def)| def.value.as_deref() == Some("true"))
     }
 
+    /// The constants that something is said to hold only with, as
+    /// `CHECKED implies …`, anywhere in a file: the switches, each once,
+    /// in the order they are declared.
+    pub(super) fn switches(&self) -> Vec<&str> {
+        let mut guards = BTreeSet::new();
+        for file in &self.files {
+            let words = words(&file.text);
+            let guard = words.windows(2).filter_map(|pair| {
+                let is = pair[0].is == Is::Name && pair[1].is == Is::Name;
+                (is && pair[1].text == "implies").then_some(pair[0].text)
+            });
+            guards.extend(guard);
+        }
+        let mut switches = Vec::new();
+        for (_, def) in self.all() {
+            let name = def.name.as_str();
+            if def.kind == Kind::Const && guards.contains(name) && !switches.contains(&name) {
+                switches.push(name);
+            }
+        }
+        switches
+    }
+
+    /// The import of the module `module` that gives `constant` the value
+    /// `true`, with the place of its file: none where the module gives
+    /// it more than once, as then no one text turns it off.
+    fn turned_on(&self, module: &str, constant: &str) -> Option<(usize, &Given)> {
+        let &(place, _) = self.modules.get(module)?;
+        let given = self.files[place].given.iter();
+        let mut given = given.filter(|given| given.within == module && given.name == constant);
+        let one = given.next().filter(|given| given.value == "true")?;
+        given.next().is_none().then_some((place, one))
+    }
+
+    /// The module `module` once more, as `named`, with `false` where it
+    /// gives `constant` the value `true`, and all else as it is written;
+    /// with the place of its file. None of a module that does not give
+    /// the constant `true`.
+    pub(super) fn off(&self, module: &str, constant: &str, named: &str) -> Option<(usize, String)> {
+        let (place, given) = self.turned_on(module, constant)?;
+        let file = &self.files[place];
+        let whole = file.modules.iter().find(|whole| whole.name == module)?;
+        let (before, after) = (
+            file.text.get(whole.named..given.at)?,
+            file.text.get(given.at + given.value.len()..whole.end)?,
+        );
+        Some((place, format!("module {named}{before}false{after}")))
+    }
+
     /// Every definition but the modules, in the order of the files.
     pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Def)> {
         let files = self.files.iter().enumerate();
@@ -712,7 +797,7 @@ impl Spec {
 
     /// All that `name` is made of, itself too, through every definition
     /// it uses.
-    fn made_of<'s>(&'s self, name: &'s str) -> BTreeSet<&'s str> {
+    pub(super) fn made_of<'s>(&'s self, name: &'s str) -> BTreeSet<&'s str> {
         let mut all = BTreeSet::new();
         let mut left = vec![name];
         while let Some(name) = left.pop() {
@@ -941,6 +1026,55 @@ module now { import orders(WITHIN = 30, FAULTS = Set("late", "lost")).* }
         );
         let most = file.defs.iter().map(|def| def.name.as_str());
         assert_eq!(most.collect::<Vec<_>>(), ["a", "from"]);
+    }
+
+    #[test]
+    fn a_module_is_made_again_with_one_constant_it_gives_true_given_false() {
+        let spec = read(
+            "module orders {
+  const DEDUP: bool
+  const KEEPS: bool
+  const WITHIN: int
+}
+// What our code does.
+module now {
+  import orders(
+    DEDUP = true, // looks first
+    KEEPS = true, WITHIN = 30
+  ).*
+  val truth = true
+}
+module twice {
+  import orders(DEDUP = true, KEEPS = false, WITHIN = 1) as a
+  import orders(DEDUP = true, KEEPS = false, WITHIN = 2) as b
+}
+module open { import orders(DEDUP = true",
+        );
+        let (file, text) = spec.off("now", "KEEPS", "now_bare").unwrap();
+        assert_eq!(file, 0);
+        assert_eq!(
+            text,
+            "module now_bare {
+  import orders(
+    DEDUP = true, // looks first
+    KEEPS = false, WITHIN = 30
+  ).*
+  val truth = true
+}"
+        );
+        let (_, text) = spec.off("now", "DEDUP", "m").unwrap();
+        assert!(text.contains("DEDUP = false, // looks first\n    KEEPS = true,"));
+        assert!(text.ends_with("val truth = true\n}"), "{text}");
+        for (module, constant) in [
+            ("now", "WITHIN"),
+            ("twice", "DEDUP"),
+            ("twice", "KEEPS"),
+            ("orders", "DEDUP"),
+            ("open", "DEDUP"),
+            ("gone", "DEDUP"),
+        ] {
+            assert_eq!(spec.off(module, constant, "m"), None, "{module} {constant}");
+        }
     }
 
     #[test]

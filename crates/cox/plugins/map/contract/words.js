@@ -43,6 +43,15 @@ export function standOf(found) {
 }
 export const foundOf = (found) => FOUND[standOf(found)];
 
+const SWITCHED = {
+  guards: { tone: "ok", glyph: "✓", word: "守っている" },
+  idle: { tone: "part", glyph: "△", word: "外しても破れない" },
+  undecided: { tone: "none", glyph: "○", word: "判定不能" },
+  not_run: { tone: "none", glyph: "○", word: "未実行" },
+};
+/// What turning a switch of the model off alone came to.
+export const switchedOf = (is) => SWITCHED[is] ?? SWITCHED.not_run;
+
 const CAUGHT = {
   killed: { tone: "ok", glyph: "✓", word: "検知" },
   survived: { tone: "bad", glyph: "✕", word: "未検知" },
