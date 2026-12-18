@@ -26,6 +26,10 @@ pub(crate) const RUN: &str = ".itf.json";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Ran {
     pub val: String,
+    /// The scene it was found in, by its module; none of the main
+    /// module, as before there were scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
     /// What it was found of (see [`Ran::sum`]).
     pub of: String,
     pub breaks: bool,
@@ -41,10 +45,10 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    /// What the run of `main` that breaks `val` is kept as (see
-    /// [`Ran::itf`]).
-    pub fn kept_as(main: &str, val: &str) -> String {
-        format!("{main}.{val}")
+    /// What the run of the module `module` that breaks `val` is kept as
+    /// (see [`Ran::itf`]).
+    pub fn kept_as(module: &str, val: &str) -> String {
+        format!("{module}.{val}")
     }
 
     /// The sum of the specification of `files`, each its name and its
@@ -125,11 +129,20 @@ impl Vals {
         )
     }
 
-    pub fn of(&self, val: &str, main: &str, files: &[(String, String)]) -> Found {
-        let Some(ran) = self.0.iter().find(|ran| ran.val == val) else {
+    /// What is known of `val` in the module `module`, which is the scene
+    /// `scene`, or the main one.
+    pub fn of(
+        &self,
+        val: &str,
+        scene: Option<&str>,
+        module: &str,
+        files: &[(String, String)],
+    ) -> Found {
+        let mut all = self.0.iter();
+        let Some(ran) = all.find(|ran| ran.val == val && ran.scene.as_deref() == scene) else {
             return Found::default();
         };
-        if ran.of != Ran::sum(files, main) {
+        if ran.of != Ran::sum(files, module) {
             return Found {
                 is: Is::Stale,
                 ..Found::default()
@@ -175,7 +188,7 @@ mod tests {
         let vals = Vals::read(&home);
         let found = kept.iter().map(|line| {
             let val = line["val"].as_str().unwrap();
-            vals.of(val, "now", &files)
+            vals.of(val, line["scene"].as_str(), "now", &files)
         });
         found.collect()
     }
@@ -220,6 +233,47 @@ mod tests {
         ]);
         let is: Vec<Is> = found.iter().map(|found| found.is).collect();
         assert_eq!(is, [Is::NotRun, Is::NotRun, Is::Holds]);
+    }
+
+    /// A line with no scene is of the main module, as every line was
+    /// before there were scenes, and one of a scene is of that scene's
+    /// module alone.
+    #[test]
+    fn a_line_is_of_the_main_module_or_of_its_scene() {
+        use serde_json::json;
+        let home = crate::testing::TempDir::new();
+        let files = [("orders.qnt".to_owned(), "module now { }\n".to_owned())];
+        let ran = |scene: Option<&str>, module: &str, breaks| Ran {
+            val: "one".to_owned(),
+            scene: scene.map(str::to_owned),
+            of: Ran::sum(&files, module),
+            breaks,
+            tried: Tried { runs: 10, steps: 5 },
+            steps: Vec::new(),
+            itf: None,
+        };
+        let all = [ran(None, "now", false), ran(Some("lost"), "lost", true)];
+        let text = written(&all);
+        let lines: Vec<serde_json::Value> = (text.lines())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            lines[0],
+            json!({ "val": "one", "of": Ran::sum(&files, "now"), "breaks": false,
+                    "tried": { "runs": 10, "steps": 5 } })
+        );
+        assert_eq!(lines[1]["scene"], "lost");
+        assert_ne!(lines[1]["of"], lines[0]["of"]);
+
+        std::fs::create_dir_all(home.join(MODEL)).unwrap();
+        std::fs::write(file_of(&home), text).unwrap();
+        let vals = Vals::read(&home);
+        let is = |scene: Option<&str>, module: &str| vals.of("one", scene, module, &files).is;
+        assert_eq!(is(None, "now"), Is::Holds);
+        assert_eq!(is(Some("lost"), "lost"), Is::Breaks);
+        assert_eq!(is(Some("late"), "late"), Is::NotRun);
+        // The scene's module is another than the one it was run as.
+        assert_eq!(is(Some("lost"), "other"), Is::Stale);
     }
 
     #[test]

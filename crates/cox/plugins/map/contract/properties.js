@@ -11,6 +11,7 @@ import { against, resultOf } from "./model.js";
 import { choose } from "./objects.js";
 import { pieces } from "./pieces.js";
 import { robust } from "./robust.js";
+import { talliedOf } from "./scenes.js";
 import { change, now, toScene } from "./state.js";
 import { ORIGIN, caughtOf, foundOf, statusOf } from "./words.js";
 
@@ -57,12 +58,13 @@ function formula(x, property, press) {
   return h("p.qval", h("code", property.val ? [h("b", `val ${property.val}`), " = "] : null, pieces(x, property.expr, press)));
 }
 
-function tally({ scenarios, status }) {
+function tally({ scenarios, scenes, status }) {
   const count = (is) => scenarios.filter((one) => one.status === is).length;
   const bad = count("broken");
   const unrun = count("not_verified");
-  const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`].filter(Boolean).join(" · ");
-  return h(`span.tally${bad ? ".over" : ""}`, words || (scenarios.length ? `${scenarios.length} 件` : statusOf(status).word));
+  const found = talliedOf(scenes);
+  const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words].filter(Boolean).join(" · ");
+  return h(`span.tally${bad || found.over ? ".over" : ""}`, words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word));
 }
 
 function guard(x, property) {
@@ -79,6 +81,20 @@ function press(x, property, open) {
   toScene(property, null);
 }
 
+// Opens the card of `property`, as pressing it does, and brings what was
+// found in the scene `module` into view there, the run that breaks it
+// unfolded.
+function toFound(x, property, module) {
+  if (now.prop !== property.id) {
+    if (x.objects.length) choose(x, property);
+    else change({ prop: property.id, scene: null });
+  }
+  const at = document.querySelector(`.rb [data-model-scene="${CSS.escape(module)}"]`);
+  // Opened here, the fold stays open as the card is drawn anew.
+  for (const one of at?.querySelectorAll("details") ?? []) one.open = true;
+  at?.scrollIntoView({ block: "nearest" });
+}
+
 function card(x, property, { press: pressed, gap }) {
   const open = now.prop === property.id;
   const is = statusOf(property.status);
@@ -86,6 +102,10 @@ function card(x, property, { press: pressed, gap }) {
   const scenes = property.scenarios.map((scene) => {
     const of = statusOf(scene.status);
     return h(`button.t-${of.tone}`, { "data-scene": scene.id, "aria-pressed": String(open && now.tab === "scene" && now.scene === scene.id), title: of.word, onclick: () => toScene(property, scene) }, h("i", of.glyph), ` ${scene.name}`);
+  });
+  const staged = property.scenes.map(({ module, says, found: within }) => {
+    const of = foundOf(within);
+    return h(`button.t-${of.tone}`, { "data-model-scene": module, title: of.word, onclick: () => toFound(x, property, module) }, h("i", of.glyph), ` ${says || module}`);
   });
   return h(
     `article${open ? ".open" : ""}`,
@@ -97,6 +117,7 @@ function card(x, property, { press: pressed, gap }) {
       tally(property),
       formula(x, property, pressed),
       scenes.length ? h("div.mini", scenes) : null,
+      staged.length ? h("div.mini", staged) : null,
     ),
     open
       ? h(

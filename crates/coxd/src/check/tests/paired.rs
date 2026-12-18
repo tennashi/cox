@@ -201,6 +201,37 @@ fn what_the_model_does_not_have_refuses_the_check_and_the_model_before_quint_is_
     );
 }
 
+/// A scene that is no module of the model, one listed twice and the main
+/// module among them are told before Quint is looked for, as a `val`
+/// that is not there is.
+#[test]
+fn scenes_that_are_no_modules_to_run_refuse_the_model() {
+    let listed = |scenes: Value| {
+        let project = project(|model| model["scenes"] = scenes);
+        modelled(&project)
+    };
+    assert_eq!(
+        listed(json!([{ "module": "orders", "says": "Any" }])),
+        NO_QUINT
+    );
+    assert_eq!(
+        listed(
+            json!([{ "module": "calm" }, { "module": "orders" }, { "module": "orders" },
+                      { "module": "now" }])
+        ),
+        format!(
+            "{UNPAIRED}\n- order.qnt has no module `calm`, which model.scenes lists\n- \
+             model.scenes lists `orders` twice\n- model.scenes lists `now`, the main module, \
+             which is run without being listed"
+        )
+    );
+    let project = project(|model| model["scenes"] = json!([{ "module": "calm" }]));
+    assert_eq!(
+        refused(&project, "order --model"),
+        format!("cox: {UNPAIRED}\n- order.qnt has no module `calm`, which model.scenes lists\n")
+    );
+}
+
 /// [`SPEC`] with its type in a file of its own, which it imports.
 const OF_TWO: &str = "\
 module orders {

@@ -63,8 +63,9 @@ And of a contract that names a `pattern`, or for --model has a `model` of its ow
                      pattern's model, in Quint, and writes a run of each as
                      `contracts/<contract>/model/<property>.<scenario>.json`, in place of those
                      it wrote before. Tries each `val` that its own model names a property by,
-                     and keeps what it found in `contracts/<contract>/model/vals.jsonl`. It shows
-                     nothing of the code, and is no evidence.
+                     in its main module and in each of its `scenes`, and keeps what it found
+                     in `contracts/<contract>/model/vals.jsonl`. It shows nothing of the code,
+                     and is no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers: it writes
                      the histories that --history takes in.

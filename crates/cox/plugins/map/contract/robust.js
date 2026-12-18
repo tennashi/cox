@@ -9,6 +9,7 @@ import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
 import { gap } from "./links.js";
 import { against, recordOf, resultOf } from "./model.js";
+import { entriesOf } from "./scenes.js";
 import { toScene } from "./state.js";
 import { calledOf, takenIn, walkOf } from "./walk.js";
 import { caughtOf, foundOf, statusOf } from "./words.js";
@@ -22,12 +23,12 @@ const sideOf = (tone) => (tone === "ok" || tone === "bad" ? tone : "none");
 
 // The run the model found that breaks the property: the first state,
 // then each action taken, with what it picked and the variables it
-// changed.
-function broke({ id, found }) {
+// changed. `key` names its fold.
+function broke(key, found) {
   const walk = walkOf(found);
   if (!walk.length) return null;
   const step = (one) => h("li", h(one.action ? "b.act" : "b.act.unnamed", calledOf(one)), one.changes.map(([name, is]) => h("code", h("b", name), ` = ${is}`)));
-  return fold(`found-${id}`, ["違反に至る手順", " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
+  return fold(key, ["違反に至る手順", " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
 }
 
 const JUDGED = { conformant: "ok", non_conformant: "bad" };
@@ -52,9 +53,10 @@ function known(x, property, go) {
     return { side: sideOf(is.tone === "bad" ? "none" : is.tone), glyph: is.glyph, title: ["変異「", coded(mutation.breaks ?? mutation.id), `」: ${is.word}`], by: "変異テスト", sub: failed.length ? `落ちた検査 ${failed.length} 件` : null };
   });
   const { found } = property;
-  const searched = found ? { side: sideOf(foundOf(found).tone), glyph: foundOf(found).glyph, title: `モデル検査: ${foundOf(found).word}`, by: "モデル検査", sub: found.tried ?? null, body: broke(property) } : null;
+  const searched = found ? { side: sideOf(foundOf(found).tone), glyph: foundOf(found).glyph, title: `モデル検査: ${foundOf(found).word}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: found.tried ?? null, body: broke(`found-${property.id}`, found) } : null;
+  const staged = entriesOf(property).map((one) => ({ ...one, body: broke(one.fold, one.found) }));
   const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "？", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));
-  return [...scenes, ...records, ...tries, searched, ...untried].filter(Boolean);
+  return [...scenes, ...records, ...tries, searched, ...staged, ...untried].filter(Boolean);
 }
 
 /// What `property` stands against; `go` leads to a gap.
@@ -70,7 +72,7 @@ export function robust(x, property, go) {
       return h(
         `div.blk.b-${side}`,
         h("h5", `${said.glyph} ${said.word}`, h("small", `${here.length}`)),
-        here.length ? here.map((one) => h("div.it", h("span.mk", one.glyph), h("div", h("p", one.title, one.by ? h("span.ev", one.by) : null), one.sub ? h("p.sy", one.sub) : null, one.body ?? null))) : h("p.dim", said.none),
+        here.length ? here.map((one) => h("div.it", { "data-model-scene": one.module }, h("span.mk", one.glyph), h("div", h("p", one.title, one.by ? h("span.ev", one.by) : null), one.sub ? h("p.sy", one.sub) : null, one.body ?? null))) : h("p.dim", said.none),
       );
     }),
   );

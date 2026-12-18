@@ -8,7 +8,9 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::check::model::{Quint, Simulates, Start, named, tried_by, vals_by};
+use crate::check::model::{
+    AT_ONCE, Done, QUINTS, Quint, Simulates, Start, named, pooled, tried_by, vals_by,
+};
 use crate::contract::ValRan;
 use crate::testing::{TempDir, program};
 
@@ -366,9 +368,20 @@ fn of_its_own() -> Project {
     ])
 }
 
+/// The invariants `args` ask Quint for: one, or several at once.
+fn invariants(args: &[String]) -> Vec<&str> {
+    let named = args.iter().filter_map(|arg| {
+        let one = arg.strip_prefix("--invariant=");
+        one.or_else(|| arg.strip_prefix("--invariants="))
+    });
+    named.collect()
+}
+
 /// A simulator that finds [`mbt_run`] to break each of `broken`, in no
 /// fewer steps than it has, and stamps each run it writes later than the
-/// one before.
+/// one before. One of `broken` is a `val`, which breaks in every module,
+/// or `<module>.<val>`. Asked for several, it stops at the first that
+/// breaks and prints it, as Quint does.
 fn finds(broken: &[&str]) -> impl Fn(&Path, &[String]) -> std::io::Result<String> + Sync {
     let second = std::sync::atomic::AtomicU32::new(10);
     move |within: &Path, args: &[String]| {
@@ -378,14 +391,21 @@ fn finds(broken: &[&str]) -> impl Fn(&Path, &[String]) -> std::io::Result<String
                 .unwrap()
         };
         let steps: usize = told("--max-steps=").parse().unwrap();
+        let main = told("--main=");
+        let breaks =
+            |val: &&str| broken.contains(val) || broken.contains(&format!("{main}.{val}").as_str());
+        let broke = invariants(args).into_iter().find(breaks);
+        let broke = broke.filter(|_| steps >= 3);
         let run = mbt_run(second.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let run = if broken.contains(&told("--invariant=")) && steps >= 3 {
+        let run = if broke.is_some() {
             run
         } else {
             run.replace("\"violation\"", "\"ok\"")
         };
         std::fs::write(within.join(told("--out-itf=")), run)?;
-        Ok(String::new())
+        Ok(broke.map_or_else(String::new, |val| {
+            format!("quint ended with exit status: 1:\n[violation] Found an issue.\n  ❌ {val}")
+        }))
     }
 }
 
@@ -568,6 +588,225 @@ fn a_step_of_no_action_name_is_warned_of() {
     assert!(!told.contains("warning: "), "{told}");
 }
 
+/// [`of_its_own`], with three scenes beside its main module.
+fn of_scenes() -> Project {
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "one", "says": "One" }, { "id": "told", "says": "Told" }],
+        "model": { "file": "orders.qnt", "main": "now",
+                   "scenes": [{ "module": "calm", "says": "A calm day" },
+                              { "module": "lost", "says": "The answer is lost" },
+                              { "module": "late" }],
+                   "properties": { "one": "atMostOnce", "told": "onceTold" } },
+    });
+    let spec = "module now { }\nmodule calm { }\nmodule lost { }\nmodule late { }\n";
+    Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", spec),
+    ])
+}
+
+const IN_LOST: &str = "contracts/orders/model/itf/lost.atMostOnce.itf.json";
+const IN_LATE: &str = "contracts/orders/model/itf/late.atMostOnce.itf.json";
+
+/// What breaks a `val` in one scene is kept beside what breaks it in
+/// another, each by its scene, and the main module's lines are as those
+/// of a contract with no scenes.
+#[test]
+fn a_val_is_tried_in_each_scene_and_what_breaks_it_in_two_is_kept_of_each() {
+    let project = of_scenes();
+    let broken = ["lost.atMostOnce", "late.atMostOnce"];
+    let modelled = project.own_modelled(&finds(&broken)).unwrap();
+    assert!(modelled.breaks(), "it breaks in a scene alone");
+
+    let kept: Vec<Value> = (project.text(VALS).lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of: Vec<(Option<&str>, &str, bool)> = (kept.iter())
+        .map(|line| {
+            let val = line["val"].as_str().unwrap();
+            (line["scene"].as_str(), val, line["breaks"] == true)
+        })
+        .collect();
+    assert_eq!(
+        of,
+        [
+            (None, "atMostOnce", false),
+            (None, "onceTold", false),
+            (Some("calm"), "atMostOnce", false),
+            (Some("calm"), "onceTold", false),
+            (Some("lost"), "atMostOnce", true),
+            (Some("lost"), "onceTold", false),
+            (Some("late"), "atMostOnce", true),
+            (Some("late"), "onceTold", false),
+        ]
+    );
+    let files = [(
+        "orders.qnt".to_owned(),
+        project.text("contracts/orders/orders.qnt"),
+    )];
+    assert_eq!(kept[0]["of"], ValRan::sum(&files, "now"));
+    assert_eq!(kept[0].get("scene"), None);
+    assert_eq!(kept[4]["of"], ValRan::sum(&files, "lost"));
+    assert_eq!(kept[4]["itf"], "lost.atMostOnce");
+    assert_eq!(kept[4]["steps"].as_array().unwrap().len(), 4);
+    assert_eq!(kept[6]["itf"], "late.atMostOnce");
+    let runs = |project: &Project| -> Vec<String> {
+        let names = project.names().into_iter();
+        names.filter(|name| name.contains("/itf/")).collect()
+    };
+    assert_eq!(runs(&project), [IN_LATE, IN_LOST]);
+
+    let told = modelled.to_string();
+    for line in [
+        "  one (atMostOnce)  breaks in 2 of 4: lost, late\n",
+        "  told (onceTold)   no break found in 4 modules, each 10000 random runs of up to 20 \
+         steps\n",
+        "  in lost: The answer is lost\n    one (atMostOnce)  breaks, in 3 steps\n      1. \
+         seat(t = 2)\n",
+        "  in late:\n    one (atMostOnce)  breaks, in 3 steps\n",
+        "warning: one (atMostOnce) in lost: step 2 has no action name",
+        "warning: one (atMostOnce) in late: step 2 has no action name",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    assert!(!told.contains("in calm"), "{told}");
+
+    let before = project.files();
+    let again = project.own_modelled(&finds(&broken)).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+
+    let modelled = project.own_modelled(&finds(&["late.atMostOnce"])).unwrap();
+    let told = modelled.to_string();
+    assert!(told.contains(&format!("deleted {IN_LOST}: ")), "{told}");
+    assert_eq!(runs(&project), [IN_LATE]);
+}
+
+/// What the simulator was asked: the module, the invariants, and in how
+/// many steps.
+type Asked = Vec<(String, Vec<String>, usize)>;
+
+/// What `simulates` is asked as the contract of [`of_scenes`] is tried,
+/// in an order that is the same each time, and what it finds.
+fn asked_of(simulates: &Simulates<'_>) -> (Asked, Modelled) {
+    let asked = Mutex::new(Vec::new());
+    let heard = |within: &Path, args: &[String]| {
+        let told = |option: &str| args.iter().find_map(|arg| arg.strip_prefix(option));
+        let invariants = invariants(args).into_iter().map(str::to_owned);
+        asked.lock().unwrap().push((
+            told("--main=").unwrap().to_owned(),
+            invariants.collect(),
+            told("--max-steps=").unwrap().parse().unwrap(),
+        ));
+        simulates(within, args)
+    };
+    let modelled = of_scenes().own_modelled(&heard).unwrap();
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
+    (asked, modelled)
+}
+
+/// A module in which nothing breaks is one run of Quint for all its
+/// `val`s. Where one breaks, Quint names it: it is searched on from that
+/// run, and not from the start again, and the rest are tried without it.
+#[test]
+fn the_vals_of_a_module_are_asked_for_at_once() {
+    let both = || vec!["atMostOnce".to_owned(), "onceTold".to_owned()];
+    let one = |val: &str| vec![val.to_owned()];
+    let of = |module: &str, invariants: Vec<String>, steps| (module.to_owned(), invariants, steps);
+
+    let (asked, modelled) = asked_of(&finds(&[]));
+    assert!(!modelled.breaks());
+    let modules = ["calm", "late", "lost", "now"];
+    assert_eq!(asked, modules.map(|module| of(module, both(), 20)));
+
+    let (asked, modelled) = asked_of(&finds(&["lost.atMostOnce"]));
+    assert!(modelled.breaks());
+    let in_lost: Asked = (asked.into_iter())
+        .filter(|(module, ..)| module == "lost")
+        .collect();
+    assert_eq!(
+        in_lost,
+        [
+            of("lost", one("atMostOnce"), 2),
+            of("lost", both(), 20),
+            of("lost", one("onceTold"), 20),
+        ]
+    );
+}
+
+/// Quint may print the name of what broke in another way one day: each
+/// `val` of the module is then asked for alone, and the same is found.
+#[test]
+fn a_break_that_names_no_val_has_each_asked_for_alone() {
+    let found = finds(&["lost.atMostOnce"]);
+    let silent = |within: &Path, args: &[String]| found(within, args).map(|_| String::new());
+    let (asked, modelled) = asked_of(&silent);
+    let in_lost: Vec<(Vec<String>, usize)> = (asked.into_iter())
+        .filter(|(module, ..)| module == "lost")
+        .map(|(_, invariants, steps)| (invariants, steps))
+        .collect();
+    let one = |val: &str| vec![val.to_owned()];
+    assert_eq!(
+        in_lost,
+        [
+            (one("atMostOnce"), 2),
+            (one("atMostOnce"), 20),
+            (vec!["atMostOnce".to_owned(), "onceTold".to_owned()], 20),
+            (one("onceTold"), 20),
+        ]
+    );
+    let (_, named) = asked_of(&finds(&["lost.atMostOnce"]));
+    let lines = |modelled: &Modelled| -> Vec<String> {
+        let told = modelled.to_string();
+        let lines = told.lines().filter(|line| !line.contains("vals.jsonl"));
+        lines.map(str::to_owned).collect()
+    };
+    assert_eq!(lines(&modelled), lines(&named));
+}
+
+/// Eight jobs are done at once and no more, with those each asks for
+/// once it is done; one that fails ends it with what it says.
+#[test]
+fn jobs_are_done_eight_at_once_with_those_they_ask_for() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let together = std::sync::Barrier::new(AT_ONCE);
+    let (doing, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let work = |job: usize| {
+        most.fetch_max(doing.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        // The first eight end only once all eight are being done.
+        if job < AT_ONCE {
+            together.wait();
+        }
+        doing.fetch_sub(1, Ordering::SeqCst);
+        Ok(Done {
+            next: if job < 24 {
+                vec![job + 100]
+            } else {
+                Vec::new()
+            },
+            found: vec![job],
+        })
+    };
+    let mut found = pooled((0..24).collect(), AT_ONCE, &work).unwrap();
+    found.sort_unstable();
+    let all: Vec<usize> = (0..24).chain(100..124).collect();
+    assert_eq!(found, all);
+    assert_eq!(most.load(Ordering::SeqCst), AT_ONCE);
+
+    let fails = |job: usize| {
+        if job == 3 {
+            return Err("the third does not start".to_owned());
+        }
+        Ok(Done::found(job))
+    };
+    assert_eq!(
+        pooled((0..24).collect(), AT_ONCE, &fails).unwrap_err(),
+        "the third does not start"
+    );
+}
+
 const ORDERS: &str = "\
 module orders {
   import types.* from \"./lib/types\"
@@ -622,8 +861,8 @@ fn the_files_a_specification_imports_are_tried_with_it() {
         Ok(String::new())
     };
     let vals = vals_by(&own, &simulates).unwrap();
-    assert!(vals.iter().all(|(_, looked)| !looked.ran.breaks));
-    let before = vals[0].1.ran.of.clone();
+    assert!(vals.iter().all(|looked| !looked.ran.breaks));
+    let before = vals[0].ran.of.clone();
 
     project.write("contracts/shared/retry.qnt", &RETRY.replace("<=", "<"));
     let own = crate::contract::of_model(&named, "orders", None).unwrap();
@@ -700,6 +939,76 @@ fn quint_tries_a_specification_with_the_files_it_imports() {
     assert!(!project.0.join(run).exists());
 }
 
+/// Quint itself, asked for the `val`s of a module at once: it names
+/// each that the run it found breaks, so that only what broke nowhere is
+/// asked for again in as many steps.
+#[test]
+#[ignore = "runs Quint, which npm fetches when it is not on the PATH"]
+fn quint_names_each_val_that_a_run_of_several_breaks() {
+    let spec = "\
+module orders {
+  const DEDUP: bool
+  var sent: int
+  var kept: int
+  action init = all { sent' = 0, kept' = 0 }
+  action send = all { sent' = sent + 1, kept' = if (DEDUP and kept > 0) kept else kept + 1 }
+  action step = send
+  val atMostOnce = kept <= 1
+  val neverTwo = kept != 2
+  val sentSome = sent >= 0
+}
+module now { import orders(DEDUP = false).* }
+module guarded { import orders(DEDUP = true).* }
+";
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "one", "says": "One" }, { "id": "some", "says": "Some" },
+                       { "id": "two", "says": "Two" }],
+        "model": { "file": "orders.qnt", "main": "now", "scenes": [{ "module": "guarded" }],
+                   "properties": { "one": "atMostOnce", "some": "sentSome", "two": "neverTwo" } },
+    });
+    let project = Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", spec),
+    ]);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let temp = TempDir::new();
+    let quint = Quint::found(&QUINTS, &temp).unwrap();
+    let asked = Mutex::new(Vec::new());
+    let simulates = |within: &Path, args: &[String]| {
+        let steps = args.iter().find_map(|arg| arg.strip_prefix("--max-steps="));
+        let asked_for = (invariants(args).len(), steps.unwrap().to_owned());
+        asked.lock().unwrap().push(asked_for);
+        quint.run(within, args).map(|output| quint.ended(&output))
+    };
+    let vals = vals_by(&own, &simulates).unwrap();
+    let broke: Vec<(Option<&str>, &str, usize)> = (vals.iter())
+        .filter(|looked| looked.ran.breaks)
+        .map(|looked| {
+            let ran = &looked.ran;
+            (ran.scene.as_deref(), ran.val.as_str(), ran.steps.len() - 1)
+        })
+        .collect();
+    assert_eq!(broke, [(None, "atMostOnce", 2), (None, "neverTwo", 2)]);
+    assert_eq!(vals.len(), 6);
+    let mut asked = asked.into_inner().unwrap();
+    asked.sort();
+    let of = |several: usize, steps: &str| (several, steps.to_owned());
+    // Of each module once for all three; of the two that the main one's
+    // run breaks, for a shorter run alone; and of the third alone.
+    assert_eq!(
+        asked,
+        [
+            of(1, "1"),
+            of(1, "1"),
+            of(1, "20"),
+            of(3, "20"),
+            of(3, "20")
+        ]
+    );
+}
+
 /// The simulator is asked no more once a run of no step breaks it, and
 /// once alone for a `val` that says two properties.
 #[test]
@@ -727,8 +1036,8 @@ fn a_val_that_the_first_state_breaks_ends_the_search() {
         Ok(String::new())
     };
     let vals = vals_by(&own, &simulates).unwrap();
-    assert!(vals.iter().all(|(_, looked)| looked.ran.breaks));
-    assert_eq!(vals.len(), 2);
+    assert!(vals.iter().all(|looked| looked.ran.breaks));
+    assert_eq!(vals.len(), 1);
 }
 
 #[test]

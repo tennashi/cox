@@ -76,8 +76,8 @@ pub(super) fn tool() -> Value {
                     "description": "Of a contract that names a `pattern`: for each property \
                         and each scenario that tries it, whether a server that does what the \
                         contract says can still break the property. Of one with a `model` of \
-                        its own: whether a run breaks each `val` that says a property. Cox \
-                        runs Quint (`quint` \
+                        its own: whether a run breaks each `val` that says a property, in \
+                        its main module and in each of its `scenes`. Cox runs Quint (`quint` \
                         on the PATH, else the one `npx` fetches), which tries random runs, \
                         and writes a run of each in `contracts/<contract>/model/` in place \
                         of those before. Use it when a contract is drafted or a switch of \

@@ -846,9 +846,13 @@ fn vals(contract: &Contract) -> Vec<Attention> {
     let Some(model) = own_model(contract) else {
         return Vec::new();
     };
+    // In the main module or in any scene: what breaks in one may be
+    // not run, or out of date, in another.
     let of = |is: Is| -> Vec<String> {
-        let found = model.properties.iter();
-        let found = found.filter(|one| one.val.is_some() && one.found.is == is);
+        let found = model.properties.iter().filter(|one| {
+            let mut found = one.found_in(&model.main);
+            one.val.is_some() && found.any(|(_, found)| found.is == is)
+        });
         found.map(|one| one.id.clone()).collect()
     };
     let told =
@@ -881,9 +885,15 @@ fn vals(contract: &Contract) -> Vec<Attention> {
     };
     let mut broken = of(Is::Breaks);
     broken.retain(|id| !told_broken(id));
-    let walks = broken.iter().filter_map(|id| {
-        let of = model.properties.iter().find(|one| one.id == *id)?;
-        walked(id, of.found.steps.get(1..)?)
+    let walks = broken.iter().flat_map(|id| {
+        let of = model.properties.iter().find(|one| one.id == *id);
+        let found = of.into_iter().flat_map(|of| {
+            let scenes = !of.scenes.is_empty();
+            let found = of.found_in(&model.main);
+            found.map(move |(module, found)| (scenes.then_some(module), found))
+        });
+        let found = found.filter(|(_, found)| found.is == Is::Breaks);
+        found.filter_map(move |(module, found)| walked(id, module, found.steps.get(1..)?))
     });
     let (mut en, mut ja): (Vec<String>, Vec<String>) = walks.map(|walk| (walk.en, walk.ja)).unzip();
     en.push("It is a run of the model, which shows nothing of the code.".to_owned());
@@ -930,8 +940,9 @@ fn vals(contract: &Contract) -> Vec<Attention> {
 }
 
 /// The actions of the run of `steps` that breaks the property `id`, in
-/// the order they were taken; nothing of a run of no step.
-fn walked(id: &str, steps: &[Step]) -> Option<Phrase> {
+/// the order they were taken; nothing of a run of no step. `module` is
+/// where it breaks, of a contract that has scenes.
+fn walked(id: &str, module: Option<&str>, steps: &[Step]) -> Option<Phrase> {
     let count = steps.len();
     let actions = |unnamed: &str| {
         let actions = steps.iter().map(|step| {
@@ -944,11 +955,21 @@ fn walked(id: &str, steps: &[Step]) -> Option<Phrase> {
         actions.collect::<Vec<_>>().join(" → ")
     };
     let s = if count == 1 { "" } else { "s" };
-    (count > 0).then(|| {
-        Phrase::new(
+    (count > 0).then(|| match module {
+        None => Phrase::new(
             format!("{id} in {count} step{s}: {}.", actions("(unnamed)")),
             format!("{id} は {count} 手順: {}。", actions("（操作名なし）")),
-        )
+        ),
+        Some(module) => Phrase::new(
+            format!(
+                "{id} breaks in {module}, in {count} step{s}: {}.",
+                actions("(unnamed)")
+            ),
+            format!(
+                "{module} で {id} が破れる（{count} 手順、{}）。",
+                actions("（操作名なし）")
+            ),
+        ),
     })
 }
 

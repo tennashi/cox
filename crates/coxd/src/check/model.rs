@@ -16,7 +16,7 @@
 //! writes and deletes nothing, and the same contract tried again changes
 //! no file, as each search begins from the same seed.
 
-use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use std::fmt;
 use std::fs::DirBuilder;
 use std::io;
@@ -24,6 +24,7 @@ use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
@@ -40,9 +41,16 @@ use crate::trace::{made_in, of_the_model};
 /// How long one run of Quint may take: the first may have to be fetched.
 const DEADLINE: Duration = Duration::from_mins(5);
 
+/// How many runs of Quint go at once: each takes a core for as long as
+/// it finds nothing, and a contract may ask for far more than there are.
+pub(super) const AT_ONCE: usize = 8;
+
+/// What Quint prints before the name of an invariant that a run breaks.
+const BROKE: &str = "❌";
+
 /// The ways to start Quint, the one to try first before the other: the
 /// human's own, or the one npm has.
-const QUINTS: [Start<'_>; 2] = [
+pub(super) const QUINTS: [Start<'_>; 2] = [
     Start {
         program: "quint",
         before: &[],
@@ -60,9 +68,8 @@ pub struct Modelled {
     /// The contract, as `show_contract` names it.
     pub contract: String,
     searched: Vec<Searched>,
-    /// What was found of each `val` of its own specification, by the
-    /// property it says.
-    vals: Vec<(String, ValRan)>,
+    /// What was found of the `val`s of its own specification.
+    vals: OfVals,
     pub wrote: Vec<Wrote>,
     /// The traces of an earlier run of the model that this one did not
     /// make again, and their checks, deleted.
@@ -86,7 +93,7 @@ impl Modelled {
     #[must_use]
     pub fn breaks(&self) -> bool {
         self.searched.iter().any(|searched| searched.breaks)
-            || self.vals.iter().any(|(_, ran)| ran.breaks)
+            || self.vals.ran.iter().any(|ran| ran.breaks)
     }
 
     /// The first trace in which a property does not hold, as `show_trace`
@@ -167,7 +174,7 @@ impl Modelled {
         Self {
             contract: name.to_owned(),
             searched: Vec::new(),
-            vals: Vec::new(),
+            vals: OfVals::default(),
             wrote: Vec::new(),
             gone: Vec::new(),
         }
@@ -179,15 +186,54 @@ impl Modelled {
         mut self,
         project: &Project,
         own: &OfModel,
-        vals: Vec<(String, Looked)>,
+        vals: Vec<Looked>,
     ) -> Result<Self, Refused> {
         let kept = kept(project, own, &vals)?;
         self.wrote.extend(kept.wrote);
         self.gone.extend(kept.gone);
-        self.vals = (vals.into_iter())
-            .map(|(id, looked)| (id, looked.ran))
-            .collect();
+        let properties = own.said.properties.iter();
+        let modules = own.said.modules().into_iter();
+        self.vals = OfVals {
+            properties: properties
+                .map(|(id, val)| (id.clone(), val.clone()))
+                .collect(),
+            modules: modules
+                .map(|module| Module {
+                    name: module.name.to_owned(),
+                    says: module.scene.map(|scene| scene.says().to_owned()),
+                })
+                .collect(),
+            ran: vals.into_iter().map(|looked| looked.ran).collect(),
+        };
         Ok(self)
+    }
+}
+
+/// What was found of the `val`s of a contract's own specification: of
+/// each, in each module that was run.
+#[derive(Debug, Default)]
+struct OfVals {
+    /// Each property with its `val`.
+    properties: Vec<(String, String)>,
+    /// The main module, then the scenes.
+    modules: Vec<Module>,
+    ran: Vec<ValRan>,
+}
+
+#[derive(Debug)]
+struct Module {
+    name: String,
+    /// What happens in it, of a scene.
+    says: Option<String>,
+}
+
+impl OfVals {
+    /// What was found of `val` in the module at `nth`.
+    fn of(&self, nth: usize, val: &str) -> Option<&ValRan> {
+        // The main module's is of no scene.
+        let scene = (nth > 0).then(|| self.modules[nth].name.as_str());
+        let mut ran = self.ran.iter();
+        ran.find(|ran| ran.val == val && ran.scene.as_deref() == scene)
     }
 }
 
@@ -199,12 +245,37 @@ pub(super) struct Looked {
     run: Option<String>,
 }
 
+/// A search of the `val`s of a specification in one of its modules.
+enum Look<'v> {
+    /// For a run that breaks any of `vals`, which tells that none
+    /// breaks with one run of Quint, where each alone takes as long.
+    Together {
+        module: usize,
+        vals: Vec<&'v str>,
+        /// How many searches of the module came before it.
+        nth: usize,
+    },
+    /// For the shortest run that breaks `val`, from the one a search of
+    /// several found, if one did.
+    Alone {
+        module: usize,
+        val: &'v str,
+        from: Option<Itf>,
+    },
+}
+
+/// The run that breaks `val` in a module, if there is one.
+struct Broke<'v> {
+    module: usize,
+    val: &'v str,
+    run: Option<Itf>,
+}
+
 /// Tries each `val` that the contract `of` names a property by, in the
-/// specification it has of its own.
-pub(super) fn vals_by(
-    of: &OfModel,
-    simulates: &Simulates<'_>,
-) -> Result<Vec<(String, Looked)>, Refused> {
+/// specification it has of its own: in its main module, and in each
+/// scene, so that what breaks a property in one is found beside what
+/// breaks it in another.
+pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Looked>, Refused> {
     let file = &of.said.file;
     let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
     if of.said.properties.is_empty() {
@@ -214,44 +285,223 @@ pub(super) fn vals_by(
             ],
         });
     }
-    let sum = ValRan::sum(&files.all, &of.said.main);
-    let runs = Runs {
-        file,
-        main: &of.said.main,
-    };
+    let modules = of.said.modules();
+    // Two properties may be one `val`.
+    let mut vals: Vec<&str> = Vec::new();
+    for val in of.said.properties.values() {
+        if !vals.contains(&val.as_str()) {
+            vals.push(val);
+        }
+    }
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
     let within = files.copied(&scratch.0);
     let within = within.map_err(|error| not_tried(error.to_string()))?;
-    let look = |val: &str| -> Result<Looked, String> {
-        let found = shortest(runs, val, &within, simulates)?;
-        Ok(Looked {
-            ran: ValRan {
-                val: val.to_owned(),
-                of: sum.clone(),
-                breaks: found.is_some(),
-                tried: Tried::ASKED,
-                steps: found.as_ref().map_or_else(Vec::new, Itf::walk),
-                itf: (found.as_ref()).map(|_| ValRan::kept_as(&of.said.main, val)),
-            },
-            run: found.as_ref().map(Itf::kept),
-        })
+    let runs = |module: usize| Runs {
+        file,
+        main: modules[module].name,
     };
-    // Two properties may be one `val`.
-    let vals: BTreeSet<&String> = of.said.properties.values().collect();
-    let found = std::thread::scope(|scope| {
-        let looking = vals.iter().map(|val| scope.spawn(|| look(val)));
-        let looking: Vec<_> = looking.collect();
-        let found = looking.into_iter().map(|looking| {
-            let found = looking.join();
-            found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        });
-        found.collect::<Result<Vec<_>, _>>()
+    let look = |look| searched(look, &runs, &within, simulates);
+    let first = (0..modules.len()).map(|module| Look::Together {
+        module,
+        vals: vals.clone(),
+        nth: 0,
     });
-    let found = found.map_err(not_tried)?;
-    let of_val = |val: &String| found.iter().find(|one| one.ran.val == *val).cloned();
-    let ran = of.said.properties.iter();
-    let ran = ran.filter_map(|(id, val)| Some((id.clone(), of_val(val)?)));
-    Ok(ran.collect())
+    let mut found = pooled(first.collect(), AT_ONCE, &look).map_err(not_tried)?;
+    let mut looked = Vec::new();
+    for (nth, module) in modules.iter().enumerate() {
+        let sum = ValRan::sum(&files.all, module.name);
+        for val in &vals {
+            let mut at = found.iter();
+            let at = at.position(|broke| broke.module == nth && broke.val == *val);
+            let run = at.and_then(|at| found.swap_remove(at).run);
+            looked.push(Looked {
+                ran: ValRan {
+                    val: (*val).to_owned(),
+                    scene: module.kept().map(str::to_owned),
+                    of: sum.clone(),
+                    breaks: run.is_some(),
+                    tried: Tried::ASKED,
+                    steps: run.as_ref().map_or_else(Vec::new, Itf::walk),
+                    itf: run.as_ref().map(|_| ValRan::kept_as(module.name, val)),
+                },
+                run: run.as_ref().map(Itf::kept),
+            });
+        }
+    }
+    Ok(looked)
+}
+
+fn searched<'v>(
+    look: Look<'v>,
+    runs: &dyn Fn(usize) -> Runs<'v>,
+    within: &Path,
+    simulates: &Simulates<'_>,
+) -> Result<Done<Look<'v>, Broke<'v>>, String> {
+    match look {
+        Look::Alone { module, val, from } => {
+            let run = shortest(runs(module), val, from, within, simulates)?;
+            Ok(Done::found(Broke { module, val, run }))
+        }
+        Look::Together { module, vals, nth } => {
+            together(runs(module), module, vals, nth, within, simulates)
+        }
+    }
+}
+
+/// Looks for a run of `of`, the module at `module`, that breaks any of
+/// `vals`. With none, each holds. With one, Quint prints which it
+/// breaks: those are searched alone from that run, which is the first
+/// that breaks them, and the rest together again. Where what it prints
+/// names none of them, each is searched alone, as if never together.
+fn together<'v>(
+    of: Runs<'_>,
+    module: usize,
+    vals: Vec<&'v str>,
+    nth: usize,
+    within: &Path,
+    simulates: &Simulates<'_>,
+) -> Result<Done<Look<'v>, Broke<'v>>, String> {
+    let alone = |val, from| Look::Alone { module, val, from };
+    if let [val] = vals[..] {
+        return Ok(Done::next(vec![alone(val, None)]));
+    }
+    let out = format!("{}.together.{nth}.itf.json", of.main);
+    let (ended, text) = asked(of, &vals, STEPS, &out, within, simulates)?;
+    if !read(&text)?.breaks() {
+        let held = vals.into_iter().map(|val| Broke {
+            module,
+            val,
+            run: None,
+        });
+        return Ok(Done {
+            next: Vec::new(),
+            found: held.collect(),
+        });
+    }
+    let named: Vec<&str> = ended
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(BROKE))
+        .map(str::trim)
+        .collect();
+    let (broke, rest): (Vec<&str>, Vec<&str>) = vals.iter().partition(|val| named.contains(*val));
+    if broke.is_empty() {
+        let each = rest.into_iter().map(|val| alone(val, None));
+        return Ok(Done::next(each.collect()));
+    }
+    let mut next = Vec::new();
+    for val in broke {
+        next.push(alone(val, Some(read(&text)?)));
+    }
+    if !rest.is_empty() {
+        next.push(Look::Together {
+            module,
+            vals: rest,
+            nth: nth + 1,
+        });
+    }
+    Ok(Done::next(next))
+}
+
+/// What a job of [`pooled`] came to: what it found, and the jobs that
+/// are to be done after it.
+pub(super) struct Done<J, R> {
+    pub next: Vec<J>,
+    pub found: Vec<R>,
+}
+
+impl<J, R> Done<J, R> {
+    pub(super) fn found(one: R) -> Self {
+        Self {
+            next: Vec::new(),
+            found: vec![one],
+        }
+    }
+
+    pub(super) fn next(next: Vec<J>) -> Self {
+        Self {
+            next,
+            found: Vec::new(),
+        }
+    }
+}
+
+/// The jobs that wait, and what those done found.
+struct Queue<J, R> {
+    waiting: VecDeque<J>,
+    /// How many are being done, each of which may ask for more.
+    doing: usize,
+    found: Vec<R>,
+    failed: Option<String>,
+    panicked: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// Does the jobs `first`, and those each asks for once it is done, on
+/// `at_once` threads, and answers all that they found, in no order. The
+/// first that fails ends it, once those being done are done.
+pub(super) fn pooled<J: Send, R: Send>(
+    first: Vec<J>,
+    at_once: usize,
+    work: &(dyn Fn(J) -> Result<Done<J, R>, String> + Sync),
+) -> Result<Vec<R>, String> {
+    let queue = Mutex::new(Queue {
+        waiting: first.into(),
+        doing: 0,
+        found: Vec::new(),
+        failed: None,
+        panicked: None,
+    });
+    let changed = Condvar::new();
+    let locked = || queue.lock().unwrap_or_else(PoisonError::into_inner);
+    let worker = || {
+        loop {
+            let job = {
+                let mut queue = locked();
+                loop {
+                    if queue.failed.is_some() || queue.panicked.is_some() {
+                        return;
+                    }
+                    if let Some(job) = queue.waiting.pop_front() {
+                        queue.doing += 1;
+                        break job;
+                    }
+                    if queue.doing == 0 {
+                        return;
+                    }
+                    queue = changed.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job)));
+            let mut queue = locked();
+            queue.doing -= 1;
+            match done {
+                Ok(Ok(done)) => {
+                    queue.waiting.extend(done.next);
+                    queue.found.extend(done.found);
+                }
+                Ok(Err(why)) => {
+                    queue.failed.get_or_insert(why);
+                }
+                Err(panic) => {
+                    queue.panicked.get_or_insert(panic);
+                }
+            }
+            drop(queue);
+            changed.notify_all();
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(worker);
+        }
+    });
+    let queue = queue.into_inner().unwrap_or_else(PoisonError::into_inner);
+    if let Some(panic) = queue.panicked {
+        std::panic::resume_unwind(panic);
+    }
+    match queue.failed {
+        Some(why) => Err(why),
+        None => Ok(queue.found),
+    }
 }
 
 /// What keeping what was found of the `val`s wrote, and the runs of an
@@ -264,22 +514,11 @@ pub(super) struct Kept {
 /// Keeps `vals` in the folder of the contract `of`: what was found of
 /// each, and the run that breaks it. A run kept before that none of
 /// `vals` is of now is deleted.
-pub(super) fn kept(
-    project: &Project,
-    of: &OfModel,
-    vals: &[(String, Looked)],
-) -> Result<Kept, Refused> {
+pub(super) fn kept(project: &Project, of: &OfModel, vals: &[Looked]) -> Result<Kept, Refused> {
     let home = of.home.folder();
     let _lock = write::lock(&home).map_err(super::io(project, &home))?;
-    // Two properties may be one `val`.
-    let mut all: Vec<&Looked> = Vec::new();
-    for (_, looked) in vals {
-        if all.iter().all(|one| one.ran.val != looked.ran.val) {
-            all.push(looked);
-        }
-    }
     let folder = val_runs_of(&home);
-    let runs = all.iter().filter_map(|one| {
+    let runs = vals.iter().filter_map(|one| {
         let file = folder.join(format!("{}{VAL_RUN}", one.ran.itf.as_ref()?));
         Some((file, one.run.as_ref()?))
     });
@@ -289,7 +528,7 @@ pub(super) fn kept(
         .filter(|before| runs.iter().all(|(file, _)| file != before))
         .collect();
     let gone = super::deleted(project, &gone)?;
-    let found: Vec<ValRan> = all.iter().map(|one| one.ran.clone()).collect();
+    let found: Vec<ValRan> = vals.iter().map(|one| one.ran.clone()).collect();
     let found = vals_written(&found);
     let texts = std::iter::once((vals_of(&home), &found)).chain(runs);
     let mut wrote = Vec::new();
@@ -383,18 +622,20 @@ pub(super) fn tried_by(
         file_of(project, &traces, &search.target())?;
     }
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
-    let look = |search: &Search<'_>| looked(search, &of.home.stem, &scratch.0, simulates);
     let look_at = |searches: &[Search<'_>]| {
-        std::thread::scope(|scope| {
-            let looking = searches.iter().map(|search| scope.spawn(|| look(search)));
-            let looking: Vec<_> = looking.collect();
-            let found = looking.into_iter().map(|looking| {
-                let found = looking.join();
-                found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            });
-            found.collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(not_tried)
+        let look = |nth: usize| {
+            let found = looked(&searches[nth], &of.home.stem, &scratch.0, simulates)?;
+            Ok(Done::found((nth, found)))
+        };
+        let first = (0..searches.len()).collect();
+        let mut found = pooled(first, AT_ONCE, &look).map_err(not_tried)?;
+        found.sort_by_key(|(nth, _)| *nth);
+        Ok::<_, Refused>(
+            found
+                .into_iter()
+                .map(|(_, found)| found)
+                .collect::<Vec<_>>(),
+        )
     };
     let found = look_at(&alone)?;
     let broke = |property: &str| {
@@ -423,9 +664,15 @@ fn looked(
     };
     files().map_err(|error| format!("{}: {error}", within.display()))?;
     let run = |finds: Finds| {
-        shortest(Runs::INSTANCE, search.invariant(finds), &within, simulates)?
-            .map(|itf| search.run(contract, finds, &itf))
-            .transpose()
+        shortest(
+            Runs::INSTANCE,
+            search.invariant(finds),
+            None,
+            &within,
+            simulates,
+        )?
+        .map(|itf| search.run(contract, finds, &itf))
+        .transpose()
     };
     Ok(match run(Finds::Break)? {
         Some(text) => Found::Break(text),
@@ -434,31 +681,54 @@ fn looked(
 }
 
 /// A run that is what is looked for, if there is one: the first one
-/// found, then one of fewer steps for as long as there is one, as a
-/// random run wanders, and a person is to read it.
+/// found, which is `from` where a search of several found it, then one
+/// of fewer steps for as long as there is one, as a random run wanders,
+/// and a person is to read it.
 fn shortest(
     of: Runs<'_>,
     invariant: &str,
+    from: Option<Itf>,
     within: &Path,
     simulates: &Simulates<'_>,
 ) -> Result<Option<Itf>, String> {
-    let mut found = None;
-    let mut steps = STEPS;
+    // Fewer each time, whatever the simulator answers.
+    let fewer = |itf: &Itf, steps: usize| itf.steps().min(steps).saturating_sub(1);
+    let mut steps = from.as_ref().map_or(STEPS, |itf| fewer(itf, STEPS));
+    let mut found = from;
     while steps > 0 {
-        let out = format!("{invariant}-{steps}.itf.json");
-        let ended = simulates(within, &asks(of, invariant, steps, &out))
-            .map_err(|error| format!("Quint does not start: {error}"))?;
-        let text = std::fs::read_to_string(within.join(&out)).map_err(|_| ended)?;
-        let itf =
-            Itf::read(&text).map_err(|error| format!("Quint's run does not read: {error}"))?;
+        let out = format!("{}.{invariant}-{steps}.itf.json", of.main);
+        let (_, text) = asked(of, &[invariant], steps, &out, within, simulates)?;
+        let itf = read(&text)?;
         if !itf.breaks() {
             break;
         }
-        // Fewer each time, whatever the simulator answers.
-        steps = itf.steps().min(steps).saturating_sub(1);
+        steps = fewer(&itf, steps);
         found = Some(itf);
     }
     Ok(found)
+}
+
+/// Asks the simulator for a run of up to `steps` steps of `of` that
+/// breaks one of `invariants`, and answers how it ended and the run it
+/// wrote to `out`.
+fn asked(
+    of: Runs<'_>,
+    invariants: &[&str],
+    steps: usize,
+    out: &str,
+    within: &Path,
+    simulates: &Simulates<'_>,
+) -> Result<(String, String), String> {
+    let ended = simulates(within, &asks(of, invariants, steps, out))
+        .map_err(|error| format!("Quint does not start: {error}"))?;
+    match std::fs::read_to_string(within.join(out)) {
+        Ok(text) => Ok((ended, text)),
+        Err(_) => Err(ended),
+    }
+}
+
+fn read(text: &str) -> Result<Itf, String> {
+    Itf::read(text).map_err(|error| format!("Quint's run does not read: {error}"))
 }
 
 /// Writes the runs found as traces, each only if it changes, and tells
@@ -513,7 +783,7 @@ fn written(
     Ok(Modelled {
         contract: of.name.clone(),
         searched,
-        vals: Vec::new(),
+        vals: OfVals::default(),
         wrote,
         gone,
     })
@@ -616,7 +886,7 @@ impl<'s> Quint<'s> {
     }
 
     /// How it ended, and what it printed.
-    fn ended(&self, output: &Output) -> String {
+    pub(super) fn ended(&self, output: &Output) -> String {
         let said = [&output.stdout, &output.stderr]
             .map(|said| String::from_utf8_lossy(said).trim().to_owned())
             .join("\n");
@@ -733,43 +1003,7 @@ impl fmt::Display for Modelled {
                 None => writeln!(f, ", and no run in which it happened and was answered")?,
             }
         }
-        let width = self.vals.iter().map(|(id, ran)| id.len() + ran.val.len());
-        let width = width.max().unwrap_or(0) + 3;
-        for (id, ran) in &self.vals {
-            let name = format!("{id} ({})", ran.val);
-            write!(f, "  {name:width$}  ")?;
-            if ran.breaks {
-                let steps = ran.steps.len().saturating_sub(1);
-                let s = if steps == 1 { "" } else { "s" };
-                writeln!(f, "breaks, in {steps} step{s}")?;
-                for (nth, step) in ran.steps.iter().enumerate().skip(1) {
-                    writeln!(f, "    {nth}. {step}")?;
-                }
-            } else {
-                writeln!(f, "no break found in {}", ran.tried)?;
-            }
-        }
-        for (id, ran) in &self.vals {
-            let steps = ran.steps.iter().enumerate().skip(1);
-            let unnamed = steps.filter(|(_, step)| !step.is_named());
-            let unnamed: Vec<String> = unnamed.map(|(nth, _)| nth.to_string()).collect();
-            if unnamed.is_empty() {
-                continue;
-            }
-            let (s, has) = if unnamed.len() == 1 {
-                ("", "has")
-            } else {
-                ("s", "have")
-            };
-            writeln!(
-                f,
-                "warning: {id} ({}): step{s} {} {has} no action name, so what plays the run in \
-                 the code cannot tell what to do there. Quint names no action that is an `any \
-                 {{ … }}` itself: make each of its branches an action of its own name.",
-                ran.val,
-                unnamed.join(", ")
-            )?;
-        }
+        self.vals.fmt(f)?;
         for wrote in &self.wrote {
             writeln!(f, "{wrote}")?;
         }
@@ -784,5 +1018,130 @@ impl fmt::Display for Modelled {
             "The model is made from the contract alone and shows nothing of the code, so no \
              evidence was written."
         )
+    }
+}
+
+/// The steps of the run `ran` that breaks a `val`, each on a line of
+/// its own after `indent`.
+fn walked(f: &mut fmt::Formatter<'_>, ran: &ValRan, indent: &str) -> fmt::Result {
+    for (nth, step) in ran.steps.iter().enumerate().skip(1) {
+        writeln!(f, "{indent}{nth}. {step}")?;
+    }
+    Ok(())
+}
+
+/// In how many steps `ran` breaks its `val`.
+fn in_steps(ran: &ValRan) -> String {
+    let steps = ran.steps.len().saturating_sub(1);
+    let s = if steps == 1 { "" } else { "s" };
+    format!("breaks, in {steps} step{s}")
+}
+
+impl fmt::Display for OfVals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let named = |(id, val): &(String, String)| format!("{id} ({val})");
+        let width = self.properties.iter().map(|one| named(one).len());
+        let width = width.max().unwrap_or(0);
+        if self.modules.len() > 1 {
+            self.by_scene(f, width)?;
+        } else {
+            for property in &self.properties {
+                let Some(ran) = self.of(0, &property.1) else {
+                    continue;
+                };
+                write!(f, "  {:width$}  ", named(property))?;
+                if ran.breaks {
+                    writeln!(f, "{}", in_steps(ran))?;
+                    walked(f, ran, "    ")?;
+                } else {
+                    writeln!(f, "no break found in {}", ran.tried)?;
+                }
+            }
+        }
+        for property in &self.properties {
+            for (nth, module) in self.modules.iter().enumerate() {
+                let Some(ran) = self.of(nth, &property.1) else {
+                    continue;
+                };
+                let steps = ran.steps.iter().enumerate().skip(1);
+                let unnamed = steps.filter(|(_, step)| !step.is_named());
+                let unnamed: Vec<String> = unnamed.map(|(nth, _)| nth.to_string()).collect();
+                if unnamed.is_empty() {
+                    continue;
+                }
+                let (s, has) = if unnamed.len() == 1 {
+                    ("", "has")
+                } else {
+                    ("s", "have")
+                };
+                let within = if self.modules.len() > 1 {
+                    format!(" in {}", module.name)
+                } else {
+                    String::new()
+                };
+                writeln!(
+                    f,
+                    "warning: {}{within}: step{s} {} {has} no action name, so what plays the \
+                     run in the code cannot tell what to do there. Quint names no action that \
+                     is an `any {{ … }}` itself: make each of its branches an action of its \
+                     own name.",
+                    named(property),
+                    unnamed.join(", ")
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl OfVals {
+    /// Of a contract with scenes: each property with the modules it
+    /// breaks in, then each module with the runs that break one in it.
+    fn by_scene(&self, f: &mut fmt::Formatter<'_>, width: usize) -> fmt::Result {
+        let all = self.modules.len();
+        for (id, val) in &self.properties {
+            let ran = (0..all).filter_map(|nth| Some((nth, self.of(nth, val)?)));
+            let (broke, held): (Vec<_>, Vec<_>) = ran.partition(|(_, ran)| ran.breaks);
+            write!(f, "  {:width$}  ", format!("{id} ({val})"))?;
+            if let Some((_, ran)) = held.first().filter(|_| broke.is_empty()) {
+                writeln!(f, "no break found in {all} modules, each {}", ran.tried)?;
+            } else {
+                let names = broke
+                    .iter()
+                    .map(|(nth, _)| self.modules[*nth].name.as_str());
+                let names: Vec<&str> = names.collect();
+                writeln!(
+                    f,
+                    "breaks in {} of {all}: {}",
+                    names.len(),
+                    names.join(", ")
+                )?;
+            }
+        }
+        for (nth, module) in self.modules.iter().enumerate() {
+            let broke = self.properties.iter().filter_map(|property| {
+                let ran = self.of(nth, &property.1)?;
+                ran.breaks.then_some((property, ran))
+            });
+            let broke: Vec<_> = broke.collect();
+            if broke.is_empty() {
+                continue;
+            }
+            match &module.says {
+                None => writeln!(f, "  in {}, the main module:", module.name)?,
+                Some(says) if *says == module.name => writeln!(f, "  in {}:", module.name)?,
+                Some(says) => writeln!(f, "  in {}: {says}", module.name)?,
+            }
+            for ((id, val), ran) in broke {
+                writeln!(
+                    f,
+                    "    {:width$}  {}",
+                    format!("{id} ({val})"),
+                    in_steps(ran)
+                )?;
+                walked(f, ran, "      ")?;
+            }
+        }
+        Ok(())
     }
 }

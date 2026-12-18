@@ -144,6 +144,7 @@ impl Declared {
             said: ModelSaid {
                 file: LIBRARY.0.to_owned(),
                 main: INSTANCE.1.to_owned(),
+                scenes: Vec::new(),
                 properties: properties
                     .filter_map(|one| Some((one.id.clone(), val(&one.id)?.to_owned())))
                     .collect(),
