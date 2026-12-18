@@ -33,7 +33,7 @@ pub struct Object {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Held {
-    /// A variable, or a field as `Visit.orders`.
+    /// A variable, or a field as `Cart.items`.
     pub name: String,
     #[serde(rename = "is")]
     pub typed: String,
