@@ -656,25 +656,26 @@ function centerCard(id, r, op) {
   ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${driftBadge(id, r.w)}</g>`}</g>`;
 }
 
+// The mark that closes the open box `id`, on the top right corner of its
+// edge `r`, where the box's card has its mark to open it. The mark sits
+// on the edge, over nothing drawn inside, and is drawn no smaller than a
+// finger finds it however far the drawing is zoomed out: of edges that
+// stand close inside one another, each mark is `aside` of the one around
+// it by as many marks, so that none is over another.
+function shut(id, r, aside = 0) {
+  if (anim || view.stack.indexOf(id) <= 0) return "";
+  const name = esc(node(id).name);
+  return `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" tabindex="0" aria-label="Close ${name}"><title>Close ${name}</title><g transform="translate(${-38 * aside},0)"><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g></g>`;
+}
+
 // The edge of a box opened, with its name, around the level inside it,
-// and on its top right corner, where the box's card has its mark to open
-// it, the mark that closes it. The mark sits on the edge, over nothing
-// drawn inside, and is drawn no smaller than a finger finds it however
-// far the drawing is zoomed out.
+// and the mark that closes it.
 function boundary(id, r, op) {
   const n = node(id);
-  const shut =
-    !anim && view.stack.indexOf(id) > 0
-      ? `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" tabindex="0" aria-label="Close ${esc(n.name)}"><title>Close ${esc(n.name)}</title><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g>`
-      : "";
-  // Its edge in its place's colour, with the place's name after its own.
-  const place = placeOf(id);
-  const runs = place
-    ? `<tspan dx="10" font-size="11.5" font-weight="600" fill="${tint(id)}">${esc(places[place].name)}</tspan>`
-    : "";
+  // Its edge in its place's colour.
   const on = view.sel === id;
   return `<g class="region" data-region="${esc(id)}" opacity="${op}"><rect class="ground" ${pressable(n.name, on)} x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="color-mix(in srgb, var(--accent) ${on ? 9 : 4}%, transparent)" stroke="${on ? "var(--accent)" : (tint(id) ?? "var(--accent)")}" stroke-width="${on ? 2.6 : 1.6}" ${on ? "" : 'stroke-dasharray="7 5"'}/>
-  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${esc(n.name)}${runs}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut}</g>`;
+  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${says(id)}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut(id, r)}</g>`;
 }
 
 const cv = document.getElementById("cv");
@@ -842,6 +843,9 @@ function withAll(g) {
   return { g: { ...g, r, wires: wiresOf(g.id, { ...r, ...g.frames }, g.mark) }, added };
 }
 
+// The states the open contract touches that the map has, by id.
+const kept = () => [...new Set(view.pull?.targets.filter((target) => target.kind === "state").map((target) => target.id))].filter((id) => states[id]);
+
 // The level `g` as the contract open arranges it.
 function pulledIn(level, still) {
   const { g, added } = view.pull.stays ? { g: level, added: new Set() } : withAll(level);
@@ -850,7 +854,15 @@ function pulledIn(level, still) {
   const ids = new Set(seats.flatMap((seat) => [...seat.cards, ...seat.ends]));
   const own = (view.pull.own && seatIn(view.pull.own, g.r, g.id).cards[0]) ?? [...ids][0];
   if (!own) return still;
-  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.map((seat) => seat.line).filter(Boolean)) };
+  // The boxes each card is inside of, of those open, as the level draws
+  // their edges, how wide each box's name is, and how many states stand
+  // under each card.
+  const open = chain(g.id);
+  const inside = new Map([...ids].map((id) => [id, chain(id).slice(0, -1).filter((at) => open.includes(at))]));
+  const wide = new Map([...inside.values()].flat().map((id) => [id, saysWide(id)]));
+  const rows = new Map();
+  for (const id of kept()) if (g.r[states[id].node]) rows.set(states[id].node, (rows.get(states[id].node) ?? 0) + 1);
+  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.map((seat) => seat.line).filter(Boolean)), inside, wide, rows };
   // Who writes each state it touches, of the cards it is on.
   const writes = new Map();
   for (const { kind, id } of view.pull.targets)
@@ -861,8 +873,23 @@ function pulledIn(level, still) {
   return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes: [...writes.values()] };
 }
 
-// The area of an arrangement, under its cards: its edge, what is written
-// over its columns, and the places its cards left.
+// What a box says along its upper edge, wherever its edge is drawn: its
+// name, and after it, in the place's colour, the place it runs in.
+function says(id) {
+  const place = placeOf(id);
+  return `${esc(node(id).name)}${place ? `<tspan dx="10" font-size="11.5" font-weight="600" fill="${tint(id)}">${esc(places[place].name)}</tspan>` : ""}`;
+}
+// How wide that is, in a contract's area.
+const saysWide = (id) => 0.9 * textWidth(node(id).name) + (placeOf(id) ? 10 + 0.8 * textWidth(places[placeOf(id)].name) : 0);
+// The edge of a box in a contract's area, around the cards taken there
+// that are inside it: as the edge of the box opened, which it closes as
+// that one does.
+const heldIn = (q) =>
+  `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14" fill="color-mix(in srgb, var(--accent) 4%, transparent)" stroke="${tint(q.id) ?? "var(--accent)"}" stroke-width="1.3" stroke-dasharray="7 5"/><text x="${q.x + 14}" y="${q.y + 21}" font-size="13" font-weight="700" fill="var(--accent)">${says(q.id)}</text>${shut(q.id, q, q.deep)}`;
+
+// The area of an arrangement, under its cards: its edge, those of the
+// boxes its cards are inside of, what is written over its columns, and
+// the places its cards left.
 function areaUnder(p, op) {
   if (!p.taken || !p.edge || op <= 0) return "";
   const { edge } = p;
@@ -871,7 +898,7 @@ function areaUnder(p, op) {
       (q) =>
         `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="4 5" opacity=".6"/>`,
     )
-    .join("")}${p.labels
+    .join("")}${(p.boxes ?? []).map(heldIn).join("")}${p.labels
     .map((l) =>
       l.own
         ? `<text class="mono" x="${l.x}" y="${l.y}" font-size="12.5" font-weight="600" fill="var(--accent)">${esc(l.says)}</text>`
@@ -1019,8 +1046,8 @@ function under(g, hot, pointing) {
     out.push(`<g class="${cls}"${data} transform="translate(${r.x + 12},${r.y + r.h - 5 + n * 24})"><rect width="${w}" height="20" rx="${cls.startsWith("inner") ? 5 : 10}"/><text x="${w / 2}" y="14" text-anchor="middle" font-size="11.5">${esc(text)}</text></g>`);
   };
   const on = new Set(pointing.filter((target) => target.kind === "state").map((target) => target.id));
-  for (const id of new Set(view.pull?.targets.filter((target) => target.kind === "state").map((target) => target.id)))
-    if (states[id]) tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`共有状態 ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
+  for (const id of kept())
+    tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`共有状態 ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
   const names = new Map();
   for (const seat of hot) if (seat.inside) names.set(`${seat.cards[0]}|${seat.inside}`, [seat.cards[0], seat.inside]);
   for (const [card, name] of names.values()) tag(card, `└ ${name}`, "inner");

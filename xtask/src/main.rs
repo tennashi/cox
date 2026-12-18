@@ -85,6 +85,9 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     .run()?;
     lint_tests::run(&workspace_root())?;
     cmd!(sh, "cargo test --workspace").run()?;
+    cmd!(sh, "node --test crates/cox/tests/plugins/")
+        .run()
+        .context("the tests of the pages failed; they need Node.js")?;
     cmd!(sh, "cargo deny check")
         .run()
         .context("cargo-deny failed; if it is not installed, run `cargo xtask setup`")?;
