@@ -24,6 +24,8 @@ pub fn run(data: Option<&Path>) -> ExitCode {
         crate::storage::keep_in(data);
     }
     crate::logs::init(crate::storage::path(crate::storage::Kept::Logs).as_deref());
+    // After `data` is taken from the folder coxd was started in.
+    crate::process::run_in_root();
     crate::scratch::sweep();
     match environment {
         crate::login::Started::AsItIs => {}

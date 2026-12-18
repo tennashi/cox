@@ -22,6 +22,17 @@ pub use cox_git::git::output;
 /// How long what a stopped program wrote has to arrive.
 const LINGERS: Duration = Duration::from_secs(1);
 
+/// Has the process run in `/` from now on, in place of the folder it was
+/// started in, which may be taken away while Cox runs, as the worktree of
+/// a chat that started it is: a program started in a folder that is gone,
+/// as Node is, ends at once. A path given from the folder Cox was started
+/// in is to be made absolute before.
+pub fn run_in_root() {
+    if let Err(error) = std::env::set_current_dir("/") {
+        tracing::warn!("Cox goes on in the folder it was started in: {error}");
+    }
+}
+
 /// Marks every file Cox has open to close when a program starts, so the
 /// program started next, the agent or a terminal's, gets none of them.
 /// Rust opens its files that way already, but CEF opens the stage's

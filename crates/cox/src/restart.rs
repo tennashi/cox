@@ -134,20 +134,25 @@ impl Program {
 
 /// The builds the window knows of: coxd's version, and the version of
 /// the build installed over the window's since it started, if one was.
+/// And the command line that starts the window again as it is.
 struct Builds {
     coxd: Version,
     installed: Option<Version>,
+    args: Vec<String>,
 }
 
 impl Global for Builds {}
 
-/// Keeps that coxd is of `coxd`'s version, and looks from now on whether
-/// a build is installed over the window's.
-pub fn watch(coxd: Version, cx: &mut App) {
+/// Keeps that coxd is of `coxd`'s version, and that `args` start the
+/// window again as it is, with its paths absolute (see
+/// [`crate::app::Settings::args`]), and looks from now on whether a build
+/// is installed over the window's.
+pub fn watch(coxd: Version, args: Vec<String>, cx: &mut App) {
     let started = Program::now();
     cx.set_global(Builds {
         coxd,
         installed: None,
+        args,
     });
     cx.spawn(async move |cx| {
         let mut seen = started;
@@ -209,15 +214,16 @@ pub fn print_version() {
 }
 
 /// Starts the window again as `how` says, from the program installed
-/// where this one's is, with the command line this one had, once this
-/// one has quit, which it does.
+/// where this one's is, with the command line this one had, its paths
+/// absolute, once this one has quit, which it does.
 ///
 /// # Errors
 ///
 /// When the program cannot be started: the window goes on then.
 pub fn restart(how: How, cx: &mut App) -> anyhow::Result<()> {
     let program: PathBuf = std::env::current_exe()?;
-    let args = successor_args(std::env::args().skip(1), how, std::process::id());
+    let args = cx.global::<Builds>().args.clone();
+    let args = successor_args(args, how, std::process::id());
     tracing::info!(
         "restarts as {how:?}: {} {}",
         program.display(),

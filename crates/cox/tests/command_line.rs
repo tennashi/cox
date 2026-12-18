@@ -249,6 +249,51 @@ fn the_daemon_answers_on_the_socket_in_its_data_folder() {
     );
 }
 
+/// The folder the process `pid` runs in, as the system has it.
+fn runs_in(pid: u32) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
+    }
+    let listed = Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+        .output()
+        .unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let folder = listed.lines().find_map(|line| line.strip_prefix('n'));
+    PathBuf::from(folder.unwrap_or_else(|| panic!("lsof names no folder: {listed}")))
+}
+
+#[test]
+fn the_daemon_takes_its_data_folder_from_where_it_started_and_runs_in_the_root() {
+    let folder = folder("cwd");
+    let data = folder.join("data");
+    set(&data, r#"{"phone": false}"#);
+    let started_in = folder.join("in");
+    std::fs::create_dir(&started_in).unwrap();
+    let said = folder.join("coxd.log");
+    let process = cox(&folder, &["--data", "../data", "--daemon"])
+        .env("COX_REGISTRY", NO_REGISTRY)
+        .current_dir(&started_in)
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&said).unwrap())
+        .spawn()
+        .unwrap();
+    let mut daemon = Daemon { process, said };
+
+    waits::until("coxd answers on its socket", || {
+        if let Some(ended) = daemon.process.try_wait().unwrap() {
+            panic!("coxd ended, {ended}, before it answered: {}", daemon.said());
+        }
+        std::os::unix::net::UnixStream::connect(data.join("run/coxd.sock")).is_ok()
+    });
+
+    assert_eq!(
+        runs_in(daemon.process.id()),
+        Path::new("/"),
+        "the folder it was started in can be taken away"
+    );
+}
+
 #[test]
 fn a_second_daemon_on_the_same_data_folder_fails_saying_one_answers() {
     let folder = folder("coxd2");

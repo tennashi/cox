@@ -176,6 +176,38 @@ impl Mode {
 }
 
 impl Settings {
+    /// These with each path given from `here`, the folder Cox was started
+    /// in, made absolute, the agent's program too, so that they say the
+    /// same once Cox runs elsewhere (see [`coxd::process::run_in_root`]),
+    /// to coxd and to the window that restarts this one.
+    #[must_use]
+    pub fn named_from(self, here: &Path) -> Self {
+        Self {
+            home: self.home.map(|home| coxd::storage::named_from(&home, here)),
+            data: self.data.map(|data| coxd::storage::named_from(&data, here)),
+            command: coxd::agents::named_from(&self.command, here),
+            ..self
+        }
+    }
+
+    /// The command line that says these, without what `--after` and
+    /// `--restart-coxd` say, which are of one start.
+    #[must_use]
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec!["--stage".to_owned(), self.stage.clone()];
+        for (option, folder) in [("--home", &self.home), ("--data", &self.data)] {
+            if let Some(folder) = folder {
+                args.push(option.to_owned());
+                args.push(folder.to_string_lossy().into_owned());
+            }
+        }
+        if self.behind {
+            args.push("--behind".to_owned());
+        }
+        args.extend(self.command.iter().cloned());
+        args
+    }
+
     fn parse(args: Vec<String>) -> Self {
         let mut args = args.into_iter().peekable();
         let mut stage = crate::stage::links::ACTIVITY_URL.to_owned();
@@ -261,6 +293,7 @@ pub fn run(settings: Settings) -> ExitCode {
     if let Some(pid) = settings.after {
         crate::restart::wait_for(pid);
     }
+    let args = settings.args();
     let hello = coxd::daemon::wire::Hello::new(settings.home, settings.command, settings.asks);
     let data = settings.data;
     let behind = settings.behind;
@@ -308,7 +341,7 @@ pub fn run(settings: Settings) -> ExitCode {
             cx.set_global(crate::settings::window::AppAgents(agents.clone()));
             serve_browser(&cef, cx);
             crate::busy::watch(cx);
-            crate::restart::watch(coxd, cx);
+            crate::restart::watch(coxd, args, cx);
             quit_when_asked(cx);
             let inspected = cef.clone();
             shut_down_on_quit(cef, cx);
@@ -618,7 +651,7 @@ fn tell_of_chats(_window: WindowHandle<Workspace>, _cx: &mut App) {}
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use coxd::daemon::wire::Asks;
 
@@ -672,6 +705,46 @@ mod tests {
                 asks: Asks::Join,
             })
         );
+    }
+
+    #[test]
+    fn what_is_given_from_the_folder_cox_started_in_is_named_from_it() {
+        let Mode::App(settings) = parse(&[
+            "--home",
+            "chats",
+            "--data",
+            "../cox-data",
+            "--behind",
+            "LOG=1",
+            "./agent",
+            "scenario.json",
+        ]) else {
+            panic!("the app is not started");
+        };
+
+        let named = settings.named_from(Path::new("/work/tree"));
+
+        assert_eq!(named.home, Some(PathBuf::from("/work/tree/chats")));
+        assert_eq!(
+            named.data,
+            Some(PathBuf::from("/work/cox-data")),
+            "which is there once the folder Cox started in is gone"
+        );
+        assert_eq!(
+            named.command,
+            ["LOG=1", "/work/tree/agent", "scenario.json"]
+        );
+        assert_eq!(
+            Mode::parse(named.args()),
+            Mode::App(named),
+            "its command line says the same again"
+        );
+    }
+
+    #[test]
+    fn a_program_found_on_the_path_keeps_its_name() {
+        let named = not_asked().named_from(Path::new("/work/tree"));
+        assert_eq!(named.command, ["node", "agent.mjs"]);
     }
 
     /// The settings the app starts with when given only an agent's
