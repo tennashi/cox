@@ -862,15 +862,16 @@ function pulledIn(level, still) {
   const wide = new Map([...inside.values()].flat().map((id) => [id, saysWide(id)]));
   const rows = new Map();
   for (const id of kept()) if (g.r[states[id].node]) rows.set(states[id].node, (rows.get(states[id].node) ?? 0) + 1);
-  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.map((seat) => seat.line).filter(Boolean)), inside, wide, rows };
   // Who writes each state it touches, of the cards it is on.
-  const writes = new Map();
+  const written = new Map();
   for (const { kind, id } of view.pull.targets)
     for (const { box } of (kind === "state" && states[id]?.writers) || []) {
       const ends = [box && standsFor(box, g.r, g.id), standsFor(states[id].node, g.r, g.id)];
-      if (ends[0] !== ends[1] && ends.every((end) => ids.has(end))) writes.set(ends.join("|"), ends);
+      if (ends[0] !== ends[1] && ends.every((end) => ids.has(end))) written.set(ends.join("|"), ends);
     }
-  return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes: [...writes.values()] };
+  const writes = [...written.values()];
+  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.map((seat) => seat.line).filter(Boolean)), inside, wide, rows, writes };
+  return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes };
 }
 
 // What a box says along its upper edge, wherever its edge is drawn: its
@@ -1117,13 +1118,15 @@ export function draw() {
   const ofChosen = view.sel && !flow ? wires.filter(([x, y]) => x === view.sel || y === view.sel).flat() : [];
   const litNodes = new Set([...lit, ...(view.sel ? [view.sel, ...ofChosen] : [])]);
   const away = pointed ? 0.45 : 1;
-  const dim = (id) =>
-    hotCards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(nA && !nA.has(id) ? FAR : 1, nB && !nB.has(id) ? FAR : 1, t1) * (act ? act.rest(id) : 1);
+  // What an arrangement takes to its area is as clear there as what the
+  // open box's lines reach, and so are the lines of the area's own.
+  const far = (n, id) => (n && !n.has(id) ? lerp(FAR, 1, act?.to.taken?.has(id) ? act.e : 0) : 1);
+  const dim = (id) => (hotCards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(far(nA, id), far(nB, id), t1) * (act ? act.rest(id) : 1));
   const inA = within(gA);
   const inB = gB && within(gB);
   const wireDim = (x, y) => {
     if (isLit(x, y)) return 1;
-    const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? FAR : 1);
+    const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? lerp(FAR, 1, act?.to.own?.has(pairKey(x, y)) ? act.e : 0) : 1);
     return away * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
   };
   // The box opened: its card fades as its edge comes.
