@@ -62,6 +62,8 @@ export function robust(x, property, go) {
     h("h4", "どの操作に対して堅牢か", x.model.unverified.some((one) => one.gap_id) ? h("small", "← G は左の該当箇所へ") : null),
     Object.entries(SIDES).map(([side, said]) => {
       const here = all.filter((one) => one.side === side);
+      // A side with nothing is left out, unless nothing is known at all.
+      if (!here.length && all.length) return null;
       return h(
         `div.blk.b-${side}`,
         h("h5", `${said.glyph} ${said.word}`, h("small", `${here.length}`)),
