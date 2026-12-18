@@ -7,7 +7,8 @@
 //! The contract names texts, and never a line of a page's: where each is
 //! now is looked up here ([`quint`] in the specification, [`grounds`] in
 //! the checkout), and a text that is not there any more is a problem that
-//! [`super::attention`] tells too.
+//! [`super::attention`] tells too, and that refuses a check of the
+//! contract ([`Model::unpaired`]).
 
 mod quint;
 mod said;
@@ -203,12 +204,70 @@ pub struct Source {
     /// Those that name what it does not say.
     #[serde(skip)]
     pub lost: BTreeSet<String>,
+    /// Each thing it does not say, with the pair that names it.
+    #[serde(skip)]
+    pub each: Vec<Phrase>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Line {
     pub n: usize,
     pub text: String,
+}
+
+/// What a contract's own model names that is not there, or is there more
+/// than once: each thing once, with the pair that names it. A check
+/// refuses by it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unpaired {
+    /// The texts of the code.
+    pub code: Vec<Phrase>,
+    /// What of the specification is not as the contract says.
+    pub spec: Vec<Phrase>,
+    /// The nodes, states, places and lines of the Map.
+    pub map: Vec<Phrase>,
+}
+
+impl Model {
+    /// What it names that is not there. A pattern's own model names
+    /// nothing that the contract's author can put right, so it has none.
+    pub(crate) fn unpaired(&self) -> Unpaired {
+        if self.kind == Whose::Library {
+            return Unpaired::default();
+        }
+        let pairs = self.pairs.iter().chain(&self.assumptions);
+        let on_map = pairs.flat_map(|pair| {
+            let missing = pair.map.iter().filter(|on_map| on_map.missing);
+            missing.map(|on_map| on_map.lacking(&pair.id))
+        });
+        Unpaired {
+            code: (self.sources.iter())
+                .flat_map(|source| source.each.clone())
+                .collect(),
+            spec: self.problems.clone(),
+            map: on_map.collect(),
+        }
+    }
+}
+
+impl OnMap {
+    /// That the Map has none of it, which the pair `id` names.
+    fn lacking(&self, id: &str) -> Phrase {
+        let (kind, kind_ja) = match self.kind {
+            "state" => ("state", "状態"),
+            "place" => ("place", "場所"),
+            "line" => ("line", "線"),
+            _ => ("node", "ノード"),
+        };
+        let named = match &self.to {
+            Some(to) => format!("`{}` → `{to}`", self.id),
+            None => format!("`{}`", self.id),
+        };
+        Phrase::new(
+            format!("the Map has no {kind} {named}, for {id}"),
+            format!("Map に{kind_ja} {named} がない（{id}）"),
+        )
+    }
 }
 
 /// What a model is told from, beside what the contract says.
@@ -691,6 +750,8 @@ struct OfCode {
     named: BTreeSet<usize>,
     watch: Vec<Watched>,
     problems: Vec<Phrase>,
+    /// The same, each with the pair that names it.
+    each: Vec<Phrase>,
     of: BTreeSet<String>,
     lost: BTreeSet<String>,
 }
@@ -711,6 +772,7 @@ impl Sources {
                 named: BTreeSet::new(),
                 watch: Vec::new(),
                 problems: Vec::new(),
+                each: Vec::new(),
                 of: BTreeSet::new(),
                 lost: BTreeSet::new(),
             });
@@ -732,8 +794,12 @@ impl Sources {
                 Some(Token::in_line(nth, line, &text[line - 1], from, to))
             }
             Err(why) => {
-                let why = why.says(file, place.has.as_deref().unwrap_or_default());
-                of_code.problems.push(why);
+                let has = place.has.as_deref().unwrap_or_default();
+                of_code.problems.push(why.says(file, has, None));
+                let named = why.says(file, has, Some(pair));
+                if !of_code.each.contains(&named) {
+                    of_code.each.push(named);
+                }
                 of_code.lost.insert(pair.to_owned());
                 None
             }
@@ -745,6 +811,11 @@ impl Sources {
             let (path, text) = match one.read {
                 Ok((path, text)) => (Some(path), text),
                 Err(why) => {
+                    let pairs: Vec<&str> = one.lost.iter().map(String::as_str).collect();
+                    let each = Phrase::new(
+                        format!("{}, for {}", why.en, pairs.join(", ")),
+                        format!("{}（{}）", why.ja, pairs.join("、")),
+                    );
                     return Source {
                         file: one.file,
                         href: None,
@@ -753,6 +824,7 @@ impl Sources {
                         problem: Some(why),
                         of: one.of,
                         lost: one.lost,
+                        each: vec![each],
                     };
                 }
             };
@@ -782,6 +854,7 @@ impl Sources {
                 }),
                 of: one.of,
                 lost: one.lost,
+                each: one.each,
             }
         });
         told.collect()
@@ -798,20 +871,27 @@ enum Lost {
 }
 
 impl Lost {
-    fn says(&self, file: &str, has: &str) -> Phrase {
+    /// Why, in a sentence: with the `pair` that names the text, where each
+    /// is told on its own.
+    fn says(&self, file: &str, has: &str, pair: Option<&str>) -> Phrase {
+        let (of, of_ja) = match pair {
+            Some(id) => (format!(", for {id}"), format!("（{id}）")),
+            None => Default::default(),
+        };
         match self {
             Self::Short(lines) => Phrase::new(
-                format!("{file} has only {lines} lines"),
-                format!("{file} は {lines} 行しかない"),
+                format!("{file} has only {lines} lines{of}"),
+                format!("{file} は {lines} 行しかない{of_ja}"),
             ),
             Self::Gone => Phrase::new(
-                format!("`{has}` is not in {file} any more"),
-                format!("{file} に `{has}` がない"),
+                format!("`{has}` is not in {file} any more{of}"),
+                format!("{file} に `{has}` がない{of_ja}"),
             ),
             Self::Several(times) => Phrase::new(
-                format!("`{has}` is in {file} {times} times: say its lines, as `{file}:22-26`"),
+                format!("`{has}` is in {file} {times} times{of}: say its lines, as `{file}:22-26`"),
                 format!(
-                    "{file} に `{has}` が {times} か所ある。`{file}:22-26` のように行も指定する"
+                    "{file} に `{has}` が {times} か所ある{of_ja}。`{file}:22-26` \
+                     のように行も指定する"
                 ),
             ),
         }

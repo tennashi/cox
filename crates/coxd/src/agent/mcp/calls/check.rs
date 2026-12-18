@@ -33,7 +33,10 @@ pub(super) fn tool() -> Value {
             contract's evidence. With `history`, first takes JSON Lines histories in. Checking \
             a contract with `history` takes each file in as the run of its name, and deletes \
             the runs taken in before that are not among them, with their checks; what people \
-            and other tools wrote is kept. One of these instead, of a contract: `model` tries \
+            and other tools wrote is kept. A contract whose own `model` names a text of the \
+            code, a definition of the model or an id of the Map that is not there, or a text \
+            that is there more than once, is refused, each told with its pair; a check of one \
+            run does not look at that. One of these instead, of a contract: `model` tries \
             it on its pattern's model or its own, before there is any code; `mutation` records what the \
             tests did with a guard broken; `test_helper` writes the helper that plays its \
             scenarios in the project's tests. Answers the verdict, a line for each thing \

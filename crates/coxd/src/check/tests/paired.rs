@@ -1,0 +1,266 @@
+//! A contract whose own `model` names what is not there: its check is
+//! refused, and says each thing, where a check of one run and a contract
+//! with no model of its own go on as before.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::check::model::model_by;
+
+const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
+
+const SPEC: &str = "\
+module orders {
+  type Order = { key: int }
+  var orders: Set[Order]
+  action init = orders' = Set()
+  action step = orders' = orders
+  val oneOrder = orders.size() <= 1
+}
+module now { import orders.* }
+";
+
+const CODE: &str = "\
+export interface Order {
+  key: string;
+}
+export interface Draft {
+  note: string;
+}
+";
+
+const MAP: &str = r#"{
+  "nodes": { "shop": { "name": "Shop" }, "orders": { "name": "Orders service" } },
+  "top": { "center": "shop" },
+  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "orders": [300, 40] } } },
+  "states": { "orders": { "name": "Orders table", "in": "orders" } }
+}"#;
+
+const HISTORIES: &str =
+    "--history target/histories/lost-answer.jsonl target/histories/late-retry.jsonl";
+
+const UNPAIRED: &str = "`model` in contracts/order/contract.json names what is not there, or is \
+                        there more than once:";
+
+fn model() -> Value {
+    json!({
+        "file": "order.qnt",
+        "main": "now",
+        "properties": { "one-order-per-key": "oneOrder" },
+        "pairs": [{
+            "id": "orders",
+            "symbols": ["orders"],
+            "see": [{ "node": "orders" }, { "state": "orders" }],
+            "links": [{
+                "says": "Its key",
+                "quint": [{ "in": "Order", "has": "key: int" }],
+                "code": [{ "code": "src/orders/service.ts", "has": "key: string" }],
+            }],
+        }],
+    })
+}
+
+/// The order contract with a model of its own, as `edit` leaves it, the
+/// model's file, the code and the Map that it names.
+fn project(edit: impl FnOnce(&mut Value)) -> Project {
+    let mut contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    contract["model"] = model();
+    edit(&mut contract["model"]);
+    let project = Project::order();
+    project.write("contracts/order/contract.json", &contract.to_string());
+    project.write("contracts/order/order.qnt", SPEC);
+    project.write("src/orders/service.ts", CODE);
+    project.write("maps/use.json", MAP);
+    project
+}
+
+fn ran(project: &Project, line: &str) -> cli::Ran {
+    cli::Program::COX.ran(&project.0, &args(line))
+}
+
+/// What the command line says of a check that is refused, which leaves
+/// every file as it was.
+fn refused(project: &Project, line: &str) -> String {
+    let before = project.files();
+    let ran = ran(project, line);
+    assert_eq!((ran.status, ran.out.as_str()), (2, ""), "{}", ran.err);
+    assert_eq!(project.files(), before);
+    ran.err
+}
+
+/// `--model`, with no Quint to find: what it is refused for before it
+/// looks for one, or that it got as far as looking.
+fn modelled(project: &Project) -> String {
+    model_by(&project.0, "order", &[]).unwrap_err().to_string()
+}
+
+const NO_QUINT: &str = "the model was not tried: it needs Quint: put `quint` on the PATH, or \
+                        Node.js, whose `npx` fetches it";
+
+#[test]
+fn a_contract_whose_model_names_what_is_there_is_checked_as_one_with_no_model() {
+    let plain = Project::order();
+    let paired = project(|_| {});
+    let line = format!("order {HISTORIES}");
+    let (plain_ran, paired_ran) = (ran(&plain, &line), ran(&paired, &line));
+
+    assert_eq!((paired_ran.status, paired_ran.err.as_str()), (1, ""));
+    assert_eq!(paired_ran, plain_ran);
+    let wrote = |project: &Project| -> Vec<String> {
+        let names = project.names().into_iter();
+        names.filter(|name| name.contains("/runs/")).collect()
+    };
+    assert_eq!(wrote(&paired), wrote(&plain));
+    assert!(wrote(&paired).contains(&"contracts/order/runs/late-retry.check.json".to_owned()));
+}
+
+#[test]
+fn a_text_of_the_code_that_is_gone_refuses_the_check_and_no_history_is_taken_in() {
+    let project = project(|_| {});
+    project.write(
+        "src/orders/service.ts",
+        &CODE.replace("key: string", "key: number"),
+    );
+
+    assert_eq!(
+        refused(&project, &format!("order {HISTORIES}")),
+        format!(
+            "cox: {UNPAIRED}\n- `key: string` is not in src/orders/service.ts any more, for \
+             orders\n"
+        )
+    );
+    assert!(
+        !project
+            .names()
+            .iter()
+            .any(|name| name.ends_with(".check.json"))
+    );
+    assert_eq!(modelled(&project), NO_QUINT);
+
+    // A run alone is judged by the contract's rules, whatever its model names.
+    assert_eq!(ran(&project, "order/order-retry").status, 0);
+}
+
+#[test]
+fn a_file_of_the_code_that_does_not_read_is_told_once_with_its_pairs() {
+    let project = project(|model| {
+        let mut other = model["pairs"][0].clone();
+        other["id"] = json!("drafts");
+        other["see"] = json!([]);
+        model["pairs"].as_array_mut().unwrap().push(other);
+    });
+    std::fs::remove_file(project.0.join("src/orders/service.ts")).unwrap();
+
+    assert_eq!(
+        refused(&project, "order"),
+        format!("cox: {UNPAIRED}\n- src/orders/service.ts is not there, for drafts, orders\n")
+    );
+}
+
+#[test]
+fn a_text_of_the_code_that_is_there_twice_is_refused_until_its_lines_are_said() {
+    let twice = CODE.replace("note: string", "key: string");
+    let project = project(|_| {});
+    project.write("src/orders/service.ts", &twice);
+
+    assert_eq!(
+        refused(&project, "order"),
+        format!(
+            "cox: {UNPAIRED}\n- `key: string` is in src/orders/service.ts 2 times, for orders: \
+             say its lines, as `src/orders/service.ts:22-26`\n"
+        )
+    );
+
+    let project = self::project(|model| {
+        model["pairs"][0]["links"][0]["code"][0]["code"] = json!("src/orders/service.ts:4-6");
+    });
+    project.write("src/orders/service.ts", &twice);
+    assert_eq!(ran(&project, "order"), ran(&Project::order(), "order"));
+}
+
+#[test]
+fn what_the_model_does_not_have_refuses_the_check_and_the_model_before_quint_is_looked_for() {
+    let project = project(|model| {
+        model["pairs"][0]["links"][0]["quint"] = json!(["key: str"]);
+    });
+    project.write(
+        "contracts/order/order.qnt",
+        &SPEC.replace("oneOrder", "singleOrder"),
+    );
+    let problems = "\n- order.qnt has no `oneOrder`, which is to say one-order-per-key\n- `key: \
+                    str` is not in order.qnt, for orders";
+
+    assert_eq!(
+        refused(&project, "order"),
+        format!("cox: {UNPAIRED}{problems}\n")
+    );
+    assert_eq!(modelled(&project), format!("{UNPAIRED}{problems}"));
+    assert_eq!(
+        refused(&project, "order --model"),
+        format!("cox: {UNPAIRED}{problems}\n")
+    );
+}
+
+#[test]
+fn what_the_map_does_not_have_refuses_the_check_and_not_the_model() {
+    let project = project(|model| {
+        model["pairs"][0]["see"] = json!([
+            { "node": "billing" },
+            { "state": "invoices" },
+            { "line": ["orders", "billing"] },
+        ]);
+    });
+
+    assert_eq!(
+        refused(&project, "order"),
+        format!(
+            "cox: {UNPAIRED}\n- the Map has no node `billing`, for orders\n- the Map has no \
+             state `invoices`, for orders\n- the Map has no line `orders` → `billing`, for \
+             orders\n"
+        )
+    );
+    assert_eq!(modelled(&project), NO_QUINT);
+}
+
+#[test]
+fn everything_that_is_not_there_is_told_at_once_with_the_runs_that_cannot_be_checked() {
+    let project = project(|model| {
+        model["pairs"][0]["see"] = json!([{ "state": "invoices" }]);
+        model["properties"]["one-order-per-key"] = json!("singleOrder");
+    });
+    project.write("src/orders/service.ts", "");
+    project.write("contracts/order/runs/broken.json", "{");
+
+    let model = format!(
+        "cox: {UNPAIRED}\n- `key: string` is not in src/orders/service.ts any more, for \
+         orders\n- order.qnt has no `singleOrder`, which is to say one-order-per-key\n- the Map \
+         has no state `invoices`, for orders\n"
+    );
+    let refused = refused(&project, "order");
+    let run = "contracts/order/runs/broken.json does not read:\n- ";
+    assert!(refused.starts_with(&format!("{model}{run}")), "{refused}");
+
+    // With no run to check, that is told beside it.
+    let runs = project.0.join("contracts/order/runs");
+    std::fs::remove_dir_all(runs).unwrap();
+    let refused = self::refused(&project, "order");
+    let none = "the contract order has no run in contracts/order/runs/ to check";
+    assert!(refused.starts_with(&format!("{model}{none}")), "{refused}");
+}
+
+#[test]
+fn a_contract_with_no_model_of_its_own_is_never_refused_for_one() {
+    // A pattern's own model names code that is not there.
+    let project = Project::with(&[("contracts/place-order/contract.json", PLACE_ORDER)]);
+    let none = ran(&project, "place-order").err;
+    assert!(
+        none.starts_with("cox: the contract place-order has no run in "),
+        "{none}"
+    );
+    assert_eq!(
+        model_by(&project.0, "place-order", &[])
+            .unwrap_err()
+            .to_string(),
+        NO_QUINT
+    );
+}

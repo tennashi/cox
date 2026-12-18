@@ -2027,7 +2027,7 @@ as `diff`.
 | 0 | `conformant`, a mutation's result recorded, a test helper written, or a model in which no property broke. |
 | 1 | `non_conformant`, or a property broke in the model. |
 | 3 | `inconclusive`. |
-| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written, and the reason names those that were deleted: the same check run again completes it. The reason is on the standard error. |
+| 2 | Nothing could be checked: no such trace or contract, a file that does not read, a binding that does not fit, a trace that changed while it was checked, a `model` that names what is not there, a model that Quint did not run, or an option that is wrong. A refusal writes nothing. When the disk refuses partway, some files may be written, and the reason names those that were deleted: the same check run again completes it. The reason is on the standard error. |
 
 The summary is on the standard output. A script that treats only a
 breach as a failure tests for 1.
@@ -2894,6 +2894,35 @@ module it is in, and of the code, `"code": "src/orders/rules.ts:22-26"`
 names the lines to look in first. A text that is not found is told on the
 page and by `show_contract`, with the pair it is of, under what
 [needs attention](#what-the-contracts-page-says).
+
+A check refuses a contract whose own `model` names what is not there.
+`cox --check <contract>`, `cox-check <contract>` and the agent's
+`check_contract` tool with a contract's name end with the exit status 2,
+write nothing and take no history in, when any of these is so:
+
+- A text of `code` is not in its file, its file does not read, or the
+  text is there more than once and no lines say which.
+- The model's file does not read or has no module `main`, a `val` of
+  `properties` or a name of `symbols` is not in it, or a text of `quint`
+  is not there or is there more than once.
+- A name of `scenarios` or `switches` is none of the contract's.
+- The Map has no node, state, place or line that `see` names.
+
+The reason names each, with its pair, and then the runs that cannot be
+checked, if there are any:
+
+```
+cox: `model` in contracts/place-order/contract.json names what is not there, or is there more than once:
+- `lines: readonly Line[]` is not in src/orders/types.ts any more, for orders
+- place_order.qnt has no `noDuplicateOrder`, which is to say no-duplicate-order
+- the Map has no state `orders`, for orders
+```
+
+`--model` refuses for the model's side alone, the second and the third
+of these, before Quint runs: it shows nothing of the code or the Map. A
+check of one run, as `<contract>/<run>`, and of a trace of `traces/` does
+not look at `model`. A contract with no `model` of its own is never
+refused for this, nor is one for what its pattern's model names.
 
 How each pair is watched follows from the files that it names:
 
