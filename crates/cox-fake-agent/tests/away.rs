@@ -334,6 +334,102 @@ fn a_subagent_on_another_machine_works_on_while_home_is_away_and_reports_once_it
     );
 }
 
+#[test]
+fn a_line_for_a_subagent_at_work_here_goes_into_its_turn_and_one_report_comes() {
+    let folder = scratch::made("steer-home");
+    std::fs::create_dir_all(folder.join("data")).unwrap();
+    std::fs::write(
+        folder.join("data").join("settings.json"),
+        json!({ "subagents": "chats" }).to_string(),
+    )
+    .unwrap();
+    let at_work = folder.join("at-work");
+    std::fs::write(
+        folder.join("parent.json"),
+        json!({ "turns": [
+            { "when": "handed this work", "steps": [{ "say": "Heard it." }] },
+            { "when": "Mend the basket", "steps": [
+                { "say": "Started." },
+                { "wait_for": "steer" },
+                { "say": "Mended and tested." },
+            ] },
+            { "when": "Hand it off", "steps": [
+                { "call": { "tool": "agent", "arguments": {
+                    "description": "Fix the cart",
+                    "prompt": "Mend the basket.",
+                    "run_in_background": true,
+                } } },
+                { "wait_for": { "file": at_work } },
+                { "call": { "tool": "agent_continue", "arguments": {
+                    "title": "Fix the cart",
+                    "prompt": "And the tests.",
+                    "run_in_background": true,
+                } } },
+                said_at_once("Sent: {result}"),
+            ] },
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    let project = folder.join("home").join("projects").join("shop");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut home = Home::start(folder.clone(), folder.join("no-runner"));
+    let parent = home.open(&project);
+    home.send(ToDaemon::Submit {
+        key: parent,
+        text: "Hand it off.".to_owned(),
+        attached: Vec::new(),
+        step: None,
+    });
+    waits::until("the subagent is at work", || {
+        home.chat("Fix the cart")
+            .is_some_and(|child| replies(&home.entries(child.id)).contains(&"Started."))
+    });
+    let child = home.chat("Fix the cart").unwrap();
+    let parent_chat = home.chat("Hand it off.").unwrap();
+
+    std::fs::write(&at_work, "").unwrap();
+
+    waits::until(
+        "the subagent took the line into its turn and ended it",
+        || {
+            replies(&home.entries(child.id))
+                .iter()
+                .any(|reply| reply.contains("Mended and tested."))
+        },
+    );
+    waits::until("the parent hears the report", || {
+        !reports(&home.entries(parent_chat.id)).is_empty()
+    });
+    let sent = replies(&home.entries(parent_chat.id)).join("\n");
+    assert!(
+        sent.contains("Your line went into the turn the subagent \"Fix the cart\" takes"),
+        "{sent}"
+    );
+    let child_entries = home.entries(child.id);
+    assert_eq!(
+        cox_lines(&child_entries),
+        ["Mend the basket.", "And the tests."],
+        "each line once, as Cox's"
+    );
+    assert!(
+        !child_entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Human(_))),
+        "none as the human's"
+    );
+    waits::until("the parent took its turn on the report", || {
+        replies(&home.entries(parent_chat.id)).contains(&"Heard it.")
+    });
+    let reported = reports(&home.entries(parent_chat.id));
+    assert_eq!(reported.len(), 1, "one report: {reported:?}");
+    assert!(
+        reported[0].contains("Mended and tested."),
+        "{}",
+        reported[0]
+    );
+}
+
 /// The folder of the home coxd, with its settings listing the machine
 /// `sub`, the scenario of its parent chat's agent, and its project `shop`
 /// with the repository `app`: answers the folder, the project's, the

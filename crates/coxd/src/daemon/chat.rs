@@ -20,7 +20,7 @@ use cox_git::commits::{self, Turn};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-use crate::agent::mcp::{Ended, Ran, ToolRequest};
+use crate::agent::mcp::{Ended, Ran, Took, ToolRequest};
 use crate::agent::setup::Setup;
 use crate::agent::{Agent, AgentEvent, AgentThread, Command};
 use crate::agents::Agents;
@@ -344,6 +344,16 @@ pub struct Chat {
     /// that the agent took no line into, the first first, each of which
     /// goes as the next line once the chat waits for one.
     on_steps: VecDeque<OnStepLine>,
+    /// The lines another chat's agent sent while the chat was at work and
+    /// its agent took none into its turn, the first first, each of which
+    /// goes as the next line once the chat waits for one and nothing runs
+    /// in the background (see [`Chat::send_held`]). Not kept: a coxd that
+    /// stops cuts off the turn they waited for.
+    held: VecDeque<String>,
+    /// What has the daemon look again at whether a line held goes, while
+    /// one waits for an agent that went on by itself to fall quiet, which
+    /// nothing tells (see [`GOES_ON_QUIET`]).
+    held_due: Option<Task>,
     /// Whether its agent is on its way to start.
     starting: bool,
     /// What starts the agent of a closed chat again, until it has.
@@ -487,6 +497,8 @@ impl Chat {
             watched: false,
             unsent: Vec::new(),
             on_steps: VecDeque::new(),
+            held: VecDeque::new(),
+            held_due: None,
             told: None,
             turn_heads: None,
             places: Places::Cox,
@@ -901,6 +913,103 @@ impl Chat {
             self.send(command);
         }
         went
+    }
+
+    /// Sends `text` to the agent for another chat's agent, whether the
+    /// chat is at work at `now` or not, and answers how it went: as its
+    /// next line, when it waits for one and nothing runs in the
+    /// background; into the turn that runs, when its agent takes lines so
+    /// and does not wait for the human; or held, to go once it does wait
+    /// for one (see [`Self::send_held`]). A line never passes one held
+    /// before it. A closed chat's agent is started again first, by the
+    /// daemon.
+    pub fn told_at_work(&mut self, text: &str, now: Instant) -> Took {
+        if self.held.is_empty() {
+            if self.takes_line(now) && self.told(text) {
+                return Took::Started;
+            }
+            if let Some(command) = self.conversation.told_into(text) {
+                self.send(command);
+                return Took::Steered;
+            }
+        }
+        self.held.push_back(text.to_owned());
+        self.wait_for_quiet(now);
+        Took::Held
+    }
+
+    /// Whether the chat takes a line of another chat's agent as its next
+    /// at `now`: it waits for one, and its agent runs nothing by itself
+    /// that the line would cut off.
+    fn takes_line(&self, now: Instant) -> bool {
+        self.conversation.state() == State::Idle && !self.goes_on(now)
+    }
+
+    /// Sends the first line held for the chat while it was at work, once
+    /// it takes one at `now`. A chat that closed meanwhile drops them,
+    /// and says so: its agent is gone, and starts again on a line sent
+    /// then.
+    pub fn send_held(&mut self, now: Instant) {
+        if self.held.is_empty() {
+            return;
+        }
+        if self.conversation.state() == State::Closed {
+            self.drop_held("its agent closed");
+            return;
+        }
+        if !self.takes_line(now) {
+            self.wait_for_quiet(now);
+            return;
+        }
+        self.held_due = None;
+        if let Some(line) = self.held.pop_front() {
+            self.told(&line);
+        }
+    }
+
+    /// Has the daemon look again once an agent that went on by itself
+    /// would have fallen quiet, while a line held waits for that alone.
+    fn wait_for_quiet(&mut self, now: Instant) {
+        let waits = self.conversation.state() == State::Idle && self.goes_on(now);
+        if !waits {
+            self.held_due = None;
+        } else if self.held_due.is_none() {
+            let (internal, key) = (self.internal.clone(), self.key);
+            self.held_due = Some(spawn(async move {
+                tokio::time::sleep(GOES_ON_QUIET).await;
+                let _ = internal.send(Internal::HeldDue { key });
+            }));
+        }
+    }
+
+    /// The lines held for the chat while it was at work, the first first.
+    #[must_use]
+    pub fn held(&self) -> Vec<String> {
+        self.held.iter().cloned().collect()
+    }
+
+    /// Whether a line held for the chat waits to go.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// [`GOES_ON_QUIET`] passed since a line held began to wait for the
+    /// agent to fall quiet: the daemon looks again whether it goes.
+    pub fn held_due(&mut self) {
+        self.held_due = None;
+    }
+
+    /// Drops the lines held for the chat, and says so, `why` being how
+    /// its work ended: one sent while it was at work would set it to work
+    /// again.
+    fn drop_held(&mut self, why: &str) {
+        for line in std::mem::take(&mut self.held) {
+            self.conversation.note(format!(
+                "A line sent to this chat while it was at work did not go, as {why}: {line}"
+            ));
+        }
+        self.held_due = None;
     }
 
     /// Sends the agent `reports`, of the chats it opened, as its next
@@ -2006,6 +2115,7 @@ impl Chat {
 
     /// The human stopped the turn.
     pub fn stop(&mut self) {
+        self.drop_held("it was stopped");
         let was_checking = self.conversation.runs_checks();
         if let Some(command) = self.conversation.cancel() {
             self.send(command);
@@ -2042,6 +2152,7 @@ impl Chat {
     /// the chat closes, to start it again, going on with its session, with
     /// the next line.
     pub fn end_background(&mut self) {
+        self.drop_held("it was stopped");
         self.stop_agent();
         let closed = AgentEvent::Closed(Some(
             "the agent that opened this chat stopped what it ran in the background, so Cox \
@@ -3375,6 +3486,195 @@ mod tests {
             let stands = talk.chat.stands();
             assert_eq!(stands.said.as_deref(), Some("Stopped."));
             assert_eq!(stands.reply.as_deref(), Some("Half of it."));
+        });
+    }
+
+    /// Has the chat's agent say that it takes lines into its turns.
+    fn steers(talk: &mut Talk) {
+        talk.hear(AgentEvent::Opened {
+            id: "session-1".to_owned(),
+            how: crate::agent::Opened::New,
+            steers: true,
+        });
+    }
+
+    #[test]
+    fn a_line_of_another_agent_s_starts_a_turn_of_a_chat_that_waits_for_one() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+
+            assert_eq!(
+                talk.chat.told_at_work("look", Instant::now()),
+                Took::Started
+            );
+
+            assert_eq!(talk.agent.prompts(), ["look"]);
+            assert_eq!(talk.chat.held(), Vec::<String>::new());
+        });
+    }
+
+    #[test]
+    fn a_line_of_another_agent_s_goes_into_the_turn_of_an_agent_that_takes_it() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            steers(&mut talk);
+            talk.chat.submit("hello", Vec::new(), None);
+            talk.agent.prompts();
+
+            assert_eq!(
+                talk.chat.told_at_work("and the tests", Instant::now()),
+                Took::Steered
+            );
+
+            let sent: Vec<Command> =
+                std::iter::from_fn(|| talk.agent.commands.try_recv().ok()).collect();
+            assert_eq!(sent, [Command::Steer("and the tests".to_owned().into())]);
+            assert_eq!(
+                talk.chat.conversation().entries(),
+                [
+                    Entry::Human("hello".to_owned()),
+                    Entry::Cox("and the tests".to_owned()),
+                ]
+            );
+            assert!(!talk.chat.holds());
+        });
+    }
+
+    #[test]
+    fn lines_of_another_agent_s_are_held_while_a_turn_takes_none_and_go_in_order() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            talk.chat.submit("hello", Vec::new(), None);
+            talk.agent.prompts();
+            let now = Instant::now();
+
+            assert_eq!(talk.chat.told_at_work("first", now), Took::Held);
+            assert_eq!(talk.chat.told_at_work("second", now), Took::Held);
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), Vec::<String>::new());
+            assert_eq!(talk.chat.held(), ["first", "second"]);
+
+            talk.hear(AgentEvent::TurnEnded(StopReason::EndTurn));
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), ["first"]);
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), Vec::<String>::new(), "one a turn");
+
+            talk.hear(AgentEvent::TurnEnded(StopReason::EndTurn));
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), ["second"]);
+            assert!(!talk.chat.holds());
+        });
+    }
+
+    #[test]
+    fn a_line_does_not_pass_one_held_before_it_though_the_turn_would_take_it() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            talk.chat.submit("hello", Vec::new(), None);
+            talk.agent.prompts();
+            let now = Instant::now();
+            assert_eq!(talk.chat.told_at_work("first", now), Took::Held);
+            steers(&mut talk);
+
+            assert_eq!(talk.chat.told_at_work("second", now), Took::Held);
+
+            assert_eq!(talk.chat.held(), ["first", "second"]);
+        });
+    }
+
+    #[test]
+    fn a_line_of_another_agent_s_is_held_while_what_runs_at_a_turn_s_end_runs() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            steers(&mut talk);
+            talk.trigger("test", SHELL_AT_TURN_END);
+            talk.take_a_turn("hello");
+            talk.agent.prompts();
+            let (_, answer) = talk.agent.ran().unwrap();
+            assert_eq!(talk.state(), State::Checking);
+            let now = Instant::now();
+
+            assert_eq!(talk.chat.told_at_work("and the docs", now), Took::Held);
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), Vec::<String>::new());
+
+            answer.send(Ok(exited(0, "ok"))).unwrap();
+            let Internal::Checked {
+                generation, ran, ..
+            } = talk.told().await
+            else {
+                panic!("the daemon is not told the trigger ran");
+            };
+            talk.chat.heard_check(generation, ran);
+            talk.chat.send_held(now);
+
+            assert_eq!(talk.agent.prompts(), ["and the docs"]);
+        });
+    }
+
+    #[test]
+    fn a_line_held_waits_for_an_agent_that_went_on_by_itself_to_fall_quiet() {
+        on_daemon(async {
+            tokio::time::pause();
+            let mut talk = Talk::new(None);
+            talk.take_a_turn("work");
+            talk.agent.prompts();
+            talk.hear(AgentEvent::WentOn);
+            let now = Instant::now();
+            assert!(talk.chat.goes_on(now));
+
+            assert_eq!(talk.chat.told_at_work("and the docs", now), Took::Held);
+            talk.chat.send_held(now);
+            assert_eq!(talk.agent.prompts(), Vec::<String>::new());
+
+            // Nothing tells that the agent fell quiet: the chat has the
+            // daemon look again once it would have.
+            assert!(matches!(talk.told().await, Internal::HeldDue { .. }));
+            talk.chat.held_due();
+            talk.chat.send_held(now + GOES_ON_QUIET);
+
+            assert_eq!(talk.agent.prompts(), ["and the docs"]);
+        });
+    }
+
+    #[test]
+    fn lines_held_for_a_chat_that_is_stopped_or_closes_do_not_go_and_it_says_so() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            talk.chat.submit("hello", Vec::new(), None);
+            let now = Instant::now();
+            talk.chat.told_at_work("first", now);
+
+            talk.chat.stop();
+            talk.hear(AgentEvent::TurnEnded(StopReason::Cancelled));
+            talk.chat.send_held(now);
+
+            assert!(!talk.chat.holds());
+            assert_eq!(talk.agent.prompts(), ["hello"]);
+            let noted = |talk: &Talk, note: &str| {
+                talk.chat
+                    .conversation()
+                    .entries()
+                    .contains(&Entry::Aside(note.to_owned()))
+            };
+            assert!(noted(
+                &talk,
+                "A line sent to this chat while it was at work did not go, as it was stopped: \
+                 first"
+            ));
+
+            talk.chat.submit("again", Vec::new(), None);
+            talk.chat.told_at_work("second", now);
+            talk.hear(AgentEvent::Closed(Some("it crashed".to_owned())));
+            talk.chat.send_held(now);
+
+            assert!(!talk.chat.holds());
+            assert!(noted(
+                &talk,
+                "A line sent to this chat while it was at work did not go, as its agent \
+                 closed: second"
+            ));
         });
     }
 

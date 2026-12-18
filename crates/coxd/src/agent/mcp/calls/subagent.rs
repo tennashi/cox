@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Waited, Went, Within};
+use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Took, Waited, Went, Within};
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
 use crate::chat::sketch::Sketch;
 
@@ -331,10 +331,11 @@ pub(super) fn to_any_chat(tool: &mut Value) {
          too, in any project: give its number as `chat`, as the projects told you or the \
          human named it. The line enters that chat marked as passed on by you, so that the \
          human sees who said it, and its agent takes it as its next turn; one marked done \
-         is reopened by it. Such a chat at work, or waiting for the human, is sent nothing \
-         either, and the answer says so: tell the human the line did not go, or send it \
-         once its turn ended. Cox tells you no report of a chat you did not open, and the \
-         call does not wait for it: read what it replied with read_chat."
+         is reopened by it. Such a chat at work takes the line as a subagent does, into \
+         its turn or once that ends, and the answer says which. One waiting for the human \
+         is sent nothing, and the answer says so: tell the human the line did not go, or \
+         send it once they answered. Cox tells you no report of a chat you did not open, \
+         and the call does not wait for it: read what it replied with read_chat."
     ));
     tool["inputSchema"]["properties"]["chat"]["description"] = json!(
         "The chat's number: the one agent answered for a subagent of yours, in place of \
@@ -354,10 +355,18 @@ pub(super) fn agent_continue_tool() -> Value {
             off, as by Cox restarting, to answer what its report asks, or to have it do more \
             of the same; run a new subagent with agent only for new work. A subagent cut off \
             starts again on its own session, and one that was archived comes back to the \
-            list. One at work still, or waiting for the human, is sent nothing: wait for its \
-            report, then continue it. Without `run_in_background`, it waits for the subagent \
-            to end its turn and answers its report; with it, it answers at once, and Cox \
-            tells you the report unasked, as for agent. To stop one at work, call agent_stop.",
+            list. One at work still takes the line too, without being cut off, so use it \
+            to tell a subagent something while it works, as a correction or what you \
+            learned since: the line goes into the turn it takes, when its agent takes lines \
+            so, as Claude Code does, or else Cox holds it and sends it once the subagent \
+            waits for a line, the lines held going in the order you sent them; the answer \
+            says which. A line held does not go if the subagent is stopped or closes \
+            first. One report comes, of the turn that took the line. One waiting for the \
+            human is sent nothing, as their answer comes first: wait for its report, then \
+            continue it. Without `run_in_background`, it waits for the turn that takes the \
+            line to end and answers its report; with it, it answers at once how the line \
+            went, and Cox tells you the report unasked, as for agent. To stop one at work, \
+            call agent_stop.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -814,8 +823,9 @@ fn unreachable_told(name: &str, unreachable: &str) -> String {
 
 /// Sends the subagent `arguments` name, one this chat ran with `agent`,
 /// its next line, `prompt`, starting it again on its session if it was
-/// cut off, and answers its report once its turn ends, or at once, in the
-/// background, that it goes on, as `agent` does.
+/// cut off, and answers its report once the turn that takes the line
+/// ends, whether the line started it, went into it, or was held for it,
+/// or at once, in the background, how the line went, as `agent` does.
 pub(super) async fn agent_continue(
     arguments: &Value,
     hands_off: bool,
@@ -840,18 +850,21 @@ pub(super) async fn agent_continue(
     let (number, name, went) = went_on
         .await
         .map_err(|_| "the chat closed while the subagent went on".to_owned())??;
-    match went {
-        Went::Sent => {}
-        Went::Queued(queued) => {
-            return Ok(format!(
-                "The line for the subagent \"{name}\" is queued: {queued} Cox tells you its \
-                 report once it ends its turn and your turn is not running."
-            ));
-        }
-        Went::Passed { project, queued } => {
-            let went = match queued {
-                Some(queued) => format!("is queued: {queued} It enters the chat"),
-                None => "went, and shows there".to_owned(),
+    let took = match went {
+        Went::Sent(took) => took,
+        Went::Passed { project, took } => {
+            let went = match took {
+                Took::Started => "went, and shows there".to_owned(),
+                Took::Steered => "went into the turn that chat takes, and shows there".to_owned(),
+                Took::Held => "is held, as that chat is at work and its agent takes no line \
+                               into what it does now: Cox sends it once the chat waits for a \
+                               line, unless the chat is stopped or closes first. It enters the \
+                               chat then,"
+                    .to_owned(),
+                Took::Away => "went to the machine that chat works on, where it is at work: it \
+                               enters the turn it takes, or the chat once that turn ends,"
+                    .to_owned(),
+                Took::Owed(queued) => format!("is queued: {queued} It enters the chat"),
             };
             return Ok(format!(
                 "Your line for the chat \"{name}\" (chat {number}), of the project \
@@ -862,12 +875,35 @@ pub(super) async fn agent_continue(
                  chat, by its title."
             ));
         }
-    }
+    };
+    let how = match took {
+        Took::Started => {
+            format!("The subagent \"{name}\" goes on, in its own chat, with what it did so far.")
+        }
+        Took::Steered => format!(
+            "Your line went into the turn the subagent \"{name}\" takes: it was at work, and \
+             goes on with the line in the same turn."
+        ),
+        Took::Held => format!(
+            "Your line for the subagent \"{name}\" is held: it is at work, and its agent takes \
+             no line into what it does now. Cox sends the line once the subagent waits for \
+             one, unless it is stopped or closes first, and it then takes a turn on it."
+        ),
+        Took::Away => format!(
+            "Your line went to the machine the subagent \"{name}\" works on, where it is at \
+             work: it takes the line into its turn, or once that turn ends."
+        ),
+        Took::Owed(queued) => {
+            return Ok(format!(
+                "The line for the subagent \"{name}\" is queued: {queued} Cox tells you its \
+                 report once it ends its turn and your turn is not running."
+            ));
+        }
+    };
     if background {
         let mut told = format!(
-            "The subagent \"{name}\" goes on, in its own chat, with what it did so far. Cox \
-             tells you its report once it ends its turn and your turn is not running; to wait \
-             for it sooner, call agent_report, giving that title."
+            "{how} Cox tells you its report once it ends its turn and your turn is not \
+             running; to wait for it sooner, call agent_report, giving that title."
         );
         if hands_off {
             told.push_str(
@@ -1120,7 +1156,7 @@ mod tests {
         opened: OpenedChat,
         stands: Vec<Waited>,
     ) -> tokio::task::JoinHandle<Vec<ChatRequest>> {
-        window_where(asked, opened, stands, Went::Sent)
+        window_where(asked, opened, stands, Went::Sent(Took::Started))
     }
 
     /// As [`window`], a line sent the chat going as `went` says.
@@ -1797,7 +1833,7 @@ mod tests {
         let (chats, asked) = unbounded_channel();
         let passed = Went::Passed {
             project: "shop".to_owned(),
-            queued: None,
+            took: Took::Started,
         };
         let window = window_where(asked, opened(359), Vec::new(), passed);
 
@@ -1825,6 +1861,113 @@ mod tests {
             "it asks for no report: {} requests",
             heard.len()
         );
+    }
+
+    /// What `agent_continue` answers, in the background or not, when the
+    /// line for the subagent "Review the parser" went as `went` says, and
+    /// whether it waited for the subagent then.
+    async fn continued(went: Went, background: bool) -> (String, bool) {
+        let (chats, asked) = unbounded_channel();
+        let stands = vec![Waited {
+            said: Some("Done.".to_owned()),
+            ..Waited::default()
+        }];
+        let window = window_where(asked, opened(7), stands, went);
+        let told = agent_continue(
+            &json!({ "chat": 7, "prompt": "And the tests.", "run_in_background": background }),
+            false,
+            &chats,
+        )
+        .await
+        .unwrap();
+        drop(chats);
+        let heard = window.await.unwrap();
+        let waited = heard
+            .iter()
+            .any(|request| matches!(request, ChatRequest::WaitChat { .. }));
+        (told, waited)
+    }
+
+    #[tokio::test]
+    async fn a_line_for_a_subagent_at_work_is_told_as_it_went_and_its_turn_waited_for() {
+        const REPORT: &str = "The subagent \"Review the parser\" reports:\n\nDone.";
+        const LATER: &str = " Cox tells you its report once it ends its turn and your turn is \
+                             not running; to wait for it sooner, call agent_report, giving that \
+                             title.";
+        let steered = "Your line went into the turn the subagent \"Review the parser\" takes: \
+                       it was at work, and goes on with the line in the same turn.";
+        let held = "Your line for the subagent \"Review the parser\" is held: it is at work, \
+                    and its agent takes no line into what it does now. Cox sends the line once \
+                    the subagent waits for one, unless it is stopped or closes first, and it \
+                    then takes a turn on it.";
+        let away = "Your line went to the machine the subagent \"Review the parser\" works on, \
+                    where it is at work: it takes the line into its turn, or once that turn \
+                    ends.";
+
+        for (took, how) in [
+            (Took::Steered, steered),
+            (Took::Held, held),
+            (Took::Away, away),
+        ] {
+            // In the background, it says at once how the line went.
+            assert_eq!(
+                continued(Went::Sent(took.clone()), true).await,
+                (format!("{how}{LATER}"), false),
+                "{took:?}"
+            );
+            // Otherwise it waits for the turn that takes the line, as for
+            // one the line started.
+            assert_eq!(
+                continued(Went::Sent(took.clone()), false).await,
+                (REPORT.to_owned(), true),
+                "{took:?}"
+            );
+        }
+
+        // A line Cox cannot send yet is not waited for.
+        let owed = Went::Sent(Took::Owed("Cox cannot reach `mini` now.".to_owned()));
+        assert_eq!(
+            continued(owed, false).await,
+            (
+                "The line for the subagent \"Review the parser\" is queued: Cox cannot reach \
+                 `mini` now. Cox tells you its report once it ends its turn and your turn is \
+                 not running."
+                    .to_owned(),
+                false
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_line_passed_to_a_chat_at_work_is_told_as_it_went_and_not_waited_for() {
+        let passed = |took| Went::Passed {
+            project: "shop".to_owned(),
+            took,
+        };
+
+        let (steered, waited) = continued(passed(Took::Steered), false).await;
+        assert!(
+            steered.starts_with(
+                "Your line for the chat \"Review the parser\" (chat 7), of the project \
+                 \"shop\", went into the turn that chat takes, and shows there marked as \
+                 passed on by you"
+            ),
+            "{steered}"
+        );
+        assert!(!waited);
+
+        let (held, waited) = continued(passed(Took::Held), false).await;
+        assert!(
+            held.starts_with(
+                "Your line for the chat \"Review the parser\" (chat 7), of the project \
+                 \"shop\", is held, as that chat is at work and its agent takes no line into \
+                 what it does now: Cox sends it once the chat waits for a line, unless the \
+                 chat is stopped or closes first. It enters the chat then, marked as passed \
+                 on by you"
+            ),
+            "{held}"
+        );
+        assert!(!waited);
     }
 
     #[tokio::test]

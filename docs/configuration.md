@@ -194,6 +194,27 @@ what the agent sends it with `agent_continue` or `agent_stop`, goes to the
 machine, or waits until Cox reaches it again. When the machine cannot be
 reached as `agent` is called, the call fails and nothing is opened.
 
+### A line for a chat at work
+
+An agent sends a subagent it ran its next line with Cox's
+`agent_continue` tool, and the standing thread sends one to any chat.
+The chat need not wait for a line:
+
+| How the chat stands | What happens to the line |
+| --- | --- |
+| It waits for a line, and nothing runs in the background | It starts a turn. |
+| A turn runs, and the agent takes lines into its turns, as Claude Code does | It goes into the turn, as a line you type does. |
+| A turn runs with an agent that takes none, a goal or a trigger is checked, the turn is stopping, or the turn ended and the agent still runs something in the background | Cox holds it, and sends it once the chat waits for a line and nothing runs in the background. Lines held go one a turn, in the order they were sent. |
+| It waits for you to answer a question or a permission request | It is refused: your answer comes first. |
+
+The line shows in the chat as Cox's, not as yours. The agent that sent
+it hears one report, of the turn that took the line. A line held is
+dropped, with a note in the chat, when the chat is stopped or its agent
+closes before it went. Lines held are not kept when `coxd` stops; a chat
+that holds one counts as at work, so `coxd` does not move to a new
+version meanwhile. A subagent on another machine is sent the line as
+before, and the Cox there steers or holds it the same way.
+
 ### Telemetry
 
 `coxd` can send what it measures of itself, and what the phone's page

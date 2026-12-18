@@ -293,6 +293,7 @@ pub const EVENT: Label = Label {
         "gathered_enough",
         "stop_due",
         "settled",
+        "held_due",
         "cancel",
         "attach",
         "detach",
