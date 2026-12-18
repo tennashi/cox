@@ -16,7 +16,8 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # On main too: the run of a later merge checks the earlier merges with it.
+  cancel-in-progress: true
 
 jobs:
   ci:
