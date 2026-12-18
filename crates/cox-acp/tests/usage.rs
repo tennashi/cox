@@ -41,7 +41,11 @@ done"#,
             r#"{"sessionUpdate":"usage_update","used":22401,"size":1000000,"cost":{"amount":0.0917278,"currency":"USD"},"_meta":{"_claude/origin":{"kind":"human"},"_claude/model":"claude-opus-5-5"}}"#
         ),
     );
-    cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]).unwrap()
+    cox_acp::launch(
+        ["sh".to_owned(), "-c".to_owned(), script],
+        std::path::Path::new("/"),
+    )
+    .unwrap()
 }
 
 /// What an update tells of what the session spends, if anything.

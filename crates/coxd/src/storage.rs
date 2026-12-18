@@ -228,8 +228,31 @@ impl Kept {
 /// process, in place of where this Cox keeps it from the place it runs
 /// from. Only the first call counts.
 pub fn keep_in(directory: &Path) {
-    let directory = std::path::absolute(directory).unwrap_or_else(|_| directory.to_owned());
+    let directory = std::env::current_dir().map_or_else(
+        |_| directory.to_owned(),
+        |here| named_from(directory, &here),
+    );
     let _ = DATA.set(directory);
+}
+
+/// `path` as it is named from `here`, an absolute folder, when it is
+/// relative, with no `.` or `..` left in it, read as written: it then
+/// names the same once `here` is gone, as the folder Cox was started in
+/// may be (see [`crate::process::run_in_root`]).
+#[must_use]
+pub fn named_from(path: &Path, here: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut named = PathBuf::new();
+    for component in here.join(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                named.pop();
+            }
+            other => named.push(other),
+        }
+    }
+    named
 }
 
 /// Keeps what lasts in `directory` for what runs on this thread, and on

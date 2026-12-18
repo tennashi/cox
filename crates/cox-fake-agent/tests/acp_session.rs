@@ -38,10 +38,13 @@ impl Played {
     /// The fake agent playing the scenario, launched as Cox launches an
     /// agent.
     fn agent(&self) -> impl cox_acp::Transport {
-        cox_acp::launch([
-            fake_agent().display().to_string(),
-            self.scenario().display().to_string(),
-        ])
+        cox_acp::launch(
+            [
+                fake_agent().display().to_string(),
+                self.scenario().display().to_string(),
+            ],
+            std::path::Path::new("/"),
+        )
         .unwrap()
     }
 
@@ -1020,7 +1023,7 @@ async fn a_prompt_refused_until_the_human_logs_in_needs_login_and_goes_once_logg
 
 #[tokio::test]
 async fn an_agent_that_goes_before_a_session_opens_opens_none() {
-    let agent = cox_acp::launch(["true".to_owned()]).unwrap();
+    let agent = cox_acp::launch(["true".to_owned()], std::path::Path::new("/")).unwrap();
     let folder = TempDir::new().unwrap();
     let opened = within(cox_acp::connect(
         agent,
@@ -1040,7 +1043,7 @@ async fn an_agent_that_goes_before_a_session_opens_opens_none() {
 
 #[test]
 fn an_agent_with_no_command_is_not_launched() {
-    assert!(cox_acp::launch(Vec::<String>::new()).is_err());
+    assert!(cox_acp::launch(Vec::<String>::new(), std::path::Path::new("/")).is_err());
 }
 
 #[tokio::test]
@@ -1066,7 +1069,11 @@ async fn a_turn_whose_agent_goes_ends_with_an_error() {
       exit 0 ;;
   esac
 done"#;
-    let agent = cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script.to_owned()]).unwrap();
+    let agent = cox_acp::launch(
+        ["sh".to_owned(), "-c".to_owned(), script.to_owned()],
+        std::path::Path::new("/"),
+    )
+    .unwrap();
     let folder = TempDir::new().unwrap();
     let ended = within(cox_acp::connect(
         agent,

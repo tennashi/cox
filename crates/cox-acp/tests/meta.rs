@@ -23,7 +23,11 @@ fn agent(log: &Path, capabilities: &str) -> impl cox_acp::Transport {
 done"#,
         log = log.display()
     );
-    cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]).unwrap()
+    cox_acp::launch(
+        ["sh".to_owned(), "-c".to_owned(), script],
+        std::path::Path::new("/"),
+    )
+    .unwrap()
 }
 
 /// The request of `method` the agent got, when Cox opens a session with

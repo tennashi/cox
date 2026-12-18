@@ -86,8 +86,8 @@ pub fn check(command: Vec<String>, cwd: &Path) -> Checked {
     let Some(program) = super::program(&command).map(str::to_owned) else {
         return Checked::Failed("the command names no program.".to_owned());
     };
-    // A program's path is from the folder Cox runs in, as the agent
-    // starts there.
+    // A program's path is from the folder Cox runs in, as
+    // `cox_acp::launch` reads it.
     let here = std::env::current_dir().unwrap_or_default();
     if find(&program, std::env::var_os("PATH").as_deref(), &here).is_none() {
         return Checked::NotFound(program);
@@ -101,7 +101,7 @@ pub fn check(command: Vec<String>, cwd: &Path) -> Checked {
         Err(error) => return Checked::Failed(error.to_string()),
     };
     let opened = runtime.block_on(async {
-        let agent = cox_acp::launch(command)?;
+        let agent = cox_acp::launch(command, cwd)?;
         let refuse = async |ways: Vec<LoginMethod>, _: Option<String>| -> anyhow::Result<Login> {
             Err(AsksToLogIn(ways.into_iter().map(|way| way.name).collect()).into())
         };

@@ -480,6 +480,7 @@ pub(crate) fn spawn_known(
         program,
         ..
     } = known;
+    let works_in = cwd.clone();
     let connect = move |told: &dyn Fn(String)| {
         anyhow::ensure!(!command.is_empty(), NO_AGENT);
         // The program of an agent of the registry that Cox downloads
@@ -493,7 +494,7 @@ pub(crate) fn spawn_known(
             }
             Program::Named | Program::Installed(_) => command,
         };
-        cox_acp::launch(command)
+        cox_acp::launch(command, &works_in)
     };
     spawn(connect, cwd, tools, allows, meta, start)
 }
@@ -2315,7 +2316,12 @@ mod tests {
         // answers, so only stopping it ends it.
         let script = format!("sleep 60 & echo $! > {}; wait", file.display());
         let agent = spawn(
-            move |_| cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]),
+            move |_| {
+                cox_acp::launch(
+                    ["sh".to_owned(), "-c".to_owned(), script],
+                    std::path::Path::new("/"),
+                )
+            },
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
@@ -2357,7 +2363,12 @@ done"#,
             pid = pid.display(),
         );
         spawn(
-            move |_| cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]),
+            move |_| {
+                cox_acp::launch(
+                    ["sh".to_owned(), "-c".to_owned(), script],
+                    std::path::Path::new("/"),
+                )
+            },
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),
@@ -2609,7 +2620,12 @@ done"#,
             file.display()
         );
         let agent = spawn(
-            move |_| cox_acp::launch(["sh".to_owned(), "-c".to_owned(), script]),
+            move |_| {
+                cox_acp::launch(
+                    ["sh".to_owned(), "-c".to_owned(), script],
+                    std::path::Path::new("/"),
+                )
+            },
             // allow-temp-dir: only the agent's working folder, which nothing writes in
             std::env::temp_dir(),
             Vec::new(),

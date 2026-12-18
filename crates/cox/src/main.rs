@@ -40,17 +40,24 @@ fn main() -> ExitCode {
             #[cfg(target_os = "macos")]
             let responsible = cox::responsible::own();
             let environment = coxd::login::take_in();
-            if let Some(data) = &settings.data {
-                coxd::storage::keep_in(data);
-            }
             // On Linux, CEF runs `cox` again for its helper processes,
             // which end inside `app::run`, and keep no file of their own.
             let helper = std::env::args().any(|arg| arg.starts_with("--type="));
+            // The window goes on in `/`, not in the folder it was started
+            // in, so what it was given from there is named from it first.
+            let settings = match std::env::current_dir() {
+                Ok(here) if !helper => settings.named_from(&here),
+                _ => settings,
+            };
+            if let Some(data) = &settings.data {
+                coxd::storage::keep_in(data);
+            }
             let logs = (!helper)
                 .then(|| coxd::storage::path(coxd::storage::Kept::Logs))
                 .flatten();
             coxd::logs::init(logs.as_deref());
             if !helper {
+                coxd::process::run_in_root();
                 cox::telemetry::start();
                 coxd::scratch::sweep();
             }

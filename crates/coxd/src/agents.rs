@@ -631,6 +631,22 @@ pub fn located(command: &[String], folder: &Path) -> Vec<String> {
     command
 }
 
+/// `command` with its program, when a relative path names it, as
+/// `./agent`, named from `folder`, so that it names the same program
+/// wherever Cox runs.
+#[must_use]
+pub fn named_from(command: &[String], folder: &Path) -> Vec<String> {
+    let mut command = command.to_vec();
+    if let Some(program) = command.iter_mut().find(|arg| !is_assignment(arg))
+        && program.contains('/')
+    {
+        *program = crate::storage::named_from(Path::new(&*program), folder)
+            .to_string_lossy()
+            .into_owned();
+    }
+    command
+}
+
 /// `command` running the package its runner runs, such as `npx`,
 /// without the version the registry pins, so that it runs the package's
 /// latest, as the human's own agents do.
