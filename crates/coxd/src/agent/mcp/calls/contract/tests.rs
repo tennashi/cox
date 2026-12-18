@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
@@ -781,4 +781,105 @@ async fn a_contract_whose_map_is_kept_as_it_is_asks_for_no_drawing() {
 
     assert!(maps.try_recv().is_err());
     says(&answered.unwrap(), &["\nDrift: 1, on the map use."]);
+}
+
+/// The text of the prompt `make_contract` with `arguments`, with the
+/// human's workflow in `workflow`.
+fn make_contract_says(workflow: Option<&Path>, arguments: &Value) -> String {
+    let got = make_contract_in(workflow, arguments).unwrap();
+    got["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn the_contract_prompt_goes_from_the_objects_to_the_model_then_the_code() {
+    let given = make_contract_says(
+        None,
+        &json!({ "name": "place-order", "about": "an order is placed once" }),
+    );
+
+    assert!(
+        given.starts_with(
+            "Make a contract of this project with me. Its name: `place-order`. What it is to \
+             promise: an order is placed once."
+        ),
+        "{given}"
+    );
+    assert!(
+        !given.contains("{name}") && !given.contains("{about}"),
+        "{given}"
+    );
+    let steps = [
+        "Call `show_map`",
+        "Start from the objects, not from the endpoints",
+        "Write the Quint model",
+        "`model: true`",
+        "Write `contract.json`",
+        "Call `show_contract`",
+        "Mutations:",
+    ];
+    let places: Vec<usize> = steps
+        .iter()
+        .map(|step| given.find(step).unwrap_or_else(|| panic!("{step}")))
+        .collect();
+    assert!(places.is_sorted(), "{places:?}");
+    assert!(given.ends_with(FORMAT), "the format");
+}
+
+#[test]
+fn the_contract_prompt_leaves_what_is_not_given_to_settle() {
+    let defaulted = make_contract_says(None, &json!({}));
+
+    assert!(
+        defaulted.starts_with(
+            "Make a contract of this project with me. Its name: for us to settle together. \
+             What it is to promise: for us to settle together."
+        ),
+        "{defaulted}"
+    );
+    assert_eq!(
+        make_contract_says(None, &json!({ "name": "", "about": " " })),
+        defaulted
+    );
+    assert_eq!(
+        make_contract_in(None, &json!({})).unwrap()["description"],
+        "Make a contract of the project"
+    );
+    assert_eq!(
+        make_contract_in(None, &json!({ "name": "order" })).unwrap()["description"],
+        "Make the contract `order` of the project"
+    );
+    for wrong in [json!({ "name": 3 }), json!({ "about": ["a"] })] {
+        assert!(
+            make_contract_in(None, &wrong)
+                .unwrap_err()
+                .ends_with(" is to be a string")
+        );
+    }
+}
+
+#[test]
+fn the_contract_prompt_is_the_humans_once_they_keep_one_with_the_format_still_after_it() {
+    let workflow = TempDir::new();
+    let arguments = json!({ "name": "order", "about": "{name} twice" });
+    let own = make_contract_says(Some(workflow.path()), &arguments);
+    assert_eq!(own, make_contract_says(None, &arguments));
+
+    std::fs::create_dir_all(workflow.path().join("contract")).unwrap();
+    std::fs::write(
+        workflow.path().join("contract/make.md"),
+        "Write {name}: {about}. Keep {\"id\"} as it is.\n",
+    )
+    .unwrap();
+    let theirs = make_contract_says(Some(workflow.path()), &arguments);
+
+    assert_eq!(
+        theirs,
+        format!("Write `order`: {{name}} twice. Keep {{\"id\"}} as it is.\n\n{FORMAT}")
+    );
+
+    std::fs::remove_file(workflow.path().join("contract/make.md")).unwrap();
+    assert_eq!(make_contract_says(Some(workflow.path()), &arguments), own);
 }

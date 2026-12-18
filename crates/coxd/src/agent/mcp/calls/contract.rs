@@ -24,8 +24,73 @@ use crate::contract::{
 };
 use crate::contract::{FORMAT, Kind};
 use crate::trace::{Judged, Stands};
+use crate::workflow;
 
 pub(super) const SHOW_CONTRACT: &str = "show_contract";
+
+/// The prompt that has the agent make a contract with the human, as the
+/// agent's client offers it, as a slash command; its text is
+/// [`workflow::CONTRACT_MAKE`], with `{name}` and `{about}` for its
+/// arguments.
+pub(super) const MAKE_CONTRACT: &str = "make_contract";
+const TO_SETTLE: &str = "for us to settle together";
+
+/// The prompt `make_contract`, as `prompts/list` lists it.
+pub(super) fn prompt() -> Value {
+    json!({
+        "name": MAKE_CONTRACT,
+        "title": "Make a contract of the project",
+        "description": "Has the agent survey the map, the code and the contracts there are, \
+            settle with you what is promised of which objects, write a Quint model and the \
+            contract that ties it to the code, and check both with you.",
+        "arguments": [
+            {
+                "name": "name",
+                "description": "The contract's name, its folder in `contracts`; settled with \
+                    you when not given.",
+            },
+            {
+                "name": "about",
+                "description": "What it is to promise, and where to start from, as \"an \
+                    order is placed once however often it is sent; draw it out of the code \
+                    there is\"; settled with you when not given.",
+            },
+        ],
+    })
+}
+
+/// The prompt `make_contract`, as `prompts/get` answers it, with its
+/// `arguments` filled in, and the form of a contract after it.
+pub(super) fn make_contract(arguments: &Value) -> Result<Value, String> {
+    make_contract_in(Some(crate::settings::workflow().as_path()), arguments)
+}
+
+/// As [`make_contract`], with the human's workflow in `workflow`.
+pub(super) fn make_contract_in(
+    workflow: Option<&Path>,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let name = super::argument(arguments, "name", "")?;
+    let about = super::argument(arguments, "about", TO_SETTLE)?;
+    let description = if name.is_empty() {
+        "Make a contract of the project".to_owned()
+    } else {
+        format!("Make the contract `{name}` of the project")
+    };
+    let named = if name.is_empty() {
+        TO_SETTLE.to_owned()
+    } else {
+        format!("`{name}`")
+    };
+    let text = workflow::CONTRACT_MAKE.say_in(workflow, &[("name", &named), ("about", about)]);
+    Ok(json!({
+        "description": description,
+        "messages": [{
+            "role": "user",
+            "content": { "type": "text", "text": format!("{text}\n\n{FORMAT}") },
+        }],
+    }))
+}
 
 /// How long the agent waits for a map the contract wants to be drawn:
 /// what the map says of its states' writers is then in the answer.

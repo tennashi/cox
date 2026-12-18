@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::map::{Changed, IndexState, Indexed, State, Told};
+use crate::workflow;
 
 pub(super) const SHOW_MAP: &str = "show_map";
 
@@ -127,10 +128,10 @@ the map gives it.\n\
 Change the vocabulary as you move the code it claims.";
 
 /// The prompt that has the agent make a map with the human, as the
-/// agent's client offers it, as a slash command; its text is in
-/// `make_map.md`, with `{name}` and `{drivers}` for its arguments.
+/// agent's client offers it, as a slash command; its text is
+/// [`workflow::MAP_MAKE`], with `{name}` and `{drivers}` for its
+/// arguments.
 pub(super) const MAKE_MAP: &str = "make_map";
-const MAKE_MAP_TEXT: &str = include_str!("map/make_map.md");
 const MAP_NAMED: &str = "map";
 const ANY_DRIVERS: &str = "for us to settle together";
 
@@ -160,22 +161,19 @@ pub(super) fn prompt() -> Value {
 /// The prompt `make_map`, as `prompts/get` answers it, with its
 /// `arguments` filled in, and the form of a vocabulary after it.
 pub(super) fn make_map(arguments: &Value) -> Result<Value, String> {
-    let argument = |name: &str, otherwise: &'static str| match arguments.get(name) {
-        None | Some(Value::Null) => Ok(otherwise),
-        Some(Value::String(given)) if given.trim().is_empty() => Ok(otherwise),
-        Some(Value::String(given)) => Ok(given.trim()),
-        Some(_) => Err(format!("{name} is to be a string")),
-    };
-    let name = argument("name", MAP_NAMED)?;
-    let drivers = argument("drivers", ANY_DRIVERS)?;
-    let text = MAKE_MAP_TEXT
-        .replace("{name}", name)
-        .replace("{drivers}", drivers);
+    make_map_in(Some(crate::settings::workflow().as_path()), arguments)
+}
+
+/// As [`make_map`], with the human's workflow in `workflow`.
+pub(super) fn make_map_in(workflow: Option<&Path>, arguments: &Value) -> Result<Value, String> {
+    let name = super::argument(arguments, "name", MAP_NAMED)?;
+    let drivers = super::argument(arguments, "drivers", ANY_DRIVERS)?;
+    let text = workflow::MAP_MAKE.say_in(workflow, &[("name", name), ("drivers", drivers)]);
     Ok(json!({
         "description": format!("Make the map `{name}` of the project"),
         "messages": [{
             "role": "user",
-            "content": { "type": "text", "text": format!("{text}\n{MAP_FORMAT}") },
+            "content": { "type": "text", "text": format!("{text}\n\n{MAP_FORMAT}") },
         }],
     }))
 }

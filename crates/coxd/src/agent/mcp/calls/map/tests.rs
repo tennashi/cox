@@ -697,3 +697,85 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
         assert!(!answered.contains(word), "{answered}");
     }
 }
+
+/// The text of the prompt `make_map` with `arguments`, with the human's
+/// workflow in `workflow`.
+fn make_map_says(workflow: Option<&Path>, arguments: &serde_json::Value) -> String {
+    let got = make_map_in(workflow, arguments).unwrap();
+    got["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn the_map_prompt_is_filled_with_its_arguments_or_their_defaults() {
+    let given = make_map_says(
+        None,
+        &json!({ "name": "shop", "drivers": "buyers, and the nightly job" }),
+    );
+    assert!(
+        given.starts_with(
+            "Make the map `shop` of this project with me. What starts the project \
+             working: buyers, and the nightly job."
+        ),
+        "{given}"
+    );
+    assert!(
+        given.contains("call `show_map` with the map `shop`"),
+        "{given}"
+    );
+    assert!(
+        !given.contains("{name}") && !given.contains("{drivers}"),
+        "{given}"
+    );
+    // It has the agent settle who starts the project before any box,
+    // and check what each sets working with the human.
+    let settles = given.find("Settle the drivers with me").unwrap();
+    assert!(settles < given.find("Split the project into boxes").unwrap());
+    assert!(
+        given.contains("Check each driver's slice with me"),
+        "{given}"
+    );
+    assert!(given.ends_with(MAP_FORMAT), "the format");
+
+    let defaulted = make_map_says(None, &json!({}));
+    assert!(
+        defaulted.starts_with(
+            "Make the map `map` of this project with me. What starts the project \
+             working: for us to settle together."
+        ),
+        "{defaulted}"
+    );
+    assert_eq!(
+        make_map_says(None, &json!({ "name": "", "drivers": " " })),
+        defaulted
+    );
+    assert_eq!(
+        make_map_in(None, &json!({ "drivers": 3 })).unwrap_err(),
+        "drivers is to be a string"
+    );
+}
+
+#[test]
+fn the_map_prompt_is_the_humans_once_they_keep_one_with_the_format_still_after_it() {
+    let workflow = crate::testing::TempDir::new();
+    let arguments = json!({ "name": "shop", "drivers": "buyers" });
+    let own = make_map_says(Some(workflow.path()), &arguments);
+    assert_eq!(own, make_map_says(None, &arguments));
+
+    std::fs::create_dir_all(workflow.path().join("map")).unwrap();
+    std::fs::write(
+        workflow.path().join("map/make.md"),
+        "Draw `{name}` for {drivers}.\n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        make_map_says(Some(workflow.path()), &arguments),
+        format!("Draw `shop` for buyers.\n\n{MAP_FORMAT}")
+    );
+
+    std::fs::remove_file(workflow.path().join("map/make.md")).unwrap();
+    assert_eq!(make_map_says(Some(workflow.path()), &arguments), own);
+}
