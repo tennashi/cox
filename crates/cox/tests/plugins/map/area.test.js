@@ -11,6 +11,11 @@ function level(cards, wires) {
   const r = Object.fromEntries(cards.map((id, n) => [id, { x: (n % 3) * 300, y: Math.floor(n / 3) * 120, ...CARD }]));
   return { id: "root", r, frames: {}, wires };
 }
+// A level of cards, each where given, as `[x, y]`.
+function levelAt(places, wires) {
+  const r = Object.fromEntries(Object.entries(places).map(([id, [x, y]]) => [id, { x, y, ...CARD }]));
+  return { id: "root", r, frames: {}, wires };
+}
 function contract(own, inside, more = {}) {
   return {
     own,
@@ -56,6 +61,13 @@ function sound(p, of) {
   const cards = [...of.ids];
   for (const a of cards) for (const b of cards) if (a < b) assert.ok(apart(p.r[a], p.r[b]), `${a} and ${b} are apart`);
 }
+
+const leftOf = (a, b) => a.x + a.w <= b.x;
+// The cards of `p`, from the left, those of a column together.
+const columnsOf = (p, of) =>
+  Object.values(Object.groupBy([...of.ids], (id) => p.r[id].x))
+    .sort((a, b) => p.r[a[0]].x - p.r[b[0]].x)
+    .map((ids) => ids.sort().join(" "));
 
 test("cards at the top of the map get no box's edge", () => {
   const g = level(["caller", "own", "called"], [["caller", "own"], ["own", "called"]]);
@@ -170,4 +182,92 @@ test("a line between two columns of the area goes from side to side, and the oth
   assert.deepEqual(sides["app>visits"], ["r", "l"]);
   assert.deepEqual(sides["orders>visits"], ["r", "l"], "who calls is left of what it calls");
   assert.equal(sides["visits>other"], undefined);
+});
+
+test("cards no line joins to the contract's own stand as the calls flow, from who calls a box to what it calls", () => {
+  const places = { visits: [0, 0], orders: [0, 120], state: [300, 0], work: [300, 120], api: [600, 0], db: [600, 120], app: [900, 0], staff: [900, 120] };
+  const wires = [["orders", "visits"], ["staff", "app"], ["app", "api"], ["api", "work"], ["work", "state"], ["work", "db"]];
+  const g = levelAt(places, wires);
+  const of = contract("visits", { visits: ["core"], orders: ["core"], state: ["core"], work: ["core"], api: ["core"], db: [], app: [], staff: [] }, { keeps: new Set(["state"]) });
+  const p = pulled(g, of);
+  sound(p, of);
+  for (const [from, to] of wires) assert.ok(leftOf(p.r[from], p.r[to]), `${from} is left of ${to}`);
+  const core = boxOf(p, "core");
+  assert.ok(leftOf(p.r.app, core), "who calls into the box is left of it");
+  assert.ok(leftOf(core, p.r.db), "what the box calls is right of it");
+  const sides = Object.fromEntries(p.wires.map(([from, to, , at]) => [`${from}>${to}`, at]));
+  for (const [from, to] of wires) assert.deepEqual(sides[`${from}>${to}`], ["r", "l"], `${from} to ${to} leaves to the right`);
+});
+
+test("a line both ways leads from the card the level has further left", () => {
+  const wires = [["a", "b", 1]];
+  const of = contract("a", { a: [], b: [] });
+  const one = pulled(levelAt({ a: [0, 0], b: [600, 0] }, wires), of);
+  assert.ok(leftOf(one.r.a, one.r.b));
+  const other = pulled(levelAt({ a: [600, 0], b: [0, 0] }, wires), of);
+  assert.ok(leftOf(other.r.b, other.r.a));
+});
+
+test("lines that lead around stand as the level has their cards from side to side", () => {
+  const wires = [["in", "p"], ["p", "q"], ["q", "r"], ["r", "p"], ["r", "out"]];
+  const g = levelAt({ in: [0, 300], q: [0, 0], r: [300, 0], p: [600, 0], out: [900, 300] }, wires);
+  const of = contract("p", { in: [], p: [], q: [], r: [], out: [] });
+  const p = pulled(g, of);
+  sound(p, of);
+  assert.ok(leftOf(p.r.q, p.r.r) && leftOf(p.r.r, p.r.p), "the cards a line leads around keep their sides");
+  assert.ok(leftOf(p.r.in, p.r.p) && leftOf(p.r.r, p.r.out), "the lines to and from them flow from the left");
+});
+
+test("lines between two boxes that lead both ways have the boxes stand as the level has them", () => {
+  const wires = [["a", "b"], ["b", "a2"]];
+  const of = contract("a", { a: ["one"], a2: ["one"], b: ["other"] });
+  const p = pulled(levelAt({ a: [600, 0], a2: [600, 120], b: [0, 0] }, wires), of);
+  sound(p, of);
+  assert.ok(leftOf(boxOf(p, "other"), boxOf(p, "one")));
+});
+
+test("cards no line joins to the others stand as the level has them from side to side", () => {
+  const wires = [["a", "b"], ["b", "c"]];
+  const g = levelAt({ before: [-300, 0], a: [0, 0], b: [300, 0], c: [600, 0], after: [900, 0], between: [310, 200] }, wires);
+  const of = contract("a", { before: [], a: [], b: [], c: [], after: [], between: [] });
+  const p = pulled(g, of);
+  sound(p, of);
+  assert.deepEqual(columnsOf(p, of), ["a before", "b between", "after c"]);
+});
+
+test("a card that keeps a state stands as far right as its lines let it", () => {
+  const wires = [["api", "state"], ["api", "work"], ["work", "last"], ["kept", "last"], ["api", "kept"]];
+  const g = levelAt({ api: [0, 0], state: [0, 120], work: [300, 0], last: [300, 120], kept: [600, 0] }, wires);
+  const of = contract("api", { api: [], state: [], work: [], last: [], kept: [] }, { keeps: new Set(["state", "kept"]) });
+  const p = pulled(g, of);
+  sound(p, of);
+  assert.deepEqual(columnsOf(p, of), ["api", "kept work", "last state"]);
+});
+
+test("who writes a state is left of the card that keeps it", () => {
+  const g = levelAt({ state: [0, 0], writer: [300, 0] }, []);
+  const of = contract("state", { state: [], writer: [] }, { keeps: new Set(["state"]), writes: [["writer", "state"]] });
+  const p = pulled(g, of);
+  assert.ok(leftOf(p.r.writer, p.r.state));
+});
+
+test("of the cards of a column that goes on beside itself, those called from outside the box are in the first", () => {
+  const inner = ["w1", "w2", "w3", "w4", "entry"];
+  const wires = [["app", "entry"], ...inner.map((id) => [id, "state"])];
+  const places = { app: [900, 0], state: [900, 120], w1: [0, 0], w2: [0, 120], w3: [0, 240], w4: [0, 360], entry: [600, 0] };
+  const of = contract("state", { app: [], ...Object.fromEntries([...inner, "state"].map((id) => [id, ["core"]])) });
+  const p = pulled(levelAt(places, wires), of);
+  sound(p, of);
+  assert.ok(inner.every((id) => leftOf(p.r[id], p.r.state)));
+  assert.ok(inner.filter((id) => id !== "entry").every((id) => p.r.entry.x <= p.r[id].x), "the entry is in the first column");
+  assert.ok(leftOf(p.r.app, boxOf(p, "core")));
+});
+
+test("the contract's name is over its own card, and nothing is written over the columns", () => {
+  const g = level(["caller", "own", "called"], [["caller", "own"], ["own", "called"]]);
+  const of = contract("own", { caller: [], own: [], called: [] });
+  const p = pulled(g, of);
+  assert.deepEqual(p.labels.map((label) => label.says), ["the-contract"]);
+  assert.equal(p.labels[0].x, p.r.own.x);
+  assert.ok(p.labels[0].y < p.r.own.y);
 });

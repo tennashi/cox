@@ -1,46 +1,109 @@
 // The area an open contract has the cards it touches in: over all of the
-// level, in columns by how each is related to the card the contract is
-// of, from who calls it to the states it counts, each card within the
-// edges of the boxes it is inside of. Every other card moves down by as
-// much and stays, faint, and the place each card left is marked. No card
-// and no line is the contract's own.
+// level, in columns from side to side as its lines flow, from who calls
+// to what is called, and as the level has them from side to side where
+// no line says, each card within the edges of the boxes it is inside of.
+// Every other card moves down by as much and stays, faint, and the place
+// each card left is marked. No card and no line is the contract's own.
 
 const GAP = { across: 84, down: 40, label: 26, pad: 26, out: 44, head: 30, side: 22, foot: 20, row: 24, clear: 16 };
 // How many cards a column has, before it goes on in another.
 const MOST = 4;
-const COLUMNS = ["呼び出し元", null, "呼び出し先", "関連要素", "共有状態"];
+// How often the cards of the columns are put in order down each, by
+// where what their lines lead to stands.
+const SWEEPS = 4;
 
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+const mean = (of) => of.reduce((sum, n) => sum + n, 0) / of.length;
 
-// The cards that lines of `wires` lead to from `own`, against them or
-// along them, less those `taken` before.
-function reached(own, wires, against, taken) {
-  const found = new Set();
-  const next = [own];
-  while (next.length) {
-    const at = next.pop();
-    for (const [from, to] of wires) {
-      const [here, there] = against ? [to, from] : [from, to];
-      if (here !== at || there === own || found.has(there) || taken.has(there)) continue;
-      found.add(there);
-      next.push(there);
-    }
+// The column of each of `items`, from 0, such that every one of `lines`,
+// each from one item to another, or `both` ways, leads to a later
+// column. Where lines lead around, or both ways, they count as leading
+// from the item the level has further left, at `x`. What calls stands
+// in the column before the first it calls, and what `keeps` a state as
+// late as its lines let it. Items no line joins stand as the level has
+// them from side to side, as far as the columns of the others let them.
+function columns(items, lines) {
+  const all = items.map((_, n) => n);
+  const leftOf = (a, b) => items[a].x - items[b].x || items[a].y - items[b].y || a - b;
+  const led = items.map(() => new Set());
+  for (const [a, b, both] of lines) {
+    if (a === b) continue;
+    led[a].add(b);
+    if (both) led[b].add(a);
   }
-  return found;
+  const reach = all.map((start) => {
+    const found = new Set();
+    const next = [start];
+    while (next.length)
+      for (const to of led[next.pop()]) {
+        if (found.has(to)) continue;
+        found.add(to);
+        next.push(to);
+      }
+    return found;
+  });
+  const to = items.map(() => new Set());
+  const from = items.map(() => new Set());
+  for (const a of all)
+    for (const b of led[a]) {
+      const [first, then] = reach[b].has(a) && leftOf(a, b) > 0 ? [b, a] : [a, b];
+      to[first].add(then);
+      from[then].add(first);
+    }
+
+  const column = items.map(() => 0);
+  const waits = from.map((callers) => callers.size);
+  const order = all.filter((n) => !waits[n]);
+  for (const at of order)
+    for (const next of to[at]) {
+      column[next] = Math.max(column[next], column[at] + 1);
+      if (!--waits[next]) order.push(next);
+    }
+  // The items lines join, one after another, are a group.
+  const group = all.slice();
+  const of = (n) => (group[n] === n ? n : (group[n] = of(group[n])));
+  for (const a of all) for (const b of to[a]) group[of(a)] = of(b);
+  const groups = new Map();
+  for (const n of all) groups.set(of(n), [...(groups.get(of(n)) ?? []), n]);
+  for (const at of order.toReversed()) {
+    const last = Math.max(...groups.get(of(at)).map((n) => column[n]));
+    if (to[at].size && (!from[at].size || items[at].keeps)) column[at] = Math.min(...[...to[at]].map((n) => column[n])) - 1;
+    else if (from[at].size && items[at].keeps) column[at] = last;
+  }
+
+  const placed = [];
+  const wide = () => Math.max(0, ...placed.map((n) => column[n] + 1));
+  for (const members of [...groups.values()].sort((a, b) => b.length - a.length || leftOf(a[0], b[0]))) {
+    const first = Math.min(...members.map((n) => column[n]));
+    for (const n of members) column[n] -= first;
+    const room = wide() - Math.max(...members.map((n) => column[n] + 1));
+    // How many placed items stand on the other side of a member than
+    // the level has them, with the group `by` columns further on.
+    const swapped = (by) =>
+      members.reduce((sum, n) => sum + placed.filter((other) => (column[n] + by - column[other]) * leftOf(n, other) < 0).length, 0);
+    let by = 0;
+    for (let n = 1; n <= room; n++) if (swapped(n) < swapped(by)) by = n;
+    for (const n of members) column[n] += by;
+    placed.push(...members);
+  }
+  return { column, to, from };
 }
 
 // The lines of the level `g` between what the contract is on.
 const between = (g, { ids, lines }) => g.wires.filter(([x, y]) => lines.has(pairKey(x, y)) || (ids.has(x) && ids.has(y)));
 
-// The `cards`, each in a column, under the boxes each is inside of, from
-// the outermost: what the area's edge has in it, and each box in turn.
+// The `cards` under the boxes each is inside of, from the outermost:
+// what the area's edge has in it, and each box in turn, with all the
+// cards `held` in it and in the boxes in it.
 function nested(cards, inside) {
-  const all = { id: null, cards: [], boxes: new Map() };
+  const all = { id: null, cards: [], held: [], boxes: new Map() };
   for (const card of cards) {
     let at = all;
-    for (const id of inside.get(card.id)) {
-      if (!at.boxes.has(id)) at.boxes.set(id, { id, cards: [], boxes: new Map() });
+    at.held.push(card);
+    for (const id of inside.get(card)) {
+      if (!at.boxes.has(id)) at.boxes.set(id, { id, cards: [], held: [], boxes: new Map() });
       at = at.boxes.get(id);
+      at.held.push(card);
     }
     at.cards.push(card);
   }
@@ -49,59 +112,82 @@ function nested(cards, inside) {
 
 /// The level `g` with `ids`, the cards of the contract, pulled out of it,
 /// `own` among them, the one it is of, and `keeps`, those that keep a
-/// state it touches; under `name`. Those `added` had no place in it. Each
+/// state it touches, which `writes` say who writes, each from a card to
+/// one that keeps; under `name`. Those `added` had no place in it. Each
 /// is `inside` the boxes named, from the outermost, whose edges the area
 /// draws around what is in them, no narrower than `wide` says of a box,
 /// each with how `deep` it is in others; under a card are as many `rows`
 /// of what it keeps as said.
 export function pulled(g, of) {
-  const { own, name, ids, keeps, added, inside, rows, wide } = of;
+  const { own, name, ids, keeps, added, inside, rows, wide, writes = [] } = of;
   const mine = between(g, of);
-  const callers = reached(own, mine, true, new Set());
-  const called = reached(own, mine, false, callers);
-  const column = (id) => (id === own ? 1 : callers.has(id) ? 0 : keeps.has(id) ? 4 : called.has(id) ? 2 : 3);
+  const flows = [...mine, ...writes];
+  const middle = (id) => ({ x: g.r[id].x + g.r[id].w / 2, y: g.r[id].y + g.r[id].h / 2 });
   // How far under a card what it keeps reaches.
   const under = (id) => (rows.get(id) ? rows.get(id) * GAP.row - 9 : 0);
 
   // A column of a few cards, measured from the line through the middle
-  // of its cards: what it says is over them.
-  const stack = (says, n, cards) => {
-    const gaps = cards.slice(0, -1).map((id) => Math.max(GAP.down, under(id) + GAP.clear));
+  // of its cards.
+  const stack = (cards) => {
+    const gaps = cards.slice(0, -1).map((id, n) => Math.max(GAP.down, under(id) + (cards[n + 1] === own ? GAP.label + 8 : GAP.clear)));
     const tall = cards.reduce((sum, id) => sum + g.r[id].h, 0) + gaps.reduce((sum, gap) => sum + gap, 0);
-    return { says, own: n === 1, ids: cards, gaps, first: n, w: Math.max(...cards.map((id) => g.r[id].w)), over: GAP.label + tall / 2, under: tall / 2 + under(cards.at(-1)) };
+    return { ids: cards, gaps, w: Math.max(...cards.map((id) => g.r[id].w)), over: GAP.label + tall / 2, under: tall / 2 + under(cards.at(-1)) };
   };
-  // What a box, or the area, has in it, from side to side as the calls
-  // flow: its own cards in columns, and each box inside it where the
-  // first of that box's columns is, after who calls from outside it and
-  // before what is called outside it.
+  // What a box, or the area, has in it, from side to side as its lines
+  // flow: its own cards, and each box inside it as one, for all the
+  // lines of the cards in that box, in columns; down a column, each card
+  // near what its lines lead to.
   const row = (group) => {
-    const parts = COLUMNS.flatMap((says, n) => {
-      const cards = group.cards.filter((card) => card.column === n).map((card) => card.id);
-      const stacks = [];
-      for (let i = 0; i < cards.length; i += MOST) stacks.push(stack(i ? "" : (says ?? name), n, cards.slice(i, i + MOST)));
-      return stacks;
-    });
-    for (const box of group.boxes.values()) {
-      const within = row(box);
-      const most = within.w + 2 * GAP.side;
-      parts.push({ box: box.id, within, first: within.first, w: Math.max(most, (wide.get(box.id) ?? 0) + 2 * GAP.side), over: within.over + GAP.head, under: within.under + GAP.foot });
+    const items = [
+      ...group.cards.map((id) => ({ card: id, held: [id], keeps: keeps.has(id) })),
+      ...[...group.boxes.values()].map((box) => ({ box, held: box.held, keeps: false })),
+    ].map((item) => ({ ...item, x: mean(item.held.map((id) => middle(id).x)), y: mean(item.held.map((id) => middle(id).y)) }));
+    const holds = new Map(items.flatMap((item, n) => item.held.map((id) => [id, n])));
+    const ends = flows.map(([a, b, both]) => [holds.get(a), holds.get(b), both]);
+    const lines = ends.filter(([a, b]) => a !== undefined && b !== undefined);
+    // What is called from outside the box is nearer its left edge than
+    // what calls out of it.
+    const side = items.map((_, n) => (ends.some(([a, b, both]) => (a === undefined && b === n) || (both && a === n && b === undefined)) ? -1 : ends.some(([a, b]) => a === n && b === undefined) ? 1 : 0));
+    const { column, to, from } = columns(items, lines);
+    const all = items.map((_, n) => n);
+    const high = all.map((n) => items[n].y);
+    const above = (a, b) => high[a] - high[b] || a - b;
+    const parts = [];
+    const last = Math.max(...column);
+    const stands = Array.from({ length: last + 1 }, (_, at) => all.filter((n) => column[n] === at));
+    for (let sweep = 0; sweep < SWEEPS; sweep++)
+      for (const here of stands) {
+        const near = new Map(here.map((n) => [n, [...to[n], ...from[n]]]).map(([n, led]) => [n, led.length ? mean(led.map((end) => high[end])) : high[n]]));
+        here.sort((a, b) => near.get(a) - near.get(b) || above(a, b));
+        // A column's items stand as far apart as the level's own.
+        const levels = here.map((n) => high[n]).sort((a, b) => a - b);
+        here.forEach((n, at) => (high[n] = levels[at]));
+      }
+    for (const here of stands) {
+      const cards = here.filter((n) => items[n].card);
+      const many = Math.ceil(cards.length / MOST);
+      const each = Math.ceil(cards.length / many);
+      const across = cards.toSorted((a, b) => side[a] - side[b] || items[a].x - items[b].x || above(a, b));
+      for (let n = 0; n < cards.length; n += each) parts.push(stack(across.slice(n, n + each).sort(above).map((at) => items[at].card)));
+      for (const n of here.filter((at) => items[at].box)) {
+        const { box } = items[n];
+        const within = row(box);
+        const most = within.w + 2 * GAP.side;
+        parts.push({ box: box.id, within, w: Math.max(most, (wide.get(box.id) ?? 0) + 2 * GAP.side), over: within.over + GAP.head, under: within.under + GAP.foot });
+      }
     }
-    const place = (part) => 2 * part.first + (Boolean(part.box) === part.first > 0 ? 0 : 1);
-    parts.sort((a, b) => place(a) - place(b));
     return {
       parts,
-      first: Math.min(...parts.map((part) => part.first)),
       w: parts.reduce((sum, part) => sum + part.w, 0) + (parts.length - 1) * GAP.across,
       over: Math.max(...parts.map((part) => part.over)),
       under: Math.max(...parts.map((part) => part.under)),
     };
   };
-  const whole = row(nested([...ids].map((id) => ({ id, column: column(id) })), inside));
+  const whole = row(nested([...ids], inside));
 
   const all = [...Object.values(g.r), ...Object.values(g.frames)];
   const top = Math.min(...all.map((q) => q.y));
-  const middle = [...ids].reduce((sum, id) => sum + g.r[id].x + g.r[id].w / 2, 0) / ids.size;
-  const edge = { x: middle - whole.w / 2 - GAP.pad, y: top, w: whole.w + 2 * GAP.pad, h: whole.over + whole.under + 2 * GAP.pad };
+  const edge = { x: mean([...ids].map((id) => middle(id).x)) - whole.w / 2 - GAP.pad, y: top, w: whole.w + 2 * GAP.pad, h: whole.over + whole.under + 2 * GAP.pad };
   const down = edge.h + GAP.out;
   const lower = (q) => ({ ...q, y: q.y + down });
   const r = {};
@@ -118,10 +204,10 @@ export function pulled(g, of) {
         set(part.within, x + (part.w - part.within.w) / 2, at, deep + 1);
       } else {
         let y = at - part.over + GAP.label;
-        if (part.says) labels.push({ x, y: y - (part.own ? 16 : 13), says: part.says, own: part.own });
         part.ids.forEach((id, n) => {
           const { w, h } = g.r[id];
           r[id] = { x: x + (part.w - w) / 2, y, w, h };
+          if (id === own) labels.push({ x: r[id].x, y: y - 16, says: name, own: true });
           y += h + part.gaps[n];
         });
       }
