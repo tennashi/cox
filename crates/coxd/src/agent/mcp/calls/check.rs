@@ -77,7 +77,9 @@ pub(super) fn tool() -> Value {
                         and each scenario that tries it, whether a server that does what the \
                         contract says can still break the property. Of one with a `model` of \
                         its own: whether a run breaks each `val` that says a property, in \
-                        its main module and in each of its `scenes`. Cox runs Quint (`quint` \
+                        its main module and in each of its `scenes`, and, where it holds, \
+                        whether a run reaches each state `reaches` lists for it: one that \
+                        none reaches is a warning, and no failure. Cox runs Quint (`quint` \
                         on the PATH, else the one `npx` fetches), which tries random runs, \
                         and writes a run of each in `contracts/<contract>/model/` in place \
                         of those before. Use it when a contract is drafted or a switch of \

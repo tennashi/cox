@@ -2,7 +2,7 @@
 //! its pattern's, beside the code, and what of it needs attention.
 
 use super::*;
-use crate::contract::{ValRan, vals_of, vals_written};
+use crate::contract::{ValRan, ValSeeks, vals_of, vals_written};
 use crate::pattern::Tried;
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
@@ -129,6 +129,8 @@ fn keep(project: &Project, text: &str) {
         tried: Tried { runs: 10, steps: 5 },
         steps: Vec::new(),
         itf: None,
+        seeks: ValSeeks::Break,
+        reached: false,
     };
     let all = [ran("oneOrder", true), ran("toldOnce", false)];
     let file = vals_of(&project.0.join("contracts/orders"));
@@ -274,6 +276,8 @@ fn the_actions_of_a_run_that_breaks_a_property_are_told() {
         tried: Tried { runs: 10, steps: 5 },
         steps: serde_json::from_value(steps.clone()).unwrap(),
         itf: Some("now.oneOrder".to_owned()),
+        seeks: ValSeeks::Break,
+        reached: false,
     };
     let file = vals_of(&project.0.join("contracts/orders"));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -324,6 +328,8 @@ fn a_property_is_told_what_was_found_of_it_in_each_scene() {
             Vec::new()
         },
         itf: None,
+        seeks: ValSeeks::Break,
+        reached: false,
     };
     let all = [
         ran(None, false),
@@ -400,6 +406,211 @@ fn a_scene_that_is_no_module_to_run_is_a_problem() {
             "model.scenes に `calm` が 2 回ある",
             "model.scenes に main のモジュール `now` がある（main は書かなくても実行する）",
         ])
+    );
+}
+
+/// [`SPEC`], with a `val` for a state in which there is an order, and
+/// one for a state in which someone is told.
+fn spec_with_states() -> String {
+    let states = "  val hasOrder = orders.size() > 0\n  val isTold = view == Told\n}\nmodule now";
+    SPEC.replace("}\nmodule now", states)
+}
+
+/// What is wrong with `model.reaches` is a problem of the model: a
+/// property with no `val`, a name that is no `val` of the specification,
+/// and a property's own `val`.
+#[test]
+fn a_state_to_reach_that_is_no_val_of_its_own_is_a_problem() {
+    let mut contract = said();
+    contract["model"]["reaches"] = json!({
+        "one-order": ["hasOrder", "isGone", "receive", "toldOnce"],
+        "no-such": ["isTold"],
+    });
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec_with_states());
+    assert_eq!(
+        model_of(&project, "orders")["problems"],
+        json!([
+            "model.reaches の `no-such` は model.properties に `val` がない",
+            "orders.qnt に、one-order が到達を確かめる `val isGone` がない",
+            "orders.qnt に、one-order が到達を確かめる `val receive` がない",
+            "model.reaches.one-order の `toldOnce` は model.properties の `val`（到達を確かめる状態は別の `val` で書く）",
+        ])
+    );
+    let invalid = |reaches: Value| {
+        let mut contract = said();
+        contract["model"]["reaches"] = reaches;
+        let told = built(&contract).told("orders");
+        matches!(told, Told::Invalid { .. })
+    };
+    assert!(invalid(json!({ "one-order": ["has order"] })));
+    assert!(invalid(json!({ "one-order": "hasOrder" })));
+}
+
+/// A line of what was found of `val` in `scene`, of the specification
+/// `spec`: of a search for a run that reaches it, where `reached` says
+/// whether one did, and else of one for a run that breaks it.
+fn line_of(
+    spec: &str,
+    val: &str,
+    scene: Option<&str>,
+    breaks: bool,
+    reached: Option<bool>,
+) -> ValRan {
+    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
+    let files = [("orders.qnt".to_owned(), spec.to_owned())];
+    ValRan {
+        val: val.to_owned(),
+        scene: scene.map(str::to_owned),
+        seeks: if reached.is_some() {
+            ValSeeks::Reach
+        } else {
+            ValSeeks::Break
+        },
+        of: ValRan::sum(&files, scene.unwrap_or("now")),
+        breaks,
+        reached: reached == Some(true),
+        tried: Tried { runs: 10, steps: 5 },
+        steps: if breaks || reached == Some(true) {
+            serde_json::from_value(walk).unwrap()
+        } else {
+            Vec::new()
+        },
+        itf: None,
+    }
+}
+
+/// Keeps `lines` as what was found of the contract of `project`.
+fn keep_lines(project: &Project, lines: &[ValRan]) {
+    let file = vals_of(&project.0.join("contracts/orders"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, vals_written(lines)).unwrap();
+}
+
+/// A property that holds is told each state it speaks of that a run
+/// came to, with that run, and each that none came to; one that breaks
+/// is told none. A state that no module comes to is told as a warning,
+/// and breaks nothing.
+#[test]
+fn a_property_that_holds_is_told_the_states_it_speaks_of_that_are_reached() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([{ "module": "calm" }, { "module": "lost" }]);
+    contract["model"]["reaches"] = json!({
+        "one-order": ["hasOrder", "isTold"], "told-once": ["isTold"],
+    });
+    let spec = format!(
+        "{}module calm {{ }}\nmodule lost {{ }}\n",
+        spec_with_states()
+    );
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let mut lines = Vec::new();
+    for scene in [None, Some("calm"), Some("lost")] {
+        let broke = scene == Some("lost");
+        lines.push(line_of(&spec, "oneOrder", scene, broke, None));
+        lines.push(line_of(&spec, "toldOnce", scene, false, None));
+        lines.push(line_of(&spec, "isTold", scene, false, Some(false)));
+    }
+    lines.push(line_of(&spec, "hasOrder", None, false, Some(true)));
+    lines.push(line_of(&spec, "hasOrder", Some("calm"), false, Some(false)));
+    keep_lines(&project, &lines);
+
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    let one = &model["properties"][0];
+    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
+    assert_eq!(
+        one["found"]["reaches"],
+        json!([{ "val": "hasOrder", "is": "reached", "steps": walk },
+               { "val": "isTold", "is": "unreached" }])
+    );
+    assert_eq!(
+        one["scenes"][0]["found"]["reaches"],
+        json!([{ "val": "hasOrder", "is": "unreached" }, { "val": "isTold", "is": "unreached" }])
+    );
+    assert_eq!(one["scenes"][1]["found"]["is"], "breaks");
+    assert_eq!(one["scenes"][1]["found"].get("reaches"), None);
+    assert_eq!(model["properties"][1]["status"], "not_verified");
+
+    let contract = project.drawn("orders");
+    let mut unreached = (contract.attention.iter())
+        .filter(|one| one.says.starts_with("No run of orders.qnt reaches"));
+    let warned = unreached.next().expect("the state no run reaches is told");
+    assert_eq!(warned.kind, Needs::Unverified);
+    assert_eq!(
+        warned.says,
+        "No run of orders.qnt reaches a state listed for one-order and told-once."
+    );
+    assert_eq!(warned.at, ["one-order", "told-once"]);
+    assert_eq!(
+        warned.detail.as_deref(),
+        Some(
+            "one-order holds, but no run reaches `isTold` in any module it holds in. told-once \
+             holds, but no run reaches `isTold` in any module it holds in. It may hold only \
+             because what it speaks of never happens: give the model a way there. It is a \
+             warning, and no break."
+        )
+    );
+    let page = warned.page.as_ref().unwrap();
+    assert_eq!(
+        page.says,
+        "orders.qnt のモデル検査で未到達: one-order、told-once。"
+    );
+    assert!(
+        (page.detail.as_deref().unwrap())
+            .starts_with("one-order は成立するが `isTold` にどの場面でも届かない。"),
+        "{page:?}"
+    );
+    let mut all = contract.attention.iter();
+    assert!(
+        !all.any(|one| one.says.contains("was not tried")),
+        "{:?}",
+        of_model(&contract)
+    );
+}
+
+/// Of a contract with no scenes, a state that no run comes to is told
+/// too; and one that was not looked for yet, as when the contract came
+/// to list it after its model was tried, is told as not tried.
+#[test]
+fn a_state_the_main_module_alone_does_not_reach_is_told() {
+    let mut contract = said();
+    contract["model"]["reaches"] = json!({ "told-once": ["isTold"] });
+    let spec = spec_with_states();
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let lines = [
+        line_of(&spec, "oneOrder", None, false, None),
+        line_of(&spec, "toldOnce", None, false, None),
+        line_of(&spec, "isTold", None, false, Some(false)),
+    ];
+    keep_lines(&project, &lines);
+    let contract = project.drawn("orders");
+    let warned = (contract.attention.iter())
+        .find(|one| one.says.starts_with("No run of"))
+        .unwrap();
+    assert_eq!(
+        warned.says,
+        "No run of orders.qnt reaches a state listed for told-once."
+    );
+    assert!(
+        (warned.detail.as_deref().unwrap())
+            .starts_with("told-once holds, but no run reaches `isTold`. It may hold"),
+        "{warned:?}"
+    );
+
+    keep_lines(&project, &lines[..2]);
+    let model = model_of(&project, "orders");
+    assert_eq!(
+        model["properties"][1]["found"]["reaches"],
+        json!([{ "val": "isTold", "is": "not_run" }])
+    );
+    let contract = project.drawn("orders");
+    let mut all = contract.attention.iter();
+    assert!(
+        all.any(|one| one.says == "orders.qnt was not tried for told-once."),
+        "{:?}",
+        of_model(&contract)
     );
 }
 
@@ -543,6 +754,8 @@ fn what_quint_found_counts_until_a_file_it_imports_changes() {
         tried: Tried { runs: 10, steps: 5 },
         steps: Vec::new(),
         itf: None,
+        seeks: ValSeeks::Break,
+        reached: false,
     };
     let file = vals_of(&project.0.join("contracts/orders"));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -942,7 +1155,7 @@ fn the_format_s_example_is_refused_as_the_format_says() {
     assert_eq!(
         spec(&|model| model["pairs"][1]["links"][1]["quint"] = json!(["orders"])),
         [
-            "`orders` is in place_order.qnt 7 times, for place: name the definition it is in, or \
+            "`orders` is in place_order.qnt 8 times, for place: name the definition it is in, or \
              more of its line"
         ]
     );

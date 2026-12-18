@@ -26,6 +26,11 @@ pub(crate) struct Said {
     /// Which `val` says each invariant of the contract, by its id.
     #[serde(default)]
     pub properties: BTreeMap<String, String>,
+    /// The `val`s that say a state a property speaks of, by the
+    /// property's id: one that holds where a run comes to none of them
+    /// may hold only because nothing happened.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reaches: BTreeMap<String, Vec<String>>,
     /// Our own code.
     #[serde(default)]
     pub pairs: Vec<Pair>,
@@ -334,6 +339,11 @@ impl Said {
         all
     }
 
+    /// The `val`s to reach where the property `id` holds.
+    pub fn reaches_of(&self, id: &str) -> &[String] {
+        self.reaches.get(id).map_or(&[], Vec::as_slice)
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &Pair> {
         self.pairs.iter().chain(&self.assumptions)
     }
@@ -385,6 +395,11 @@ impl Said {
             }
             if !name(val) {
                 problems.push(format!("model.properties.{id} is `{val}`: name a `val`"));
+            }
+        }
+        for (id, vals) in &self.reaches {
+            for val in vals.iter().filter(|val| !name(val)) {
+                problems.push(format!("model.reaches.{id} has `{val}`: name a `val`"));
             }
         }
         let mut ids = BTreeSet::new();

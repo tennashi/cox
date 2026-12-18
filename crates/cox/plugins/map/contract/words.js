@@ -27,10 +27,21 @@ export const watchOf = (state) => WATCH[state] ?? { tone: "part", word: "未確�
 const FOUND = {
   breaks: { tone: "bad", glyph: "✕", word: "違反" },
   holds: { tone: "ok", glyph: "✓", word: "違反なし" },
+  unreached: { tone: "part", glyph: "△", word: "未到達" },
+  unsought: { tone: "none", glyph: "○", word: "到達確認が未実行" },
   stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
   not_run: { tone: "none", glyph: "○", word: "未実行" },
 };
-export const foundOf = (found) => FOUND[found?.is] ?? FOUND.not_run;
+/// How what the model found of a property stands. One that holds where
+/// no run came to a state it speaks of is `unreached`, as it may hold of
+/// nothing; where that was not looked for, `unsought`.
+export function standOf(found) {
+  if (found?.is !== "holds") return found?.is in FOUND ? found.is : "not_run";
+  const reaches = found.reaches ?? [];
+  if (reaches.some(({ is }) => is === "unreached")) return "unreached";
+  return reaches.some(({ is }) => is === "not_run") ? "unsought" : "holds";
+}
+export const foundOf = (found) => FOUND[standOf(found)];
 
 const CAUGHT = {
   killed: { tone: "ok", glyph: "✓", word: "検知" },
