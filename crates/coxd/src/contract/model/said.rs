@@ -29,6 +29,18 @@ pub(crate) struct Said {
     pub assumptions: Vec<Pair>,
     #[serde(default)]
     pub observed: Vec<Observed>,
+    /// Where the code keeps what the model has as its variables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<Store>,
+    /// What the code does to an object that the model has no action for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<Outside>,
+    /// What no run of the model or of the code tells of a property.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified: Vec<Unverified>,
+    /// Where an operation looks at less, or at more, than a property.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contrasts: Vec<Contrast>,
 }
 
 /// Definitions of the specification, and the code they stand for.
@@ -63,6 +75,12 @@ pub(crate) struct Pair {
     /// How a test has it.
     #[serde(default)]
     pub test: Option<String>,
+    /// What a page calls the operations it is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The object that its operations are of first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -101,6 +119,33 @@ pub(crate) struct Link {
     /// What of the pair it is of, when not all.
     #[serde(default)]
     pub symbols: Vec<String>,
+    /// What the code of it is to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    /// The gap it is, as the contract numbers them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_id: Option<String>,
+    /// The one of `stores` it goes through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+}
+
+/// What the code of a link is to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// It asks for what the model asks for before an operation.
+    Precondition,
+    /// It changes what the operation changes.
+    Result,
+    /// It keeps what was changed.
+    Stored,
+    /// It is the form of what the model keeps.
+    Structure,
+    /// It reads what the model reads.
+    Reference,
+    /// It changes without asking for what the model asks for.
+    Unguarded,
 }
 
 /// A text of the specification that is once in a definition, or once in
@@ -133,6 +178,92 @@ pub(crate) struct Place {
     /// It is a comment, which no run follows.
     #[serde(default)]
     pub comment: bool,
+    /// How the line begins that ends what the text begins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+/// Where the code keeps something.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Store {
+    pub id: String,
+    pub says: String,
+    #[serde(default)]
+    pub code: Vec<Place>,
+}
+
+/// What the code does to an object, which the model has no action for.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Outside {
+    pub id: String,
+    pub object: String,
+    pub kind: Beside,
+    pub says: String,
+    /// What a page calls it.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The action of the model it is most like.
+    #[serde(default)]
+    pub like: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub gap_id: Option<String>,
+    #[serde(default)]
+    pub code: Vec<Place>,
+}
+
+/// How the code comes to an object beside the model's actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Beside {
+    /// Another way into an operation that the model has.
+    Entry,
+    /// An operation that the model has none of.
+    Outside,
+}
+
+/// What is not known of a property.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unverified {
+    /// The invariant of the contract, by its id.
+    pub property: String,
+    pub says: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_id: Option<String>,
+}
+
+/// What an operation asks for, beside what a property reads.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Contrast {
+    pub property: String,
+    pub object: String,
+    pub guard: Side,
+    pub read: Side,
+    /// The two look at the same.
+    #[serde(default)]
+    pub same: bool,
+    #[serde(default)]
+    pub says: Option<String>,
+    #[serde(default)]
+    pub gap_id: Option<String>,
+}
+
+/// A text of a definition of the model, and what it means.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Side {
+    #[serde(rename = "in")]
+    pub within: String,
+    pub has: String,
+    #[serde(default)]
+    pub says: Option<String>,
 }
 
 /// What a test sees of the model.
@@ -173,6 +304,9 @@ impl Said {
     pub fn files(&self) -> BTreeSet<&str> {
         let links = self.all().flat_map(|pair| &pair.links);
         let places = links.flat_map(|link| &link.code);
+        let stores = self.stores.iter().flat_map(|store| &store.code);
+        let outside = self.outside.iter().flat_map(|outside| &outside.code);
+        let places = places.chain(stores).chain(outside);
         places.map(|place| place.parts().0).collect()
     }
 
@@ -234,8 +368,43 @@ impl Said {
                 }
             }
         }
+        let stores = self.stores.iter().map(|store| (&store.id, &store.code));
+        let outside = self
+            .outside
+            .iter()
+            .map(|outside| (&outside.id, &outside.code));
+        for (list, all) in [
+            ("stores", stores.collect::<Vec<_>>()),
+            ("outside", outside.collect()),
+        ] {
+            let mut ids = BTreeSet::new();
+            for (nth, (id, code)) in all.into_iter().enumerate() {
+                let place = format!("model.{list}[{nth}] ({id})");
+                if !ids.insert(id) {
+                    problems.push(format!("{place}: another has the id `{id}` too"));
+                }
+                problems.extend(wrong(code).map(|why| format!("{place}: {why}")));
+            }
+        }
         problems
     }
+}
+
+/// What is wrong with one of the places `code`.
+fn wrong(code: &[Place]) -> Option<String> {
+    code.iter().find_map(|place| {
+        let (file, lines) = place.parts();
+        if let Some(why) = path_wrong(file) {
+            return Some(format!("code: `{file}` {why}"));
+        }
+        if place.until.is_some() && place.has.is_none() {
+            return Some(format!(
+                "code: `until` ends what a text of `{file}` begins: say that text in `has`"
+            ));
+        }
+        (lines.is_none() && place.has.is_none())
+            .then(|| format!("code: say a text of `{file}` in `has`, or lines, as `{file}:22-26`"))
+    })
 }
 
 impl Link {
@@ -245,14 +414,6 @@ impl Link {
                 "`gap` says that the code has nothing for it, and `code` names some".into(),
             );
         }
-        self.code.iter().find_map(|place| {
-            let (file, lines) = place.parts();
-            if let Some(why) = path_wrong(file) {
-                return Some(format!("code: `{file}` {why}"));
-            }
-            (lines.is_none() && place.has.is_none()).then(|| {
-                format!("code: say a text of `{file}` in `has`, or lines, as `{file}:22-26`")
-            })
-        })
+        wrong(&self.code)
     }
 }

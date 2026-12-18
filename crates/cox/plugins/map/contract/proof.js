@@ -9,7 +9,7 @@ import { glyph } from "./chips.js";
 import { excerpt } from "./excerpt.js";
 import { coded } from "./figure.js";
 import { against, isRun, recordOf, resultOf, short } from "./model.js";
-import { toScene } from "./properties.js";
+import { toScene } from "./state.js";
 import { caughtOf, statusOf } from "./words.js";
 
 const failedBy = (mutation) => recordOf(mutation)?.failed ?? [];

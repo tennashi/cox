@@ -112,6 +112,7 @@ fn place(ground: &Ground) -> ModelPlace {
         code: format!("{}:{from}-{to}", ground.file),
         has: ground.has.clone(),
         comment: ground.comment,
+        until: None,
     }
 }
 
@@ -158,6 +159,10 @@ impl Declared {
                     .iter()
                     .map(|one| self.observed(one))
                     .collect(),
+                stores: Vec::new(),
+                outside: Vec::new(),
+                unverified: Vec::new(),
+                contrasts: Vec::new(),
             },
             library,
         }

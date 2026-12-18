@@ -10,9 +10,12 @@
 //! [`super::attention`] tells too, and that refuses a check of the
 //! contract ([`Model::unpaired`]).
 
+mod acts;
 mod files;
+mod objects;
 mod quint;
 mod said;
+mod typed;
 mod vals;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,11 +24,14 @@ use std::path::Path;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
+use self::acts::Action;
 pub(crate) use self::files::Files;
-use self::quint::{Def, File, Kind, Piece, Spec, Token};
+use self::objects::{Defined, Derived, Object};
+use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
 pub(crate) use self::said::In;
+use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{Link as LinkSaid, Observed, Pair as PairSaid, Place, Said, Taken};
-use self::said::{Named, Spot};
+use self::typed::{Declared as TypeDeclared, Typed};
 use self::vals::Vals;
 pub(crate) use self::vals::{FILE as VALS, Ran, file_of as vals_of, written as vals_written};
 pub use self::vals::{Found, Is};
@@ -41,6 +47,10 @@ pub(crate) use self::said::Spot as SpotSaid;
 /// How many lines of the code are shown above and below one that is
 /// named.
 const AROUND: usize = 3;
+
+/// How many lines after a text the line that ends what it begins is
+/// looked for.
+const FAR: usize = 40;
 
 /// A specification and its pairs, whoever wrote them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +80,75 @@ pub struct Model {
     /// What of the specification is not as the contract says.
     #[serde(serialize_with = "Phrase::all_for_the_page")]
     pub problems: Vec<Phrase>,
+    /// The types of the specification.
+    pub types: Vec<TypeDeclared>,
+    /// What the specification keeps, each with the operations on it.
+    pub objects: Vec<Object>,
+    /// The operations, each once.
+    pub actions: Vec<Action>,
+    /// The definitions that are no action and no type.
+    pub defs: Vec<Defined>,
+    /// Where the code keeps what the specification has as its variables.
+    pub stores: Vec<Store>,
+    /// What the code does to an object beside the operations.
+    pub outside: Vec<Outside>,
+    /// What is not known of a property.
+    pub unverified: Vec<Unverified>,
+    /// Where an operation and a property look at an object differently.
+    pub contrasts: Vec<Contrast>,
+}
+
+/// Where the code keeps something.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Store {
+    pub id: String,
+    pub says: String,
+    pub code: Vec<Token>,
+}
+
+/// What the code does to an object, which the specification has no
+/// action for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Outside {
+    pub id: String,
+    pub object: String,
+    pub kind: Beside,
+    pub says: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub like: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_id: Option<String>,
+    pub code: Vec<Token>,
+}
+
+/// What an operation asks for, beside what a property reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Contrast {
+    pub property: String,
+    pub object: String,
+    pub guard: Side,
+    pub read: Side,
+    pub same: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_id: Option<String>,
+}
+
+/// A text of a definition, where it is and in pieces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Side {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<Token>,
+    pub expr: Vec<Piece>,
+    #[serde(rename = "in")]
+    pub within: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -97,6 +176,15 @@ pub struct Property {
     /// How the code stands, and the model where no run of the code tells.
     pub status: Status,
     pub found: Found,
+    /// The fields it reads, through the definitions it uses.
+    pub reads: Vec<String>,
+    /// The objects it reads.
+    pub objects: Vec<String>,
+    /// The definitions it uses.
+    pub defs: Vec<String>,
+    /// The operations that create or remove one of its objects, or give
+    /// a field it reads.
+    pub operations: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -123,6 +211,12 @@ pub struct Pair {
     pub switches: Vec<String>,
     pub scenarios: Vec<String>,
     pub affects: Vec<Affects>,
+    /// What a page calls its operations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The object its operations are of first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -174,6 +268,12 @@ pub struct Link {
     pub tag: Option<String>,
     pub gap: bool,
     pub symbols: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -330,18 +430,23 @@ impl Declared {
         });
         let spec = Spec::read(&files, Some(&self.said.main));
         let library = !self.library.is_empty();
+        let fields: BTreeSet<&str> = (self.said.all())
+            .flat_map(|pair| {
+                let of_links = pair.links.iter().flat_map(|link| &link.symbols);
+                pair.symbols.iter().chain(of_links)
+            })
+            .filter(|symbol| symbol.contains('.'))
+            .map(String::as_str)
+            .collect();
+        let typed = Typed::of(&spec);
+        let mut derived = Derived::of(&typed, &fields);
         let mut telling = Telling {
             said: &self.said,
             given,
-            fields: (self.said.all())
-                .flat_map(|pair| {
-                    let of_links = pair.links.iter().flat_map(|link| &link.symbols);
-                    pair.symbols.iter().chain(of_links)
-                })
-                .filter(|symbol| symbol.contains('.'))
-                .map(String::as_str)
-                .collect(),
+            fields,
             spec: &spec,
+            typed: &typed,
+            derived: &derived,
             vals: if library {
                 None
             } else {
@@ -379,9 +484,14 @@ impl Declared {
             .iter()
             .map(|one| telling.seen(one))
             .collect();
+        let stores = telling.stores();
+        let outside = telling.outside();
+        let contrasts = telling.contrasts(&properties);
+        telling.gaps(&properties);
         let Telling {
             sources, problems, ..
         } = telling;
+        name(&self.said, &mut derived);
         Model {
             kind: if library {
                 Whose::Library
@@ -397,7 +507,58 @@ impl Declared {
             observed,
             sources: sources.told(given),
             problems,
+            types: derived.types,
+            objects: derived.objects,
+            actions: derived.actions,
+            defs: derived.defs,
+            stores,
+            outside,
+            unverified: self.said.unverified.clone(),
+            contrasts,
             files: spec.files,
+        }
+    }
+}
+
+/// Says of each object, operation and definition what the pairs of `said`
+/// say of it.
+fn name(said: &Said, derived: &mut Derived) {
+    let pair_of = |symbol: &str| {
+        let mut pairs = said.all();
+        pairs.find(|pair| pair.symbols.iter().any(|one| one == symbol))
+    };
+    for action in &mut derived.actions {
+        let entries = action.entries.iter().map(|entry| entry.name.as_str());
+        let pair = pair_of(&action.name).or_else(|| entries.clone().find_map(pair_of));
+        action.pair = pair.map(|pair| pair.id.clone());
+    }
+    for def in &mut derived.defs {
+        def.pair = pair_of(&def.name).map(|pair| pair.id.clone());
+    }
+    // The object that a pair says its operations are of first, where
+    // they are of it at all.
+    let mut first: BTreeMap<String, String> = BTreeMap::new();
+    for object in &derived.objects {
+        for operation in &object.operations {
+            let said = pair_of(&operation.action).and_then(|pair| pair.object.as_ref());
+            if said == Some(&object.name) {
+                first.insert(operation.action.clone(), object.name.clone());
+            }
+        }
+    }
+    for object in &mut derived.objects {
+        let mut holders = object.held.iter().map(|held| held.name.as_str());
+        let pair = pair_of(&object.name).or_else(|| holders.find_map(pair_of));
+        if let Some(pair) = pair {
+            object.pair = Some(pair.id.clone());
+            object.says = pair.says.clone().or(object.says.take());
+        }
+        for operation in &mut object.operations {
+            let pair = pair_of(&operation.action);
+            operation.label = pair.and_then(|pair| pair.role.clone());
+            if let Some(first) = first.get(&operation.action) {
+                operation.primary = *first == object.name;
+            }
         }
     }
 }
@@ -431,6 +592,8 @@ struct Telling<'t> {
     /// The fields of records that a pair is of, as `Order.intent`.
     fields: BTreeSet<&'t str>,
     spec: &'t Spec,
+    typed: &'t Typed<'t>,
+    derived: &'t Derived,
     /// What was found of each `val`, of a specification of the contract's
     /// own.
     vals: Option<Vals>,
@@ -476,11 +639,19 @@ impl Telling<'_> {
         let val = self.said.properties.get(&id).cloned();
         let mut at = None;
         let mut expr = Vec::new();
+        let mut stands = objects::Stands::default();
         if let Some(name) = &val {
             if let Some((file, def)) = self.spec.def(name) {
                 let text = &self.spec.files[file];
                 at = token(file, text, (def.from, def.from), name).ok();
-                expr = self.spec.pieces(text.body(def), &self.fields);
+                expr = match self.typed.reading(name) {
+                    Some(read) => {
+                        let body = (read.body, read.words.len());
+                        self.typed.pieces(read, body, &self.fields)
+                    }
+                    None => self.spec.pieces(text.body(def), &self.fields),
+                };
+                stands = self.derived.stands(self.typed, name);
             } else if !self.spec.files.is_empty() {
                 let file = &self.said.file;
                 self.problems.push(Phrase::new(
@@ -508,6 +679,10 @@ impl Telling<'_> {
             at,
             expr,
             found,
+            reads: stands.reads,
+            objects: stands.objects,
+            defs: stands.defs,
+            operations: stands.operations,
         }
     }
 
@@ -519,6 +694,9 @@ impl Telling<'_> {
                 None if self.spec.files.is_empty() => {}
                 None => self.unknown(symbol, &pair.id),
             }
+        }
+        if let Some(object) = &pair.object {
+            self.object(object, &pair.id);
         }
         let links: Vec<Link> = (pair.links.iter().zip(1..))
             .map(|(link, n)| self.link(pair, link, n))
@@ -560,6 +738,171 @@ impl Telling<'_> {
             switches: pair.switches.clone(),
             scenarios: self.scenarios(pair),
             affects: Self::affects(&pair.symbols, exprs),
+            role: pair.role.clone(),
+            object: pair.object.clone(),
+        }
+    }
+
+    /// That the specification has no `what` named `name`, which `id`
+    /// names.
+    fn has_no(&mut self, (what, what_ja): (&str, &str), name: &str, id: &str) {
+        let file = &self.said.file;
+        self.problems.push(Phrase::new(
+            format!("{file} has no {what} `{name}`, for {id}"),
+            format!("{file} に{what_ja} `{name}` がない（{id}）"),
+        ));
+    }
+
+    /// Tells that `object` is none of the specification's, if so.
+    fn object(&mut self, object: &str, id: &str) {
+        let is_known = self.derived.objects.iter().any(|one| one.name == object);
+        if !is_known && !self.spec.files.is_empty() {
+            self.has_no(("object", "オブジェクト"), object, id);
+        }
+    }
+
+    /// Where each text of `code` is, which `id` names.
+    fn code(&mut self, id: &str, code: &[Place]) -> Vec<Token> {
+        if self.given.alone {
+            return Vec::new();
+        }
+        let found = code
+            .iter()
+            .filter_map(|place| self.sources.token(self.given, id, place));
+        found.collect()
+    }
+
+    fn stores(&mut self) -> Vec<Store> {
+        let said = self.said;
+        let told = said.stores.iter().map(|store| Store {
+            id: store.id.clone(),
+            says: store.says.clone(),
+            code: self.code(&store.id, &store.code),
+        });
+        told.collect()
+    }
+
+    fn outside(&mut self) -> Vec<Outside> {
+        let said = self.said;
+        let told = said.outside.iter().map(|one| {
+            self.object(&one.object, &one.id);
+            let spec = self.spec;
+            let is_action =
+                |like: &String| (spec.def(like)).is_some_and(|(_, def)| def.kind == Kind::Action);
+            if let Some(like) = one.like.as_ref().filter(|like| !is_action(like))
+                && !self.spec.files.is_empty()
+            {
+                self.has_no(("action", "アクション"), like, &one.id);
+            }
+            Outside {
+                id: one.id.clone(),
+                object: one.object.clone(),
+                kind: one.kind,
+                says: one.says.clone(),
+                role: one.role.clone(),
+                like: one.like.clone(),
+                note: one.note.clone(),
+                gap_id: one.gap_id.clone(),
+                code: self.code(&one.id, &one.code),
+            }
+        });
+        told.collect()
+    }
+
+    /// Tells that `property`, which `list` names, is none of the
+    /// contract's, if so.
+    fn property_of(&mut self, property: &str, list: &str, properties: &[Property]) {
+        if !properties.iter().any(|one| one.id == property) {
+            self.problems.push(Phrase::new(
+                format!("the contract has no property `{property}`, which `{list}` names"),
+                format!("契約に性質 `{property}` がない（{list}）"),
+            ));
+        }
+    }
+
+    fn contrasts(&mut self, properties: &[Property]) -> Vec<Contrast> {
+        let said = self.said;
+        let told = said.contrasts.iter().map(|one| {
+            let id = format!("contrasts of {}", one.property);
+            self.property_of(&one.property, "contrasts", properties);
+            self.object(&one.object, &id);
+            Contrast {
+                property: one.property.clone(),
+                object: one.object.clone(),
+                guard: self.side(&one.guard, &id),
+                read: self.side(&one.read, &id),
+                same: one.same,
+                says: one.says.clone(),
+                gap_id: one.gap_id.clone(),
+            }
+        });
+        told.collect()
+    }
+
+    fn side(&mut self, side: &SideSaid, id: &str) -> Side {
+        let spot = Spot::In(In {
+            within: side.within.clone(),
+            has: side.has.clone(),
+        });
+        // The text among the words of its definition, so that each name
+        // has its type.
+        let has: Vec<&str> = words(&side.has).iter().map(|word| word.text).collect();
+        let typed = self.typed.reading(&side.within).and_then(|read| {
+            let from = (0..read.words.len()).find(|from| {
+                let mut each = has.iter().enumerate();
+                !has.is_empty() && each.all(|(nth, text)| read.text_is(from + nth, text))
+            })?;
+            Some(
+                self.typed
+                    .pieces(read, (from, from + has.len()), &self.fields),
+            )
+        });
+        Side {
+            at: self.spot(id, &spot),
+            expr: typed.unwrap_or_else(|| self.typed.expression(&side.has, &self.fields)),
+            within: side.within.clone(),
+            says: side.says.clone(),
+        }
+    }
+
+    /// Tells each store and each gap that is named and is none.
+    fn gaps(&mut self, properties: &[Property]) {
+        let said = self.said;
+        let links = || {
+            let pairs = said.all();
+            pairs.flat_map(|pair| pair.links.iter().map(move |link| (pair, link)))
+        };
+        for (pair, link) in links() {
+            let store = link.store.as_ref();
+            let unknown = store.filter(|store| !said.stores.iter().any(|one| one.id == **store));
+            if let Some(store) = unknown {
+                let id = &pair.id;
+                self.problems.push(Phrase::new(
+                    format!("the contract has no store `{store}`, for {id}"),
+                    format!("契約に保存先 `{store}` がない（{id}）"),
+                ));
+            }
+        }
+        let of_links = links().filter_map(|(_, link)| link.gap_id.as_deref());
+        let of_outside = said.outside.iter().filter_map(|one| one.gap_id.as_deref());
+        let of_contrasts = said
+            .contrasts
+            .iter()
+            .filter_map(|one| one.gap_id.as_deref());
+        let known: BTreeSet<&str> = of_links.chain(of_outside).chain(of_contrasts).collect();
+        for one in &said.unverified {
+            self.property_of(&one.property, "unverified", properties);
+            if let Some(gap) = one.gap_id.as_deref().filter(|gap| !known.contains(gap)) {
+                self.problems.push(Phrase::new(
+                    format!(
+                        "no link, entry of `outside` or contrast has the gap `{gap}`, which \
+                         `unverified` names"
+                    ),
+                    format!(
+                        "ギャップ `{gap}` を持つ links・outside・contrasts がない（unverified）"
+                    ),
+                ));
+            }
         }
     }
 
@@ -630,28 +973,28 @@ impl Telling<'_> {
                 self.unknown(symbol, &pair.id);
             }
         }
-        let quint = link.quint.iter().filter_map(|spot| self.spot(pair, spot));
+        let quint = link
+            .quint
+            .iter()
+            .filter_map(|spot| self.spot(&pair.id, spot));
         let quint = quint.collect();
-        let code = link.code.iter().filter_map(|place| {
-            if self.given.alone {
-                return None;
-            }
-            self.sources.token(self.given, &pair.id, place)
-        });
         Link {
             n,
             says: link.says.clone(),
             quint,
-            code: code.collect(),
+            code: self.code(&pair.id, &link.code),
             note: link.note.clone(),
             tag: link.tag.clone(),
             gap: link.gap,
             symbols: link.symbols.clone(),
+            role: link.role,
+            gap_id: link.gap_id.clone(),
+            store: link.store.clone(),
         }
     }
 
-    /// Where `spot` is in the specification.
-    fn spot(&mut self, pair: &PairSaid, spot: &Spot) -> Option<Token> {
+    /// Where `spot`, which `id` names, is in the specification.
+    fn spot(&mut self, id: &str, spot: &Spot) -> Option<Token> {
         let (has, within) = match spot {
             Spot::Text(has) => (has, None),
             Spot::In(said) => (&said.has, Some(&said.within)),
@@ -671,7 +1014,7 @@ impl Telling<'_> {
             all.into_iter().find_map(Result::ok).filter(|_| times == 1)
         };
         if found.is_none() && !self.spec.files.is_empty() {
-            let (file, id) = (&self.said.file, &pair.id);
+            let file = &self.said.file;
             let (place, place_ja) = match within {
                 Some(within) => (
                     format!("`{within}` of {file}"),
@@ -700,7 +1043,7 @@ impl Telling<'_> {
     }
 
     fn seen(&self, seen: &Observed) -> Seen {
-        let quint = self.spec.pieces(&seen.quint, &self.fields);
+        let quint = self.typed.expression(&seen.quint, &self.fields);
         let symbols: BTreeSet<String> = quint.iter().filter_map(|one| one.symbol.clone()).collect();
         Seen {
             id: seen.id.clone(),
@@ -804,13 +1147,28 @@ impl Sources {
             of_code.lost.insert(pair.to_owned());
             return None;
         };
-        match found(text, lines, place.has.as_deref()) {
-            Ok((line, from, to)) => {
+        let found = found(text, lines, place.has.as_deref()).and_then(|(line, from, to)| {
+            let Some(ends) = &place.until else {
+                return Ok((line, from, to, None));
+            };
+            let after = line..=(line + FAR).min(text.len());
+            let mut after = after.filter(|n| text[n - 1].trim_start().starts_with(ends.as_str()));
+            let last = after.next().ok_or_else(|| Lost::Open(ends.clone()))?;
+            Ok((line, from, to, Some(last)))
+        });
+        match found {
+            Ok((line, from, to, until)) => {
                 of_code.named.insert(line);
                 if let (Some((from, to)), None) = (lines, &place.has) {
                     of_code.named.extend(from..=to.min(text.len()));
                 }
-                Some(Token::in_line(nth, line, &text[line - 1], from, to))
+                of_code
+                    .named
+                    .extend(until.into_iter().flat_map(|last| line..=last));
+                Some(Token {
+                    until,
+                    ..Token::in_line(nth, line, &text[line - 1], from, to)
+                })
             }
             Err(why) => {
                 let has = place.has.as_deref().unwrap_or_default();
@@ -887,6 +1245,9 @@ enum Lost {
     Gone,
     /// It is there this many times.
     Several(usize),
+    /// No line near after it begins with this, which is to end what it
+    /// begins.
+    Open(String),
 }
 
 impl Lost {
@@ -905,6 +1266,10 @@ impl Lost {
             Self::Gone => Phrase::new(
                 format!("`{has}` is not in {file} any more{of}"),
                 format!("{file} に `{has}` がない{of_ja}"),
+            ),
+            Self::Open(ends) => Phrase::new(
+                format!("no line of {file} begins with `{ends}` in the {FAR} after `{has}`{of}"),
+                format!("{file} の `{has}` から {FAR} 行以内に、`{ends}` で始まる行がない{of_ja}"),
             ),
             Self::Several(times) => Phrase::new(
                 format!("`{has}` is in {file} {times} times{of}: say its lines, as `{file}:22-26`"),

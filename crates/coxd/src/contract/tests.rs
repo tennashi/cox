@@ -12,6 +12,7 @@ mod attention;
 mod before;
 mod bound;
 mod model;
+mod objects;
 mod page;
 mod pattern;
 

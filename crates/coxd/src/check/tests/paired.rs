@@ -325,3 +325,74 @@ fn a_contract_with_no_model_of_its_own_is_never_refused_for_one() {
         NO_QUINT
     );
 }
+
+/// [`project`] whose model says what a contract may of its objects, as
+/// `edit` leaves it.
+fn of_objects(edit: impl FnOnce(&mut Value)) -> Project {
+    project(|model| {
+        model["pairs"][0]["links"][0]["code"][0]["until"] = json!("}");
+        model["stores"] = json!([{ "id": "table", "says": "The table of drafts",
+            "code": [{ "code": "src/orders/service.ts", "has": "export interface Draft {" }] }]);
+        model["outside"] = json!([{ "id": "draft", "object": "Order", "kind": "outside",
+            "says": "A draft is kept", "like": "step",
+            "code": [{ "code": "src/orders/service.ts", "has": "note: string" }] }]);
+        edit(model);
+    })
+}
+
+#[test]
+fn what_a_model_says_of_its_objects_that_is_there_is_checked_as_one_with_no_model() {
+    let line = format!("order {HISTORIES}");
+    let (plain, paired) = (
+        ran(&Project::order(), &line),
+        ran(&of_objects(|_| {}), &line),
+    );
+    assert_eq!((paired.status, paired.err.as_str()), (1, ""));
+    assert_eq!(paired, plain);
+}
+
+#[test]
+fn a_text_of_the_code_that_an_object_names_and_is_gone_refuses_the_check() {
+    for (gone, problem) in [
+        (
+            ("note: string", "note: number"),
+            "`note: string` is not in src/orders/service.ts any more, for draft",
+        ),
+        (
+            ("interface Draft", "interface Sketch"),
+            "`export interface Draft {` is not in src/orders/service.ts any more, for table",
+        ),
+        // The text is there, and no line near below it ends it.
+        (
+            ("}\n", "]\n"),
+            "no line of src/orders/service.ts begins with `}` in the 40 after `key: string`, for \
+             orders",
+        ),
+    ] {
+        let project = of_objects(|_| {});
+        project.write("src/orders/service.ts", &CODE.replace(gone.0, gone.1));
+
+        assert_eq!(
+            refused(&project, &format!("order {HISTORIES}")),
+            format!("cox: {UNPAIRED}\n- {problem}\n")
+        );
+        // The model is tried all the same: it reads none of the code.
+        assert_eq!(modelled(&project), NO_QUINT);
+    }
+}
+
+#[test]
+fn an_object_that_the_model_does_not_have_refuses_the_check_and_the_model() {
+    let project = of_objects(|model| {
+        model["outside"][0]["object"] = json!("Draft");
+        model["outside"][0]["like"] = json!("save");
+    });
+    let problems = "\n- order.qnt has no object `Draft`, for draft\n- order.qnt has no action \
+                    `save`, for draft";
+
+    assert_eq!(
+        refused(&project, "order"),
+        format!("cox: {UNPAIRED}{problems}\n")
+    );
+    assert_eq!(modelled(&project), format!("{UNPAIRED}{problems}"));
+}

@@ -70,7 +70,7 @@ const where = () =>
 // Chooses what `name`, the part of the hash after the contract, names.
 function choose(name) {
   if (!name) return {};
-  if (name.startsWith("model.")) return { pair: name.slice(6), tab: "model" };
+  if (name.startsWith("model.")) return { pair: name.slice(6) };
   if (name.startsWith("world.")) return { setting: name.slice(6), tab: "model", prop: null, scene: null };
   const [prop, scene = null] = name.split(".");
   return model.propertyOf(x, prop) ? { prop, scene, tab: "scene" } : {};
@@ -151,11 +151,32 @@ function unpin() {
 // where that would cover the row, only shown.
 function pin(pair, here = false) {
   hover.rest();
-  change({ pair: pair.id, setting: null, tab: now.tab === "quint" ? "quint" : "model" });
+  const home = now.tab === "objects" && model.homeOf(x, pair);
+  if (home) return toSpot(home, pair);
+  change({ pair: pair.id, setting: null, tab: now.tab === "quint" ? "quint" : model.tabOf(pair) });
   if (!here) reveal(pair.id);
   const target = seats.ofPair(x, pair)[0];
   if (target) toTarget(target, !narrow());
   else if (chosen()) letGo();
+}
+// Goes to `spot` among the objects, with `pair`, what is told there,
+// pinned.
+function toSpot(spot, pair = null) {
+  hover.rest();
+  change({ ...model.toward(x, spot, now.prop), ...(pair ? { pair: pair.id, setting: null } : {}) });
+  const target = pair && seats.ofPair(x, pair)[0];
+  if (target) toTarget(target, !narrow());
+}
+// A name of the model pressed leads to where the objects tell it, and
+// with no such place, to its pair.
+function press(piece, pair) {
+  const spot = piece.kind ? model.spotAbout(x, { kind: piece.kind, name: piece.text, is: piece.is, of: piece.of }) : pair && model.homeOf(x, pair);
+  if (spot) toSpot(spot, pair);
+  else if (pair) pick(pair);
+}
+function toGap(id) {
+  const spot = model.gapOf(x, id);
+  if (spot) toSpot(spot);
 }
 function pick(pair) {
   if (now.pair !== pair.id) return pin(pair);
@@ -257,7 +278,7 @@ function shut() {
 }
 
 function drawDoc() {
-  doc.draw(x, { pick, close });
+  doc.draw(x, { pick, press, gap: toGap, close });
   if (now.tab === "table") plain.shown(told, null, true);
   else plain.hide();
   hover.over(x);
@@ -267,6 +288,7 @@ onChange((was) => {
   drawDoc();
   if (now.pair && now.tab === "quint" && was.tab !== "quint") reveal(now.pair);
   if (now.tab === "scene" && (was.tab !== now.tab || was.prop !== now.prop || was.scene !== now.scene)) revealScene();
+  if (now.spot && was.spot !== now.spot) doc.show();
   side();
   settle("contract", x.name, where());
 });
@@ -298,7 +320,9 @@ function shown(json, again) {
       forgetChosen();
       folds.forget();
       Object.assign(now, choose(place.at));
-      if (now.pair) now.tab = "model";
+      // A pair is pinned in the table it is a row of.
+      const pinned = now.pair && model.pairOf(x, now.pair);
+      if (pinned) now.tab = model.tabOf(pinned);
     }
     drawDoc();
     if (!again && now.pair) reveal(now.pair);

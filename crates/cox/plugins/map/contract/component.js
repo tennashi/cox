@@ -13,9 +13,9 @@ import { place } from "./chips.js";
 import { coded } from "./figure.js";
 import { resultOf } from "./model.js";
 import { property, unitsOf } from "./proof.js";
-import { toScene } from "./properties.js";
 import { keyOf, ofMutation, standing, within } from "./seats.js";
 import { row as settingRow } from "./settings.js";
+import { toScene } from "./state.js";
 import { statusOf } from "./words.js";
 
 // Whether `id` is made of other boxes: what opens on its types alone is

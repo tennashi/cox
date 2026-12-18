@@ -2901,10 +2901,14 @@ A check refuses a contract whose own `model` names what is not there.
 write nothing and take no history in, when any of these is so:
 
 - A text of `code` is not in its file, its file does not read, or the
-  text is there more than once and no lines say which.
+  text is there more than once and no lines say which. This holds for the
+  `code` of `stores` and of `outside` too, and for a text that no line
+  near below it ends as its `until` says.
 - The model's file does not read or has no module `main`, a `val` of
   `properties` or a name of `symbols` is not in it, or a text of `quint`
-  is not there or is there more than once.
+  is not there or is there more than once. The same holds for what
+  [the objects](#a-model-by-its-objects) name: an `object`, the action of
+  `like`, a text of `contrasts`, a `property`, a `store` and a `gap_id`.
 - A name of `scenarios` or `switches` is none of the contract's.
 - The Map has no node, state, place or line that `see` names.
 
@@ -2954,6 +2958,79 @@ What it found is kept in `contracts/<contract>/model/vals.jsonl`, with a
 run that breaks the `val`, for the page to show. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,
 finding no run proves nothing, and no evidence is written.
+
+#### A model by its objects
+
+The page reads a model by its objects. An object is a type of records
+that a variable of the model keeps, or a variable that an action changes
+by itself. Cox reads them from the `.qnt` file alone, so that a contract
+that says nothing of them has them too:
+
+- Each object has the operations on it: the actions that create a record
+  of it, change fields of it or remove one. An action that only calls
+  another is an entry of that one, and an action that others call is a
+  part of them.
+- Each operation is told clause by clause: what it asks for before it is
+  taken, and what it changes. A clause `SWITCH implies X` is shown as `X`
+  when `main` gives the constant `SWITCH` the value `true`.
+- Each property has the fields that its `val` reads, through the
+  definitions it uses, and the operations that change them.
+
+`model` can add to what Cox reads. Every key here is optional:
+
+```json
+"model": {
+  "pairs": [
+    { "id": "place", "symbols": ["place"], "role": "Place", "object": "Order",
+      "links": [
+        { "says": "The cart is open", "role": "precondition", "gap_id": "G1", "store": "table",
+          "quint": ["isOpen(cart)"],
+          "code": [{ "code": "src/orders/rules.ts", "has": "if (cart.closed) {", "until": "}" }] }
+      ] }
+  ],
+  "stores": [
+    { "id": "table", "says": "One row of `orders` for each order",
+      "code": [{ "code": "src/orders/store.ts", "has": "INSERT INTO orders" }] }
+  ],
+  "outside": [
+    { "id": "import", "object": "Order", "kind": "entry", "says": "The nightly import makes orders",
+      "role": "Place", "like": "place", "note": "It does not look at the cart", "gap_id": "G2",
+      "code": [{ "code": "src/orders/import.ts", "has": "insertOrder(row)" }] }
+  ],
+  "unverified": [
+    { "property": "no-duplicate-order", "says": "Two requests that arrive at once",
+      "note": "No test sends two", "gap_id": "G1" }
+  ],
+  "contrasts": [
+    { "property": "no-duplicate-order", "object": "Order",
+      "guard": { "in": "isGivenAgain", "has": "at >= now - WITHIN_MS", "says": "The last 30 seconds" },
+      "read": { "in": "noDuplicateOrder", "has": "o.intent == i", "says": "All of the day" },
+      "same": false, "says": "A request sent again later is not seen", "gap_id": "G3" }
+  ]
+}
+```
+
+| Key of a pair | What it says |
+| --- | --- |
+| `role` | What the page calls the operations of the pair, in place of create, update or remove. |
+| `object` | The object that the pair's operations are of first, when that is not the first of them in the file. |
+
+| Key of a link | What it says |
+| --- | --- |
+| `role` | What the code is to the model: `precondition`, `result`, `stored`, `structure`, `reference`, or `unguarded`, code that changes without asking for what the model asks for. |
+| `gap_id` | The gap that the link is, as you number them. |
+| `store` | The `id` of the one of `stores` that the code goes through. |
+
+| Key of a text of `code` | What it says |
+| --- | --- |
+| `until` | How the line begins that ends what `has` begins, without the spaces before it. Cox shows the lines from `has` to the first such line, which is to be at most 40 lines below. It needs `has`. |
+
+| Key of `model` | What it says |
+| --- | --- |
+| `stores` | Where the code keeps what the model has as its variables: an `id`, what it `says`, and the texts of the `code`. |
+| `outside` | What the code does to an object that the model has no action for. `kind` is `entry`, another way into an operation of the model, or `outside`, an operation that the model has none of. `object` names the object, `like` the action it is most like, and `role`, `note`, `gap_id` and `code` are as those of a pair and a link. |
+| `unverified` | What no run of the model or of the code tells of a `property`, an invariant by its id: what it `says`, a `note`, and the `gap_id` of the link, the entry of `outside` or the contrast that it is about. |
+| `contrasts` | Where an operation and a property look at an `object` differently. `guard` is the text of the model that the operation asks for, and `read` the text that the `property` reads: each names the definition it is `in`, the text it `has` there once, and what that `says`. `same` says whether the two look at the same. |
 
 #### A model of several files
 

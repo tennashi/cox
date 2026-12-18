@@ -1,8 +1,8 @@
 // What is chosen of the contract open: the tab of the right column, the
-// pair of its model, the property and the scenario, how that is drawn, and
-// the setting.
+// pair of its model, the property and the scenario, how that is drawn, the
+// setting, and the spot among the objects that was gone to.
 
-const START = { tab: "model", pair: null, prop: null, scene: null, turn: 0, side: "code", step: null, setting: null };
+const START = { tab: null, pair: null, prop: null, scene: null, turn: 0, side: "code", step: null, setting: null, spot: null };
 
 export const now = { ...START };
 
@@ -20,3 +20,6 @@ export function change(next) {
 
 /// Has nothing chosen, as another contract is to be shown.
 export const forget = () => Object.assign(now, START);
+
+/// Chooses the scenario `scene` of `property`, or the one shown first.
+export const toScene = (property, scene) => change({ prop: property.id, scene: scene?.id ?? null, tab: "scene" });

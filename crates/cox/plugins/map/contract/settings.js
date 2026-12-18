@@ -5,8 +5,7 @@
 import { h } from "../dom.js";
 import { excerpt } from "./excerpt.js";
 import { coded } from "./figure.js";
-import { toScene } from "./properties.js";
-import { change, now } from "./state.js";
+import { change, now, toScene } from "./state.js";
 import { statusOf, watchOf } from "./words.js";
 
 const restsOn = (scene, key) => (scene.vars ?? []).includes(key) || (scene.says ?? []).some?.((part) => part.vars?.includes(key)) || Boolean(scene.because?.vars?.includes(key));
