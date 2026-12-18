@@ -657,14 +657,154 @@ fn what_is_documented_of_a_model_reads() {
         .unwrap();
     let (_, example) = section.split_once("```json\n").unwrap();
     let (example, _) = example.split_once("```").unwrap();
-    let (_, of_format) = FORMAT.split_once("\n\"model\": {").unwrap();
-    let (of_format, _) = of_format.split_once("\n}\n").unwrap();
-    for model in [example.to_owned(), format!("\"model\": {{{of_format}\n}}")] {
+    let models = [(example.to_owned(), 1), (example_of(FORMAT), 2)];
+    for (model, pairs) in models {
         let contract = format!(
             r#"{{ "title": "Orders", "invariants": [{{ "id": "no-duplicate-order", "says": "One" }}], {model} }}"#
         );
         let project = Project::with(&[("contracts/orders/contract.json", &contract)]);
         let told = project.drawn("orders").model.unwrap();
-        assert_eq!((told.pairs.len(), told.observed.len()), (1, 1));
+        assert_eq!((told.pairs.len(), told.observed.len()), (pairs, 1));
+    }
+}
+
+/// `"model": {…}` as `format` gives it as an example.
+fn example_of(format: &str) -> String {
+    let (_, model) = format.split_once("\n\"model\": {").unwrap();
+    let (model, _) = model.split_once("\n}\n").unwrap();
+    format!("\"model\": {{{model}\n}}")
+}
+
+/// The code that the format's example of a model names, each file with
+/// its text.
+const OF_EXAMPLE: [(&str, &str); 5] = [
+    (
+        "src/orders/schema.sql",
+        "CREATE TABLE orders (id INTEGER);\n",
+    ),
+    (
+        "src/orders/types.ts",
+        "export interface Order {\n  lines: readonly Line[];\n}\n",
+    ),
+    (
+        "src/orders/service.ts",
+        "export async function place(intent: Intent, order: Order) {\n  if (await \
+         recentOrder(intent)) {\n    return;\n  }\n  order.at = Date.now();\n  await \
+         insertOrder(order);\n}\n",
+    ),
+    ("src/orders/retry.ts", "await insertOrder(again);\n"),
+    ("src/orders/import.ts", "rows.forEach(insertOrder);\n"),
+];
+
+/// The project that the form of a contract of properties gives as its
+/// example: the contract with `model` in full, the model's file, and the
+/// code and the Map that they name.
+fn of_example() -> Project {
+    let contract = (MODEL_FORMAT.split("\n\n"))
+        .find(|part| part.starts_with('{'))
+        .unwrap();
+    let model: Value = serde_json::from_str(&format!("{{{}}}", example_of(MODEL_FORMAT))).unwrap();
+    let contract = edited(contract, |contract| {
+        assert_eq!(
+            contract["model"]["properties"],
+            model["model"]["properties"]
+        );
+        contract["model"] = model["model"].clone();
+    });
+    let (_, spec) = MODEL_FORMAT.split_once("// place_order.qnt\n").unwrap();
+    let (spec, _) = spec.split_once("\n\n").unwrap();
+    let map = r#"{ "nodes": { "shop": { "name": "Shop" } }, "top": { "center": "shop" },
+        "levels": { "shop": { "box": [0, 0, 600, 300], "parts": {} } },
+        "states": { "orders": { "name": "Orders table", "in": "shop" } } }"#;
+    let project = Project::with(&OF_EXAMPLE);
+    project.write("contracts/place-order/contract.json", &contract);
+    project.write("contracts/place-order/place_order.qnt", spec);
+    project.write("maps/use.json", map);
+    project
+}
+
+/// An agent that writes a contract as the format's example is written is
+/// refused nothing.
+#[test]
+fn the_format_s_example_of_a_model_names_nothing_that_is_not_there() {
+    let project = of_example();
+    let model = project.drawn("place-order").model.unwrap();
+
+    assert_eq!(model.unpaired(), Unpaired::default());
+    let model = serde_json::to_value(&model).unwrap();
+    let names = |all: &Value| -> Vec<String> {
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| one["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&model["objects"]), ["Order"]);
+    let links = &model["pairs"][1]["links"];
+    assert_eq!(links[0]["code"][0]["until"], 4, "{links}");
+    let unguarded = &links[2];
+    assert_eq!(unguarded["role"], "unguarded");
+    assert_eq!(unguarded["quint"], json!([]));
+    assert_eq!(unguarded["code"].as_array().unwrap().len(), 1);
+}
+
+/// What the example is refused for once it is written the ways the
+/// format says not to.
+#[test]
+fn the_format_s_example_is_refused_as_the_format_says() {
+    let spec = |edit: &dyn Fn(&mut Value)| {
+        let project = of_example();
+        let file = "contracts/place-order/contract.json";
+        let text = std::fs::read_to_string(project.0.join(file)).unwrap();
+        project.write(
+            file,
+            &edited(&text, |contract| edit(&mut contract["model"])),
+        );
+        let unpaired = project.drawn("place-order").model.unwrap().unpaired();
+        assert_eq!((unpaired.code, unpaired.map), (Vec::new(), Vec::new()));
+        unpaired
+            .spec
+            .into_iter()
+            .map(|one| one.en)
+            .collect::<Vec<_>>()
+    };
+    // An object is a type of records, and not the variable that keeps them.
+    assert_eq!(
+        spec(&|model| model["outside"][0]["object"] = json!("orders")),
+        ["place_order.qnt has no object `orders`, for import"]
+    );
+    // `in` is a definition or a module, and not a field or a file.
+    assert_eq!(
+        spec(&|model| model["contrasts"][0]["guard"]["in"] = json!("Order.at")),
+        [
+            "`o.at > clock - 30` is not in `Order.at` of place_order.qnt, for contrasts of \
+          no-duplicate-order"
+        ]
+    );
+    assert_eq!(
+        spec(&|model| model["contrasts"][0]["guard"]["in"] = json!("place_order")),
+        [] as [&str; 0]
+    );
+    // A text that the model has twice is told apart by its definition.
+    assert_eq!(
+        spec(&|model| model["pairs"][1]["links"][1]["quint"] = json!(["orders"])),
+        [
+            "`orders` is in place_order.qnt 7 times, for place: name the definition it is in, or \
+             more of its line"
+        ]
+    );
+}
+
+/// A contract of properties is told of `model` what any contract is, and
+/// nothing of a table of states, of a pattern or of the evidence.
+#[test]
+fn the_form_of_a_contract_of_properties_has_all_of_the_model_and_no_table_or_pattern() {
+    let of_model = |format: &'static str| {
+        let (_, model) = format.split_once("// place_order.qnt\n").unwrap();
+        let (model, _) = model.split_once("\n\n`check_contract`, or").unwrap();
+        model
+    };
+    assert_eq!(of_model(MODEL_FORMAT), of_model(FORMAT));
+    for left_out in ["\"states\":", "\"pattern\":", "\"records\":"] {
+        assert!(FORMAT.contains(left_out), "{left_out}");
+        assert!(!MODEL_FORMAT.contains(left_out), "{left_out}");
     }
 }

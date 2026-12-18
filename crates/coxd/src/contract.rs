@@ -111,9 +111,12 @@ pub(crate) const EVIDENCE_BEFORE: &str = ".evidence.json";
 /// that a contract wants (see [`map_due`]).
 const MAP_AGAIN: Duration = Duration::from_secs(20);
 
-/// How a contract and its evidence are written, as the agent is told
-/// when it names a contract there is none of, or one that does not read.
-pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project's folder, or in a repository's, with all that is of it:
+// The form of a contract, part by part, so that [`FORMAT`] and
+// [`MODEL_FORMAT`] say what they share in the same words.
+
+macro_rules! folder {
+    () => {
+        r#"A contract is a folder of `contracts` in the project's folder, or in a repository's, with all that is of it:
 
 - `contracts/<name>/contract.json`: what a resource's operations are to do in each situation, written and reviewed by people.
 - `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
@@ -122,8 +125,13 @@ pub const FORMAT: &str = r#"A contract is a folder of `contracts` in the project
 - `contracts/<name>/model/`: the runs of its model, and what Quint found of it. Cox alone writes it, and writes it anew each time.
 
 The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
+"#
+    };
+}
 
-{
+macro_rules! table {
+    () => {
+        r#"{
   "title": "Place an order",
   "paths": ["src/orders/"],
   "see": [{ "state": "orders" }],
@@ -152,14 +160,32 @@ The page works out no verdict: it shows what the checks and the evidence say, an
 - A rule decides cells: `when` (`state`, `view`: an id, a list, or left out for any) and `on` (an event, a list, or left out for any), then `expect: {answer, next}` (what `next` leaves out stays) or `impossible: <why>`. One cell, one rule: two rules on a cell is a problem, unless both say impossible. A cell no rule decides is undecided, and shown so.
 - `events[].kind`: `operation`, `retry`, `cancel` or `fault`; a retry may say the operation it `retries`. A rule on a fault says what holds after the request sent in that situation broke so.
 - `recovery`: ways out of unknown situations. `from` is what the stuck party sees, so a way out is checked in every state behind that view. `by` is `query`, `retry`, `takeover`, `wait` or `person`; `on` the event taken, which the rules must decide there and which must lead out of the unknown (or to another unknown that has a way out); `by: person` with no `on` hands it to a person. `within` is the deadline: `500ms`, `30s`, `5m`, `24h`, `2d`. Every unknown situation the rules reach is to have a way out within a deadline.
-- `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
+"#
+    };
+}
+
+macro_rules! common {
+    () => {
+        r#"- `mutations`: deliberate breaks of a guard. `protects` names the rules, invariants or ways out the guard is for, `fail` the tests that should fail with it broken.
 - `paths`, and the files that write a `{state}` the contract or an item names in `see`, are what make evidence stale. A rule and an invariant may give `paths` of their own. What is in a contract's folder beside `contract.json` is never watched.
 - Every path is written from the folder that holds `contracts`: `paths`, a rule's or an invariant's `paths`, a mutation's `at`, and `{"code"}` in `see`. A contract of the project's folder says the `repository` it is measured in, and writes that repository's files as `directories/<repository>/src/orders/`; a repository's own contract writes `src/orders/`. What is watched, and the files that made a record stale, are told as written. A path written from the repository's top by mistake is not read, and is told with what to write instead.
 - `see`, on the contract, a rule, an invariant or a way out: `{"node"}`, `{"line": [from, to]}`, `{"state"}`, `{"place"}` of the map `map` names (the project's first unless given), or `{"code": "path:line"}`.
 - The ids of rules, invariants, ways out and mutations are letters, digits, `-`, `_` and `.`, and no two of them are the same.
-- Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
+"#
+    };
+}
 
-A contract of a verification pattern has no states and no rules. It says what must hold of each intent and how the code goes about it, and Cox works out in which situations each is to be tried, what the contract's own rules come to there, and how a run is judged. The one there is, `idempotent-retry`, is an operation that is sent again when no answer comes. Use it for such an operation instead of writing the table:
+// The rest of `table`, which `common` comes before in [`FORMAT`].
+macro_rules! table_also {
+    () => {
+        r#"- Also: `about`, a paragraph on the contract; `name` on a state, a view or an event, what the page calls it; a rule's `note`; a way out's `says`. A key that is none of these is a problem, in a contract and in a record.
+"#
+    };
+}
+
+macro_rules! pattern {
+    () => {
+        r#"A contract of a verification pattern has no states and no rules. It says what must hold of each intent and how the code goes about it, and Cox works out in which situations each is to be tried, what the contract's own rules come to there, and how a run is judged. The one there is, `idempotent-retry`, is an operation that is sent again when no answer comes. Use it for such an operation instead of writing the table:
 
 {
   "pattern": "idempotent-retry",
@@ -200,39 +226,117 @@ A contract of a verification pattern has no states and no rules. It says what mu
 - From the switches follow the scenarios: `normal`, `request-lost`, `answer-lost-closed`, `answer-lost-silent`, `request-late`, `request-twice` (also when there is no `double_tap_guard`), `resend-late`, `same-again` and `other-terminal`. Each property in each scenario that tries it is a target of evidence, as `no-duplicate-order.answer-lost-silent`, and so is the property alone. A mutation's `protects` names either.
 - `about`, `repository`, `map`, `see`, `paths` and `mutations` are as above. The form with `client`, `server`, `effects` and `faults` at the top is the one before this, and is refused with where each key went.
 - `check_contract` with `model`, or `cox --check <contract> --model`, tries each property in each scenario on the pattern's model, before there is code, and writes a run of each in `model/`: no evidence. With `test_helper`, or `cox --check <contract> --test-helper <file.ts>`, it writes the helper that plays every scenario against the real server in the project's tests, and writes each run as a history, `<contract>/<run>.jsonl`, to be checked with `history`.
+"#
+    };
+}
 
-Any contract may have a Quint model of its own, shown beside the code it stands for. Write it when the pattern's model is too far from the code's words to be read beside it, or when there is no pattern:
+macro_rules! properties {
+    () => {
+        r#"A contract of properties says what must stay true of the objects the project keeps, as `invariants`, with a Quint model of how they change, as `model`:
+
+{
+  "title": "Place an order",
+  "about": "An order is placed once, however often it is sent.",
+  "paths": ["src/orders/"],
+  "invariants": [{ "id": "no-duplicate-order", "says": "One wish makes no second order" }],
+  "mutations": [{ "id": "skip-recent-lookup", "breaks": "Insert without looking for a recent order.",
+                  "at": "src/orders/service.ts", "protects": ["no-duplicate-order"], "fail": ["orders::retry_twice"] }],
+  "model": { "file": "place_order.qnt", "main": "place_order_now", "properties": { "no-duplicate-order": "noDuplicateOrder" } }
+}
+
+- `invariants`: the properties, each `{id, says}`, with `paths` and `see` of its own if it has them. `says` is one plain sentence of what never happens, or of what always holds.
+- `title` is what the page calls the contract, `about` a paragraph on it. A key that the form does not have is a problem.
+"#
+    };
+}
+
+macro_rules! model {
+    () => {
+        r#"// place_order.qnt
+module place_order {
+  const DEDUP: bool
+  type Order = { intent: int, body: str, at: int }
+  var orders: Set[Order]
+  var clock: int
+  val recent = orders.filter(o => o.at > clock - 30)
+  action init = all { orders' = Set(), clock' = 0 }
+  action place = {
+    nondet intent = Set(1, 2).oneOf()
+    all {
+      DEDUP implies recent.forall(o => o.intent != intent),
+      orders' = orders.union(Set({ intent: intent, body: "books", at: clock })),
+      clock' = clock + 1,
+    }
+  }
+  action step = place
+  val noDuplicateOrder = orders.forall(a => orders.forall(b => a.intent != b.intent or a == b))
+}
+module place_order_now { import place_order(DEDUP = true).* }
 
 "model": {
   "file": "place_order.qnt",
   "main": "place_order_now",
   "properties": { "no-duplicate-order": "noDuplicateOrder" },
+  "stores": [{ "id": "orders-table", "says": "The table of orders", "code": [{ "code": "src/orders/schema.sql", "has": "CREATE TABLE orders" }] }],
   "pairs": [
-    { "id": "orders", "symbols": ["orders"], "code": { "name": "Cart.orders", "type": "Order[]" }, "see": [{ "state": "orders" }],
+    { "id": "order", "symbols": ["Order", "orders"], "says": "An order that was placed", "code": { "name": "Order", "type": "interface" }, "see": [{ "state": "orders" }],
       "links": [
-        { "says": "What was ordered", "quint": [{ "in": "Order", "has": "body: str" }], "code": [{ "code": "src/orders/types.ts", "has": "lines: readonly Line[]" }] },
-        { "says": "The intent", "quint": ["intent: int"], "gap": true, "note": "No field has it", "tag": "Model only", "symbols": ["Order.intent"] } ] } ],
+        { "says": "What was ordered", "role": "structure", "quint": [{ "in": "Order", "has": "body: str" }], "code": [{ "code": "src/orders/types.ts", "has": "lines: readonly Line[]" }] },
+        { "says": "The intent", "quint": ["intent: int"], "gap": true, "gap_id": "G1", "note": "No field has it", "tag": "Model only", "symbols": ["Order.intent"] } ] },
+    { "id": "place", "symbols": ["place"], "object": "Order", "role": "Place",
+      "links": [
+        { "says": "No order of the intent in the last 30 seconds", "role": "precondition", "quint": [{ "in": "place", "has": "recent.forall(o => o.intent != intent)" }],
+          "code": [{ "code": "src/orders/service.ts", "has": "if (await recentOrder(intent)) {", "until": "}" }] },
+        { "says": "The order is kept", "role": "stored", "store": "orders-table", "quint": [{ "in": "place", "has": "orders' = orders.union" }],
+          "code": [{ "code": "src/orders/service.ts", "has": "await insertOrder(order)" }] },
+        { "says": "A retry inserts without looking", "role": "unguarded", "gap_id": "G2", "code": [{ "code": "src/orders/retry.ts", "has": "await insertOrder(again)" }] } ] } ],
+  "outside": [
+    { "id": "import", "object": "Order", "kind": "entry", "like": "place", "says": "The nightly import places orders", "gap_id": "G3",
+      "code": [{ "code": "src/orders/import.ts", "has": "rows.forEach(insertOrder)" }] } ],
+  "contrasts": [
+    { "property": "no-duplicate-order", "object": "Order", "same": false, "says": "The guard looks at 30 seconds, the property at every order", "gap_id": "G4",
+      "guard": { "in": "recent", "has": "o.at > clock - 30", "says": "The orders of the last 30 seconds" },
+      "read": { "in": "noDuplicateOrder", "has": "orders.forall(a =>", "says": "Every order" } } ],
+  "unverified": [{ "property": "no-duplicate-order", "says": "Two requests at once", "note": "The model takes one step at a time", "gap_id": "G2" }],
   "assumptions": [
-    { "id": "clock", "symbols": ["clock"], "state": "substituted", "test": "A fake clock" } ],
+    { "id": "clock", "symbols": ["clock"], "state": "substituted", "test": "A fake clock",
+      "links": [{ "says": "When an order was placed", "quint": [{ "in": "place", "has": "at: clock" }], "code": [{ "code": "src/orders/service.ts", "has": "Date.now()" }] }] } ],
   "observed": [{ "id": "orders", "quint": "orders.size()", "by": "`GET /orders`", "says": "Orders" }]
 }
 
 - `file` is a `.qnt` file of the contract's folder. It may take modules from other `.qnt` files of the project's folder, as `import retry.* from "../shared/retry"`: the path is from the folder of the file that imports, without `.qnt`. `main` is the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
-- `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around. `symbols`: the definitions it is of, a type's variant, or a field as `Order.intent`; the first is the one shown. `code`: what the code calls it. `see`: where it is on the map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
-- `links`: what in the model is what in the code, one by one. Each side is texts, and never a line number: Cox finds where each is now, and tells when it is gone. A check of the contract is refused while a text, a definition or an id of the Map that `model` names is not there. A text is to be there once; else say more of its line, or where: `{"in": "<definition or module>", "has"}` in the model, `"code": "path:22-26"` in the code. `gap` says that the code has nothing for it, and `note` and `tag` say so in words.
-- `observed`: what a test reads, `by` what, and the expression of the model it is.
-- The page reads the model by its objects: a type of records that a variable keeps, or a variable that an action changes by itself, each with the actions that create, change or remove it, read from the `.qnt` file alone. A clause `SWITCH implies X` is shown as `X` when `main` gives the constant `SWITCH` the value `true`. The keys that add to what Cox reads are all optional, and a check is refused while one names what is not there, as a text of the code does.
-- A pair may say its `role`, what the page calls its operations in place of create, update or remove, and the `object` they are of first, when that is not the first of them in the file.
+- The page reads the model by its objects, from the `.qnt` files alone: a type of records that a variable keeps, or a variable that keeps no records and that an action changes by itself, each with the actions that create, change or remove it. An object goes by the name of its type: above it is `Order`, and never `orders`, the variable that keeps the orders. A clause `SWITCH implies X` is shown as `X` when `main` gives the constant `SWITCH` the value `true`.
+- `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around: an assumption has every key of a pair, `links` too. `symbols`: the definitions it is of, by their names in the model, each a `const`, a `type`, a variant of a type, a `var`, a `val`, a `def` or an `action`, or a field as `Order.intent`; the first is the one shown. `says` and `why`: what it means here, and why it is so. `code`: what the code calls it, `{name, type}`. `see`: where it is on the Map, each an id that the Map has; leave it out of a project with no Map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption alone: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
+- A pair may say its `role`, what the page calls its operations in place of create, update or remove, and the `object` they are of first, when that is not the first of them in the file. `object`, here, in `outside` and in `contrasts`, is the name of an object as above.
+- `links`: what in the model is what in the code, one by one: what it `says`, the texts of the model as `quint`, and the texts of the code as `code`. Write no line number: Cox finds where each text is now, and follows it as the files change. Copy each text from its file as it is there.
+- A text of `quint` is to be in the model's files once: a string, as `"intent: int"`, or `{"in", "has"}`, where `has` is to be once in the lines of `in`. `in` is the name of a definition, of any kind that `symbols` may name but a variant or a field, or else of a module. When a text is there more than once, name the definition it is in, or say more of its line.
+- `quint` may be left out, or `[]`: write it so when the model has nothing that the code of the link stands for, as for a link of the `role` `unguarded`, which the page marks 「判定なし」. Name no other line of the model in its place.
+- A text of `code` is `{"code": "<file>", "has": "<text>"}`: the file, written as every path of the contract is, and a text that is in it once, and not as a part of a longer name. `until` beside `has` says how the line begins that ends what `has` begins, without the spaces before it: Cox shows the lines from `has` to the first such line, which is to be at most 40 lines below. `"comment": true` says that the text is a comment, which no run follows.
+- Only when a text is in its file more than once and more of its line does not tell it apart, say the lines to look in first, beside `has`: `{"code": "src/orders/rules.ts:22-26", "has": "return null"}`. Cox still finds the text when it moves out of those lines, if it is then in the file once. Lines with no `has` are those lines whatever they come to say: write none.
+- Each file of `code`, in a link, in `stores` and in `outside`, is to be under one of `paths`, of the contract or of an invariant: only so does a change of it make the evidence stale. A check does not refuse a file that is not, and the page tells it as what needs attention, to be added to `paths`. A file of another repository than the one the contract is measured in cannot be in `paths`: the text it is named by is what is watched of it.
+- `gap` says that the code has nothing for it: such a link has no `code`, and `note` and `tag` say so in words. `symbols`, of a link, names what of the pair it is of, when not all.
 - A link may say its `role`, what the code is to the model: `precondition`, `result`, `stored`, `structure`, `reference`, or `unguarded`, code that changes without asking for what the model asks for; its `gap_id`, the gap that it is, as you number them, as `G1`; and its `store`, the `id` of the one of `stores` the code goes through.
-- A text of `code` may say `until` beside `has`: how the line begins that ends what `has` begins, without the spaces before it, as `{ "code": "src/orders/rules.ts", "has": "if (cart.closed) {", "until": "}" }`. Cox shows the lines from `has` to the first such line, which is to be at most 40 lines below.
-- `stores`, in `model`: where the code keeps what the model has as its variables, each `{id, says, code}`, with `code` texts as a link's.
-- `outside`, in `model`: what the code does to an object that the model has no action for, each `{id, object, kind, says, role, like, note, gap_id, code}`. `kind` is `entry`, another way into an operation of the model, or `outside`, an operation the model has none of; `like` is the action it is most like.
-- `unverified`, in `model`: what no run of the model or of the code tells of a property, each `{property, says, note, gap_id}`: `property` is an invariant's id, `gap_id` that of the link, the entry of `outside` or the contrast it is about.
-- `contrasts`, in `model`: where an operation and a property look at an object differently, each `{property, object, guard, read, same, says, gap_id}`. `guard` is the text of the model the operation asks for, `read` the text the property reads, each `{in, has, says}`: the definition it is in, the text it has there once, and what that says. `same` says whether the two look at the same.
+- `stores`: where the code keeps what the model has as its variables, each `{id, says, code}`, with `code` texts as a link's.
+- `outside`: what the code does to an object that the model has no action for, each `{id, object, kind, says, role, like, note, gap_id, code}`. `kind` is `entry`, another way into an operation of the model, or `outside`, an operation the model has none of; `like` is the action of the model it is most like; `role`, here, is what the page calls it, in your words.
+- `contrasts`: where an operation and a property look at an object differently, each `{property, object, guard, read, same, says, gap_id}`. `property` is an invariant's id. `guard` is the text of the model the operation asks for, `read` the text the property reads, each `{in, has, says}`: the definition it is in, as for a text of `quint`, the text it has there once, and what that says. `same` says whether the two look at the same.
+- `unverified`: what no run of the model or of the code tells of a property, each `{property, says, note, gap_id}`: `property` is an invariant's id, `gap_id` that of the link, the entry of `outside` or the contrast it is about.
+- `observed`: what a test reads, each `{id, quint, by, says}`: `by` what, and the expression of the model it is.
+- A check of the contract is refused, and writes nothing, while `model` names what is not there: a text of the code or of the model that is gone, or there more than once, a definition, an object, an action as `like`, a store, a property, a gap, or an id of the Map. It says each, with the pair it is of.
+- `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, and writes what it found in `model/`. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
+"#
+    };
+}
 
-`check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
+macro_rules! checks {
+    () => {
+        r#"`check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
+"#
+    };
+}
 
-Evidence, `contracts/<name>/evidence.json`, of mutations and of other tools' checks:
+macro_rules! evidence {
+    () => {
+        r#"Evidence, `contracts/<name>/evidence.json`, of mutations and of other tools' checks:
 
 { "records": [
   { "for": "retry-after-commit", "verdict": "conformant", "test": "orders::lost_answer_then_retry",
@@ -243,7 +347,50 @@ Evidence, `contracts/<name>/evidence.json`, of mutations and of other tools' che
 - `commit` is the commit the check ran at, and `dirty: true` says it ran on changes not committed. A record is stale once a watched file changed since its commit, is not committed, or its item is not written as it was then; with no `commit`, or with `dirty`, its freshness is unknown.
 - `test`, `trace` (a run of the contract by its name in `runs/`, or any trace as `show_trace` names it), `by` (the tool), `reason` and `at` (when, as RFC 3339) say where it is from. Of the records with the same `test`, `trace` and `by` for one id, the last by `at` counts; the others are kept and shown as earlier runs.
 - A tool replaces its own records, those with its `by`, and leaves the others; one record a line, so that two branches' changes merge. Cox's own are the mutations' with `"by": "cox check"`: write no verdict of a run here under that name, as it is in the run's check.
-"#;
+"#
+    };
+}
+
+/// How a contract and its evidence are written, as the agent is told
+/// when it names a contract there is none of, or one that does not read.
+pub const FORMAT: &str = concat!(
+    folder!(),
+    "\n",
+    table!(),
+    common!(),
+    table_also!(),
+    "\n",
+    pattern!(),
+    "\n",
+    "Any contract may have a Quint model of its own, shown beside the code it stands for. Write it \
+     when the pattern's model is too far from the code's words to be read beside it, or when there \
+     is no pattern:\n\n",
+    model!(),
+    "\n",
+    checks!(),
+    "\n",
+    evidence!(),
+);
+
+/// How a contract of properties is written: `invariants`, and a Quint
+/// model tied to the code. It is the part of [`FORMAT`] that the prompt
+/// `make_contract` asks for, without the table of states and the pattern,
+/// so that what is said of `model` is not lost among them.
+pub const MODEL_FORMAT: &str = concat!(
+    folder!(),
+    "\n",
+    properties!(),
+    common!(),
+    "\n",
+    "`model` in full, with the model it is of:\n\n",
+    model!(),
+    "\n",
+    checks!(),
+    "\n",
+    "A contract may be a table of states, views and events instead, or one of the pattern \
+     `idempotent-retry`: `show_contract` tells the form of those, and of the evidence, with a \
+     contract that does not read.\n",
+);
 
 /// What a caller is answered of one contract: what the page is told,
 /// and the map to have drawn, if the contract waits for one.

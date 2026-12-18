@@ -1486,7 +1486,7 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["role"], "user");
         let text = messages[0]["content"]["text"].as_str().unwrap();
-        assert!(text.ends_with(crate::contract::FORMAT), "the format");
+        assert!(text.ends_with(crate::contract::MODEL_FORMAT), "the format");
     }
 
     /// What `prompts/get` answers holds whatever text the human keeps

@@ -825,7 +825,7 @@ fn the_contract_prompt_goes_from_the_objects_to_the_model_then_the_code() {
         .map(|step| given.find(step).unwrap_or_else(|| panic!("{step}")))
         .collect();
     assert!(places.is_sorted(), "{places:?}");
-    assert!(given.ends_with(FORMAT), "the format");
+    assert!(given.ends_with(MODEL_FORMAT), "the format");
 }
 
 #[test]
@@ -877,7 +877,7 @@ fn the_contract_prompt_is_the_humans_once_they_keep_one_with_the_format_still_af
 
     assert_eq!(
         theirs,
-        format!("Write `order`: {{name}} twice. Keep {{\"id\"}} as it is.\n\n{FORMAT}")
+        format!("Write `order`: {{name}} twice. Keep {{\"id\"}} as it is.\n\n{MODEL_FORMAT}")
     );
 
     std::fs::remove_file(workflow.path().join("contract/make.md")).unwrap();
