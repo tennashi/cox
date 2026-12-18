@@ -201,6 +201,67 @@ fn what_the_model_does_not_have_refuses_the_check_and_the_model_before_quint_is_
     );
 }
 
+/// [`SPEC`] with its type in a file of its own, which it imports.
+const OF_TWO: &str = "\
+module orders {
+  import types.* from \"./lib/types\"
+  var orders: Set[Order]
+  action init = orders' = Set()
+  action step = orders' = orders
+  val oneOrder = orders.size() <= 1
+}
+module now { import orders.* }
+";
+const TYPES: &str = "module types {\n  type Order = { key: int }\n}\n";
+
+#[test]
+fn what_the_model_names_in_a_file_it_imports_is_there() {
+    let plain = Project::order();
+    let paired = project(|_| {});
+    paired.write("contracts/order/order.qnt", OF_TWO);
+    paired.write("contracts/order/lib/types.qnt", TYPES);
+    let line = format!("order {HISTORIES}");
+    let (plain_ran, paired_ran) = (ran(&plain, &line), ran(&paired, &line));
+
+    assert_eq!((paired_ran.status, paired_ran.err.as_str()), (1, ""));
+    assert_eq!(paired_ran, plain_ran);
+    assert_eq!(modelled(&paired), NO_QUINT);
+}
+
+#[test]
+fn an_import_that_does_not_read_refuses_the_check_and_the_model_before_quint_is_looked_for() {
+    let circle = TYPES.replace("{\n", "{\n  import orders.* from \"../order\"\n");
+    for (spec, types, problem) in [
+        (
+            OF_TWO.to_owned(),
+            Some(circle),
+            "the files of the model import each other in a circle: order.qnt → lib/types.qnt → \
+             order.qnt",
+        ),
+        (
+            OF_TWO.to_owned(),
+            None,
+            "lib/types.qnt is not there (order.qnt imports it)",
+        ),
+        (
+            OF_TWO.replace("./lib/types", "../../../types"),
+            Some(TYPES.to_owned()),
+            "\"../../../types\" leads out of the project, so it is not read (order.qnt imports it)",
+        ),
+    ] {
+        let project = project(|_| {});
+        project.write("contracts/order/order.qnt", &spec);
+        if let Some(types) = types {
+            project.write("contracts/order/lib/types.qnt", &types);
+        }
+        // Only that: with no file read, nothing else of the model is told.
+        let told = format!("{UNPAIRED}\n- {problem}");
+        assert_eq!(refused(&project, "order"), format!("cox: {told}\n"));
+        assert_eq!(modelled(&project), told);
+        assert_eq!(refused(&project, "order --model"), format!("cox: {told}\n"));
+    }
+}
+
 #[test]
 fn what_the_map_does_not_have_refuses_the_check_and_not_the_model() {
     let project = project(|model| {

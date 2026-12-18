@@ -180,7 +180,7 @@ pub(super) fn vals_by(
     simulates: &Simulates<'_>,
 ) -> Result<Vec<(String, ValRan)>, Refused> {
     let file = &of.said.file;
-    let text = of.text.as_ref().map_err(|why| not_tried(why.en.clone()))?;
+    let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
     if of.said.properties.is_empty() {
         return Err(Refused::Asked {
             problems: vec![
@@ -188,16 +188,16 @@ pub(super) fn vals_by(
             ],
         });
     }
-    let sum = ValRan::sum(text, &of.said.main);
+    let sum = ValRan::sum(&files.all, &of.said.main);
     let runs = Runs {
         file,
         main: &of.said.main,
     };
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
-    std::fs::write(scratch.0.join(file), text)
-        .map_err(|error| not_tried(format!("{file}: {error}")))?;
+    let within = files.copied(&scratch.0);
+    let within = within.map_err(|error| not_tried(error.to_string()))?;
     let look = |val: &str| -> Result<ValRan, String> {
-        let found = shortest(runs, val, &scratch.0, simulates)?;
+        let found = shortest(runs, val, &within, simulates)?;
         Ok(ValRan {
             val: val.to_owned(),
             of: sum.clone(),

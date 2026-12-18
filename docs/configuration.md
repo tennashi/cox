@@ -2113,7 +2113,7 @@ repository's contracts from the worktree.
 | `runs/<run>.json` | A run of the code, as a [trace](#traces). | Cox, of a history it took in; or a person or a tool. |
 | `runs/<run>.check.json` | What a [check](#checking-traces-against-contracts) of that run found: the contract's evidence of its rules, invariants and ways out. | Cox. |
 | `evidence.json` | The results of its mutations, and what other tools found. | Cox the mutations, and each tool its own records. |
-| `<model>.qnt` | Its own [Quint model](#the-quint-model-of-a-contract), if it has one, which `contract.json` names in `model`. | People, or an agent that drafts it with them. |
+| `<model>.qnt` | Its own [Quint model](#the-quint-model-of-a-contract), if it has one, which `contract.json` names in `model`. The `.qnt` files it imports may be here too, or elsewhere in the project's folder. | People, or an agent that drafts it with them. |
 | `model/` | The runs of its [model](#verification-patterns) and their checks, and what Quint found of its own one, in `vals.jsonl`. | Cox alone. |
 
 They are apart so that a tool never rewrites what people agreed on.
@@ -2863,7 +2863,7 @@ other:
 
 | Key | What it says |
 | --- | --- |
-| `file` | The model, a `.qnt` file of the contract's folder. It imports no other file. |
+| `file` | The model, a `.qnt` file of the contract's folder. It may [import other files](#a-model-of-several-files). |
 | `main` | The module that is run: the one that gives every constant its value. |
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
@@ -2952,8 +2952,54 @@ found of the pattern's model, if the contract names a pattern:
 
 What it found is kept in `contracts/<contract>/model/vals.jsonl`, with a
 run that breaks the `val`, for the page to show. It counts until the
-model's file changes. As with a pattern's model, finding no run proves
-nothing, and no evidence is written.
+model's file, or a file it imports, changes. As with a pattern's model,
+finding no run proves nothing, and no evidence is written.
+
+#### A model of several files
+
+The model can take modules from other `.qnt` files with Quint's
+`import … from`, as types of its own in a file beside it, or what
+several contracts say alike in one file for all of them:
+
+```quint
+module place_order {
+  import types.* from "./lib/types"
+  import retry(MOST = 2).* from "../shared/retry"
+  // …
+}
+```
+
+```
+contracts/
+  place-order/
+    contract.json
+    place_order.qnt     the file `model.file` names
+    lib/types.qnt
+  shared/
+    retry.qnt           no contract: a folder with no `contract.json`
+```
+
+Quint reads `<path>.qnt` from the folder of the file that has the
+import, so write the path without `.qnt`. A file that is imported can
+import others in the same way.
+
+- **Where a file can be.** Anywhere in the project's folder. Cox refuses
+  a path that leads out of it, as `../../../elsewhere`, a path from the
+  root of the disk, and a link that leads out of it.
+- **What is refused.** Files that import each other in a circle, which
+  Quint refuses too, a file that is not there, and a model of more than
+  64 files. The page says which import it is, as
+  `../shared/retry.qnt is not there (place_order.qnt imports it)`, and
+  shows no file of the model until it is put right. A check of the
+  contract, and `--model`, are refused with the same line.
+- **The page.** It shows the files one after the other, the one that
+  `file` names first, each under its path from the contract's folder.
+- **`symbols` and `quint`.** A name is looked up in all the files. When
+  two of them define it, it is the one of the file that comes first. A
+  text of `quint` is to be in all of them once, unless `in` names its
+  definition.
+- **`--model`.** Quint is given a copy of all the files, each where the
+  others import it from. What it found counts until any of them changes.
 
 A contract that names a pattern and has no `model` is told in the same
 form: the model is the pattern's own, its pairs are made from the

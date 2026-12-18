@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::check::model::{Quint, Simulates, Start, kept, named, tried_by, vals_by};
+use crate::contract::ValRan;
 use crate::testing::{TempDir, program};
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
@@ -360,6 +361,123 @@ fn a_specification_of_its_own_is_tried_by_the_vals_it_names() {
         ("contracts/orders/model/vals.jsonl", true)
     );
     assert!(!kept(&named, &own, &vals).unwrap().changed);
+}
+
+const ORDERS: &str = "\
+module orders {
+  import types.* from \"./lib/types\"
+  import retry(MOST = 1).* from \"../shared/retry\"
+  var sent: Sent
+  action init = sent' = { times: 0 }
+  action step = all { mayRetry(sent.times), sent' = { times: sent.times + 1 } }
+  val atMostTwice = sent.times <= 2
+  val neverAgain = sent.times <= 1
+}
+";
+const TYPES: &str = "module types {\n  type Sent = { times: int }\n}\n";
+const RETRY: &str = "\
+module retry {
+  const MOST: int
+  pure def mayRetry(times: int): bool = times <= MOST
+}
+";
+
+/// A contract whose specification imports a file of its folder and one
+/// beside it.
+fn of_several() -> Project {
+    let contract = json!({
+        "title": "Orders",
+        "invariants": [{ "id": "twice", "says": "Twice" }, { "id": "once", "says": "Once" }],
+        "model": { "file": "orders.qnt", "main": "orders",
+                   "properties": { "twice": "atMostTwice", "once": "neverAgain" } },
+    });
+    Project::with(&[
+        ("contracts/orders/contract.json", &contract.to_string()),
+        ("contracts/orders/orders.qnt", ORDERS),
+        ("contracts/orders/lib/types.qnt", TYPES),
+        ("contracts/shared/retry.qnt", RETRY),
+    ])
+}
+
+/// The simulator is given each file where the others import it from.
+#[test]
+fn the_files_a_specification_imports_are_tried_with_it() {
+    let project = of_several();
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let simulates = |within: &Path, args: &[String]| {
+        assert_eq!(args[..3], ["run", "orders.qnt", "--main=orders"]);
+        let text = |file: &str| std::fs::read_to_string(within.join(file)).ok();
+        assert_eq!(text("orders.qnt").as_deref(), Some(ORDERS));
+        assert_eq!(text("lib/types.qnt").as_deref(), Some(TYPES));
+        assert_eq!(text("../shared/retry.qnt").as_deref(), Some(RETRY));
+        let out = args.iter().find_map(|arg| arg.strip_prefix("--out-itf="));
+        let run = SILENT.replace("\"violation\"", "\"ok\"");
+        std::fs::write(within.join(out.unwrap()), run)?;
+        Ok(String::new())
+    };
+    let vals = vals_by(&own, &simulates).unwrap();
+    assert!(vals.iter().all(|(_, ran)| !ran.breaks));
+    let before = vals[0].1.of.clone();
+
+    project.write("contracts/shared/retry.qnt", &RETRY.replace("<=", "<"));
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let files = own.files.as_ref().unwrap();
+    assert_ne!(ValRan::sum(&files.all, "orders"), before);
+}
+
+/// What is not read is told before the simulator is asked.
+#[test]
+fn a_specification_whose_imports_do_not_read_is_not_tried() {
+    let project = of_several();
+    let circle = TYPES.replace("{\n", "{\n  import orders.* from \"../orders\"\n");
+    project.write("contracts/orders/lib/types.qnt", &circle);
+    let named = crate::named::Project::of(&project.0);
+    let own = crate::contract::of_model(&named, "orders", None).unwrap();
+    let never = |_: &Path, _: &[String]| panic!("the simulator is asked");
+    let before = project.files();
+    let Err(Refused::Model { problem }) = vals_by(&own, &never) else {
+        panic!("a circle is tried");
+    };
+    assert_eq!(
+        problem,
+        "the files of the model import each other in a circle: orders.qnt → lib/types.qnt → \
+         orders.qnt"
+    );
+    assert_eq!(project.files(), before);
+}
+
+/// That Quint itself reads a specification of several files as Cox gives
+/// them to it, and refuses nothing Cox takes.
+///
+/// ```sh
+/// cargo test -p coxd --lib check::tests::model::quint -- --ignored
+/// ```
+#[test]
+#[ignore = "runs Quint, which npm fetches when it is not on the PATH"]
+fn quint_tries_a_specification_with_the_files_it_imports() {
+    let project = of_several();
+    let told = model(&project.0, "orders").unwrap().to_string();
+    assert!(
+        told.contains("twice (atMostTwice)  no break found"),
+        "{told}"
+    );
+    assert!(
+        told.contains("once (neverAgain)    breaks, in 2 steps"),
+        "{told}"
+    );
+    let kept = project.text("contracts/orders/model/vals.jsonl");
+    assert_eq!(kept.lines().count(), 2);
+
+    // Another module of the file that is imported: what Quint found is
+    // of all the files.
+    project.write("contracts/shared/retry.qnt", &RETRY.replace("<=", "<"));
+    let told = model(&project.0, "orders").unwrap().to_string();
+    assert!(
+        told.contains("once (neverAgain)    no break found"),
+        "{told}"
+    );
+    assert_ne!(project.text("contracts/orders/model/vals.jsonl"), kept);
 }
 
 /// The simulator is asked no more once a run of no step breaks it, and

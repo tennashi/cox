@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use super::evidence::{Baseline, New};
 use super::fresh::{self, Measured, Watch};
-use super::grounds;
 use super::judge::{self, Given, Target, Unfit, Walk};
 use super::model;
 use super::table::{Item, Table};
@@ -156,8 +155,8 @@ pub(crate) struct OfModel {
     pub name: String,
     pub home: Home,
     pub said: model::Said,
-    /// The specification, or why it is not read.
-    pub text: Result<String, Phrase>,
+    /// The specification's files, or why one is not read.
+    pub files: Result<model::Files, Phrase>,
 }
 
 /// The specification of its own that the contract `name` of a place of
@@ -168,11 +167,10 @@ pub(crate) fn of_model(project: &Project, name: &str, repository: Option<&str>) 
     let file = file_named(&all, name, repository)?;
     let text = text_of(project, file).ok()?;
     let said = read_text(project, file, &text).ok()?.model?;
-    let spec = grounds::text(&file.home.folder().join(&said.file), &project.root);
     Some(OfModel {
         name: file.name.clone(),
         home: file.home.clone(),
-        text: (spec.map(|(_, text)| text)).map_err(|why| why.says(&said.file)),
+        files: model::Files::read(&file.home.folder(), &project.root, &said.file),
         said,
     })
 }

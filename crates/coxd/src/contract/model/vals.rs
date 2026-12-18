@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use crate::japanese::Phrase;
 use crate::pattern::Tried;
 use crate::shelf::MODEL;
-use crate::trace::sha256;
 
 /// The file's name. It is no trace, and ends as none does.
 pub(crate) const FILE: &str = "vals.jsonl";
@@ -30,9 +30,23 @@ pub(crate) struct Ran {
 }
 
 impl Ran {
-    /// The sum of the specification `text`, run as `main`.
-    pub fn sum(text: &str, main: &str) -> String {
-        sha256(format!("{main}\0{text}").as_bytes())
+    /// The sum of the specification of `files`, each its name and its
+    /// text, run as `main`: another once any of them changes.
+    pub fn sum(files: &[(String, String)], main: &str) -> String {
+        let mut sum = Sha256::new();
+        sum.update(main);
+        sum.update([0]);
+        // The first by its text alone, as when a specification was one
+        // file: what was found of such a one before still counts.
+        for (nth, (name, text)) in files.iter().enumerate() {
+            if nth > 0 {
+                sum.update([0]);
+                sum.update(name);
+                sum.update([0]);
+            }
+            sum.update(text);
+        }
+        format!("{:x}", sum.finalize())
     }
 }
 
@@ -81,11 +95,11 @@ impl Vals {
         )
     }
 
-    pub fn of(&self, val: &str, main: &str, text: &str) -> Found {
+    pub fn of(&self, val: &str, main: &str, files: &[(String, String)]) -> Found {
         let Some(ran) = self.0.iter().find(|ran| ran.val == val) else {
             return Found::default();
         };
-        if ran.of != Ran::sum(text, main) {
+        if ran.of != Ran::sum(files, main) {
             return Found {
                 is: Is::Stale,
                 ..Found::default()
@@ -103,4 +117,19 @@ impl Vals {
 pub(crate) fn written(all: &[Ran]) -> String {
     let lines = all.iter().filter_map(|ran| serde_json::to_string(ran).ok());
     lines.map(|line| line + "\n").collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sum_of_one_file_is_as_it_was_of_its_text() {
+        let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+        let one = [file("orders.qnt", "module now { }\n")];
+        let before = crate::trace::sha256(b"now\0module now { }\n");
+        assert_eq!(Ran::sum(&one, "now"), before);
+        let two = [one[0].clone(), file("lib/types.qnt", "")];
+        assert_ne!(Ran::sum(&two, "now"), before);
+    }
 }
