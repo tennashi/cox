@@ -764,3 +764,71 @@ fn what_is_no_quint_gives_fewer_objects_and_no_error() {
         assert!(model["objects"].as_array().unwrap().len() <= 4, "{spec}");
     }
 }
+
+#[test]
+fn what_an_object_names_that_is_not_there_needs_attention() {
+    let mut contract = said();
+    contract["model"]["outside"][0]["object"] = json!("Table");
+    let project = built(&contract, SPEC);
+    project.write(
+        "src/kitchen.ts",
+        &CODE.replace("db.orders.add(table)", "db.orders.push(table)"),
+    );
+    let contract = project.drawn("kitchen");
+    let told: Vec<(Needs, &str, Option<&str>, &[String])> = (contract.attention.iter())
+        .filter(|one| one.kind == Needs::Stale)
+        .map(|one| (one.kind, &*one.says, one.detail.as_deref(), &*one.of))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (
+                Needs::Stale,
+                "The code paired with kitchen.qnt is not as the contract says, for db.",
+                Some("`db.orders.add(table)` is not in src/kitchen.ts any more."),
+                &["db".to_owned()][..]
+            ),
+            (
+                Needs::Stale,
+                "kitchen.qnt is not as the contract says.",
+                Some("kitchen.qnt has no object `Table`, for import."),
+                &[][..]
+            ),
+        ]
+    );
+}
+
+/// The example people and agents write the objects of a model from reads.
+#[test]
+fn what_is_documented_of_the_objects_of_a_model_reads() {
+    let documented = include_str!("../../../../../docs/configuration.md");
+    let (_, section) = documented
+        .split_once("#### A model by its objects\n")
+        .unwrap();
+    let (_, example) = section.split_once("```json\n\"model\": {").unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    let contract = format!(
+        r#"{{ "title": "Orders", "invariants": [{{ "id": "no-duplicate-order", "says": "One" }}],
+            "model": {{ "file": "orders.qnt", "main": "now", {example} }}"#
+    );
+    let project = Project::with(&[("contracts/kitchen/contract.json", &contract)]);
+    let told = project.drawn("kitchen").model.unwrap();
+    assert_eq!(
+        (
+            told.stores.len(),
+            told.outside.len(),
+            told.unverified.len(),
+            told.contrasts.len()
+        ),
+        (1, 1, 1, 1)
+    );
+    let link = &told.pairs[0].links[0];
+    assert_eq!(
+        (
+            told.pairs[0].role.as_deref(),
+            link.gap_id.as_deref(),
+            link.store.as_deref()
+        ),
+        (Some("Place"), Some("G1"), Some("table"))
+    );
+}
