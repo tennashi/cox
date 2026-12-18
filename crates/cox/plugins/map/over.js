@@ -70,7 +70,7 @@ const where = () =>
 // Chooses what `name`, the part of the hash after the contract, names.
 function choose(name) {
   if (!name) return {};
-  if (name.startsWith("model.")) return { pair: name.slice(6), tab: "model" };
+  if (name.startsWith("model.")) return { pair: name.slice(6) };
   if (name.startsWith("world.")) return { setting: name.slice(6), tab: "model", prop: null, scene: null };
   const [prop, scene = null] = name.split(".");
   return model.propertyOf(x, prop) ? { prop, scene, tab: "scene" } : {};
@@ -320,7 +320,9 @@ function shown(json, again) {
       forgetChosen();
       folds.forget();
       Object.assign(now, choose(place.at));
-      if (now.pair) now.tab = "model";
+      // A pair is pinned in the table it is a row of.
+      const pinned = now.pair && model.pairOf(x, now.pair);
+      if (pinned) now.tab = model.tabOf(pinned);
     }
     drawDoc();
     if (!again && now.pair) reveal(now.pair);

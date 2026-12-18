@@ -6,7 +6,6 @@
 
 import { h, keepFocus } from "../dom.js";
 import { open as unfold, set as setFold } from "../plain/folds.js";
-import { pairOf, tabOf } from "./model.js";
 import * as objects from "./objects.js";
 import * as pairs from "./pairs.js";
 import * as properties from "./properties.js";
@@ -40,9 +39,6 @@ const spotted = (spot) => `[data-spot="${CSS.escape(spot)}"]`;
 /// model pressed and `gap` the badge of a gap, and `close` closes it.
 export function draw(x, { pick, press, gap, close }) {
   const tabs = tabsOf(x);
-  // A pair is pinned in the table it is a row of.
-  const pinned = (now.tab === "model" || now.tab === "env") && pairOf(x, now.pair);
-  if (pinned) now.tab = tabOf(pinned);
   const has = (tab) => tabs.some(([id]) => id === tab);
   if (!has(now.tab)) now.tab = ["objects", "model"].find(has) ?? tabs[0]?.[0] ?? "model";
   if (now.tab === "scene" && !now.prop) now.prop = (x.properties.find((one) => one.status === "broken" && one.scenarios.length) ?? x.properties.find((one) => one.scenarios.length)).id;

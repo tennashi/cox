@@ -90,7 +90,7 @@ function operation(x, object, row, press) {
       tally(row.links.map(standOf)),
     ],
     clauses(x, row.clauses, press),
-    row.entries.map((entry) => [h("p.when", "入口 ", h("code", entry.name)), clauses(x, entry.clauses, press)]),
+    row.entries.map((entry) => [h("p.when", "入口 ", h("code", entry.call ? pieces(x, entry.call, press) : entry.name)), clauses(x, entry.clauses, press)]),
     first ? h("p.ref5", "前提は ", h("button.link", { onclick: () => change({ spot: `op:${first.name}:${action.name}` }) }, `${objectOf(x, first.name).says ?? first.name} の ${action.name}`), " にある") : null,
     row.loose.length ? beside(h("p.dim.small", "付帯する差"), cards(x, row.loose)) : null,
     op.primary ? whole(x, row) : null,
