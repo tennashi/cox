@@ -123,6 +123,7 @@ fn symbols(pieces: &Value) -> Vec<&str> {
 fn keep(project: &Project, text: &str) {
     let ran = |val: &str, breaks| ValRan {
         val: val.to_owned(),
+        scene: None,
         of: ValRan::sum(&[("orders.qnt".to_owned(), text.to_owned())], "now"),
         breaks,
         tried: Tried { runs: 10, steps: 5 },
@@ -267,6 +268,7 @@ fn the_actions_of_a_run_that_breaks_a_property_are_told() {
     ]);
     let ran = ValRan {
         val: "oneOrder".to_owned(),
+        scene: None,
         of: ValRan::sum(&[("orders.qnt".to_owned(), SPEC.to_owned())], "now"),
         breaks: true,
         tried: Tried { runs: 10, steps: 5 },
@@ -290,6 +292,114 @@ fn the_actions_of_a_run_that_breaks_a_property_are_told() {
             "one-order in 2 steps: receive → (unnamed). It is a run of the model, which shows \
              nothing of the code."
         )
+    );
+}
+
+/// What was found of a property in each scene is told beside what was
+/// found in the main module: a break in a scene alone breaks the
+/// property, each break is told with its scene and its actions, and a
+/// scene that was not run is told as that.
+#[test]
+fn a_property_is_told_what_was_found_of_it_in_each_scene() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([
+        { "module": "calm", "says": "A calm day" }, { "module": "lost" }, { "module": "late" },
+    ]);
+    let spec = format!("{SPEC}module calm {{ }}\nmodule lost {{ }}\nmodule late {{ }}\n");
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let steps = json!([{ "action": "init" }, { "action": "receive" }, { "action": "receive" }]);
+    let ran = |scene: Option<&str>, breaks: bool| ValRan {
+        val: "oneOrder".to_owned(),
+        scene: scene.map(str::to_owned),
+        of: ValRan::sum(
+            &[("orders.qnt".to_owned(), spec.clone())],
+            scene.unwrap_or("now"),
+        ),
+        breaks,
+        tried: Tried { runs: 10, steps: 5 },
+        steps: if breaks {
+            serde_json::from_value(steps.clone()).unwrap()
+        } else {
+            Vec::new()
+        },
+        itf: None,
+    };
+    let all = [
+        ran(None, false),
+        ran(Some("calm"), false),
+        ran(Some("lost"), true),
+    ];
+    let file = vals_of(&project.0.join("contracts/orders"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, vals_written(&all)).unwrap();
+
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    let one = &model["properties"][0];
+    assert_eq!(
+        (&one["found"]["is"], &one["status"]),
+        (&json!("holds"), &json!("broken"))
+    );
+    let scenes: Vec<(&str, &str, &str)> = (one["scenes"].as_array().unwrap().iter())
+        .map(|scene| {
+            let text = |key: &str| scene[key].as_str().unwrap();
+            (
+                text("module"),
+                text("says"),
+                scene["found"]["is"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        scenes,
+        [
+            ("calm", "A calm day", "holds"),
+            ("lost", "lost", "breaks"),
+            ("late", "late", "not_run")
+        ]
+    );
+    assert_eq!(one["scenes"][1]["found"]["steps"], steps);
+
+    let contract = project.drawn("orders");
+    let of = |kind: Needs| contract.attention.iter().find(|one| one.kind == kind);
+    let broken = of(Needs::Broken).unwrap();
+    assert_eq!(broken.says, "A run of orders.qnt breaks one-order.");
+    assert_eq!(
+        broken.detail.as_deref(),
+        Some(
+            "one-order breaks in lost, in 2 steps: receive → receive. It is a run of the model, \
+             which shows nothing of the code."
+        )
+    );
+    let page = broken.page.as_ref().unwrap().detail.as_deref().unwrap();
+    assert!(
+        page.starts_with("lost で one-order が破れる（2 手順、receive → receive）。"),
+        "{page}"
+    );
+    let mut all = contract.attention.iter();
+    assert!(
+        all.any(|one| one.says == "orders.qnt was not tried for one-order and told-once."),
+        "{:?}",
+        of_model(&contract)
+    );
+}
+
+/// The scenes of a contract that are no modules to run are problems of
+/// its model.
+#[test]
+fn a_scene_that_is_no_module_to_run_is_a_problem() {
+    let mut contract = said();
+    contract["model"]["scenes"] =
+        json!([{ "module": "calm" }, { "module": "calm" }, { "module": "now" }]);
+    let model = model_of(&built(&contract), "orders");
+    assert_eq!(
+        model["problems"],
+        json!([
+            "orders.qnt に、model.scenes のモジュール `calm` がない",
+            "model.scenes に `calm` が 2 回ある",
+            "model.scenes に main のモジュール `now` がある（main は書かなくても実行する）",
+        ])
     );
 }
 
@@ -427,6 +537,7 @@ fn what_quint_found_counts_until_a_file_it_imports_changes() {
     };
     let ran = |val: &str, breaks| ValRan {
         val: val.to_owned(),
+        scene: None,
         of: ValRan::sum(&files(RETRY), "orders"),
         breaks,
         tried: Tried { runs: 10, steps: 5 },

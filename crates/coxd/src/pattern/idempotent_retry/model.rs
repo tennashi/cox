@@ -498,14 +498,24 @@ impl Runs<'static> {
 }
 
 /// How the simulator is asked: the arguments after its name, to look for
-/// a run of up to `steps` steps of `of` that breaks `invariant`, and to
-/// write what it found to `out`.
-pub(crate) fn asks(of: Runs<'_>, invariant: &str, steps: usize, out: &str) -> Vec<String> {
-    [
+/// a run of up to `steps` steps of `of` that breaks one of `invariants`,
+/// and to write what it found to `out`. Of several it stops at the first
+/// that breaks, and prints which that is.
+pub(crate) fn asks(of: Runs<'_>, invariants: &[&str], steps: usize, out: &str) -> Vec<String> {
+    // Quint 0.35.0 takes `--invariants` once for each, and no list with
+    // commas.
+    let invariants: Vec<String> = match invariants {
+        [one] => vec![format!("--invariant={one}")],
+        several => (several.iter())
+            .map(|one| format!("--invariants={one}"))
+            .collect(),
+    };
+    let before = [
         "run".to_owned(),
         of.file.to_owned(),
         format!("--main={}", of.main),
-        format!("--invariant={invariant}"),
+    ];
+    let after = [
         "--seed=1".to_owned(),
         format!("--max-samples={RUNS}"),
         format!("--max-steps={steps}"),
@@ -515,8 +525,8 @@ pub(crate) fn asks(of: Runs<'_>, invariant: &str, steps: usize, out: &str) -> Ve
         // The action of each step, and what it picked, beside the state.
         "--mbt".to_owned(),
         format!("--out-itf={out}"),
-    ]
-    .into()
+    ];
+    before.into_iter().chain(invariants).chain(after).collect()
 }
 
 /// Whether `tool`, as a run says it, is the model.

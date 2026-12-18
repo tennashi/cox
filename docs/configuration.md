@@ -2861,6 +2861,7 @@ other:
 "model": {
   "file": "place_order.qnt",
   "main": "place_order_now",
+  "scenes": [{ "module": "place_order_unguarded", "says": "Nothing looks for an order of the intent" }],
   "properties": { "no-duplicate-order": "noDuplicateOrder" },
   "pairs": [
     { "id": "orders", "symbols": ["orders"],
@@ -2888,6 +2889,7 @@ other:
 | --- | --- |
 | `file` | The model, a `.qnt` file of the contract's folder. It may [import other files](#a-model-of-several-files). |
 | `main` | The module that is run: the one that gives every constant its value. |
+| `scenes` | The other modules of the model that `--model` runs beside `main`, each `{module, says}`: one for each thing that may happen, as a day on which nothing fails, or one fault alone. `says` is what happens in it; left out, the page calls it by its module. `main` is not listed. A module that is not in the model, or is listed twice, refuses the check. |
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
 | `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
@@ -2977,8 +2979,29 @@ found of the pattern's model, if the contract names a pattern:
   no-duplicate-order (noDuplicateOrder)  breaks, in 5 steps
 ```
 
-What it found is kept in `contracts/<contract>/model/vals.jsonl`, with a
-run that breaks the `val`, for the page to show. It counts until the
+With `scenes`, each `val` is tried in `main` and in each scene, at most
+eight runs of Quint at once. A property that two faults break is then
+told with a run of each, where `main`, which has every fault, shows only
+the first one found. The check prints each property with the modules it
+breaks in, then each module with the runs that break a property in it:
+
+```
+  no-duplicate-order (noDuplicateOrder)  breaks in 2 of 3: answer_lost, resend_late
+  in answer_lost: The answer is lost
+    no-duplicate-order (noDuplicateOrder)  breaks, in 3 steps
+      1. seat(t = "T2")
+      ...
+```
+
+The page shows each scene on the property's card, and under what the
+property stands against: the scenes it holds in, each one it breaks in
+with the steps of that run, and those not run yet. The check exits 1 when
+a property breaks in `main` or in any scene.
+
+What it found is kept in `contracts/<contract>/model/vals.jsonl`, a line
+for each `val` in each module, with a run that breaks the `val`, for the
+page to show, and that run as Quint wrote it in
+`model/itf/<module>.<val>.itf.json`. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,
 finding no run proves nothing, and no evidence is written.
 

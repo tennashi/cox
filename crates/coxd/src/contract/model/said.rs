@@ -18,6 +18,11 @@ pub(crate) struct Said {
     pub file: String,
     /// The module that is run: the one that gives every constant a value.
     pub main: String,
+    /// The modules that are run beside `main`, each for one thing that
+    /// may happen, so that what breaks a property in one is not hidden
+    /// by what breaks it in another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<Scene>,
     /// Which `val` says each invariant of the contract, by its id.
     #[serde(default)]
     pub properties: BTreeMap<String, String>,
@@ -41,6 +46,22 @@ pub(crate) struct Said {
     /// Where an operation looks at less, or at more, than a property.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contrasts: Vec<Contrast>,
+}
+
+/// A module of the specification that is run beside the main one.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Scene {
+    pub module: String,
+    /// What happens in it. Left out, it is called by its module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+}
+
+impl Scene {
+    pub fn says(&self) -> &str {
+        self.says.as_deref().unwrap_or(&self.module)
+    }
 }
 
 /// Definitions of the specification, and the code they stand for.
@@ -296,6 +317,23 @@ impl Place {
 }
 
 impl Said {
+    /// The modules that are run: the main one, then each scene once.
+    pub fn modules(&self) -> Vec<Module<'_>> {
+        let mut all = vec![Module {
+            name: &self.main,
+            scene: None,
+        }];
+        for scene in &self.scenes {
+            if all.iter().all(|one| one.name != scene.module) {
+                all.push(Module {
+                    name: &scene.module,
+                    scene: Some(scene),
+                });
+            }
+        }
+        all
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &Pair> {
         self.pairs.iter().chain(&self.assumptions)
     }
@@ -330,6 +368,14 @@ impl Said {
         };
         if !name(&self.main) {
             problems.push(format!("model.main is `{}`: name a module", self.main));
+        }
+        for (nth, scene) in self.scenes.iter().enumerate() {
+            if !name(&scene.module) {
+                problems.push(format!(
+                    "model.scenes[{nth}].module is `{}`: name a module",
+                    scene.module
+                ));
+            }
         }
         for (id, val) in &self.properties {
             if !invariants.contains(id.as_str()) {
@@ -387,6 +433,20 @@ impl Said {
             }
         }
         problems
+    }
+}
+
+/// A module that is run: the main one, which is no scene, or a scene.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Module<'s> {
+    pub name: &'s str,
+    pub scene: Option<&'s Scene>,
+}
+
+impl Module<'_> {
+    /// As a line of what was found names it: the main one by nothing.
+    pub fn kept(&self) -> Option<&str> {
+        self.scene.map(|scene| scene.module.as_str())
     }
 }
 

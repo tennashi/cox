@@ -372,7 +372,7 @@ fn what_quint_did_in_each_step_changes_nothing_of_the_run_read_back() {
     assert_eq!(read(&with_actions.to_string()), read(SILENT));
     let asked = super::model::asks(
         super::model::Runs::INSTANCE,
-        "atMostOnce",
+        &["atMostOnce"],
         20,
         "out.itf.json",
     );

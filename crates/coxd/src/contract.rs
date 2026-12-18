@@ -123,7 +123,7 @@ macro_rules! folder {
 - `contracts/<name>/runs/`: its runs, each a trace `<run>.json` (or `<run>.itf.json` and a lens) with what a check found of it beside it, in `<run>.check.json`, which Cox writes.
 - `contracts/<name>/evidence.json`: the results of its mutations, and what other tools found, written by the tools that ran them.
 - `contracts/<name>/<model>.qnt`: its own Quint model, if it has one, which `contract.json` names in `model`, with the `.qnt` files it imports, which may be elsewhere in the project's folder.
-- `contracts/<name>/model/`: the runs of its model, and what Quint found of it: in `vals.jsonl`, each `val` with the steps of a run that breaks it, each step its action, what the action picked and what it changed, and in `itf/<main>.<val>.itf.json` that run as Quint wrote it. Cox alone writes it, and writes it anew each time.
+- `contracts/<name>/model/`: the runs of its model, and what Quint found of it: in `vals.jsonl`, each `val` in each module that was run, with the steps of a run that breaks it there, each step its action, what the action picked and what it changed, and in `itf/<module>.<val>.itf.json` that run as Quint wrote it. Cox alone writes it, and writes it anew each time.
 
 The page works out no verdict: it shows what the checks and the evidence say, and whether the code changed since.
 "#
@@ -273,10 +273,12 @@ module place_order {
   val noDuplicateOrder = orders.forall(a => orders.forall(b => a.intent != b.intent or a == b))
 }
 module place_order_now { import place_order(DEDUP = true).* }
+module place_order_unguarded { import place_order(DEDUP = false).* }
 
 "model": {
   "file": "place_order.qnt",
   "main": "place_order_now",
+  "scenes": [{ "module": "place_order_unguarded", "says": "Nothing looks for an order of the intent" }],
   "properties": { "no-duplicate-order": "noDuplicateOrder" },
   "stores": [{ "id": "orders-table", "says": "The table of orders", "code": [{ "code": "src/orders/schema.sql", "has": "CREATE TABLE orders" }] }],
   "pairs": [
@@ -306,6 +308,7 @@ module place_order_now { import place_order(DEDUP = true).* }
 }
 
 - `file` is a `.qnt` file of the contract's folder. It may take modules from other `.qnt` files of the project's folder, as `import retry.* from "../shared/retry"`: the path is from the folder of the file that imports, without `.qnt`. `main` is the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
+- `scenes`, which may be left out: the other modules of the model to run beside `main`, each `{module, says}`, one for each thing that may happen, as a day on which nothing fails, or one fault alone. Each `val` is tried in each, so that what breaks a property in one scene is told beside what breaks it in another, and not hidden by it. `says` is what happens in the scene; `main` is run without being listed.
 - The page reads the model by its objects, from the `.qnt` files alone: a type of records that a variable keeps, or a variable that keeps no records and that an action changes by itself, each with the actions that create, change or remove it. An object goes by the name of its type: above it is `Order`, and never `orders`, the variable that keeps the orders. A clause `SWITCH implies X` is shown as `X` when `main` gives the constant `SWITCH` the value `true`.
 - `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around: an assumption has every key of a pair, `links` too. `symbols`: the definitions it is of, by their names in the model, each a `const`, a `type`, a variant of a type, a `var`, a `val`, a `def` or an `action`, or a field as `Order.intent`; the first is the one shown. `says` and `why`: what it means here, and why it is so. `code`: what the code calls it, `{name, type}`. `see`: where it is on the Map, each an id that the Map has; leave it out of a project with no Map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption alone: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
 - A pair may say its `role`, what the page calls its operations in place of create, update or remove, and the `object` they are of first, when that is not the first of them in the file. `object`, here, in `outside` and in `contrasts`, is the name of an object as above.
@@ -322,8 +325,8 @@ module place_order_now { import place_order(DEDUP = true).* }
 - `contrasts`: where an operation and a property look at an object differently, each `{property, object, guard, read, same, says, gap_id}`. `property` is an invariant's id. `guard` is the text of the model the operation asks for, `read` the text the property reads, each `{in, has, says}`: the definition it is in, as for a text of `quint`, the text it has there once, and what that says. `same` says whether the two look at the same.
 - `unverified`: what no run of the model or of the code tells of a property, each `{property, says, note, gap_id}`: `property` is an invariant's id, `gap_id` that of the link, the entry of `outside` or the contrast it is about.
 - `observed`: what a test reads, each `{id, quint, by, says}`: `by` what, and the expression of the model it is.
-- A check of the contract is refused, and writes nothing, while `model` names what is not there: a text of the code or of the model that is gone, or there more than once, a definition, an object, an action as `like`, a store, a property, a gap, or an id of the Map. It says each, with the pair it is of.
-- `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, and writes what it found in `model/`. It names the action of each step of such a run. A step has no name where its action is an `any { … }` itself: make each branch an action of its own name, so that the run can be played in the code. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
+- A check of the contract is refused, and writes nothing, while `model` names what is not there: a text of the code or of the model that is gone, or there more than once, a definition, an object, an action as `like`, a store, a property, a gap, a module of `scenes`, or an id of the Map. It says each, with the pair it is of.
+- `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, in `main` and in each of `scenes`, and writes what it found in `model/`. It names the action of each step of such a run. A step has no name where its action is an `any { … }` itself: make each branch an action of its own name, so that the run can be played in the code. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
 "#
     };
 }

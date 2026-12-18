@@ -30,7 +30,9 @@ use self::objects::{Defined, Derived, Object};
 use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
 pub(crate) use self::said::In;
 use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
-pub(crate) use self::said::{Link as LinkSaid, Observed, Pair as PairSaid, Place, Said, Taken};
+pub(crate) use self::said::{
+    Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Said, Taken,
+};
 use self::typed::{Declared as TypeDeclared, Typed};
 use self::vals::Vals;
 pub(crate) use self::vals::{
@@ -179,6 +181,10 @@ pub struct Property {
     /// How the code stands, and the model where no run of the code tells.
     pub status: Status,
     pub found: Found,
+    /// What was found of it in each scene the contract lists, beside
+    /// `found`, which is of the main module.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<InScene>,
     /// The fields it reads, through the definitions it uses.
     pub reads: Vec<String>,
     /// The objects it reads.
@@ -188,6 +194,28 @@ pub struct Property {
     /// The operations that create or remove one of its objects, or give
     /// a field it reads.
     pub operations: Vec<String>,
+}
+
+/// What was found of a property in one scene.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InScene {
+    pub module: String,
+    /// What happens in it, or its module's name.
+    pub says: String,
+    pub found: Found,
+}
+
+impl Property {
+    /// What was found of it in each module that is run, the main one
+    /// first, which is `main`.
+    pub(crate) fn found_in<'p>(
+        &'p self,
+        main: &'p str,
+    ) -> impl Iterator<Item = (&'p str, &'p Found)> {
+        let scenes = self.scenes.iter();
+        let scenes = scenes.map(|scene| (scene.module.as_str(), &scene.found));
+        std::iter::once((main, &self.found)).chain(scenes)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -461,6 +489,7 @@ impl Declared {
         };
         if !spec.files.is_empty() && !library {
             telling.main();
+            telling.scenes();
         }
         let properties = telling.properties();
         let exprs: Vec<OfVal<'_>> = (properties.iter())
@@ -619,6 +648,42 @@ impl Telling<'_> {
         }
     }
 
+    /// What is wrong with the scenes: one that is no module, one listed
+    /// twice, and the main module, which is run without being listed.
+    fn scenes(&mut self) {
+        let file = &self.said.file;
+        let main = &self.said.main;
+        let mut seen = BTreeSet::new();
+        for scene in &self.said.scenes {
+            let module = &scene.module;
+            let mut defs = self.spec.files.iter().flat_map(|file| &file.defs);
+            let problem = if module == main {
+                Phrase::new(
+                    format!(
+                        "model.scenes lists `{module}`, the main module, which is run without \
+                         being listed"
+                    ),
+                    format!(
+                        "model.scenes に main のモジュール `{module}` がある（main は書かなくても実行する）"
+                    ),
+                )
+            } else if !seen.insert(module) {
+                Phrase::new(
+                    format!("model.scenes lists `{module}` twice"),
+                    format!("model.scenes に `{module}` が 2 回ある"),
+                )
+            } else if !defs.any(|def| def.kind == Kind::Module && def.name == *module) {
+                Phrase::new(
+                    format!("{file} has no module `{module}`, which model.scenes lists"),
+                    format!("{file} に、model.scenes のモジュール `{module}` がない"),
+                )
+            } else {
+                continue;
+            };
+            self.problems.push(problem);
+        }
+    }
+
     /// The properties: each of a pattern's, and else each invariant.
     fn properties(&mut self) -> Vec<Property> {
         let given = self.given;
@@ -663,15 +728,24 @@ impl Telling<'_> {
                 ));
             }
         }
-        let found = match (&val, &self.vals) {
-            (Some(val), Some(vals)) => vals.of(val, &self.said.main, self.files),
+        let found_in = |module: Module<'_>| match (&val, &self.vals) {
+            (Some(val), Some(vals)) => vals.of(val, module.kept(), module.name, self.files),
             _ => Found::default(),
         };
+        let mut modules = self.said.modules().into_iter();
+        let found = modules.next().map_or_default(found_in);
+        let scenes: Vec<InScene> = modules
+            .filter_map(|module| {
+                Some(InScene {
+                    module: module.name.to_owned(),
+                    says: module.scene?.says().to_owned(),
+                    found: found_in(module),
+                })
+            })
+            .collect();
+        let breaks = found.is == Is::Breaks || scenes.iter().any(|one| one.found.is == Is::Breaks);
         Property {
-            status: if status == Status::NotVerified
-                && found.is == Is::Breaks
-                && self.given.standings.is_none()
-            {
+            status: if status == Status::NotVerified && breaks && self.given.standings.is_none() {
                 Status::Broken
             } else {
                 status
@@ -682,6 +756,7 @@ impl Telling<'_> {
             at,
             expr,
             found,
+            scenes,
             reads: stands.reads,
             objects: stands.objects,
             defs: stands.defs,

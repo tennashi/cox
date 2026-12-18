@@ -130,6 +130,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "contract/rested.js",
     "contract/robust.js",
     "contract/scene.js",
+    "contract/scenes.js",
     "contract/seats.js",
     "contract/settings.js",
     "contract/side.css",

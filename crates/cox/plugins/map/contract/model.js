@@ -105,7 +105,7 @@ function placed(objects) {
 }
 
 // A property as the pattern and the model tell it, one under the other.
-const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
+const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
 
 /// What `json`, a contract drawn, tells, or nothing when it is told by
 /// neither a pattern nor a model.
