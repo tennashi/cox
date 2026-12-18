@@ -611,9 +611,12 @@ struct Read {
 /// after the repository too; of each the single ones by name, then those
 /// of each contract, named after the contract. Two files that are traces of one
 /// name, as `order.json` beside `order.itf.json`, are one trace, which
-/// does not read.
+/// does not read. Of two traces of one name in two folders, as a run
+/// `normal` of the project's contract `shop` and the single trace `normal`
+/// of the repository `shop`, the name is the first's, and the other does
+/// not read.
 fn named(project: &Project) -> Vec<Named> {
-    let mut all = Vec::new();
+    let mut all: Vec<Named> = Vec::new();
     for shelf in project.places.iter().flat_map(Shelf::of) {
         let mut stems: BTreeMap<String, Vec<(FileForm, String)>> = BTreeMap::new();
         for file in stats(&shelf.folder()).into_keys() {
@@ -632,13 +635,23 @@ fn named(project: &Project) -> Vec<Named> {
             let Some((form, file)) = forms.into_iter().next() else {
                 continue;
             };
+            let name = format!("{}{stem}", shelf.prefix());
+            let file = shelf.folder().join(file);
+            let taken = all.iter().find(|first| first.name == name).map(|first| {
+                format!(
+                    "{} is named {name} too, and what is asked of that name is asked of it: \
+                     give {} another name",
+                    project.shown(&first.file),
+                    project.shown(&file)
+                )
+            });
             all.push(Named {
-                name: format!("{}{stem}", shelf.prefix()),
+                name,
                 stem,
-                file: shelf.folder().join(file),
+                file,
                 form,
                 shelf: shelf.clone(),
-                clash,
+                clash: clash.or(taken),
             });
         }
     }
@@ -1046,8 +1059,10 @@ pub(crate) fn shelf_asked(project: &Project, name: &str) -> Shelf {
 /// The shelf a trace that is not there yet goes on by its `name`, with its
 /// name on it: the one whose traces' names begin as it does, the longest
 /// such beginning, or else the single traces of the place the chat works
-/// in. A chat in a checkout of a repository names its contracts without
-/// the repository's name too.
+/// in. Of two that begin alike, as the runs of the project's contract
+/// `shop` and the single traces of the repository `shop`, it is the
+/// contract's. A chat in a checkout of a repository names its contracts
+/// without the repository's name too.
 fn shelf_for<'n>(project: &Project, name: &'n str) -> (Shelf, &'n str) {
     let shelves: Vec<Shelf> = project.places.iter().flat_map(Shelf::of).collect();
     let own = |shelf: &Shelf| shelf.repository == project.directory;
@@ -1067,7 +1082,7 @@ fn shelf_for<'n>(project: &Project, name: &'n str) -> (Shelf, &'n str) {
                 .filter_map(|prefix| Some((prefix.len(), shelf, name.strip_prefix(&prefix)?)))
                 .collect::<Vec<_>>()
         })
-        .max_by_key(|(length, ..)| *length);
+        .max_by_key(|(length, shelf, _)| (*length, shelf.holds != Holds::Single));
     let single = || {
         let mut single = shelves.iter().filter(|shelf| shelf.holds == Holds::Single);
         let all = single.clone().next();

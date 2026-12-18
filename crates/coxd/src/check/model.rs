@@ -117,6 +117,15 @@ pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> +
 ///
 /// [`Refused`], with nothing written.
 pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
+    model_by(folder, contract, &QUINTS)
+}
+
+/// [`model`], with the ways to start Quint.
+pub(super) fn model_by(
+    folder: &Path,
+    contract: &str,
+    quints: &[Start<'_>],
+) -> Result<Modelled, Refused> {
     let project = Project::of(folder);
     let mut own = of_model(&project, contract, project.directory.as_deref());
     let of = match of_named(&project, contract) {
@@ -127,7 +136,12 @@ pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
     if of.is_some() {
         own = own.filter(|own| !own.said.properties.is_empty());
     }
-    let quint = Quint::found(&QUINTS, &std::env::temp_dir()).map_err(not_tried)?;
+    // Told before Quint is looked for: a run of the model shows nothing of
+    // the code or the Map, so only the specification's side counts.
+    if let Some(why) = super::unpaired(folder, contract, |all| all.spec) {
+        return Err(why);
+    }
+    let quint = Quint::found(quints, &std::env::temp_dir()).map_err(not_tried)?;
     let simulates =
         |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
     // First, as a specification that does not read is told at once.

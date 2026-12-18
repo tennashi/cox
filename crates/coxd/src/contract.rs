@@ -87,7 +87,7 @@ pub use self::model::Model;
 pub(crate) use self::model::{
     Declared as ModelDeclared, In as ModelIn, LinkSaid as ModelLink, Observed as ModelSeen,
     PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan, Said as ModelSaid,
-    SpotSaid as ModelSpot, Taken as ModelTaken, vals_of, vals_written,
+    SpotSaid as ModelSpot, Taken as ModelTaken, Unpaired, vals_of, vals_written,
 };
 pub use self::patterned::Patterned;
 pub use self::recovery::By;
@@ -219,7 +219,7 @@ Any contract may have a Quint model of its own, shown beside the code it stands 
 
 - `file` is a `.qnt` file of the contract's folder. It may take modules from other `.qnt` files of the project's folder, as `import retry.* from "../shared/retry"`: the path is from the folder of the file that imports, without `.qnt`. `main` is the module that gives every constant its value; `properties` the `val` that says each invariant, by its id.
 - `pairs` are your own code, `assumptions` what is taken for granted of libraries and of what is around. `symbols`: the definitions it is of, a type's variant, or a field as `Order.intent`; the first is the one shown. `code`: what the code calls it. `see`: where it is on the map. `switches` and `scenarios`: of a pattern's contract, those it decides. `state`, of an assumption: `unconfirmed` (nobody tried it on the real thing) or `substituted` (a test puts something else in its place). `test`: how a test has it.
-- `links`: what in the model is what in the code, one by one. Each side is texts, and never a line number: Cox finds where each is now, and tells when it is gone. A text is to be there once; else say more of its line, or where: `{"in": "<definition or module>", "has"}` in the model, `"code": "path:22-26"` in the code. `gap` says that the code has nothing for it, and `note` and `tag` say so in words.
+- `links`: what in the model is what in the code, one by one. Each side is texts, and never a line number: Cox finds where each is now, and tells when it is gone. A check of the contract is refused while a text, a definition or an id of the Map that `model` names is not there. A text is to be there once; else say more of its line, or where: `{"in": "<definition or module>", "has"}` in the model, `"code": "path:22-26"` in the code. `gap` says that the code has nothing for it, and `note` and `tag` say so in words.
 - `observed`: what a test reads, `by` what, and the expression of the model it is.
 
 `check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
@@ -457,6 +457,21 @@ fn glance(project: &Project, named: &File) -> Glance {
 #[must_use]
 pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Answer {
     told_in(folder, name, seen, writers::folder().as_deref())
+}
+
+/// What the model of its own that the contract `name` of the project in
+/// `folder` has names that is not there, as [`told`] finds it, with the
+/// contract's file from the project's folder. None of a contract with no
+/// model of its own, of which nothing more is read, and none of one that
+/// does not read. Who writes the Map's states is not asked: a check is
+/// told by the project's files alone.
+pub(crate) fn unpaired(folder: &Path, name: &str) -> Option<(String, Unpaired)> {
+    let project = Project::of(folder);
+    let own = of_model(&project, name, project.directory.as_deref())?;
+    let Told::Drawn { file, contract, .. } = told_in(folder, &own.name, None, None).told else {
+        return None;
+    };
+    Some((file, contract.model?.unpaired()))
 }
 
 /// [`told`], with the folder who writes the maps' states is kept in,

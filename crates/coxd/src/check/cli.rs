@@ -29,6 +29,10 @@ and ends as the strictest of their verdicts. What it found of each is written be
 `<run>.check.json`, and is the contract's evidence. What Cox wrote of a run there is no more is
 deleted. The same check again changes no file.
 
+A contract with a `model` of its own is refused, with nothing written, while a text of the code, a
+definition of the model or an id of the Map that `model` names is not there, or a text is there more
+than once. --model refuses for the model's side alone. A check of one run does not look at it.
+
 <contract>/<run> checks that run alone, and tells each step it judged. <trace> is one of `traces/`,
 which holds what is no run of one contract: it is checked against each contract its `contract` key
 names, for each asking party.
