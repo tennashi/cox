@@ -33,7 +33,10 @@ use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{Link as LinkSaid, Observed, Pair as PairSaid, Place, Said, Taken};
 use self::typed::{Declared as TypeDeclared, Typed};
 use self::vals::Vals;
-pub(crate) use self::vals::{FILE as VALS, Ran, file_of as vals_of, written as vals_written};
+pub(crate) use self::vals::{
+    FILE as VALS, RUN as VAL_RUN, Ran, file_of as vals_of, is_run as is_val_run,
+    runs_of as val_runs_of, written as vals_written,
+};
 pub use self::vals::{Found, Is};
 use super::drawn::Invariant;
 use super::fresh::{Measured, Watch};

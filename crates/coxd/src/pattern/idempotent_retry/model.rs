@@ -512,6 +512,8 @@ pub(crate) fn asks(of: Runs<'_>, invariant: &str, steps: usize, out: &str) -> Ve
         // The other backend is a program Quint downloads.
         "--backend=typescript".to_owned(),
         "--verbosity=1".to_owned(),
+        // The action of each step, and what it picked, beside the state.
+        "--mbt".to_owned(),
         format!("--out-itf={out}"),
     ]
     .into()
@@ -522,12 +524,76 @@ pub(crate) fn made(tool: &str) -> bool {
     tool.starts_with(TOOL)
 }
 
+/// What Quint's own variables of a run start with, which `--mbt` adds:
+/// they are no variables of the specification.
+const OF_QUINT: &str = "mbt::";
+/// The variable Quint writes the action taken into.
+const ACTION: &str = "mbt::actionTaken";
+/// The variable Quint writes what an action picked into, each by its
+/// name: `Some` of what one picked, and `None` of one it did not reach.
+const PICKS: &str = "mbt::nondetPicks";
+/// What of `#meta` says when a run was written, and nothing of the run:
+/// the same run written again differs in these alone.
+const WHEN: [&str; 2] = ["description", "timestamp"];
+
 /// A run as the simulator writes it.
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub(crate) struct Itf {
+    meta: Meta,
+    states: Vec<Map<String, Value>>,
+    /// All it says, to keep as it is.
+    whole: Value,
+}
+
+/// What of a run is read.
+#[derive(Deserialize)]
+struct Read {
     #[serde(rename = "#meta")]
     meta: Meta,
     states: Vec<Map<String, Value>>,
+}
+
+/// A step of a run: the action taken, and what it changed. The first is
+/// of the first state, which Quint's `init` makes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// As the specification names it. Empty where Quint names none, as
+    /// of an action that is an `any { … }` itself.
+    pub action: String,
+    /// What the action picked, each by its name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub picks: BTreeMap<String, String>,
+    /// The variables it gave another value, as the specification writes
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub changes: BTreeMap<String, String>,
+}
+
+impl Step {
+    /// Whether the simulator named the action, so that a replay of the
+    /// run can tell what to do in the code.
+    pub fn is_named(&self) -> bool {
+        !self.action.is_empty()
+    }
+}
+
+/// The action as it is called: `seat(t = 2)`, and `(unnamed)` in the
+/// place of a name Quint did not give.
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.is_named() {
+            &self.action
+        } else {
+            "(unnamed)"
+        })?;
+        if self.picks.is_empty() {
+            return Ok(());
+        }
+        let picks = self.picks.iter();
+        let picks: Vec<String> = picks.map(|(name, is)| format!("{name} = {is}")).collect();
+        write!(f, "({})", picks.join(", "))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -626,7 +692,25 @@ impl Itf {
     ///
     /// When it is no ITF with a status.
     pub fn read(text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|error| error.to_string())
+        let whole: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let Read { meta, states } = Read::deserialize(&whole).map_err(|error| error.to_string())?;
+        Ok(Self {
+            meta,
+            states,
+            whole,
+        })
+    }
+
+    /// The run as a file keeps it: all the simulator wrote but when it
+    /// did, so that the same run found again is the same text.
+    pub fn kept(&self) -> String {
+        let mut whole = self.whole.clone();
+        if let Some(meta) = whole.get_mut("#meta").and_then(Value::as_object_mut) {
+            for when in WHEN {
+                meta.remove(when);
+            }
+        }
+        format!("{whole:#}\n")
     }
 
     /// Whether it is a run that breaks the invariant.
@@ -634,25 +718,33 @@ impl Itf {
         self.meta.status == Status::Violation
     }
 
-    /// The variables that each state gives another value than the one
-    /// before it, as the specification writes them.
-    pub fn changes(&self) -> Vec<BTreeMap<String, String>> {
+    /// The steps of the run: of each state, the action that made it, and
+    /// the variables it gives another value than the state before it.
+    pub fn walk(&self) -> Vec<Step> {
         let mut before: BTreeMap<String, String> = BTreeMap::new();
         let states = self.states.iter().map(|state| {
-            let vars = state.iter().filter(|(name, _)| !name.starts_with('#'));
+            let vars = state.iter();
+            let vars =
+                vars.filter(|(name, _)| !name.starts_with('#') && !name.starts_with(OF_QUINT));
             let now: BTreeMap<String, String> = vars
                 .map(|(name, value)| {
                     let name = name.rsplit("::").next().unwrap_or(name);
                     (name.to_owned(), quint(value))
                 })
                 .collect();
-            let changed = now
+            let changes = now
                 .iter()
                 .filter(|(name, value)| before.get(*name) != Some(value));
-            let changed = changed.map(|(name, value)| (name.clone(), value.clone()));
-            let changed = changed.collect();
+            let changes = changes.map(|(name, value)| (name.clone(), value.clone()));
+            let changes = changes.collect();
             before = now;
-            changed
+            Step {
+                action: (state.get(ACTION).and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_owned(),
+                picks: picked(state),
+                changes,
+            }
         });
         states.collect()
     }
@@ -661,6 +753,20 @@ impl Itf {
     pub fn steps(&self) -> usize {
         self.states.len().saturating_sub(1)
     }
+}
+
+/// What the action that made `state` picked, each by its name.
+fn picked(state: &Map<String, Value>) -> BTreeMap<String, String> {
+    let picks = state.get(PICKS).and_then(Value::as_object);
+    let picks = picks.into_iter().flatten().filter_map(|(name, pick)| {
+        let picked = match pick.get("tag").and_then(Value::as_str) {
+            Some("None") => return None,
+            Some("Some") => pick.get("value")?,
+            _ => pick,
+        };
+        Some((name.clone(), quint(picked)))
+    });
+    picks.collect()
 }
 
 /// `value`, as ITF writes it, in Quint.

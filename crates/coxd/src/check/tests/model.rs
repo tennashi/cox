@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::check::model::{Quint, Simulates, Start, kept, named, tried_by, vals_by};
+use crate::check::model::{Quint, Simulates, Start, named, tried_by, vals_by};
 use crate::contract::ValRan;
 use crate::testing::{TempDir, program};
 
@@ -316,51 +316,256 @@ fn a_test_helper_is_written_with_the_contracts_runs_over_one_before() {
     assert_eq!(project.text("test/mine.ts"), mine);
 }
 
-/// Each `val` a contract names a property by is tried in the
-/// specification it has of its own, and what was found is kept once.
-#[test]
-fn a_specification_of_its_own_is_tried_by_the_vals_it_names() {
+/// A run as Quint writes it with `--mbt`, stamped at `second`: the first
+/// state, then a table seated, an action Quint names none of, and time
+/// passing.
+fn mbt_run(second: u32) -> String {
+    let int = |n: u32| json!({ "#bigint": n.to_string() });
+    let none = || json!({ "tag": "None", "value": { "#tup": [] } });
+    let state = |nth: u32, action: &str, t: Value, seated: Value, clock: u32| {
+        json!({
+            "#meta": { "index": nth },
+            "mbt::actionTaken": action,
+            "mbt::nondetPicks": { "t": t, "who": none() },
+            "now::orders::seated": { "#set": seated },
+            "now::orders::clock": int(clock),
+        })
+    };
+    let picked = json!({ "tag": "Some", "value": int(2) });
+    json!({
+        "#meta": {
+            "format": "ITF",
+            "source": "orders.qnt",
+            "status": "violation",
+            "description": format!("Created by Quint on Sat Dec 19 2026 01:55:{second}"),
+            "timestamp": 1_797_612_930_000_u64 + u64::from(second),
+        },
+        "vars": ["now::orders::seated", "now::orders::clock", "mbt::actionTaken", "mbt::nondetPicks"],
+        "states": [
+            state(0, "init", none(), json!([]), 0),
+            state(1, "seat", picked, json!([int(2)]), 0),
+            state(2, "", none(), json!([int(2)]), 1),
+            state(3, "tick", none(), json!([int(2)]), 2),
+        ],
+    })
+    .to_string()
+}
+
+/// A contract with a specification of its own, which names a `val` for
+/// each of its two properties.
+fn of_its_own() -> Project {
     let contract = json!({
         "title": "Orders",
         "invariants": [{ "id": "one", "says": "One" }, { "id": "told", "says": "Told" }],
         "model": { "file": "orders.qnt", "main": "now",
                    "properties": { "one": "atMostOnce", "told": "onceTold" } },
     });
-    let project = Project::with(&[
+    Project::with(&[
         ("contracts/orders/contract.json", &contract.to_string()),
         ("contracts/orders/orders.qnt", "module now { }\n"),
-    ]);
-    let named = crate::named::Project::of(&project.0);
-    let own = crate::contract::of_model(&named, "orders", None).unwrap();
-    let simulates = |within: &Path, args: &[String]| {
-        assert_eq!(args[..3], ["run", "orders.qnt", "--main=now"]);
-        assert!(within.join("orders.qnt").exists());
+    ])
+}
+
+/// A simulator that finds [`mbt_run`] to break each of `broken`, in no
+/// fewer steps than it has, and stamps each run it writes later than the
+/// one before.
+fn finds(broken: &[&str]) -> impl Fn(&Path, &[String]) -> std::io::Result<String> + Sync {
+    let second = std::sync::atomic::AtomicU32::new(10);
+    move |within: &Path, args: &[String]| {
         let told = |option: &str| {
             args.iter()
                 .find_map(|arg| arg.strip_prefix(option))
                 .unwrap()
         };
         let steps: usize = told("--max-steps=").parse().unwrap();
-        let breaks = told("--invariant=") == "atMostOnce" && steps >= 6;
-        let run = if breaks {
-            SILENT.to_owned()
+        let run = mbt_run(second.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let run = if broken.contains(&told("--invariant=")) && steps >= 3 {
+            run
         } else {
-            SILENT.replace("\"violation\"", "\"ok\"")
+            run.replace("\"violation\"", "\"ok\"")
         };
         std::fs::write(within.join(told("--out-itf=")), run)?;
         Ok(String::new())
+    }
+}
+
+impl Project {
+    /// [`model`] of the contract of [`of_its_own`], with `simulates`.
+    fn own_modelled(&self, simulates: &Simulates<'_>) -> Result<Modelled, Refused> {
+        let named = crate::named::Project::of(&self.0);
+        let own = crate::contract::of_model(&named, "orders", None).unwrap();
+        let vals = vals_by(&own, simulates)?;
+        Modelled::of(&own.name).with_vals(&named, &own, vals)
+    }
+}
+
+const VALS: &str = "contracts/orders/model/vals.jsonl";
+const RUN: &str = "contracts/orders/model/itf/now.atMostOnce.itf.json";
+
+/// Each `val` a contract names a property by is tried in the
+/// specification it has of its own, and what was found is kept once:
+/// the actions of the run that breaks one, and the run as Quint wrote it.
+#[test]
+fn a_specification_of_its_own_is_tried_by_the_vals_it_names() {
+    let project = of_its_own();
+    let asked = Mutex::new(Vec::new());
+    let found = finds(&["atMostOnce"]);
+    let simulates = |within: &Path, args: &[String]| {
+        assert_eq!(args[..3], ["run", "orders.qnt", "--main=now"]);
+        assert!(within.join("orders.qnt").exists());
+        asked
+            .lock()
+            .unwrap()
+            .push(args.contains(&"--mbt".to_owned()));
+        found(within, args)
     };
-    let vals = vals_by(&own, &simulates).unwrap();
-    let found: Vec<_> = (vals.iter())
-        .map(|(id, ran)| (id.as_str(), ran.breaks, ran.steps.len()))
+    let modelled = project.own_modelled(&simulates).unwrap();
+    assert!(asked.lock().unwrap().iter().all(|mbt| *mbt));
+    assert!(modelled.breaks());
+    let wrote: Vec<_> = modelled
+        .wrote
+        .iter()
+        .map(|wrote| (wrote.file.as_str(), wrote.changed))
         .collect();
-    assert_eq!(found, [("one", true, 7), ("told", false, 0)]);
-    let wrote = kept(&named, &own, &vals).unwrap();
+    assert_eq!(wrote, [(VALS, true), (RUN, true)]);
+
+    let kept: Vec<Value> = (project.text(VALS).lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
     assert_eq!(
-        (wrote.file.as_str(), wrote.changed),
-        ("contracts/orders/model/vals.jsonl", true)
+        kept[0],
+        json!({
+            "val": "atMostOnce",
+            "of": kept[0]["of"],
+            "breaks": true,
+            "tried": { "runs": 10000, "steps": 20 },
+            "steps": [
+                { "action": "init", "changes": { "clock": "0", "seated": "Set()" } },
+                { "action": "seat", "picks": { "t": "2" }, "changes": { "seated": "Set(2)" } },
+                { "action": "", "changes": { "clock": "1" } },
+                { "action": "tick", "changes": { "clock": "2" } },
+            ],
+            "itf": "now.atMostOnce",
+        })
     );
-    assert!(!kept(&named, &own, &vals).unwrap().changed);
+    assert_eq!(kept[1]["val"], "onceTold");
+    assert_eq!(kept[1].get("steps"), None);
+    assert_eq!(kept[1].get("itf"), None);
+
+    let run: Value = serde_json::from_str(&project.text(RUN)).unwrap();
+    assert_eq!(
+        run["#meta"],
+        json!({ "format": "ITF", "source": "orders.qnt", "status": "violation" })
+    );
+    assert_eq!(run["states"][1]["mbt::actionTaken"], "seat");
+    assert_eq!(run["states"].as_array().unwrap().len(), 4);
+
+    let told = modelled.to_string();
+    assert!(
+        told.contains("one (atMostOnce)  breaks, in 3 steps\n    1. seat(t = 2)\n    2. (unnamed)\n    3. tick\n"),
+        "{told}"
+    );
+}
+
+/// Quint stamps each run with when it wrote it, which is not kept.
+#[test]
+fn the_same_runs_found_again_change_no_file() {
+    let project = of_its_own();
+    let simulates = finds(&["atMostOnce"]);
+    project.own_modelled(&simulates).unwrap();
+    let before = project.files();
+    let again = project.own_modelled(&simulates).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+}
+
+/// A run kept of a `val` that breaks no more, or of a module that is
+/// the main one no more, is deleted; a file of another's is left.
+#[test]
+fn the_runs_kept_before_that_are_found_no_more_are_deleted() {
+    let project = of_its_own();
+    let other = "contracts/orders/model/itf/before.atMostOnce.itf.json";
+    let notes = "contracts/orders/model/itf/notes.md";
+    project.write(other, "{}");
+    project.write(notes, "mine");
+    let modelled = project.own_modelled(&finds(&["atMostOnce"])).unwrap();
+    let told = modelled.to_string();
+    assert!(told.contains(&format!("deleted {other}: ")), "{told}");
+    assert!(!project.0.join(other).exists());
+    assert_eq!(project.text(notes), "mine");
+    assert!(project.0.join(RUN).exists());
+
+    let modelled = project.own_modelled(&finds(&[])).unwrap();
+    assert!(!modelled.breaks());
+    assert!(modelled.to_string().contains(&format!("deleted {RUN}: ")));
+    assert!(!project.0.join(RUN).exists());
+    assert_eq!(project.text(notes), "mine");
+    std::fs::remove_file(project.0.join(notes)).unwrap();
+
+    project.own_modelled(&finds(&["atMostOnce"])).unwrap();
+    project.own_modelled(&finds(&[])).unwrap();
+    assert!(!project.0.join("contracts/orders/model/itf").exists());
+    assert!(project.0.join(VALS).exists());
+}
+
+/// What is in the way of the folder of the runs is not written over.
+#[test]
+fn a_file_where_the_runs_are_kept_is_in_the_way() {
+    let project = of_its_own();
+    project.write("contracts/orders/model/itf", "mine");
+    let before = project.files();
+    let refused = project.own_modelled(&finds(&["atMostOnce"]));
+    let Err(Refused::InTheWay { file, .. }) = refused else {
+        panic!("written over: {refused:?}");
+    };
+    assert_eq!(file, "contracts/orders/model/itf");
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+}
+
+/// A step Quint names no action of cannot be played in the code: it is
+/// told, and is no failure.
+#[test]
+fn a_step_of_no_action_name_is_warned_of() {
+    let project = of_its_own();
+    let told = project
+        .own_modelled(&finds(&["atMostOnce"]))
+        .unwrap()
+        .to_string();
+    let warned: Vec<&str> = told
+        .lines()
+        .filter(|line| line.starts_with("warning: "))
+        .collect();
+    let [warned] = warned[..] else {
+        panic!("{told}");
+    };
+    assert!(
+        warned.starts_with("warning: one (atMostOnce): step 2 has no action name"),
+        "{warned}"
+    );
+    assert!(
+        warned.contains("make each of its branches an action of its own name"),
+        "{warned}"
+    );
+
+    let mut named = mbt_run(10);
+    named = named.replace(
+        "\"mbt::actionTaken\":\"\"",
+        "\"mbt::actionTaken\":\"serve\"",
+    );
+    let simulates = |within: &Path, args: &[String]| {
+        let out = args.iter().find_map(|arg| arg.strip_prefix("--out-itf="));
+        let steps = args.iter().find_map(|arg| arg.strip_prefix("--max-steps="));
+        let run = if steps.unwrap().parse::<usize>().unwrap() >= 3 {
+            named.clone()
+        } else {
+            named.replace("\"violation\"", "\"ok\"")
+        };
+        std::fs::write(within.join(out.unwrap()), run)?;
+        Ok(String::new())
+    };
+    let told = project.own_modelled(&simulates).unwrap().to_string();
+    assert!(told.contains("2. serve\n"), "{told}");
+    assert!(!told.contains("warning: "), "{told}");
 }
 
 const ORDERS: &str = "\
@@ -417,8 +622,8 @@ fn the_files_a_specification_imports_are_tried_with_it() {
         Ok(String::new())
     };
     let vals = vals_by(&own, &simulates).unwrap();
-    assert!(vals.iter().all(|(_, ran)| !ran.breaks));
-    let before = vals[0].1.of.clone();
+    assert!(vals.iter().all(|(_, looked)| !looked.ran.breaks));
+    let before = vals[0].1.ran.of.clone();
 
     project.write("contracts/shared/retry.qnt", &RETRY.replace("<=", "<"));
     let own = crate::contract::of_model(&named, "orders", None).unwrap();
@@ -466,8 +671,21 @@ fn quint_tries_a_specification_with_the_files_it_imports() {
         told.contains("once (neverAgain)    breaks, in 2 steps"),
         "{told}"
     );
+    assert!(told.contains("    1. step\n    2. step\n"), "{told}");
+    assert!(!told.contains("warning: "), "{told}");
     let kept = project.text("contracts/orders/model/vals.jsonl");
     assert_eq!(kept.lines().count(), 2);
+    let run = "contracts/orders/model/itf/orders.neverAgain.itf.json";
+    let itf: Value = serde_json::from_str(&project.text(run)).unwrap();
+    let actions: Vec<&Value> = (itf["states"].as_array().unwrap().iter())
+        .map(|state| &state["mbt::actionTaken"])
+        .collect();
+    assert_eq!(actions, ["init", "step", "step"]);
+    assert_eq!(itf["#meta"].get("timestamp"), None);
+    // Quint stamps the run it writes again with another time.
+    let before = project.files();
+    model(&project.0, "orders").unwrap();
+    assert_eq!(project.since(&before), [] as [&str; 0]);
 
     // Another module of the file that is imported: what Quint found is
     // of all the files.
@@ -478,6 +696,8 @@ fn quint_tries_a_specification_with_the_files_it_imports() {
         "{told}"
     );
     assert_ne!(project.text("contracts/orders/model/vals.jsonl"), kept);
+    assert!(told.contains(&format!("deleted {run}: ")), "{told}");
+    assert!(!project.0.join(run).exists());
 }
 
 /// The simulator is asked no more once a run of no step breaks it, and
@@ -507,7 +727,7 @@ fn a_val_that_the_first_state_breaks_ends_the_search() {
         Ok(String::new())
     };
     let vals = vals_by(&own, &simulates).unwrap();
-    assert!(vals.iter().all(|(_, ran)| ran.breaks));
+    assert!(vals.iter().all(|(_, looked)| looked.ran.breaks));
     assert_eq!(vals.len(), 2);
 }
 

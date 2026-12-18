@@ -57,7 +57,7 @@ pub use self::grounded::Grounded;
 pub(crate) use self::helper::{filled, is_helper};
 pub use self::model::Modelled;
 pub(crate) use self::model::{
-    Finds, Itf, Runs, STEPS, Search, Tried, asks, made, searches, together,
+    Finds, Itf, Runs, STEPS, Search, Step, Tried, asks, made, searches, together,
 };
 pub(crate) use self::page::Given;
 pub use self::page::{Case, Mutated, Page, Promise, Tone};
