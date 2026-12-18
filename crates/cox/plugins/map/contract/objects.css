@@ -1,0 +1,503 @@
+/* The model by its objects: a block for each, the model at one side and
+   the code at the other; a name of the model in the color of what it is;
+   and under a property chosen, what it stands against. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .t-info {
+    --t: var(--k1);
+  }
+
+  /* A name of the model, by what it is: the card says so in words. */
+  .sym:is(.pc-var, .pc-field) {
+    color: var(--accent);
+  }
+  .sym.pc-type,
+  .pc-type {
+    color: var(--k1);
+  }
+  .sym:is(.pc-def, .pc-val, .pc-const, .pc-state) {
+    color: var(--k2);
+  }
+  .sym.pc-variant,
+  .pc-variant {
+    color: var(--k4);
+  }
+  .sym.pc-action {
+    color: var(--k5);
+  }
+  .sym[data-kind] {
+    border-bottom-style: dotted;
+  }
+
+  .chosen {
+    position: sticky;
+    top: 44px;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding: 6px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--accent-ground);
+  }
+  .chosen > span {
+    flex: 1;
+    min-width: 0;
+  }
+  .chosen small {
+    margin-left: 8px;
+    color: var(--dim);
+  }
+  .back {
+    padding: 1px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--ground);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .back:hover {
+    border-color: var(--accent);
+  }
+
+  .objs {
+    display: grid;
+    gap: 14px;
+  }
+  .mobj {
+    min-width: 0;
+    padding: 10px 14px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--ground);
+    scroll-margin-top: 50px;
+  }
+  .mobj.lit {
+    outline: 2px solid var(--unknown);
+    outline-offset: 1px;
+  }
+  .mobj > h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    font-size: 15px;
+  }
+  .mobj > h3 > code {
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .mobj > h3 small,
+  .g4 small {
+    margin: 0;
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .g4,
+  :scope.doc .refd > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin-top: 10px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--foreground);
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .refd > summary > b {
+    display: contents;
+  }
+  .refd > .in {
+    margin-top: 2px;
+  }
+
+  /* The model at one side, the code at the other. */
+  .rw {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 6px 14px;
+    align-items: start;
+    padding: 7px 0;
+    scroll-margin-top: 50px;
+  }
+  .rw + .rw,
+  .when + .rw {
+    border-top: 1px dashed var(--border);
+  }
+  .ml > * + *,
+  .mr > * + * {
+    margin-top: 5px;
+  }
+  .held code,
+  code.q,
+  .defn {
+    font: 12px/1.65 var(--mono);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  code.q {
+    display: block;
+  }
+  .unsaid,
+  .small,
+  .ovk,
+  .ref5,
+  .when,
+  .side {
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .ovk {
+    margin: 8px 0 2px;
+  }
+  .when {
+    margin-top: 4px;
+    padding-top: 5px;
+    border-top: 1px solid var(--border);
+  }
+  .when code {
+    color: var(--foreground);
+  }
+  .ref5 {
+    padding: 4px 0;
+  }
+  .fields,
+  .cclauses {
+    display: grid;
+    gap: 1px;
+    margin-top: 3px;
+  }
+  .field {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 4fr) minmax(0, 6fr);
+    gap: 6px;
+    padding: 1px 4px;
+    font-size: 12px;
+  }
+  .field + .field {
+    border-top: 1px solid var(--border);
+  }
+  .field .dot {
+    color: var(--accent);
+    font-size: 9px;
+  }
+  .field.used {
+    background: var(--accent-ground);
+  }
+  .variants {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+  }
+
+  /* What a clause is, and what an operation does. */
+  .pk,
+  .kd,
+  .bd,
+  .ev,
+  .gl {
+    display: inline-block;
+    border-radius: 4px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .chd {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .pk-pre {
+    background: color-mix(in srgb, var(--k1) 15%, var(--ground));
+    color: var(--k1);
+  }
+  .pk-post {
+    background: var(--ok-tint);
+    color: var(--ok);
+  }
+  .kd {
+    min-width: 54px;
+    background: color-mix(in srgb, var(--t, var(--dim)) 14%, var(--ground));
+    color: var(--t, var(--dim));
+    text-align: center;
+  }
+  .r-ok {
+    --t: var(--ok);
+  }
+  .r-info {
+    --t: var(--k1);
+  }
+  .r-bad {
+    --t: var(--failed);
+  }
+  .kd.none {
+    border: 1px dashed var(--border-strong);
+    background: none;
+    color: var(--dim);
+  }
+  .bd,
+  .ev {
+    margin-left: 6px;
+    border-radius: 9px;
+    background: var(--quiet-fill);
+    color: var(--dim);
+    font-weight: 500;
+  }
+  .gl {
+    background: var(--foreground);
+    color: var(--ground);
+  }
+  .gl.to {
+    margin-left: 6px;
+  }
+  .gl.to:hover {
+    background: var(--accent);
+  }
+
+  /* An operation, in a line until it is opened. */
+  :scope.doc details.ov {
+    margin-top: 4px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    scroll-margin-top: 50px;
+  }
+  details.ov.ent {
+    border-style: dashed;
+  }
+  :scope.doc details.ov > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 5px 0;
+    color: var(--foreground);
+    list-style: none;
+  }
+  details.ov > summary::-webkit-details-marker {
+    display: none;
+  }
+  details.ov[open] > summary {
+    border-bottom: 1px solid var(--border);
+  }
+  details.ov:is(:hover, .lit) {
+    border-color: var(--accent);
+  }
+  .im {
+    margin-left: auto;
+    color: var(--dim);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .im code {
+    color: var(--foreground);
+  }
+  .gp {
+    min-width: 30px;
+    font-size: 12px;
+    font-weight: 650;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .gp,
+  .mk {
+    color: var(--t);
+  }
+  :is(.gp, .mk) > i {
+    font-style: normal;
+    font-weight: 700;
+  }
+  .cmp {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+  .cmp .src {
+    max-height: 340px;
+    overflow: auto;
+  }
+
+  /* A link at the side of the code. */
+  .lcard {
+    padding: 4px 8px 5px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--ground);
+    scroll-margin-top: 50px;
+  }
+  .lcard.s-part {
+    border-color: color-mix(in srgb, var(--unknown) 45%, var(--border));
+    background: color-mix(in srgb, var(--unknown-fill) 45%, var(--ground));
+  }
+  .lcard.s-bad {
+    border-color: color-mix(in srgb, var(--failed) 45%, var(--border));
+    background: var(--failed-tint);
+  }
+  .lcard.lk {
+    box-shadow: inset 3px 0 0 var(--k);
+  }
+  .lcap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    font-size: 12px;
+  }
+  .lnote {
+    font-size: 11.5px;
+  }
+  .at {
+    display: block;
+    color: var(--dim);
+    font: 11px/1.5 var(--mono);
+    text-align: right;
+  }
+  .lcap > .at {
+    margin-left: auto;
+  }
+  .snip {
+    overflow-x: auto;
+  }
+  .lcard details > summary {
+    font-size: 11.5px;
+  }
+
+  /* What a guard looks at beside what a property looks at. */
+  .gapv {
+    padding: 6px 9px;
+    border: 1px solid color-mix(in srgb, var(--unknown) 45%, var(--border));
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--unknown-fill) 45%, var(--ground));
+  }
+  .gapv.same {
+    border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+    background: var(--ok-tint);
+  }
+  .ne {
+    margin: 2px 0;
+    color: var(--unknown);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .gapv.same .ne {
+    color: var(--ok);
+  }
+  .oh {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+  }
+  .rw.ref.on {
+    box-shadow: inset 3px 0 0 var(--accent);
+    padding-left: 8px;
+  }
+
+  /* Where a press led, until the next. */
+  .spot {
+    outline: 3px solid color-mix(in srgb, var(--unknown) 70%, transparent);
+    outline-offset: 1px;
+    border-radius: 6px;
+  }
+
+  /* Against what a property stands. */
+  .rb {
+    display: grid;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--ground);
+  }
+  .rb h4 {
+    font-size: 13px;
+  }
+  .rb h4 small,
+  .rb h5 small {
+    margin-left: 8px;
+    color: var(--dim);
+    font-weight: 400;
+  }
+  .rb h5 {
+    margin: 0;
+    font-size: 12px;
+  }
+  .rb h4 small {
+    display: block;
+    margin-left: 0;
+  }
+  .b-ok {
+    --t: var(--ok);
+  }
+  .b-bad {
+    --t: var(--failed);
+  }
+  .b-none {
+    --t: var(--unknown);
+  }
+  .rb h5,
+  .it > .mk {
+    color: var(--t);
+  }
+  .it {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 4px;
+    padding: 4px 8px;
+    border: 1px solid color-mix(in srgb, var(--t) 35%, var(--border));
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+  }
+  .b-none .it {
+    border-style: dashed;
+  }
+  .it > .mk {
+    font-weight: 700;
+  }
+  .sy {
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  /* The card of a name pointed at. */
+  :scope.peek .cline code {
+    font-size: 13px;
+  }
+  :scope.peek .chead {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .cbody {
+    margin-top: 4px;
+    font: 12px/1.6 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .cclauses code {
+    margin-left: 6px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  @container below (max-width: 880px) {
+    .rw,
+    .cmp {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .chosen {
+      position: static;
+    }
+  }
+}

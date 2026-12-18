@@ -1,14 +1,18 @@
-// The left column of a contract: what it is of, how its properties stand,
-// and each property with what the model says of it, as it is written.
+// The column of a contract's properties: what the contract is of, how its
+// properties stand, and each property with what the model says of it, as
+// it is written; under the one chosen, what it is known to stand against.
 
 import { h } from "../dom.js";
 import { links } from "../plain/detail.js";
 import { row } from "../plain/folds.js";
 import { glyph, said, settings } from "./chips.js";
 import { coded } from "./figure.js";
-import { change, now } from "./state.js";
+import { against, resultOf } from "./model.js";
+import { choose } from "./objects.js";
+import { pieces } from "./pieces.js";
+import { robust } from "./robust.js";
+import { change, now, toScene } from "./state.js";
 import { ORIGIN, caughtOf, foundOf, statusOf } from "./words.js";
-import { against, pairOfSymbol, resultOf } from "./model.js";
 
 function head(x, close) {
   const { model, contract, pattern } = x;
@@ -46,31 +50,11 @@ function numbers(x) {
   );
 }
 
-export const toScene = (property, scene) => change({ prop: property.id, scene: scene?.id ?? null, tab: "scene" });
-
 // The property as the model says it, with the names that stand for
-// something in the code to be pressed.
-function formula(x, property, pick) {
+// something to be pointed at and pressed.
+function formula(x, property, press) {
   if (!property.expr.length) return null;
-  return h(
-    "p.qval",
-    h(
-      "code",
-      property.val ? [h("b", `val ${property.val}`), " = "] : null,
-      property.expr.map(({ text, symbol }) => {
-        const pair = symbol && pairOfSymbol(x, symbol);
-        if (!pair) return text;
-        // Not a button, which is no part of the line it is in: the code
-        // around it would break at its edges.
-        const press = (event) => {
-          if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          pick(pair);
-        };
-        return h(`span.sym${now.pair === pair.id ? ".on" : ""}`, { "data-symbol": symbol, "data-pair": pair.id, role: "button", tabindex: "0", onclick: press, onkeydown: press }, text);
-      }),
-    ),
-  );
+  return h("p.qval", h("code", property.val ? [h("b", `val ${property.val}`), " = "] : null, pieces(x, property.expr, press)));
 }
 
 function tally({ scenarios, status }) {
@@ -87,15 +71,15 @@ function guard(x, property) {
   return h("p.guard", h("b", "検知確認"), all.length ? glyph(caught === all.length ? caughtOf("killed") : caughtOf(all.some((one) => resultOf(one) === "survived") ? "survived" : "not_run"), `${caughtOf("killed").word} ${caught} / ${all.length}`) : h("span.dim", "未実施"));
 }
 
-// The run the model found that breaks the property: at each step, the
-// variables it changed.
-function broke({ id, found }) {
-  if (!found?.steps?.length) return null;
-  const changed = (step, at) => Object.entries(step).filter(([name, is]) => found.steps[at - 1]?.[name] !== is);
-  return row(`found-${id}`, ["違反に至る手順", " ", h("small", `${found.steps.length} 手順`)], h("ol.found", found.steps.map((step, at) => h("li", changed(step, at).map(([name, is]) => h("code", h("b", name), ` = ${is}`))))));
+// With objects to read the model by, a property chosen is what they are
+// drawn for; with none, its scenarios are where it leads.
+function press(x, property, open) {
+  if (x.objects.length) return choose(x, open ? null : property);
+  if (open) return change({ prop: null, scene: null, tab: now.tab === "scene" ? "model" : now.tab });
+  toScene(property, null);
 }
 
-function card(x, property, pick) {
+function card(x, property, { press: pressed, gap }) {
   const open = now.prop === property.id;
   const is = statusOf(property.status);
   const { found } = property;
@@ -109,9 +93,9 @@ function card(x, property, pick) {
       "div.pline",
       { "data-property": property.id },
       h(`span.res.t-${is.tone}`, { title: is.word }, h("i", is.glyph)),
-      h("button.hit", { "aria-expanded": String(open), onclick: () => (open ? change({ prop: null, scene: null, tab: now.tab === "scene" ? "model" : now.tab }) : toScene(property, null)) }, ...coded(property.says)),
+      h("button.hit", { "aria-expanded": String(open), onclick: () => press(x, property, open) }, ...coded(property.says)),
       tally(property),
-      formula(x, property, pick),
+      formula(x, property, pressed),
       scenes.length ? h("div.mini", scenes) : null,
     ),
     open
@@ -119,18 +103,18 @@ function card(x, property, pick) {
           "div.inner",
           property.vars?.length ? h("p.refs", settings(x, property.vars)) : null,
           found ? h("p.guard", h("b", "モデル検査"), glyph(foundOf(found)), found.tried ? h("span.dim", found.tried) : null) : null,
-          broke(property),
           guard(x, property),
+          robust(x, property, gap),
         )
       : null,
   );
 }
 
-/// The column, with `pick` called as a name in a property is pressed, and
-/// `close` as the contract is closed.
-export const draw = (x, { pick, close }) => [
+/// The column, with `press` called as a name in a property is pressed,
+/// `gap` as the badge of a gap is, and `close` as the contract is closed.
+export const draw = (x, { press, gap, close }) => [
   head(x, close),
   x.model.problems.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null,
   numbers(x),
-  h("section", h("h3", "守りたい性質", h("small", `${x.properties.length} 件`)), h("div.props", x.properties.map((property) => card(x, property, pick)))),
+  h("section", h("h3", "守りたい性質", h("small", `${x.properties.length} 件`)), h("div.props", x.properties.map((property) => card(x, property, { press, gap })))),
 ];

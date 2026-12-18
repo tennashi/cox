@@ -1,14 +1,17 @@
 // What is pointed at, lit wherever else it is told: a pair of the model
 // and the code, or a link of one, in the rows, in the properties, in the
-// Quint and in the code, and on the map; and from the map, all that is of
-// the part pointed at. Pointing lasts as long as the pointer stays: it
-// opens nothing, scrolls nothing and changes no level.
+// Quint and in the code, and on the map; a name in an expression of the
+// model, with a card of what it is, the object it is about and where
+// that is on the map; and from the map, all that is of the part pointed
+// at. Pointing lasts as long as the pointer stays: it opens nothing,
+// scrolls nothing and changes no level.
 
 import { draw as drawMap, view } from "../canvas.js";
 import { narrow } from "../wide.js";
 import { targetOf } from "./chips.js";
 import { brief, face } from "./face.js";
-import { linkOf, pairOf, propertyOf, settingOf } from "./model.js";
+import { linkOf, objectAbout, pairOf, propertyOf, settingOf } from "./model.js";
+import { card, read } from "./pieces.js";
 import { dock, resting } from "./quint.js";
 import { keyOf, ofPair, ofSetting, standing } from "./seats.js";
 import { now } from "./state.js";
@@ -46,7 +49,7 @@ function pinned() {
   view.pin = pair ? ofPair(x, pair) : [];
   if (!pair) return;
   const through = pair.affects.flatMap((one) => one.through);
-  each("#cola .sym", (one) => one.classList.toggle("via", through.includes(one.dataset.symbol) && one.dataset.pair !== pair.id));
+  each("#doc .sym", (one) => one.classList.toggle("via", through.includes(one.dataset.symbol) && one.dataset.pair !== pair.id));
   for (const { property } of pair.affects) each(`#cola .pline${at("property", property)}`, (one) => one.classList.add("lit"));
 }
 function onMap(targets) {
@@ -61,7 +64,7 @@ function light(pair, links = null) {
   const exact = links?.length && links.every((link) => link.symbols.length) ? links : null;
   const direct = exact ? exact.flatMap((link) => link.symbols) : pair.symbols;
   const through = exact ? [] : pair.affects.flatMap((one) => one.through);
-  each("#cola .sym", (one) => {
+  each("#doc .sym", (one) => {
     const { symbol } = one.dataset;
     if (direct.includes(symbol)) {
       one.classList.add("lit");
@@ -81,7 +84,8 @@ function light(pair, links = null) {
 // The face of `pair` over the right column, beside the tables: it takes
 // no pointer.
 function show(pair, from) {
-  if (narrow() || now.tab === "quint" || (now.tab === "model" && now.pair === pair.id) || !pair.links.length) return hide(true);
+  // Among the objects a pair's links are told where they are pointed at.
+  if (narrow() || now.tab === "quint" || from.closest(".objs") || (from.closest(".prow") && now.pair === pair.id) || !pair.links.length) return hide(true);
   clearTimeout(hiding);
   if (peek.hidden || peek.dataset.pair !== pair.id) {
     peek.replaceChildren(brief(x, pair, "クリックで固定"), face(x, pair));
@@ -92,6 +96,20 @@ function show(pair, from) {
   const { top } = (from.closest(".prow") ?? from).getBoundingClientRect();
   Object.assign(peek.style, { left: `${column.left + 8}px`, width: `${column.width - 16}px`, maxHeight: `${innerHeight - 16}px` });
   peek.style.top = `${Math.max(8, Math.min(top - 8, innerHeight - peek.offsetHeight - 8))}px`;
+}
+// The card of the name `about`, under what was pointed at, or over it
+// where the page ends.
+function tell(about, from) {
+  if (narrow()) return hide(true);
+  clearTimeout(hiding);
+  peek.replaceChildren(...card(x, about));
+  peek.dataset.pair = "";
+  peek.hidden = false;
+  const width = Math.min(520, innerWidth - 16);
+  const at = from.getBoundingClientRect();
+  Object.assign(peek.style, { left: `${Math.max(8, Math.min(at.left - 20, innerWidth - width - 8))}px`, width: `${width}px`, maxHeight: `${Math.round(innerHeight * 0.6)}px` });
+  const below = at.bottom + 6;
+  peek.style.top = `${below + peek.offsetHeight > innerHeight - 8 ? Math.max(8, at.top - peek.offsetHeight - 6) : below}px`;
 }
 function hide(now) {
   clearTimeout(hiding);
@@ -158,7 +176,26 @@ function leave() {
   if (rest) setDock(rest);
 }
 
+// A name of the model: its card, the object it is about, and on the map
+// where its pair is, or else that object's.
+function pointName(named) {
+  const about = read(named);
+  const object = objectAbout(x, about);
+  const pair = pairOf(x, named.dataset.pair) ?? object?.pair ?? null;
+  lightWith(
+    () => {
+      if (named.dataset.pair) light(pairOf(x, named.dataset.pair));
+      if (object) each(`.mobj${at("object", object.name)}`, (block) => block.classList.add("lit"));
+      each(`.sym${at("kind", about.kind)}${at("name", about.name)}`, (same) => same.classList.add("lit"));
+    },
+    pair ? ofPair(x, pair) : [],
+  );
+  tell(about, named);
+}
+
 function point(one) {
+  const named = one.closest("[data-kind]");
+  if (named) return pointName(named);
   const found = pairAt(one);
   if (found) {
     const { pair, links } = found;

@@ -40,3 +40,27 @@ const CAUGHT = {
 export const caughtOf = (result) => CAUGHT[result] ?? CAUGHT.not_run;
 
 export const ORIGIN = { domain: "ドメインモデル", library: "ライブラリモデル" };
+
+// How a link of the model and the code stands.
+const LINKED = {
+  ok: { tone: "ok", glyph: "✓", word: "一致" },
+  part: { tone: "part", glyph: "△", word: "差" },
+  bad: { tone: "bad", glyph: "✕", word: "ギャップ" },
+};
+export const linkedOf = (stand) => LINKED[stand] ?? LINKED.part;
+
+// What a name in an expression of the model is.
+const NAMED = {
+  var: "束縛変数",
+  field: "フィールド",
+  def: "補助関数",
+  val: "値",
+  const: "定数",
+  state: "状態変数",
+  action: "操作",
+  type: "型",
+  variant: "列挙値",
+};
+export const namedOf = (kind) => NAMED[kind] ?? kind;
+
+export const CLAUSE = { pre: "前提", post: "結果" };

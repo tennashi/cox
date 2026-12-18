@@ -1,9 +1,17 @@
-/* The lower pane with a contract open: what it protects at the left, and
-   the tabs at the right, each scrolled by itself. */
+/* The lower pane with a contract open: the tabs at the left, the wider,
+   and what it protects at the right, each scrolled by itself. The
+   properties come first in the page, as one column has them. */
 @scope (#doc, .side, #peek, #said) to (#contract) {
   :scope.doc {
     display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 9fr) minmax(0, 11fr);
+    grid-template: minmax(0, 1fr) / minmax(0, 61fr) minmax(0, 39fr);
+  }
+  .cola {
+    grid-area: 1 / 2;
+    border-left: 1px solid var(--border);
+  }
+  .colb {
+    grid-area: 1 / 1;
   }
   .cola,
   .colb {
@@ -14,7 +22,6 @@
   .colb {
     padding-top: 0;
     padding-bottom: 0;
-    border-left: 1px solid var(--border);
   }
   :scope.doc h1 {
     font-size: 16px;
@@ -549,8 +556,10 @@
     .colb {
       overflow: visible;
     }
-    .colb {
+    .cola {
       border-left: 0;
+    }
+    .colb {
       border-top: 1px solid var(--border);
     }
   }
