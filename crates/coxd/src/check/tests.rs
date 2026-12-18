@@ -15,6 +15,7 @@ const LOST: &str = include_str!("../trace/fixtures/lost-answer.jsonl");
 const LATE: &str = include_str!("../trace/fixtures/late-retry.jsonl");
 const TRACE: &str = include_str!("../trace/fixtures/order-commit-lost.json");
 const UNKEPT: &str = include_str!("../trace/fixtures/two-clients-unkept.json");
+const LEASE: &str = include_str!("../trace/fixtures/lease-takeover.json");
 
 const NOW: &str = "2026-12-15T05:40:12Z";
 const LATER: &str = "2026-12-16T08:00:00Z";
@@ -1580,6 +1581,97 @@ fn a_history_is_named_from_the_folder_that_holds_contracts_from_wherever_it_is_c
     let asked = history("shop/order/lost-answer", &[file.to_str().unwrap()]);
     project.checked(&asked);
     assert_eq!(trace()["about"]["history"], "lost.jsonl");
+}
+
+#[test]
+fn a_contract_named_as_a_repository_takes_histories_in_as_its_own_runs() {
+    let project = Project::with(&[
+        ("contracts/order/contract.json", CONTRACT),
+        ("target/histories/lost-answer.jsonl", LOST),
+        ("target/histories/late-retry.jsonl", LATE),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/order/.git")).unwrap();
+    let run = |stem: &str| format!("contracts/order/runs/{stem}.json");
+    let all = project
+        .contract("order", &["target/histories/lost-answer.jsonl"])
+        .unwrap();
+    assert!(all.to_string().contains(&run("lost-answer")), "{all}");
+    let one = history("order/late-retry", &["target/histories/late-retry.jsonl"]);
+    project.checked(&one);
+    let names = project.names();
+    assert!(names.contains(&run("lost-answer")), "{names:?}");
+    assert!(names.contains(&run("late-retry")), "{names:?}");
+    let of_repository = |name: &&String| name.starts_with("directories/");
+    assert_eq!(names.iter().find(of_repository), None);
+
+    assert!(matches!(
+        asked(&project.0, &of("order/lost-answer")),
+        Ok(Answer::Run(_))
+    ));
+    assert!(matches!(
+        asked(&project.0, &of("order")),
+        Ok(Answer::Contract(_))
+    ));
+    project.drawn("order/late-retry");
+}
+
+#[test]
+fn a_repository_named_as_a_contract_keeps_its_own_contracts_and_traces() {
+    let project = Project::with(&[
+        ("contracts/order/contract.json", CONTRACT),
+        ("directories/order/contracts/order/contract.json", CONTRACT),
+        ("directories/order/traces/lease-takeover.json", LEASE),
+        ("target/histories/lost-answer.jsonl", LOST),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/order/.git")).unwrap();
+    let asked = history(
+        "order/order/lost-answer",
+        &["target/histories/lost-answer.jsonl"],
+    );
+    project.checked(&asked);
+    let run = "directories/order/contracts/order/runs/lost-answer.json".to_owned();
+    assert!(project.names().contains(&run), "{:?}", project.names());
+    project.drawn("order/order/lost-answer");
+    project.drawn("order/lease-takeover");
+}
+
+#[test]
+fn a_repositorys_trace_named_as_a_run_of_the_projects_contract_is_told_and_not_read() {
+    let project = Project::with(&[
+        ("contracts/order/contract.json", CONTRACT),
+        ("contracts/order/runs/commit-lost.json", TRACE),
+        ("directories/order/traces/commit-lost.json", LEASE),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/order/.git")).unwrap();
+    let run = project.drawn("order/commit-lost");
+    assert_eq!(
+        run.title,
+        "Order placed, its answer lost, the client retries with the same key"
+    );
+    let listed = crate::trace::listed(&named::Project::of(&project.0), |_| true);
+    let glances: Vec<_> = listed
+        .iter()
+        .map(|listed| match &listed.glance {
+            crate::trace::Glance::Reads { .. } => (listed.file.as_str(), None),
+            crate::trace::Glance::Invalid { first, .. } => {
+                (listed.file.as_str(), Some(first.as_str()))
+            }
+        })
+        .collect();
+    assert_eq!(
+        glances,
+        [
+            ("contracts/order/runs/commit-lost.json", None),
+            (
+                "directories/order/traces/commit-lost.json",
+                Some(
+                    "contracts/order/runs/commit-lost.json is named order/commit-lost too, and \
+                     what is asked of that name is asked of it: give \
+                     directories/order/traces/commit-lost.json another name"
+                )
+            ),
+        ]
+    );
 }
 
 #[test]

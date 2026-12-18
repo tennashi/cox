@@ -1462,6 +1462,24 @@ A repository's trace has the repository's name before that, as
 its repository's traces from the worktree, so an agent shows the trace
 it just wrote on its branch.
 
+A contract of the project's folder may have the name of a repository,
+as `contracts/shop/` beside `directories/shop/`. A name that begins
+with `shop/` is then read as the contract's first:
+
+- `shop/normal` is the run `normal` of the project's contract `shop`,
+  and a history taken in as `shop/normal` goes into
+  `contracts/shop/runs/`.
+- `shop/order/normal` is still a run of the repository's contract
+  `order`, and a single trace of the repository keeps its name while no
+  run of the project's contract has it.
+- When both `contracts/shop/runs/normal.json` and
+  `directories/shop/traces/normal.json` are there, `shop/normal` is the
+  run. Cox does not read the repository's trace, and the page says to
+  give it another name.
+- `cox --check shop/order` checks the repository's contract `order`,
+  not a run `order` of the project's contract: a contract's name goes
+  before a run's.
+
 A trace of `traces` that names one contract alone, with `contract` or
 `run_of`, is a run of it in the wrong folder. Cox does not read it
 there. The page, `show_trace` and `cox --check` each say so, with the
