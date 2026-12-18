@@ -22,7 +22,7 @@ use crate::contract::{
     Invariant, ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record,
     Row, Rule, Shown, Told, When,
 };
-use crate::contract::{FORMAT, Kind};
+use crate::contract::{FORMAT, Kind, MODEL_FORMAT};
 use crate::trace::{Judged, Stands};
 use crate::workflow;
 
@@ -60,7 +60,8 @@ pub(super) fn prompt() -> Value {
 }
 
 /// The prompt `make_contract`, as `prompts/get` answers it, with its
-/// `arguments` filled in, and the form of a contract after it.
+/// `arguments` filled in, and the form of a contract of properties
+/// after it.
 pub(super) fn make_contract(arguments: &Value) -> Result<Value, String> {
     make_contract_in(Some(crate::settings::workflow().as_path()), arguments)
 }
@@ -87,7 +88,7 @@ pub(super) fn make_contract_in(
         "description": description,
         "messages": [{
             "role": "user",
-            "content": { "type": "text", "text": format!("{text}\n\n{FORMAT}") },
+            "content": { "type": "text", "text": format!("{text}\n\n{MODEL_FORMAT}") },
         }],
     }))
 }
