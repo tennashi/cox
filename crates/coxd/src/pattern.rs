@@ -22,8 +22,8 @@ use crate::trace::Judged;
 #[cfg(test)]
 pub(crate) use self::idempotent_retry::tests::{lines, of_code, of_model};
 pub(crate) use self::idempotent_retry::{
-    Acts, By, Checking, Finds, Given, Ground, Itf, Met, Ran, Recorded, Runs, STEPS, Search, Told,
-    Tried, asks, capitalized, is_helper, listed, made,
+    Acts, By, Checking, Finds, Given, Ground, Itf, Met, Ran, Recorded, Runs, STEPS, Search, Step,
+    Told, Tried, asks, capitalized, is_helper, listed, made,
 };
 pub use self::idempotent_retry::{
     Case, Drawn, Figure, Grounded, Model, Modelled, Mutated, OfCode, OfScenario, Page, Part,

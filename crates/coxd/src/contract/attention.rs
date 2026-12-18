@@ -22,7 +22,7 @@ use super::fresh::{Fresh, Why};
 use super::grounds::{Rests, Watched};
 use super::model::{self, Is, Whose};
 use crate::japanese::{self, Phrase};
-use crate::pattern::{Model, OfScenario, Proven, Standing, Status, capitalized, listed};
+use crate::pattern::{Model, OfScenario, Proven, Standing, Status, Step, capitalized, listed};
 use crate::refs::Link;
 use crate::trace::{Judged, Stands, Which, href};
 
@@ -881,6 +881,13 @@ fn vals(contract: &Contract) -> Vec<Attention> {
     };
     let mut broken = of(Is::Breaks);
     broken.retain(|id| !told_broken(id));
+    let walks = broken.iter().filter_map(|id| {
+        let of = model.properties.iter().find(|one| one.id == *id)?;
+        walked(id, of.found.steps.get(1..)?)
+    });
+    let (mut en, mut ja): (Vec<String>, Vec<String>) = walks.map(|walk| (walk.en, walk.ja)).unzip();
+    en.push("It is a run of the model, which shows nothing of the code.".to_owned());
+    ja.push("モデルだけの結果で、実コードの動作は示さない。".to_owned());
     let all = [
         told(
             Needs::Broken,
@@ -892,10 +899,7 @@ fn vals(contract: &Contract) -> Vec<Attention> {
                     format!("{named}のモデル検査で違反: {ja}。"),
                 )
             },
-            &Phrase::new(
-                "It is a run of the model, which shows nothing of the code.",
-                "モデルだけの結果で、実コードの動作は示さない。",
-            ),
+            &Phrase::new(en.join(" "), ja.concat()),
         ),
         told(
             Needs::Stale,
@@ -923,6 +927,29 @@ fn vals(contract: &Contract) -> Vec<Attention> {
         ),
     ];
     all.into_iter().flatten().collect()
+}
+
+/// The actions of the run of `steps` that breaks the property `id`, in
+/// the order they were taken; nothing of a run of no step.
+fn walked(id: &str, steps: &[Step]) -> Option<Phrase> {
+    let count = steps.len();
+    let actions = |unnamed: &str| {
+        let actions = steps.iter().map(|step| {
+            if step.is_named() {
+                step.action.as_str()
+            } else {
+                unnamed
+            }
+        });
+        actions.collect::<Vec<_>>().join(" → ")
+    };
+    let s = if count == 1 { "" } else { "s" };
+    (count > 0).then(|| {
+        Phrase::new(
+            format!("{id} in {count} step{s}: {}.", actions("(unnamed)")),
+            format!("{id} は {count} 手順: {}。", actions("（操作名なし）")),
+        )
+    })
 }
 
 /// The model that is the contract's own, and not its pattern's.

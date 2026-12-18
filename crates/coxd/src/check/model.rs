@@ -6,7 +6,8 @@
 //!
 //! A contract with a specification of its own has each `val` that it
 //! names a property by tried too, as the specification has it, and what
-//! was found is kept in its folder `model`, in `vals.jsonl`.
+//! was found is kept in its folder `model`, in `vals.jsonl`, with each
+//! run that breaks one as Quint wrote it, in `model/itf`.
 //!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
@@ -27,7 +28,8 @@ use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
-    OfModel, OfPattern, Patternless, ValRan, of_model, of_pattern, vals_of, vals_written,
+    OfModel, OfPattern, Patternless, VAL_RUN, ValRan, of_model, of_pattern, val_runs_of, vals_of,
+    vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -149,20 +151,19 @@ pub(super) fn model_by(
         .as_ref()
         .map(|own| vals_by(own, &simulates))
         .transpose()?;
-    let mut modelled = match &of {
+    let modelled = match &of {
         Some(of) => tried_by(&project, of, &simulates)?,
         None => Modelled::of(own.as_ref().map_or(contract, |own| &own.name)),
     };
-    if let (Some(own), Some(vals)) = (own, vals) {
-        modelled.wrote.push(kept(&project, &own, &vals)?);
-        modelled.vals = vals;
+    match (own, vals) {
+        (Some(own), Some(vals)) => modelled.with_vals(&project, &own, vals),
+        _ => Ok(modelled),
     }
-    Ok(modelled)
 }
 
 impl Modelled {
     /// Of the contract `name`, with nothing tried yet.
-    fn of(name: &str) -> Self {
+    pub(super) fn of(name: &str) -> Self {
         Self {
             contract: name.to_owned(),
             searched: Vec::new(),
@@ -171,6 +172,31 @@ impl Modelled {
             gone: Vec::new(),
         }
     }
+
+    /// With what was found of each `val` of the contract `own`, kept in
+    /// its folder.
+    pub(super) fn with_vals(
+        mut self,
+        project: &Project,
+        own: &OfModel,
+        vals: Vec<(String, Looked)>,
+    ) -> Result<Self, Refused> {
+        let kept = kept(project, own, &vals)?;
+        self.wrote.extend(kept.wrote);
+        self.gone.extend(kept.gone);
+        self.vals = (vals.into_iter())
+            .map(|(id, looked)| (id, looked.ran))
+            .collect();
+        Ok(self)
+    }
+}
+
+/// What was found of a `val`: what is kept of it, and the run that breaks
+/// it, as its file is to say it.
+#[derive(Clone, Debug)]
+pub(super) struct Looked {
+    pub ran: ValRan,
+    run: Option<String>,
 }
 
 /// Tries each `val` that the contract `of` names a property by, in the
@@ -178,7 +204,7 @@ impl Modelled {
 pub(super) fn vals_by(
     of: &OfModel,
     simulates: &Simulates<'_>,
-) -> Result<Vec<(String, ValRan)>, Refused> {
+) -> Result<Vec<(String, Looked)>, Refused> {
     let file = &of.said.file;
     let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
     if of.said.properties.is_empty() {
@@ -196,14 +222,18 @@ pub(super) fn vals_by(
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
     let within = files.copied(&scratch.0);
     let within = within.map_err(|error| not_tried(error.to_string()))?;
-    let look = |val: &str| -> Result<ValRan, String> {
+    let look = |val: &str| -> Result<Looked, String> {
         let found = shortest(runs, val, &within, simulates)?;
-        Ok(ValRan {
-            val: val.to_owned(),
-            of: sum.clone(),
-            breaks: found.is_some(),
-            tried: Tried::ASKED,
-            steps: found.map_or_else(Vec::new, |itf| itf.changes()),
+        Ok(Looked {
+            ran: ValRan {
+                val: val.to_owned(),
+                of: sum.clone(),
+                breaks: found.is_some(),
+                tried: Tried::ASKED,
+                steps: found.as_ref().map_or_else(Vec::new, Itf::walk),
+                itf: (found.as_ref()).map(|_| ValRan::kept_as(&of.said.main, val)),
+            },
+            run: found.as_ref().map(Itf::kept),
         })
     };
     // Two properties may be one `val`.
@@ -218,33 +248,93 @@ pub(super) fn vals_by(
         found.collect::<Result<Vec<_>, _>>()
     });
     let found = found.map_err(not_tried)?;
-    let of_val = |val: &String| found.iter().find(|ran| ran.val == *val).cloned();
+    let of_val = |val: &String| found.iter().find(|one| one.ran.val == *val).cloned();
     let ran = of.said.properties.iter();
     let ran = ran.filter_map(|(id, val)| Some((id.clone(), of_val(val)?)));
     Ok(ran.collect())
 }
 
-/// Keeps `vals` in the folder of the contract `of`.
+/// What keeping what was found of the `val`s wrote, and the runs of an
+/// earlier time that it deleted.
+pub(super) struct Kept {
+    pub wrote: Vec<Wrote>,
+    pub gone: Vec<String>,
+}
+
+/// Keeps `vals` in the folder of the contract `of`: what was found of
+/// each, and the run that breaks it. A run kept before that none of
+/// `vals` is of now is deleted.
 pub(super) fn kept(
     project: &Project,
     of: &OfModel,
-    vals: &[(String, ValRan)],
-) -> Result<Wrote, Refused> {
+    vals: &[(String, Looked)],
+) -> Result<Kept, Refused> {
     let home = of.home.folder();
     let _lock = write::lock(&home).map_err(super::io(project, &home))?;
     // Two properties may be one `val`.
-    let mut all: Vec<ValRan> = Vec::new();
-    for (_, ran) in vals {
-        if all.iter().all(|one| one.val != ran.val) {
-            all.push(ran.clone());
+    let mut all: Vec<&Looked> = Vec::new();
+    for (_, looked) in vals {
+        if all.iter().all(|one| one.ran.val != looked.ran.val) {
+            all.push(looked);
         }
     }
-    let file = vals_of(&home);
-    Ok(Wrote {
-        file: project.shown(&file),
-        changed: write::file(&file, &vals_written(&all)).map_err(super::io(project, &file))?,
-        of: None,
-    })
+    let folder = val_runs_of(&home);
+    let runs = all.iter().filter_map(|one| {
+        let file = folder.join(format!("{}{VAL_RUN}", one.ran.itf.as_ref()?));
+        Some((file, one.run.as_ref()?))
+    });
+    let runs: Vec<(PathBuf, &String)> = runs.collect();
+    // Before any is written, as a disk may take two names for one.
+    let gone: Vec<PathBuf> = (runs_in(project, &folder)?.into_iter())
+        .filter(|before| runs.iter().all(|(file, _)| file != before))
+        .collect();
+    let gone = super::deleted(project, &gone)?;
+    let found: Vec<ValRan> = all.iter().map(|one| one.ran.clone()).collect();
+    let found = vals_written(&found);
+    let texts = std::iter::once((vals_of(&home), &found)).chain(runs);
+    let mut wrote = Vec::new();
+    for (file, text) in texts {
+        wrote.push(Wrote {
+            file: project.shown(&file),
+            changed: write::file(&file, text).map_err(super::io(project, &file))?,
+            of: None,
+        });
+    }
+    if !gone.is_empty() {
+        gone_if_empty(&folder).map_err(super::io(project, &folder))?;
+    }
+    Ok(Kept { wrote, gone })
+}
+
+/// Takes the folder `folder` away, unless something is in it.
+fn gone_if_empty(folder: &Path) -> io::Result<()> {
+    match std::fs::remove_dir(folder) {
+        Err(error) if error.kind() != io::ErrorKind::DirectoryNotEmpty => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The runs kept in `folder`, which may not be there: the files Cox
+/// writes there, by their names. What else is there is another's, and is
+/// left.
+fn runs_in(project: &Project, folder: &Path) -> Result<Vec<PathBuf>, Refused> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(Refused::InTheWay {
+                file: project.shown(folder),
+                why: format!("the runs of the model are kept in this folder: {error}"),
+            });
+        }
+    };
+    let files = entries.flatten().filter(|entry| {
+        let named = entry.file_name();
+        let is_run = named.to_str().is_some_and(|name| name.ends_with(VAL_RUN));
+        // A link is not followed: what it leads to is not here.
+        is_run && entry.file_type().is_ok_and(|kind| kind.is_file())
+    });
+    Ok(files.map(|entry| entry.path()).collect())
 }
 
 fn not_tried(problem: String) -> Refused {
@@ -652,9 +742,33 @@ impl fmt::Display for Modelled {
                 let steps = ran.steps.len().saturating_sub(1);
                 let s = if steps == 1 { "" } else { "s" };
                 writeln!(f, "breaks, in {steps} step{s}")?;
+                for (nth, step) in ran.steps.iter().enumerate().skip(1) {
+                    writeln!(f, "    {nth}. {step}")?;
+                }
             } else {
                 writeln!(f, "no break found in {}", ran.tried)?;
             }
+        }
+        for (id, ran) in &self.vals {
+            let steps = ran.steps.iter().enumerate().skip(1);
+            let unnamed = steps.filter(|(_, step)| !step.is_named());
+            let unnamed: Vec<String> = unnamed.map(|(nth, _)| nth.to_string()).collect();
+            if unnamed.is_empty() {
+                continue;
+            }
+            let (s, has) = if unnamed.len() == 1 {
+                ("", "has")
+            } else {
+                ("s", "have")
+            };
+            writeln!(
+                f,
+                "warning: {id} ({}): step{s} {} {has} no action name, so what plays the run in \
+                 the code cannot tell what to do there. Quint names no action that is an `any \
+                 {{ … }}` itself: make each of its branches an action of its own name.",
+                ran.val,
+                unnamed.join(", ")
+            )?;
         }
         for wrote in &self.wrote {
             writeln!(f, "{wrote}")?;

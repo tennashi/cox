@@ -279,12 +279,22 @@
   .found {
     margin: 4px 0 0;
     padding-left: 22px;
+    list-style: decimal;
     display: grid;
     gap: 4px;
   }
   .found code {
     display: block;
     overflow-wrap: anywhere;
+  }
+  .found .act {
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .found .act.unnamed {
+    font-family: inherit;
+    font-weight: normal;
+    color: var(--dim);
   }
   .guard {
     display: flex;

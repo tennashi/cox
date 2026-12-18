@@ -29,7 +29,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::evidence::Record;
-use super::model::VALS;
+use super::model::{VALS, is_val_run};
 use super::table::{Item, Table};
 use crate::japanese::{Phrase, named};
 use crate::map::writers::Writers;
@@ -677,13 +677,16 @@ pub(super) fn facts(
 /// Whether `file`, from the top of a checkout at `top`, is one Cox writes
 /// itself: a contract's evidence, a check's file, a trace taken in from
 /// a history, a run of a pattern's model, or what was found of a model of
-/// the contract's own. Such a file is what was
+/// the contract's own, with the runs that break it. Such a file is what was
 /// found of the code, or of the contract, not the code a record was
 /// verified against, so it is never watched, whatever `paths` say: a
 /// check would else make its own records stale by writing them, and
 /// committing them would make them stale again. Nor is a run that is
 /// gone: who wrote it cannot be told, and what it showed went with it.
 pub(super) fn written_by_cox(top: &Path, file: &str) -> bool {
+    if is_val_run(file) {
+        return true;
+    }
     match within_home(file) {
         Some((_, None, name)) => name == EVIDENCE,
         Some((_, Some(MODEL), VALS)) => true,

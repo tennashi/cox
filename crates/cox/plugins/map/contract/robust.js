@@ -10,6 +10,7 @@ import { coded } from "./figure.js";
 import { gap } from "./links.js";
 import { against, recordOf, resultOf } from "./model.js";
 import { toScene } from "./state.js";
+import { calledOf, takenIn, walkOf } from "./walk.js";
 import { caughtOf, foundOf, statusOf } from "./words.js";
 
 const SIDES = {
@@ -19,12 +20,14 @@ const SIDES = {
 };
 const sideOf = (tone) => (tone === "ok" || tone === "bad" ? tone : "none");
 
-// The run the model found that breaks the property: at each step, the
-// variables it changed.
+// The run the model found that breaks the property: the first state,
+// then each action taken, with what it picked and the variables it
+// changed.
 function broke({ id, found }) {
-  if (!found?.steps?.length) return null;
-  const changed = (step, at) => Object.entries(step).filter(([name, is]) => found.steps[at - 1]?.[name] !== is);
-  return fold(`found-${id}`, ["違反に至る手順", " ", h("small", `${found.steps.length} 手順`)], h("ol.found", found.steps.map((step, at) => h("li", changed(step, at).map(([name, is]) => h("code", h("b", name), ` = ${is}`))))));
+  const walk = walkOf(found);
+  if (!walk.length) return null;
+  const step = (one) => h("li", h(one.action ? "b.act" : "b.act.unnamed", calledOf(one)), one.changes.map(([name, is]) => h("code", h("b", name), ` = ${is}`)));
+  return fold(`found-${id}`, ["違反に至る手順", " ", h("small", `${takenIn(walk)} 手順`)], h("ol.found", { start: 0 }, walk.map(step)));
 }
 
 const JUDGED = { conformant: "ok", non_conformant: "bad" };

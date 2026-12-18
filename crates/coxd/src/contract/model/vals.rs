@@ -3,18 +3,24 @@
 //! contract's folder: a line for each, which is of the specification as
 //! it was then.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::japanese::Phrase;
-use crate::pattern::Tried;
-use crate::shelf::MODEL;
+use crate::pattern::{Step, Tried};
+use crate::shelf::{CONTRACTS, MODEL};
 
 /// The file's name. It is no trace, and ends as none does.
 pub(crate) const FILE: &str = "vals.jsonl";
+/// The folder, in the contract's folder `model`, of the runs that break
+/// a `val`, each as Quint wrote it. They are in a folder of their own,
+/// as `model` itself holds the traces of a pattern's model, by their
+/// names.
+pub(crate) const RUNS: &str = "itf";
+/// What the name of a file there ends with.
+pub(crate) const RUN: &str = ".itf.json";
 
 /// What was found of a `val`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -24,12 +30,23 @@ pub(crate) struct Ran {
     pub of: String,
     pub breaks: bool,
     pub tried: Tried,
-    /// A run that breaks it: in each step, the variables that changed.
+    /// A run that breaks it, its first state too. A line whose steps
+    /// are not these is of a Cox before, and does not read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<BTreeMap<String, String>>,
+    pub steps: Vec<Step>,
+    /// That run as Quint wrote it, by its file's name in [`RUNS`]
+    /// without [`RUN`], for what plays it in the code to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub itf: Option<String>,
 }
 
 impl Ran {
+    /// What the run of `main` that breaks `val` is kept as (see
+    /// [`Ran::itf`]).
+    pub fn kept_as(main: &str, val: &str) -> String {
+        format!("{main}.{val}")
+    }
+
     /// The sum of the specification of `files`, each its name and its
     /// text, run as `main`: another once any of them changes.
     pub fn sum(files: &[(String, String)], main: &str) -> String {
@@ -63,8 +80,9 @@ pub struct Found {
         serialize_with = "Phrase::any_for_the_page"
     )]
     pub tried: Option<Phrase>,
+    /// The run that breaks it, its first state too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<BTreeMap<String, String>>,
+    pub steps: Vec<Step>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -81,6 +99,18 @@ pub enum Is {
 /// The file of the contract's folder `home`.
 pub(crate) fn file_of(home: &Path) -> PathBuf {
     home.join(MODEL).join(FILE)
+}
+
+/// Whether `file`, from the folder that holds the contracts, is a run
+/// kept in a contract's [`RUNS`].
+pub(crate) fn is_run(file: &str) -> bool {
+    let parts: Vec<&str> = file.split('/').collect();
+    matches!(parts.as_slice(), [CONTRACTS, _, MODEL, RUNS, name] if name.ends_with(RUN))
+}
+
+/// The folder of the runs, in the contract's folder `home`.
+pub(crate) fn runs_of(home: &Path) -> PathBuf {
+    home.join(MODEL).join(RUNS)
 }
 
 impl Vals {
@@ -131,5 +161,72 @@ mod tests {
         assert_eq!(Ran::sum(&one, "now"), before);
         let two = [one[0].clone(), file("lib/types.qnt", "")];
         assert_ne!(Ran::sum(&two, "now"), before);
+    }
+
+    /// The lines of `kept`, read from a contract's folder, as what is
+    /// known of the `val` each is of.
+    fn read_back(kept: &[serde_json::Value]) -> Vec<Found> {
+        let home = crate::testing::TempDir::new();
+        let lines: Vec<String> = kept.iter().map(ToString::to_string).collect();
+        let lines = lines.join("\n");
+        std::fs::create_dir_all(home.join(MODEL)).unwrap();
+        std::fs::write(file_of(&home), lines).unwrap();
+        let files = [("orders.qnt".to_owned(), "module now { }\n".to_owned())];
+        let vals = Vals::read(&home);
+        let found = kept.iter().map(|line| {
+            let val = line["val"].as_str().unwrap();
+            vals.of(val, "now", &files)
+        });
+        found.collect()
+    }
+
+    fn line(val: &str, breaks: bool, steps: serde_json::Value) -> serde_json::Value {
+        let files = [("orders.qnt".to_owned(), "module now { }\n".to_owned())];
+        let mut line = serde_json::json!({
+            "val": val, "of": Ran::sum(&files, "now"), "breaks": breaks,
+            "tried": { "runs": 10, "steps": 5 },
+        });
+        if steps != serde_json::Value::Null {
+            line["steps"] = steps;
+        }
+        line
+    }
+
+    #[test]
+    fn a_line_tells_the_action_of_each_step() {
+        use serde_json::json;
+        let steps = json!([
+            { "action": "init", "changes": { "seated": "Set()" } },
+            { "action": "seat", "picks": { "t": "2" }, "changes": { "seated": "Set(2)" } },
+            { "action": "" },
+        ]);
+        let found = read_back(&[line("one", true, steps.clone())]);
+        assert_eq!(found[0].is, Is::Breaks);
+        assert_eq!(serde_json::to_value(&found[0].steps).unwrap(), steps);
+        let said: Vec<String> = found[0].steps.iter().map(ToString::to_string).collect();
+        assert_eq!(said, ["init", "seat(t = 2)", "(unnamed)"]);
+    }
+
+    /// The steps were the variables that changed alone: such a line is
+    /// to be found again, and one beside it still counts.
+    #[test]
+    fn a_line_of_a_cox_before_is_as_if_the_val_was_not_run() {
+        use serde_json::json;
+        let before = json!([{ "seated": "Set()", "clock": "0" }, { "seated": "Set(2)" }, {}]);
+        let found = read_back(&[
+            line("one", true, before),
+            line("action", true, json!([{ "action": "Idle", "clock": "0" }])),
+            line("told", false, serde_json::Value::Null),
+        ]);
+        let is: Vec<Is> = found.iter().map(|found| found.is).collect();
+        assert_eq!(is, [Is::NotRun, Is::NotRun, Is::Holds]);
+    }
+
+    #[test]
+    fn a_run_is_known_by_its_place_in_the_contracts_folder() {
+        assert!(is_run("contracts/orders/model/itf/now.one.itf.json"));
+        assert!(!is_run("contracts/orders/model/itf/notes.md"));
+        assert!(!is_run("contracts/orders/runs/itf/now.one.itf.json"));
+        assert!(!is_run("src/model/itf/now.one.itf.json"));
     }
 }

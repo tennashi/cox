@@ -356,6 +356,29 @@ fn a_run_quint_wrote_is_read_back_as_a_run_of_the_scenario_it_was_looked_for_in(
     }
 }
 
+/// With `--mbt`, Quint writes what it did among the variables of each
+/// state: a run is read by the specification's own.
+#[test]
+fn what_quint_did_in_each_step_changes_nothing_of_the_run_read_back() {
+    let declared = with(&[]);
+    let target = "no-duplicate-order.answer-lost-silent";
+    let mut with_actions: Value = serde_json::from_str(SILENT).unwrap();
+    let picks = json!({ "n": { "tag": "Some", "value": { "#bigint": "1" } } });
+    for state in with_actions["states"].as_array_mut().unwrap() {
+        state["mbt::actionTaken"] = json!("send");
+        state["mbt::nondetPicks"] = picks.clone();
+    }
+    let read = |itf: &str| read_back(&declared, target, Finds::Break, itf).unwrap();
+    assert_eq!(read(&with_actions.to_string()), read(SILENT));
+    let asked = super::model::asks(
+        super::model::Runs::INSTANCE,
+        "atMostOnce",
+        20,
+        "out.itf.json",
+    );
+    assert!(asked.contains(&"--mbt".to_owned()), "{asked:?}");
+}
+
 #[test]
 fn a_run_the_contracts_rules_do_not_make_is_refused() {
     let target = "no-duplicate-order.answer-lost-silent";

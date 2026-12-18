@@ -127,6 +127,7 @@ fn keep(project: &Project, text: &str) {
         breaks,
         tried: Tried { runs: 10, steps: 5 },
         steps: Vec::new(),
+        itf: None,
     };
     let all = [ran("oneOrder", true), ran("toldOnce", false)];
     let file = vals_of(&project.0.join("contracts/orders"));
@@ -254,6 +255,44 @@ fn what_quint_found_counts_until_the_specification_changes() {
     assert_eq!(found(&project), ["stale", "stale"]);
 }
 
+/// The page and `show_contract` are told the actions of the run that
+/// breaks a property, each with what it picked and what it changed.
+#[test]
+fn the_actions_of_a_run_that_breaks_a_property_are_told() {
+    let project = built(&said());
+    let steps = json!([
+        { "action": "init", "changes": { "orders": "Set()", "view": "Waiting" } },
+        { "action": "receive", "picks": { "id": "1" }, "changes": { "orders": "Set(1)" } },
+        { "action": "" },
+    ]);
+    let ran = ValRan {
+        val: "oneOrder".to_owned(),
+        of: ValRan::sum(&[("orders.qnt".to_owned(), SPEC.to_owned())], "now"),
+        breaks: true,
+        tried: Tried { runs: 10, steps: 5 },
+        steps: serde_json::from_value(steps.clone()).unwrap(),
+        itf: Some("now.oneOrder".to_owned()),
+    };
+    let file = vals_of(&project.0.join("contracts/orders"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, vals_written(&[ran])).unwrap();
+
+    let model = model_of(&project, "orders");
+    assert_eq!(model["properties"][0]["found"]["steps"], steps);
+    let contract = project.drawn("orders");
+    let broken = contract
+        .attention
+        .iter()
+        .find(|one| one.kind == Needs::Broken);
+    assert_eq!(
+        broken.unwrap().detail.as_deref(),
+        Some(
+            "one-order in 2 steps: receive → (unnamed). It is a run of the model, which shows \
+             nothing of the code."
+        )
+    );
+}
+
 /// `paths` may name the folder of contracts, where what Quint found is
 /// kept too.
 #[test]
@@ -268,6 +307,10 @@ fn what_quint_found_makes_no_evidence_stale() {
     assert!(super::super::fresh::written_by_cox(
         &project.0,
         "contracts/orders/model/vals.jsonl"
+    ));
+    assert!(super::super::fresh::written_by_cox(
+        &project.0,
+        "contracts/orders/model/itf/now.oneOrder.itf.json"
     ));
 }
 
@@ -388,6 +431,7 @@ fn what_quint_found_counts_until_a_file_it_imports_changes() {
         breaks,
         tried: Tried { runs: 10, steps: 5 },
         steps: Vec::new(),
+        itf: None,
     };
     let file = vals_of(&project.0.join("contracts/orders"));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
