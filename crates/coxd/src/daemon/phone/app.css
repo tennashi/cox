@@ -578,6 +578,10 @@ button.pulse-chip:active { background: var(--hover); }
 .cox-line, .note { font-size: 12px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .reports { display: grid; gap: 12px; }
 .report { display: grid; gap: 4px; min-width: 0; }
+/* What a chat reported is no wider than the report: a table or a block
+   of code in it scrolls sideways, as in a reply, rather than widen the
+   report's column, and the page with it. */
+.report > * { min-width: 0; }
 .report-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--dim); min-width: 0; }
 .report-head .name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-weight: 600; }
 .report-head .stands { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
