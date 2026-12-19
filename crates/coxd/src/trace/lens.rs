@@ -242,7 +242,9 @@ pub(super) fn read(text: &str) -> Result<Lens, Vec<String>> {
     }
     let binding = lens.contract.as_ref().and_then(|said| {
         for (place, said) in said.each() {
-            let (fact, party) = said.of();
+            let Some((fact, party)) = said.of() else {
+                continue;
+            };
             let believes = |actor: &Actor| actor.id == party && actor.believes.contains_key(fact);
             if facts.contains(&fact) && actors.contains(&party) && !lens.actors.iter().any(believes)
             {

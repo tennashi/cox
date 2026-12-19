@@ -9,7 +9,9 @@
 //! a round trip. What is no cell of the contract is a finding, which
 //! makes the whole inconclusive and reaches no record: nothing is
 //! conformant unless a decided cell was seen to lead where it says. A
-//! run says itself when its requests are not to be judged ([`Judges`]).
+//! run says itself when its requests are not to be judged ([`Judges`]),
+//! and a binding with no state and no view has no request to judge: of
+//! such a run, only what is given of invariants is judged.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +19,7 @@ use super::recovery::Via;
 use super::table::{Decision, EventIx, Item, Kind, Situation, StateIx, Table, ViewIx};
 use crate::trace::{
     Believed, Binding, Carried, CheckSaid as Said, Clock, Exercise, Finding, FindingIs, GivenFrom,
-    GivenJudged, Judged, Judges, Lost, Observed, Ruled, Telling, Timed, WayJudged,
+    GivenJudged, Judged, Judges, Lost, Observed, Ruled, Telling, Timed, Viewed, WayJudged,
 };
 
 /// What a model checker found of one of the contract's invariants, as
@@ -86,7 +88,24 @@ impl<'b> Resolved<'b> {
     fn of(table: &Table, binding: &'b Binding, given: &[Given]) -> Result<Self, Unfit> {
         let mut unfit = Unfit::default();
         let mut resolved = Self::words(table, binding, &mut unfit.binding);
-        resolved.events(table, binding, &mut unfit.binding);
+        let place = &binding.place;
+        let tabled = !(table.states.is_empty()
+            && table.views.is_empty()
+            && table.events.is_empty()
+            && table.rules.is_empty());
+        match &binding.viewed {
+            None if tabled => unfit.binding.push(format!(
+                "{place}: it says no `state` and no `view`, and the contract has a table of \
+                 states, views, events and rules, which judges each request of a party: say \
+                 `state.fact` and `view.of`"
+            )),
+            None if !binding.events.is_empty() => unfit.binding.push(format!(
+                "{place}.events: it says no `state` and no `view`, so no request is judged, and \
+                 the contract has no event: leave `events` out, and name the invariants the \
+                 trace's own verdict is of in `verdict_for`"
+            )),
+            _ => resolved.events(table, binding, &mut unfit.binding),
+        }
         resolved.invariants(table, binding, given, &mut unfit);
         if unfit == Unfit::default() {
             Ok(resolved)
@@ -99,6 +118,9 @@ impl<'b> Resolved<'b> {
     /// contract it names.
     fn words(table: &Table, binding: &'b Binding, problems: &mut Vec<String>) -> Self {
         let place = &binding.place;
+        let (said_state, said_view) = (binding.viewed.as_ref())
+            .map(|viewed| (&viewed.state, &viewed.view))
+            .unzip();
         let mut state = |place: String, id: &str| {
             let found = table.states.iter().position(|state| state.id == id);
             if found.is_none() {
@@ -109,15 +131,12 @@ impl<'b> Resolved<'b> {
             }
             found.map(StateIx)
         };
-        let state_none = binding
-            .state
-            .none
-            .as_deref()
+        let state_none = said_state
+            .and_then(|said| said.none.as_deref())
             .and_then(|id| state(format!("{place}.state.none"), id));
-        let states = binding
-            .state
-            .values
-            .iter()
+        let states = said_state
+            .into_iter()
+            .flat_map(|said| &said.values)
             .filter_map(|(word, id)| {
                 let at = format!("{place}.state.values.{word}");
                 Some((word.as_str(), state(at, id)?))
@@ -133,20 +152,15 @@ impl<'b> Resolved<'b> {
             }
             found.map(ViewIx)
         };
-        let view_none = binding
-            .view
-            .none
-            .as_deref()
+        let view_none = said_view
+            .and_then(|said| said.none.as_deref())
             .and_then(|id| view(format!("{place}.view.none"), id));
-        let view_unknown = binding
-            .view
-            .unknown
-            .as_deref()
+        let view_unknown = said_view
+            .and_then(|said| said.unknown.as_deref())
             .and_then(|id| view(format!("{place}.view.unknown"), id));
-        let views = binding
-            .view
-            .values
-            .iter()
+        let views = said_view
+            .into_iter()
+            .flat_map(|said| &said.values)
             .filter_map(|(word, id)| {
                 let at = format!("{place}.view.values.{word}");
                 Some((word.as_str(), view(at, id)?))
@@ -263,6 +277,72 @@ impl<'b> Resolved<'b> {
         }
         self.invariants.sort_by_key(|(at, _)| *at);
     }
+
+    /// What is said of each invariant: as given, or as the trace's own
+    /// verdict has it.
+    fn given(&self, table: &Table, seen: &Observed) -> Vec<GivenJudged> {
+        let status = seen
+            .status
+            .as_ref()
+            .map_or_else(String::new, |status| format!(" (#meta.status: {status})"));
+        self.invariants
+            .iter()
+            .filter_map(|(invariant, from)| {
+                let id = &table.invariants[*invariant].id;
+                // Of several bindings, the verdict's reason may be any
+                // binding's, so it names the invariant; one binding's says
+                // it as it always did.
+                let (is, at, says) = match from {
+                    GivenFrom::Holds if seen.several => (
+                        Judged::Conformant,
+                        None,
+                        format!("{id} holds, as given{status}."),
+                    ),
+                    GivenFrom::Holds => (
+                        Judged::Conformant,
+                        None,
+                        format!("Holds, as given{status}."),
+                    ),
+                    GivenFrom::Violates if seen.several => (
+                        Judged::NonConformant,
+                        None,
+                        format!("{id} is violated, as given{status}."),
+                    ),
+                    GivenFrom::Violates => (
+                        Judged::NonConformant,
+                        None,
+                        format!("Violated, as given{status}."),
+                    ),
+                    GivenFrom::Verdict if matches!(seen.judges, Judges::Each(_)) => {
+                        let Judges::Each(each) = &seen.judges else {
+                            return None;
+                        };
+                        let own = each.iter().find(|own| own.invariant == *id)?;
+                        (own.is, own.at, own.reason.clone())
+                    }
+                    GivenFrom::Verdict => {
+                        let verdict = seen.verdict.as_ref()?;
+                        let says = format!("The trace's own verdict: {}", verdict.reason);
+                        (verdict.is, verdict.at, says)
+                    }
+                };
+                let of = match from {
+                    GivenFrom::Holds | GivenFrom::Violates => {
+                        Some(table.invariants[*invariant].says.clone())
+                    }
+                    GivenFrom::Verdict => None,
+                };
+                Some(GivenJudged {
+                    invariant: id.clone(),
+                    is,
+                    from: *from,
+                    at,
+                    says,
+                    of,
+                })
+            })
+            .collect()
+    }
 }
 
 fn kind_word(kind: Kind) -> &'static str {
@@ -289,17 +369,41 @@ type Placed = Result<Situation, String>;
 /// When the binding's words, or what is `given`, are not the contract's.
 pub(super) fn judge(table: &Table, seen: &Observed, given: &[Given]) -> Result<Walk, Unfit> {
     let bound = Resolved::of(table, &seen.binding, given)?;
-    let mut walking = Walking::start(table, &bound, seen);
-    match &seen.judges {
-        Judges::Requests => {
+    let given = bound.given(table, seen);
+    let walked = match (&seen.judges, &seen.binding.viewed) {
+        (Judges::Requests, Some(of)) => {
+            let mut walking = Walking::start(table, &bound, seen, of);
             for n in 1..seen.steps.len() {
                 walking.step(n);
             }
             walking.end();
+            walking.asked_nothing(&given);
+            walking.walked()
         }
-        Judges::Each(_) => {}
-    }
-    Ok(walking.done())
+        (Judges::Requests, None) if given.is_empty() => Walked {
+            findings: vec![Finding {
+                at: None,
+                is: FindingIs::Nothing,
+                cell: None,
+                says: format!(
+                    "{} says no `state` and no `view`, and nothing is given of an invariant: \
+                     nothing of the contract is judged in the trace",
+                    seen.binding.place
+                ),
+            }],
+            ..Walked::default()
+        },
+        (Judges::Requests, None) | (Judges::Each(_), _) => Walked::default(),
+    };
+    Ok(walked.folded(table, given))
+}
+
+/// What walking a run's requests found.
+#[derive(Default)]
+struct Walked {
+    exercises: Vec<Exercise>,
+    ways: Vec<WayJudged>,
+    findings: Vec<Finding>,
 }
 
 /// The asking party's request, as the walk has it.
@@ -348,6 +452,8 @@ struct Walking<'w> {
     table: &'w Table,
     bound: &'w Resolved<'w>,
     seen: &'w Observed,
+    /// Whose view of which fact the run is walked by.
+    of: &'w Viewed,
     /// Where the run stands at each step: the state, and the party's
     /// last view that was not pending.
     placed: Vec<Placed>,
@@ -361,14 +467,19 @@ struct Walking<'w> {
 }
 
 impl<'w> Walking<'w> {
-    fn start(table: &'w Table, bound: &'w Resolved<'w>, seen: &'w Observed) -> Self {
+    fn start(
+        table: &'w Table,
+        bound: &'w Resolved<'w>,
+        seen: &'w Observed,
+        of: &'w Viewed,
+    ) -> Self {
         let mut view: Result<ViewIx, String> =
             Err("the party's belief is pending from the start".to_owned());
         let placed = seen
             .steps
             .iter()
             .map(|step| {
-                let words = &seen.binding;
+                let words = of;
                 let state = match &step.truth {
                     None => bound.state_none.ok_or_else(|| {
                         format!(
@@ -428,6 +539,7 @@ impl<'w> Walking<'w> {
             table,
             bound,
             seen,
+            of,
             placed,
             asking: Asking::Idle,
             stay: None,
@@ -441,7 +553,7 @@ impl<'w> Walking<'w> {
     }
 
     fn party(&self) -> &'w str {
-        &self.seen.binding.party
+        &self.of.party
     }
 
     fn label(&self, n: usize) -> &'w str {
@@ -569,7 +681,7 @@ impl<'w> Walking<'w> {
     /// A change at the step `n` that no request of the party explains.
     fn unexplained(&mut self, n: usize) {
         let (step, before) = (&self.seen.steps[n], &self.seen.steps[n - 1]);
-        let words = &self.seen.binding;
+        let words = self.of;
         let party = self.party();
         let what = if self.moved(n) {
             format!(
@@ -633,7 +745,7 @@ impl<'w> Walking<'w> {
                      in may be either",
                     step.label,
                     self.label(with),
-                    seen.binding.fact
+                    self.of.fact
                 ),
             ))
         } else {
@@ -810,7 +922,7 @@ impl<'w> Walking<'w> {
             ));
         }
         request.other.as_ref().map(|(other, at)| {
-            let fact = &self.seen.binding.fact;
+            let fact = &self.of.fact;
             let bound = (self.seen.fellows.iter()).find(|(fellow, _)| fellow == other);
             let says = match bound {
                 Some((_, place)) => format!(
@@ -1206,74 +1318,6 @@ impl<'w> Walking<'w> {
         }
     }
 
-    /// What is said of each invariant: as given, or as the trace's own
-    /// verdict has it.
-    fn given(&self) -> Vec<GivenJudged> {
-        let seen = self.seen;
-        let status = seen
-            .status
-            .as_ref()
-            .map_or_else(String::new, |status| format!(" (#meta.status: {status})"));
-        self.bound
-            .invariants
-            .iter()
-            .filter_map(|(invariant, from)| {
-                let id = &self.table.invariants[*invariant].id;
-                // Of several bindings, the verdict's reason may be any
-                // binding's, so it names the invariant; one binding's says
-                // it as it always did.
-                let (is, at, says) = match from {
-                    GivenFrom::Holds if seen.several => (
-                        Judged::Conformant,
-                        None,
-                        format!("{id} holds, as given{status}."),
-                    ),
-                    GivenFrom::Holds => (
-                        Judged::Conformant,
-                        None,
-                        format!("Holds, as given{status}."),
-                    ),
-                    GivenFrom::Violates if seen.several => (
-                        Judged::NonConformant,
-                        None,
-                        format!("{id} is violated, as given{status}."),
-                    ),
-                    GivenFrom::Violates => (
-                        Judged::NonConformant,
-                        None,
-                        format!("Violated, as given{status}."),
-                    ),
-                    GivenFrom::Verdict if matches!(seen.judges, Judges::Each(_)) => {
-                        let Judges::Each(each) = &seen.judges else {
-                            return None;
-                        };
-                        let own = each.iter().find(|own| own.invariant == *id)?;
-                        (own.is, own.at, own.reason.clone())
-                    }
-                    GivenFrom::Verdict => {
-                        let verdict = seen.verdict.as_ref()?;
-                        let says = format!("The trace's own verdict: {}", verdict.reason);
-                        (verdict.is, verdict.at, says)
-                    }
-                };
-                let of = match from {
-                    GivenFrom::Holds | GivenFrom::Violates => {
-                        Some(self.table.invariants[*invariant].says.clone())
-                    }
-                    GivenFrom::Verdict => None,
-                };
-                Some(GivenJudged {
-                    invariant: id.clone(),
-                    is,
-                    from: *from,
-                    at,
-                    says,
-                    of,
-                })
-            })
-            .collect()
-    }
-
     /// Finds that nothing of the contract happened, when no request was
     /// sent and nothing else says so.
     fn asked_nothing(&mut self, given: &[GivenJudged]) {
@@ -1305,11 +1349,18 @@ impl<'w> Walking<'w> {
         }
     }
 
+    fn walked(self) -> Walked {
+        Walked {
+            exercises: self.exercises,
+            ways: self.ways,
+            findings: self.findings,
+        }
+    }
+}
+
+impl Walked {
     /// The folds: one verdict a target, and the whole trace's.
-    fn done(mut self) -> Walk {
-        let given = self.given();
-        self.asked_nothing(&given);
-        let table = self.table;
+    fn folded(self, table: &Table, given: Vec<GivenJudged>) -> Walk {
         let exercises = self
             .exercises
             .iter()

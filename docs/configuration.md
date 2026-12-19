@@ -1765,6 +1765,17 @@ A binding that names a fact or an actor the trace does not have, or a
 state, a view or an event the contract does not have, is a problem. The check is refused, with every
 problem and how a binding is written, and nothing is written.
 
+A contract of invariants alone has no table of states, views, events
+and rules. Its binding says no `state`, no `view` and no `events`:
+
+```json
+"contract": { "name": "place-order", "verdict_for": ["no-duplicate-order"] }
+```
+
+No request is judged then. The trace's own `verdict` is the verdict of
+each invariant that `verdict_for` names. A binding says `state` and
+`view` both, or neither, and a contract that has a table takes both.
+
 What is judged is a request of the asking party, not a step. A request
 runs from the step the party sends at to the step it learns at how it
 went: it receives the answer, or it times out. The check takes the

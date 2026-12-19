@@ -62,8 +62,8 @@ wrote contracts/order/runs/two-clients.check.json
         .map(|through| {
             (
                 through.contract.clone(),
-                through.fact.as_str(),
-                through.party.as_str(),
+                through.fact.as_deref().unwrap_or_default(),
+                through.party.as_deref().unwrap_or_default(),
                 through.verdict.is,
                 through.exercises[0].steps,
             )
@@ -186,8 +186,8 @@ fn the_page_is_told_each_binding_of_a_check_of_two_clients_and_whose_each_findin
         .map(|of| {
             (
                 of.who.as_str(),
-                of.party.as_str(),
-                of.fact.as_str(),
+                of.party.as_deref().unwrap_or_default(),
+                of.fact.as_deref().unwrap_or_default(),
                 of.contract.as_str(),
                 of.is,
                 of.at,
@@ -262,7 +262,12 @@ fn a_history_of_two_clients_is_taken_in_and_checked_for_each() {
     let parties: Vec<_> = check
         .bindings
         .iter()
-        .map(|through| (through.party.as_str(), through.exercises[0].steps))
+        .map(|through| {
+            (
+                through.party.as_deref().unwrap_or_default(),
+                through.exercises[0].steps,
+            )
+        })
         .collect();
     assert_eq!(parties, [("client-a", [1, 3]), ("client-b", [4, 6])]);
     assert_eq!(
@@ -863,7 +868,11 @@ wrote contracts/order/runs/one-client-two-keys.check.json
     let through: Vec<_> = (check.bindings.iter())
         .map(|through| {
             let steps: Vec<_> = through.exercises.iter().map(|e| e.steps).collect();
-            (through.fact.as_str(), steps, through.findings.len())
+            (
+                through.fact.as_deref().unwrap_or_default(),
+                steps,
+                through.findings.len(),
+            )
         })
         .collect();
     assert_eq!(
@@ -921,7 +930,7 @@ fn a_step_of_a_party_bound_twice_that_no_binding_names_is_a_finding_of_each() {
         .map(|through| {
             let says = through.findings.iter().map(|f| f.says.as_str());
             (
-                through.fact.as_str(),
+                through.fact.as_deref().unwrap_or_default(),
                 through.verdict.is,
                 says.collect::<Vec<_>>(),
             )

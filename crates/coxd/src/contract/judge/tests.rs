@@ -22,14 +22,16 @@ fn binding() -> Binding {
     Binding {
         place: "contract".to_owned(),
         contract: "order".to_owned(),
-        fact: "order".to_owned(),
-        party: "client".to_owned(),
-        state: Words::default(),
-        view: ViewWords {
-            none: Some("none".to_owned()),
-            unknown: Some("unknown".to_owned()),
-            ..ViewWords::default()
-        },
+        viewed: Some(Viewed {
+            fact: "order".to_owned(),
+            party: "client".to_owned(),
+            state: Words::default(),
+            view: ViewWords {
+                none: Some("none".to_owned()),
+                unknown: Some("unknown".to_owned()),
+                ..ViewWords::default()
+            },
+        }),
         events: vec![
             ("place".to_owned(), does(&["clientSend", "POST /orders"])),
             ("retry".to_owned(), does(&["clientRetry", "retry *"])),
@@ -655,7 +657,7 @@ fn a_truth_the_binding_has_no_word_for_is_unmapped() {
 #[test]
 fn the_bindings_words_map_truths_and_beliefs_to_states_and_views() {
     let mut run = Run::start("absent");
-    let words = &mut run.seen.binding;
+    let words = run.seen.binding.viewed.as_mut().unwrap();
     words.state.none = Some("absent".to_owned());
     let state = ("o1 stored".to_owned(), "placed".to_owned());
     words.state.values.extend([state]);
@@ -1361,7 +1363,7 @@ fn what_is_given_that_does_not_fit_the_contract_is_refused() {
 #[test]
 fn a_binding_whose_words_are_not_the_contracts_is_refused_with_where_each_is() {
     let mut run = Run::start("absent");
-    let words = &mut run.seen.binding;
+    let words = run.seen.binding.viewed.as_mut().unwrap();
     words.state.none = Some("gone".to_owned());
     words
         .state
@@ -1373,14 +1375,17 @@ fn a_binding_whose_words_are_not_the_contracts_is_refused_with_where_each_is() {
         .view
         .values
         .insert("shown".to_owned(), "seen".to_owned());
-    words.events = vec![
+    run.seen.binding.events = vec![
         ("place".to_owned(), Telling::Loses(Lost::Request)),
         ("ship".to_owned(), Telling::Does(vec!["ship".to_owned()])),
         ("lost-answer".to_owned(), Telling::Loses(Lost::Answer)),
         ("lost-request".to_owned(), Telling::Loses(Lost::Answer)),
     ];
-    words.verdict_for = vec!["place-new".to_owned(), "one-order-per-key".to_owned()];
-    words.verdict_for.push("one-order-per-key".to_owned());
+    run.seen.binding.verdict_for = vec!["place-new".to_owned(), "one-order-per-key".to_owned()];
+    run.seen
+        .binding
+        .verdict_for
+        .push("one-order-per-key".to_owned());
     let unfit = run.judged_with(&[]).unwrap_err();
 
     assert_eq!(unfit.asked, [] as [&str; 0]);
