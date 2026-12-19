@@ -104,7 +104,9 @@
 //! megabytes of JSON, it packs with gzip for a browser that reads it so
 //! (see [`packed`]): over the tailnet, the phone waits for each byte. The
 //! stream of events it packs too, event by event, each sent whole as it
-//! is told.
+//! is told. The page's files it tags by what they hold, so that a phone
+//! that holds one as it is, is answered that and no more (see
+//! [`tagged`]).
 //!
 //! The page asks, too, to be told of the chats that need the human while
 //! they are away from the Mac, with Web Push (see [`super::push`]): it
@@ -139,6 +141,7 @@ use http_body::Frame;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use sha2::{Digest as _, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -811,7 +814,8 @@ impl Page {
             };
         }
         if path == "/theme.css" {
-            return answer(StatusCode::OK, "text/css; charset=utf-8", theme::css());
+            let look = answer(StatusCode::OK, "text/css; charset=utf-8", theme::css());
+            return tagged(request.headers(), look);
         }
         if let Some(file) = path.strip_prefix("/media/") {
             return media(file, request.headers().get(header::RANGE));
@@ -823,7 +827,7 @@ impl Page {
             return moved(request.uri().query());
         }
         if let Some(file) = path.strip_prefix("/map/") {
-            return framed_page(crate::map::PAGE, file);
+            return tagged(request.headers(), framed_page(crate::map::PAGE, file));
         }
         match FILES.iter().find(|(at, _, _)| *at == path) {
             Some((at, kind, text)) if *at == "/" => {
@@ -836,10 +840,11 @@ impl Page {
                 } else {
                     answer(StatusCode::OK, kind, *text)
                 };
+                response = tagged(request.headers(), response);
                 self.frame_relayed(request.headers(), &mut response);
                 response
             }
-            Some((_, kind, text)) => answer(StatusCode::OK, kind, *text),
+            Some((_, kind, text)) => tagged(request.headers(), answer(StatusCode::OK, kind, *text)),
             None => answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
         }
     }
@@ -2215,6 +2220,39 @@ fn answer(status: StatusCode, kind: &'static str, text: impl Into<Bytes>) -> Res
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(PAGE_POLICY),
     );
+    response
+}
+
+/// `response` with a tag of what it holds, when it is a file whole; or,
+/// for a phone that `asked` for it holding what has that tag, the word
+/// that what it holds is as it is, with nothing else. The page's files
+/// are asked for each time the page starts, since coxd may be another by
+/// then, and change only as coxd does.
+///
+/// The tag is a weak one: the same file packed with gzip goes by it too.
+fn tagged(asked: &header::HeaderMap, mut response: Response<Body>) -> Response<Body> {
+    let Body::Whole(Some(holds)) = response.body() else {
+        return response;
+    };
+    if response.status() != StatusCode::OK {
+        return response;
+    }
+    let sum = format!("{:x}", Sha256::digest(holds));
+    let tag = format!("\"{}\"", &sum[..16]);
+    let held = asked
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|tags| tags.to_str().ok())
+        .flat_map(|tags| tags.split(','))
+        .map(str::trim)
+        .any(|one| one == "*" || one.strip_prefix("W/").unwrap_or(one) == tag);
+    if let Ok(tag) = HeaderValue::from_str(&format!("W/{tag}")) {
+        response.headers_mut().insert(header::ETAG, tag);
+    }
+    if held {
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        *response.body_mut() = Body::Whole(None);
+    }
     response
 }
 
@@ -4923,6 +4961,85 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the phone is told in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_phone_that_holds_a_file_of_the_page_as_it_is_is_not_sent_it_again() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str, with: &str| {
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     {with}Connection: close\r\n\r\n"
+                )
+            };
+            let tag_of = |head: &str| {
+                let (_, tag) = head.split_once("etag: ").expect("the answer has a tag");
+                tag.lines().next().unwrap().to_owned()
+            };
+            let gzip = "Accept-Encoding: gzip, deflate, br\r\n";
+            let (_, canvas) = crate::map::PAGE
+                .iter()
+                .find(|(file, _)| *file == "canvas.js")
+                .unwrap();
+            let look = theme::css().into_bytes();
+            let files: [(&str, &[u8]); 5] = [
+                ("/", FILES[0].2.as_bytes()),
+                ("/app.js", include_bytes!("phone/app.js")),
+                ("/app.css", include_bytes!("phone/app.css")),
+                ("/theme.css", &look),
+                ("/map/canvas.js", canvas),
+            ];
+            let mut tags = BTreeSet::new();
+            for (path, file) in files {
+                let (head, body) = ask_bytes(port, &get(path, "")).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+                assert!(head.contains("cache-control: no-cache"), "{path}: {head}");
+                assert_eq!(body, file, "{path}");
+                let tag = tag_of(&head);
+                assert!(tag.starts_with("W/\""), "{path}: {tag}");
+
+                // The phone holds it as it is, packed or not, alone or
+                // among other tags, and whichever way it writes the tag.
+                let strong = tag.trim_start_matches("W/");
+                for held in [
+                    format!("If-None-Match: {tag}\r\n"),
+                    format!("If-None-Match: {strong}\r\n"),
+                    format!("If-None-Match: \"other\", {tag}\r\n"),
+                    format!("If-None-Match: {tag}\r\n{gzip}"),
+                ] {
+                    let (head, body) = ask_bytes(port, &get(path, &held)).await;
+                    assert!(head.starts_with("HTTP/1.1 304"), "{path}, {held}: {head}");
+                    assert_eq!(tag_of(&head), tag, "{path}, {held}");
+                    assert!(head.contains("cache-control: no-cache"), "{path}: {head}");
+                    assert!(!head.contains("content-encoding"), "{path}: {head}");
+                    assert!(body.is_empty(), "{path}, {held}: {} bytes", body.len());
+                }
+
+                // It holds another, as of a coxd before this one.
+                let other = "If-None-Match: W/\"0123456789abcdef\"\r\n";
+                let (head, body) = ask_bytes(port, &get(path, other)).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+                assert_eq!(tag_of(&head), tag, "{path}");
+                assert_eq!(body, file, "{path}");
+
+                // Packed, it goes by the same tag.
+                let (head, _) = ask_bytes(port, &get(path, gzip)).await;
+                assert!(head.contains("content-encoding: gzip"), "{path}: {head}");
+                assert_eq!(tag_of(&head), tag, "{path}");
+                tags.insert(tag);
+            }
+            assert_eq!(tags.len(), files.len(), "each file has a tag of its own");
+
+            // What is no file of the page has no tag.
+            let (head, _) = ask_bytes(port, &get("/nothing", "")).await;
+            assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+            assert!(!head.contains("etag"), "{head}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
     }
 
     #[tokio::test(flavor = "current_thread")]
