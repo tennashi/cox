@@ -102,7 +102,9 @@
 //!
 //! What coxd answers the phone as text, as the page's files and the map,
 //! megabytes of JSON, it packs with gzip for a browser that reads it so
-//! (see [`packed`]): over the tailnet, the phone waits for each byte.
+//! (see [`packed`]): over the tailnet, the phone waits for each byte. The
+//! stream of events it packs too, event by event, each sent whole as it
+//! is told.
 //!
 //! The page asks, too, to be told of the chats that need the human while
 //! they are away from the Mac, with Web Push (see [`super::push`]): it
@@ -1641,6 +1643,7 @@ impl Page {
             opened: false,
             holds,
             listed,
+            gzip: None,
             beat: tokio::time::interval(BEAT),
             id,
             internal: self.internal.clone(),
@@ -2241,8 +2244,23 @@ const PACKED_FROM: usize = 1024;
 /// [`accepts_gzip`]), when it is text whole, as a page's file or JSON:
 /// a map of megabytes, as Cox's own, is a tenth of itself packed, and
 /// the phone waits for each byte of it. A picture or a video, packed
-/// already, a part of one, and the stream of events go as they are.
+/// already, and a part of one go as they are. The stream of events is
+/// packed as it is told (see [`Events::sent`]): the list of chats and a
+/// conversation's first patch, hundreds of kilobytes each time a chat
+/// opens, are a fifth of themselves packed.
 async fn packed(mut response: Response<Body>) -> Response<Body> {
+    if response.status() == StatusCode::OK
+        && let Body::Events(events) = response.body_mut()
+    {
+        events.gzip = Some(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::default(),
+        ));
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        return response;
+    }
     let text = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -2338,6 +2356,8 @@ struct Events {
     /// The tag of the list of projects and chats the page holds, as it
     /// said as it came, or as it was last told here (see [`listed`]).
     listed: Option<String>,
+    /// What packs the stream with gzip, for a phone that reads it so.
+    gzip: Option<flate2::write::GzEncoder<Vec<u8>>>,
     beat: tokio::time::Interval,
     id: u64,
     internal: UnboundedSender<Internal>,
@@ -2350,16 +2370,36 @@ impl Events {
     fn poll(&mut self, context: &mut Context<'_>) -> Poll<Option<Bytes>> {
         while let Poll::Ready(told) = self.told.poll_recv(context) {
             let Some(told) = told else {
-                return Poll::Ready(None);
+                return Poll::Ready(self.ended());
             };
             if let Some(event) = self.told(told) {
                 return Poll::Ready(Some(event));
             }
         }
         if self.beat.poll_tick(context).is_ready() {
-            return Poll::Ready(Some(Bytes::from_static(b": beat\n\n")));
+            return Poll::Ready(Some(self.sent(b": beat\n\n")));
         }
         Poll::Pending
+    }
+
+    /// `event` as it goes to the phone: as it is, or packed with gzip, up
+    /// to its end, so that a phone that reads the stream so reads the
+    /// event whole as it comes, without waiting for the next.
+    fn sent(&mut self, event: &[u8]) -> Bytes {
+        use std::io::Write as _;
+        let Some(gzip) = &mut self.gzip else {
+            return Bytes::copy_from_slice(event);
+        };
+        // What it writes to holds whatever is written.
+        let _ = gzip.write_all(event).and_then(|()| gzip.flush());
+        Bytes::from(std::mem::take(gzip.get_mut()))
+    }
+
+    /// What ends the stream, once: the end of what gzip packed, if it
+    /// packed it.
+    fn ended(&mut self) -> Option<Bytes> {
+        let end = self.gzip.take()?.finish().ok()?;
+        Some(Bytes::from(end))
     }
 
     /// `told` as a server-sent event, a line of JSON, recording what
@@ -2398,10 +2438,11 @@ impl Events {
             tracing::error!("the phone cannot be told: {error}");
             "null".to_owned()
         });
-        let bytes = Bytes::from(format!("data: {json}\n\n"));
+        let event = format!("data: {json}\n\n");
         self.telemetry.amount(Histogram::SseQueue, waiting, &[]);
         self.telemetry
             .seconds(Histogram::SseEncodeDuration, since, &[kind]);
+        let bytes = self.sent(event.as_bytes());
         self.telemetry
             .amount(Histogram::SseEventSize, bytes.len(), &[kind]);
         Some(bytes)
@@ -4723,6 +4764,165 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
+    }
+
+    /// What a stream of events holds, as a phone reads it off `stream`
+    /// after the answer's head: the chunks it is sent in, put together,
+    /// and unpacked as they come when the stream is gzip.
+    struct Followed {
+        stream: tokio::net::TcpStream,
+        /// What came and is not yet read as a chunk.
+        came: Vec<u8>,
+        /// What unpacks the chunks, if the stream is packed, and what
+        /// the chunks held.
+        held: Result<flate2::write::GzDecoder<Vec<u8>>, Vec<u8>>,
+    }
+
+    impl Followed {
+        /// Asks `port` for `request`, and reads the head of the answer.
+        async fn asked(port: u16, request: &str) -> (String, Self) {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut came = Vec::new();
+            let end = loop {
+                if let Some(end) = came.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                    break end;
+                }
+                let mut chunk = [0_u8; 4096];
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert_ne!(read, 0, "the answer has a head");
+                came.extend_from_slice(&chunk[..read]);
+            };
+            let top = String::from_utf8_lossy(&came[..end]).into_owned();
+            let held = if top.contains("content-encoding: gzip") {
+                Ok(flate2::write::GzDecoder::new(Vec::new()))
+            } else {
+                Err(Vec::new())
+            };
+            let came = came.split_off(end + 4);
+            (top, Self { stream, came, held })
+        }
+
+        /// The chunks that came whole, taken out of what came.
+        fn chunks(&mut self) -> Vec<u8> {
+            let mut whole = Vec::new();
+            loop {
+                let Some(line) = self.came.windows(2).position(|bytes| bytes == b"\r\n") else {
+                    return whole;
+                };
+                let size = std::str::from_utf8(&self.came[..line]).unwrap();
+                let size = usize::from_str_radix(size, 16).unwrap();
+                let end = line + 2 + size + 2;
+                if self.came.len() < end {
+                    return whole;
+                }
+                whole.extend_from_slice(&self.came[line + 2..end - 2]);
+                self.came.drain(..end);
+            }
+        }
+
+        /// What the stream told so far, as text.
+        fn told(&mut self) -> String {
+            use std::io::Write as _;
+            let chunks = self.chunks();
+            let told = match &mut self.held {
+                Ok(gzip) => {
+                    gzip.write_all(&chunks).expect("it is gzip");
+                    gzip.flush().expect("it is gzip");
+                    gzip.get_ref()
+                }
+                Err(plain) => {
+                    plain.extend_from_slice(&chunks);
+                    plain
+                }
+            };
+            String::from_utf8_lossy(told).into_owned()
+        }
+
+        /// Reads until the stream told `until`, and answers all it told.
+        async fn until(&mut self, until: &str) -> String {
+            use tokio::io::AsyncReadExt as _;
+            loop {
+                let told = self.told();
+                if told.contains(until) {
+                    return told;
+                }
+                let mut chunk = [0_u8; 4096];
+                let read = self.stream.read(&mut chunk).await.unwrap();
+                assert_ne!(read, 0, "the stream ended before {until}: {told}");
+                self.came.extend_from_slice(&chunk[..read]);
+            }
+        }
+
+        /// Reads to the end of the stream, and answers whether what
+        /// packed it, if anything did, ended whole.
+        async fn ended(mut self) -> bool {
+            use tokio::io::AsyncReadExt as _;
+            let mut rest = Vec::new();
+            self.stream.read_to_end(&mut rest).await.unwrap();
+            self.came.extend_from_slice(&rest);
+            self.told();
+            match self.held {
+                Ok(gzip) => gzip.finish().is_ok(),
+                Err(_) => true,
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn packs_the_events_one_by_one_for_a_phone_that_reads_gzip() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let get = |accepts: &str| {
+                format!(
+                    "GET /events HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     {accepts}Connection: close\r\n\r\n"
+                )
+            };
+            let listed =
+                r#"data: {"Listing":{"projects":[],"chats":[],"archived":[],"agents":{},"tag":""#;
+            let staged = "data: {\"Staged\":{}}\n\n";
+            for (accepts, packs) in [
+                ("Accept-Encoding: gzip, deflate, br\r\n", true),
+                ("Accept-Encoding: br, gzip;q=0\r\n", false),
+                ("", false),
+            ] {
+                let (top, mut stream) = Followed::asked(port, &get(accepts)).await;
+                assert!(top.starts_with("HTTP/1.1 200"), "{top}");
+                assert!(top.contains("content-type: text/event-stream"), "{top}");
+                assert_eq!(top.contains("content-encoding: gzip"), packs, "{top}");
+                assert_eq!(top.contains("vary: Accept-Encoding"), packs, "{top}");
+                let Some(Internal::View { phone, .. }) = heard.recv().await else {
+                    panic!("the phone did not come");
+                };
+                assert!(matches!(
+                    heard.recv().await,
+                    Some(Internal::ViewChat { key: None, .. })
+                ));
+
+                // Each event is read whole before the next is told: none
+                // waits in what packs the stream for more to come.
+                phone
+                    .send(FromDaemon::Listing(super::super::wire::Listing::default()))
+                    .unwrap();
+                let told = stream.until("\"}}\n\n").await;
+                assert!(told.starts_with(listed), "{accepts}: {told}");
+                phone.send(FromDaemon::Staged {}).unwrap();
+                let told = stream.until(staged).await;
+                assert!(told.ends_with(staged), "{accepts}: {told}");
+
+                drop(phone);
+                assert!(stream.ended().await, "{accepts}: what packed it is cut off");
+                assert!(matches!(heard.recv().await, Some(Internal::Unview { .. })));
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the phone is told in time");
     }
 
     #[tokio::test(flavor = "current_thread")]

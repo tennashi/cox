@@ -408,7 +408,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.phone.http.duration` | histogram | s | `route`, `status` | How long `coxd` took to have its answer to a request of the phone. For the stream of events, until the stream opened. |
 | `cox.phone.http.response.size` | histogram | By | `route`, `status` | The size of an answer to the phone, as sent. |
 | `cox.phone.ask.wait` | histogram | s | `ask` | How long a request of the phone waited for `coxd`'s main loop. |
-| `cox.phone.sse.event.size` | histogram | By | `kind` | The size of an event told to the phone. |
+| `cox.phone.sse.event.size` | histogram | By | `kind` | The size of an event told to the phone, as sent: packed with gzip for a phone that reads it so. |
 | `cox.phone.sse.encode.duration` | histogram | s | `kind` | How long `coxd` took to write an event for the phone as JSON. |
 | `cox.phone.sse.queue` | histogram | 1 | none | How many events waited behind the one `coxd` told the phone. |
 | `cox.daemon.hear.duration` | histogram | s | `event` | How long `coxd`'s main loop took over one thing it heard. |
