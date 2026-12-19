@@ -32,7 +32,10 @@
 //! asks for on `/entries` as the human reads back to them (see
 //! [`opened`]), and which a page that holds them already, as it follows
 //! the chat again, names on `/events` by the first it holds, `&from=<n>`,
-//! to be told from there.
+//! to be told from there. The conversation told first has a tag too, and
+//! a page that follows the chat again holding just that names it,
+//! `&held=<tag>`, to be told, in a word, that it holds it as it is (see
+//! [`first_told`]).
 //! What the human does on it, as sending a line or answering what the
 //! agent asks, it posts to `/act?kept=<number>`, a [`ToDaemon`] as JSON,
 //! as the window says it, which coxd does as the window's (see
@@ -106,7 +109,10 @@
 //! stream of events it packs too, event by event, each sent whole as it
 //! is told. The page's files it tags by what they hold, so that a phone
 //! that holds one as it is, is answered that and no more (see
-//! [`tagged`]).
+//! [`tagged`]). The page names its own files by those tags, as
+//! `/app.js?v=<tag>` (see [`versioned`]), and a file asked for by the tag
+//! it has is the phone's to keep without asking again: a start of the page
+//! then asks coxd for the page alone, and not once more for each file.
 //!
 //! The page asks, too, to be told of the chats that need the human while
 //! they are away from the Mac, with Web Push (see [`super::push`]): it
@@ -237,6 +243,60 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("../../assets/app-icon.svg"),
     ),
 ];
+
+/// The files the page names by the tag of what they hold, as
+/// `/app.js?v=<tag>`: all it asks for by itself as it starts. Not the
+/// page, which names them, nor the service worker, which the browser
+/// asks for by its path alone: a phone asks for those two each time.
+const VERSIONED: &[&str] = &[
+    "/theme.css",
+    "/app.css",
+    "/habits.css",
+    "/habits.js",
+    "/app.js",
+    "/icon.svg",
+    "/manifest.webmanifest",
+];
+
+/// How long a phone keeps a file it asked for by the tag the file has: a
+/// year, without asking again, since another file has another tag.
+const KEPT_BY_ITS_TAG: &str = "private, max-age=31536000, immutable";
+
+/// The tag of a file that holds `bytes`: the start of their SHA-256.
+fn tag_of(bytes: &[u8]) -> String {
+    let sum = format!("{:x}", Sha256::digest(bytes));
+    sum[..16].to_owned()
+}
+
+/// The tags of the [`FILES`], which never change while coxd runs.
+fn file_tags() -> &'static [(&'static str, String)] {
+    static TAGS: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
+    TAGS.get_or_init(|| {
+        FILES
+            .iter()
+            .map(|(at, _, text)| (*at, tag_of(text.as_bytes())))
+            .collect()
+    })
+}
+
+/// `page`, the page's file, naming each of the [`VERSIONED`] files by the
+/// tag of what it holds now: the window's colors, which change as the
+/// human changes them, by the tag of what they are now.
+fn versioned(page: &str) -> String {
+    let mut page = page.to_owned();
+    for at in VERSIONED {
+        let tag = if *at == "/theme.css" {
+            tag_of(theme::css().as_bytes())
+        } else {
+            match file_tags().iter().find(|(file, _)| file == at) {
+                Some((_, tag)) => tag.clone(),
+                None => continue,
+            }
+        };
+        page = page.replace(&format!("\"{at}\""), &format!("\"{at}?v={tag}\""));
+    }
+    page
+}
 
 /// The port the page is served on unless `settings.json` names another:
 /// what `tailscale serve` hands to the tailnet, and nothing the human
@@ -813,9 +873,11 @@ impl Page {
                 None => answer(StatusCode::NOT_FOUND, TEXT, "coxd pushes nothing"),
             };
         }
+        let version = text_asked(request, "v");
+        let version = version.as_deref();
         if path == "/theme.css" {
             let look = answer(StatusCode::OK, "text/css; charset=utf-8", theme::css());
-            return tagged(request.headers(), look);
+            return tagged(request.headers(), version, look);
         }
         if let Some(file) = path.strip_prefix("/media/") {
             return media(file, request.headers().get(header::RANGE));
@@ -827,24 +889,27 @@ impl Page {
             return moved(request.uri().query());
         }
         if let Some(file) = path.strip_prefix("/map/") {
-            return tagged(request.headers(), framed_page(crate::map::PAGE, file));
+            return tagged(request.headers(), None, framed_page(crate::map::PAGE, file));
         }
         match FILES.iter().find(|(at, _, _)| *at == path) {
             Some((at, kind, text)) if *at == "/" => {
-                let mut response = if self.telemetry.on() {
-                    answer(
-                        StatusCode::OK,
-                        kind,
-                        text.replacen(UNTOLD, TOLD_TO_REPORT, 1),
-                    )
-                } else {
-                    answer(StatusCode::OK, kind, *text)
-                };
-                response = tagged(request.headers(), response);
+                let mut page = versioned(text);
+                if self.telemetry.on() {
+                    page = page.replacen(UNTOLD, TOLD_TO_REPORT, 1);
+                }
+                let mut response =
+                    tagged(request.headers(), None, answer(StatusCode::OK, kind, page));
                 self.frame_relayed(request.headers(), &mut response);
                 response
             }
-            Some((_, kind, text)) => tagged(request.headers(), answer(StatusCode::OK, kind, *text)),
+            Some((at, kind, text)) => {
+                let version = version.filter(|_| VERSIONED.contains(at));
+                tagged(
+                    request.headers(),
+                    version,
+                    answer(StatusCode::OK, kind, *text),
+                )
+            }
             None => answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
         }
     }
@@ -1628,6 +1693,7 @@ impl Page {
         };
         let holds = number_asked(request, "from").unwrap_or(usize::MAX);
         let listed = text_asked(request, "listed");
+        let held = text_asked(request, "held");
         let id = self.last.get() + 1;
         self.last.set(id);
         let (phone, told) = unbounded_channel();
@@ -1647,6 +1713,7 @@ impl Page {
             told,
             opened: false,
             holds,
+            held,
             listed,
             gzip: None,
             beat: tokio::time::interval(BEAT),
@@ -1654,7 +1721,7 @@ impl Page {
             internal: self.internal.clone(),
             telemetry: self.telemetry.clone(),
         };
-        let mut response = Response::new(Body::Events(events));
+        let mut response = Response::new(Body::Events(Box::new(events)));
         let headers = response.headers_mut();
         headers.insert(
             header::CONTENT_TYPE,
@@ -2181,7 +2248,7 @@ fn media(file: &str, range: Option<&HeaderValue>) -> Response<Body> {
     // What a copy holds never changes: its name is what it holds.
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
+        HeaderValue::from_static(KEPT_BY_ITS_TAG),
     );
     response
 }
@@ -2225,20 +2292,29 @@ fn answer(status: StatusCode, kind: &'static str, text: impl Into<Bytes>) -> Res
 
 /// `response` with a tag of what it holds, when it is a file whole; or,
 /// for a phone that `asked` for it holding what has that tag, the word
-/// that what it holds is as it is, with nothing else. The page's files
-/// are asked for each time the page starts, since coxd may be another by
-/// then, and change only as coxd does.
+/// that what it holds is as it is, with nothing else. A file the phone
+/// asked for by its path alone is asked for each time the page starts,
+/// since coxd may be another by then. One it asked for by the tag the
+/// file has, `version`, as the page names its files (see [`versioned`]),
+/// it is told to keep and not ask for again; by a tag the file has no
+/// more, as a page of a coxd before this one names it, it is answered as
+/// by the path alone, so that it keeps nothing under a name that is not
+/// the file's.
 ///
 /// The tag is a weak one: the same file packed with gzip goes by it too.
-fn tagged(asked: &header::HeaderMap, mut response: Response<Body>) -> Response<Body> {
+fn tagged(
+    asked: &header::HeaderMap,
+    version: Option<&str>,
+    mut response: Response<Body>,
+) -> Response<Body> {
     let Body::Whole(Some(holds)) = response.body() else {
         return response;
     };
     if response.status() != StatusCode::OK {
         return response;
     }
-    let sum = format!("{:x}", Sha256::digest(holds));
-    let tag = format!("\"{}\"", &sum[..16]);
+    let sum = tag_of(holds);
+    let tag = format!("\"{sum}\"");
     let held = asked
         .get_all(header::IF_NONE_MATCH)
         .iter()
@@ -2248,6 +2324,12 @@ fn tagged(asked: &header::HeaderMap, mut response: Response<Body>) -> Response<B
         .any(|one| one == "*" || one.strip_prefix("W/").unwrap_or(one) == tag);
     if let Ok(tag) = HeaderValue::from_str(&format!("W/{tag}")) {
         response.headers_mut().insert(header::ETAG, tag);
+    }
+    if version == Some(sum.as_str()) {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(KEPT_BY_ITS_TAG),
+        );
     }
     if held {
         *response.status_mut() = StatusCode::NOT_MODIFIED;
@@ -2352,7 +2434,7 @@ const FRAMED_POLICY: &str = "default-src 'self'; img-src 'self' data:; object-sr
 /// What an answer holds: a file whole, or the stream of events.
 enum Body {
     Whole(Option<Bytes>),
-    Events(Events),
+    Events(Box<Events>),
 }
 
 impl http_body::Body for Body {
@@ -2391,6 +2473,9 @@ struct Events {
     /// it follows the chat again, from which it is told it, or
     /// `usize::MAX` when it holds none.
     holds: usize,
+    /// The tag of that conversation as the page holds it, when it holds
+    /// it as it was first told and no otherwise (see [`first_told`]).
+    held: Option<String>,
     /// The tag of the list of projects and chats the page holds, as it
     /// said as it came, or as it was last told here (see [`listed`]).
     listed: Option<String>,
@@ -2469,7 +2554,13 @@ impl Events {
                 };
                 let json = for_the_phone(told, opens.then_some(self.holds))
                     .and_then(|told| serde_json::to_string(&told));
-                (kind, json)
+                match json {
+                    Ok(json) if opens => {
+                        let (kind, json) = first_told(&json, self.held.take().as_deref());
+                        (kind, Ok(json))
+                    }
+                    json => (kind, json),
+                }
             }
         };
         let json = json.unwrap_or_else(|error| {
@@ -2491,6 +2582,26 @@ impl Drop for Events {
     fn drop(&mut self) {
         let _ = self.internal.send(Internal::Unview { id: self.id });
     }
+}
+
+/// The conversation a phone opens, written as `json`, as the phone is
+/// told it, and the kind of event that is: with a tag of what it says,
+/// beside the patch; or, for a page that says it holds what has that tag,
+/// `held`, the word that it holds the conversation as it is, and no more.
+///
+/// A page names the tag only while it holds the conversation as this
+/// told it: it lets go of the tag with the next patch, which has none,
+/// and as it reads back before what it was told. So what a page that
+/// names the tag holds is what coxd would tell it now, when the tags
+/// are the same, and what coxd tells it after goes on from there.
+fn first_told(json: &str, held: Option<&str>) -> (&'static str, String) {
+    let tag = tag_of(json.as_bytes());
+    if held == Some(tag.as_str()) {
+        return ("patch_held", r#"{"Held":{}}"#.to_owned());
+    }
+    // `json` is an object, which the tag goes into last.
+    let patch = json.strip_suffix('}').unwrap_or(json);
+    ("patch_first", format!(r#"{patch},"tag":"{tag}"}}"#))
 }
 
 /// `told` as the phone is told it: as the window is, but for what the
@@ -2936,11 +3047,11 @@ mod tests {
 
             let page = ask(port, &get("/", cookie), "").await;
             assert!(
-                page.contains(r#"<link rel="stylesheet" href="/habits.css">"#),
+                page.contains(r#"<link rel="stylesheet" href="/habits.css?v="#),
                 "{page}"
             );
-            let list = page.find(r#"<script src="/habits.js" defer>"#);
-            let app = page.find(r#"<script src="/app.js" defer>"#);
+            let list = page.find(r#"<script src="/habits.js?v="#);
+            let app = page.find(r#"<script src="/app.js?v="#);
             assert!(list.is_some() && list < app, "{page}");
 
             for (said, does) in [
@@ -3117,6 +3228,13 @@ mod tests {
             assert!(page.starts_with("HTTP/1.1 200"), "{page}");
             let unknown = ask(port, &get("/wp-login.php", cookie), "").await;
             assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+            let script = ask(port, &get("/habits.js", cookie), "").await;
+            assert!(script.starts_with("HTTP/1.1 200"), "{script}");
+            let held = format!("{cookie}If-None-Match: *\r\n");
+            for path in ["/habits.js", "/habits.css"] {
+                let same = ask(port, &get(path, &held), "").await;
+                assert!(same.starts_with("HTTP/1.1 304"), "{same}");
+            }
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3134,6 +3252,9 @@ mod tests {
             counted,
             [
                 (labels(&[("route", "/"), ("status", "200")]), 1),
+                (labels(&[("route", "/habits.css"), ("status", "304")]), 1),
+                (labels(&[("route", "/habits.js"), ("status", "200")]), 1),
+                (labels(&[("route", "/habits.js"), ("status", "304")]), 1),
                 (labels(&[("route", "/media/*"), ("status", "404")]), 2),
                 (labels(&[("route", "/pair/*"), ("status", "403")]), 1),
                 (labels(&[("route", "other"), ("status", "404")]), 1),
@@ -3211,6 +3332,153 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn takes_how_the_page_started_came_back_and_fit_the_screen() {
+        use crate::telemetry::testing::Collector;
+        let collector = Collector::start();
+        let telemetry = collector.telemetry();
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(telemetry.clone()).await;
+            let report = r#"{"m": [
+                ["cold", 1.2, "patch"], ["cold", 1.3, "conversation"],
+                ["resource", 0.1, "habits.js"], ["resource", 0.1, "habits.css"],
+                ["source", 0.001, "cache"], ["source", 0.2, "revalidated"],
+                ["source", 0.4, "network"], ["source", 0.4, "elsewhere"],
+                ["resume", 0.3, "open"], ["resume", 0.5, "listing"],
+                ["resume", 0.6, "patch"], ["resume", 0.7, "drawn"],
+                ["sse_parse", 0.001, "held"],
+                ["overflow", 24, "chat"], ["overflow", -3, "chat"],
+                ["scale", 0.82, "home"], ["scale", 1.4, "home"]
+            ]}"#;
+            let taken = ask(port, &reported(FROM_THE_PAGE, report), "").await;
+            assert!(taken.starts_with("HTTP/1.1 204"), "{taken}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+
+        let mut told: Vec<_> = collector
+            .sent_by(&telemetry)
+            .into_iter()
+            .filter(|series| series.name.starts_with("cox.phone.page."))
+            .map(|series| (series.count(), series))
+            .map(|(count, mut series)| {
+                assert_eq!(series.labels.remove("client").as_deref(), Some("ios"));
+                let (key, value) = series.labels.pop_first().unwrap();
+                (series.name, series.unit, format!("{key}={value}"), count)
+            })
+            .collect();
+        told.sort();
+        let series = |name: &str, unit: &str, label: &str| {
+            (
+                format!("cox.phone.page.{name}"),
+                unit.to_owned(),
+                label.to_owned(),
+                1,
+            )
+        };
+        assert_eq!(
+            told,
+            [
+                series("cold_start", "s", "phase=conversation"),
+                series("cold_start", "s", "phase=patch"),
+                // A page is no narrower than the screen by a number
+                // under zero, nor shown larger than its own size.
+                series("overflow", "1", "view=chat"),
+                series("resource.duration", "s", "file=habits.css"),
+                series("resource.duration", "s", "file=habits.js"),
+                series("resource.source", "s", "from=cache"),
+                series("resource.source", "s", "from=network"),
+                series("resource.source", "s", "from=other"),
+                series("resource.source", "s", "from=revalidated"),
+                series("resume", "s", "phase=drawn"),
+                series("resume", "s", "phase=listing"),
+                series("resume", "s", "phase=open"),
+                series("resume", "s", "phase=patch"),
+                series("scale", "1", "view=home"),
+                series("sse.parse.duration", "s", "kind=held"),
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tells_a_phone_that_holds_a_conversation_as_it_is_so_and_not_the_conversation() {
+        use crate::chat::conversation::{Patch, State};
+        let patch = |said: &str| FromDaemon::Patch {
+            key: 9,
+            patch: Patch {
+                len: 1,
+                entries: vec![(0, Entry::Reply(said.into()))],
+                state: State::Idle,
+                title: None,
+                goal: None,
+                settings: Vec::new(),
+                commands: Vec::new(),
+                before_asking: State::Idle,
+                keeps: true,
+                steers: false,
+            },
+        };
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let came = async |heard: &mut UnboundedReceiver<Internal>| {
+                loop {
+                    match heard.recv().await {
+                        Some(Internal::Standing { answer }) => answer.send(Some(9)).unwrap(),
+                        Some(Internal::View { phone, .. }) => break phone,
+                        Some(Internal::ViewChat { .. } | Internal::Unview { .. }) => {}
+                        _ => panic!("the phone did not come"),
+                    }
+                }
+            };
+            let follow = |held: &str, until: &'static str| {
+                let request = format!(
+                    "GET /events?standing=1{held} HTTP/1.1\r\nHost: x\r\n\
+                     Cookie: cox_phone=secret\r\n\r\n"
+                );
+                tokio::task::spawn_local(async move { ask(port, &request, until).await })
+            };
+            let tag_of = |told: &str| {
+                let (_, tag) = told
+                    .rsplit_once(r#","tag":""#)
+                    .expect("the patch has a tag");
+                tag[..tag.find('"').unwrap()].to_owned()
+            };
+
+            let events = follow("", "\"}\n\n");
+            let phone = came(&mut heard).await;
+            phone.send(patch("as it was")).unwrap();
+            let told = events.await.unwrap();
+            assert!(told.contains("as it was"), "{told}");
+            let tag = tag_of(&told);
+
+            // The page comes back holding that: it is told so, and what
+            // changes after as it is told any change.
+            let events = follow(&format!("&held={tag}"), "and more");
+            let phone = came(&mut heard).await;
+            phone.send(patch("as it was")).unwrap();
+            phone.send(patch("and more")).unwrap();
+            let told = events.await.unwrap();
+            assert!(told.contains("data: {\"Held\":{}}\n\n"), "{told}");
+            assert!(!told.contains("as it was"), "{told}");
+            assert!(!told.contains("\"tag\""), "{told}");
+
+            // The conversation changed while the page was away.
+            let events = follow(&format!("&held={tag}"), "\"}\n\n");
+            let phone = came(&mut heard).await;
+            phone.send(patch("another")).unwrap();
+            let told = events.await.unwrap();
+            assert!(told.contains("another"), "{told}");
+            assert!(!told.contains("Held"), "{told}");
+            assert_ne!(tag_of(&told), tag);
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the phone is told in time");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -4950,7 +5218,8 @@ mod tests {
                 let told = stream.until("\"}}\n\n").await;
                 assert!(told.starts_with(listed), "{accepts}: {told}");
                 phone.send(FromDaemon::Staged {}).unwrap();
-                let told = stream.until(staged).await;
+                // The stream's first beat may come behind it.
+                let told = stream.until(staged).await.replace(": beat\n\n", "");
                 assert!(told.ends_with(staged), "{accepts}: {told}");
 
                 drop(phone);
@@ -4984,8 +5253,9 @@ mod tests {
                 .find(|(file, _)| *file == "canvas.js")
                 .unwrap();
             let look = theme::css().into_bytes();
+            let page = versioned(FILES[0].2).into_bytes();
             let files: [(&str, &[u8]); 5] = [
-                ("/", FILES[0].2.as_bytes()),
+                ("/", &page),
                 ("/app.js", include_bytes!("phone/app.js")),
                 ("/app.css", include_bytes!("phone/app.css")),
                 ("/theme.css", &look),
@@ -5036,6 +5306,81 @@ mod tests {
             let (head, _) = ask_bytes(port, &get("/nothing", "")).await;
             assert!(head.starts_with("HTTP/1.1 404"), "{head}");
             assert!(!head.contains("etag"), "{head}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_phone_keeps_a_file_the_page_names_by_its_tag_without_asking_again() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str, with: &str| {
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     {with}Connection: close\r\n\r\n"
+                )
+            };
+            let kept = "cache-control: private, max-age=31536000, immutable";
+
+            let (head, page) = ask_bytes(port, &get("/", "")).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+            assert!(head.contains("cache-control: no-cache"), "{head}");
+            let page = String::from_utf8(page).unwrap();
+            assert!(
+                !page.contains("<html lang=\"en\" data-telemetry>"),
+                "{page}"
+            );
+
+            for at in VERSIONED {
+                let named = page
+                    .split('"')
+                    .find(|name| name.starts_with(&format!("{at}?v=")))
+                    .unwrap_or_else(|| panic!("the page names {at} by no tag: {page}"));
+                assert!(!page.contains(&format!("\"{at}\"")), "{at}: {page}");
+
+                let (head, body) = ask_bytes(port, &get(named, "")).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{named}: {head}");
+                assert!(head.contains(kept), "{named}: {head}");
+                let (_, tag) = named.split_once("?v=").unwrap();
+                assert!(
+                    head.contains(&format!("etag: W/\"{tag}\"")),
+                    "{named}: {head}"
+                );
+
+                // By its path alone, or by a tag it has no more, the phone
+                // asks again each time, and is told when it holds it.
+                for stale in [(*at).to_owned(), format!("{at}?v=0123456789abcdef")] {
+                    let (head, same) = ask_bytes(port, &get(&stale, "")).await;
+                    assert!(head.starts_with("HTTP/1.1 200"), "{stale}: {head}");
+                    assert!(head.contains("cache-control: no-cache"), "{stale}: {head}");
+                    assert_eq!(same, body, "{stale}");
+                    let holding = format!("If-None-Match: W/\"{tag}\"\r\n");
+                    let (head, _) = ask_bytes(port, &get(&stale, &holding)).await;
+                    assert!(head.starts_with("HTTP/1.1 304"), "{stale}: {head}");
+                    assert!(head.contains("cache-control: no-cache"), "{stale}: {head}");
+                }
+            }
+
+            // The page and the service worker are asked for each time,
+            // whatever tag they are asked by.
+            for (at, _) in file_tags().iter().filter(|(at, _)| !VERSIONED.contains(at)) {
+                let tag = &file_tags().iter().find(|(file, _)| file == at).unwrap().1;
+                let (head, _) = ask_bytes(port, &get(&format!("{at}?v={tag}"), "")).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
+                assert!(head.contains("cache-control: no-cache"), "{at}: {head}");
+            }
+
+            // A phone not paired is kept out of the script whatever it
+            // names it by, and keeps nothing of the answer.
+            let (_, tag) = page.split_once("\"/app.js?v=").unwrap();
+            let script = format!("/app.js?v={}", &tag[..16]);
+            let unpaired = format!("GET {script} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            let (head, _) = ask_bytes(port, &unpaired).await;
+            assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+            assert!(head.contains("cache-control: no-cache"), "{head}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await

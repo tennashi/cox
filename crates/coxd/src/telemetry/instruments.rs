@@ -193,6 +193,8 @@ pub const ROUTE: Label = Label {
         "/app.js",
         "/app.css",
         "/theme.css",
+        "/habits.js",
+        "/habits.css",
         "/sw.js",
         "/manifest.webmanifest",
         "/icon.svg",
@@ -249,11 +251,12 @@ pub fn route(path: &str) -> &'static str {
     whole.or_else(under).copied().unwrap_or(OTHER)
 }
 
-/// The status coxd answered a phone with.
+/// The status coxd answered a phone with: `304` for a file of the page
+/// the phone holds as it is.
 pub const STATUS: Label = Label {
     key: "status",
     values: Values::Listed(&[
-        "200", "204", "206", "303", "400", "401", "403", "404", "409", "413", "500", "503",
+        "200", "204", "206", "303", "304", "400", "401", "403", "404", "409", "413", "500", "503",
     ]),
 };
 
@@ -328,10 +331,12 @@ pub const EVENT: Label = Label {
 };
 
 /// The kind of an event coxd tells a phone: `patch_first` is the patch
-/// that tells a conversation whole, as a phone opens it.
+/// that tells a conversation whole, as a phone opens it, and `patch_held`
+/// the word told in its place to a phone that holds that conversation as
+/// it is.
 pub const TOLD: Label = Label {
     key: "kind",
-    values: Values::Listed(&["listing", "patch_first", "patch", "news"]),
+    values: Values::Listed(&["listing", "patch_first", "patch_held", "patch", "news"]),
 };
 
 /// The kind of phone a page's report came from, which coxd reads from
@@ -347,18 +352,57 @@ pub const CLIENT: Label = Label {
 /// connection opened, TLS agreed on it, and the request sent. Then the
 /// answer's first byte, the document read, the first list of chats, that
 /// list drawn on the screen, and the browser's first contentful paint.
+/// For a page that starts on a conversation, as the standing thread's,
+/// then the conversation's first patch, and the conversation drawn on
+/// the screen.
 pub const COLD_PHASE: Label = Label {
     key: "phase",
     values: Values::Listed(&[
-        "worker", "fetch", "dns", "connect", "tls", "request", "response", "dom", "listing",
-        "drawn", "fcp",
+        "worker",
+        "fetch",
+        "dns",
+        "connect",
+        "tls",
+        "request",
+        "response",
+        "dom",
+        "listing",
+        "drawn",
+        "fcp",
+        "patch",
+        "conversation",
     ]),
 };
 
 /// A file of the page, as the browser timed its fetch.
 pub const FILE: Label = Label {
     key: "file",
-    values: Values::Listed(&["document", "app.js", "app.css", "theme.css"]),
+    values: Values::Listed(&[
+        "document",
+        "app.js",
+        "app.css",
+        "theme.css",
+        "habits.js",
+        "habits.css",
+    ]),
+};
+
+/// Where the browser had a file of the page from: its own copy, with
+/// nothing asked of coxd, its own copy once coxd said it is as it is, or
+/// coxd.
+pub const SOURCE_OF_FILE: Label = Label {
+    key: "from",
+    values: Values::Listed(&["cache", "revalidated", "network"]),
+};
+
+/// What the page had reached after it came back from behind another app:
+/// the stream of events opened, the list of chats came, when the page
+/// holds another, the patch of the conversation shown came, or the word
+/// that the page holds it as it is, and what came was drawn on the
+/// screen.
+pub const RESUME_PHASE: Label = Label {
+    key: "phase",
+    values: Values::Listed(&["open", "listing", "patch", "drawn"]),
 };
 
 /// What the opening of a chat had reached: the list of chats that came
@@ -375,10 +419,11 @@ pub const VIEW: Label = Label {
     values: Values::Listed(&["home", "chat"]),
 };
 
-/// The kind of an event the page was told.
+/// The kind of an event the page was told: `held` for the word that it
+/// holds the conversation it follows again as it is.
 pub const HEARD: Label = Label {
     key: "kind",
-    values: Values::Listed(&["listing", "patch", "news"]),
+    values: Values::Listed(&["listing", "patch", "held", "news"]),
 };
 
 /// How a turn of an agent ended, as Cox keeps it: `other` for a reason
@@ -1100,9 +1145,16 @@ instruments! {
         /// How long the browser took to fetch a file of the page.
         PageResourceDuration = "cox.phone.page.resource.duration", Seconds,
             [CLIENT, FILE], Some("resource");
+        /// How long the browser took to have a file of the page, by where
+        /// it had it from.
+        PageResourceSource = "cox.phone.page.resource.source", Seconds,
+            [CLIENT, SOURCE_OF_FILE], Some("source");
         /// How long after the tap the opening of a chat reached each
         /// phase.
         PageChatOpen = "cox.phone.page.chat_open", Seconds, [CLIENT, OPEN_PHASE], Some("open");
+        /// How long after the page came back from behind another app it
+        /// reached each phase.
+        PageResume = "cox.phone.page.resume", Seconds, [CLIENT, RESUME_PHASE], Some("resume");
         /// How long the page's script took over one draw.
         PageDrawDuration = "cox.phone.page.draw.duration", Seconds, [CLIENT, VIEW], Some("draw");
         /// How long from the start of a draw until the browser had
@@ -1114,6 +1166,14 @@ instruments! {
         /// How late a timer of the page's thread fired: the most in each
         /// report.
         PageLag = "cox.phone.page.lag", Seconds, [CLIENT], Some("lag");
+        /// How many pixels a draw of the page was wider than the screen,
+        /// each time it came to be by another number: a page that fits
+        /// tells none.
+        PageOverflow = "cox.phone.page.overflow", Count, [CLIENT, VIEW], Some("overflow");
+        /// How small the browser showed a draw of the page, of its own
+        /// size, each time it came to shrink it to another: a page shown
+        /// at its own size tells none.
+        PageScale = "cox.phone.page.scale", Share, [CLIENT, VIEW], Some("scale");
         /// How long the window's thread was busy, each time it was for a
         /// tenth of a second or more: nothing on the window moved then.
         WindowBusy = "cox.window.busy.duration", Seconds, [], None, by Window;
@@ -1266,6 +1326,8 @@ mod tests {
         assert_eq!(route("/contract/matrix.js"), "/contract/*");
         assert_eq!(route("/pair"), "/pair");
         assert_eq!(route("/pair/the-secret"), "/pair/*");
+        assert_eq!(route("/habits.js"), "/habits.js");
+        assert_eq!(route("/habits.css"), "/habits.css");
         assert_eq!(route("/wp-login.php"), OTHER);
     }
 
@@ -1277,6 +1339,17 @@ mod tests {
             [
                 ("route", "/media/*".to_owned()),
                 ("status", OTHER.to_owned())
+            ]
+        );
+        assert_eq!(
+            told(
+                Histogram::HttpDuration.spec(),
+                &["/habits.js", "304"],
+                &none
+            ),
+            [
+                ("route", "/habits.js".to_owned()),
+                ("status", "304".to_owned())
             ]
         );
         assert_eq!(
