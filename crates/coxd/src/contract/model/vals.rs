@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::said::Checker;
 use crate::japanese::Phrase;
 use crate::pattern::{Step, Tried};
 use crate::shelf::{CONTRACTS, MODEL};
@@ -44,6 +45,19 @@ impl Seeks {
     }
 }
 
+/// How a run that breaks a property ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// In a state that breaks what is always to hold.
+    Violation,
+    /// With nothing more happening, forever, before what was to come.
+    Stuttering,
+    /// Its last step leads back to the state after the step of this
+    /// number, and those after that one are taken again, forever.
+    LoopTo(usize),
+}
+
 /// What was found of a `val`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Ran {
@@ -74,9 +88,28 @@ pub(crate) struct Ran {
     /// without [`RUN`], for what plays it in the code to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub itf: Option<String>,
+    /// How the run that breaks it ends; none of a line of before runs
+    /// were told apart so, and of what holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<Ending>,
+    /// How many states the model comes to, of a search of them all: with
+    /// it, `tried` counts nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distinct_states: Option<u64>,
+    /// What looked; none of a line of before there were two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
 }
 
 impl Ran {
+    /// How it was looked for, as a page says it.
+    pub fn sought(&self) -> Phrase {
+        match self.distinct_states {
+            Some(states) => Tried::every(states),
+            None => self.tried.says(),
+        }
+    }
+
     /// What the run of the module `module` that breaks `val` is kept as
     /// (see [`Ran::itf`]).
     pub fn kept_as(module: &str, val: &str) -> String {
@@ -130,6 +163,14 @@ pub struct Found {
     /// module alone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reaches: Vec<Reach>,
+    /// How the run that breaks it ends, where what found it tells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ending: Option<Ending>,
+    /// How many states the model comes to, of a search of them all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distinct_states: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
 }
 
 /// A state a property speaks of, by its `val`, and whether a run of the
@@ -214,9 +255,12 @@ impl Vals {
         }
         Found {
             is: if ran.breaks { Is::Breaks } else { Is::Holds },
-            tried: Some(ran.tried.says()),
+            tried: Some(ran.sought()),
             steps: ran.steps.clone(),
             reaches: Vec::new(),
+            ending: ran.ending,
+            distinct_states: ran.distinct_states,
+            checker: ran.checker,
         }
     }
 
@@ -377,6 +421,9 @@ mod tests {
             itf: None,
             seeks: Seeks::Break,
             reached: false,
+            ending: None,
+            distinct_states: None,
+            checker: None,
         };
         let all = [ran(None, "now", false), ran(Some("lost"), "lost", true)];
         let text = written(&all);
@@ -433,6 +480,9 @@ mod tests {
                 Vec::new()
             },
             itf: (reached == Some(true)).then(|| Ran::kept_as(scene.unwrap_or("now"), val)),
+            ending: None,
+            distinct_states: None,
+            checker: None,
         };
         let all = [
             ran("one", None, None),
@@ -498,6 +548,9 @@ mod tests {
             tried: Tried { runs: 10, steps: 5 },
             steps: Vec::new(),
             itf: breaks.then(|| Ran::kept_as_off(scene.unwrap_or("now"), "DEDUP", "one")),
+            ending: None,
+            distinct_states: None,
+            checker: None,
         };
         let all = [
             ran(None, Some("DEDUP"), true),

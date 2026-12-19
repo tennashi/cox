@@ -254,6 +254,9 @@ module bare { import orders(DEDUP = false, DEADLINE_CHECK = false, UNUSED = true
 
     fn ran(breaks: bool) -> Ran {
         Ran {
+            ending: None,
+            distinct_states: None,
+            checker: None,
             val: "once".to_owned(),
             seeks: crate::contract::ValSeeks::Break,
             scene: None,

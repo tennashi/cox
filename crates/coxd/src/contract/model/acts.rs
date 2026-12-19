@@ -64,6 +64,10 @@ pub struct Action {
     /// The pair of the contract that has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair: Option<String>,
+    /// The module it is written in, told of a model that says its
+    /// actors, each a module.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub file: usize,
     pub from: usize,
     pub to: usize,
@@ -376,6 +380,7 @@ impl<'t, 's> Acts<'t, 's> {
             name: name.to_owned(),
             says: self.typed.spec.files[file].above(def),
             pair: None,
+            module: None,
             file,
             from: def.from,
             to: def.to,

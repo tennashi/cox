@@ -475,6 +475,20 @@ impl Tried {
     }
 }
 
+impl Tried {
+    /// Of a search of every state, which tries no number of runs: what
+    /// is kept in its place, beside how many states there were.
+    pub const EVERY_STATE: Self = Self { runs: 0, steps: 0 };
+
+    /// What a search of all `states` states the model comes to says.
+    pub fn every(states: u64) -> Phrase {
+        Phrase::new(
+            format!("all {states} distinct states"),
+            format!("{} 状態を全探索", told::grouped(states)),
+        )
+    }
+}
+
 impl fmt::Display for Tried {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { runs, steps } = self;
@@ -578,6 +592,10 @@ pub struct Step {
     /// them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub changes: BTreeMap<String, String>,
+    /// Every variable after it, where what found the run keeps them all:
+    /// a run of a search of every state, which a page opens in full.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state: BTreeMap<String, String>,
 }
 
 impl Step {
@@ -754,6 +772,7 @@ impl Itf {
                     .to_owned(),
                 picks: picked(state),
                 changes,
+                state: BTreeMap::new(),
             }
         });
         states.collect()

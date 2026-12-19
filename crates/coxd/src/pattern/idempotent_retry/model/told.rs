@@ -230,8 +230,8 @@ fn defined(name: &str) -> Excerpt {
 }
 
 /// `count` with its thousands apart, as `10,000`.
-pub(super) fn grouped(count: u32) -> String {
-    let digits = count.to_string();
+pub(super) fn grouped(count: impl Into<u64>) -> String {
+    let digits = count.into().to_string();
     let mut text = String::new();
     for (place, digit) in digits.chars().enumerate() {
         if place > 0 && (digits.len() - place).is_multiple_of(3) {
@@ -270,6 +270,6 @@ mod tests {
             assert!(text.ends_with("not(sought)"), "{text}");
             assert!(lines[0].n.is_some_and(|n| n > 1));
         }
-        assert_eq!([7, 999, 10_000].map(grouped), ["7", "999", "10,000"]);
+        assert_eq!([7_u32, 999, 10_000].map(grouped), ["7", "999", "10,000"]);
     }
 }

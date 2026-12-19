@@ -2908,6 +2908,10 @@ other:
 | `scenes` | The other modules of the model that `--model` runs beside `main`, each `{module, says}`: one for each thing that may happen, as a day on which nothing fails, or one fault alone. `says` is what happens in it; left out, the page calls it by its module. `main` is not listed. A module that is not in the model, or is listed twice, refuses the check. |
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
 | `reaches` | By an invariant's id, the `val`s of the model that each say a state the invariant speaks of, as `val hasOrder = orders.size() > 0`. Where the invariant holds, `--model` looks for a run that reaches each: with none, the invariant may hold only because nothing happened. One written as `{ "val": "hasPaid", "scene": "normal" }` is looked for in that module alone, which is `main` or one of `scenes`, and whether the invariant holds there or not: so an invariant that a fault breaks has the run that shows what it speaks of on a day without the fault. They are `val`s of their own, and none of `properties`. A `val` that is not in the model, a `scene` that is not run, or an id that `properties` does not have, refuses the check. |
+| `checker` | What `--model` asks of the model: `"sim"`, Quint's simulator, which tries runs, or `"tlc"`, TLC, which [searches every state](#a-model-searched-in-every-state). Left out, it is the simulator, or TLC when a property is a `temporal`. |
+| `actors` | The boxes the model is of, each `{id, name, role}`, and `module`, `map`, `states`, `observes` and `note` if it has them. See [the structure of a model](#the-structure-of-a-model). |
+| `boundaries` | What passes between two actors, each `{id, from, to, direction, sync, protocol, faults}`. |
+| `actions` | By an action's name, between which actors it passes, as `{from, to, role, label}`, for the page to draw a run in lanes. |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
 | `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
 | `observed` | What a test reads, `by` what, and the expression of the model, `quint`, that it is. |
@@ -3101,6 +3105,117 @@ The check prints each file it wrote. The runs in `model/itf` that are as
 they were are told in one line, as `contracts/<contract>/model/itf/: 108
 files as they were`; one that is new, changed or deleted has a line of
 its own.
+
+#### A model searched in every state
+
+The simulator tries runs, so it can break a `val` and cannot break a
+`temporal`, which says that something comes to happen, as
+`temporal everySlipLands = always(queued implies eventually(printed))`.
+A property whose definition is a `temporal` is one of liveness, and a
+model with one is searched by TLC in every state it can come to. So is
+a model that says `"checker": "tlc"`, whose `val`s then hold in every
+state, not only in the runs that were tried. `"checker": "sim"` with a
+`temporal` property is a problem of the contract.
+
+TLC needs `java` on the `PATH`, or in `JAVA_HOME`, and the Apalache that
+Quint fetches into `~/.quint` the first time it verifies: Cox takes TLC
+from its `apalache.jar`. `COX_APALACHE_JAR` names another. With either
+missing, the check says which, and decides nothing.
+
+Each property is asked in `main` and in each scene, one search after
+another, and a search that takes more than five minutes is given up.
+The check says how the run that breaks a property ends:
+
+```
+the model of the contract print:
+  every-slip-lands (livenessA)     breaks in 2 of 4: NoTimeout, RetryForever
+  no-double-print (noDoublePrint)  breaks in 1 of 4: RetryOnTimeout
+  in NoTimeout: No timeout
+    every-slip-lands (livenessA)     breaks, in 5 steps, after which nothing more happens
+      1. issue
+      ...
+  in RetryForever: Tries again for ever
+    every-slip-lands (livenessA)     breaks, in 9 steps, the last of which leads back to the state after step 6, forever
+      ...
+```
+
+A line of `vals.jsonl` that TLC found says more than one of the
+simulator:
+
+| Key | What it says |
+| --- | --- |
+| `checker` | `"tlc"`. A line of the simulator has no such key. |
+| `distinct_states` | How many states the search came to. |
+| `ending` | How the run that breaks the property ends: `"violation"`, in a state that breaks it; `"stuttering"`, in a state after which nothing more happens; or `{"loop_to": N}`, with a step that leads back to the state of step `N`, forever. Step 0 is the first state. |
+| `state`, of a step | Every variable of the model after the step, beside `changes`, which has those the step changed. |
+
+TLC writes no run as Quint does, so such a line has no file in
+`model/itf`. Reaching a state of `reaches` is asked of TLC as breaking
+its opposite, and the switches are turned off as for the simulator.
+
+#### The structure of a model
+
+A model may say what it is of: who takes part, and what passes between
+them. The page shows it under "構造・境界", and draws a run that breaks a
+property in a lane for each actor. Every key is optional, and a model
+that says none of it is shown as before.
+
+```json
+"model": {
+  "actors": [
+    { "id": "oes", "name": "OES", "role": "system", "module": "Oes", "map": "oes",
+      "states": ["Oes::slips"] },
+    { "id": "printer", "name": "Printer", "role": "outside", "module": "Printer", "map": "printers",
+      "observes": [{ "name": "Sheets of paper", "var": "Printer::paper", "says": "What came out of it" }] },
+    { "id": "staff", "name": "Store staff", "role": "person", "map": "staff", "note": "Starts a print, and sees the paper" }
+  ],
+  "boundaries": [
+    { "id": "oes-printer", "from": "oes", "to": "printer", "map": ["oes", "printers"],
+      "direction": "both", "sync": "async", "irreversible": true,
+      "correlation": "The attempt's id", "protocol": "Asked: a job. Answered: done, or failed",
+      "faults": [
+        { "id": "lost", "name": "No answer", "status": "active", "detail": "The answer is dropped",
+          "handled_by": ["onTimeout"] },
+        { "id": "duplicate", "name": "Delivered twice", "status": "off" }
+      ] }
+  ],
+  "actions": {
+    "sendJob": { "from": "oes", "to": "printer", "role": "system", "label": "Send the job" },
+    "dropAnswer": { "from": "printer", "to": "oes", "role": "fault" }
+  }
+}
+```
+
+| Key of an actor | What it says |
+| --- | --- |
+| `id`, `name` | What the rest of the model calls it by, and what the page calls it. |
+| `role` | `"system"`, what the contract is of; `"outside"`, what it speaks with; or `"person"`, who starts things and sees what comes of them, with no boundary to it. |
+| `module` | The module of the model that is it. Its variables are the actor's. |
+| `map` | The node of the [map](#maps) that it is. Choosing the actor on the page shows the node. |
+| `states` | The variables of the model that are its state to those who use it, as `Oes::slips`. What it keeps beside them is not shown. |
+| `observes` | What is seen of it from outside, each `{name, var, says}`: `var` is the variable of the model that says it. |
+| `note` | What else to say of it. |
+
+| Key of a boundary | What it says |
+| --- | --- |
+| `from`, `to` | The two actors, by id. Neither is a `person`. |
+| `map` | The two nodes of the map it runs between. |
+| `direction` | `"one_way"` or `"both"`. |
+| `sync` | `"sync"`, where the sender waits for the answer, or `"async"`. |
+| `irreversible` | Whether what passes cannot be taken back, as a printed slip. Left out, `false`. |
+| `correlation` | What tells which answer is of which request. |
+| `protocol` | What is asked and answered over it. |
+| `faults` | What may go wrong there, each `{id, name, status}`: `status` is `"active"` when the model does it, `"partial"` when it does a part of it, and `"off"` when it does not. `detail` says how. `handled_by` names the actions of the model that deal with it, which the page shows as the evidence that it was thought of. |
+
+An action of `actions` has its `role`: `"system"`, `"external"`, `"fault"`
+or `"bad"`, the step that breaks the property. An action that is not
+named there is put in the lane of the actor whose module's variables it
+changes.
+
+It is a problem of the contract when two actors, or two boundaries, have
+one id; when a boundary ends at what is no actor, or at a `person`; when
+an actor's `module` is no module of the model; and when `handled_by` or
+`actions` names what is no action of the model.
 
 #### A model by its objects
 
