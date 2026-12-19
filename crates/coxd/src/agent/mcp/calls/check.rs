@@ -78,8 +78,10 @@ pub(super) fn tool() -> Value {
                         contract says can still break the property. Of one with a `model` of \
                         its own: whether a run breaks each `val` that says a property, in \
                         its main module and in each of its `scenes`, and, where it holds, \
-                        whether a run reaches each state `reaches` lists for it: one that \
-                        none reaches is a warning, and no failure. And, for each switch \
+                        whether a run reaches each state `reaches` lists for it, or, of \
+                        a state listed for a `scene`, in that module alone whether it \
+                        holds there or not: one that none reaches is a warning, and no \
+                        failure. And, for each switch \
                         of the model that a module gives `true` (a constant something \
                         holds only with, as `DEDUP implies …`), whether a `val` that \
                         holds there breaks with that switch alone given `false`: it \

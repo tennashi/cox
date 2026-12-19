@@ -1,7 +1,7 @@
 // What the model found of a property in a module that is run, the main
 // one or a scene, which sets one cause apart: the side of what the
 // property is known to stand against it is on, the states it speaks of
-// that a run came to, and how its scenes count.
+// that a run came to, where it breaks too, and how its scenes count.
 
 import { foundOf, standOf } from "./words.js";
 
@@ -21,6 +21,13 @@ export function saidOf(found) {
   return stand === "unsought" ? `違反なし（${foundOf(found).word}）` : foundOf(found).word;
 }
 
+/// What is said under what was found: how much was tried, and, of what
+/// breaks, the states listed for its module that no run came to there.
+export function underOf(found) {
+  const missed = found?.is === "breaks" ? missedOf(found) : [];
+  return [found?.tried, missed.length ? `未到達 ${missed.join("、")}` : null].filter(Boolean).join(" · ") || null;
+}
+
 /// The key of the fold of the run that breaks `property` in the scene
 /// `module`.
 export const foldOf = (property, module) => `found-${property.id}-${module}`;
@@ -30,14 +37,14 @@ export const foldOf = (property, module) => `found-${property.id}-${module}`;
 export const reachedOf = (found, key) => (found?.reaches ?? []).filter(({ is }) => is === "reached").map((reach) => ({ ...reach, fold: `${key}-reach-${reach.val}` }));
 
 /// Each scene of `property` as one thing known of it, two that break it
-/// apart, each with the run found in it.
+/// apart, each with the run found in it, and the runs that come to a
+/// state listed for it, of one that breaks too.
 export function entriesOf(property) {
   return (property.scenes ?? []).map(({ module, says, found }) => {
     const is = foundOf(found);
     const side = sideOf(found);
     const fold = foldOf(property, module);
-    const held = found?.is === "holds";
-    return { module, side, glyph: is.glyph, title: says || module, by: `モデル検査 ${module}`, sub: side === "none" ? saidOf(found) : (found.tried ?? null), found: side === "bad" ? found : null, reached: held ? reachedOf(found, fold) : [], fold };
+    return { module, side, glyph: is.glyph, title: says || module, by: `モデル検査 ${module}`, sub: side === "none" ? saidOf(found) : underOf(found), found: side === "bad" ? found : null, reached: reachedOf(found, fold), fold };
   });
 }
 

@@ -753,10 +753,17 @@ fn a_state_a_property_speaks_of_is_looked_for_where_it_holds() {
         "warning: told (onceTold) holds, but no run reaches never, in 10000 random runs of up to \
          20 steps: it may hold only because what it speaks of never happens. It is a warning, \
          and no break.\n",
+        // What plays the run in the code is given this one too.
+        "warning: the run that reaches seated: step 2 has no action name, so what plays the run \
+         in the code cannot tell what to do there.",
     ] {
         assert!(told.contains(line), "{line}\n{told}");
     }
-    assert_eq!(told.matches("warning: ").count(), 1, "{told}");
+    assert_eq!(
+        told.matches("warning: ").count(),
+        2,
+        "the state two properties speak of is warned of once: {told}"
+    );
 
     let before = project.files();
     let again = project.own_modelled(&finds(&["not(seated)"])).unwrap();
@@ -864,6 +871,10 @@ fn a_state_is_looked_for_in_each_scene_the_property_holds_in() {
         assert!(told.contains(line), "{line}\n{told}");
     }
     assert!(!told.contains("but no run reaches"), "{told}");
+    for within in ["now", "calm", "lost", "late"] {
+        let warned = format!("warning: the run that reaches seated in {within}: step 2 has no");
+        assert_eq!(told.matches(&warned).count(), 1, "{warned}\n{told}");
+    }
 
     let nowhere = finds(&["lost.atMostOnce", "not(seated)"]);
     let told = project.own_modelled(&nowhere).unwrap().to_string();
@@ -882,6 +893,155 @@ fn a_state_is_looked_for_in_each_scene_the_property_holds_in() {
         told.contains(&format!("deleted {}: ", itf("calm.served"))),
         "{told}"
     );
+}
+
+/// A state listed for a scene is looked for in that module alone, and
+/// there though the property breaks in it: the run that comes to what a
+/// property speaks of is kept beside the one that breaks it. One that
+/// no run comes to there is warned of, and breaks nothing.
+#[test]
+fn a_state_listed_for_a_scene_is_looked_for_there_alone_though_the_property_breaks() {
+    let project = of_scenes();
+    let mut contract: Value =
+        serde_json::from_str(&project.text("contracts/orders/contract.json")).unwrap();
+    contract["model"]["reaches"] = json!({
+        "one": ["seated", { "val": "paid", "scene": "lost" }],
+        "told": [{ "val": "served", "scene": "calm" }, { "val": "paid", "scene": "now" }],
+    });
+    project.write("contracts/orders/contract.json", &contract.to_string());
+    let asked = Mutex::new(Vec::new());
+    let found = finds(&["lost.atMostOnce", "not(seated)", "lost.not(paid)"]);
+    let heard = |within: &Path, args: &[String]| {
+        let main = args.iter().find_map(|arg| arg.strip_prefix("--main="));
+        let steps = args.iter().find_map(|arg| arg.strip_prefix("--max-steps="));
+        if let ([never], Some("20")) = (&invariants(args)[..], steps) {
+            let asked = &mut asked.lock().unwrap();
+            asked.push(format!("{}.{never}", main.unwrap()));
+        }
+        found(within, args)
+    };
+    let modelled = project.own_modelled(&heard).unwrap();
+    let mut asked = asked.into_inner().unwrap();
+    asked.retain(|one| one.contains(".not("));
+    asked.sort();
+    assert_eq!(
+        asked,
+        [
+            "calm.not(seated)",
+            "calm.not(served)",
+            "late.not(seated)",
+            "lost.not(paid)",
+            "now.not(paid)",
+            "now.not(seated)",
+        ],
+        "`seated` is not looked for in lost, where `one` breaks, and `paid` and `served` in \
+         their scenes alone"
+    );
+
+    let kept = kept_of(&project);
+    let reaches: Vec<(Option<&str>, &str, bool)> = (kept.iter())
+        .filter(|line| line["seeks"] == "reach")
+        .map(|line| {
+            let val = line["val"].as_str().unwrap();
+            (line["scene"].as_str(), val, line["reached"] == true)
+        })
+        .collect();
+    assert_eq!(
+        reaches,
+        [
+            (None, "seated", true),
+            (None, "paid", false),
+            (Some("calm"), "seated", true),
+            (Some("calm"), "served", false),
+            (Some("lost"), "paid", true),
+            (Some("late"), "seated", true),
+        ]
+    );
+    let itf = |name: &str| format!("contracts/orders/model/itf/{name}.itf.json");
+    assert_eq!(
+        runs_of(&project),
+        [
+            "calm.seated",
+            "late.seated",
+            "lost.atMostOnce",
+            "lost.paid",
+            "now.seated"
+        ]
+        .map(itf)
+    );
+
+    let told = modelled.to_string();
+    for line in [
+        "  one (atMostOnce)  breaks in 1 of 4: lost\n    reaches seated in now (3 steps), calm (3 \
+         steps), late (3 steps)\n    reaches paid in lost (3 steps)\n",
+        "    does not reach served in calm\n    does not reach paid in now\n",
+        "warning: no run reaches served in calm, which told (onceTold) lists it for, in 10000 \
+         random runs of up to 20 steps: nothing shows there what the property speaks of. It is \
+         a warning, and no break.\n",
+        "warning: no run reaches paid in now, which told (onceTold) lists it for, in 10000",
+        "warning: the run that reaches paid in lost: step 2 has no action name",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    assert!(!told.contains("but no run reaches"), "{told}");
+
+    let before = project.files();
+    let again = project.own_modelled(&found).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
+}
+
+/// The runs that are as they were are told in one line, where each has
+/// a line of its own once two are; what is written or deleted is told
+/// by itself.
+#[test]
+fn the_runs_that_are_as_they_were_are_told_in_one_line() {
+    let project = of_scenes();
+    let both = ["lost.atMostOnce", "late.atMostOnce"];
+    let told = project.own_modelled(&finds(&both)).unwrap().to_string();
+    for line in [
+        format!("wrote {VALS}\n"),
+        format!("wrote {IN_LOST}\n"),
+        format!("wrote {IN_LATE}\n"),
+    ] {
+        assert!(told.contains(&line), "{line}\n{told}");
+    }
+    assert!(!told.contains("as they were"), "{told}");
+
+    let told = project.own_modelled(&finds(&both)).unwrap().to_string();
+    assert!(
+        told.contains(&format!(
+            "{VALS} is as it was\ncontracts/orders/model/itf/: 2 files as they were\n"
+        )),
+        "{told}"
+    );
+    assert!(!told.contains(".itf.json"), "{told}");
+
+    let told = project
+        .own_modelled(&finds(&both[..1]))
+        .unwrap()
+        .to_string();
+    for line in [
+        format!("wrote {VALS}\n"),
+        format!("{IN_LOST} is as it was\n"),
+        format!("deleted {IN_LATE}: "),
+    ] {
+        assert!(told.contains(&line), "{line}\n{told}");
+    }
+    assert!(
+        !told.contains("as they were"),
+        "one alone is told as it is: {told}"
+    );
+
+    let all = ["lost.atMostOnce", "late.atMostOnce", "calm.atMostOnce"];
+    let told = project.own_modelled(&finds(&all)).unwrap().to_string();
+    for line in [
+        "wrote contracts/orders/model/itf/calm.atMostOnce.itf.json\n".to_owned(),
+        format!("wrote {IN_LATE}\n"),
+        format!("{IN_LOST} is as it was\n"),
+    ] {
+        assert!(told.contains(&line), "{line}\n{told}");
+    }
 }
 
 const SWITCHED: &str = "\
@@ -1049,11 +1209,13 @@ fn a_switch_is_turned_off_in_each_module_that_gives_it_true() {
         "__cox_off_lost_DEDUP.onceTold",
         "__cox_off_now_DEDUP.onceTold",
     ];
-    let (asked, modelled) = offs_asked(&project, &finds(&broken));
+    let (mut asked, modelled) = offs_asked(&project, &finds(&broken));
+    // Looked for in lost too where that search began before the one of
+    // now ended: what it finds there is not kept.
+    asked.retain(|one| one != "__cox_off_lost_DEDUP: onceTold");
     assert_eq!(
         asked,
         [
-            "__cox_off_lost_DEDUP: onceTold",
             "__cox_off_now_DEDUP: atMostOnce onceTold",
             "__cox_off_now_DEDUP: onceTold",
             "__cox_off_now_NOOP: atMostOnce onceTold",
@@ -1078,22 +1240,15 @@ fn a_switch_is_turned_off_in_each_module_that_gives_it_true() {
         [
             (None, "DEDUP", "atMostOnce", true),
             (None, "DEDUP", "onceTold", true),
-            (Some("lost"), "DEDUP", "onceTold", true),
             (None, "NOOP", "atMostOnce", false),
             (None, "NOOP", "onceTold", false),
         ]
     );
-    let files = [(
-        "orders.qnt".to_owned(),
-        project.text("contracts/orders/orders.qnt"),
-    )];
-    assert_eq!(kept[kept.len() - 3]["of"], ValRan::sum(&files, "lost"));
     let itf = |name: &str| format!("contracts/orders/model/itf/{name}.itf.json");
     assert_eq!(
         runs_of(&project),
         [
             "lost.atMostOnce",
-            "lost.off-DEDUP.onceTold",
             "now.off-DEDUP.atMostOnce",
             "now.off-DEDUP.onceTold",
         ]
@@ -1102,13 +1257,17 @@ fn a_switch_is_turned_off_in_each_module_that_gives_it_true() {
     let told = modelled.to_string();
     for line in [
         "    DEDUP  guards one (atMostOnce): breaks in now (3 steps)\n    DEDUP  guards told \
-         (onceTold): breaks in now (3 steps), lost (3 steps)\n    NOOP   no property breaks \
-         without it\n",
+         (onceTold): breaks in now (3 steps)\n    NOOP   no property breaks without it\n",
         "warning: no property breaks with NOOP off in the 1 module that gives it `true`, in \
          10000 random runs",
     ] {
         assert!(told.contains(line), "{line}\n{told}");
     }
+
+    let before = project.files();
+    let again = project.own_modelled(&finds(&broken)).unwrap();
+    assert!(again.wrote.iter().all(|wrote| !wrote.changed));
+    assert_eq!(project.since(&before), [] as [&str; 0]);
 
     let all = ["atMostOnce", "onceTold"];
     let (asked, modelled) = offs_asked(&project, &finds(&all));
@@ -1132,6 +1291,207 @@ fn a_switch_is_turned_off_in_each_module_that_gives_it_true() {
         6,
         "the runs kept with a switch off are deleted: {:?}",
         runs_of(&project)
+    );
+}
+
+/// What holds without a switch in the main module is tried without it
+/// in a scene too, and what holds without it in every module is tried
+/// in each: only a break ends the search of the modules after.
+#[test]
+fn a_switch_is_tried_in_each_module_until_a_val_breaks_without_it() {
+    let project = of_switches(&["lost", "bare"]);
+    // What does not break without the switch in the main module is
+    // still tried without it in the scene, and what holds without it in
+    // every module is tried in each.
+    let later = ["lost.atMostOnce", "__cox_off_lost_DEDUP.onceTold"];
+    let (asked, modelled) = offs_asked(&project, &finds(&later));
+    assert_eq!(
+        asked,
+        [
+            "__cox_off_lost_DEDUP: onceTold",
+            "__cox_off_now_DEDUP: atMostOnce onceTold",
+            "__cox_off_now_NOOP: atMostOnce onceTold",
+        ]
+    );
+    let kept = kept_of(&project);
+    let in_lost = kept
+        .iter()
+        .find(|line| line["scene"] == "lost" && line.get("off").is_some());
+    let files = [(
+        "orders.qnt".to_owned(),
+        project.text("contracts/orders/orders.qnt"),
+    )];
+    assert_eq!(
+        in_lost.unwrap(),
+        &json!({
+            "val": "onceTold", "scene": "lost", "off": "DEDUP",
+            "of": ValRan::sum(&files, "lost"), "breaks": true,
+            "tried": { "runs": 10000, "steps": 20 }, "steps": in_lost.unwrap()["steps"],
+            "itf": "lost.off-DEDUP.onceTold",
+        })
+    );
+    let told = modelled.to_string();
+    assert!(
+        told.contains("    DEDUP  guards told (onceTold): breaks in lost (3 steps)\n"),
+        "{told}"
+    );
+    let (asked, modelled) = offs_asked(&project, &finds(&["lost.atMostOnce"]));
+    assert_eq!(
+        asked,
+        [
+            "__cox_off_lost_DEDUP: onceTold",
+            "__cox_off_now_DEDUP: atMostOnce onceTold",
+            "__cox_off_now_NOOP: atMostOnce onceTold",
+        ]
+    );
+    assert!(
+        modelled.to_string().contains(
+            "warning: no property breaks with DEDUP off in the 2 modules that give it `true`"
+        ),
+        "{modelled}"
+    );
+}
+
+/// Once a run breaks a `val` without a switch in a module, no shortest
+/// run is looked for that breaks it without that switch in a module
+/// after: the search of the later module that names it goes on with the
+/// rest alone.
+#[test]
+fn what_breaks_without_a_switch_is_not_searched_again_in_a_module_after() {
+    let project = of_switches(&["lost"]);
+    let broken = [
+        "__cox_off_now_DEDUP.onceTold",
+        "__cox_off_lost_DEDUP.onceTold",
+    ];
+    let found = finds(&broken);
+    let asked = Mutex::new(Vec::new());
+    // Whether lost is being searched, and whether now was searched alone.
+    let (known, told) = (Mutex::new((false, false)), std::sync::Condvar::new());
+    let within = std::time::Duration::from_secs(30);
+    let waits = |until: &dyn Fn(&(bool, bool)) -> bool, why: &str| {
+        let known = known.lock().unwrap();
+        let (_known, waited) = told
+            .wait_timeout_while(known, within, |known| !until(known))
+            .unwrap();
+        assert!(!waited.timed_out(), "{why}");
+    };
+    let heard = |within: &Path, args: &[String]| {
+        let main = args.iter().find_map(|arg| arg.strip_prefix("--main="));
+        let (main, vals) = (main.unwrap(), invariants(args).join(" "));
+        match (main, vals.as_str()) {
+            // Not before lost is asked of both, so that lost names both.
+            ("__cox_off_now_DEDUP", "atMostOnce onceTold") => {
+                waits(&|known| known.0, "lost is searched too");
+            }
+            // Searched alone, so the search of both named it.
+            ("__cox_off_now_DEDUP", "onceTold") => {
+                known.lock().unwrap().1 = true;
+                told.notify_all();
+            }
+            ("__cox_off_lost_DEDUP", _) => {
+                known.lock().unwrap().0 = true;
+                told.notify_all();
+                waits(&|known| known.1, "now is searched too");
+            }
+            _ => {}
+        }
+        asked.lock().unwrap().push(format!("{main}: {vals}"));
+        found(within, args)
+    };
+    let modelled = project.own_modelled(&heard).unwrap();
+    let asked = asked.into_inner().unwrap();
+    let in_lost = asked
+        .iter()
+        .filter(|one| one.starts_with("__cox_off_lost_DEDUP: "));
+    let in_lost: Vec<&str> = in_lost.map(String::as_str).collect();
+    assert_eq!(
+        in_lost,
+        [
+            "__cox_off_lost_DEDUP: atMostOnce onceTold",
+            "__cox_off_lost_DEDUP: atMostOnce",
+        ],
+        "`onceTold` is searched alone in now, and not in lost"
+    );
+    let kept = kept_of(&project);
+    let off: Vec<(Option<&str>, &str, bool)> = (kept.iter())
+        .filter(|line| line["off"] == "DEDUP")
+        .map(|line| {
+            let val = line["val"].as_str().unwrap();
+            (line["scene"].as_str(), val, line["breaks"] == true)
+        })
+        .collect();
+    assert_eq!(
+        off,
+        [
+            (None, "atMostOnce", false),
+            (None, "onceTold", true),
+            (Some("lost"), "atMostOnce", false),
+        ]
+    );
+    assert_eq!(
+        runs_of(&project),
+        ["contracts/orders/model/itf/now.off-DEDUP.onceTold.itf.json"]
+    );
+    assert!(
+        (modelled.to_string())
+            .contains("    DEDUP  guards told (onceTold): breaks in now (3 steps)\n"),
+        "{modelled}"
+    );
+}
+
+/// A `bool` constant that is `true` and used before no `implies` is no
+/// switch: it is said in a note, which is no warning and no failure.
+#[test]
+fn a_bool_constant_that_is_no_switch_is_noted_and_breaks_nothing() {
+    let checked = SWITCHED
+        .replace(
+            "  const NOOP: bool\n",
+            "  const NOOP: bool\n  const CHECKED: bool\n",
+        )
+        .replace(
+            "NOOP implies true,",
+            "NOOP implies true, if (CHECKED and true) true else true,",
+        )
+        .replace("NOOP = true,", "NOOP = true, CHECKED = true,")
+        .replace(
+            "NOOP = false, FAULTS = Set(\"lost\")",
+            "NOOP = false, CHECKED = true, FAULTS = Set(\"lost\")",
+        )
+        .replace(
+            "NOOP = false, FAULTS = Set())",
+            "NOOP = false, CHECKED = false, FAULTS = Set())",
+        );
+    let noted = |scenes: &[&str]| {
+        let project = of_switches(scenes);
+        project.write("contracts/orders/orders.qnt", &checked);
+        let modelled = project.own_modelled(&finds(&[])).unwrap();
+        assert!(!modelled.breaks(), "a note is no break");
+        let told = modelled.to_string();
+        let notes = told.lines().filter(|line| line.starts_with("note: "));
+        notes.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        noted(&[]),
+        [
+            "note: CHECKED is `true` and the model uses it, but before no `implies`: it is no \
+          switch, so no run turns it off alone, and nothing tells what it guards. Write what \
+          holds only with it as `CHECKED implies …`, or leave it if it is no check."
+        ]
+    );
+    let [note] = &noted(&["lost", "bare"])[..] else {
+        panic!("one note");
+    };
+    assert!(
+        note.starts_with("note: CHECKED is `true` in now, lost and the model uses it"),
+        "{note}"
+    );
+
+    let told = (of_switches(&["lost", "bare"]).own_modelled(&finds(&[])))
+        .unwrap()
+        .to_string();
+    assert!(
+        !told.contains("note: "),
+        "DEDUP and NOOP are switches: {told}"
     );
 }
 

@@ -450,6 +450,133 @@ fn a_state_to_reach_that_is_no_val_of_its_own_is_a_problem() {
     assert!(invalid(json!({ "one-order": "hasOrder" })));
 }
 
+/// A state may be listed for one scene, which is to be a module that is
+/// run: the main one, or one of `scenes`.
+#[test]
+fn a_state_listed_for_a_scene_that_is_not_run_is_a_problem() {
+    let listed = |reaches: Value| {
+        let mut contract = said();
+        contract["model"]["scenes"] = json!([{ "module": "calm" }]);
+        contract["model"]["reaches"] = reaches;
+        let project = built(&contract);
+        let spec = format!("{}module calm {{ }}\n", spec_with_states());
+        project.write("contracts/orders/orders.qnt", &spec);
+        project
+    };
+    let in_scene = |scene: &str| json!({ "val": "hasOrder", "scene": scene });
+    let project = listed(json!({ "one-order": ["isTold", in_scene("calm"), in_scene("now")] }));
+    assert_eq!(model_of(&project, "orders")["problems"], json!([]));
+    let project = listed(json!({ "one-order": [in_scene("lost"), in_scene("orders")] }));
+    assert_eq!(
+        model_of(&project, "orders")["problems"],
+        json!([
+            "model.reaches.one-order の `hasOrder` の scene `lost` は model.main でも model.scenes のモジュールでもない",
+            "model.reaches.one-order の `hasOrder` の scene `orders` は model.main でも model.scenes のモジュールでもない",
+        ])
+    );
+    let invalid = |reach: Value| {
+        let told = listed(json!({ "one-order": [reach] })).told("orders");
+        matches!(told, Told::Invalid { .. })
+    };
+    assert!(invalid(json!({ "val": "hasOrder" })), "no scene");
+    assert!(invalid(json!({ "scene": "calm" })), "no val");
+    assert!(invalid(json!({ "val": "hasOrder", "scene": "a calm day" })));
+    assert!(invalid(
+        json!({ "val": "hasOrder", "scene": "calm", "module": "calm" })
+    ));
+}
+
+/// A state listed for a scene is told in that scene alone, where the
+/// property breaks too, beside the run that breaks it; one that no run
+/// comes to there is told as what is not verified.
+#[test]
+fn a_state_listed_for_a_scene_is_told_there_though_the_property_breaks() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([{ "module": "calm" }, { "module": "lost" }]);
+    contract["model"]["reaches"] = json!({
+        "one-order": ["isTold", { "val": "hasOrder", "scene": "lost" }],
+        "told-once": [{ "val": "isTold", "scene": "calm" }],
+    });
+    let spec = format!(
+        "{}module calm {{ }}\nmodule lost {{ }}\n",
+        spec_with_states()
+    );
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let mut lines = Vec::new();
+    for scene in [None, Some("calm"), Some("lost")] {
+        let broke = scene == Some("lost");
+        lines.push(line_of(&spec, "oneOrder", scene, broke, None));
+        lines.push(line_of(&spec, "toldOnce", scene, false, None));
+    }
+    lines.push(line_of(&spec, "isTold", None, false, Some(true)));
+    lines.push(line_of(&spec, "isTold", Some("calm"), false, Some(true)));
+    let reached = line_of(&spec, "hasOrder", Some("lost"), false, Some(true));
+    lines.push(reached.clone());
+    keep_lines(&project, &lines);
+
+    let model = model_of(&project, "orders");
+    assert_eq!(model["problems"], json!([]));
+    let (one, told) = (&model["properties"][0], &model["properties"][1]);
+    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
+    let is_told = json!([{ "val": "isTold", "is": "reached", "steps": walk }]);
+    assert_eq!(one["found"]["reaches"], is_told);
+    assert_eq!(one["scenes"][0]["found"]["reaches"], is_told);
+    assert_eq!(one["scenes"][1]["found"]["is"], "breaks");
+    assert_eq!(
+        one["scenes"][1]["found"]["reaches"],
+        json!([{ "val": "hasOrder", "is": "reached", "steps": walk }]),
+        "the state listed for the scene, and not the one of where it holds"
+    );
+    assert_eq!(
+        one["scenes"][1]["found"]["steps"], walk,
+        "the run that breaks"
+    );
+    assert_eq!(told["found"].get("reaches"), None, "it is of calm alone");
+    assert_eq!(told["scenes"][0]["found"]["reaches"], is_told);
+    assert_eq!(told["scenes"][1]["found"].get("reaches"), None);
+    let drawn = project.drawn("orders");
+    let mut all = drawn.attention.iter();
+    assert!(
+        !all.any(|one| one.says.contains("reaches") || one.says.contains("was not tried")),
+        "{:?}",
+        of_model(&drawn)
+    );
+
+    // No run comes to it in the scene it is listed for.
+    let at = lines.iter().position(|line| *line == reached).unwrap();
+    lines[at] = line_of(&spec, "hasOrder", Some("lost"), false, Some(false));
+    keep_lines(&project, &lines);
+    let drawn = project.drawn("orders");
+    let warned = (drawn.attention.iter())
+        .find(|one| one.says.starts_with("No run of"))
+        .expect("the state no run reaches is told");
+    assert_eq!(warned.kind, Needs::Unverified);
+    assert_eq!(warned.at, ["one-order"]);
+    assert!(
+        (warned.detail.as_deref().unwrap()).starts_with(
+            "No run reaches `hasOrder` in the scene one-order lists it for, which one-order \
+             breaks in. It may hold"
+        ),
+        "{warned:?}"
+    );
+
+    // Not looked for yet, as by a Cox that looked only where it holds.
+    lines.remove(at);
+    keep_lines(&project, &lines);
+    assert_eq!(
+        model_of(&project, "orders")["properties"][0]["scenes"][1]["found"]["reaches"],
+        json!([{ "val": "hasOrder", "is": "not_run" }])
+    );
+    let drawn = project.drawn("orders");
+    let mut all = drawn.attention.iter();
+    assert!(
+        all.any(|one| one.says == "orders.qnt was not tried for one-order."),
+        "{:?}",
+        of_model(&drawn)
+    );
+}
+
 /// A line of what was found of `val` in `scene`, of the specification
 /// `spec`: of a search for a run that reaches it, where `reached` says
 /// whether one did, and else of one for a run that breaks it.
@@ -731,6 +858,51 @@ fn a_switch_is_told_by_what_breaks_with_it_off_alone() {
         !all.any(|one| one.says.contains("was not tried")),
         "{:?}",
         of_model(&drawn)
+    );
+}
+
+/// A property that breaks without a switch in one module is not tried
+/// without it in those after, and is not told as not tried for that; one
+/// that the switch is not known to guard is.
+#[test]
+fn a_property_a_switch_guards_is_not_untried_where_it_was_left_out() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([{ "module": "lost" }]);
+    let spec = spec_with_switches();
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let mut lines = Vec::new();
+    for scene in [None, Some("lost")] {
+        lines.push(line_of(&spec, "oneOrder", scene, false, None));
+        lines.push(line_of(&spec, "toldOnce", scene, false, None));
+    }
+    let in_lost = off_line(&spec, "DEDUP", "toldOnce", Some("lost"), false);
+    lines.extend([
+        // It breaks in the main module, so `lost` has no line of it.
+        off_line(&spec, "DEDUP", "oneOrder", None, true),
+        off_line(&spec, "DEDUP", "toldOnce", None, false),
+        in_lost.clone(),
+        off_line(&spec, "NOOP", "oneOrder", None, false),
+        off_line(&spec, "NOOP", "toldOnce", None, false),
+    ]);
+    keep_lines(&project, &lines);
+    let model = model_of(&project, "orders");
+    assert_eq!(model["switches"][0]["is"], "guards");
+    assert_eq!(model["switches"][0]["breaks"][0]["module"], "now");
+    assert_eq!(model["properties"][0]["switches"][0]["is"], "guards");
+    let not_tried = |project: &Project| -> Vec<String> {
+        let drawn = project.drawn("orders");
+        let all = drawn.attention.iter().map(|one| one.says.clone());
+        all.filter(|says| says.contains("was not tried")).collect()
+    };
+    assert_eq!(not_tried(&project), [] as [&str; 0]);
+
+    lines.retain(|line| *line != in_lost);
+    keep_lines(&project, &lines);
+    assert_eq!(
+        not_tried(&project),
+        ["orders.qnt was not tried for told-once."],
+        "nothing tells what DEDUP is to it in lost"
     );
 }
 

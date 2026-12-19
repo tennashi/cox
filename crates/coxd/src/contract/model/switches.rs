@@ -83,6 +83,29 @@ pub(crate) fn switches_of(files: &[(String, String)], modules: &[&str]) -> Vec<S
     Switch::all(&Spec::read(files, None), modules)
 }
 
+/// A `bool` constant of a specification that is no switch, though a
+/// definition uses it and a module that is run gives it `true`: it is
+/// before no `implies`, as in `if (CHECKED and …)`, so no run turns it
+/// off alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlainFlag {
+    pub name: String,
+    /// The modules that are run and give it `true`.
+    pub on: Vec<String>,
+}
+
+/// The [`PlainFlag`]s of the specification of `files`, each its name
+/// and its text, of which `modules` are run.
+pub(crate) fn plain_flags_of(files: &[(String, String)], modules: &[&str]) -> Vec<PlainFlag> {
+    let spec = Spec::read(files, None);
+    let flags = spec.plain_flags(modules).into_iter();
+    let flags = flags.map(|(name, on)| PlainFlag {
+        name: name.to_owned(),
+        on: on.into_iter().map(str::to_owned).collect(),
+    });
+    flags.collect()
+}
+
 /// What was found of a `val` in a module that gives a switch `true`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cell<'c> {
@@ -193,6 +216,40 @@ module bare { import orders(DEDUP = false, KEEPS = false, STRICT = false, FAULTS
             "module __cox_off_now_KEEPS { import orders(DEDUP = true, KEEPS = false, STRICT = \
              false, FAULTS = Set()).* }"
         );
+    }
+
+    #[test]
+    fn a_bool_constant_used_before_no_implies_is_told_where_it_is_given_true() {
+        let spec = "\
+module orders {
+  const DEDUP: bool
+  const DEADLINE_CHECK: bool
+  const UNUSED: bool
+  const LATE: bool
+  const WITHIN: int
+  var sent: int
+  action send = all {
+    DEDUP implies sent < 1,
+    if (DEADLINE_CHECK and sent > WITHIN) sent' = sent else sent' = sent + 1,
+  }
+  action late = all { LATE, sent' = sent }
+}
+module now { import orders(DEDUP = true, DEADLINE_CHECK = true, UNUSED = true, LATE = false, WITHIN = 1).* }
+module lost { import orders(DEDUP = true, DEADLINE_CHECK = true, UNUSED = true, LATE = false, WITHIN = 1).* }
+module bare { import orders(DEDUP = false, DEADLINE_CHECK = false, UNUSED = true, LATE = false, WITHIN = 1).* }
+";
+        let files = [("orders.qnt".to_owned(), spec.to_owned())];
+        let flags = plain_flags_of(&files, &["now", "lost", "bare"]);
+        assert_eq!(
+            flags,
+            [PlainFlag {
+                name: "DEADLINE_CHECK".to_owned(),
+                on: vec!["now".to_owned(), "lost".to_owned()],
+            }],
+            "DEDUP is a switch, UNUSED is used by nothing, LATE is `true` nowhere, and WITHIN \
+             is no `bool`"
+        );
+        assert_eq!(plain_flags_of(&files, &["bare"]), []);
     }
 
     fn ran(breaks: bool) -> Ran {

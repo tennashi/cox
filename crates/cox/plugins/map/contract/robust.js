@@ -10,7 +10,7 @@ import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
 import { gap } from "./links.js";
 import { against, recordOf, resultOf } from "./model.js";
-import { entriesOf, reachedOf, saidOf, sideOf as sideFound } from "./scenes.js";
+import { entriesOf, reachedOf, saidOf, sideOf as sideFound, underOf } from "./scenes.js";
 import { toScene } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
 import { calledOf, takenIn, walkOf } from "./walk.js";
@@ -61,7 +61,7 @@ function known(x, property, go) {
   });
   const { found } = property;
   const key = `found-${property.id}`;
-  const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `モデル検査: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: found.tried ?? null, body: [broke(key, found), reached(reachedOf(found, key))] } : null;
+  const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `モデル検査: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: underOf(found), body: [broke(key, found), reached(reachedOf(found, key))] } : null;
   const staged = entriesOf(property).map((one) => ({ ...one, body: [broke(one.fold, one.found), reached(one.reached)] }));
   const switched = switchesOf(property).map((one) => ({ ...one, body: without(one.runs) }));
   const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "？", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));

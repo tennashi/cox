@@ -215,8 +215,9 @@ export function sceneOf(x, id) {
 /// The scenario shown of `property`: the one `id`, or the first broken.
 export const shownOf = (property, id) => property.scenarios.find((one) => one.id === id) ?? property.scenarios.find((one) => one.status === "broken") ?? property.scenarios[0];
 
-/// The record of a mutation that counts, if it has one.
-export const recordOf = (mutation) => mutation.records.find((one) => one.current) ?? null;
+/// The record of a mutation that counts, if it has one: one that no
+/// evidence tells of is told with no records at all.
+export const recordOf = (mutation) => (mutation.records ?? []).find((one) => one.current) ?? null;
 export const resultOf = (mutation) => recordOf(mutation)?.result ?? "not_run";
 /// Whether the failed test `name` is a run of this contract, by the name
 /// of the run it ends with.

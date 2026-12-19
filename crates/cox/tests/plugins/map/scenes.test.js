@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { entriesOf, missedOf, reachedOf, saidOf, sideOf, talliedOf } from "../../../plugins/map/contract/scenes.js";
+import { entriesOf, missedOf, reachedOf, saidOf, sideOf, talliedOf, underOf } from "../../../plugins/map/contract/scenes.js";
 import { calledOf, walkOf } from "../../../plugins/map/contract/walk.js";
 import { foundOf, standOf } from "../../../plugins/map/contract/words.js";
 
@@ -98,4 +98,36 @@ test("the run that comes to a state is kept with the scene it was found in", () 
 test("scenes that hold with a state unreached are counted apart from those that break", () => {
   assert.deepEqual(talliedOf(REACHING.scenes), { over: true, short: true, words: "違反 1 / 4 場面 · 未到達 1 / 4 場面" });
   assert.deepEqual(talliedOf(REACHING.scenes.slice(0, 2)), { over: false, short: true, words: "未到達 1 / 2 場面" });
+});
+
+const PAID = { val: "showsCheckoutSlipPaid", is: "reached", steps: [{ action: "init" }, { action: "seat", picks: { t: "2" } }, { action: "pay" }] };
+const BROKEN = {
+  id: "paid-total",
+  found: { ...LATE, reaches: [PAID, NEVER] },
+  scenes: [
+    { module: "normal", says: "何も起こらない日", found: { ...LOST, reaches: [PAID] } },
+    { module: "offline", says: "プリンタが落ちている", found: { ...LOST, reaches: [NEVER] } },
+    { module: "lost", says: "応答が届かない", found: LOST },
+  ],
+};
+
+test("a scene that breaks keeps the run that comes to a state listed for it", () => {
+  const [normal, offline, lost] = entriesOf(BROKEN);
+  assert.deepEqual([normal.side, offline.side, lost.side], ["bad", "bad", "bad"]);
+  assert.deepEqual(normal.reached.map((one) => [one.val, one.fold]), [["showsCheckoutSlipPaid", "found-paid-total-normal-reach-showsCheckoutSlipPaid"]]);
+  assert.deepEqual(walkOf(normal.reached[0]).map(calledOf), ["init", "seat(t = 2)", "pay"]);
+  assert.deepEqual(walkOf(normal.found).map(calledOf), ["init", "seat(t = 2)", "lose"], "beside the run that breaks it");
+  assert.deepEqual([offline.reached, lost.reached], [[], []]);
+  assert.deepEqual(reachedOf(BROKEN.found, "found-paid-total").map((one) => one.val), ["showsCheckoutSlipPaid"]);
+});
+
+test("a scene that breaks says the state listed for it that no run came to", () => {
+  const [normal, offline, lost] = entriesOf(BROKEN);
+  assert.equal(normal.sub, "反例まで 3 手順");
+  assert.equal(offline.sub, "反例まで 3 手順 · 未到達 reachesNever");
+  assert.equal(lost.sub, "反例まで 3 手順");
+  assert.equal(underOf(BROKEN.found), "反例まで 1 手順 · 未到達 reachesNever");
+  assert.equal(underOf(held(NEVER)), "10,000 回試行・最大 20 手順", "one that holds says it as what it is");
+  assert.equal(underOf({ is: "breaks" }), null);
+  assert.equal(standOf(BROKEN.scenes[1].found), "breaks", "a break is a break, whatever was not reached");
 });

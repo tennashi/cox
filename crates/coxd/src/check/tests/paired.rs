@@ -265,6 +265,17 @@ fn states_to_reach_that_are_not_there_refuse_the_model() {
         refused(&project, "order --model"),
         format!("cox: {UNPAIRED}{problems}\n")
     );
+
+    let in_scene = |scene: &str| json!({ &id: [{ "val": "hasOrder", "scene": scene }] });
+    assert_eq!(modelled(&listed(in_scene("now"))), NO_QUINT);
+    let project = listed(in_scene("calm"));
+    assert_eq!(
+        refused(&project, "order --model"),
+        format!(
+            "cox: {UNPAIRED}\n- model.reaches.{id} has `hasOrder` in the scene `calm`, which is \
+             neither model.main nor a module of model.scenes\n"
+        )
+    );
 }
 
 /// [`SPEC`] with its type in a file of its own, which it imports.
