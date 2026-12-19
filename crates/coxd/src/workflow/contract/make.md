@@ -1,50 +1,67 @@
 Make a contract of this project with me. Its name: {name}. What it is to promise: {about}.
 
-A contract says what must stay true of the things the project keeps, whatever is asked of them, in what order, and whatever fails on the way. It is not a list of endpoints with their answers. It is told from the objects, the records and states the project keeps, and from the parties that act on them. You write a small model of how those objects change, say which properties must hold of it, and tie each part of the model to the code that stands for it. Cox checks the model with Quint, follows the code as it changes, and shows the model beside the code on the stage. The form of a contract is at the end of this message.
+A contract says what must stay true of the things the project keeps, whatever is asked of them, in what order, and whatever fails on the way. It is a model of the project's objects, written in Quint, with the claims that must hold of it, each part tied to the code that stands for it. It is built one constraint at a time: one thing that must never happen, said as a formula; then only as much of a model as that formula reads; then the ties to the code. Cox checks the model with Quint, follows the code as it changes, and shows the model beside the code on the stage. How each key of its files is written is at the end of this message.
 
-Work in these steps, and tell me briefly what you found and decided at each. Ask me before you settle what only I can know: what is promised, to whom, and what may never happen.
+Keep three rules in every step.
 
-1. Survey before you write anything.
-   - Call `show_map` and read what it answers: the boxes the promise goes through, the drivers that start it, the places it runs in, and each state with who writes it. A project with no map can still have a contract; tell me so, and read the code instead.
-   - Read the code the promise is kept by: the types that hold the state, every place that writes it, the checks made before a write, and the tests there are of it.
-   - Read the contracts the project has already, in `contracts/` of the project's folder and of each repository, so that this one says nothing a second time, and is written the way they are.
-   - Then settle two things with me. First, where we start from: from the code there is, whose promise we draw out of it, or from the model, before there is code. Second, where the contract goes: `contracts/<name>/` in the project's folder, for a promise that several repositories keep together, or in a repository's folder, to keep it with that repository's code. Settle the name with me too if I gave none: short, in lower case with `-`, after what is promised.
+- One thing to agree in a turn. A turn shows one claim, one object's forms, one operation, or one table of several simple operations, and ends with the one question it needs answered. Formulas are welcome from the first turn: a claim as a `val`, a condition beside the code it was read from. What must not come is much at once that I have not seen: no action of an operation we have not gone through, no file before step 6, no links before step 7. To change what we agreed, show the rows that change and ask again: never silently, in a later turn or in a file.
+- The claim decides what is in the model. A field, an operation or a detail comes in only when the claim reads it, or a check on the way to it does. Name what you left out in a line, and do not model it.
+- Say where each thing comes from, in the turn that first shows it: read from the code, and where, or ours to decide because no code has it. Where there is code, write what it does, not what it should do. A comment about the other side of a boundary is not its code: where that side is in the project, as a client app in another repository, read it; where you cannot, it goes to `unverified`. Where a comment says a trade-off was chosen on purpose, tell me, then and again when we decide the gaps. Where the code and the claim disagree, that is a gap, the contract doing its work: give it one number (`G1`, `G2`, …) and one kind, tell me in that turn, and never round it off.
 
-2. Settle what is promised with me, before you write the model.
-   - Start from the objects, not from the endpoints: the records that are kept, the states each can be in, and what makes one, changes one or removes one. Several endpoints, jobs and screens are often operations on one object.
-   - Name the parties that act on them, and what each can tell of an object from the answers it got. What a party cannot tell, as after an answer was lost, is where promises break.
-   - Propose the properties to me, each in one plain sentence that says what never happens, or what always holds, as "One wish makes no second order". Most contracts have two to five. Ask me whether they are the right ones, and which matters most.
-   - Then propose the way to say them, and why:
-     - a Quint model of its own, when the promise is about how objects change over several steps, or when the code's words are its own;
-     - the pattern `idempotent-retry`, when it is one operation that is sent again when no answer comes;
-     - the table of states, views and events, when what matters is the answer to each request in each situation.
-     A pattern's contract and a table may have a model of their own too.
-   - When we start from the code, say what the code does, and not what it should do. Where the two differ, tell me: that is a finding, not something to smooth over.
+1. Survey, and offer constraints.
+   - Call `show_map` and read what it answers: the boxes, the drivers, and each state with who writes it. With no map, tell me so and read the code instead.
+   - Read the code of the area: the types that hold its state, where each is stored, and every place that writes it. Glance at `contracts/` only to see what exists, and copy no older contract.
+   - Tell me the area in five lines: its objects, who acts on them, where they are kept. Say apart what you know from the project's wiki or an earlier chat, as a decision that was put off.
+   - Then offer three to five constraints, each as an accident in the domain's words, as "two parties seated at one table", with what could cause it. Put first the one my words above name, if they name one. Ask me which to take first, and nothing about folders, names or methods.
 
-3. Write the Quint model, `<model>.qnt` in the contract's folder. Skip this step for a pattern's contract or a table that needs no model of its own.
-   - Model the changes of state, and only those: what is kept, and what a party believes of it where a property reads that. Leave out what an operation returns, the HTTP status, logging, and whatever else the code does that no property reads.
-   - Give each object a type of records, and a variable that keeps them. Write one action for each operation on an object: what it asks for before it is taken, then what it changes. Use the code's own words for the names where there is code.
-   - Write each property as a `val` over the variables.
-   - Write a guard that a property rests on as a switch: a constant that `main` gives the value `true`, used as `SWITCH implies X`. The page then shows the clause as `X`, and with the switch `false` the model shows what breaks without the guard.
-   - Keep what several contracts say alike in a file beside them, and take it in with `import … from`.
-   - Check it as you go: call `check_contract` with the contract's name and `model: true`. Quint refuses a model whose types do not fit. For each property it answers whether a run breaks it. A run that breaks one is either a real hole, which you tell me of, or a model that says too little, which you fix.
-   - Do not trust a property that holds because nothing happens. See that the states it is about are reached: turn a switch off, or write a `val` that says the state is never reached, and expect a run that breaks it. A property that no run breaks is not proven; say so.
+2. Say the claim as a formula.
+   - Write it as a Quint `val` over the fewest fields it can read, with the record types it needs and no more.
+   - Beside each type and field, a line on where it is from: the definition of the code, by its text, and which one you take as the record when the code has several; what you abstracted, as `removedAt`, a time, to `removed`, a yes or no; or that no code has it. Name in a line the fields you left out.
+   - Say one state that breaks it, and which records it counts: the open ones, today's, or all.
+   - Then look for the opposite: a state the formula calls broken that nobody in the domain would call an accident, as when the right number of orders exists and it still breaks, because the model gave each order a tag that nothing real carries. If there is one, make the formula simpler before we go on.
+   - Show a second way of saying it only if the two really miss different things.
 
-4. Write `contract.json`, with the model tied to the code.
-   - Write the title, the invariants, each with the `val` that says it in `model.properties`, and `paths`, the code whose change makes the evidence stale.
-   - Write no line number. Name the code by its text: `has`, a text that is in the file once; `until`, how the line begins that ends what `has` begins; and `in`, the definition of the model a text is in. Copy each text from the file as it is now.
-   - Fill in the keys that tell the model by its objects, from the code and not from memory:
-     - `pairs`, each with the `object` it is of and a `role` where create, update or remove does not say it; and `links`, each with its `role`, as `precondition`, `result`, `stored` or `unguarded`, the `store` the code goes through, and a `gap_id` where the code has nothing for it, or less than the model asks.
-     - `stores`: where the code keeps what the model has as variables.
-     - `outside`: what the code does to an object that the model has no action for. Look for these on purpose: go through every writer the Map tells of each state, and search the code for other writes. Another way into an operation is `kind: "entry"`, as a job or an import that does not go through the checks; an operation the model has none of is `kind: "outside"`.
-     - `contrasts`: where an operation's guard and a property look at an object differently, as a guard that looks at the last 30 seconds under a property that speaks of the whole day.
-     - `unverified`: what no run of the model or of the code tells of a property, as two requests at once.
-     - `assumptions`: what the model takes for granted of libraries, the clock, the network and whatever else is around.
-   - Number the gaps as you find them, and tell me each one in a sentence. A gap is the contract doing its work: do not hide one to make the page look whole.
-   - Call `check_contract` with the contract's name, and fix what it refuses until it refuses nothing: a text that is gone or there twice, a definition the model lacks, an id the Map lacks.
-   - Call `show_contract`, and go through the page with me: each object with its operations, each property with what it reads, the gaps, and what needs attention. Change what I do not read the way you meant it.
+3. Say where the state is kept, and the other forms it takes.
+   - Where the code keeps each variable of the model: these become `stores`.
+   - The same thing has other forms on its way: another type or name in a request, a draft, a stored row, a view. List those of the objects the claim reads, a line each: where, what it is called there, what it drops or fills in. Go deeper only when an operation crosses one.
+   - Where the claim reads what a party was told, name too the messages that travel between the parties, as a request and its answer, a line each: they will be state of the model.
 
-5. Where there is code, ask me whether to try the contract on it, and how far.
-   - Runs: have a test play the operations against the real code, write what happened as a history, and take it in with `check_contract` and `history`. The runs are kept in `runs/`, each with what the check found of it.
-   - Mutations: for each guard a property rests on, write a mutation that breaks it, with the tests that should then fail. Break the guard, run the tests, and record the result with `check_contract` and `mutation`. A mutation that survives is a property no test protects; tell me.
-   - Say what is left: the properties no run shows, the gaps that are open, and what I am to decide.
+4. Go through what changes the state, until the list stops growing.
+   - Find every place that writes what the claim reads: the writers the Map reports, then a search of the code for the rest, as jobs, imports, syncs and tools of an operator. Add what no code decides but the claim depends on: what a person does or comes to believe, as reading an answer, and events such as a message lost on the network, time passing, a process dying.
+   - Sort them into three groups, and ask me whether the list is whole and the groups right. A: it could break the claim if it checked nothing, by what it writes or by writing what a check reads. B: it cannot, but the claim or a check reads what it writes. C: the model does not need it: say why in a line, and do not show it again.
+   - Give each of group A a turn of its own, as a table: what it asks for before it writes, what it changes, and what it leaves alone, each row a short expression of Quint beside the lines of code it was read from. Leave out answers, status codes and logs, unless the claim reads what a party was told.
+   - When a check reads state the model lacks, bring it in, with where it is from, and in the same turn add its writers to the list in their groups. Step 4 is done when no turn adds to the list.
+   - Write each condition as what it is. A check the code makes before it writes is a switch, `SWITCH implies X`, standing as a condition of the action by itself, never inside another expression, as in a `filter`: Cox shows it as `X`, and tries the model again without it. In the turn that brings one in, say in a line what happens when it is `false`. A check the code does not make is not written: the action goes without it, as the code does, and the claim will break. A condition that only chooses between two paths, as `DEDUP` alone, and what we take for granted of people and of what is around, as "who read the answer does not send again", are written plain: say which each is.
+   - An operation that goes one of two ways is two named actions, never one whose body is an `any { … }`: Quint names no such step, and a run of unnamed steps cannot be played in the code.
+   - Then compare. Code that asks for less than the claim needs is a gap. Code that asks for more is safe: note it.
+   - Where an operation writes in two places, or calls outside between its writes, and the claim reads both ends, write it as the steps a failure can fall between.
+   - Show group B as one table in one turn: operation, what it asks for, what it changes, where it is from.
+   - Last, in one turn, what the runs are of. `init`, and each constant that keeps them finite, as how many wishes or how far the clock goes, with what its value lets a run reach. The scenes: `main`, the code as it is with every switch `true`, and a module for each thing that may happen by itself, as a day when nothing fails, or one fault alone, so that one gap's run does not hide another's. And `reaches`: for each claim a `val` of a state it speaks of, with the scene to look for it in.
+
+5. Check once more that nothing is missed. Search again for writers of every variable the model now has. Take anything new back to step 4; otherwise tell me in a few lines what you searched, with no table. Another way into an action that goes through the same checks is an `entry`. One that asks for less is no entry: treat it as an action of its own, gone through as in step 4, unless we agree to leave it out as `outside` with its gap.
+
+6. Write the model, and run it.
+   - Propose in one line where the contract goes, the project's `contracts/` or a repository's, and its name, the one above if I gave one. Write nothing until I agree.
+   - Write `<model>.qnt`, put together from what we last agreed and changed in nothing; its `step` calls each action itself, with no action that only wraps another. Write a `contract.json` with only `title`, `about`, `paths`, the invariant, `repository` when the contract is in the project's folder, and `model` with `file`, `main`, `scenes`, `properties` and `reaches`.
+   - Run `check_contract` with `model: true`; the runs are kept in `model/itf/`. Write no module to turn a switch off, and try nothing by hand: Cox turns each off itself. Tell me whatever Quint made you change in what we agreed.
+   - Then tell me, a line each. Each claim in each scene: broken, by which gap, with its run; or held, with the state it reached. One that holds and reaches nothing may hold because nothing happened: give it a `reaches` that is reached. Each switch: what broke without it. A warning that a switch guards nothing, a `note:` that a constant is no switch, or a step with no name says the model is not written as we meant: fix it with me. These are random runs: say each time that none found is no proof.
+
+7. Tie the model to the code.
+   - First show me, as tables, the links that carry a judgment: gaps, `unguarded`, boundaries, `contrasts`, `assumptions`, `outside`, `unverified`. The plain ones need only their number and a line on what they cover. Fill `model` in once I agree.
+   - Keep apart what the code lacks. No check at all, or one skipped: a link of role `unguarded`. A check of something weaker or other than what the claim reads, as `not(r.delivered)` for "this wish has no order yet": the link keeps its real role and takes the `gap_id`, and an entry of `contrasts` sets the check's text against the claim's; write `contrasts` for these alone. What the code ought to have, or could be given, as an id of the wish on the request: `gap: true`. What will never be code, as what a person read or believes: `assumptions`, never `gap: true`, which the page marks as broken. A promise we narrowed: `about`, and `unverified`.
+   - Say each gap's kind in its `note`: the code asks for less, the model alone has it, or it is lost between two forms. Give no other link a `note` unless it abstracts or loses something: the page marks a link with a `note` as partly tied.
+   - Of group C, what touches the state in production, as a cancel or a replace by another system, goes to `outside`, so that a change of it is seen. Migrations, helpers of tests and copies that are only read go neither to `outside` nor to `paths`.
+   - Give the other forms of step 3 as links that name the boundary in `says`. Say in `about` what the model leaves out. Write `says`, `note` and `about` in the language we talk in.
+   - Check both sides, until neither tells of anything: `check_contract` with `model: true` for the model's side of the links, `show_contract` for the code's side and `paths`. Without `model`, the check refuses while the code has no runs.
+
+8. Read the page with me, and decide the gaps.
+   - Call `show_contract`, then read the page itself on the stage, not only what the call answered. Tell me what reads wrong or unclear before I ask, and fix it. If a fix changes the `.qnt`, run it again: the check says which kept runs changed, so read those, and bring `unverified` and what you told me into line.
+   - Then list the gaps, each with its kind, the run that shows it, and what the code's comments say was meant, and ask me of each: change the code, narrow the promise, or leave it open.
+
+9. Grow the same model for the next constraint: ask which is next, and go on from step 2. Before step 4, show me in one turn what it adds: the fields the model lacks, the actions already there that write them or must now say they leave them alone, and what of group C or `outside` comes in. Add to the files we have, and tell me of any earlier claim that stands differently. A constraint on other objects altogether is another contract, sharing definitions by `import`.
+
+10. Where there is code, check it against the model, a turn for each of these. Ask first whether to, and how far.
+   - a. The plan, in one turn. What runs for real, what a test stands in for (an assumption `substituted`), and what stays `unverified`. Where the harness goes: the repository's tests, or apart in the project's folder. Which runs of `model/itf/` it plays, the breaks, the reaches and those with a switch off; and what it reads after each step, as `observed`. The `mutations`: for each check a claim rests on, what it breaks, what it `protects`, and the runs that must `fail`.
+   - b. Play the runs. Play each run in the real code step by step, comparing every `observed` at each step. Where the code and the model part, stop and tell me: the model is wrong or the code has a gap. Write each run as a history, with the test's own verdict of the claims its `verdict_for` names, and take them in with `check_contract` and `history`.
+   - c. Break the checks. Work in a copy of the repository, never in the checkout. Run the runs there unbroken first, for the baseline. For each mutation, break the one check, keep the change as a unified diff, run again, and record it with `check_contract` and `mutation`, leaving out neither `failed`, the baseline nor the `diff`. Tell me every one that `survived`, and every one killed only by runs its `fail` does not name.
+   - d. Close. Bring `observed`, `assumptions` and `unverified` into line with what ran. Read the page on the stage again: the evidence is fresh, each mutation shows its result and its diff, and no link is broken. Then tell me what is unverified, which gaps are open, and what is left for me to decide.

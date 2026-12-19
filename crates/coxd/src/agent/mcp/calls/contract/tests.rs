@@ -794,7 +794,7 @@ fn make_contract_says(workflow: Option<&Path>, arguments: &Value) -> String {
 }
 
 #[test]
-fn the_contract_prompt_goes_from_the_objects_to_the_model_then_the_code() {
+fn the_contract_prompt_goes_from_the_claim_to_the_model_then_the_code() {
     let given = make_contract_says(
         None,
         &json!({ "name": "place-order", "about": "an order is placed once" }),
@@ -813,12 +813,13 @@ fn the_contract_prompt_goes_from_the_objects_to_the_model_then_the_code() {
     );
     let steps = [
         "Call `show_map`",
-        "Start from the objects, not from the endpoints",
-        "Write the Quint model",
+        "Say the claim as a formula",
+        "Write `<model>.qnt`",
         "`model: true`",
-        "Write `contract.json`",
+        "Tie the model to the code",
         "Call `show_contract`",
-        "Mutations:",
+        "`check_contract` and `history`",
+        "`check_contract` and `mutation`",
     ];
     let places: Vec<usize> = steps
         .iter()
