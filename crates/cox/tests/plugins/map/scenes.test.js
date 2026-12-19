@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { entriesOf, missedOf, reachedOf, saidOf, sideOf, talliedOf, underOf } from "../../../plugins/map/contract/scenes.js";
+import { entriesOf, missedOf, reachedOf, saidOf, sideOf, soundOf, talliedOf, underOf } from "../../../plugins/map/contract/scenes.js";
 import { calledOf, walkOf } from "../../../plugins/map/contract/walk.js";
 import { foundOf, standOf } from "../../../plugins/map/contract/words.js";
 
@@ -130,4 +130,20 @@ test("a scene that breaks says the state listed for it that no run came to", () 
   assert.equal(underOf(held(NEVER)), "10,000 回試行・最大 20 手順", "one that holds says it as what it is");
   assert.equal(underOf({ is: "breaks" }), null);
   assert.equal(standOf(BROKEN.scenes[1].found), "breaks", "a break is a break, whatever was not reached");
+});
+
+test("every state a property speaks of is listed apart, with the module it was looked for in", () => {
+  const all = soundOf(REACHING, "main");
+  assert.deepEqual(all.map((one) => [one.module, one.val, one.is]), [
+    ["main", "reachesCancel", "reached"],
+    ["main", "reachesNever", "unreached"],
+    ["normal", "reachesCancel", "reached"],
+    ["offline", "reachesCancel", "reached"],
+    ["offline", "reachesNever", "unreached"],
+    ["offline", "reachesPaid", "unreached"],
+    ["edited", "reachesCancel", "not_run"],
+  ]);
+  assert.deepEqual([all[0].fold, all[2].fold], ["found-cancel-reach-reachesCancel", "found-cancel-normal-reach-reachesCancel"], "the fold a run that comes to it always had");
+  assert.equal(soundOf({ id: "p", found: held(TO_CANCEL) })[0].module, null);
+  assert.deepEqual(soundOf({ id: "p", found: { is: "holds" } }), []);
 });

@@ -277,8 +277,14 @@ function shut() {
   side();
 }
 
+// Shows what a card of the structure is on the map: nothing of one the
+// map has not.
+function toPart(target) {
+  const there = seats.had(target);
+  if (there) toTarget(there, !narrow());
+}
 function drawDoc() {
-  doc.draw(x, { pick, press, gap: toGap, close });
+  doc.draw(x, { pick, press, gap: toGap, focus: toPart, close });
   if (now.tab === "table") plain.shown(told, null, true);
   else plain.hide();
   hover.over(x);

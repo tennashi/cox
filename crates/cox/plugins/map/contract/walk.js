@@ -18,3 +18,24 @@ export const takenIn = (walk) => Math.max(walk.length - 1, 0);
 
 /// A step of a walk as it is called: `seat(t = 2)`.
 export const calledOf = (step) => `${step.action ?? UNNAMED}${step.picks}`;
+
+/// How the run of `found` ends, where it is told: at a state that breaks
+/// the property (`violation`), with nothing more to happen for ever
+/// (`stuttering`), or back at the state after the step `to`, so that the
+/// steps after it go round for ever (`loop`). A loop of no steps is
+/// nothing more happening.
+export function endingOf(found) {
+  const told = found?.ending;
+  if (told === "violation" || told === "stuttering") return { kind: told };
+  const to = told?.loop_to;
+  if (!Number.isInteger(to) || to < 0) return null;
+  return to < (found.steps ?? []).length - 1 ? { kind: "loop", to } : { kind: "stuttering" };
+}
+
+/// The numbers of the steps of `found` that go round for ever, none
+/// where it ends otherwise.
+export function loopOf(found) {
+  const ending = endingOf(found);
+  if (ending?.kind !== "loop") return [];
+  return (found.steps ?? []).map((_, n) => n).filter((n) => n > ending.to);
+}

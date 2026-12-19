@@ -25,6 +25,8 @@ const there = (target) => (target.kind === "line" ? known(target.from) && known(
 const known = (id) => ids.has(id);
 /// What `target` is called on the map.
 export const nameOf = (target) => target.name ?? (target.kind === "node" ? nodeAt(target.id).name : target.kind === "state" ? stateOf(target.id)?.name : `${nodeAt(target.from).name} → ${nodeAt(target.to).name}`);
+/// `target` where the map has it, and nothing where it has not.
+export const had = (target) => (target && there(target) ? target : null);
 const distinct = (targets) => [...new Map(targets.filter(there).map((target) => [keyOf(target), target])).values()];
 const ofFiles = (files) => distinct(files.map(boxOf).filter(Boolean).map(node));
 

@@ -1,0 +1,204 @@
+/* The structure of a model and its boundaries: the cards of its actors
+   and its boundaries in a row, and what the one chosen is. Ours has a
+   whole edge, what is outside a dashed one, and a boundary stands
+   narrower between the two it joins. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .sparts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .spart {
+    flex: 1 1 150px;
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: 3px;
+    padding: 9px 11px;
+    border: 2px solid var(--c);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--c) 8%, var(--ground));
+    overflow-wrap: anywhere;
+  }
+  .spart:hover {
+    background: color-mix(in srgb, var(--c) 14%, var(--ground));
+  }
+  .spart[aria-pressed="true"] {
+    outline: 3px solid color-mix(in srgb, var(--c) 35%, transparent);
+  }
+  .p-system {
+    --c: var(--accent);
+  }
+  .p-outside {
+    --c: var(--dim);
+    border-style: dashed;
+  }
+  .p-person {
+    --c: var(--k5);
+    border-style: dashed;
+  }
+  .p-boundary {
+    --c: var(--k3);
+    flex: 0 1 170px;
+    justify-items: center;
+    align-content: center;
+    border-width: 1.5px;
+    text-align: center;
+  }
+  .spart > b {
+    font-size: 14px;
+  }
+  .spart > code,
+  .prole,
+  .pnote {
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .prole {
+    font-weight: 600;
+  }
+  .pbadges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+  .sbadge {
+    display: inline-block;
+    margin: 0 4px 2px 0;
+    padding: 0 6px;
+    border: 1px solid color-mix(in srgb, var(--t) 45%, var(--border));
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--t) 10%, var(--ground));
+    color: var(--t);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pbadges > .sbadge {
+    margin: 0;
+  }
+
+  .insp {
+    display: grid;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    background: var(--surface);
+  }
+  .insp > .shead > b {
+    font-size: 14px;
+  }
+  .scols {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 11fr);
+    gap: 14px;
+  }
+  .scols > div,
+  .insp > div {
+    min-width: 0;
+  }
+  .ssub {
+    margin-bottom: 5px;
+    color: var(--dim);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .ssub small {
+    margin-left: 8px;
+    font-weight: 400;
+  }
+  * + .ssub {
+    margin-top: 10px;
+  }
+  .svar,
+  .scell,
+  .snote {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--ground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .svar + .svar {
+    margin-top: 5px;
+  }
+  .svar > code {
+    display: block;
+  }
+  .svar > p,
+  .snote {
+    color: var(--dim);
+  }
+  .ops + .snote {
+    margin-top: 8px;
+  }
+  .sprofile {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+  }
+  .scell {
+    display: grid;
+  }
+  .scell > span {
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .scell > .danger {
+    color: var(--failed);
+  }
+  .ops {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--ground);
+    font-size: 12px;
+    overflow: hidden;
+  }
+  .ops :is(th, td) {
+    padding: 6px 9px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  /* A name is read whole: the other columns give way to it. */
+  .ops :is(th, td):first-child {
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
+  .ops th {
+    background: var(--quiet-fill);
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .ops td {
+    border-top: 1px solid var(--border);
+  }
+  .ops td > code + code {
+    display: block;
+    margin-top: 3px;
+  }
+  /* An operation that answers a way a boundary breaks: that it is there
+     shows the break was thought of. */
+  .ops .evidence > td {
+    background: var(--unknown-fill);
+  }
+  .sevidence {
+    margin-top: 3px;
+    color: var(--dim);
+  }
+
+  @container below (max-width: 880px) {
+    .scols {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

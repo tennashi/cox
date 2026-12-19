@@ -43,6 +43,36 @@ export function standOf(found) {
 }
 export const foundOf = (found) => FOUND[standOf(found)];
 
+const ENDED = { violation: "違反・一本道", stuttering: "違反・停止", loop: "違反・ループ" };
+/// What a run that breaks a property is called by how it ends, as
+/// `endingOf` tells it; nothing of one that is not told to end.
+export const endedOf = (ending) => ENDED[ending?.kind] ?? null;
+
+/// How many states TLC came to, as `5,403 状態`; nothing of what the
+/// simulator found, which counts none.
+export const statesOf = (found) => (found?.checker === "tlc" && Number.isFinite(found.distinct_states) ? `${found.distinct_states.toLocaleString("ja-JP")} 状態` : null);
+
+const KINDS = [
+  ["safety", "安全性 — どの時点でも悪い状態にならない（always）"],
+  ["liveness", "活性 — いつか着地する（eventually）"],
+];
+/// `properties` under what kind each is of, one that says none being of
+/// safety: with both kinds, each under its heading, and with one alone,
+/// all under none.
+export function groupedOf(properties) {
+  const of = (kind) => properties.filter((one) => (one.kind === "liveness" ? "liveness" : "safety") === kind);
+  const groups = KINDS.map(([kind, title]) => ({ kind, title, properties: of(kind) }));
+  return groups.every((group) => group.properties.length) ? groups : [{ kind: null, title: null, properties }];
+}
+
+const REACHED = {
+  reached: { glyph: "✓", word: "に到達する" },
+  unreached: { glyph: "△", word: "に未到達" },
+  not_run: { glyph: "○", word: "の到達確認が未実行" },
+};
+/// Whether a run came to a state a property speaks of.
+export const reachedAs = (is) => REACHED[is] ?? REACHED.not_run;
+
 const SWITCHED = {
   guards: { tone: "ok", glyph: "✓", word: "守っている" },
   idle: { tone: "part", glyph: "△", word: "外しても破れない" },

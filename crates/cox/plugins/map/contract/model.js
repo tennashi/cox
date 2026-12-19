@@ -4,7 +4,7 @@
 // laid out as the page draws it. Nothing of it is judged here, and no
 // place in a file is worked out: each is where coxd says.
 
-const EMPTY = { files: [], properties: [], pairs: [], assumptions: [], observed: [], sources: [], problems: [], types: [], objects: [], actions: [], defs: [], stores: [], outside: [], unverified: [], contrasts: [], switches: [] };
+const EMPTY = { files: [], properties: [], pairs: [], assumptions: [], observed: [], sources: [], problems: [], types: [], objects: [], actions: [], defs: [], stores: [], outside: [], unverified: [], contrasts: [], switches: [], actors: [], boundaries: [], lanes: {} };
 const HUES = 5;
 
 // What an operation does to its object, as the page calls it when the
