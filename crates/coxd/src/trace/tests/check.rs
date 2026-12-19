@@ -538,15 +538,12 @@ fn a_cox_trace_is_seen_through_its_binding() {
 
     let binding = &seen.binding;
     assert_eq!(
-        (
-            binding.contract.as_str(),
-            binding.fact.as_str(),
-            binding.party.as_str()
-        ),
-        ("order", "order", "client")
+        (binding.contract.as_str(), binding.of()),
+        ("order", Some(("order", "client")))
     );
-    assert_eq!(binding.view.none.as_deref(), Some("none"));
-    assert_eq!(binding.view.unknown.as_deref(), Some("unknown"));
+    let view = &binding.viewed.as_ref().unwrap().view;
+    assert_eq!(view.none.as_deref(), Some("none"));
+    assert_eq!(view.unknown.as_deref(), Some("unknown"));
     assert_eq!(binding.verdict_for, ["one-order-per-key"]);
     let event = |id: &str| {
         &binding

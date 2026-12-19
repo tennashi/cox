@@ -1,6 +1,7 @@
 //! The `contract` key of a Cox trace, a history's header and a lens:
 //! which fact of the trace is the contract's state, whose belief of it
-//! is the view, and how its steps show the contract's events. The key
+//! is the view, and how its steps show the contract's events. A binding
+//! to a contract of invariants alone says no state and no view. The key
 //! is one binding, or a list of them, one for each asking party. A trace
 //! seen through a binding is an [`Observed`]: all a check reads of it.
 //! The binding's words are the contract's, which the contract's judge
@@ -89,11 +90,20 @@ impl BindingsSaid {
             match said.read(&place, facts, actors) {
                 Ok(binding) => {
                     if let Some(same) = bindings.iter().find(|other| other.same_as(&binding)) {
-                        problems.push(format!(
-                            "{place}: the contract, the fact and the party of {} again: a \
-                             binding is one party's view of one fact by one contract",
-                            same.place
-                        ));
+                        problems.push(if binding.viewed.is_some() {
+                            format!(
+                                "{place}: the contract, the fact and the party of {} again: a \
+                                 binding is one party's view of one fact by one contract",
+                                same.place
+                            )
+                        } else {
+                            format!(
+                                "{place}: the contract of {} again, with no `state` and no \
+                                 `view` either: one binding with neither is all a contract's \
+                                 invariants take",
+                                same.place
+                            )
+                        });
                         reads = false;
                     }
                     bindings.push(binding);
@@ -113,8 +123,8 @@ impl BindingsSaid {
 #[serde(deny_unknown_fields)]
 pub(super) struct BindingSaid {
     name: String,
-    state: StateSaid,
-    view: ViewSaid,
+    state: Option<StateSaid>,
+    view: Option<ViewSaid>,
     #[serde(default)]
     events: BTreeMap<String, TellingSaid>,
     #[serde(default)]
@@ -165,9 +175,9 @@ impl Labels {
 }
 
 impl BindingSaid {
-    /// The fact and the actor the binding is of.
-    pub fn of(&self) -> (&str, &str) {
-        (&self.state.fact, &self.view.of)
+    /// The fact and the actor the binding is of, when it says both.
+    pub fn of(&self) -> Option<(&str, &str)> {
+        Some((&self.state.as_ref()?.fact, &self.view.as_ref()?.of))
     }
 
     /// The binding, written at `place` in its file, against its trace,
@@ -181,13 +191,42 @@ impl BindingSaid {
         if self.name.trim().is_empty() {
             problems.push(format!("{place}.name: a binding names its contract"));
         }
-        let (fact, party) = self.of();
-        if !facts.contains(&fact) {
-            problems.push(format!("{place}.state.fact: no fact `{fact}`"));
-        }
-        if !actors.contains(&party) {
-            problems.push(format!("{place}.view.of: no actor `{party}`"));
-        }
+        let viewed = match (&self.state, &self.view) {
+            (Some(state), Some(view)) => {
+                if !facts.contains(&state.fact.as_str()) {
+                    problems.push(format!("{place}.state.fact: no fact `{}`", state.fact));
+                }
+                if !actors.contains(&view.of.as_str()) {
+                    problems.push(format!("{place}.view.of: no actor `{}`", view.of));
+                }
+                Some(Viewed {
+                    fact: state.fact.clone(),
+                    party: view.of.clone(),
+                    state: Words {
+                        none: state.none.clone(),
+                        values: state.values.clone(),
+                    },
+                    view: ViewWords {
+                        none: view.none.clone(),
+                        unknown: view.unknown.clone(),
+                        values: view.values.clone(),
+                    },
+                })
+            }
+            (None, None) => None,
+            (said, _) => {
+                let (has, lacks) = if said.is_some() {
+                    ("state", "view")
+                } else {
+                    ("view", "state")
+                };
+                problems.push(format!(
+                    "{place}: it says `{has}` and no `{lacks}`: say both, for a contract with a \
+                     table of states and views, or neither, for a contract of invariants alone"
+                ));
+                None
+            }
+        };
         let mut events = Vec::new();
         for (id, said) in &self.events {
             let telling = match (&said.does, said.loses) {
@@ -219,17 +258,7 @@ impl BindingSaid {
         Ok(Binding {
             place: place.to_owned(),
             contract: self.name.clone(),
-            fact: fact.to_owned(),
-            party: party.to_owned(),
-            state: Words {
-                none: self.state.none.clone(),
-                values: self.state.values.clone(),
-            },
-            view: ViewWords {
-                none: self.view.none.clone(),
-                unknown: self.view.unknown.clone(),
-                values: self.view.values.clone(),
-            },
+            viewed,
             events,
             verdict_for: self.verdict_for.clone(),
         })
@@ -244,28 +273,43 @@ pub(crate) struct Binding {
     pub place: String,
     /// The contract, as the trace names it.
     pub contract: String,
-    /// The fact whose truth is the contract's state.
-    pub fact: String,
-    /// The asking party: the actor whose belief of the fact is the view.
-    pub party: String,
-    pub state: Words,
-    pub view: ViewWords,
+    /// Whose view of which fact it judges; none of a binding to a
+    /// contract of invariants alone, which judges no request.
+    pub viewed: Option<Viewed>,
     /// Each event of the contract the trace shows, by its id.
     pub events: Vec<(String, Telling)>,
     /// The invariants the trace's own verdict is a verdict of.
     pub verdict_for: Vec<String>,
 }
 
+/// One party's view of one fact, in the trace's words.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Viewed {
+    /// The fact whose truth is the contract's state.
+    pub fact: String,
+    /// The asking party: the actor whose belief of the fact is the view.
+    pub party: String,
+    pub state: Words,
+    pub view: ViewWords,
+}
+
 impl Binding {
+    /// The fact and the party it is of, when it has them.
+    pub fn of(&self) -> Option<(&str, &str)> {
+        let viewed = self.viewed.as_ref()?;
+        Some((&viewed.fact, &viewed.party))
+    }
+
     /// Whether `other` is of the same contract, fact and party: what
     /// tells one binding of a trace from another.
     fn same_as(&self, other: &Self) -> bool {
-        (&self.contract, &self.fact, &self.party) == (&other.contract, &other.fact, &other.party)
+        (&self.contract, self.of()) == (&other.contract, other.of())
     }
 }
 
 /// The bindings of a trace, in the order it lists them: one at least,
-/// and no two of the same contract, fact and party.
+/// and no two of the same contract, fact and party, nor two of one
+/// contract with neither fact nor party.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Bindings(Vec<Binding>);
 
@@ -434,16 +478,22 @@ impl Observations {
         Self(
             all.iter()
                 .map(|binding| {
-                    let others = all.iter().filter(|other| !other.same_as(binding));
                     let mut observed = seen(binding, several);
+                    let Some((fact, party)) = binding.of() else {
+                        return observed;
+                    };
+                    let others = (all.iter())
+                        .filter(|other| !other.same_as(binding))
+                        .filter_map(|other| Some((other, other.of()?)));
                     observed.elsewhere = (others.clone())
-                        .filter(|other| other.party == binding.party)
-                        .flat_map(|other| other.events.iter().map(|(_, telling)| telling.clone()))
+                        .filter(|(_, (_, other))| *other == party)
+                        .flat_map(|(other, _)| other.events.iter())
+                        .map(|(_, telling)| telling.clone())
                         .filter(|telling| matches!(telling, Telling::Does(_)))
                         .collect();
                     observed.fellows = others
-                        .filter(|other| other.fact == binding.fact && other.party != binding.party)
-                        .map(|other| (other.party.clone(), other.place.clone()))
+                        .filter(|(_, of)| of.0 == fact && of.1 != party)
+                        .map(|(other, of)| (of.1.to_owned(), other.place.clone()))
                         .collect();
                     observed
                 })
@@ -459,16 +509,18 @@ impl Observations {
         let mut problems = Vec::new();
         for (at, seen) in all.iter().enumerate() {
             let binding = &seen.binding;
+            let Some((fact, party)) = binding.of() else {
+                continue;
+            };
             let names = |binding: &Binding, label: &str| {
                 (binding.events.iter()).any(|(_, telling)| telling.does(label))
             };
             for other in &all[at + 1..] {
-                if other.binding.party != binding.party {
+                let Some((other_fact, _)) = (other.binding.of()).filter(|of| of.1 == party) else {
                     continue;
-                }
+                };
                 let sends = |n: usize| {
-                    (seen.messages.iter())
-                        .any(|message| message.sent == n && message.from == binding.party)
+                    (seen.messages.iter()).any(|message| message.sent == n && message.from == party)
                 };
                 let twice = (seen.steps.iter().enumerate().skip(1)).find(|(n, step)| {
                     sends(*n) && names(binding, &step.label) && names(&other.binding, &step.label)
@@ -479,12 +531,7 @@ impl Observations {
                          sends, so whether its request is about {} or {} cannot be told: name \
                          the steps of each fact apart in the trace, and give each binding \
                          `events` that name its own fact's steps alone",
-                        binding.place,
-                        other.binding.place,
-                        binding.party,
-                        step.label,
-                        binding.fact,
-                        other.binding.fact,
+                        binding.place, other.binding.place, party, step.label, fact, other_fact,
                     ));
                 }
             }
@@ -554,15 +601,18 @@ pub(crate) enum Clock {
 
 /// What a check reads of `sheet` through `binding`: its steps, its
 /// messages, and how its times count. The fact and the actor the
-/// binding names are the sheet's: the reader saw to it.
+/// binding names are the sheet's: the reader saw to it. Through a
+/// binding that names neither, no step has a truth, a belief or anyone
+/// waiting.
 pub(super) fn observe(sheet: &Sheet, binding: &Binding) -> (Vec<Seen>, Vec<Carried>, Clock) {
     let steps = sheet.steps.len();
+    let (fact, party) = binding.of().unzip();
     let truth = sheet
         .bands
         .iter()
         .filter(|band| band.kind == BandKind::Truth)
         .flat_map(|band| &band.rows)
-        .find(|row| row.id == binding.fact)
+        .find(|row| Some(row.id.as_str()) == fact)
         .and_then(|row| match &row.held {
             Held::Values(values) => Some(values.as_slice()),
             Held::Beliefs(_) => None,
@@ -577,15 +627,15 @@ pub(super) fn observe(sheet: &Sheet, binding: &Binding) -> (Vec<Seen>, Vec<Carri
         let rows = lanes()
             .filter(|band| band.id == lane)
             .flat_map(|band| &band.rows);
-        let row = rows.into_iter().find(|row| row.id == binding.fact);
+        let row = rows.into_iter().find(|row| Some(row.id.as_str()) == fact);
         row.and_then(|row| match &row.held {
             Held::Beliefs(beliefs) => Some(beliefs.as_slice()),
             Held::Values(_) => None,
         })
     };
-    let believed = beliefs_of(&binding.party);
+    let believed = party.and_then(beliefs_of);
     let others: Vec<(&str, &[Belief])> = lanes()
-        .filter(|band| band.id != binding.party)
+        .filter(|band| Some(band.id.as_str()) != party)
         .filter_map(|band| Some((band.id.as_str(), beliefs_of(&band.id)?)))
         .collect();
     let timed = sheet.steps.iter().any(|step| step.time.is_some());

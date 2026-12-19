@@ -746,7 +746,7 @@ fn who(observed: &Observations) -> Vec<Option<String>> {
         [_] => vec![None],
         all => {
             let of: Vec<_> = (all.iter().map(|seen| &seen.binding))
-                .map(|binding| (&*binding.contract, &*binding.fact, &*binding.party))
+                .map(|binding| (&*binding.contract, binding.of()))
                 .collect();
             let who = crate::trace::check_who(&of);
             who.into_iter().map(Some).collect()
@@ -787,10 +787,10 @@ fn contracts(project: &Project, observed: &Observations) -> Result<Contracts, Re
         };
         // Two names of one contract, as `order` and `shop/order` are in
         // a trace of the repository shop, make no second binding of it.
-        let same = before.iter().zip(&of).find(|(other, of)| {
-            **of == contract
-                && (&other.binding.fact, &other.binding.party) == (&binding.fact, &binding.party)
-        });
+        let same = before
+            .iter()
+            .zip(&of)
+            .find(|(other, of)| **of == contract && other.binding.of() == binding.of());
         if let Some((same, _)) = same {
             again.push(format!(
                 "{}: the contract, the fact and the party of {} again, under another name of \
@@ -971,8 +971,8 @@ impl Contracts {
         let bindings: Vec<Through> = through
             .map(|((seen, of), walk)| Through {
                 contract: against(seen, *of),
-                fact: seen.binding.fact.clone(),
-                party: seen.binding.party.clone(),
+                fact: seen.binding.of().map(|of| of.0.to_owned()),
+                party: seen.binding.of().map(|of| of.1.to_owned()),
                 verdict: walk.verdict,
                 exercises: walk.exercises,
                 ways: walk.ways,

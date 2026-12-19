@@ -63,17 +63,28 @@ pub(crate) fn before(file: &Path) -> Option<Written> {
     read(&std::fs::read_to_string(file).ok()?).ok()
 }
 
-/// How each binding of `(contract, fact, party)` is told from the
-/// others in a word: by its party, with its fact when the party is bound
-/// twice, and with its contract when that does not tell either.
-pub(crate) fn who(all: &[(&str, &str, &str)]) -> Vec<String> {
-    let said = all.iter().map(|(contract, fact, party)| {
-        let same = |of: &dyn Fn(&(&str, &str, &str)) -> bool| {
-            all.iter().filter(|other| of(other)).count() > 1
+/// A binding as [`who`] tells it from the others: its contract, and its
+/// fact and party, when it has them.
+pub(crate) type Told<'t> = (&'t str, Option<(&'t str, &'t str)>);
+
+/// How each binding is told from the others in a word: by its party,
+/// with its fact when the party is bound twice, and with its contract
+/// when that does not tell either; one with no party, by the invariants
+/// it is of, with its contract when another is so too.
+pub(crate) fn who(all: &[Told<'_>]) -> Vec<String> {
+    let said = all.iter().map(|(contract, of)| {
+        let same =
+            |of: &dyn Fn(&Told<'_>) -> bool| all.iter().filter(|other| of(other)).count() > 1;
+        let Some((fact, party)) = of else {
+            return if same(&|other| other.1.is_none()) {
+                format!("the invariants of {contract}")
+            } else {
+                "the invariants".to_owned()
+            };
         };
-        if !same(&|other| other.2 == *party) {
+        if !same(&|other| other.1.is_some_and(|of| of.1 == *party)) {
             (*party).to_owned()
-        } else if !same(&|other| (other.1, other.2) == (*fact, *party)) {
+        } else if !same(&|other| other.1 == Some((*fact, *party))) {
             format!("{party} on {fact}")
         } else {
             format!("{party} on {fact} by {contract}")
@@ -151,8 +162,11 @@ pub struct Check {
 pub struct OfParty {
     /// What tells it from the others, in a word (see [`who`]).
     pub who: String,
-    pub party: String,
-    pub fact: String,
+    /// Neither of a binding to a contract of invariants alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
     /// As `show_contract` takes it.
     pub contract: String,
     /// Where the Map page shows it, while the project has it.
@@ -291,11 +305,11 @@ pub(super) fn shown(
     // Step numbers are the checked trace's: of another, they mark nothing.
     let marks = !trace && !matches!(stands, Stands::Unknown { .. });
     let bindings = parts.iter().zip(&named).filter_map(|(part, named)| {
-        let (fact, asking) = part.of?;
+        let (fact, asking) = part.of.unzip();
         Some(OfParty {
             who: part.who.clone()?,
-            party: asking.to_owned(),
-            fact: fact.to_owned(),
+            party: asking.map(str::to_owned),
+            fact: fact.map(str::to_owned),
             contract: named.0.clone(),
             href: named.1.clone(),
             is: part.verdict.is,
@@ -423,7 +437,8 @@ pub(crate) enum Written {
 pub(crate) struct Part<'c> {
     pub contract: &'c Against,
     /// The fact and the party, and what tells the binding from the
-    /// others: none of a trace bound once, whose file says neither.
+    /// others: none of a trace bound once, whose file says neither. A
+    /// binding to a contract of invariants alone has no fact and no party.
     pub of: Option<(&'c str, &'c str)>,
     pub who: Option<String>,
     pub verdict: &'c Said,
@@ -631,13 +646,13 @@ impl Written {
             }],
             Self::Several(check) => {
                 let all: Vec<_> = (check.bindings.iter())
-                    .map(|through| (&*through.contract.name, &*through.fact, &*through.party))
+                    .map(|through| (&*through.contract.name, through.of()))
                     .collect();
                 let parts = check.bindings.iter().zip(who(&all));
                 parts
                     .map(|(through, who)| Part {
                         contract: &through.contract,
-                        of: Some((&through.fact, &through.party)),
+                        of: through.of(),
                         who: Some(who),
                         verdict: &through.verdict,
                         exercises: &through.exercises,
@@ -676,14 +691,24 @@ pub(crate) struct CheckOfSeveral {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Through {
     pub contract: Against,
-    pub fact: String,
-    pub party: String,
+    /// The fact and the party: neither of a binding to a contract of
+    /// invariants alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party: Option<String>,
     /// The binding's own verdict.
     pub verdict: Said,
     pub exercises: Vec<Exercise>,
     pub ways: Vec<WayJudged>,
     pub given: Vec<GivenJudged>,
     pub findings: Vec<Finding>,
+}
+
+impl Through {
+    fn of(&self) -> Option<(&str, &str)> {
+        self.fact.as_deref().zip(self.party.as_deref())
+    }
 }
 
 /// What a check of a trace bound once found, as its file has it.

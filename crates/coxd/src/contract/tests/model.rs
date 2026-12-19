@@ -1563,8 +1563,8 @@ fn the_format_s_example_is_refused_as_the_format_says() {
     );
 }
 
-/// A contract of properties is told of `model` what any contract is, and
-/// nothing of a table of states, of a pattern or of the evidence.
+/// A contract of properties is told of `model` and of the evidence what
+/// any contract is, and nothing of a table of states or of a pattern.
 #[test]
 fn the_form_of_a_contract_of_properties_has_all_of_the_model_and_no_table_or_pattern() {
     let of_model = |format: &'static str| {
@@ -1573,8 +1573,21 @@ fn the_form_of_a_contract_of_properties_has_all_of_the_model_and_no_table_or_pat
         model
     };
     assert_eq!(of_model(MODEL_FORMAT), of_model(FORMAT));
-    for left_out in ["\"states\":", "\"pattern\":", "\"records\":"] {
+    for left_out in ["\"states\":", "\"pattern\":"] {
         assert!(FORMAT.contains(left_out), "{left_out}");
         assert!(!MODEL_FORMAT.contains(left_out), "{left_out}");
+    }
+    let (_, evidence) = FORMAT
+        .split_once("Evidence, `contracts/<name>/evidence.json`")
+        .unwrap();
+    assert!(MODEL_FORMAT.contains(evidence), "the evidence");
+    for told in [
+        "`result`",
+        "`failed`",
+        "`already_failing`",
+        "`diff`",
+        "`baseline_failed`",
+    ] {
+        assert!(MODEL_FORMAT.contains(told), "{told}");
     }
 }

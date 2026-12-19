@@ -51,7 +51,7 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 pub(crate) use self::binding::{
-    Believed, Binding, Carried, Clock, Judges, Lost, Observations, Observed, Own, Telling,
+    Believed, Binding, Carried, Clock, Judges, Lost, Observations, Observed, Own, Telling, Viewed,
 };
 #[cfg(test)]
 pub(crate) use self::binding::{Seen, ViewWords, Words};
@@ -196,6 +196,8 @@ pub const BINDING: &str = r#"A trace is checked against the contract its `contra
 - `verdict_for` lists the invariants the trace's own `verdict` is a verdict of.
 
 What is judged is each request of the asking party, from the step it sends at to the step it learns at how it went: the situation it was sent in, by its event or by the fault that broke it, against where the contract's rule leads. Each stay in an unknown situation is judged against the contract's ways out of it.
+
+A contract of invariants alone, with no table of states, views, events and rules, is bound with no `state`, no `view` and no `events`: `"contract": { "name": "place-order", "verdict_for": ["no-duplicate-order"] }`. No request is judged then: the trace's own `verdict` is the verdict of each invariant that `verdict_for` names. Say `state` and `view` both, or neither; a contract that has a table takes both.
 
 A trace in which several parties ask says a list of bindings, `"contract": [{...}, {...}]`, one for each party: each names its contract, its fact and its party, and no two the same three. Each is judged alone, and the trace's verdict is the strictest of theirs; a bound party that sends no request leaves the check inconclusive. A problem of a list says which binding, as `contract[1].view.of`. Two parties bound to one fact see each other's changes of it as unexplained, which is inconclusive: bind each to a fact of its own where it has one. One party bound to two facts sends a request about one of them at a time: its bindings' `events` tell which, so name each fact's steps apart, as `POST /orders k1` and `POST /orders k2`; a step that another binding of the party names is not this binding's request, and a step two of them name is refused.
 "#;

@@ -242,7 +242,7 @@ function checked(check, goTo) {
   parts.push(go(check.at, "Go to the step of the check's verdict"));
   const lines = several.map((of) => {
     const whose = el("span", "against", el("b", "", of.who), " against the contract ", contractNamed(of.contract, of.href));
-    whose.title = `What ${of.party} believes of ${of.fact}`;
+    if (of.party) whose.title = `What ${of.party} believes of ${of.fact}`;
     const at = go(of.at, `Go to the step of the verdict for ${of.who}`);
     return el("div", `of v-${of.is}`, verdictChip(of.is), whose, el("span", "why", of.reason), at);
   });

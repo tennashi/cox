@@ -334,13 +334,32 @@ module place_order_unguarded { import place_order(DEDUP = false).* }
 - `observed`: what a test reads, each `{id, quint, by, says}`: `by` what, and the expression of the model it is.
 - A check of the contract is refused, and writes nothing, while `model` names what is not there: a text of the code or of the model that is gone, or there more than once, a definition, an object, an action as `like`, a store, a property, a gap, a module of `scenes`, a `val` of `reaches` or its `scene`, or an id of the Map. It says each, with the pair it is of.
 - `check_contract` with `model`, or `cox --check <contract> --model`, has Quint look for a run that breaks each `val` of `properties`, in `main` and in each of `scenes`, and, where a `val` holds, for a run that reaches each `val` of `reaches`, or in its `scene` alone for one that names a scene, and writes what it found in `model/`. A switch is a constant of the model that something holds only with, as `DEDUP implies …`: for each that a module gives `true`, the module is run once more with it given `false`, for the `val`s that hold there, in a module Cox makes and you do not write. A `val` that breaks so shows what the switch guards, and is no break of the contract: it is not tried without that switch in the modules after, which are run in the order `main`, then `scenes`. A `bool` constant that is `true` and used before no `implies`, as in `if (CHECKED and …)`, is no switch and is never turned off: the check says so in a `note:`, which is no warning. A switch that no `val` breaks without is a warning, and no failure; one that every `val` breaks with, in each module that gives it `true`, is not decided. It names the action of each step of such a run. A step has no name where its action is an `any { … }` itself: make each branch an action of its own name, so that the run can be played in the code. It is a sample of runs and no proof, and shows nothing of the code, so it is no evidence.
+- A run in `model/itf/*.itf.json` is ITF: each of its `states` has the action that led to it as `mbt::actionTaken`, what that action chose as `mbt::nondetPicks`, and each variable of the model under its modules' names, as `place_order_now::place_order::orders`, in ITF's words: a number is an object of `#bigint`, a set of `#set`, a map of `#map`, a tuple of `#tup`, and a variant one of `tag` and `value`. To play a run in the code, do each step's action with what it chose, work out each `quint` of `observed` in that step's state, and compare it with what the code shows by its `by`.
 "#
     };
 }
 
 macro_rules! checks {
     () => {
-        r#"`check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken.
+        r#"`check_contract`, or `cox --check <contract>` in a shell, checks every run against the contract; `<contract>/<run>` checks one. What it found is in each run's `<run>.check.json`: a record for each rule, invariant and way out the run showed, with what it saw as the reason. With `history`, each file is taken in as the run of its name, and the runs taken in before that are not made again are deleted. `mutation`, or `cox --check <contract> --mutation <id> <killed|survived|not_run> --diff <file>`, writes a mutation's result into the evidence, once a script ran the tests with the guard broken, and says which tests failed without the break too: `baseline_failed`, a list that is `[]` for none, or `--baseline-failed <test>` for each and `--baseline-passed` for none.
+"#
+    };
+}
+
+macro_rules! history {
+    () => {
+        r#"A run of the code is a history: JSON Lines, a header line and then a step a line, which `check_contract` with `history`, or `cox --check <contract> --history <file>...`, takes in as the run of its file's name. A contract of properties has no table of states, so its binding names the contract and the invariants alone, with no `state` and no `view`:
+
+"contract": { "name": "place-order", "verdict_for": ["no-duplicate-order"] }
+
+The run's own `verdict` is then the verdict of each invariant that `verdict_for` names, and no request is judged. A history of a test that broke the invariant:
+
+{"title":"The same order placed twice","about":{"source":"test","tool":"orders.test.ts"},"actors":[{"id":"client","name":"Shop page"},{"id":"api","name":"Orders API"}],"facts":[{"id":"orders","name":"Orders"}],"start":{"truth":{"orders":"none"}},"contract":{"name":"place-order","verdict_for":["no-duplicate-order"]},"verdict":{"is":"non_conformant","at":2,"reason":"Two orders of one intent."}}
+{"by":"client","does":"place","sends":[{"id":"req1","to":"api","says":"POST /orders"}]}
+{"by":"api","does":"insert without looking","receives":"req1","truth":{"orders":"two of intent 1"}}
+
+- The header says `title`, `about`, `actors`, `facts`, `start`, `contract` and `verdict`. `verdict.is` is `conformant`, `non_conformant` or `inconclusive`, as the test found the invariants; `at` is the step that shows it, the first step line being step 1, and `reason` says why.
+- A step line says who did it, `by`, what it is called, `does`, and only what it changed: `truth`, `believes`, `sends`, `receives`, `loses`.
 "#
     };
 }
@@ -384,7 +403,8 @@ pub const FORMAT: &str = concat!(
 );
 
 /// How a contract of properties is written: `invariants`, and a Quint
-/// model tied to the code. It is the part of [`FORMAT`] that the prompt
+/// model tied to the code, with how a run of the code is taken in and
+/// what the evidence keeps. It is the part of [`FORMAT`] that the prompt
 /// `make_contract` asks for, without the table of states and the pattern,
 /// so that what is said of `model` is not lost among them.
 pub const MODEL_FORMAT: &str = concat!(
@@ -398,9 +418,13 @@ pub const MODEL_FORMAT: &str = concat!(
     "\n",
     checks!(),
     "\n",
+    history!(),
+    "\n",
+    evidence!(),
+    "\n",
     "A contract may be a table of states, views and events instead, or one of the pattern \
-     `idempotent-retry`: `show_contract` tells the form of those, and of the evidence, with a \
-     contract that does not read.\n",
+     `idempotent-retry`: `show_contract` tells the form of those with a contract that does not \
+     read.\n",
 );
 
 /// What a caller is answered of one contract: what the page is told,

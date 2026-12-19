@@ -1281,6 +1281,26 @@ fn the_command_line_ends_as_the_verdict_is_and_says_a_refusal_apart() {
     );
 }
 
+/// The binding to a contract of invariants alone that the configuration
+/// documents, `alone`, in `trace`: the trace's own verdict is the check's.
+fn the_trace_s_own_verdict_is_the_check_s(
+    project: &Project,
+    mut trace: serde_json::Value,
+    alone: &str,
+) {
+    let alone: serde_json::Value = serde_json::from_str(&format!("{{{alone}}}")).unwrap();
+    trace["contract"] = alone["contract"].clone();
+    project.write(
+        "contracts/place-order/contract.json",
+        r#"{ "title": "Placing an order",
+            "invariants": [{ "id": "no-duplicate-order", "says": "One wish makes no second order" }] }"#,
+    );
+    let run = "contracts/place-order/runs/commit-lost.json";
+    project.write(run, &trace.to_string());
+    let checked = project.checked(&of("place-order/commit-lost"));
+    assert_eq!(serde_json::json!(checked.verdict), trace["verdict"]["is"]);
+}
+
 #[test]
 fn the_check_the_configuration_documents_runs_as_it_says() {
     let document = include_str!("../../../../docs/configuration.md");
@@ -1294,10 +1314,10 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     };
     let contract = examples("\n### Contracts\n")[0];
     let checking = examples("\n### Checking traces against contracts\n");
-    let [binding, several, keys, lines, recorded] = checking.as_slice() else {
+    let [binding, alone, several, keys, lines, recorded] = checking.as_slice() else {
         panic!(
-            "the document has a binding, a list of them, one party's on two facts, a \
-             history and a mutation's record: {checking:?}"
+            "the document has a binding, one to invariants alone, a list of them, one party's \
+             on two facts, a history and a mutation's record: {checking:?}"
         );
     };
 
@@ -1330,6 +1350,8 @@ fn the_check_the_configuration_documents_runs_as_it_says() {
     ]);
     let checked = project.checked(&of("order/commit-lost"));
     assert_eq!(checked.verdict, Judged::Conformant, "{checked}");
+
+    the_trace_s_own_verdict_is_the_check_s(&project, trace, alone);
 
     // The history, which ends before the client learns how it went.
     let asked = history("order/lost-answer", &["target/histories/lost-answer.jsonl"]);
@@ -2119,6 +2141,7 @@ fn a_trace_bound_once_is_checked_and_written_as_the_fixtures_have_it() {
     }
 }
 
+mod alone;
 mod kept;
 mod model;
 mod paired;
