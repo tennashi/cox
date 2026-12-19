@@ -214,19 +214,20 @@ async function act(message) {
 }
 
 // What the page measures of itself, for coxd to send with what it
-// measures of its own: how long a cold start and the opening of a chat
-// take, how long a draw takes and when the browser has painted it, how
-// long an event takes to parse, and how late the page's timers fire.
+// measures of its own: how long a cold start, the opening of a chat and
+// coming back to the page take, how long a draw takes and when the
+// browser has painted it, how long an event takes to parse, how late the
+// page's timers fire, and how far the page is wider than the screen.
 // Only while coxd tells the page to, as `data-telemetry` on its <html>:
 // a page not told measures nothing and posts nothing.
 //
 // The page posts what it measured to /telemetry every few seconds, and
 // as it is put away, as `{"m": [[name, value, label], ...]}`: the name
-// coxd's table lists the instrument by for the page, the seconds, and
-// the value of its label, or "" for none. It uses only what Safari on an
-// iPhone has. It posts with `fetch`, kept alive past the page, since
-// coxd takes a POST only with the page's own header, which a beacon
-// cannot carry.
+// coxd's table lists the instrument by for the page, its value, in
+// seconds unless the table says otherwise, and the value of its label,
+// or "" for none. It uses only what Safari on an iPhone has. It posts
+// with `fetch`, kept alive past the page, since coxd takes a POST only
+// with the page's own header, which a beacon cannot carry.
 const telemetry = (() => {
   const on = document.documentElement.hasAttribute("data-telemetry");
   // The most measurements kept until they are posted: fewer than coxd
@@ -234,8 +235,8 @@ const telemetry = (() => {
   const MOST = 400;
   const EVERY = 5000;
   let queue = [];
-  const record = (name, seconds, label = "") => {
-    if (queue.length < MOST) queue.push([name, seconds, label]);
+  const record = (name, value, label = "") => {
+    if (queue.length < MOST) queue.push([name, value, label]);
   };
   // How late a timer of the page's thread fires: the most since the last
   // report, while the page shows.
@@ -255,6 +256,27 @@ const telemetry = (() => {
       keepalive: true,
     }).catch(() => {});
   };
+  // Calls `then`, with the time, once what was drawn now is on the
+  // screen: after the frame that paints it.
+  const painted = (then) => requestAnimationFrame(() => setTimeout(() => then(performance.now()), 0));
+  // When the first list of chats came, and whether the cold start it
+  // ends was told.
+  let listedAt = null;
+  let coldTold = false;
+  // When the first patch of the conversation the page started on came:
+  // false once that is told, or the human went elsewhere before it came.
+  let coldPatchAt = null;
+  // The chat the human went to, until its conversation is drawn: when
+  // they did, and when the list and the conversation's first patch came.
+  let opening = null;
+  // The page coming back from behind another app, until it has drawn
+  // what it was told since: when it came back, whether the stream
+  // opened and the list came, and when the conversation's patch came,
+  // or the word that the page holds it as it is.
+  let resuming = null;
+  // How wide the page last was told to be, so that each width is told
+  // once.
+  let wide = "";
   if (on) {
     setInterval(() => {
       const now = performance.now();
@@ -263,7 +285,13 @@ const telemetry = (() => {
     }, TICK);
     setInterval(send, EVERY);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") send();
+      if (document.visibilityState !== "hidden") return;
+      // What the page was on its way to, it does not reach while put
+      // away: none of it is a time the human waited.
+      opening = null;
+      resuming = null;
+      if (coldPatchAt === null) coldPatchAt = false;
+      send();
     });
     window.addEventListener("pagehide", send);
     // The browser tells its first contentful paint after the frame, which
@@ -275,16 +303,22 @@ const telemetry = (() => {
       }).observe({ type: "paint", buffered: true });
     } catch (_) {}
   }
-  // Calls `then`, with the time, once what was drawn now is on the
-  // screen: after the frame that paints it.
-  const painted = (then) => requestAnimationFrame(() => setTimeout(() => then(performance.now()), 0));
-  // When the first list of chats came, and whether the cold start it
-  // ends was told.
-  let listedAt = null;
-  let coldTold = false;
-  // The chat the human went to, until its conversation is drawn: when
-  // they did, and when the list and the conversation's first patch came.
-  let opening = null;
+  // Where the browser had a file it timed from: its own copy, with
+  // nothing asked of coxd, its own copy once coxd said it is as it is,
+  // or coxd. Nothing for a browser that does not say how much it read.
+  const sourceOf = (entry) => {
+    if (typeof entry.transferSize !== "number") return null;
+    if (entry.transferSize === 0) return entry.decodedBodySize > 0 ? "cache" : null;
+    const same = entry.responseStatus === 304 || entry.transferSize < entry.encodedBodySize;
+    return same ? "revalidated" : "network";
+  };
+  const FILES = ["app.js", "app.css", "theme.css", "habits.js", "habits.css"];
+  const tellFile = (entry, file) => {
+    const seconds = (entry.responseEnd - entry.startTime) / 1000;
+    record("resource", seconds, file);
+    const source = sourceOf(entry);
+    if (source) record("source", seconds, source);
+  };
   const tellColdStart = (drawnAt) => {
     const [navigation] = performance.getEntriesByType("navigation");
     if (navigation) {
@@ -306,14 +340,28 @@ const telemetry = (() => {
       for (const [phase, at] of before) if (at > 0) record("cold", at / 1000, phase);
       record("cold", navigation.responseStart / 1000, "response");
       if (navigation.domContentLoadedEventEnd > 0) record("cold", navigation.domContentLoadedEventEnd / 1000, "dom");
-      record("resource", (navigation.responseEnd - navigation.startTime) / 1000, "document");
+      tellFile(navigation, "document");
     }
     record("cold", listedAt / 1000, "listing");
     record("cold", drawnAt / 1000, "drawn");
     for (const entry of performance.getEntriesByType("resource")) {
       const file = new URL(entry.name).pathname.slice(1);
-      if (["app.js", "app.css", "theme.css"].includes(file)) record("resource", entry.duration / 1000, file);
+      if (FILES.includes(file)) tellFile(entry, file);
     }
+  };
+  // Tells how far the page, drawn as `view`, is wider than the screen,
+  // and how far the browser shrank it to fit, when it is or it did: a
+  // page that fits tells nothing.
+  const tellWidth = (view) => {
+    // Against the width the page is laid out in, not the window's, which
+    // a phone that shrinks a wide page to fit says is as wide as the page.
+    const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    const scale = window.visualViewport ? window.visualViewport.scale : 1;
+    const now = `${view} ${over > 1 ? over : 0} ${scale < 0.99 ? scale.toFixed(2) : 1}`;
+    if (now === wide) return;
+    wide = now;
+    if (over > 1) record("overflow", over, view);
+    if (scale < 0.99) record("scale", scale, view);
   };
   return {
     // What an event of the stream, `data`, says.
@@ -325,23 +373,55 @@ const telemetry = (() => {
       const kind = told !== null && typeof told === "object" ? Object.keys(told)[0] : undefined;
       record("sse_parse", (now - from) / 1000, String(kind).toLowerCase());
       if (kind === "Listing" && listedAt === null) listedAt = now;
+      if (kind === "Patch" && coldPatchAt === null) coldPatchAt = now;
       if (opening && kind === "Listing" && opening.listed === null) opening.listed = now;
       if (opening && kind === "Patch" && opening.patched === null) opening.patched = now;
+      if (resuming && kind === "Listing" && !resuming.listed) {
+        resuming.listed = true;
+        record("resume", (now - resuming.at) / 1000, "listing");
+      }
+      if (resuming && (kind === "Patch" || kind === "Held") && resuming.patched === null) {
+        resuming.patched = now;
+        record("resume", (now - resuming.at) / 1000, "patch");
+      }
       return told;
     },
     // The human went to a chat, or away from one, from within the page.
     went(toChat) {
       opening = on && toChat ? { at: performance.now(), listed: null, patched: null } : null;
+      resuming = null;
+      if (coldPatchAt === null) coldPatchAt = false;
+    },
+    // The page came back from behind another app, and follows the chats
+    // again.
+    resumed() {
+      if (!on) return;
+      opening = null;
+      resuming = { at: performance.now(), opened: false, listed: false, patched: null };
+    },
+    // The stream of events opened.
+    opened() {
+      if (!resuming || resuming.opened) return;
+      resuming.opened = true;
+      record("resume", (performance.now() - resuming.at) / 1000, "open");
     },
     // A draw of `view`, "home" or "chat", begun at `from`, is done;
     // `came` says whether it drew the conversation of the chat shown.
     drew(view, from, came) {
       if (!on) return;
       record("draw", (performance.now() - from) / 1000, view);
-      painted((now) => record("paint", (now - from) / 1000, view));
+      painted((now) => {
+        record("paint", (now - from) / 1000, view);
+        tellWidth(view);
+      });
       if (!coldTold && listedAt !== null) {
         coldTold = true;
         painted(tellColdStart);
+      }
+      if (coldPatchAt && came) {
+        record("cold", coldPatchAt / 1000, "patch");
+        coldPatchAt = false;
+        painted((now) => record("cold", now / 1000, "conversation"));
       }
       if (opening && came && opening.patched !== null) {
         const { at, listed, patched } = opening;
@@ -349,6 +429,13 @@ const telemetry = (() => {
         if (listed !== null) record("open", (listed - at) / 1000, "listing");
         record("open", (patched - at) / 1000, "patch");
         painted((now) => record("open", (now - at) / 1000, "drawn"));
+      }
+      // Back at a conversation, the page has drawn what it came back to
+      // once it drew the patch; at the top, once it drew the list.
+      if (resuming && (view === "chat" ? resuming.patched !== null : resuming.listed)) {
+        const { at } = resuming;
+        resuming = null;
+        painted((now) => record("resume", (now - at) / 1000, "drawn"));
       }
     },
   };
@@ -409,7 +496,7 @@ function connect(again = false) {
       thread: standing,
       kept: row ? row.kept : kept,
       key: row ? row.key : keyOf(kept),
-      entries: [], from: 0, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
+      entries: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
     };
     contents.clear();
     drawnPlaces = PLACES;
@@ -426,6 +513,9 @@ function connect(again = false) {
   if (standing) asks.set("standing", "1");
   else if (kept !== null) asks.set("kept", kept);
   if (keeps && chat.from > 0) asks.set("from", chat.from);
+  // Nor to be told the conversation it holds as coxd first told it, which
+  // coxd tagged, when it is that still.
+  if (keeps && chat.tag) asks.set("held", chat.tag);
   // Nor to be told the list of chats it holds, which coxd tagged: only
   // one that reads otherwise. What goes on, which the page asks for as
   // the list comes, it asks for itself then.
@@ -435,7 +525,10 @@ function connect(again = false) {
   }
   const stream = new EventSource(`/events?${asks}`);
   events = stream;
-  stream.onopen = () => { head.lost.hidden = true; };
+  stream.onopen = () => {
+    head.lost.hidden = true;
+    telemetry.opened();
+  };
   stream.onerror = () => {
     head.lost.hidden = false;
     // The page follows the chat again itself, rather than the browser,
@@ -504,7 +597,12 @@ function hear(told) {
     chat.settings = patch.settings || [];
     chat.commands = patch.commands || [];
     chat.came = true;
+    // What coxd tagged is the conversation as it first told it: a patch
+    // after it has none, and the page holds that conversation no more.
+    chat.tag = told.tag || null;
     if (held !== null && takesLines(chat)) sendHeld();
+  } else if (told.Held) {
+    // The page holds the conversation as it is.
   } else {
     return;
   }
@@ -577,7 +675,7 @@ function square(index) {
   let made = squares.get(id);
   if (!made) {
     if (project.id === null) {
-      made = el("span", { class: "square home" }, el("img", { src: "/icon.svg", alt: "" }));
+      made = el("span", { class: "square home" }, el("img", { src: document.getElementById("app-icon").getAttribute("src"), alt: "" }));
     } else {
       const picture = el("img", { src: `/project-icon/${encodeURIComponent(id)}`, alt: "" });
       made = el("span", { class: "square" }, picture);
@@ -2141,6 +2239,8 @@ async function readEarlier() {
   if (!told || chat !== reading) return false;
   for (const [at, entry] of told.entries) reading.entries[at] = entry;
   reading.from = told.from;
+  // The page holds more than coxd tagged.
+  reading.tag = null;
   return true;
 }
 
@@ -4554,6 +4654,7 @@ head.seg.addEventListener("click", (event) => {
   // the others none.
   const follows = side === "thread" || tab.dataset.side === "thread";
   side = tab.dataset.side;
+  if (follows) telemetry.went(side === "thread");
   history.replaceState(null, "", SIDES[side] || location.pathname + location.search);
   say("");
   if (side === "activity") readActivity();
@@ -4598,8 +4699,8 @@ function leave() {
   say("");
 }
 window.addEventListener("hashchange", () => {
-  telemetry.went(shownKept() !== null);
   if (shownKept() === null) side = sideOf(location.hash);
+  telemetry.went(shownKept() !== null || onThread());
   leave();
   if (!toThread()) connect();
   window.scrollTo(0, 0);
@@ -4612,6 +4713,7 @@ document.addEventListener("visibilitychange", () => {
     if (events) events.close();
     events = null;
   } else if (!events || events.readyState === EventSource.CLOSED) {
+    telemetry.resumed();
     connect(true);
   }
 });
