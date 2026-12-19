@@ -125,6 +125,10 @@ pub struct Def {
     /// What the module that is run gives a constant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// It is a `temporal`: it speaks of a whole run, as that something
+    /// comes to be, and no one state breaks it.
+    #[serde(skip)]
+    pub temporal: bool,
     /// Where its first word begins in the text.
     #[serde(skip)]
     at: usize,
@@ -305,6 +309,7 @@ impl File {
             to: words[end.min(words.len() - 1)].line,
             says: format!("module {}", name.text),
             value: None,
+            temporal: false,
             at: words[at].at,
             body: (words[at].at, words[at].at),
             uses: BTreeSet::new(),
@@ -362,6 +367,7 @@ impl File {
             to: last.line + last.text.matches('\n').count(),
             says: says.split_whitespace().collect::<Vec<_>>().join(" "),
             value: None,
+            temporal: words[head].text == "temporal",
             at: words[0].at,
             body: (body, end),
             uses: (names.clone().filter(|nth| !is_field(*nth)))
@@ -653,6 +659,12 @@ impl Spec {
     /// The definition `name`, with the place of its file.
     pub fn def(&self, name: &str) -> Option<(usize, &Def)> {
         self.at(self.defs.get(name))
+    }
+
+    /// Whether `name` is a `temporal`, which a search of single states
+    /// cannot break.
+    pub fn is_temporal(&self, name: &str) -> bool {
+        self.def(name).is_some_and(|(_, def)| def.temporal)
     }
 
     /// What has the lines of `name`: a definition, or else a module.

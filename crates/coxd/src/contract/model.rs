@@ -30,6 +30,7 @@ pub(crate) use self::files::Files;
 use self::objects::{Defined, Derived, Object};
 use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
 pub(crate) use self::said::In;
+pub use self::said::{Actor, Boundary, Checker, Move};
 use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{
     Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Reach as ReachSaid, Said, Taken,
@@ -41,6 +42,7 @@ pub(crate) use self::switches::{
 };
 use self::switches::{Cell, Switch};
 use self::typed::{Declared as TypeDeclared, Typed};
+pub(crate) use self::vals::Ending;
 use self::vals::Vals;
 pub use self::vals::{Arrived, Found, Is};
 pub(crate) use self::vals::{
@@ -112,6 +114,62 @@ pub struct Model {
     /// what turning it off alone came to.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub switches: Vec<OfSwitch<Broke>>,
+    /// What looks for a run that breaks a property, when that is a
+    /// search of every state and not the simulator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
+    /// The boxes the model is of.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub actors: Vec<Actor>,
+    /// Where two of them talk, and how that is broken on purpose.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<Boundary>,
+    /// What the contract says of an action of a run, by its name, for a
+    /// page that draws the run between the actors.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lanes: BTreeMap<String, Move>,
+}
+
+/// What a property speaks of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaks {
+    /// Every state: that something never is.
+    #[default]
+    Safety,
+    /// A whole run: that something comes to be.
+    Liveness,
+}
+
+impl Speaks {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde asks it of a reference"
+    )]
+    fn is_safety(&self) -> bool {
+        *self == Self::Safety
+    }
+}
+
+/// What looks for the runs of the specification of `files` that `said`
+/// is of: the one it names, and a search of every state where it names
+/// none and a property is a `temporal`.
+pub(crate) fn checker_of(said: &Said, files: &[(String, String)]) -> Checker {
+    said.checker.unwrap_or_else(|| {
+        if temporal_of(said, files).is_empty() {
+            Checker::Sim
+        } else {
+            Checker::Tlc
+        }
+    })
+}
+
+/// The `val`s of the properties of `said` that are a `temporal` of the
+/// specification of `files`.
+pub(crate) fn temporal_of<'s>(said: &'s Said, files: &[(String, String)]) -> BTreeSet<&'s str> {
+    let spec = Spec::read(files, Some(&said.main));
+    let vals = said.properties.values().map(String::as_str);
+    vals.filter(|val| spec.is_temporal(val)).collect()
 }
 
 /// A switch, and the runs that break something with it off alone.
@@ -211,6 +269,9 @@ pub struct Property {
     pub says: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub val: Option<String>,
+    /// Whether it is of every state, or of a whole run.
+    #[serde(skip_serializing_if = "Speaks::is_safety")]
+    pub kind: Speaks,
     /// Where the `val` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<Token>,
@@ -531,6 +592,18 @@ impl Declared {
         }
     }
 
+    /// The fields that the pairs name, as `Order.intent`.
+    fn fields(&self) -> BTreeSet<&str> {
+        (self.said.all())
+            .flat_map(|pair| {
+                let of_links = pair.links.iter().flat_map(|link| &link.symbols);
+                pair.symbols.iter().chain(of_links)
+            })
+            .filter(|symbol| symbol.contains('.'))
+            .map(String::as_str)
+            .collect()
+    }
+
     pub(super) fn told(&self, given: &Given<'_>) -> Model {
         let mut problems = Vec::new();
         let files = self.files(given).unwrap_or_else(|why| {
@@ -539,14 +612,7 @@ impl Declared {
         });
         let spec = Spec::read(&files, Some(&self.said.main));
         let library = !self.library.is_empty();
-        let fields: BTreeSet<&str> = (self.said.all())
-            .flat_map(|pair| {
-                let of_links = pair.links.iter().flat_map(|link| &link.symbols);
-                pair.symbols.iter().chain(of_links)
-            })
-            .filter(|symbol| symbol.contains('.'))
-            .map(String::as_str)
-            .collect();
+        let fields = self.fields();
         let typed = Typed::of(&spec);
         let mut derived = Derived::of(&typed, &fields);
         let mut telling = Telling {
@@ -569,6 +635,7 @@ impl Declared {
             telling.main();
             telling.scenes();
             telling.reaches();
+            telling.structure();
         }
         let mut properties = telling.properties();
         let switches = telling.switches(&mut properties);
@@ -604,6 +671,7 @@ impl Declared {
             sources, problems, ..
         } = telling;
         name(&self.said, &mut derived);
+        placed(&self.said, &spec, &mut derived.actions);
         Model {
             kind: if library {
                 Whose::Library
@@ -628,8 +696,27 @@ impl Declared {
             unverified: self.said.unverified.clone(),
             contrasts,
             switches,
+            checker: (!library && checker_of(&self.said, &files) == Checker::Tlc)
+                .then_some(Checker::Tlc),
+            actors: self.said.actors.clone(),
+            boundaries: self.said.boundaries.clone(),
+            lanes: self.said.actions.clone(),
             files: spec.files,
         }
+    }
+}
+
+/// Says of each of `actions` the module of `spec` it is written in, for
+/// a model that says its actors, each of which may be a module.
+fn placed(said: &Said, spec: &Spec, actions: &mut [Action]) {
+    if said.actors.is_empty() {
+        return;
+    }
+    for action in actions {
+        let mut modules = spec.files[action.file].defs.iter();
+        let around = modules
+            .find(|def| def.kind == Kind::Module && def.from <= action.from && action.to <= def.to);
+        action.module = around.map(|def| def.name.clone());
     }
 }
 
@@ -818,6 +905,77 @@ impl Telling<'_> {
         }
     }
 
+    /// What of the specification is not as the contract says of its
+    /// actors, its boundaries, its actions and what checks it: a module
+    /// or an action it has none of, and a `temporal` left to the
+    /// simulator, which follows runs of some length and tells nothing of
+    /// what comes to be.
+    fn structure(&mut self) {
+        let file = &self.said.file;
+        let is_module = |name: &str| {
+            let mut defs = self.spec.files.iter().flat_map(|file| &file.defs);
+            defs.any(|def| def.kind == Kind::Module && def.name == name)
+        };
+        let is_action = |name: &str| {
+            let name = name.rsplit("::").next().unwrap_or(name);
+            (self.spec.def(name)).is_some_and(|(_, def)| def.kind == Kind::Action)
+        };
+        let mut problems = Vec::new();
+        for actor in &self.said.actors {
+            if let Some(module) = actor.module.as_ref().filter(|module| !is_module(module)) {
+                problems.push(Phrase::new(
+                    format!(
+                        "{file} has no module `{module}`, which model.actors says {} is",
+                        actor.id
+                    ),
+                    format!(
+                        "{file} に、model.actors の {} のモジュール `{module}` がない",
+                        actor.id
+                    ),
+                ));
+            }
+        }
+        for boundary in &self.said.boundaries {
+            for fault in &boundary.faults {
+                for action in fault.handled_by.iter().filter(|action| !is_action(action)) {
+                    problems.push(Phrase::new(
+                        format!(
+                            "{file} has no action `{action}`, which the fault {} of the boundary \
+                             {} is handled by",
+                            fault.id, boundary.id
+                        ),
+                        format!(
+                            "{file} に、境界 {} の壊し方 {} に対処するアクション `{action}` がない",
+                            boundary.id, fault.id
+                        ),
+                    ));
+                }
+            }
+        }
+        for action in self.said.actions.keys().filter(|action| !is_action(action)) {
+            problems.push(Phrase::new(
+                format!("{file} has no action `{action}`, which model.actions names"),
+                format!("{file} に、model.actions のアクション `{action}` がない"),
+            ));
+        }
+        if self.said.checker == Some(Checker::Sim) {
+            for (id, val) in &self.said.properties {
+                if self.spec.is_temporal(val) {
+                    problems.push(Phrase::new(
+                        format!(
+                            "model.checker is `sim`, and {id} is the `temporal` `{val}`, which \
+                             the simulator cannot break: leave `checker` out, or say `tlc`"
+                        ),
+                        format!(
+                            "model.checker が `sim` だが、{id} の `{val}` は `temporal`（シミュレーターでは破れない。`checker` を省くか `tlc` にする）"
+                        ),
+                    ));
+                }
+            }
+        }
+        self.problems.extend(problems);
+    }
+
     /// The properties: each of a pattern's, and else each invariant.
     fn properties(&mut self) -> Vec<Property> {
         let given = self.given;
@@ -902,6 +1060,10 @@ impl Telling<'_> {
             },
             id,
             says,
+            kind: match &val {
+                Some(val) if self.spec.is_temporal(val) => Speaks::Liveness,
+                _ => Speaks::Safety,
+            },
             val,
             at,
             expr,

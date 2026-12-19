@@ -39,11 +39,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::tlc;
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
-    ModelModule, ModelPlainFlag, ModelReach, ModelSwitch, OfModel, OfPattern, Patternless,
-    SwitchCell, SwitchOff, Switched, VAL_RUN, ValIs, ValRan, ValSeeks, of_model, of_pattern,
-    plain_flags_of, switch_judged, switches_of, val_runs_of, vals_of, vals_written,
+    ModelChecker, ModelEnding, ModelModule, ModelPlainFlag, ModelReach, ModelSwitch, OfModel,
+    OfPattern, Patternless, SwitchCell, SwitchOff, Switched, VAL_RUN, ValIs, ValRan, ValSeeks,
+    model_checker_of, model_temporal_of, of_model, of_pattern, plain_flags_of, switch_judged,
+    switches_of, val_runs_of, vals_of, vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -170,7 +172,17 @@ pub(super) fn model_by(
     // First, as a specification that does not read is told at once.
     let vals = own
         .as_ref()
-        .map(|own| vals_by(own, &simulates))
+        .map(|own| {
+            if !every_state(own) {
+                return vals_by(own, &simulates);
+            }
+            let asked = AtomicU64::new(0);
+            let checks = |within: &Path, ask: &tlc::Ask<'_>| {
+                let nth = asked.fetch_add(1, Ordering::Relaxed);
+                tlc::checks(&quint, within, ask, nth)
+            };
+            vals_by_tlc(own, &checks)
+        })
         .transpose()?;
     let modelled = match &of {
         Some(of) => tried_by(&project, of, &simulates)?,
@@ -367,11 +379,18 @@ struct Broke<'v> {
 pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Looked>, Refused> {
     let file = &of.said.file;
     let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
-    if of.said.properties.is_empty() {
+    let vals = named_vals(of)?;
+    // The simulator follows runs of some length: none of them breaks
+    // what is to come to be.
+    let temporal = model_temporal_of(&of.said, &files.all);
+    if !temporal.is_empty() {
+        let named: Vec<&str> = temporal.into_iter().collect();
         return Err(Refused::Asked {
-            problems: vec![
-                "model.properties names no `val`: say which one each invariant is".to_owned(),
-            ],
+            problems: vec![format!(
+                "model.checker is `sim`, and {} is a `temporal`, which the simulator cannot \
+                 break: leave `checker` out, or say `tlc`",
+                named.join(", ")
+            )],
         });
     }
     let modules = of.said.modules();
@@ -381,13 +400,6 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
     // What is run: the modules, then those made of them.
     let mains = names.iter().copied();
     let mains: Vec<&str> = (mains.chain(offs.iter().map(|off| off.of.main.as_str()))).collect();
-    // Two properties may be one `val`.
-    let mut vals: Vec<&str> = Vec::new();
-    for val in of.said.properties.values() {
-        if !vals.contains(&val.as_str()) {
-            vals.push(val);
-        }
-    }
     let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
     let within = files.copied(&scratch.0);
     let within = within.map_err(|error| not_tried(error.to_string()))?;
@@ -450,6 +462,9 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
                 tried: Tried::ASKED,
                 steps: run.as_ref().map_or_else(Vec::new, Itf::walk),
                 itf: run.as_ref().map(|_| ValRan::kept_as(module.name, val)),
+                ending: None,
+                distinct_states: None,
+                checker: None,
             },
             run: run.as_ref().map(Itf::kept),
         });
@@ -464,6 +479,156 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
         |guarded: &Guarded<'_>, look| searched(look, &runs, Some(guarded), &within, simulates);
     let off = turned_off(&on, &offs, &within, &look_off)?;
     looked.extend(off);
+    Ok(looked)
+}
+
+/// The `val`s that the contract `of` names its properties by, each once,
+/// as two properties may be one `val`.
+fn named_vals(of: &OfModel) -> Result<Vec<&str>, Refused> {
+    if of.said.properties.is_empty() {
+        return Err(Refused::Asked {
+            problems: vec![
+                "model.properties names no `val`: say which one each invariant is".to_owned(),
+            ],
+        });
+    }
+    let mut vals: Vec<&str> = Vec::new();
+    for val in of.said.properties.values() {
+        if !vals.contains(&val.as_str()) {
+            vals.push(val);
+        }
+    }
+    Ok(vals)
+}
+
+/// What a search of every state found of `val` in `module`, with the
+/// switch `off` if one is: whether it holds of all of them, and the run
+/// that breaks it else.
+fn searched_all(
+    files: &[(String, String)],
+    module: &ModelModule<'_>,
+    off: Option<&str>,
+    val: &str,
+    checked: tlc::Checked,
+) -> Looked {
+    let (steps, ending) = match checked.run {
+        Some(run) => (run.steps, Some(run.ending)),
+        None => (Vec::new(), None),
+    };
+    Looked {
+        ran: ValRan {
+            val: val.to_owned(),
+            scene: module.kept().map(str::to_owned),
+            off: off.map(str::to_owned),
+            seeks: ValSeeks::Break,
+            of: ValRan::sum(files, module.name),
+            breaks: ending.is_some(),
+            reached: false,
+            tried: Tried::EVERY_STATE,
+            steps,
+            itf: None,
+            ending,
+            distinct_states: Some(checked.distinct),
+            checker: Some(ModelChecker::Tlc),
+        },
+        run: None,
+    }
+}
+
+/// Whether the `val`s of `of` are tried in every state the model comes
+/// to, and not by the simulator.
+pub(super) fn every_state(of: &OfModel) -> bool {
+    let files = of.files.as_ref();
+    files.is_ok_and(|files| model_checker_of(&of.said, &files.all) == ModelChecker::Tlc)
+}
+
+/// [`vals_by`], by a search of every state: of each `val` in each module,
+/// whether it holds of all of them, with the shortest run that breaks it
+/// else, and how that run ends; a `temporal` among them too. Each state
+/// to reach, and each switch off, is asked the same way. The searches go
+/// one after another.
+pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<Looked>, Refused> {
+    let file = &of.said.file;
+    let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
+    let vals = named_vals(of)?;
+    let temporal = model_temporal_of(&of.said, &files.all);
+    let modules = of.said.modules();
+    let names: Vec<&str> = modules.iter().map(|module| module.name).collect();
+    let switches = switches_of(&files.all, &names);
+    let offs = offs_of(&switches, &names);
+    let mains = names.iter().copied();
+    let mains: Vec<&str> = (mains.chain(offs.iter().map(|off| off.of.main.as_str()))).collect();
+    let scratch = Scratch::new().map_err(|error| not_tried(error.to_string()))?;
+    let within = files.copied(&scratch.0);
+    let within = within.map_err(|error| not_tried(error.to_string()))?;
+    for off in &offs {
+        let file = within.join(&off.of.file);
+        let ended = || -> io::Result<()> {
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("{text}\n{}\n", off.of.text))
+        };
+        ended().map_err(|error| not_tried(format!("{}: {error}", off.of.file)))?;
+    }
+    let told = tlc::Names::of(&files.all);
+    let ask = |module: usize, holds: &str, temporal: bool| {
+        let ask = tlc::Ask {
+            file,
+            main: mains[module],
+            holds,
+            temporal,
+            names: &told,
+        };
+        checks(&within, &ask).map_err(not_tried)
+    };
+    let found = |module: &ModelModule<'_>, off: Option<&str>, val: &str, checked| {
+        searched_all(&files.all, module, off, val, checked)
+    };
+    let mut looked = Vec::new();
+    for (nth, module) in modules.iter().enumerate() {
+        for val in &vals {
+            let checked = ask(nth, val, temporal.contains(val))?;
+            looked.push(found(module, None, val, checked));
+        }
+    }
+    let mut to_reach: Vec<(usize, &str)> = Vec::new();
+    for (nth, module) in modules.iter().enumerate() {
+        for (id, val) in &of.said.properties {
+            let at = nth * vals.len() + vals.iter().position(|one| one == val).unwrap_or(0);
+            let held = !looked[at].ran.breaks;
+            for reach in of.said.reaches_of(id) {
+                let sought = (nth, reach.val());
+                if reach.sought_in(module.name, held) && !to_reach.contains(&sought) {
+                    to_reach.push(sought);
+                }
+            }
+        }
+    }
+    let on = looked.len();
+    for &(nth, val) in &to_reach {
+        // A run that breaks "never so" is one that comes to it.
+        let checked = ask(nth, &format!("not({val})"), false)?;
+        let mut reached = found(&modules[nth], None, val, checked);
+        reached.ran.seeks = ValSeeks::Reach;
+        reached.ran.reached = reached.ran.breaks;
+        reached.ran.breaks = false;
+        reached.ran.ending = None;
+        looked.push(reached);
+    }
+    // Of each switch, a `val` in each module up to the first it breaks in.
+    let mut broke_in: Vec<(&str, &str)> = Vec::new();
+    for (nth, off) in offs.iter().enumerate() {
+        for (at, val) in vals.iter().enumerate() {
+            let held = !looked[..on][off.module * vals.len() + at].ran.breaks;
+            if !held || broke_in.contains(&(off.switch, *val)) {
+                continue;
+            }
+            let checked = ask(modules.len() + nth, val, temporal.contains(val))?;
+            if checked.run.is_some() {
+                broke_in.push((off.switch, *val));
+            }
+            looked.push(found(&modules[off.module], Some(off.switch), val, checked));
+        }
+    }
     Ok(looked)
 }
 
@@ -513,6 +678,9 @@ fn broke(
                 Some(switch) => ValRan::kept_as_off(module.name, switch, val),
                 None => ValRan::kept_as(module.name, val),
             }),
+            ending: None,
+            distinct_states: None,
+            checker: None,
         },
         run: run.map(Itf::kept),
     }
@@ -1399,7 +1567,16 @@ fn walked(f: &mut fmt::Formatter<'_>, ran: &ValRan, indent: &str) -> fmt::Result
 fn in_steps(ran: &ValRan) -> String {
     let steps = ran.steps.len().saturating_sub(1);
     let s = if steps == 1 { "" } else { "s" };
-    format!("breaks, in {steps} step{s}")
+    let ends = match ran.ending {
+        Some(ModelEnding::Stuttering) => ", after which nothing more happens",
+        Some(ModelEnding::LoopTo(_)) => ", the last of which leads back",
+        Some(ModelEnding::Violation) | None => "",
+    };
+    let back = match ran.ending {
+        Some(ModelEnding::LoopTo(to)) => format!(" to the state after step {to}, forever"),
+        _ => String::new(),
+    };
+    format!("breaks, in {steps} step{s}{ends}{back}")
 }
 
 /// The actions of the run `ran`, after its first state, on one line.
@@ -1430,7 +1607,7 @@ impl fmt::Display for OfVals {
                     writeln!(f, "{}", in_steps(ran))?;
                     walked(f, ran, "    ")?;
                 } else {
-                    writeln!(f, "no break found in {}", ran.tried)?;
+                    writeln!(f, "no break found in {}", ran.sought().en)?;
                 }
                 self.reached(f, property)?;
             }
@@ -1560,7 +1737,7 @@ impl OfVals {
                          {}: nothing shows there what the property speaks of. It is a warning, \
                          and no break.",
                         property.named(),
-                        ran.tried
+                        ran.sought().en
                     )?;
                     continue;
                 }
@@ -1575,7 +1752,7 @@ impl OfVals {
                      only because what it speaks of never happens. It is a warning, and no \
                      break.",
                     property.named(),
-                    ran.tried
+                    ran.sought().en
                 )?;
             }
         }
@@ -1671,7 +1848,8 @@ impl OfVals {
                 f,
                 "warning: no property breaks with {} off{within}, in {}: it may guard nothing \
                  that a property says. It is a warning, and no break.",
-                switch.name, ran.tried
+                switch.name,
+                ran.sought().en
             )?;
         }
         Ok(())
@@ -1708,7 +1886,11 @@ impl OfVals {
             let (broke, held): (Vec<_>, Vec<_>) = ran.partition(|(_, ran)| ran.breaks);
             write!(f, "  {:width$}  ", property.named())?;
             if let Some((_, ran)) = held.first().filter(|_| broke.is_empty()) {
-                writeln!(f, "no break found in {all} modules, each {}", ran.tried)?;
+                writeln!(
+                    f,
+                    "no break found in {all} modules, each {}",
+                    ran.sought().en
+                )?;
             } else {
                 let names = broke
                     .iter()

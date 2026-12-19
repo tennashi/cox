@@ -1,8 +1,9 @@
 // What is chosen of the contract open: the tab of the right column, the
 // pair of its model, the property and the scenario, how that is drawn, the
-// setting, and the spot among the objects that was gone to.
+// setting, the spot among the objects that was gone to, and the part of
+// the structure, an actor or a boundary, that is told.
 
-const START = { tab: null, pair: null, prop: null, scene: null, turn: 0, side: "code", step: null, setting: null, spot: null };
+const START = { tab: null, pair: null, prop: null, scene: null, turn: 0, side: "code", step: null, setting: null, spot: null, part: null };
 
 export const now = { ...START };
 

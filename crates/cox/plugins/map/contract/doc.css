@@ -189,6 +189,13 @@
     border-radius: 8px;
     overflow: hidden;
   }
+  /* The kind the properties under it are of, where a contract has both. */
+  .kindh {
+    margin-top: 12px;
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 700;
+  }
   .props > article + article {
     border-top: 1px solid var(--border);
   }

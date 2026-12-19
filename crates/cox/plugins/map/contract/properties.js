@@ -14,7 +14,8 @@ import { robust } from "./robust.js";
 import { missedOf, talliedOf } from "./scenes.js";
 import { change, now, toScene } from "./state.js";
 import { countedOf } from "./switches.js";
-import { ORIGIN, caughtOf, foundOf, statusOf } from "./words.js";
+import { endingOf } from "./walk.js";
+import { ORIGIN, caughtOf, endedOf, foundOf, groupedOf, statesOf, statusOf } from "./words.js";
 
 function head(x, close) {
   const { model, contract, pattern } = x;
@@ -70,9 +71,12 @@ function tally(x, property) {
   const short = missed.length ? `${scenes.length ? `${x.model.main} で` : ""}未到達 ${missed.join("、")}` : null;
   const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words, short].filter(Boolean).join(" · ");
   const off = countedOf(property, x.model.switches);
-  const tone = bad || found.over ? ".over" : found.short || short ? ".short" : "";
-  const stands = words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : statusOf(status).word);
-  return h(`span.tally${tone}`, [stands, off.words].filter(Boolean).join(" · "));
+  // Of what TLC searched: how the run that breaks it ends, in place of
+  // the bare word that it breaks, and how many states there were.
+  const ended = main?.is === "breaks" ? endedOf(endingOf(main)) : null;
+  const tone = bad || found.over || ended ? ".over" : found.short || short ? ".short" : "";
+  const stands = words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : (ended ?? statusOf(status).word));
+  return h(`span.tally${tone}`, [stands, words || scenarios.length || scenes.length ? ended : null, off.words, statesOf(main)].filter(Boolean).join(" · "));
 }
 
 function guard(x, property) {
@@ -145,5 +149,9 @@ export const draw = (x, { press, gap, close }) => [
   head(x, close),
   x.model.problems.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null,
   numbers(x),
-  h("section", h("h3", "守りたい性質", h("small", `${x.properties.length} 件`)), h("div.props", x.properties.map((property) => card(x, property, { press, gap })))),
+  h(
+    "section",
+    h("h3", "守りたい性質", h("small", `${x.properties.length} 件`)),
+    groupedOf(x.properties).map(({ kind, title, properties }) => [title ? h("h4.kindh", { "data-kind": kind }, title) : null, h("div.props", properties.map((property) => card(x, property, { press, gap })))]),
+  ),
 ];

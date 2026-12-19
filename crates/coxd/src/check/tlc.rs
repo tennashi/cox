@@ -1,0 +1,935 @@
+//! A search of every state a contract's model comes to, by TLC, for what
+//! the simulator cannot tell: that a property holds of all of them, and
+//! that something comes to be (a `temporal`), which no run of some length
+//! breaks.
+//!
+//! Quint writes the module that is run as TLA+ (`quint compile
+//! --target=tlaplus`), with the property as `q_inv` or `q_temporalProps`,
+//! among the lines of the Apalache server it asks; TLC, which is in the
+//! `apalache.jar` Quint fetches, checks that module, and writes the run
+//! that breaks the property as JSON. How that run reads is here: TLC
+//! names each variable and action by its module, with `_` between, writes
+//! a set, a list and a map of 1, 2, … all as an array, and ends a run
+//! that goes on forever with an edge back to a state it was in.
+//!
+//! TLC is asked with the same fingerprint and seed each time, as it
+//! picks them at random else, and finds another run of the same model.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use super::model::Quint;
+use crate::contract::ModelEnding as Ending;
+use crate::pattern::Step;
+use crate::process::run_with_deadline;
+
+/// How long one search may take.
+const DEADLINE: Duration = Duration::from_mins(5);
+
+/// Where TLC is to write the run that breaks the property.
+const TRACE: &str = "trace.json";
+
+/// The variable that names Apalache's jar, where it is not the one Quint
+/// fetched.
+pub(super) const JAR: &str = "COX_APALACHE_JAR";
+
+/// What is asked of a module: whether `holds` holds of it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ask<'a> {
+    /// The specification's file, in the folder it is run in.
+    pub file: &'a str,
+    pub main: &'a str,
+    /// A `val`, an expression of them, or a `temporal`.
+    pub holds: &'a str,
+    /// It is a `temporal`, of a whole run.
+    pub temporal: bool,
+    /// What the specification's names are told apart by.
+    pub names: &'a Names,
+}
+
+/// What a search of every state came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Checked {
+    /// How many states the model came to: all of them where nothing
+    /// breaks, and those up to the first that does else.
+    pub distinct: u64,
+    /// The run that breaks what was asked, if one does.
+    pub run: Option<Run>,
+}
+
+/// A run that breaks a property, its first state too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Run {
+    pub steps: Vec<Step>,
+    pub ending: Ending,
+}
+
+/// Searches every state of a module in a folder that holds the
+/// specification.
+pub(super) type Checks<'c> = dyn Fn(&Path, &Ask<'_>) -> Result<Checked, String> + Sync + 'c;
+
+/// How Quint is asked for the module `ask` is of as TLA+: the arguments
+/// after its name.
+pub(super) fn compiles(ask: &Ask<'_>) -> Vec<String> {
+    let property = if ask.temporal {
+        "temporal"
+    } else {
+        "invariant"
+    };
+    vec![
+        "compile".to_owned(),
+        "--target=tlaplus".to_owned(),
+        format!("--main={}", ask.main),
+        format!("--{property}={}", ask.holds),
+        ask.file.to_owned(),
+    ]
+}
+
+/// The module in what Quint printed: from its heading to the line that
+/// ends it, without what the Apalache server said around it.
+pub(super) fn module_of(printed: &str) -> Option<String> {
+    let heads = |line: &str| line.starts_with("----") && line.contains(" MODULE ");
+    let ends = |line: &str| line.len() >= 4 && line.bytes().all(|byte| byte == b'=');
+    let mut lines = printed.lines().skip_while(|line| !heads(line)).peekable();
+    lines.peek()?;
+    let mut module = String::new();
+    for line in lines {
+        module.push_str(line);
+        module.push('\n');
+        if ends(line) {
+            return Some(module);
+        }
+    }
+    None
+}
+
+/// What TLC is told to check of that module: the property as Quint
+/// names it there. A state nothing goes on from is no fault of a model
+/// whose every action has a guard.
+pub(super) fn config(temporal: bool) -> String {
+    let property = if temporal {
+        "PROPERTY q_temporalProps"
+    } else {
+        "INVARIANT q_inv"
+    };
+    format!("INIT q_init\nNEXT q_step\n{property}\nCHECK_DEADLOCK FALSE\n")
+}
+
+/// How many distinct states TLC says it found, last.
+pub(super) fn distinct(log: &str) -> Option<u64> {
+    let said = log.lines().rev().find_map(|line| {
+        let (_, after) = line.split_once(" states generated, ")?;
+        after.split_once(" distinct states found")
+    });
+    let digits: String = said?.0.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// What the names of a specification are told apart by, in TLA+, where
+/// `Oes::slips` is `Oes_slips`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Names {
+    /// The modules.
+    modules: BTreeSet<String>,
+    /// What a name may be said to be of: the modules, and what an
+    /// `import … as` calls one.
+    qualifiers: BTreeSet<String>,
+}
+
+impl Names {
+    /// Of the specification of `files`, each its name and its text.
+    pub fn of(files: &[(String, String)]) -> Self {
+        let mut names = Self::default();
+        for (_, text) in files {
+            let code = text
+                .lines()
+                .map(|line| line.split("//").next().unwrap_or(""));
+            let code = code.collect::<Vec<_>>().join("\n");
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let mut words = code
+                .split(|c: char| !is_name(c))
+                .filter(|word| !word.is_empty());
+            let mut before = "";
+            for word in &mut words {
+                match before {
+                    "module" => {
+                        names.modules.insert(word.to_owned());
+                        names.qualifiers.insert(word.to_owned());
+                    }
+                    "as" => {
+                        names.qualifiers.insert(word.to_owned());
+                    }
+                    _ => {}
+                }
+                before = word;
+            }
+        }
+        names
+    }
+
+    /// The name `tla` of the module `main` as a page says it: without
+    /// what it is of, but the module that has it where that is not the
+    /// one that is run, as `Oes::slips`.
+    pub fn said(&self, tla: &str, main: &str) -> String {
+        let mut rest = tla;
+        let mut of = None;
+        loop {
+            let peeled = (self.qualifiers.iter())
+                .filter(|one| {
+                    rest.strip_prefix(one.as_str())
+                        .and_then(|after| after.strip_prefix('_'))
+                        .is_some_and(|after| !after.is_empty())
+                })
+                .max_by_key(|one| one.len());
+            let Some(one) = peeled else { break };
+            of = Some(one.as_str());
+            rest = &rest[one.len() + 1..];
+        }
+        match of {
+            Some(of) if self.modules.contains(of) && of != main => format!("{of}::{rest}"),
+            _ => rest.to_owned(),
+        }
+    }
+}
+
+/// What a variable is, as Apalache's `@type` says it, as far as it tells
+/// how TLC's JSON is to be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Type {
+    Set(Box<Type>),
+    List(Box<Type>),
+    /// A map, from what to what.
+    Map(Box<Type>, Box<Type>),
+    Tuple(Vec<Type>),
+    Record(BTreeMap<String, Type>),
+    /// One of several, each with what it carries.
+    Variant(BTreeMap<String, Type>),
+    Str,
+    /// A number, a boolean, or what is not read.
+    Plain,
+}
+
+/// The words of a type.
+struct Words<'t> {
+    rest: &'t str,
+}
+
+impl<'t> Words<'t> {
+    fn peek(&self) -> &'t str {
+        let rest = self.rest.trim_start();
+        let marks = ["->", "=>", "<<", ">>"];
+        if let Some(mark) = marks.iter().find(|mark| rest.starts_with(**mark)) {
+            return &rest[..mark.len()];
+        }
+        let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let end = rest.find(|c: char| !is_name(c)).unwrap_or(rest.len());
+        let end = if end == 0 {
+            rest.chars().next().map_or(0, char::len_utf8)
+        } else {
+            end
+        };
+        &rest[..end]
+    }
+
+    fn next(&mut self) -> &'t str {
+        let word = self.peek();
+        let rest = self.rest.trim_start();
+        self.rest = &rest[word.len()..];
+        word
+    }
+
+    fn takes(&mut self, word: &str) -> bool {
+        let is = self.peek() == word;
+        if is {
+            self.next();
+        }
+        is
+    }
+
+    /// A type, and the map it is from, if `->` follows.
+    fn kind(&mut self) -> Type {
+        let from = self.one();
+        if self.takes("->") {
+            let to = self.kind();
+            return Type::Map(Box::new(from), Box::new(to));
+        }
+        from
+    }
+
+    fn one(&mut self) -> Type {
+        let word = self.next();
+        match word {
+            "(" => {
+                let inner = self.kind();
+                while self.takes(",") {
+                    self.kind();
+                }
+                self.takes(")");
+                // Of an operator, which no variable is.
+                if self.takes("=>") {
+                    self.kind();
+                    return Type::Plain;
+                }
+                inner
+            }
+            "<<" => {
+                let mut all = Vec::new();
+                while !self.takes(">>") && !self.peek().is_empty() {
+                    all.push(self.kind());
+                    self.takes(",");
+                }
+                Type::Tuple(all)
+            }
+            "{" => {
+                let mut fields = BTreeMap::new();
+                while !self.takes("}") && !self.peek().is_empty() {
+                    let name = self.next();
+                    if self.takes(":") {
+                        fields.insert(name.to_owned(), self.kind());
+                    }
+                    self.takes(",");
+                }
+                Type::Record(fields)
+            }
+            "Set" | "Seq" if self.takes("(") => {
+                let of = Box::new(self.kind());
+                self.takes(")");
+                if word == "Set" {
+                    Type::Set(of)
+                } else {
+                    Type::List(of)
+                }
+            }
+            "Str" => Type::Str,
+            tag if self.peek() == "(" => {
+                let mut options = BTreeMap::new();
+                let mut tag = tag;
+                loop {
+                    self.takes("(");
+                    options.insert(tag.to_owned(), self.kind());
+                    self.takes(")");
+                    if !self.takes("|") {
+                        break;
+                    }
+                    tag = self.next();
+                }
+                Type::Variant(options)
+            }
+            _ => Type::Plain,
+        }
+    }
+}
+
+/// What each variable of the module `tla` is, by its name there.
+fn types_of(tla: &str) -> BTreeMap<String, Type> {
+    let mut types = BTreeMap::new();
+    for declared in tla.split("\nVARIABLE").skip(1) {
+        let Some((_, after)) = declared.split_once("@type:") else {
+            continue;
+        };
+        let Some((kind, after)) = after.split_once(';') else {
+            continue;
+        };
+        let Some((_, after)) = after.split_once("*)") else {
+            continue;
+        };
+        let Some(name) = after.split_whitespace().next() else {
+            continue;
+        };
+        types.insert(name.to_owned(), Words { rest: kind }.kind());
+    }
+    types
+}
+
+/// `value`, as TLC writes one of `kind`, in Quint, as the simulator's
+/// runs are said.
+fn quint(value: &Value, kind: &Type) -> String {
+    let all = |values: &[Value], of: &Type| {
+        let all: Vec<String> = values.iter().map(|value| quint(value, of)).collect();
+        all.join(", ")
+    };
+    match (kind, value) {
+        (Type::Set(of), Value::Array(values)) => format!("Set({})", all(values, of)),
+        (Type::List(of), Value::Array(values)) => format!("[{}]", all(values, of)),
+        // A map of 1, 2, … is written as a list is.
+        (Type::Map(_, to), Value::Array(values)) => {
+            let pairs = values.iter().enumerate();
+            let pairs = pairs.map(|(nth, value)| format!("{} -> {}", nth + 1, quint(value, to)));
+            format!("Map({})", pairs.collect::<Vec<_>>().join(", "))
+        }
+        (Type::Map(from, to), Value::Object(pairs)) => {
+            let pairs = pairs.iter().map(|(key, value)| {
+                let key = if **from == Type::Str {
+                    format!("{key:?}")
+                } else {
+                    key.clone()
+                };
+                format!("{key} -> {}", quint(value, to))
+            });
+            format!("Map({})", pairs.collect::<Vec<_>>().join(", "))
+        }
+        (Type::Tuple(of), Value::Array(values)) => {
+            let each = values.iter().enumerate();
+            let each = each.map(|(nth, value)| quint(value, of.get(nth).unwrap_or(&Type::Plain)));
+            format!("({})", each.collect::<Vec<_>>().join(", "))
+        }
+        (Type::Record(of), Value::Object(fields)) => record(fields, of),
+        (Type::Variant(of), Value::Object(fields)) if fields.len() == 1 => {
+            let (tag, carried) = fields.iter().next().unwrap_or_else(|| unreachable!());
+            variant(tag, carried, of.get(tag).unwrap_or(&Type::Plain))
+        }
+        (_, Value::Array(values)) => format!("[{}]", all(values, &Type::Plain)),
+        (_, Value::Object(fields)) => match fields.iter().next() {
+            Some((tag, carried)) if fields.len() == 1 && is_unit(carried) => {
+                variant(tag, carried, &Type::Plain)
+            }
+            _ => record(fields, &BTreeMap::new()),
+        },
+        (_, other) => other.to_string(),
+    }
+}
+
+fn record(fields: &Map<String, Value>, of: &BTreeMap<String, Type>) -> String {
+    let fields = fields.iter().map(|(name, value)| {
+        let kind = of.get(name).unwrap_or(&Type::Plain);
+        format!("{name}: {}", quint(value, kind))
+    });
+    format!("{{ {} }}", fields.collect::<Vec<_>>().join(", "))
+}
+
+/// Whether `value` is what one of several carries that carries nothing.
+fn is_unit(value: &Value) -> bool {
+    let fields = value.as_object();
+    fields.is_some_and(|fields| fields.len() == 1 && fields.get("tag") == Some(&"UNIT".into()))
+}
+
+fn variant(tag: &str, carried: &Value, kind: &Type) -> String {
+    if is_unit(carried) {
+        tag.to_owned()
+    } else {
+        format!("{tag}({})", quint(carried, kind))
+    }
+}
+
+/// The run that TLC wrote as `trace`, which breaks a property of the
+/// module `tla` that is run as `main`: `temporal`, if it is of a whole
+/// run.
+///
+/// # Errors
+///
+/// When it is no run as TLC writes one.
+pub(super) fn read(trace: &str, tla: &str, names: &Names, main: &str) -> Result<Run, String> {
+    let whole: Value = serde_json::from_str(trace).map_err(|error| error.to_string())?;
+    let run = &whole["counterexample"];
+    let numbered = |one: &Value| -> Option<(u64, Map<String, Value>)> {
+        Some((one.get(0)?.as_u64()?, one.get(1)?.as_object()?.clone()))
+    };
+    let lacks = |what: &str| format!("TLC's run has no {what}");
+    let types = types_of(tla);
+    let said = |state: &Map<String, Value>| -> BTreeMap<String, String> {
+        let vars = state.iter().map(|(name, value)| {
+            let kind = types.get(name).unwrap_or(&Type::Plain);
+            (names.said(name, main), quint(value, kind))
+        });
+        vars.collect()
+    };
+    let mut states: BTreeMap<u64, BTreeMap<String, String>> = BTreeMap::new();
+    for state in run["state"].as_array().into_iter().flatten() {
+        let (nth, state) = numbered(state).ok_or_else(|| lacks("number of a state"))?;
+        states.insert(nth, said(&state));
+    }
+    let edges = run["action"].as_array().ok_or_else(|| lacks("actions"))?;
+    for edge in edges {
+        for end in [0, 2] {
+            let (nth, state) = edge
+                .get(end)
+                .and_then(numbered)
+                .ok_or_else(|| lacks("state of an action"))?;
+            states.entry(nth).or_insert_with(|| said(&state));
+        }
+    }
+    let first = states.get(&1).ok_or_else(|| lacks("first state"))?;
+    let step = |action: &str, before: &BTreeMap<String, String>, now: &BTreeMap<String, String>| {
+        let changes = now
+            .iter()
+            .filter(|(name, value)| before.get(*name) != Some(value));
+        Step {
+            action: action.to_owned(),
+            picks: BTreeMap::new(),
+            changes: changes
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            state: now.clone(),
+        }
+    };
+    let mut steps = vec![step("init", &BTreeMap::new(), first)];
+    let mut ending = Ending::Violation;
+    let mut at = 1;
+    for edge in edges {
+        let end = |nth: usize| {
+            edge.get(nth)
+                .and_then(|one| one.get(0))
+                .and_then(Value::as_u64)
+        };
+        let (Some(from), Some(to)) = (end(0), end(2)) else {
+            return Err(lacks("state of an action"));
+        };
+        let action = edge[1]["name"]
+            .as_str()
+            .ok_or_else(|| lacks("name of an action"))?;
+        let (Some(before), Some(now)) = (states.get(&from), states.get(&to)) else {
+            return Err(lacks("state of an action"));
+        };
+        if from != at {
+            return Err(format!(
+                "TLC's run goes on from state {from} after state {at}"
+            ));
+        }
+        // The edge of a run that stops is from its last state to that
+        // state, and is named after an action that was not taken.
+        if to == from {
+            ending = Ending::Stuttering;
+            break;
+        }
+        steps.push(step(&names.said(action, main), before, now));
+        if to < from {
+            let back = usize::try_from(to - 1).map_err(|error| error.to_string())?;
+            ending = Ending::LoopTo(back);
+            break;
+        }
+        at = to;
+    }
+    Ok(Run { steps, ending })
+}
+
+/// TLC, as it is started.
+#[derive(Debug)]
+struct Tlc {
+    java: PathBuf,
+    jar: PathBuf,
+}
+
+impl Tlc {
+    /// With Java, and Apalache's jar, which has TLC in it.
+    ///
+    fn found() -> Result<Self, String> {
+        let home = std::env::var_os("JAVA_HOME").map(PathBuf::from);
+        let java = home
+            .map(|home| home.join("bin/java"))
+            .filter(|java| java.is_file());
+        Ok(Self {
+            java: java.unwrap_or_else(|| PathBuf::from("java")),
+            jar: jar()?,
+        })
+    }
+
+    /// Checks the module `tla`, which is `main`, in the folder `within`
+    /// of its own, and answers what TLC printed, and the run it wrote,
+    /// if it did.
+    fn run(
+        &self,
+        within: &Path,
+        main: &str,
+        tla: &str,
+        temporal: bool,
+    ) -> Result<(String, Option<String>), String> {
+        let told = |error: std::io::Error| format!("{}: {error}", within.display());
+        std::fs::create_dir_all(within).map_err(told)?;
+        std::fs::write(within.join(format!("{main}.tla")), tla).map_err(told)?;
+        std::fs::write(within.join(format!("{main}.cfg")), config(temporal)).map_err(told)?;
+        let mut command = Command::new(&self.java);
+        command.arg("-XX:+UseParallelGC").arg("-cp").arg(&self.jar);
+        command.args([
+            "tlc2.TLC",
+            "-workers",
+            "1",
+            "-fp",
+            "0",
+            "-seed",
+            "0",
+            "-deadlock",
+        ]);
+        command.args([
+            "-noGenerateSpecTE",
+            "-dumpTrace",
+            "json",
+            TRACE,
+            "-metadir",
+            "states",
+        ]);
+        command.args(["-config", &format!("{main}.cfg"), &format!("{main}.tla")]);
+        let output = run_with_deadline(command.current_dir(within), None, DEADLINE, |_| {})
+            .map_err(|error| {
+                format!(
+                    "Java does not start ({}): {error}: TLC needs it",
+                    self.java.display()
+                )
+            })?;
+        let printed = [&output.stdout, &output.stderr]
+            .map(|said| String::from_utf8_lossy(said).trim().to_owned())
+            .join("\n");
+        if output.status.is_none() {
+            return Err(format!(
+                "TLC gave no answer after {} minutes: the model may come to too many states",
+                DEADLINE.as_secs() / 60
+            ));
+        }
+        let trace = std::fs::read_to_string(within.join(TRACE)).ok();
+        if trace.is_none() && !output.success() {
+            // What TLC reads before it starts is many lines, and tells
+            // nothing of why it ended.
+            let said = printed.lines().filter(|line| {
+                !["Parsing file ", "Semantic processing ", "Linting of "]
+                    .iter()
+                    .any(|read| line.starts_with(read))
+            });
+            return Err(format!(
+                "TLC ended badly:\n{}",
+                said.collect::<Vec<_>>().join("\n")
+            ));
+        }
+        Ok((printed, trace))
+    }
+}
+
+/// What [`Checks`] is: has `quint` write the module of `ask` as TLA+ in
+/// `within`, and has TLC check it in a folder of its own there, the
+/// `nth` of them. TLC is looked for after Quint wrote the module, as
+/// Quint fetches the jar it is in the first time it is asked for one.
+pub(super) fn checks(
+    quint: &Quint<'_>,
+    within: &Path,
+    ask: &Ask<'_>,
+    nth: u64,
+) -> Result<Checked, String> {
+    let output = quint
+        .run(within, &compiles(ask))
+        .map_err(|error| format!("Quint does not start: {error}"))?;
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let Some(tla) = module_of(&printed).filter(|_| output.success()) else {
+        return Err(quint.ended(&output));
+    };
+    let folder = within.join(format!("tlc-{nth}"));
+    let (printed, trace) = Tlc::found()?.run(&folder, ask.main, &tla, ask.temporal)?;
+    let distinct =
+        distinct(&printed).ok_or_else(|| format!("TLC said no count of states:\n{printed}"))?;
+    let run = trace
+        .map(|trace| read(&trace, &tla, ask.names, ask.main))
+        .transpose()
+        .map_err(|error| format!("TLC's run does not read: {error}"))?;
+    Ok(Checked { distinct, run })
+}
+
+/// Apalache's jar: the one [`JAR`] names, or the newest Quint fetched.
+fn jar() -> Result<PathBuf, String> {
+    if let Some(named) = std::env::var_os(JAR).map(PathBuf::from) {
+        return if named.is_file() {
+            Ok(named)
+        } else {
+            Err(format!("{JAR} is {}, which is no file", named.display()))
+        };
+    }
+    let home = std::env::var_os("QUINT_HOME").map(PathBuf::from);
+    let home = home.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".quint")));
+    let fetched = home.as_deref().map_or_default(fetched_in);
+    fetched.ok_or_else(|| {
+        format!(
+            "it needs Apalache's jar, which has TLC: Quint fetches it into ~/.quint the first \
+             time, or name one in {JAR}"
+        )
+    })
+}
+
+/// The jar of the newest Apalache in Quint's folder `home`.
+fn fetched_in(home: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(home).ok()?;
+    let mut jars: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("apalache-dist-")
+        })
+        .map(|entry| entry.path().join("apalache/lib/apalache.jar"))
+        .filter(|jar| jar.is_file())
+        .collect();
+    jars.sort();
+    jars.pop()
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    pub(in crate::check) const SPEC: &str = include_str!("fixtures/tlc/print.qnt");
+    /// What `quint compile --target=tlaplus --main=NoTimeout
+    /// --temporal=livenessA` printed.
+    pub(in crate::check) const COMPILED: &str = include_str!("fixtures/tlc/NoTimeout.compiled.txt");
+    /// The runs TLC wrote of the scenes of [`SPEC`].
+    pub(in crate::check) const VIOLATION: &str = include_str!("fixtures/tlc/violation.trace.json");
+    pub(in crate::check) const STUTTERING: &str =
+        include_str!("fixtures/tlc/stuttering.trace.json");
+    pub(in crate::check) const LOOP: &str = include_str!("fixtures/tlc/loop.trace.json");
+    /// Of a property that the first state breaks.
+    pub(in crate::check) const FIRST: &str = include_str!("fixtures/tlc/first-state.trace.json");
+
+    pub(in crate::check) fn names() -> Names {
+        Names::of(&[("print.qnt".to_owned(), SPEC.to_owned())])
+    }
+
+    pub(in crate::check) fn run_of(trace: &str, main: &str) -> Run {
+        read(trace, &module_of(COMPILED).unwrap(), &names(), main).unwrap()
+    }
+
+    fn actions(run: &Run) -> Vec<&str> {
+        run.steps.iter().map(|step| step.action.as_str()).collect()
+    }
+
+    #[test]
+    fn the_module_is_what_quint_printed_between_its_heading_and_its_end() {
+        let module = module_of(COMPILED).unwrap();
+        assert!(
+            module.starts_with("----")
+                && module
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains(" MODULE NoTimeout ")
+        );
+        assert!(module.ends_with("q_step == step\n\n================================================================================\n"));
+        assert!(!module.contains("APALACHE"), "{module}");
+        assert!(COMPILED.contains("The Apalache server is running"));
+        assert_eq!(module_of("error: parsing failed\n"), None);
+        assert_eq!(module_of("---- MODULE cut ----\nVARIABLE x\n"), None);
+    }
+
+    #[test]
+    fn tlc_is_told_the_property_as_quint_names_it() {
+        assert_eq!(
+            config(false),
+            "INIT q_init\nNEXT q_step\nINVARIANT q_inv\nCHECK_DEADLOCK FALSE\n"
+        );
+        assert_eq!(
+            config(true),
+            "INIT q_init\nNEXT q_step\nPROPERTY q_temporalProps\nCHECK_DEADLOCK FALSE\n"
+        );
+        let names = names();
+        let ask = |holds, temporal| Ask {
+            file: "print.qnt",
+            main: "System",
+            holds,
+            temporal,
+            names: &names,
+        };
+        assert_eq!(
+            compiles(&ask("not(allAccounted)", false)),
+            [
+                "compile",
+                "--target=tlaplus",
+                "--main=System",
+                "--invariant=not(allAccounted)",
+                "print.qnt"
+            ]
+        );
+        assert_eq!(compiles(&ask("livenessA", true))[3], "--temporal=livenessA");
+    }
+
+    #[test]
+    fn the_count_of_states_is_the_last_tlc_says() {
+        let log = "Progress(17) at 2026-12-20 01:38:10: 12,847 states generated, 5,403 distinct \
+                   states found, 0 states left on queue.\nModel checking completed. No error has \
+                   been found.\n12847 states generated, 5403 distinct states found, 0 states left \
+                   on queue.\nThe depth of the complete state graph search is 17.\n";
+        assert_eq!(distinct(log), Some(5403));
+        assert_eq!(distinct(&log[..log.find("\nModel").unwrap()]), Some(5403));
+        assert_eq!(distinct("Error: parsing failed"), None);
+    }
+
+    #[test]
+    fn a_name_is_said_by_its_module_unless_that_is_the_one_run() {
+        let names = names();
+        assert_eq!(names.said("Oes_slips", "System"), "Oes::slips");
+        assert_eq!(names.said("Printer_paper", "NoTimeout"), "Printer::paper");
+        assert_eq!(names.said("replies", "System"), "replies");
+        assert_eq!(names.said("requestPrint", "System"), "requestPrint");
+        // The module that is run names its own by nothing.
+        assert_eq!(names.said("System_replies", "System"), "replies");
+        assert_eq!(names.said("NoTimeout_Oes_slips", "NoTimeout"), "Oes::slips");
+        // What an import calls a module is no module.
+        let aliased = [(
+            "a.qnt".to_owned(),
+            "module spec { var rows: int }\nmodule now1 {\n  import spec(N = 1) as s // as rows\n}\n"
+                .to_owned(),
+        )];
+        let names = Names::of(&aliased);
+        assert_eq!(names.said("now1_s_rows", "now1"), "rows");
+        assert_eq!(names.said("now1_spec_rows", "now1"), "spec::rows");
+        assert_eq!(names.said("rows_left", "now1"), "rows_left");
+    }
+
+    #[test]
+    fn a_value_reads_as_its_type_says_where_tlc_writes_all_as_arrays() {
+        let kind = |said: &str| Words { rest: said }.kind();
+        let quint = |value: &str, said: &str| {
+            super::quint(&serde_json::from_str(value).unwrap(), &kind(said))
+        };
+        assert_eq!(quint("[]", "(Int -> Int)"), "Map()");
+        assert_eq!(quint("[0, 2]", "(Int -> Int)"), "Map(1 -> 0, 2 -> 2)");
+        assert_eq!(quint(r#"{"3": 0}"#, "(Int -> Int)"), "Map(3 -> 0)");
+        assert_eq!(quint(r#"{"a": 1}"#, "(Str -> Int)"), r#"Map("a" -> 1)"#);
+        assert_eq!(quint("[1, 2]", "Set(Int)"), "Set(1, 2)");
+        assert_eq!(quint("[1, 2]", "Seq(Int)"), "[1, 2]");
+        assert_eq!(quint(r#"[1, "a"]"#, "<<Int, Str>>"), r#"(1, "a")"#);
+        assert_eq!(quint("true", "Bool"), "true");
+        let slips = "(Int -> { attempt: Int, state: Failed({ tag: Str }) | Queued({ tag: Str }) })";
+        assert_eq!(
+            quint(
+                r#"[{"state": {"Failed": {"tag": "UNIT"}}, "attempt": 0}]"#,
+                slips
+            ),
+            "Map(1 -> { state: Failed, attempt: 0 })"
+        );
+        // A record's fields are in the order TLC wrote them.
+        assert_eq!(
+            quint(r#"{"Some": 3}"#, "None({ tag: Str }) | Some(Int)"),
+            "Some(3)"
+        );
+        // What has no type that reads is said as it is written.
+        assert_eq!(quint(r#"{"Failed": {"tag": "UNIT"}}"#, "a"), "Failed");
+        assert_eq!(quint(r#"[{"n": 1}]"#, "a"), "[{ n: 1 }]");
+        let types = types_of(&module_of(COMPILED).unwrap());
+        let named: Vec<&str> = types.keys().map(String::as_str).collect();
+        assert_eq!(
+            named,
+            [
+                "Oes_nextAttempt",
+                "Oes_slips",
+                "Printer_jobs",
+                "Printer_paper",
+                "replies"
+            ]
+        );
+        assert_eq!(types["Oes_nextAttempt"], Type::Plain);
+        assert!(matches!(&types["replies"], Type::Map(_, to) if matches!(**to, Type::Variant(_))));
+    }
+
+    #[test]
+    fn a_run_that_breaks_what_always_holds_ends_where_it_breaks() {
+        let run = run_of(VIOLATION, "RetryOnTimeout");
+        assert_eq!(run.ending, Ending::Violation);
+        assert_eq!(
+            actions(&run),
+            [
+                "init",
+                "issue",
+                "requestPrint",
+                "timeout",
+                "requestPrint",
+                "emitPaper",
+                "emitPaper"
+            ]
+        );
+        let first = &run.steps[0];
+        assert_eq!(first.changes, first.state);
+        assert_eq!(first.state["Oes::slips"], "Map()");
+        let last = run.steps.last().unwrap();
+        let changed: Vec<&str> = last.changes.keys().map(String::as_str).collect();
+        assert_eq!(changed, ["Printer::jobs", "Printer::paper"]);
+        assert_eq!(last.changes["Printer::paper"], "Map(1 -> 2)");
+        assert_eq!(last.state.len(), 5);
+        assert_eq!(last.state["Oes::nextAttempt"], "3");
+        assert_eq!(last.state["replies"], "Map()");
+    }
+
+    #[test]
+    fn a_run_that_stops_ends_stuttering_without_the_edge_tlc_names_wrongly() {
+        let run = run_of(STUTTERING, "NoTimeout");
+        assert_eq!(run.ending, Ending::Stuttering);
+        // TLC names the edge from the last state to itself `dropSilent`
+        // again, which was not taken twice.
+        assert_eq!(
+            actions(&run),
+            [
+                "init",
+                "issue",
+                "requestPrint",
+                "issue",
+                "failQueued",
+                "dropSilent"
+            ]
+        );
+        let last = run.steps.last().unwrap();
+        assert_eq!(
+            last.changes["Printer::jobs"],
+            "Map(1 -> { state: JobClosed, slip: 1 })"
+        );
+    }
+
+    #[test]
+    fn a_run_that_goes_round_ends_with_the_step_back_into_the_loop() {
+        let run = run_of(LOOP, "RetryForever");
+        assert_eq!(run.ending, Ending::LoopTo(6));
+        assert_eq!(
+            actions(&run),
+            [
+                "init",
+                "issue",
+                "issue",
+                "requestPrint",
+                "reject",
+                "requestPrint",
+                "reject",
+                "receiveNack",
+                "requestPrint",
+                "reject"
+            ]
+        );
+        // The last step leads to the state after step 6.
+        assert_eq!(run.steps[9].state, run.steps[6].state);
+        assert_ne!(run.steps[8].state, run.steps[6].state);
+        assert!(!run.steps[9].changes.is_empty());
+    }
+
+    #[test]
+    fn a_run_of_the_first_state_alone_has_no_action() {
+        let run = run_of(FIRST, "System");
+        assert_eq!(actions(&run), ["init"]);
+        assert_eq!(run.ending, Ending::Violation);
+    }
+
+    #[test]
+    fn what_is_no_run_of_tlc_is_told() {
+        let tla = module_of(COMPILED).unwrap();
+        let read = |trace: &str| read(trace, &tla, &names(), "System").unwrap_err();
+        assert!(read("{").contains("EOF"), "{}", read("{"));
+        assert_eq!(read("{}"), "TLC's run has no actions");
+        assert_eq!(
+            read(r#"{"counterexample": {"state": [], "action": []}}"#),
+            "TLC's run has no first state"
+        );
+        let skips = r#"{"counterexample": {"state": [[1, {}], [2, {}], [3, {}]],
+            "action": [[[2, {}], {"name": "a"}, [3, {}]]]}}"#;
+        assert_eq!(read(skips), "TLC's run goes on from state 2 after state 1");
+    }
+
+    #[test]
+    fn the_jar_is_the_newest_quint_fetched() {
+        let home = crate::testing::TempDir::new();
+        assert_eq!(fetched_in(&home), None);
+        for version in ["0.47.2", "0.62.4"] {
+            let lib = home.join(format!("apalache-dist-{version}/apalache/lib"));
+            std::fs::create_dir_all(&lib).unwrap();
+            std::fs::write(lib.join("apalache.jar"), "").unwrap();
+        }
+        std::fs::create_dir_all(home.join("apalache-dist-0.99.0")).unwrap();
+        assert_eq!(
+            fetched_in(&home),
+            Some(home.join("apalache-dist-0.62.4/apalache/lib/apalache.jar"))
+        );
+    }
+}

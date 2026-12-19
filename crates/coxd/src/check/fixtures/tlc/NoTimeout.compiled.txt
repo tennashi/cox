@@ -1,0 +1,565 @@
+# Usage statistics is OFF. We care about your privacy.
+# If you want to help our project, consider enabling statistics with config --enable-stats=true.
+
+Output directory: /tmp/_apalache-out/server/2026-12-20T03-46-56_1
+# APALACHE version: 0.62.4 | build: 7954daf                       I@03:46:56.034
+Starting checker server on port 8822...                           I@03:46:56.036
+The Apalache server is running on port 8822. Press Ctrl-C to stop.
+PASS #0: SanyParser                                               I@03:46:58.054
+------------------------------- MODULE NoTimeout -------------------------------
+
+EXTENDS Integers, Sequences, FiniteSets, TLC, Apalache, Variants
+
+(*
+  @type: (() => Int);
+*)
+MAX_SLIPS == 2
+
+(*
+  @type: (() => Int);
+*)
+MAX_RETRIES == 1
+
+VARIABLE
+  (*
+    @type: (Int -> Int);
+  *)
+  Printer_paper
+
+VARIABLE
+  (*
+    @type: (Int -> { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+  *)
+  Oes_slips
+
+(*
+  @type: (() => Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }));
+*)
+Oes_Failed == Variant("Failed", [tag |-> "UNIT"])
+
+(*
+  @type: (() => Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }));
+*)
+Oes_Unknown == Variant("Unknown", [tag |-> "UNIT"])
+
+VARIABLE
+  (*
+    @type: (Int -> Ack({ tag: Str }) | Nack({ tag: Str }));
+  *)
+  replies
+
+VARIABLE
+  (*
+    @type: Int;
+  *)
+  Oes_nextAttempt
+
+VARIABLE
+  (*
+    @type: (Int -> { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) });
+  *)
+  Printer_jobs
+
+(*
+  @type: (() => Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }));
+*)
+Oes_Queued == Variant("Queued", [tag |-> "UNIT"])
+
+(*
+  @type: (() => Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }));
+*)
+Oes_Printing == Variant("Printing", [tag |-> "UNIT"])
+
+(*
+  @type: (() => JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }));
+*)
+Printer_JobPending == Variant("JobPending", [tag |-> "UNIT"])
+
+(*
+  @type: (() => JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }));
+*)
+Printer_JobEmitted == Variant("JobEmitted", [tag |-> "UNIT"])
+
+(*
+  @type: (() => JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }));
+*)
+Printer_JobClosed == Variant("JobClosed", [tag |-> "UNIT"])
+
+(*
+  @type: (() => Ack({ tag: Str }) | Nack({ tag: Str }));
+*)
+Ack == Variant("Ack", [tag |-> "UNIT"])
+
+(*
+  @type: (() => Ack({ tag: Str }) | Nack({ tag: Str }));
+*)
+Nack == Variant("Nack", [tag |-> "UNIT"])
+
+(*
+  @type: (() => Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }));
+*)
+Oes_Printed == Variant("Printed", [tag |-> "UNIT"])
+
+(*
+  @type: ((Int) => Int);
+*)
+Printer_printedCount(Printer_s_398) ==
+  IF Printer_s_398 \in DOMAIN Printer_paper
+  THEN Printer_paper[Printer_s_398]
+  ELSE 0
+
+(*
+  @type: (() => Set(Int));
+*)
+Oes_alerted ==
+  {
+    Oes_s_94 \in DOMAIN Oes_slips:
+      Oes_slips[Oes_s_94]["state"] = Oes_Failed
+        \/ Oes_slips[Oes_s_94]["state"] = Oes_Unknown
+  }
+
+(*
+  @type: (() => Set(Int));
+*)
+Oes_issued == DOMAIN Oes_slips
+
+(*
+  @type: (() => <<(Int -> { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) }), Int, (Int -> { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) }), (Int -> Int), (Int -> Ack({ tag: Str }) | Nack({ tag: Str }))>>);
+*)
+vars == <<Oes_slips, Oes_nextAttempt, Printer_jobs, Printer_paper, replies>>
+
+(*
+  @type: (() => Bool);
+*)
+Oes_init == Oes_slips = SetAsFun({}) /\ Oes_nextAttempt = 1
+
+(*
+  @type: (() => Bool);
+*)
+Printer_init == Printer_jobs = SetAsFun({}) /\ Printer_paper = SetAsFun({})
+
+(*
+  @type: ((Int, Int) => Bool);
+*)
+Oes_issue(Oes_maxSlips_134, Oes_maxRetries_134) ==
+  \E Oes_r \in 0 .. Oes_maxRetries_134:
+    LET (*@type: (() => Int); *) Oes_s == Cardinality((DOMAIN Oes_slips)) + 1 IN
+    Oes_s <= Oes_maxSlips_134
+      /\ Oes_slips'
+        := (LET (*
+          @type: (() => (Int -> { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) }));
+        *)
+        __quint_var0 == Oes_slips
+        IN
+        LET (*@type: (() => Set(Int)); *) __quint_var1 == DOMAIN __quint_var0 IN
+        [
+          __quint_var2 \in {(Oes_s)} \union __quint_var1 |->
+            IF __quint_var2 = Oes_s
+            THEN [state |-> Oes_Queued, retriesLeft |-> Oes_r, attempt |-> 0]
+            ELSE (__quint_var0)[__quint_var2]
+        ])
+      /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: (() => Bool);
+*)
+Printer_unchanged ==
+  Printer_jobs' := Printer_jobs /\ Printer_paper' := Printer_paper
+
+(*
+  @type: ((Int) => Bool);
+*)
+Oes_startPrint(Oes_s_171) ==
+  LET (*
+    @type: (() => { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+  *)
+  Oes_cur == Oes_slips[Oes_s_171]
+  IN
+  Oes_s_171 \in DOMAIN Oes_slips
+    /\ (Oes_cur)["state"] = Oes_Queued
+    /\ Oes_slips'
+      := [
+        Oes_slips EXCEPT
+          ![Oes_s_171] =
+            [
+              [ (Oes_cur) EXCEPT !["state"] = Oes_Printing ] EXCEPT
+                !["attempt"] = Oes_nextAttempt
+            ]
+      ]
+    /\ Oes_nextAttempt' := Oes_nextAttempt + 1
+
+(*
+  @type: ((Int, Int) => Bool);
+*)
+Printer_accept(Printer_a_419, Printer_s_419) ==
+  Printer_jobs'
+      := (LET (*
+        @type: (() => (Int -> { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) }));
+      *)
+      __quint_var3 == Printer_jobs
+      IN
+      LET (*@type: (() => Set(Int)); *) __quint_var4 == DOMAIN __quint_var3 IN
+      [
+        __quint_var5 \in {Printer_a_419} \union __quint_var4 |->
+          IF __quint_var5 = Printer_a_419
+          THEN [slip |-> Printer_s_419, state |-> Printer_JobPending]
+          ELSE (__quint_var3)[__quint_var5]
+      ])
+    /\ Printer_paper' := Printer_paper
+
+(*
+  @type: (() => Bool);
+*)
+Oes_failQueued ==
+  \E Oes_s \in DOMAIN Oes_slips:
+    LET (*
+      @type: (() => { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+    *)
+    Oes_cur == Oes_slips[Oes_s]
+    IN
+    (Oes_cur)["state"] = Oes_Queued
+      /\ Oes_slips'
+        := (IF (Oes_cur)["retriesLeft"] > 0
+        THEN [
+          Oes_slips EXCEPT
+            ![Oes_s] =
+              [
+                [ (Oes_cur) EXCEPT !["state"] = Oes_Queued ] EXCEPT
+                  !["retriesLeft"] = (Oes_cur)["retriesLeft"] - 1
+              ]
+        ]
+        ELSE [
+          Oes_slips EXCEPT
+            ![Oes_s] = [ (Oes_cur) EXCEPT !["state"] = Oes_Failed ]
+        ])
+      /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: (() => Bool);
+*)
+Oes_unchanged == Oes_slips' := Oes_slips /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: ((Int) => Bool);
+*)
+Printer_completeWithAck(Printer_a_499) ==
+  LET (*
+    @type: (() => { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) });
+  *)
+  Printer_j == Printer_jobs[Printer_a_499]
+  IN
+  Printer_a_499 \in DOMAIN Printer_jobs
+    /\ (Printer_j)["state"] = Printer_JobEmitted
+    /\ Printer_jobs'
+      := [
+        Printer_jobs EXCEPT
+          ![Printer_a_499] =
+            [ (Printer_j) EXCEPT !["state"] = Printer_JobClosed ]
+      ]
+    /\ Printer_paper' := Printer_paper
+
+(*
+  @type: ((Int) => Bool);
+*)
+Printer_rejectWithNack(Printer_a_531) ==
+  LET (*
+    @type: (() => { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) });
+  *)
+  Printer_j == Printer_jobs[Printer_a_531]
+  IN
+  Printer_a_531 \in DOMAIN Printer_jobs
+    /\ (Printer_j)["state"] = Printer_JobPending
+    /\ Printer_jobs'
+      := [
+        Printer_jobs EXCEPT
+          ![Printer_a_531] =
+            [ (Printer_j) EXCEPT !["state"] = Printer_JobClosed ]
+      ]
+    /\ Printer_paper' := Printer_paper
+
+(*
+  @type: (() => Bool);
+*)
+Printer_dropSilent ==
+  \E Printer_a \in DOMAIN Printer_jobs:
+    LET (*
+      @type: (() => { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) });
+    *)
+    Printer_j == Printer_jobs[Printer_a]
+    IN
+    ((Printer_j)["state"] = Printer_JobPending
+        \/ (Printer_j)["state"] = Printer_JobEmitted)
+      /\ Printer_jobs'
+        := [
+          Printer_jobs EXCEPT
+            ![Printer_a] = [ (Printer_j) EXCEPT !["state"] = Printer_JobClosed ]
+        ]
+      /\ Printer_paper' := Printer_paper
+
+(*
+  @type: ((Int) => Bool);
+*)
+Oes_onAck(Oes_s_203) ==
+  LET (*
+    @type: (() => { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+  *)
+  Oes_cur == Oes_slips[Oes_s_203]
+  IN
+  Oes_s_203 \in DOMAIN Oes_slips
+    /\ (Oes_cur)["state"] = Oes_Printing
+    /\ Oes_slips'
+      := [
+        Oes_slips EXCEPT
+          ![Oes_s_203] = [ (Oes_cur) EXCEPT !["state"] = Oes_Printed ]
+      ]
+    /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: ((Int) => Bool);
+*)
+Oes_onNack(Oes_s_305) ==
+  LET (*
+    @type: (() => { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+  *)
+  Oes_cur == Oes_slips[Oes_s_305]
+  IN
+  Oes_s_305 \in DOMAIN Oes_slips
+    /\ (Oes_cur)["state"] = Oes_Printing
+    /\ Oes_slips'
+      := (IF (Oes_cur)["retriesLeft"] > 0
+      THEN [
+        Oes_slips EXCEPT
+          ![Oes_s_305] =
+            [
+              [ (Oes_cur) EXCEPT !["state"] = Oes_Queued ] EXCEPT
+                !["retriesLeft"] = (Oes_cur)["retriesLeft"] - 1
+            ]
+      ]
+      ELSE [
+        Oes_slips EXCEPT
+          ![Oes_s_305] = [ (Oes_cur) EXCEPT !["state"] = Oes_Failed ]
+      ])
+    /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: ((Int) => Bool);
+*)
+Oes_onTimeout(Oes_s_337) ==
+  LET (*
+    @type: (() => { attempt: Int, retriesLeft: Int, state: Failed({ tag: Str }) | Printed({ tag: Str }) | Printing({ tag: Str }) | Queued({ tag: Str }) | Unknown({ tag: Str }) });
+  *)
+  Oes_cur == Oes_slips[Oes_s_337]
+  IN
+  Oes_s_337 \in DOMAIN Oes_slips
+    /\ (Oes_cur)["state"] = Oes_Printing
+    /\ Oes_slips'
+      := [
+        Oes_slips EXCEPT
+          ![Oes_s_337] = [ (Oes_cur) EXCEPT !["state"] = Oes_Unknown ]
+      ]
+    /\ Oes_nextAttempt' := Oes_nextAttempt
+
+(*
+  @type: ((Int) => Bool);
+*)
+accounted(s_1023) == Printer_printedCount(s_1023) >= 1 \/ s_1023 \in Oes_alerted
+
+(*
+  @type: (() => Bool);
+*)
+noDoublePrint == \A s_1031 \in Oes_issued: Printer_printedCount(s_1031) <= 1
+
+(*
+  @type: (() => Bool);
+*)
+init == Oes_init /\ Printer_init /\ replies = SetAsFun({})
+
+(*
+  @type: (() => Bool);
+*)
+issue ==
+  Oes_issue((MAX_SLIPS), (MAX_RETRIES))
+    /\ Printer_unchanged
+    /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+requestPrint ==
+  \E s \in DOMAIN Oes_slips:
+    LET (*@type: (() => Int); *) a == Oes_nextAttempt IN
+    Oes_startPrint(s) /\ Printer_accept((a), s) /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+failQueued == Oes_failQueued /\ Printer_unchanged /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+Printer_emitPaper ==
+  \E Printer_a \in DOMAIN Printer_jobs:
+    LET (*
+      @type: (() => { slip: Int, state: JobClosed({ tag: Str }) | JobEmitted({ tag: Str }) | JobPending({ tag: Str }) });
+    *)
+    Printer_j == Printer_jobs[Printer_a]
+    IN
+    LET (*
+      @type: (() => Int);
+    *)
+    Printer_prev == Printer_printedCount((Printer_j)["slip"])
+    IN
+    (Printer_j)["state"] = Printer_JobPending
+      /\ Printer_jobs'
+        := [
+          Printer_jobs EXCEPT
+            ![Printer_a] =
+              [ (Printer_j) EXCEPT !["state"] = Printer_JobEmitted ]
+        ]
+      /\ Printer_paper'
+        := (LET (*
+          @type: (() => (Int -> Int));
+        *)
+        __quint_var6 == Printer_paper
+        IN
+        LET (*@type: (() => Set(Int)); *) __quint_var7 == DOMAIN __quint_var6 IN
+        [
+          __quint_var8 \in {(Printer_j)["slip"]} \union __quint_var7 |->
+            IF __quint_var8 = (Printer_j)["slip"]
+            THEN IF Printer_prev < 2 THEN Printer_prev + 1 ELSE Printer_prev
+            ELSE (__quint_var6)[__quint_var8]
+        ])
+
+(*
+  @type: (() => Bool);
+*)
+sendAck ==
+  \E a \in DOMAIN Printer_jobs:
+    Printer_completeWithAck(a)
+      /\ Oes_unchanged
+      /\ replies'
+        := (LET (*
+          @type: (() => (Int -> Ack({ tag: Str }) | Nack({ tag: Str })));
+        *)
+        __quint_var9 == replies
+        IN
+        LET (*
+          @type: (() => Set(Int));
+        *)
+        __quint_var10 == DOMAIN __quint_var9
+        IN
+        [
+          __quint_var11 \in {a} \union __quint_var10 |->
+            IF __quint_var11 = a THEN Ack ELSE (__quint_var9)[__quint_var11]
+        ])
+
+(*
+  @type: (() => Bool);
+*)
+reject ==
+  \E a \in DOMAIN Printer_jobs:
+    Printer_rejectWithNack(a)
+      /\ Oes_unchanged
+      /\ replies'
+        := (LET (*
+          @type: (() => (Int -> Ack({ tag: Str }) | Nack({ tag: Str })));
+        *)
+        __quint_var12 == replies
+        IN
+        LET (*
+          @type: (() => Set(Int));
+        *)
+        __quint_var13 == DOMAIN __quint_var12
+        IN
+        [
+          __quint_var14 \in {a} \union __quint_var13 |->
+            IF __quint_var14 = a THEN Nack ELSE (__quint_var12)[__quint_var14]
+        ])
+
+(*
+  @type: (() => Bool);
+*)
+dropSilent == Printer_dropSilent /\ Oes_unchanged /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+receiveAck ==
+  \E s \in DOMAIN Oes_slips:
+    LET (*@type: (() => Int); *) a == Oes_slips[s]["attempt"] IN
+    a \in DOMAIN replies
+      /\ replies[(a)] = Ack
+      /\ Oes_onAck(s)
+      /\ Printer_unchanged
+      /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+receiveNack ==
+  \E s \in DOMAIN Oes_slips:
+    LET (*@type: (() => Int); *) a == Oes_slips[s]["attempt"] IN
+    a \in DOMAIN replies
+      /\ replies[(a)] = Nack
+      /\ Oes_onNack(s)
+      /\ Printer_unchanged
+      /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+timeout ==
+  \E s \in DOMAIN Oes_slips:
+    LET (*@type: (() => Int); *) a == Oes_slips[s]["attempt"] IN
+    ~(a \in DOMAIN replies)
+      /\ Oes_onTimeout(s)
+      /\ Printer_unchanged
+      /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+allAccounted == \A s_1038 \in Oes_issued: accounted(s_1038)
+
+(*
+  @type: (() => Bool);
+*)
+emitPaper == Printer_emitPaper /\ Oes_unchanged /\ replies' := replies
+
+(*
+  @type: (() => Bool);
+*)
+oesProgress == requestPrint\/ receiveAck\/ failQueued\/ receiveNack
+
+(*
+  @type: (() => Bool);
+*)
+q_init == init
+
+(*
+  @type: (() => Bool);
+*)
+printerStep == emitPaper\/ sendAck\/ reject\/ dropSilent
+
+(*
+  @type: (() => Bool);
+*)
+livenessA == WF_(vars)(oesProgress) => <>([]allAccounted)
+
+(*
+  @type: (() => Bool);
+*)
+step == issue \/ oesProgress \/ printerStep
+
+(*
+  @type: (() => Bool);
+*)
+q_temporalProps == livenessA
+
+(*
+  @type: (() => Bool);
+*)
+q_step == step
+
+================================================================================

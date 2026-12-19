@@ -3,7 +3,8 @@
 // property is known to stand against it is on, the states it speaks of
 // that a run came to, where it breaks too, and how its scenes count.
 
-import { foundOf, standOf } from "./words.js";
+import { endingOf } from "./walk.js";
+import { endedOf, foundOf, standOf } from "./words.js";
 
 const SIDE = { holds: "ok", breaks: "bad" };
 /// The side what was found is on: borne, broken, or not known. What
@@ -21,11 +22,13 @@ export function saidOf(found) {
   return stand === "unsought" ? `違反なし（${foundOf(found).word}）` : foundOf(found).word;
 }
 
-/// What is said under what was found: how much was tried, and, of what
+/// What is said under what was found: of what breaks, how the run that
+/// breaks it ends, where that is told; how much was tried; and, of what
 /// breaks, the states listed for its module that no run came to there.
 export function underOf(found) {
-  const missed = found?.is === "breaks" ? missedOf(found) : [];
-  return [found?.tried, missed.length ? `未到達 ${missed.join("、")}` : null].filter(Boolean).join(" · ") || null;
+  const breaks = found?.is === "breaks";
+  const missed = breaks ? missedOf(found) : [];
+  return [breaks ? endedOf(endingOf(found)) : null, found?.tried, missed.length ? `未到達 ${missed.join("、")}` : null].filter(Boolean).join(" · ") || null;
 }
 
 /// The key of the fold of the run that breaks `property` in the scene
@@ -58,4 +61,13 @@ export function talliedOf(scenes) {
   const of = `${scenes.length} 場面`;
   const words = [bad && `違反 ${bad} / ${of}`, short && `未到達 ${short} / ${of}`, count("not_run") && `未実行 ${count("not_run")} / ${of}`, count("stale") && `要再実行 ${count("stale")} / ${of}`].filter(Boolean).join(" · ");
   return { over: bad > 0, short: short > 0, words };
+}
+
+/// Every state `property` speaks of, in the main module, `main`, and in
+/// each scene: its `val`, whether a run came to it, the run that did,
+/// the module it was looked for in, and the key of its fold, the one a
+/// run that comes to it always had.
+export function soundOf(property, main = null) {
+  const within = [{ module: property.scenes?.length ? main : null, found: property.found, key: `found-${property.id}` }, ...(property.scenes ?? []).map(({ module, found }) => ({ module, found, key: foldOf(property, module) }))];
+  return within.flatMap(({ module, found, key }) => (found?.reaches ?? []).map((reach) => ({ ...reach, module, fold: `${key}-reach-${reach.val}` })));
 }

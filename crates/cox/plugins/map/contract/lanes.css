@@ -1,0 +1,239 @@
+/* A run with a lane for each actor in it: a step is a card from the lane
+   it starts in to the one it reaches, with what it changed and what is
+   seen from outside beside it. What our system does, what the outside
+   does, a boundary breaking and a wrong answer differ by their edge and
+   their words, never by a color alone. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .lanes {
+    --loop: var(--k3);
+    container: lanes / inline-size;
+    margin-top: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--ground);
+    font-size: 12px;
+    overflow: hidden;
+  }
+  .lane-head,
+  .lane-grid {
+    display: grid;
+    grid-template-columns: 54px minmax(0, 29fr) minmax(0, 20fr) minmax(0, 16fr) 84px;
+    gap: 4px 10px;
+    align-items: center;
+  }
+  .lane-head {
+    padding: 5px 10px;
+    background: var(--surface);
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .lane-names,
+  .lane-canvas {
+    /* How many actors take part, set as the run is drawn. */
+    --lanes: 1;
+    display: grid;
+    grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
+  }
+  .lane-names {
+    text-align: center;
+  }
+  .lane-row {
+    padding: 7px 10px;
+    border-top: 1px solid var(--border);
+  }
+  .lane-n {
+    color: var(--dim);
+    font: 600 11.5px var(--mono);
+    white-space: nowrap;
+  }
+  .lane-canvas {
+    align-items: center;
+    min-height: 38px;
+  }
+  .lane-guide {
+    grid-row: 1;
+    justify-self: center;
+    align-self: stretch;
+    width: 1px;
+    margin: -7px 0;
+    background: var(--border);
+  }
+  .lane-card {
+    --c: var(--accent);
+    grid-row: 1;
+    z-index: 1;
+    min-width: 0;
+    display: grid;
+    justify-items: center;
+    gap: 1px;
+    margin: 0 3px;
+    padding: 4px 8px;
+    border: 1px solid var(--c);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--c) 12%, var(--ground));
+    line-height: 1.35;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .lane-card.k-external {
+    --c: var(--dim);
+  }
+  .lane-card.k-fault {
+    --c: var(--unknown);
+    border-style: dashed;
+    border-width: 1.5px;
+  }
+  .lane-card.k-bad {
+    --c: var(--failed);
+    border-width: 1.5px;
+  }
+  .lane-card.k-first {
+    --c: var(--border-strong);
+    border-style: dashed;
+    background: var(--ground);
+    color: var(--dim);
+  }
+  .lane-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 2px 6px;
+    font-weight: 600;
+  }
+  .lane-pill {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--c) 24%, var(--ground));
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .lane-ends {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .lane-ends > b {
+    font: 700 10.5px var(--mono);
+    white-space: nowrap;
+  }
+  .lane-called {
+    color: var(--dim);
+    font-size: 10.5px;
+  }
+  .lane-called.unnamed {
+    font-family: inherit;
+  }
+  .lane-diffs,
+  .lane-seen {
+    min-width: 0;
+    display: grid;
+    justify-items: start;
+    gap: 3px;
+  }
+  .lane-diff {
+    max-width: 100%;
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--quiet-fill);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .lane-seen {
+    color: var(--dim);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .lane-seen code {
+    color: var(--foreground);
+  }
+  .lane-all {
+    justify-self: start;
+    padding: 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .lane-all:hover {
+    background: var(--hover);
+    color: var(--foreground);
+  }
+  .lane-state {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--quiet-fill);
+    font: 11px/1.55 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* The steps that go round for ever, in a frame of their own. */
+  .lane-loop {
+    margin: 6px 8px 8px;
+    border: 2px solid var(--loop);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--loop) 5%, var(--ground));
+    overflow: hidden;
+  }
+  .lane-loop-head,
+  .lane-return {
+    padding: 5px 10px;
+    background: color-mix(in srgb, var(--loop) 15%, var(--ground));
+    color: var(--loop);
+    font-weight: 700;
+  }
+  .lane-loop-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 8px;
+  }
+  .lane-return {
+    border-top: 1px solid var(--border);
+  }
+  .lane-return > span {
+    font-weight: 400;
+  }
+
+  .lane-end {
+    padding: 8px 12px;
+    border-top: 2px solid var(--t);
+    background: color-mix(in srgb, var(--t) 12%, var(--ground));
+    color: var(--t);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .lane-end > span {
+    font-weight: 400;
+  }
+  .e-violation {
+    --t: var(--failed);
+  }
+  .e-stuttering {
+    --t: var(--unknown);
+  }
+
+  /* A narrow run keeps its lanes, with the rest of a step under them. */
+  @container lanes (max-width: 640px) {
+    .lane-head,
+    .lane-grid {
+      grid-template-columns: 54px minmax(0, 1fr);
+    }
+    .lane-head > :nth-child(n + 3),
+    .lane-grid > :nth-child(n + 3):empty {
+      display: none;
+    }
+    .lane-grid > :nth-child(n + 3) {
+      grid-column: 2;
+    }
+  }
+}

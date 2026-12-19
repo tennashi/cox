@@ -51,6 +51,175 @@ pub(crate) struct Said {
     /// Where an operation looks at less, or at more, than a property.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contrasts: Vec<Contrast>,
+    /// What looks for a run that breaks a property. Left out, it is the
+    /// simulator, unless a property is a `temporal`, which only a search
+    /// of every state tells of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<Checker>,
+    /// The boxes the model is of: our system, what is outside it, and
+    /// the people at it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actors: Vec<Actor>,
+    /// Where two of `actors` talk, and how that is broken on purpose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<Boundary>,
+    /// What a page says of an action of a run, by the action's name:
+    /// between which of `actors` it goes, and what it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub actions: BTreeMap<String, Move>,
+}
+
+/// What looks for a run that breaks a property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checker {
+    /// Quint's simulator: random runs, of which none may break what
+    /// another would.
+    Sim,
+    /// TLC: every state the model comes to.
+    Tlc,
+}
+
+/// A box of the model.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Actor {
+    pub id: String,
+    pub name: String,
+    /// The module of the specification that is it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// The node of the Map that is it, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<String>,
+    pub role: Stands,
+    /// The variables that are its state to those who use it: what it
+    /// keeps beside them is not shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
+    /// What is seen of it from outside, which a property is said by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observes: Vec<Observes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What an actor is to the system the contract is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stands {
+    /// Ours.
+    System,
+    /// Another system, or a device.
+    Outside,
+    /// Fingers and eyes: no boundary is drawn to one.
+    Person,
+}
+
+/// Something seen of an actor from outside.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observes {
+    pub name: String,
+    /// The variable that is it, when one is.
+    #[serde(default, rename = "var", skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+}
+
+/// Where two actors talk.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Boundary {
+    pub id: String,
+    /// The actors, by id.
+    pub from: String,
+    pub to: String,
+    /// The line of the Map that is it, by the nodes it is from and to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map: Option<[String; 2]>,
+    pub direction: Direction,
+    pub sync: Sync,
+    /// What crosses it cannot be taken back, as paper printed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub irreversible: bool,
+    /// Who tells an answer's request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation: Option<String>,
+    /// What is asked and answered over it.
+    pub protocol: String,
+    #[serde(default)]
+    pub faults: Vec<Fault>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    OneWay,
+    Both,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sync {
+    Sync,
+    Async,
+}
+
+/// A way a boundary breaks.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fault {
+    pub id: String,
+    pub name: String,
+    pub status: Injected,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The actions that answer it: that one is there shows that it was
+    /// thought of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handled_by: Vec<String>,
+}
+
+/// Whether the model breaks a boundary so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Injected {
+    Active,
+    /// In some of the ways it may happen.
+    Partial,
+    Off,
+}
+
+/// What a page says of an action of a run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Move {
+    /// The actors it goes between, by id. Left out, they are those
+    /// whose variables it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Moves>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// What an action is in a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Moves {
+    /// Our system does it.
+    System,
+    /// What is outside does it, as it is to.
+    External,
+    /// A boundary breaks.
+    Fault,
+    /// Our system answers something wrongly.
+    Bad,
 }
 
 /// A module of the specification that is run beside the main one.
@@ -495,6 +664,58 @@ impl Said {
                     problems.push(format!("{place}: another has the id `{id}` too"));
                 }
                 problems.extend(wrong(code).map(|why| format!("{place}: {why}")));
+            }
+        }
+        problems.extend(self.structure_problems());
+        problems
+    }
+
+    /// What is wrong with the actors, the boundaries and what is said of
+    /// the actions, by themselves.
+    fn structure_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut ids = BTreeSet::new();
+        for (nth, actor) in self.actors.iter().enumerate() {
+            if !ids.insert(actor.id.as_str()) {
+                problems.push(format!(
+                    "model.actors[{nth}] ({}): another has the id `{}` too",
+                    actor.id, actor.id
+                ));
+            }
+        }
+        let actor = |id: &str| self.actors.iter().find(|actor| actor.id == id);
+        let mut boundaries = BTreeSet::new();
+        for (nth, boundary) in self.boundaries.iter().enumerate() {
+            let place = format!("model.boundaries[{nth}] ({})", boundary.id);
+            if !boundaries.insert(boundary.id.as_str()) {
+                problems.push(format!("{place}: another has the id `{}` too", boundary.id));
+            }
+            for (end, id) in [("from", &boundary.from), ("to", &boundary.to)] {
+                match actor(id) {
+                    None => problems.push(format!(
+                        "{place}: {end} is `{id}`, which is none of model.actors"
+                    )),
+                    Some(actor) if actor.role == Stands::Person => problems.push(format!(
+                        "{place}: {end} is `{id}`, a person: a boundary is between systems and \
+                         devices, and a person is fingers and eyes"
+                    )),
+                    Some(_) => {}
+                }
+            }
+            let mut faults = BTreeSet::new();
+            for fault in &boundary.faults {
+                if !faults.insert(fault.id.as_str()) {
+                    problems.push(format!("{place}: two faults have the id `{}`", fault.id));
+                }
+            }
+        }
+        for (action, said) in &self.actions {
+            for (end, id) in [("from", &said.from), ("to", &said.to)] {
+                if let Some(id) = id.as_ref().filter(|id| actor(id).is_none()) {
+                    problems.push(format!(
+                        "model.actions.{action}: {end} is `{id}`, which is none of model.actors"
+                    ));
+                }
             }
         }
         problems

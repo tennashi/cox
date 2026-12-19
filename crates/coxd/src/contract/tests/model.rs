@@ -122,6 +122,9 @@ fn symbols(pieces: &Value) -> Vec<&str> {
 
 fn keep(project: &Project, text: &str) {
     let ran = |val: &str, breaks| ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         val: val.to_owned(),
         scene: None,
         off: None,
@@ -270,6 +273,9 @@ fn the_actions_of_a_run_that_breaks_a_property_are_told() {
         { "action": "" },
     ]);
     let ran = ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         val: "oneOrder".to_owned(),
         scene: None,
         off: None,
@@ -316,6 +322,9 @@ fn a_property_is_told_what_was_found_of_it_in_each_scene() {
     project.write("contracts/orders/orders.qnt", &spec);
     let steps = json!([{ "action": "init" }, { "action": "receive" }, { "action": "receive" }]);
     let ran = |scene: Option<&str>, breaks: bool| ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         val: "oneOrder".to_owned(),
         scene: scene.map(str::to_owned),
         off: None,
@@ -590,6 +599,9 @@ fn line_of(
     let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
     let files = [("orders.qnt".to_owned(), spec.to_owned())];
     ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         val: val.to_owned(),
         scene: scene.map(str::to_owned),
         off: None,
@@ -767,6 +779,9 @@ fn spec_with_switches() -> String {
 /// [`line_of`] a search for a run that breaks `val` with `switch` off.
 fn off_line(spec: &str, switch: &str, val: &str, scene: Option<&str>, breaks: bool) -> ValRan {
     ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         off: Some(switch.to_owned()),
         ..line_of(spec, val, scene, breaks, None)
     }
@@ -1148,6 +1163,9 @@ fn what_quint_found_counts_until_a_file_it_imports_changes() {
         .map(|(name, text)| (name.to_owned(), text.to_owned()))
     };
     let ran = |val: &str, breaks| ValRan {
+        ending: None,
+        distinct_states: None,
+        checker: None,
         val: val.to_owned(),
         scene: None,
         off: None,
@@ -1590,4 +1608,169 @@ fn the_form_of_a_contract_of_properties_has_all_of_the_model_and_no_table_or_pat
     ] {
         assert!(MODEL_FORMAT.contains(told), "{told}");
     }
+}
+
+/// A specification with a `temporal` among its properties, and a
+/// boundary between two modules.
+const WAITS: &str = "\
+module waits {
+  var sent: bool
+  var seen: bool
+  action init = all { sent' = false, seen' = false }
+  action send = all { not(sent), sent' = true, seen' = seen }
+  action onTimeout = all { sent, not(seen), sent' = sent, seen' = true }
+  action step = any { send, onTimeout }
+  val sentFirst = seen implies sent
+  temporal lands = eventually(seen)
+}
+";
+
+fn waiting() -> Value {
+    json!({
+        "title": "Waits",
+        "invariants": [{ "id": "first", "says": "Seen after sent" },
+                       { "id": "lands", "says": "It is seen at last" }],
+        "model": {
+            "file": "waits.qnt", "main": "waits",
+            "properties": { "first": "sentFirst", "lands": "lands" },
+            "actors": [
+                { "id": "staff", "name": "Staff", "role": "person", "note": "Fingers and eyes" },
+                { "id": "ours", "name": "Ours", "role": "system", "module": "waits", "map": "orders",
+                  "states": ["sent"] },
+                { "id": "device", "name": "Device", "role": "outside",
+                  "observes": [{ "name": "What it shows", "var": "seen" }] },
+            ],
+            "boundaries": [
+                { "id": "wire", "from": "ours", "to": "device", "direction": "both", "sync": "async",
+                  "irreversible": true, "protocol": "A request, and its answer",
+                  "faults": [{ "id": "#1", "name": "No answer", "status": "active",
+                               "handled_by": ["onTimeout"] },
+                             { "id": "#2", "name": "Twice", "status": "off" }] },
+            ],
+            "actions": { "send": { "from": "ours", "to": "device", "role": "system", "label": "Sends" },
+                         "onTimeout": { "role": "system" } },
+        },
+    })
+}
+
+fn waits(contract: &Value) -> Project {
+    Project::with(&[
+        ("contracts/waits/contract.json", &contract.to_string()),
+        ("contracts/waits/waits.qnt", WAITS),
+    ])
+}
+
+#[test]
+fn a_temporal_property_and_how_its_run_ends_are_told_with_the_actors_and_boundaries() {
+    let said = waiting();
+    let project = waits(&said);
+    let steps = json!([
+        { "action": "init", "changes": { "seen": "false", "sent": "false" },
+          "state": { "seen": "false", "sent": "false" } },
+    ]);
+    let ran = |val: &str, breaks: bool| ValRan {
+        val: val.to_owned(),
+        scene: None,
+        off: None,
+        of: ValRan::sum(&[("waits.qnt".to_owned(), WAITS.to_owned())], "waits"),
+        breaks,
+        tried: Tried::EVERY_STATE,
+        steps: if breaks {
+            serde_json::from_value(steps.clone()).unwrap()
+        } else {
+            Vec::new()
+        },
+        itf: None,
+        seeks: ValSeeks::Break,
+        reached: false,
+        ending: breaks.then_some(crate::contract::ModelEnding::Stuttering),
+        distinct_states: Some(5403),
+        checker: Some(crate::contract::ModelChecker::Tlc),
+    };
+    let file = vals_of(&project.0.join("contracts/waits"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        vals_written(&[ran("sentFirst", false), ran("lands", true)]),
+    )
+    .unwrap();
+
+    let model = model_of(&project, "waits");
+    assert_eq!(model["problems"], json!([]));
+    assert_eq!(model["checker"], "tlc");
+    let (first, lands) = (&model["properties"][0], &model["properties"][1]);
+    assert_eq!(first.get("kind"), None, "of every state, as before");
+    assert_eq!(lands["kind"], "liveness");
+    assert_eq!(
+        first["found"],
+        json!({ "is": "holds", "tried": "5,403 状態を全探索", "distinct_states": 5403,
+                "checker": "tlc" })
+    );
+    assert_eq!(
+        lands["found"],
+        json!({ "is": "breaks", "tried": "5,403 状態を全探索", "steps": steps,
+                "ending": "stuttering", "distinct_states": 5403, "checker": "tlc" })
+    );
+    // As the contract says them.
+    assert_eq!(model["actors"], said["model"]["actors"]);
+    assert_eq!(model["boundaries"], said["model"]["boundaries"]);
+    assert_eq!(model["lanes"], said["model"]["actions"]);
+    // An operation is of the actor whose module it is written in.
+    let actions = model["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|action| action["module"] == "waits"));
+}
+
+#[test]
+fn a_model_that_says_none_of_it_is_told_as_before() {
+    let model = model_of(&built(&said()), "orders");
+    for key in ["checker", "actors", "boundaries", "lanes"] {
+        assert_eq!(model.get(key), None, "{key}");
+    }
+    let properties = model["properties"].as_array().unwrap();
+    assert!(properties.iter().all(|one| one.get("kind").is_none()));
+    let found = properties[0]["found"].as_object().unwrap();
+    for key in ["ending", "distinct_states", "checker"] {
+        assert!(!found.contains_key(key), "{key}");
+    }
+    let actions = model["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|action| action.get("module").is_none()));
+}
+
+#[test]
+fn what_the_structure_names_that_is_not_there_is_a_problem() {
+    let mut said = waiting();
+    said["model"]["checker"] = json!("sim");
+    said["model"]["actors"][1]["module"] = json!("theirs");
+    said["model"]["boundaries"][0]["faults"][0]["handled_by"] =
+        json!(["waits::onTimeout", "retry"]);
+    said["model"]["actions"]["resend"] = json!({});
+    let model = model_of(&waits(&said), "waits");
+    assert_eq!(
+        model["problems"],
+        json!([
+            "waits.qnt に、model.actors の ours のモジュール `theirs` がない",
+            "waits.qnt に、境界 wire の壊し方 #1 に対処するアクション `retry` がない",
+            "waits.qnt に、model.actions のアクション `resend` がない",
+            "model.checker が `sim` だが、lands の `lands` は `temporal`（シミュレーターでは破れない。`checker` を省くか `tlc` にする）",
+        ])
+    );
+    assert_eq!(model.get("checker"), None);
+
+    // What is wrong with the contract by itself refuses it.
+    let mut said = waiting();
+    said["model"]["boundaries"][0]["from"] = json!("staff");
+    said["model"]["boundaries"][0]["to"] = json!("nobody");
+    said["model"]["actions"]["send"]["to"] = json!("nobody");
+    let Told::Invalid { problems, .. } = waits(&said).told("waits") else {
+        panic!("it reads");
+    };
+    assert_eq!(
+        problems,
+        [
+            "model.boundaries[0] (wire): from is `staff`, a person: a boundary is between systems \
+             and devices, and a person is fingers and eyes",
+            "model.boundaries[0] (wire): to is `nobody`, which is none of model.actors",
+            "model.actions.send: to is `nobody`, which is none of model.actors",
+        ]
+    );
 }

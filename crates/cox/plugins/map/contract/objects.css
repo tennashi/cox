@@ -466,6 +466,18 @@
     color: var(--dim);
     font-size: 12px;
   }
+  /* What was checked of the model itself is no verdict on the
+     specification: folded, and with no color of one. */
+  .rb > .sound {
+    --t: var(--dim);
+    padding: 5px 9px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    background: var(--quiet-fill);
+  }
+  .sound .it {
+    background: var(--ground);
+  }
 
   /* The card of a name pointed at. */
   :scope.peek .cline code {
