@@ -65,8 +65,9 @@ And of a contract that names a `pattern`, or for --model has a `model` of its ow
                      it wrote before. Tries each `val` that its own model names a property by,
                      in its main module and in each of its `scenes`, and keeps what it found
                      in `contracts/<contract>/model/vals.jsonl`. Where one holds, looks for
-                     a run that reaches each state `reaches` lists for it, and warns of one
-                     that none reaches, which is no failure. Runs each module once more for
+                     a run that reaches each state `reaches` lists for it, or, of a state
+                     listed for a `scene`, in that module alone, and warns of one that none
+                     reaches, which is no failure. Runs each module once more for
                      each switch it gives `true` (a constant something holds only with, as
                      `DEDUP implies …`), with that switch given `false`, and tells the
                      properties that break without it; a switch that none breaks without is

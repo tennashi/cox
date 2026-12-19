@@ -30,7 +30,7 @@ pub(crate) struct Said {
     /// property's id: one that holds where a run comes to none of them
     /// may hold only because nothing happened.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub reaches: BTreeMap<String, Vec<String>>,
+    pub reaches: BTreeMap<String, Vec<Reach>>,
     /// Our own code.
     #[serde(default)]
     pub pairs: Vec<Pair>,
@@ -66,6 +66,48 @@ pub(crate) struct Scene {
 impl Scene {
     pub fn says(&self) -> &str {
         self.says.as_deref().unwrap_or(&self.module)
+    }
+}
+
+/// A state a property speaks of, by its `val`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Reach {
+    /// Looked for in each module the property holds in.
+    Val(String),
+    In(ReachIn),
+}
+
+/// A state looked for in one module alone, whether the property holds
+/// there or not: one that breaks in general may still be kept by the
+/// run that shows what it speaks of.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReachIn {
+    pub val: String,
+    /// The module, which is `main` or one of `scenes`.
+    pub scene: String,
+}
+
+impl Reach {
+    pub fn val(&self) -> &str {
+        match self {
+            Self::Val(val) => val,
+            Self::In(of) => &of.val,
+        }
+    }
+
+    pub fn scene(&self) -> Option<&str> {
+        match self {
+            Self::Val(_) => None,
+            Self::In(of) => Some(&of.scene),
+        }
+    }
+
+    /// Whether a run that comes to it is looked for in `module`, which
+    /// its property holds in if `held`.
+    pub fn sought_in(&self, module: &str, held: bool) -> bool {
+        self.scene().map_or(held, |scene| scene == module)
     }
 }
 
@@ -340,7 +382,7 @@ impl Said {
     }
 
     /// The `val`s to reach where the property `id` holds.
-    pub fn reaches_of(&self, id: &str) -> &[String] {
+    pub fn reaches_of(&self, id: &str) -> &[Reach] {
         self.reaches.get(id).map_or(&[], Vec::as_slice)
     }
 
@@ -397,9 +439,17 @@ impl Said {
                 problems.push(format!("model.properties.{id} is `{val}`: name a `val`"));
             }
         }
-        for (id, vals) in &self.reaches {
-            for val in vals.iter().filter(|val| !name(val)) {
-                problems.push(format!("model.reaches.{id} has `{val}`: name a `val`"));
+        for (id, reaches) in &self.reaches {
+            for reach in reaches {
+                let val = reach.val();
+                if !name(val) {
+                    problems.push(format!("model.reaches.{id} has `{val}`: name a `val`"));
+                }
+                if let Some(scene) = reach.scene().filter(|scene| !name(scene)) {
+                    problems.push(format!(
+                        "model.reaches.{id} has `{val}` in the scene `{scene}`: name a module"
+                    ));
+                }
             }
         }
         let mut ids = BTreeSet::new();

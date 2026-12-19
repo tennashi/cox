@@ -125,14 +125,15 @@ pub struct Found {
     /// The run that breaks it, its first state too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
-    /// Of one that holds, each state it speaks of that a run was to come
-    /// to, as the contract lists them.
+    /// Each state it speaks of that a run was to come to here, as the
+    /// contract lists them: of one that breaks, those listed for this
+    /// module alone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reaches: Vec<Reach>,
 }
 
 /// A state a property speaks of, by its `val`, and whether a run of the
-/// module the property holds in came to it.
+/// module came to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Reach {
     pub val: String,
@@ -223,17 +224,17 @@ impl Vals {
     /// is the scene `scene`, or the main one.
     pub fn reaches(
         &self,
-        vals: &[String],
+        vals: &[&str],
         scene: Option<&str>,
         module: &str,
         files: &[(String, String)],
     ) -> Vec<Reach> {
         let sum = Ran::sum(files, module);
-        let reach = |val: &String| {
+        let reach = |val: &&str| {
             let ran = self.line(Seeks::Reach, None, val, scene);
             let ran = ran.filter(|ran| ran.of == sum);
             Reach {
-                val: val.clone(),
+                val: (*val).to_owned(),
                 is: match ran {
                     Some(ran) if ran.reached => Arrived::Reached,
                     Some(_) => Arrived::Unreached,
@@ -460,7 +461,7 @@ mod tests {
         // A state to reach is not what was found of a property's `val`.
         assert_eq!(vals.of("seated", None, "now", &files).is, Is::NotRun);
         assert_eq!(vals.of("one", None, "now", &files).is, Is::Holds);
-        let named = ["seated", "never", "other"].map(str::to_owned);
+        let named = ["seated", "never", "other"];
         let reaches = vals.reaches(&named, None, "now", &files);
         let is: Vec<Arrived> = reaches.iter().map(|reach| reach.is).collect();
         assert_eq!(is, [Arrived::Reached, Arrived::Unreached, Arrived::NotRun]);

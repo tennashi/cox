@@ -760,6 +760,38 @@ impl Spec {
         switches
     }
 
+    /// The `bool` constants that a definition uses and that are before
+    /// no `implies`, each with those of `modules` that give it `true`,
+    /// in the order they are declared: nothing is said to hold only
+    /// with such a one, so no run turns it off alone.
+    pub(super) fn plain_flags<'s>(&'s self, modules: &[&'s str]) -> Vec<(&'s str, Vec<&'s str>)> {
+        let switches = self.switches();
+        let gives_true = |module: &str, constant: &str| {
+            let place = self.modules.get(module).map(|&(place, _)| place);
+            let given = place.into_iter().flat_map(|place| &self.files[place].given);
+            let mut given = given.filter(|given| given.within == module && given.name == constant);
+            given.any(|given| given.value == "true")
+        };
+        let mut flags: Vec<(&str, Vec<&str>)> = Vec::new();
+        for (_, def) in self.all() {
+            let name = def.name.as_str();
+            let typed = def.says.rsplit_once(':').map(|(_, typed)| typed.trim());
+            let is_flag = def.kind == Kind::Const && typed == Some("bool");
+            if !is_flag || switches.contains(&name) || flags.iter().any(|(one, _)| *one == name) {
+                continue;
+            }
+            if !self.all().any(|(_, other)| other.uses.contains(name)) {
+                continue;
+            }
+            let on = modules.iter().copied();
+            let on: Vec<&str> = on.filter(|module| gives_true(module, name)).collect();
+            if !on.is_empty() {
+                flags.push((name, on));
+            }
+        }
+        flags
+    }
+
     /// The import of the module `module` that gives `constant` the value
     /// `true`, with the place of its file: none where the module gives
     /// it more than once, as then no one text turns it off.

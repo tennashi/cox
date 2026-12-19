@@ -32,12 +32,12 @@ use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
 pub(crate) use self::said::In;
 use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{
-    Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Said, Taken,
+    Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Reach as ReachSaid, Said, Taken,
 };
 pub use self::switches::Switched;
 pub(crate) use self::switches::{
-    Cell as SwitchCell, Off as SwitchOff, Switch as ModelSwitch, judged as switch_judged,
-    switches_of,
+    Cell as SwitchCell, Off as SwitchOff, PlainFlag, Switch as ModelSwitch,
+    judged as switch_judged, plain_flags_of, switches_of,
 };
 use self::switches::{Cell, Switch};
 use self::typed::{Declared as TypeDeclared, Typed};
@@ -263,27 +263,33 @@ impl Property {
         std::iter::once((main, &self.found)).chain(scenes)
     }
 
-    /// The states it speaks of that no run came to in any module it
-    /// holds in, by their `val`s: there, nothing tells that it holds of
-    /// more than nothing.
+    /// The states it speaks of that no run came to in any module one
+    /// was looked for in, by their `val`s: there, nothing tells that it
+    /// holds of more than nothing.
     pub(crate) fn never_reaches(&self) -> Vec<&str> {
-        let held = || {
-            let found = self.found_in("").map(|(_, found)| found);
-            found.filter(|found| found.is == Is::Holds)
-        };
-        let Some(first) = held().next() else {
-            return Vec::new();
-        };
-        let never = |val: &&str| {
-            let mut reaches = held().flat_map(|found| &found.reaches);
-            reaches.all(|reach| reach.val != *val || reach.is == Arrived::Unreached)
-        };
-        let vals = first.reaches.iter().map(|reach| reach.val.as_str());
-        vals.filter(never).collect()
+        let reaches = || self.found_in("").flat_map(|(_, found)| &found.reaches);
+        let mut never: Vec<&str> = Vec::new();
+        for reach in reaches() {
+            let val = reach.val.as_str();
+            let mut of = reaches().filter(|one| one.val == val);
+            if !never.contains(&val) && of.all(|one| one.is == Arrived::Unreached) {
+                never.push(val);
+            }
+        }
+        never
+    }
+
+    /// Whether the state `val` was looked for only where it breaks, as
+    /// one listed for such a scene is.
+    pub(crate) fn sought_where_it_breaks(&self, val: &str) -> bool {
+        let found = self.found_in("").map(|(_, found)| found);
+        let mut sought = found.filter(|found| found.reaches.iter().any(|one| one.val == val));
+        sought.all(|found| found.is == Is::Breaks)
     }
 
     /// Whether a state it speaks of was not looked for in a module it
-    /// holds in, or it was not tried there with a switch off.
+    /// is to be reached in, or it was not tried in one it holds in with
+    /// a switch off.
     pub(crate) fn part_not_run(&self) -> bool {
         let mut reaches = self.found_in("").flat_map(|(_, found)| &found.reaches);
         reaches.any(|reach| reach.is == Arrived::NotRun) || self.switch_not_run
@@ -760,18 +766,34 @@ impl Telling<'_> {
     }
 
     /// What is wrong with the states to reach: one of a property that
-    /// has no `val`, one that is no `val` of the specification, and one
-    /// that is a property's own, which holds in every state, not in one.
+    /// has no `val`, one that is no `val` of the specification, one
+    /// that is a property's own, which holds in every state, not in one,
+    /// and one of a scene that is not run.
     fn reaches(&mut self) {
         let file = &self.said.file;
-        for (id, vals) in &self.said.reaches {
+        let run: Vec<&str> = (self.said.modules().iter())
+            .map(|module| module.name)
+            .collect();
+        for (id, reaches) in &self.said.reaches {
             if !self.said.properties.contains_key(id) {
                 self.problems.push(Phrase::new(
                     format!("model.reaches names `{id}`, which model.properties has no `val` for"),
                     format!("model.reaches の `{id}` は model.properties に `val` がない"),
                 ));
             }
-            for val in vals {
+            for reach in reaches {
+                let val = reach.val();
+                if let Some(scene) = reach.scene().filter(|scene| !run.contains(scene)) {
+                    self.problems.push(Phrase::new(
+                        format!(
+                            "model.reaches.{id} has `{val}` in the scene `{scene}`, which is \
+                             neither model.main nor a module of model.scenes"
+                        ),
+                        format!(
+                            "model.reaches.{id} の `{val}` の scene `{scene}` は model.main でも model.scenes のモジュールでもない"
+                        ),
+                    ));
+                }
                 let is_val = (self.spec.def(val)).is_some_and(|(_, def)| def.kind == Kind::Val);
                 let problem = if !is_val {
                     Phrase::new(
@@ -844,9 +866,17 @@ impl Telling<'_> {
         let found_in = |module: Module<'_>| match (&val, &self.vals) {
             (Some(val), Some(vals)) => {
                 let mut found = vals.of(val, module.kept(), module.name, self.files);
-                // Where it breaks, what it speaks of happened.
-                if found.is == Is::Holds {
-                    found.reaches = vals.reaches(reaches, module.kept(), module.name, self.files);
+                // Where it breaks, what it speaks of happened: only a
+                // state listed for this module is looked for there.
+                if matches!(found.is, Is::Holds | Is::Breaks) {
+                    let held = found.is == Is::Holds;
+                    let mut sought: Vec<&str> = Vec::new();
+                    for reach in reaches {
+                        if reach.sought_in(module.name, held) && !sought.contains(&reach.val()) {
+                            sought.push(reach.val());
+                        }
+                    }
+                    found.reaches = vals.reaches(&sought, module.kept(), module.name, self.files);
                 }
                 found
             }
@@ -921,7 +951,9 @@ impl Telling<'_> {
                     .filter(|cell| cell.val == val)
                     .collect();
                 let (is, broke) = switches::judged(&own);
-                property.switch_not_run |= own.iter().any(Cell::untried);
+                // One that breaks without the switch in a module is not
+                // tried without it in those after: the switch guards it.
+                property.switch_not_run |= is != Switched::Guards && own.iter().any(Cell::untried);
                 breaks.extend(broke.iter().map(|cell| Broke {
                     property: property.id.clone(),
                     val: val.clone(),

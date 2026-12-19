@@ -11,11 +11,15 @@
 //! property holds, a run is looked for that comes to each state the
 //! contract says it speaks of (`model.reaches`), and is kept there too:
 //! with none, the property may hold of nothing, which is told and breaks
-//! nothing. And each module is run once more for each switch it gives
-//! `true` (a constant that something holds only with, as `CHECKED
-//! implies …`), with that switch given `false`, for the properties that
-//! hold in it: a switch that none of them breaks without may guard
-//! nothing, which is told and breaks nothing either.
+//! nothing. A state listed for one scene is looked for in that module
+//! alone, whether the property holds there or not. And each module is
+//! run once more for each switch it gives `true` (a constant that
+//! something holds only with, as `CHECKED implies …`), with that switch
+//! given `false`, for the properties that hold in it: a switch that none
+//! of them breaks without may guard nothing, which is told and breaks
+//! nothing either. A property that breaks without a switch in one module
+//! is not kept of the modules after it, and is not looked for there once
+//! that is known: one run tells that the switch guards it.
 //!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
@@ -37,9 +41,9 @@ use std::time::Duration;
 
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
-    ModelModule, ModelSwitch, OfModel, OfPattern, Patternless, SwitchCell, SwitchOff, Switched,
-    VAL_RUN, ValIs, ValRan, ValSeeks, of_model, of_pattern, switch_judged, switches_of,
-    val_runs_of, vals_of, vals_written,
+    ModelModule, ModelPlainFlag, ModelReach, ModelSwitch, OfModel, OfPattern, Patternless,
+    SwitchCell, SwitchOff, Switched, VAL_RUN, ValIs, ValRan, ValSeeks, of_model, of_pattern,
+    plain_flags_of, switch_judged, switches_of, val_runs_of, vals_of, vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -208,6 +212,7 @@ impl Modelled {
         let modules = modules.into_iter();
         self.vals = OfVals {
             switches: files.map_or_else(Vec::new, |files| switches_of(&files.all, &names)),
+            flags: files.map_or_else(Vec::new, |files| plain_flags_of(&files.all, &names)),
             properties: properties
                 .map(|(id, val)| Property {
                     id: id.clone(),
@@ -236,16 +241,17 @@ struct OfVals {
     modules: Vec<Module>,
     /// The switches of the specification.
     switches: Vec<ModelSwitch>,
+    /// The `bool` constants that are `true` and used, and no switch.
+    flags: Vec<ModelPlainFlag>,
     ran: Vec<ValRan>,
 }
 
-/// A property, with its `val` and those of the states to reach where
-/// it holds.
+/// A property, with its `val` and the states to reach.
 #[derive(Debug)]
 struct Property {
     id: String,
     val: String,
-    reaches: Vec<String>,
+    reaches: Vec<ModelReach>,
 }
 
 impl Property {
@@ -301,14 +307,19 @@ impl OfVals {
         switch.cells(&vals, &on, &off)
     }
 
-    /// The searches for a run that reaches `val`, each with the module
-    /// it was of: one for each module that `property` holds in.
-    fn reaches<'o>(&'o self, property: &Property, val: &str) -> Vec<(&'o Module, &'o ValRan)> {
+    /// The searches for a run that comes to `reach`, each with the
+    /// module it was of: one for each module that `property` holds in,
+    /// or the one of the scene it is listed for.
+    fn reaches<'o>(
+        &'o self,
+        property: &Property,
+        reach: &ModelReach,
+    ) -> Vec<(&'o Module, &'o ValRan)> {
         let modules = self.modules.iter().enumerate();
         let reaches = modules.filter_map(|(nth, module)| {
             let held = !self.of(nth, &property.val)?.breaks;
-            let ran = self.line(ValSeeks::Reach, nth, val)?;
-            held.then_some((module, ran))
+            let ran = self.line(ValSeeks::Reach, nth, reach.val())?;
+            (reach.sought_in(&module.name, held)).then_some((module, ran))
         });
         reaches.collect()
     }
@@ -384,7 +395,7 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
         file,
         main: mains[module],
     };
-    let look = |look| searched(look, &runs, &within, simulates);
+    let look = |look| searched(look, &runs, None, &within, simulates);
     let first = (0..modules.len()).map(|module| Look::Together {
         module,
         vals: vals.clone(),
@@ -402,15 +413,14 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
     }
     // A state that two properties speak of is looked for once in a module.
     let mut to_reach: Vec<(usize, &str)> = Vec::new();
-    for nth in 0..modules.len() {
+    for (nth, module) in modules.iter().enumerate() {
         for (id, val) in &of.said.properties {
             let at = nth * vals.len() + vals.iter().position(|one| one == val).unwrap_or(0);
-            if looked[at].ran.breaks {
-                continue;
-            }
+            let held = !looked[at].ran.breaks;
             for reach in of.said.reaches_of(id) {
-                if !to_reach.contains(&(nth, reach)) {
-                    to_reach.push((nth, reach));
+                let sought = (nth, reach.val());
+                if reach.sought_in(module.name, held) && !to_reach.contains(&sought) {
+                    to_reach.push(sought);
                 }
             }
         }
@@ -450,7 +460,9 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
         vals: &vals,
         looked: &looked,
     };
-    let off = turned_off(&on, &offs, &within, &look)?;
+    let look_off =
+        |guarded: &Guarded<'_>, look| searched(look, &runs, Some(guarded), &within, simulates);
+    let off = turned_off(&on, &offs, &within, &look_off)?;
     looked.extend(off);
     Ok(looked)
 }
@@ -517,16 +529,81 @@ struct On<'o, 'v> {
     looked: &'o [Looked],
 }
 
+/// The `val`s that are known to break with a switch off, each with the
+/// first module, of those the switch is off in, that a run was found to
+/// break it in so far. One run tells that a switch guards a `val`, so a
+/// module after that one need not look for another: what it would find
+/// is not kept. Which searches that spares depends on which ends first,
+/// and what is kept does not.
+struct Guarded<'s> {
+    /// How many modules are run as they are written, before those made
+    /// of them.
+    written: usize,
+    offs: &'s [OffIn<'s>],
+    /// Each `val` with the place in `offs` of that module, whose
+    /// switch it breaks without.
+    broke: Mutex<Vec<(String, usize)>>,
+}
+
+impl Guarded<'_> {
+    /// The module at `module`, of those that are run, as one of `offs`.
+    fn off(&self, module: usize) -> Option<(usize, &OffIn<'_>)> {
+        let nth = module.checked_sub(self.written)?;
+        Some((nth, self.offs.get(nth)?))
+    }
+
+    /// Whether `val` is known to break without the switch of the module
+    /// at `module` in a module before that one.
+    fn before(&self, module: usize, val: &str) -> bool {
+        let Some((nth, off)) = self.off(module) else {
+            return false;
+        };
+        let broke = self.broke.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut broke = broke.iter();
+        broke.any(|(one, at)| self.offs[*at].switch == off.switch && one == val && *at < nth)
+    }
+
+    /// Tells that a run breaks `val` in the module at `module`, and
+    /// answers whether none is known to in a module before it.
+    fn breaks(&self, module: usize, val: &str) -> bool {
+        let Some((nth, off)) = self.off(module) else {
+            return true;
+        };
+        let mut broke = self.broke.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = broke.iter_mut();
+        let mut known = known.filter(|(one, at)| self.offs[*at].switch == off.switch && one == val);
+        match known.next() {
+            Some((_, at)) if *at < nth => false,
+            Some((_, at)) => {
+                *at = nth;
+                true
+            }
+            None => {
+                broke.push((val.to_owned(), nth));
+                true
+            }
+        }
+    }
+}
+
+/// A search of a module that is run with a switch off, by what is known
+/// to break without a switch.
+type LooksOff<'l, 'v> =
+    dyn Fn(&Guarded<'_>, Look<'v>) -> Result<Done<Look<'v>, Broke<'v>>, String> + Sync + 'l;
+
 /// Tries each module of `offs` for the `val`s that hold in it as it is
 /// written, which `on` has: a switch is turned off for what holds with
-/// it on. The copy of the specification in `within` ends with the
-/// modules only now, with every run of those it has done, so that none
-/// reads a file as it grows.
+/// it on. A `val` that breaks without a switch in a module is not tried
+/// without it in the modules after, in the order they are run: that run
+/// tells that the switch guards it, and one more for each module tells
+/// no more of the switch. The copy of the specification in `within`
+/// ends with the modules only now, with every run of those it has done,
+/// so that none reads a file as it grows.
 fn turned_off<'v>(
     on: &On<'_, 'v>,
     offs: &[OffIn<'_>],
     within: &Path,
-    look: &(dyn Fn(Look<'v>) -> Result<Done<Look<'v>, Broke<'v>>, String> + Sync),
+    look: &LooksOff<'_, 'v>,
 ) -> Result<Vec<Looked>, Refused> {
     for off in offs {
         let file = within.join(&off.of.file);
@@ -542,20 +619,47 @@ fn turned_off<'v>(
         held.map(|(_, val)| *val).collect()
     };
     let held: Vec<Vec<&'v str>> = offs.iter().map(held).collect();
-    let first = held.iter().enumerate().filter(|(_, vals)| !vals.is_empty());
-    let first = first.map(|(nth, vals)| Look::Together {
+    let guarded = Guarded {
+        written: on.modules.len(),
+        offs,
+        broke: Mutex::new(Vec::new()),
+    };
+    // The modules that are run first begin first, so that what breaks in
+    // one is known by the time those after it begin.
+    let mut first: Vec<usize> = (0..offs.len())
+        .filter(|nth| !held[*nth].is_empty())
+        .collect();
+    first.sort_by_key(|nth| offs[*nth].module);
+    let first = first.into_iter().map(|nth| Look::Together {
         module: on.modules.len() + nth,
-        vals: vals.clone(),
+        vals: held[nth].clone(),
         nth: 0,
     });
-    let mut found = pooled(first.collect(), AT_ONCE, look).map_err(not_tried)?;
+    let look = |job| look(&guarded, job);
+    let mut found = pooled(first.collect(), AT_ONCE, &look).map_err(not_tried)?;
+    // What is kept is the same whichever search ended first: of each
+    // switch, a `val` in each module up to the first it breaks in.
+    let mut broke_in: Vec<(&str, &'v str)> = Vec::new();
     let mut looked = Vec::new();
     for (nth, off) in offs.iter().enumerate() {
         for val in &held[nth] {
+            if broke_in.contains(&(off.switch, *val)) {
+                continue;
+            }
             let at = on.modules.len() + nth;
             let mut of = found.iter();
             let of = of.position(|broke| broke.module == at && broke.val == *val);
-            let run = of.and_then(|of| found.swap_remove(of).run);
+            let Some(of) = of else {
+                let module = on.modules[off.module].name;
+                return Err(not_tried(format!(
+                    "{val} was not looked for in {module} with {} off",
+                    off.switch
+                )));
+            };
+            let run = found.swap_remove(of).run;
+            if run.is_some() {
+                broke_in.push((off.switch, *val));
+            }
             let module = &on.modules[off.module];
             looked.push(broke(on.files, module, Some(off.switch), val, run.as_ref()));
         }
@@ -563,19 +667,33 @@ fn turned_off<'v>(
     Ok(looked)
 }
 
+/// Does the search `look`. With a switch off, `guarded` has what is
+/// known to break without one: a `val` that breaks in a module before
+/// is not looked for, and nothing is found of it.
 fn searched<'v>(
     look: Look<'v>,
     runs: &dyn Fn(usize) -> Runs<'v>,
+    guarded: Option<&Guarded<'_>>,
     within: &Path,
     simulates: &Simulates<'_>,
 ) -> Result<Done<Look<'v>, Broke<'v>>, String> {
+    let spared = |module: usize, val: &str| guarded.is_some_and(|all| all.before(module, val));
     match look {
+        Look::Alone { module, val, .. } if spared(module, val) => Ok(Done::next(Vec::new())),
         Look::Alone { module, val, from } => {
             let run = shortest(runs(module), val, from, within, simulates)?;
+            if let (Some(_), Some(guarded)) = (&run, guarded) {
+                guarded.breaks(module, val);
+            }
             Ok(Done::found(Broke { module, val, run }))
         }
         Look::Together { module, vals, nth } => {
-            together(runs(module), module, vals, nth, within, simulates)
+            let vals: Vec<&str> = vals
+                .into_iter()
+                .filter(|val| !spared(module, val))
+                .collect();
+            let first = |val: &str| guarded.is_none_or(|all| all.breaks(module, val));
+            together(runs(module), module, vals, nth, &first, within, simulates)
         }
     }
 }
@@ -585,15 +703,20 @@ fn searched<'v>(
 /// breaks: those are searched alone from that run, which is the first
 /// that breaks them, and the rest together again. Where what it prints
 /// names none of them, each is searched alone, as if never together.
+/// One that it breaks is searched alone only if `first` says so of it.
 fn together<'v>(
     of: Runs<'_>,
     module: usize,
     vals: Vec<&'v str>,
     nth: usize,
+    first: &dyn Fn(&str) -> bool,
     within: &Path,
     simulates: &Simulates<'_>,
 ) -> Result<Done<Look<'v>, Broke<'v>>, String> {
     let alone = |val, from| Look::Alone { module, val, from };
+    if vals.is_empty() {
+        return Ok(Done::next(Vec::new()));
+    }
     if let [val] = vals[..] {
         return Ok(Done::next(vec![alone(val, None)]));
     }
@@ -621,7 +744,7 @@ fn together<'v>(
         return Ok(Done::next(each.collect()));
     }
     let mut next = Vec::new();
-    for val in broke {
+    for val in broke.into_iter().filter(|val| first(val)) {
         next.push(alone(val, Some(read(&text)?)));
     }
     if !rest.is_empty() {
@@ -1236,8 +1359,18 @@ impl fmt::Display for Modelled {
             }
         }
         self.vals.fmt(f)?;
+        // The runs that are as they were are many, and tell one thing.
+        let is_same_run = |wrote: &&Wrote| !wrote.changed && wrote.file.ends_with(VAL_RUN);
+        let same: Vec<&Wrote> = self.wrote.iter().filter(is_same_run).collect();
+        let folder = same.first().and_then(|wrote| wrote.file.rsplit_once('/'));
+        let together = folder.filter(|_| same.len() > 1);
         for wrote in &self.wrote {
-            writeln!(f, "{wrote}")?;
+            if together.is_none() || !is_same_run(&wrote) {
+                writeln!(f, "{wrote}")?;
+            }
+        }
+        if let Some((folder, _)) = together {
+            writeln!(f, "{folder}/: {} files as they were", same.len())?;
         }
         for gone in &self.gone {
             writeln!(
@@ -1303,50 +1436,72 @@ impl fmt::Display for OfVals {
             }
         }
         self.switched(f)?;
+        let within = |module: &Module| {
+            if self.modules.len() > 1 {
+                format!(" in {}", module.name)
+            } else {
+                String::new()
+            }
+        };
         for property in &self.properties {
             for (nth, module) in self.modules.iter().enumerate() {
-                let Some(ran) = self.of(nth, &property.val) else {
-                    continue;
-                };
-                let steps = ran.steps.iter().enumerate().skip(1);
-                let unnamed = steps.filter(|(_, step)| !step.is_named());
-                let unnamed: Vec<String> = unnamed.map(|(nth, _)| nth.to_string()).collect();
-                if unnamed.is_empty() {
-                    continue;
+                if let Some(ran) = self.of(nth, &property.val) {
+                    unnamed(f, &format!("{}{}", property.named(), within(module)), ran)?;
                 }
-                let (s, has) = if unnamed.len() == 1 {
-                    ("", "has")
-                } else {
-                    ("s", "have")
-                };
-                let within = if self.modules.len() > 1 {
-                    format!(" in {}", module.name)
-                } else {
-                    String::new()
-                };
-                writeln!(
-                    f,
-                    "warning: {}{within}: step{s} {} {has} no action name, so what plays the \
-                     run in the code cannot tell what to do there. Quint names no action that \
-                     is an `any {{ … }}` itself: make each of its branches an action of its \
-                     own name.",
-                    property.named(),
-                    unnamed.join(", ")
-                )?;
+            }
+        }
+        // A run that reaches a state is played in the code too, and two
+        // properties may speak of one state.
+        let mut told: Vec<(&str, &str)> = Vec::new();
+        for property in &self.properties {
+            for reach in &property.reaches {
+                for (module, ran) in self.reaches(property, reach) {
+                    let one = (module.name.as_str(), reach.val());
+                    if !told.contains(&one) {
+                        told.push(one);
+                        let of = format!("the run that reaches {}{}", one.1, within(module));
+                        unnamed(f, &of, ran)?;
+                    }
+                }
             }
         }
         self.unreached(f)?;
-        self.idle(f)
+        self.idle(f)?;
+        self.flagged(f)
     }
+}
+
+/// A warning of the steps of the run `ran`, which is `of`, that have no
+/// action name.
+fn unnamed(f: &mut fmt::Formatter<'_>, of: &str, ran: &ValRan) -> fmt::Result {
+    let steps = ran.steps.iter().enumerate().skip(1);
+    let unnamed = steps.filter(|(_, step)| !step.is_named());
+    let unnamed: Vec<String> = unnamed.map(|(nth, _)| nth.to_string()).collect();
+    if unnamed.is_empty() {
+        return Ok(());
+    }
+    let (s, has) = if unnamed.len() == 1 {
+        ("", "has")
+    } else {
+        ("s", "have")
+    };
+    writeln!(
+        f,
+        "warning: {of}: step{s} {} {has} no action name, so what plays the run in the code \
+         cannot tell what to do there. Quint names no action that is an `any {{ … }}` itself: \
+         make each of its branches an action of its own name.",
+        unnamed.join(", ")
+    )
 }
 
 impl OfVals {
     /// Under a property, each state it speaks of with the runs that come
-    /// to it where the property holds.
+    /// to it where one was looked for.
     fn reached(&self, f: &mut fmt::Formatter<'_>, property: &Property) -> fmt::Result {
         let scenes = self.modules.len() > 1;
-        for val in &property.reaches {
-            let all = self.reaches(property, val);
+        for reach in &property.reaches {
+            let val = reach.val();
+            let all = self.reaches(property, reach);
             let (to, not): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, ran)| ran.reached);
             let within = |(module, ran): &(&Module, &ValRan)| {
                 let steps = steps_of(ran.steps.len().saturating_sub(1));
@@ -1385,15 +1540,28 @@ impl OfVals {
     }
 
     /// A warning of each property that holds, and of which a state it
-    /// speaks of was come to in no module it holds in.
+    /// speaks of was come to in no module it holds in, and of each state
+    /// that no run came to in the scene it is listed for.
     fn unreached(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for property in &self.properties {
-            for val in &property.reaches {
-                let all = self.reaches(property, val);
+            for reach in &property.reaches {
+                let val = reach.val();
+                let all = self.reaches(property, reach);
                 let Some((_, ran)) = all.first() else {
                     continue;
                 };
                 if all.iter().any(|(_, ran)| ran.reached) {
+                    continue;
+                }
+                if let Some(scene) = reach.scene() {
+                    writeln!(
+                        f,
+                        "warning: no run reaches {val} in {scene}, which {} lists it for, in \
+                         {}: nothing shows there what the property speaks of. It is a warning, \
+                         and no break.",
+                        property.named(),
+                        ran.tried
+                    )?;
                     continue;
                 }
                 let within = match all.len() {
@@ -1504,6 +1672,28 @@ impl OfVals {
                 "warning: no property breaks with {} off{within}, in {}: it may guard nothing \
                  that a property says. It is a warning, and no break.",
                 switch.name, ran.tried
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A note of each `bool` constant that is `true` and used, and that
+    /// nothing is said to hold only with: it is never turned off alone,
+    /// which may be meant, as of one that makes something go wrong.
+    fn flagged(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for flag in &self.flags {
+            let name = &flag.name;
+            let within = if self.modules.len() == 1 {
+                String::new()
+            } else {
+                format!(" in {}", flag.on.join(", "))
+            };
+            writeln!(
+                f,
+                "note: {name} is `true`{within} and the model uses it, but before no \
+                 `implies`: it is no switch, so no run turns it off alone, and nothing tells \
+                 what it guards. Write what holds only with it as `{name} implies …`, or leave \
+                 it if it is no check."
             )?;
         }
         Ok(())

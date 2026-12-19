@@ -2863,7 +2863,7 @@ other:
   "main": "place_order_now",
   "scenes": [{ "module": "place_order_unguarded", "says": "Nothing looks for an order of the intent" }],
   "properties": { "no-duplicate-order": "noDuplicateOrder" },
-  "reaches": { "no-duplicate-order": ["hasOrder"] },
+  "reaches": { "no-duplicate-order": ["hasOrder", { "val": "hasOrder", "scene": "place_order_unguarded" }] },
   "pairs": [
     { "id": "orders", "symbols": ["orders"],
       "code": { "name": "Cart.orders", "type": "Order[]" },
@@ -2892,7 +2892,7 @@ other:
 | `main` | The module that is run: the one that gives every constant its value. |
 | `scenes` | The other modules of the model that `--model` runs beside `main`, each `{module, says}`: one for each thing that may happen, as a day on which nothing fails, or one fault alone. `says` is what happens in it; left out, the page calls it by its module. `main` is not listed. A module that is not in the model, or is listed twice, refuses the check. |
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
-| `reaches` | By an invariant's id, the `val`s of the model that each say a state the invariant speaks of, as `val hasOrder = orders.size() > 0`. Where the invariant holds, `--model` looks for a run that reaches each: with none, the invariant may hold only because nothing happened. They are `val`s of their own, and none of `properties`. A `val` that is not in the model, or an id that `properties` does not have, refuses the check. |
+| `reaches` | By an invariant's id, the `val`s of the model that each say a state the invariant speaks of, as `val hasOrder = orders.size() > 0`. Where the invariant holds, `--model` looks for a run that reaches each: with none, the invariant may hold only because nothing happened. One written as `{ "val": "hasPaid", "scene": "normal" }` is looked for in that module alone, which is `main` or one of `scenes`, and whether the invariant holds there or not: so an invariant that a fault breaks has the run that shows what it speaks of on a day without the fault. They are `val`s of their own, and none of `properties`. A `val` that is not in the model, a `scene` that is not run, or an id that `properties` does not have, refuses the check. |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
 | `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
 | `observed` | What a test reads, `by` what, and the expression of the model, `quint`, that it is. |
@@ -3017,6 +3017,19 @@ no such state does not prove that there is none. The page shows the
 module as 「未到達」 on the property's card and among what is not
 verified, and `show_contract` tells it as what needs attention.
 
+A state listed with a `scene` is looked for in that module alone, and
+in no other, whether the property holds there or breaks:
+
+```json
+"reaches": { "paid-total-stands": ["hasPaid", { "val": "showsSlipPaid", "scene": "normal" }] }
+```
+
+So a property that breaks in general, as with a fault, keeps the run
+that comes to what it speaks of where it is to be kept. The check prints
+it under the property, the page shows it under the scene, beside the run
+that breaks the property there if one does, and a state that no run
+reaches in its scene is warned of in the same way.
+
 A switch is a constant of the model that something is said to hold only
 with, as `TABLE_CHECK implies not(inUse)`, anywhere in the model's
 files. For each switch that a module gives `true`, the check runs that
@@ -3024,8 +3037,11 @@ module once more with the switch given `false`, for the `val`s that hold
 in it: in a module it makes of yours in its own copy of the model, so
 you write no `without_…` module, and `contract.json` names no switch.
 A module that gives a switch `true` more than once, or not at all, is
-not run without it. After the properties, the check prints what each
-switch came to:
+not run without it. The modules are run in the order `main`, then
+`scenes`, and a `val` that breaks without a switch in one is not tried
+without it in those after: one run tells that the switch guards it, and
+is the one that is kept. After the properties, the check prints what
+each switch came to:
 
 ```
   with one switch off, in each module that gives it `true`, of what holds there:
@@ -3048,6 +3064,13 @@ on the card of each property that an operation with the switch has to
 do with; one that guards another property is not, and a card with no
 switch to show counts none.
 
+A `bool` constant that a module gives `true` and the model uses, but
+before no `implies`, as in `if (DEADLINE_CHECK and late) …`, is no
+switch, so no run turns it off alone. The check says so in a line that
+begins `note:`, as such a constant may be a check that nothing tries
+without. It is no warning and changes no exit status: a constant that
+makes something go wrong, and guards nothing, is written so on purpose.
+
 What it found is kept in `contracts/<contract>/model/vals.jsonl`, a line
 for each `val` in each module, with a run that breaks the `val`, for the
 page to show, and that run as Quint wrote it in
@@ -3058,6 +3081,11 @@ switch off has a line of its own, with `"off": "<switch>"`, and its run
 is `model/itf/<module>.off-<switch>.<val>.itf.json`. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,
 finding no run proves nothing, and no evidence is written.
+
+The check prints each file it wrote. The runs in `model/itf` that are as
+they were are told in one line, as `contracts/<contract>/model/itf/: 108
+files as they were`; one that is new, changed or deleted has a line of
+its own.
 
 #### A model by its objects
 

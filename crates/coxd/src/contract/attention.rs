@@ -1007,21 +1007,40 @@ fn never_reached(model: &model::Model) -> (Vec<String>, Phrase) {
         .map(|one| (one, one.never_reaches()))
         .filter(|(_, vals)| !vals.is_empty())
         .collect();
-    let never = unreached.iter().map(|(one, vals)| {
+    let never = unreached.iter().flat_map(|(one, vals)| {
         let id = &one.id;
-        let vals = || vals.iter().map(|val| format!("`{val}`"));
-        let (en, ja) = (some(vals()), vals().collect::<Vec<_>>().join("、"));
-        if one.scenes.is_empty() {
+        let said = |vals: &[&str]| {
+            let vals = || vals.iter().map(|val| format!("`{val}`"));
+            (some(vals()), vals().collect::<Vec<_>>().join("、"))
+        };
+        // One listed for a scene the property breaks in holds nowhere
+        // that it was looked for.
+        let (broken, held): (Vec<&str>, Vec<&str>) =
+            (vals.iter()).partition(|val| one.sought_where_it_breaks(val));
+        let held = (!held.is_empty()).then(|| {
+            let (en, ja) = said(&held);
+            if one.scenes.is_empty() {
+                Phrase::new(
+                    format!("{id} holds, but no run reaches {en}."),
+                    format!("{id} は成立するが {ja} に届かない。"),
+                )
+            } else {
+                Phrase::new(
+                    format!("{id} holds, but no run reaches {en} in any module it holds in."),
+                    format!("{id} は成立するが {ja} にどの場面でも届かない。"),
+                )
+            }
+        });
+        let broken = (!broken.is_empty()).then(|| {
+            let (en, ja) = said(&broken);
             Phrase::new(
-                format!("{id} holds, but no run reaches {en}."),
-                format!("{id} は成立するが {ja} に届かない。"),
+                format!(
+                    "No run reaches {en} in the scene {id} lists it for, which {id} breaks in."
+                ),
+                format!("{id} が場面を指定した {ja} に、その場面（{id} が破れる）で届かない。"),
             )
-        } else {
-            Phrase::new(
-                format!("{id} holds, but no run reaches {en} in any module it holds in."),
-                format!("{id} は成立するが {ja} にどの場面でも届かない。"),
-            )
-        }
+        });
+        held.into_iter().chain(broken)
     });
     let (mut en, mut ja): (Vec<String>, Vec<String>) =
         never.map(|never| (never.en, never.ja)).unzip();
