@@ -1,6 +1,7 @@
 // What of the map is drawn and chosen, as rules apart from the page: whose
 // slice of a map with drivers is drawn while something stands over it,
-// which line a press is on, and whose contracts the column lists.
+// which line a press is on, whose contracts the column lists, and which
+// cards say how many contracts they have.
 
 /// All of a map with drivers, whoever starts it, in place of a driver's id.
 export const EVERYTHING = "*";
@@ -38,6 +39,17 @@ export function tally(contracts) {
       if (broken) at.broken += 1;
     }
   return counts;
+}
+
+/// What the card of the node `id` says of the contracts it has a part
+/// in, to press for their list, or null for nothing: only the card of
+/// one of the `drivers` says it, and, of a map with no drivers, that of
+/// `center`, the project. `counts` is as `tally` gives it.
+export function contractBadge(id, { drivers, center, counts }) {
+  const { total = 0, broken = 0 } = counts[id] ?? {};
+  const says = drivers.length ? drivers.includes(id) : id === center;
+  if (!says || !total) return null;
+  return { total, broken, text: broken ? `契約 ${total} · 違反 ${broken}` : `契約 ${total}` };
 }
 
 /// Of `contracts`, those `who` starts: each that `reach`, the nodes a

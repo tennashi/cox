@@ -37,7 +37,7 @@
 
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { ICON } from "./icons.js";
-import { EVERYTHING, sameLine } from "./pick.js";
+import { EVERYTHING, contractBadge, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
 
 // Sizes: an outside node's card, a part's or a type's card, whatever
@@ -632,25 +632,24 @@ function changedTab(id) {
   return `<g class="ch" transform="translate(12,-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
 }
 // What a card says at its upper edge of the contracts: how many of the
-// open one's settings rest on it; with none open, of a driver, how many
-// it starts, to press for their list, and of another, how many broken
-// ones it has a part in.
+// open one's settings rest on it; with none open, what `contractsPick`
+// says of it.
 function contractTab(id, w) {
   if (id === center()) return "";
-  const within = (counts) => Object.entries(counts ?? {}).reduce((sum, [at, n]) => sum + (chain(at).includes(id) ? n : 0), 0);
-  if (!view.pull && starters.includes(id)) return contractsPick(id, (wide) => w - wide - 18, -10);
-  const [n, says, cls] = view.pull ? [within(view.pull.counts), "前提", "holds"] : [view.contracts[id]?.broken ?? 0, "✕ 違反", "broken"];
+  if (!view.pull) return contractsPick(id, (wide) => w - wide - 18, -10);
+  const n = Object.entries(view.pull.counts ?? {}).reduce((sum, [at, n]) => sum + (chain(at).includes(id) ? n : 0), 0);
   if (!n) return "";
-  const text = `${says} ${n}`;
+  const text = `前提 ${n}`;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
-  return `<g class="ct ${cls}" transform="translate(${w - wide - 18},-10)"><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
+  return `<g class="ct holds" transform="translate(${w - wide - 18},-10)"><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
 // How many contracts the node `id` has a part in, to press for their
-// list: `left` gives where it starts, of how wide it is.
+// list, where `contractBadge` has its card say so: `left` gives where it
+// starts, of how wide it is.
 function contractsPick(id, left, y) {
-  const { total = 0, broken = 0 } = view.contracts[id] ?? {};
-  if (!total) return "";
-  const text = broken ? `契約 ${total} · ✕ ${broken}` : `契約 ${total}`;
+  const badge = contractBadge(id, { drivers: starters, center: center(), counts: view.contracts });
+  if (!badge) return "";
+  const { total, broken, text } = badge;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
   const says = `${node(id).name} の契約 ${total} 件${broken ? `、違反 ${broken} 件` : ""}`;
   return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
