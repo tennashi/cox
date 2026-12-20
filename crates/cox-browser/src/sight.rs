@@ -123,9 +123,13 @@ pub(crate) fn tell(shared: &SharedRef) {
             // Told once CEF has made the browser.
             return;
         };
-        let Some(hidden) = shared.sight.take_news(Instant::now()) else {
+        let now = Instant::now();
+        let Some(hidden) = shared.sight.take_news(now) else {
             return;
         };
+        if !hidden {
+            shared.shown_again(now);
+        }
         tracing::debug!(hidden, url = %shared.navigation.url, "CEF is told whether the page is hidden");
         (host, hidden)
     };
