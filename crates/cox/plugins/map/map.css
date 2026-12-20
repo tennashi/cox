@@ -818,22 +818,6 @@ svg .mono {
   color: var(--accent);
   padding: 2px 0;
 }
-.contracts-button {
-  flex: none;
-  font-size: 12.5px;
-  padding: 3px 10px;
-  margin-left: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  color: var(--dim);
-}
-.contracts-button.bad {
-  border-color: var(--failed);
-  color: var(--failed);
-}
-.contracts-button.on {
-  background: var(--selected);
-}
 
 /* What a contract open, or one broken, says on the map: how much of it
    rests on a card, the states it counts under the card that keeps each,
@@ -878,6 +862,16 @@ svg .mono {
 }
 #w .ct.broken text {
   fill: var(--failed);
+}
+/* How many contracts a driver starts, or the project has, is pressed for
+   their list. */
+#w .ct.pick {
+  pointer-events: all;
+  cursor: pointer;
+}
+#w .ct.pick:is(:hover, :focus-visible) rect {
+  stroke: var(--accent);
+  stroke-width: 1.8;
 }
 #w .state {
   cursor: pointer;

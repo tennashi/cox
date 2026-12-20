@@ -107,6 +107,29 @@ export function badgeOf(model, part, card) {
 /// The properties of the contract `x` that read the part `id`.
 export const readersOf = (x, id) => x.properties.filter((one) => (one.reads_parts ?? []).includes(id));
 
+/// The parts of the model of `x` that are at a node or a line of the map
+/// `meets` says is there: a boundary is at each box it is between, too.
+export function partsAt(x, meets) {
+  const ends = (target) => (target.kind === "line" ? [target, { kind: "node", id: target.from }, { kind: "node", id: target.to }] : [target]);
+  return partsOf(x.model).filter((part) => {
+    const target = targetOf(part);
+    return Boolean(target) && meets(ends(target));
+  });
+}
+
+/// The properties of `x` told where the parts `here` of its model are,
+/// beside `own`, those told there for what else is there: those that
+/// read one of the parts, and of a model whose properties name no part
+/// there, all of them.
+export function propertiesAt(x, here, own = []) {
+  const said = x.properties.filter((one) => own.includes(one) || here.some((part) => (one.reads_parts ?? []).includes(part.id)));
+  return said.length ? said : x.properties;
+}
+
+/// Whether `x` is told by the parts of its model alone, with no pairs of
+/// model and code to count.
+export const partsAlone = (x) => structured(x) && x.pairs.length === 0;
+
 /// What a person is to the model: the actions they start, those the
 /// contract says go from them, and what they observe.
 export function roleOf(model, person) {

@@ -99,9 +99,9 @@ export const view = {
   at: null,
   /// What a pair of the model pinned is of, as targets.
   pin: [],
-  /// How many contracts broken each node, or what is in it, has a part
-  /// in.
-  broken: {},
+  /// How many contracts each node, or what is in it, has a part in, as
+  /// `total`, and how many of those are `broken`.
+  contracts: {},
   /// Drift drawn as lines, between two nodes each, while the drift is
   /// shown, and the one pointed at, as "a|b".
   ghost: [],
@@ -128,6 +128,8 @@ let nodes = {};
 // ends at.
 let marks = { idle: false, ends: new Set() };
 let top = { center: "", left: [], right: [], wires: [] };
+// Who starts the map working, whatever of it is drawn.
+let starters = [];
 let levels = {};
 let parents = {};
 let states = {};
@@ -157,6 +159,7 @@ export function setMap(map, changed, who = null) {
   const slice = slices.find((one) => one.driver === who);
   const idle = slices.length > 0 && !slice && who !== EVERYTHING;
   const drivers = map.top.drivers ?? [];
+  starters = drivers;
   const among = (id) => id === map.top.center || drivers.includes(id);
   // What is drawn of the map: a slice has a top and levels of its own.
   const drawn = idle
@@ -222,10 +225,16 @@ export const parentOf = (id) => parents[id] ?? "root";
 /// Whether what is drawn of the map places the node `id`: a slice leaves
 /// out what its driver does not set working.
 export const placed = (id) => id in parents || id === top.center || top.left.includes(id) || top.right.includes(id);
+/// The drivers of the map, who start it working, whatever of it is drawn.
+export const drivers = () => starters;
 let chooseDriver = () => {};
 /// Has `hook` told the driver whose card is pressed while the drivers
 /// alone are drawn.
 export const onDriver = (hook) => (chooseDriver = hook);
+let listContracts = () => {};
+/// Has `hook` told the node whose count of contracts is pressed, to list
+/// them.
+export const onContracts = (hook) => (listContracts = hook);
 let elsewhere = () => {};
 /// Has `hook` told the node the page is asked to go to that what is
 /// drawn does not place, before it goes: for it to draw what does.
@@ -623,15 +632,28 @@ function changedTab(id) {
   return `<g class="ch" transform="translate(12,-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
 }
 // What a card says at its upper edge of the contracts: how many of the
-// open one's settings rest on it, or how many broken ones it has a part
-// in.
+// open one's settings rest on it; with none open, of a driver, how many
+// it starts, to press for their list, and of another, how many broken
+// ones it has a part in.
 function contractTab(id, w) {
+  if (id === center()) return "";
   const within = (counts) => Object.entries(counts ?? {}).reduce((sum, [at, n]) => sum + (chain(at).includes(id) ? n : 0), 0);
-  const [n, says, cls] = view.pull ? [within(view.pull.counts), "前提", "holds"] : [view.broken[id] ?? 0, "✕ 違反", "broken"];
-  if (!n || id === center()) return "";
+  if (!view.pull && starters.includes(id)) return contractsPick(id, (wide) => w - wide - 18, -10);
+  const [n, says, cls] = view.pull ? [within(view.pull.counts), "前提", "holds"] : [view.contracts[id]?.broken ?? 0, "✕ 違反", "broken"];
+  if (!n) return "";
   const text = `${says} ${n}`;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
   return `<g class="ct ${cls}" transform="translate(${w - wide - 18},-10)"><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
+}
+// How many contracts the node `id` has a part in, to press for their
+// list: `left` gives where it starts, of how wide it is.
+function contractsPick(id, left, y) {
+  const { total = 0, broken = 0 } = view.contracts[id] ?? {};
+  if (!total) return "";
+  const text = broken ? `契約 ${total} · ✕ ${broken}` : `契約 ${total}`;
+  const wide = Math.ceil(textWidth(text) * 0.76) + 14;
+  const says = `${node(id).name} の契約 ${total} 件${broken ? `、違反 ${broken} 件` : ""}`;
+  return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
 const driftBadge = (id, w) =>
   view.drift[id] && !anim
@@ -680,7 +702,7 @@ function centerCard(id, r, op) {
   return `<g class="obj" data-id="${esc(id)}" ${pressable(node(id).name, on)} opacity="${op}"><rect class="body" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="var(--accent-ground)" stroke="var(--accent)" stroke-width="${on ? 2.4 : 1.6}"/>
   ${name.map((line, i) => `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + 8 + 28 * (i - (name.length - 1) / 2)}" font-size="22" font-weight="700" fill="var(--foreground)" text-anchor="middle">${esc(line)}</text>`).join("")}
   ${canOpen(id) && !anim ? `<g class="open" data-open="${esc(id)}" transform="translate(${r.x + r.w - 30},${r.y + 8})"><title>Open</title><rect width="22" height="22" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.7)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>` : ""}
-  ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${driftBadge(id, r.w)}</g>`}</g>`;
+  ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${view.pull ? "" : contractsPick(id, (wide) => r.w - wide - (canOpen(id) ? 36 : 14), 10)}${driftBadge(id, r.w)}</g>`}</g>`;
 }
 
 // The mark that closes the open box `id`, on the top right corner of its
@@ -1287,17 +1309,18 @@ let held = null;
 let redrawing = false;
 function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
-  const [state, shut, node] = [at("state"), at("shut"), at("id") ?? at("region")];
+  const [contracts, state, shut, node] = [at("contracts"), at("state"), at("shut"), at("id") ?? at("region")];
   const line = lineAt(el);
-  return state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
+  return contracts ? { contracts } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
 // The line a part of the drawing is of: the line itself, or its chips.
 function lineAt(el) {
   const one = el.closest("[data-from][data-to]");
   return one ? { from: one.dataset.from, to: one.dataset.to } : null;
 }
-function drawnOf({ state, shut, node, line }) {
+function drawnOf({ contracts, state, shut, node, line }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
+  if (contracts) return find('[data-contracts="*"]', contracts);
   if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
   return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
 }
@@ -1542,6 +1565,7 @@ cv.addEventListener("pointerdown", (e) => {
     cx: cam.x,
     cy: cam.y,
     moved: 0,
+    contracts: e.target.closest("[data-contracts]")?.dataset.contracts,
     on: e.target.closest(".obj")?.dataset.id ?? e.target.closest("[data-pick]")?.dataset.pick,
     line: lineAt(e.target),
     open: e.target.closest("[data-open]")?.dataset.open,
@@ -1586,7 +1610,8 @@ addEventListener("pointercancel", (e) => {
 addEventListener("pointerup", (e) => {
   lift(e);
   if (drag && drag.moved <= 4 && !anim) {
-    if (drag.open) open(drag.open);
+    if (drag.contracts) listContracts(drag.contracts);
+    else if (drag.open) open(drag.open);
     else if (drag.shut) close(drag.shut);
     else if (drag.line) pressLine(drag.line);
     // The ground of a box opened chooses that box.
@@ -1642,7 +1667,8 @@ cv.addEventListener("focusout", (e) => {
 cv.addEventListener("keydown", (e) => {
   if (!held || anim || (e.key !== "Enter" && e.key !== " ")) return;
   e.preventDefault();
-  if (held.shut) close(held.shut);
+  if (held.contracts) listContracts(held.contracts);
+  else if (held.shut) close(held.shut);
   else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
   else if (held.line) pressLine(held.line);
   else press(held.state, held.node);

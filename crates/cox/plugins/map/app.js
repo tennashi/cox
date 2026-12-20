@@ -101,7 +101,8 @@ let tag = null;
 let drawn = null;
 // Where the hash asks the page to be once its map is drawn.
 let wanted = null;
-// The hash of the map alone, as it was before something stood over it.
+// The hash of the map alone, as it was before a contract or a trace stood
+// over it: all of the map drawn under one is not where the map was.
 let mapHash = parsedOver(location.hash) ? "" : location.hash;
 // Of a map with drivers, whose slice is drawn: a driver's id, `EVERYTHING`
 // for all of it, or null for the drivers alone.
@@ -122,6 +123,7 @@ function drawFor(who) {
   const known = who === EVERYTHING || slices().some((slice) => slice.driver === who);
   driver = slices().length && known ? who : null;
   setMap(told.map, told.changed, driver);
+  over.driven(driver);
 }
 
 // Draws the map for `who`, where the page is, as far as that is there.
@@ -357,7 +359,7 @@ function fragment() {
 }
 afterRender(() => {
   if (!told?.map) return;
-  const hash = (mapHash = fragment());
+  const hash = over.keepsWhole() ? mapHash : (mapHash = fragment());
   if (!parsedOver(location.hash) && hash !== location.hash && !(hash === "#" && !location.hash)) history.replaceState(null, "", hash);
   bar();
   drivers();
@@ -504,6 +506,9 @@ function shown(json) {
 
 document.addEventListener("click", (e) => {
   const tab = e.target.closest("[data-map]");
+  // The name of the map drawn, pressed under what stands over it, takes
+  // that away: the map is where it was.
+  if (over.title() && (tab?.dataset.map === told?.name || e.target.closest("#crumb .map"))) location.hash = mapHash || "#";
   if (tab && tab.dataset.map !== told?.name) {
     const first = told.maps[0]?.name;
     mapHash = tab.dataset.map === first ? "#" : `#${encodeURIComponent(tab.dataset.map)}:`;
@@ -517,8 +522,12 @@ document.addEventListener("click", (e) => {
   }
 });
 function go() {
+  // What stood over the map had all of it drawn: the map goes back to
+  // where it was, though its hash is the one it had.
+  const back = over.keepsWhole();
   if (over.go()) return;
-  if (location.hash === mapHash || (!location.hash && mapHash === "#")) return;
+  const same = location.hash === mapHash || (!location.hash && mapHash === "#");
+  if (same && !back) return;
   mapHash = location.hash;
   const { map, at } = parsed(mapHash);
   if ((map ?? told?.maps?.[0]?.name) !== told?.name) {
@@ -526,8 +535,10 @@ function go() {
     lastText = null;
     load();
   } else if (told?.map) {
-    showDrift(false);
-    showStates(false);
+    if (!same) {
+      showDrift(false);
+      showStates(false);
+    }
     goWhere(at);
   }
 }

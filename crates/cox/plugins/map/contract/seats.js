@@ -6,7 +6,7 @@
 import { chain, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
-import { partsOf, structured, targetOf } from "./parts.js";
+import { partsAt, partsOf, propertiesAt, structured, targetOf } from "./parts.js";
 
 // The box that owns each file of the code.
 let boxes = new Map();
@@ -65,6 +65,14 @@ const ofParts = (x) => partsOf(x.model).map(targetOf).filter(Boolean);
 export const touched = (x) =>
   distinct([...x.pairs.flatMap((pair) => ofPair(x, pair)), ...x.settings.flatMap((one) => ofSetting(x, one)), ...x.mutations.map(ofMutation).filter(Boolean), ...seen(x), ...ofParts(x)]);
 
+/// The nodes `x` is on, each with the boxes it is inside: of a line, both
+/// its ends.
+export const reach = (x) =>
+  touched(x)
+    .flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [nodeOf(target)]))
+    .filter(Boolean)
+    .flatMap(chain);
+
 /// Whether the parts of the model of `x` stand at the top of the map,
 /// where no level has to be opened to see them.
 export function atTop(x) {
@@ -100,7 +108,9 @@ export function meets(targets, at) {
 }
 
 /// What of `x` is at `at`, a target: its pairs, its settings, its
-/// mutations, and the properties those decide about.
+/// mutations, and the properties those decide about; and of a contract
+/// whose model has a part there, or that says to see it there, the
+/// properties that read the part.
 export function standing(x, at) {
   const pairs = x.pairs.filter((pair) => meets(ofPair(x, pair), at));
   const settings = x.settings.filter((one) => meets(ofSetting(x, one), at));
@@ -109,11 +119,14 @@ export function standing(x, at) {
     return box && meets([box], at);
   });
   const scenes = new Set(pairs.flatMap((pair) => pair.scenarios));
-  const properties = x.properties.filter(
+  const parts = partsAt(x, (targets) => meets(targets.filter(there), at));
+  const told = parts.length > 0 || meets(seen(x).filter(there), at);
+  const own = x.properties.filter(
     (property) =>
       pairs.some((pair) => pair.affects.some((one) => one.property === property.id)) ||
       mutations.some((one) => one.protects.some(({ id }) => id.split(".")[0] === property.id)),
   );
+  const properties = told ? propertiesAt(x, parts, own) : own;
   const broken = properties.flatMap((property) => property.scenarios.filter((scene) => scene.status === "broken" && scenes.has(scene.id)).map((scene) => ({ property, scene })));
   return {
     pairs,
@@ -123,6 +136,6 @@ export function standing(x, at) {
     broken,
     scenes,
     caught: mutations.filter((one) => resultOf(one) === "killed").length,
-    any: pairs.length + settings.length + mutations.length > 0,
+    any: told || pairs.length + settings.length + mutations.length > 0,
   };
 }
