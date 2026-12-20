@@ -1,0 +1,415 @@
+/* A part of a model, told in the column at the right: sections under
+   small heads, a card for each variable that opens and closes, a machine
+   as a figure, and what a step of the run open lights, in the color of
+   how it is lit and by an edge or a mark beside it. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .insp-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin-top: 4px;
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .insp-sec > h3,
+  .insp-sec-head > h3 {
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .insp-sec > h3 {
+    margin-bottom: 7px;
+  }
+  .insp-sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 7px;
+  }
+  .insp-sec-head > h3 {
+    margin-right: auto;
+  }
+  .insp .livestep {
+    padding: 0 8px;
+    border: 1px solid var(--l);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--l) 11%, var(--ground));
+    color: var(--l);
+    font: 600 11px var(--mono);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .insp .livestep.l-fault {
+    border-style: dashed;
+  }
+
+  .profile-list,
+  .st-cards,
+  .mut-list,
+  .prop-mini-list {
+    display: grid;
+    gap: 6px;
+  }
+  .profile-row,
+  .kv-box,
+  .fault-list > li {
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+  .profile-row-top,
+  .kv-top,
+  .fl-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .profile-row-top > span {
+    color: var(--dim);
+  }
+  .profile-row-top > b.danger {
+    color: var(--failed);
+  }
+  .ev-basis {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .ev-sub {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px dashed var(--border);
+  }
+  .ev-sub-lbl {
+    color: var(--dim);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+  .ev-ref {
+    display: block;
+    margin-top: 2px;
+    color: var(--dim);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .ev-link {
+    margin-top: 6px;
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .ev-link:hover {
+    text-decoration: underline;
+  }
+
+  .st-card {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .st-card.is-changed {
+    border-color: var(--l);
+    box-shadow: inset 3px 0 0 var(--l);
+  }
+  .st-card.is-changed.l-fault {
+    border-style: dashed;
+  }
+  .st-head {
+    width: 100%;
+    display: grid;
+    gap: 2px;
+    padding: 6px 10px;
+    text-align: left;
+  }
+  .st-head:hover {
+    background: var(--surface);
+  }
+  .st-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+  }
+  .st-chev {
+    width: 10px;
+    color: var(--dim);
+    font-size: 10px;
+  }
+  .st-name {
+    font: 600 12.5px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .st-type {
+    color: var(--dim);
+    font: 11px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .st-dot {
+    display: none;
+    width: 7px;
+    height: 7px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--l);
+    align-self: center;
+  }
+  .st-card.is-changed .st-dot {
+    display: block;
+  }
+  .st-sub {
+    padding-left: 17px;
+    color: var(--dim);
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+  }
+  .st-live-sum {
+    color: var(--foreground);
+    font-family: var(--mono);
+  }
+  .st-live-sum.is-empty {
+    color: var(--dim);
+    font-family: inherit;
+  }
+  .st-body {
+    padding: 4px 10px 9px;
+    border-top: 1px solid var(--border);
+  }
+  .st-body > * + * {
+    margin-top: 6px;
+  }
+  .st-says {
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  .fsm-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 360px;
+    margin: 0 auto;
+  }
+  .fsm-edge {
+    fill: none;
+    stroke: var(--dim);
+    stroke-width: 1.2;
+  }
+  .fsm-dot {
+    fill: var(--dim);
+  }
+  .fsm-line.is-fault .fsm-edge {
+    stroke: var(--unknown);
+    stroke-dasharray: 4 3;
+  }
+  .fsm-line.is-fault .fsm-elbl {
+    fill: var(--unknown);
+  }
+  .fsm-line.is-live .fsm-edge {
+    stroke: var(--l);
+    stroke-width: 2.4;
+  }
+  .fsm-line.is-live .fsm-dot {
+    fill: var(--l);
+  }
+  .fsm-line.is-live .fsm-elbl {
+    fill: var(--l);
+    font-weight: 700;
+  }
+  .fsm-elbl-bg {
+    fill: var(--ground);
+  }
+  .fsm-elbl {
+    fill: var(--dim);
+    font: 9.5px var(--mono);
+  }
+  .fsm-node > rect:not(.fsm-glow) {
+    fill: var(--raised);
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+  }
+  .fsm-node.is-end > rect:not(.fsm-glow) {
+    stroke-width: 2.4;
+  }
+  .fsm-node.is-at > rect:not(.fsm-glow) {
+    stroke: var(--l);
+    stroke-width: 2.2;
+  }
+  .fsm-node .nm {
+    fill: var(--foreground);
+    font: 600 11px var(--mono);
+  }
+  .fsm-glow {
+    fill: color-mix(in srgb, var(--l) 16%, transparent);
+    stroke: none;
+  }
+  .fsm-tok rect,
+  .fsm-tok circle {
+    fill: var(--l);
+  }
+  .fsm-tok text {
+    fill: var(--ground);
+    font: 700 9.5px var(--mono);
+  }
+  .fsm-list-toggle {
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .fsm-list-toggle:hover {
+    color: var(--foreground);
+  }
+  .fsm-group + .fsm-group {
+    margin-top: 6px;
+  }
+  .fsm-ghead {
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .fsm-row,
+  .mut-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    padding: 2px 6px;
+    border-left: 2px solid transparent;
+    border-radius: 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  :is(.fsm-row, .mut-row).is-live {
+    border-left-color: var(--l);
+    background: color-mix(in srgb, var(--l) 10%, var(--ground));
+  }
+  .fsm-to {
+    font: 600 11.5px var(--mono);
+    white-space: nowrap;
+  }
+  .fsm-says,
+  .mut-text {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+  .fsm-op,
+  .mut-op {
+    color: var(--dim);
+    font-size: 10.5px;
+  }
+  .f-badge {
+    padding: 0 5px;
+    border: 1px dashed var(--unknown);
+    border-radius: 4px;
+    color: var(--unknown);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .fsm-terms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: 11.5px;
+  }
+  .sv-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .sv-lbl {
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .sv-chip,
+  .live-obs-val {
+    padding: 0 7px;
+    border: 1px solid var(--l, var(--k3));
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--l, var(--k3)) 9%, var(--ground));
+    font: 11.5px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .live-obs-val {
+    display: inline-block;
+    margin-top: 5px;
+  }
+  .sv-empty {
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .mut-tag {
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    font: 600 10.5px var(--mono);
+    white-space: nowrap;
+  }
+  .mut-tag.is-fault {
+    border-style: dashed;
+    border-color: var(--unknown);
+    color: var(--unknown);
+  }
+
+  .fault-list {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+  }
+  .fault-list > li.is-live {
+    border: 1.5px dashed var(--unknown);
+    background: var(--unknown-fill);
+  }
+  .fault-list p {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .kv-box p {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .insp-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .insp-tbl td {
+    padding: 4px 8px 4px 0;
+    border-top: 1px solid var(--border);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .insp-tbl td:first-child {
+    width: 64px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .prop-row {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .prop-row:hover {
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+  .prop-row > .st {
+    color: var(--t);
+    font-weight: 700;
+  }
+  .prop-row > .t {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

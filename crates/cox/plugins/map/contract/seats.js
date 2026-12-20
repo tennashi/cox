@@ -1,11 +1,12 @@
 // Where a contract stands on the map: the nodes, the states and the lines
-// its pairs, its settings and its mutations are of. A pair says them; of
-// what says none, it is the box that owns the file, as the map's types
-// have it.
+// its pairs, its settings and its mutations are of, and those the parts
+// of its model are. A pair says them; of what says none, it is the box
+// that owns the file, as the map's types have it.
 
-import { chain, node as nodeAt, nodeIds, nodeOf, stateOf } from "../canvas.js";
+import { chain, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
+import { partsOf, structured, targetOf } from "./parts.js";
 
 // The box that owns each file of the code.
 let boxes = new Map();
@@ -57,9 +58,20 @@ function seen(x) {
     .map((hash) => node(decodeURIComponent(hash.slice(hash.indexOf(":") + 1).split("/").at(-1))));
 }
 
+// Where the parts of the model of `x` are, of those that say.
+const ofParts = (x) => partsOf(x.model).map(targetOf).filter(Boolean);
+
 /// All that `x` touches on the map, each once.
 export const touched = (x) =>
-  distinct([...x.pairs.flatMap((pair) => ofPair(x, pair)), ...x.settings.flatMap((one) => ofSetting(x, one)), ...x.mutations.map(ofMutation).filter(Boolean), ...seen(x)]);
+  distinct([...x.pairs.flatMap((pair) => ofPair(x, pair)), ...x.settings.flatMap((one) => ofSetting(x, one)), ...x.mutations.map(ofMutation).filter(Boolean), ...seen(x), ...ofParts(x)]);
+
+/// Whether the parts of the model of `x` stand at the top of the map,
+/// where no level has to be opened to see them.
+export function atTop(x) {
+  if (!structured(x)) return false;
+  const ids = distinct(ofParts(x)).flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [target.id]));
+  return ids.length > 0 && ids.every((id) => parentOf(id) === "root");
+}
 
 /// The node the contract is of: where the line it names leads, when a rule
 /// is of that, or else the one most rules are of.

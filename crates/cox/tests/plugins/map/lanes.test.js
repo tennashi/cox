@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { laidOf, laned, moveOf, observedOf, pillOf } from "../../../plugins/map/contract/lanes.js";
+import { laidOf, laned, moveOf, observedOf, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
+import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
   actors: [
@@ -27,23 +28,38 @@ const STEPS = [
 ];
 const run = (ending, steps = STEPS) => ({ is: "breaks", checker: "tlc", ending, steps });
 
+// Where a step goes, what it is and what it is called, without what only
+// the contract says of it.
+const goes = (model, step) => {
+  const { from, to, role, label } = moveOf(model, step);
+  return { from, to, role, label };
+};
+
 test("what the contract says of an action is where it goes, what it is and what it is called", () => {
-  assert.deepEqual(moveOf(MODEL, STEPS[2]), { from: "oes", to: "printer", role: "system", label: "印刷を依頼" });
-  assert.deepEqual(moveOf(MODEL, { action: "Printer::dropSilent", changes: { "Printer::jobs": "Map()" } }), { from: "printer", to: "printer", role: "fault", label: "無応答・欠落" });
+  assert.deepEqual(moveOf(MODEL, STEPS[2]), { from: "oes", to: "printer", role: "system", label: "印刷を依頼", reply: false, lost: false, boundary: null });
+  assert.deepEqual(goes(MODEL, { action: "Printer::dropSilent", changes: { "Printer::jobs": "Map()" } }), { from: "printer", to: "printer", role: "fault", label: "無応答・欠落" });
+});
+
+test("whether a step answers or never arrives, and the boundary it goes over, are as the contract says", () => {
+  const { reply, lost, boundary } = moveOf(SLIP, { action: "dropOutbound", changes: {} });
+  assert.deepEqual([reply, lost, boundary], [false, true, "oes-printers"]);
+  assert.equal(moveOf(SLIP, { action: "receiveOk", changes: {} }).reply, true);
+  assert.equal(moveOf(SLIP, { action: "tick", changes: { "AsyncBoundary::inbound": "Set()" } }).boundary, "oes-printers", "the boundary whose variable it changed");
 });
 
 test("what it leaves out is told from the variables the step changed", () => {
-  assert.deepEqual(moveOf(MODEL, STEPS[1]), { from: "oes", to: "oes", role: "system", label: null });
-  assert.deepEqual(moveOf(MODEL, STEPS[3]), { from: "printer", to: "printer", role: "external", label: null });
-  assert.deepEqual(moveOf(MODEL, STEPS[4]), { from: "oes", to: "oes", role: "bad", label: null }, "the role alone is said");
+  assert.deepEqual(goes(MODEL, STEPS[1]), { from: "oes", to: "oes", role: "system", label: null });
+  assert.deepEqual(goes(MODEL, STEPS[3]), { from: "printer", to: "printer", role: "external", label: null });
+  assert.deepEqual(goes(MODEL, STEPS[4]), { from: "oes", to: "oes", role: "bad", label: null }, "the role alone is said");
   const both = { action: "accept", changes: { "Printer::jobs": "Map(1 -> JobPending)", "Oes::slips": "Map(1 -> Printing)" } };
-  assert.deepEqual(moveOf(MODEL, both), { from: "oes", to: "printer", role: "system", label: null }, "the first and the last, in the order of the actors");
-  assert.deepEqual(moveOf(MODEL, { action: "tick", changes: { clock: "1" } }), { from: null, to: null, role: "system", label: null });
+  assert.deepEqual(goes(MODEL, both), { from: "oes", to: "printer", role: "system", label: null }, "the first and the last, in the order of the actors");
+  assert.deepEqual(goes(MODEL, { action: "tick", changes: { clock: "1" } }), { from: null, to: null, role: "system", label: null });
 });
 
-test("a person has no lane, whatever is said of an action", () => {
-  assert.deepEqual(moveOf(MODEL, { action: "press", changes: {} }), { from: "oes", to: "oes", role: "system", label: null });
-  assert.deepEqual(laidOf(MODEL, run("violation", [STEPS[0], { action: "press", changes: {} }])).lanes.map((one) => one.id), ["oes"]);
+test("a person has a lane where the contract says an action is theirs, and no other", () => {
+  assert.deepEqual(goes(MODEL, { action: "press", changes: {} }), { from: "staff", to: "oes", role: "system", label: null });
+  assert.deepEqual(laidOf(MODEL, run("violation", [STEPS[0], { action: "press", changes: {} }])).lanes.map((one) => one.id), ["staff", "oes"]);
+  assert.deepEqual(laidOf(MODEL, run("violation")).lanes.map((one) => one.id), ["oes", "printer"], "a run none of whose actions is theirs");
 });
 
 test("only the actors that take part in a run have a lane, in their order, and the first state counts for none", () => {
@@ -93,4 +109,39 @@ test("a run of a model with none of this is drawn as it was", () => {
   assert.equal(laned({ actors: [], boundaries: [], lanes: {} }, old), false);
   assert.equal(laned({}, { ...old, ending: "stuttering" }), true);
   assert.equal(laned(MODEL, old), true);
+});
+
+test("a row tells what its step calls, the break it is, the boundary it goes over and how it is lit", () => {
+  const { lanes, rows } = laidOf(SLIP, STUTTER);
+  assert.deepEqual(lanes.map((one) => one.id), ["staff", "oes", "printer"]);
+  assert.deepEqual(rows.map((one) => one.role), ["first", "external", "system", "fault", "fault"]);
+  assert.deepEqual(rows.map((one) => one.fault?.key ?? null), [null, null, null, "drop", "restart"]);
+  assert.deepEqual(rows.map((one) => one.boundary?.id ?? null), [null, null, "oes-printers", "oes-printers", null]);
+  assert.deepEqual(rows[2].calls, ["OesSlip::startPrint", "AsyncBoundary::send"]);
+  assert.deepEqual([rows[3].lost, rows[3].reply, rows[2].lost], [true, false, false]);
+  assert.deepEqual([...rows[2].changed], ["OesSlip::slips", "OesSlip::watching", "AsyncBoundary::outbound"]);
+  assert.equal(rows[2].values["OesSlip::watching"], "Set(1)");
+  assert.deepEqual(rows[0].calls, [], "the first state is no action");
+});
+
+test("a run found in a scene calls what that scene's module calls", () => {
+  assert.deepEqual(laidOf(SLIP, DOUBLE, "SlipRequeueOnRestart").rows[3].calls, ["OesSlip::restartAndRequeue"]);
+  assert.deepEqual(laidOf(SLIP, DOUBLE).rows[3].calls, ["OesSlip::restart"]);
+});
+
+test("a step between two actors with no boundary said goes over the one that joins them", () => {
+  const model = { ...SLIP, lanes: { ask: { from: "printer", to: "oes" } } };
+  const [, row] = laidOf(model, { steps: [{ action: "init" }, { action: "ask", changes: {} }] }).rows;
+  assert.equal(row.boundary.id, "oes-printers");
+});
+
+test("what is seen from outside is told as it starts, where it changed, where it breaks the property, and at the end as it stayed", () => {
+  const how = (found, n) => seenOf(SLIP, found.steps, n, laidOf(SLIP, found).ending).map((one) => [one.name, one.is, one.how]);
+  assert.deepEqual(how(STUTTER, 0), [["未解決の通知", "Set()", "init"], ["紙に出た枚数", "Map()", "init"]]);
+  assert.deepEqual(how(STUTTER, 2), [], "a step that changed nothing seen");
+  assert.deepEqual(how(STUTTER, 4), [["未解決の通知", "Set()", "quiet"], ["紙に出た枚数", "Map()", "quiet"]]);
+  assert.deepEqual(how(DOUBLE, 4), [["未解決の通知", "Set()", "quiet"], ["紙に出た枚数", "Map(1 -> 2)", "violation"]]);
+  const mid = { steps: [...DOUBLE.steps, DOUBLE.steps[0]] };
+  assert.deepEqual(seenOf(SLIP, mid.steps, 4).map((one) => one.how), ["changed"]);
+  assert.deepEqual(seenOf(SLIP, [{ action: "init" }], 0), [], "a step that tells no state");
 });

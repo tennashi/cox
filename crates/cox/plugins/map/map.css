@@ -929,3 +929,76 @@ svg .mono {
     padding: 10px 18px;
   }
 }
+
+/* The parts of the model of the contract open: a line is pressed as a
+   node is, on a path wider than it is drawn; chips beside a line and
+   over a card say what the model says of them; and the step lit of a
+   run is drawn on its cards and its line, a break dashed, never by its
+   color alone. */
+#w .wirehit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+#w .wirehit:is(:hover, :focus-visible) {
+  stroke: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+#w .wirehit[aria-pressed="true"] {
+  stroke: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+#w :is(.pchip, .glow, .traced),
+.livestep {
+  --t: var(--k3);
+}
+#w :is(.pchip, .glow, .traced).t-fault,
+.livestep.t-fault {
+  --t: var(--unknown);
+}
+#w :is(.pchip, .glow, .traced).t-bad,
+.livestep.t-bad {
+  --t: var(--failed);
+}
+#w .pchip {
+  cursor: pointer;
+}
+#w .pchip rect {
+  fill: color-mix(in srgb, var(--t) 14%, var(--ground));
+  stroke: var(--t);
+}
+#w .pchip text {
+  fill: var(--t);
+}
+#w .traced {
+  stroke: var(--t) !important;
+  stroke-width: 3;
+  stroke-dasharray: none;
+  animation: none;
+}
+#w .traced.t-fault {
+  stroke-dasharray: 7 5;
+}
+#w .glow {
+  fill: none;
+  stroke: var(--t);
+  stroke-width: 3;
+  pointer-events: none;
+}
+#w .glow.t-fault {
+  stroke-dasharray: 7 5;
+}
+.livestep {
+  padding: 1px 9px;
+  border: 1px solid var(--t);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--t) 12%, var(--ground));
+  color: var(--t);
+  font: 600 11.5px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.livestep.t-fault {
+  border-style: dashed;
+}

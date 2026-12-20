@@ -109,6 +109,13 @@ export const view = {
   drift: {},
   /// What changed in the code of each node.
   changed: {},
+  /// What the model of the contract open says beside its parts: `lines`,
+  /// each `from` a node `to` another, and `nodes`, each with the `chips`
+  /// it is given. While it is there, a line is pressed as a node is.
+  parts: null,
+  /// The step of a run lit: the `nodes` it goes between, the `line` it
+  /// goes over, the `tone` it is lit in and what it `says`.
+  trace: null,
 };
 
 /// What stands for all of a map with drivers, whoever drives, where a
@@ -501,6 +508,25 @@ function halfway(a, b) {
     y: (a.y + 3 * (a.y + a.n[1] * k) + 3 * (b.y + b.n[1] * k) + b.y) / 8,
   };
 }
+// The chips of a part of a model, in a row whose top middle is at `x`,
+// `y`; `data` says what a press of them chooses.
+const chipWide = (chip) => Math.ceil(textWidth(chip.text) * 0.7) + 14;
+const chipsWide = (chips) => chips.reduce((sum, chip) => sum + chipWide(chip), 0) + 4 * (chips.length - 1);
+function partChips(chips, x, y, data) {
+  const wide = chips.map(chipWide);
+  let left = x - chipsWide(chips) / 2;
+  return chips
+    .map((chip, n) => {
+      const at = left;
+      left += wide[n] + 4;
+      return `<g class="pchip t-${chip.tone}" ${data} transform="translate(${at},${y})"><rect width="${wide[n]}" height="18" rx="9"/><text x="${wide[n] / 2}" y="12.5" text-anchor="middle" font-size="10.5" font-weight="600">${esc(chip.text)}</text></g>`;
+    })
+    .join("");
+}
+// What the step lit is on in the level `g`: its cards, and its line.
+function tracedIn({ nodes, line, tone }, g) {
+  return { cards: new Set(nodes.map((id) => standsFor(id, g.r, g.id)).filter(Boolean)), line: line ? seatIn({ kind: "line", ...line }, g.r, g.id).line : null, tone };
+}
 // What a line from the node `x` at `a` to the node `y` at `b` says of
 // itself, as faint as the line is: a ring in its middle where its ends
 // are in different places, and at its `to` end what it does there.
@@ -680,6 +706,7 @@ function boundary(id, r, op) {
 
 const cv = document.getElementById("cv");
 const W = document.getElementById("w");
+const stepPill = document.getElementById("livestep");
 
 // How much of the drawing is in sight: on a narrow page, a drawer from
 // below is over the rest while a type is chosen.
@@ -1088,6 +1115,11 @@ export function draw() {
   const hotCards = new Set(hot.flatMap((seat) => [...seat.cards, ...seat.ends]));
   const pointed = view.hot.length > 0 && hotCards.size > 0;
   lit = new Set([...here.mark, ...hot.flatMap((seat) => seat.cards)]);
+  const traced = view.trace ? tracedIn(view.trace, here) : null;
+  stepPill.hidden = !view.trace;
+  stepPill.textContent = view.trace?.says ?? "";
+  stepPill.className = `livestep t-${view.trace?.tone ?? "normal"}`;
+  const chipsAt = new Map((view.parts?.lines ?? []).map((one) => [seatIn({ kind: "line", from: one.from, to: one.to }, here.r, here.id).line, one.chips]));
   // A function chosen lights the lines of its area alone.
   const flow = act?.to.lines;
   const isLit = (x, y) => hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && (x === view.sel || y === view.sel));
@@ -1121,11 +1153,11 @@ export function draw() {
   // What an arrangement takes to its area is as clear there as what the
   // open box's lines reach, and so are the lines of the area's own.
   const far = (n, id) => (n && !n.has(id) ? lerp(FAR, 1, act?.to.taken?.has(id) ? act.e : 0) : 1);
-  const dim = (id) => (hotCards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(far(nA, id), far(nB, id), t1) * (act ? act.rest(id) : 1));
+  const dim = (id) => (hotCards.has(id) || traced?.cards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(far(nA, id), far(nB, id), t1) * (act ? act.rest(id) : 1));
   const inA = within(gA);
   const inB = gB && within(gB);
   const wireDim = (x, y) => {
-    if (isLit(x, y)) return 1;
+    if (isLit(x, y) || traced?.line === pairKey(x, y)) return 1;
     const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? lerp(FAR, 1, act?.to.own?.has(pairKey(x, y)) ? act.e : 0) : 1);
     return away * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
   };
@@ -1138,15 +1170,32 @@ export function draw() {
   // The marks of the lines, over all of the lines: once the drawing
   // stands still, for a line that goes as the level draws it.
   const said = [];
+  // What the model says of its parts, over the cards.
+  const tags = [];
   const wire = (d, x, y, back, op = 1, ends = null) => {
     const lit = isLit(x, y);
-    const n = weights[pairKey(x, y)];
+    const key = pairKey(x, y);
+    const n = weights[key];
     const width = n ? (0.8 + (1.8 * Math.log10(n)) / Math.log10(heaviest)).toFixed(2) : 1.4;
-    const faint = n && n < 10 && !lit ? 0.35 : 1;
+    const live = traced?.line === key;
+    const faint = n && n < 10 && !lit && !live ? 0.35 : 1;
+    const head = live ? "ht" : lit ? "hl" : "h";
     o.push(
-      `<path class="${lit ? "lit" : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="${width}" opacity="${op * wireDim(x, y) * faint}" marker-end="url(#${lit ? "hl" : "h"})" ${back ? `marker-start="url(#${lit ? "hl" : "h"})"` : ""}/>`,
+      `<path class="${lit ? "lit" : ""}${live ? ` traced t-${traced.tone}` : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="${width}" opacity="${op * wireDim(x, y) * faint}" marker-end="url(#${head})" ${back ? `marker-start="url(#${head})"` : ""}/>`,
     );
     if (ends && !anim) said.push(lineMarks(x, y, ends[0], ends[1], op * wireDim(x, y) * faint));
+    if (!view.parts || anim) return;
+    const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
+    const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
+    said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`${node(x).name} と ${node(y).name} の間`, chosen)}/>`);
+    const at = ends && chipsAt.has(key) ? halfway(ends[0], ends[1]) : null;
+    if (!at) return;
+    // Under the line where they fit between its ends, or else under
+    // the cards it joins, so that they cover neither.
+    const chips = chipsAt.get(key);
+    const room = Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y) - 12;
+    const below = Math.max(...[x, y].map((id) => (g[id] ? g[id].y + g[id].h : at.y))) + 6;
+    tags.push(partChips(chips, at.x, chipsWide(chips) <= room ? at.y + 9 : below, ended));
   };
   if (t2 === 0) {
     anchors(gA.wires, rect).forEach((P, i) => {
@@ -1212,6 +1261,16 @@ export function draw() {
       o.push(card(id, g[id], t2 * dim(id), gB.parts.includes(id)));
     }
   if (act && !anim) o.push(under(here, hot, pointing));
+  if (!anim)
+    for (const { id, chips } of view.parts?.nodes ?? []) {
+      const at = standsFor(id, here.r, here.id);
+      // On the card's top edge at its right, clear of what is written
+      // over the card.
+      if (g[at]) tags.push(partChips(chips, g[at].x + g[at].w - chipsWide(chips) / 2 - 10, g[at].y - 9, `data-pick="${esc(at)}"`));
+    }
+  if (traced && !anim)
+    for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : 14}"/>`);
+  o.push(...tags);
   redrawn(o.join(""));
   const b0 = bounds(gA);
   const b1 = gB ? bounds(gB) : b0;
@@ -1227,10 +1286,17 @@ let redrawing = false;
 function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
   const [state, shut, node] = [at("state"), at("shut"), at("id") ?? at("region")];
-  return state ? { state } : shut ? { shut, node: shut } : node ? { node } : null;
+  const line = lineAt(el);
+  return state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
-function drawnOf({ state, shut, node }) {
+// The line a part of the drawing is of: the line itself, or its chips.
+function lineAt(el) {
+  const one = el.closest("[data-from][data-to]");
+  return one ? { from: one.dataset.from, to: one.dataset.to } : null;
+}
+function drawnOf({ state, shut, node, line }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
+  if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
   return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
 }
 function redrawn(html) {
@@ -1441,6 +1507,13 @@ function press(state, on) {
   view.sel = !state && on && on !== view.sel ? on : null;
   render();
 }
+// Chooses the line pressed, or lets go of it as it was.
+function pressLine(line) {
+  const on = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === pairKey(line.from, line.to);
+  view.sel = null;
+  view.at = on ? null : { kind: "line", ...line };
+  render();
+}
 // A press chooses a box, which lights its lines; its corner's mark, or a
 // second press, opens it, and the mark on the corner of a box's edge
 // closes it. A drag moves the drawing; two fingers, as on a
@@ -1467,7 +1540,8 @@ cv.addEventListener("pointerdown", (e) => {
     cx: cam.x,
     cy: cam.y,
     moved: 0,
-    on: e.target.closest(".obj")?.dataset.id,
+    on: e.target.closest(".obj")?.dataset.id ?? e.target.closest("[data-pick]")?.dataset.pick,
+    line: lineAt(e.target),
     open: e.target.closest("[data-open]")?.dataset.open,
     shut: e.target.closest("[data-shut]")?.dataset.shut,
     state: e.target.closest("[data-state]")?.dataset.state,
@@ -1512,6 +1586,7 @@ addEventListener("pointerup", (e) => {
   if (drag && drag.moved <= 4 && !anim) {
     if (drag.open) open(drag.open);
     else if (drag.shut) close(drag.shut);
+    else if (drag.line) pressLine(drag.line);
     // The ground of a box opened chooses that box.
     else press(drag.state, drag.on ?? drag.region);
   }
@@ -1567,6 +1642,7 @@ cv.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (held.shut) close(held.shut);
   else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
+  else if (held.line) pressLine(held.line);
   else press(held.state, held.node);
 });
 // Moves the drawing so that `el` is in sight.
