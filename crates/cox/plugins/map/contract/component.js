@@ -12,6 +12,7 @@ import { row as fold } from "../plain/folds.js";
 import { place } from "./chips.js";
 import { coded } from "./figure.js";
 import { resultOf } from "./model.js";
+import { partsAlone } from "./parts.js";
 import { property, unitsOf } from "./proof.js";
 import { keyOf, ofMutation, standing, within } from "./seats.js";
 import { row as settingRow } from "./settings.js";
@@ -123,6 +124,23 @@ function sums(x, all, id) {
   );
 }
 
+// A contract told by the parts of its model alone, which has no pairs of
+// model and code to count in a box or to try a property by: the
+// properties told here, each as it stands.
+const brief = (x, open, at) =>
+  card(
+    x,
+    open,
+    h("h4", "守りたい性質 ", h("small", `${at.properties.length} 件`)),
+    h(
+      "ul.plist",
+      at.properties.map((one) => {
+        const is = statusOf(one.status);
+        return h("li", { "data-property": one.id }, h(`span.res.t-${is.tone}`, h("i", is.glyph)), h("span", h("span", ...coded(one.says)), h(`small.t-${is.tone}`, is.word)));
+      }),
+    ),
+  );
+
 // A box that does not open, under the contract `x`.
 function leaf(x, open, at) {
   return card(x, open, h("h4", "関わる性質 ", h("small", `${at.properties.length} 件`)), at.properties.length ? at.properties.map((one) => property(x, one, at)) : h("p.dim", "なし"));
@@ -165,7 +183,10 @@ function head(target, close) {
 export function draw(target, x, all, { open, close }) {
   const box = target.kind === "node" && composed(target.id) ? target.id : null;
   const there = all.map((one) => ({ x: one, at: standing(one, target) })).filter(({ at }) => at.any);
-  const of = ({ x: one, at }) => (box ? composite(one, open, box, kidsOf(one, box)) : leaf(one, open, at));
+  const of = ({ x: one, at }) => (partsAlone(one) ? brief(one, open, at) : box ? composite(one, open, box, kidsOf(one, box)) : leaf(one, open, at));
+  // The numbers of a box count pairs and what was tried of them.
+  const counted = there.filter((one) => !partsAlone(one.x)).map((one) => one.x);
+  const summed = box && (x ? !partsAlone(x) : counted.length > 0 || !there.length);
   const mine = x && there.find((one) => one.x.name === x.name);
   const others = there.filter((one) => one !== mine);
   const drift = target.kind === "node" ? driftIn(target.id) : 0;
@@ -174,7 +195,7 @@ export function draw(target, x, all, { open, close }) {
     head(target, close),
     h(
       "div.body",
-      box ? sums(x, there.map((one) => one.x), box) : null,
+      summed ? sums(x, counted, box) : null,
       mine && !box ? rested(x, mine.at) : null,
       mine ? of(mine) : x ? h("p.dim", "この契約には関わりません") : null,
       mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "前提・設定"), h("small", `${mine.at.settings.length} 件`)], mine.at.settings.map((one) => settingRow(x, one))) : null,

@@ -1,7 +1,9 @@
 // What stands over the map or beside it, as the hash says: the list of
 // the contracts, a contract, or a trace. This file has them read, opens
 // the lower pane for them, has the map show what the contract open is on,
-// and the column at the right tell of what is chosen. Of a contract whose
+// and the column at the right tell of what is chosen, or with nothing
+// chosen, list the contracts of whoever starts the slice drawn, or those
+// asked for on a driver's card or on the project's. Of a contract whose
 // model names its parts, the map, the run open under it and the part
 // told at the right are one picture: the step lit in the run is lit in
 // all three.
@@ -27,7 +29,7 @@ import * as drift from "./drift.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
 import * as trace from "./plain/trace.js";
-import { keepsWhole as keepsWholeAt } from "./pick.js";
+import { EVERYTHING, byDriver, contractsOf, keepsWhole as keepsWholeAt, listOf, tally } from "./pick.js";
 import { LIST, hashOf, parsed, settle } from "./place.js";
 import * as states from "./states.js";
 import { narrow, onTurn } from "./wide.js";
@@ -36,7 +38,6 @@ const EVERY = 4000;
 const at = (id) => document.getElementById(id);
 const main = at("main");
 const below = at("below");
-const button = at("ctb");
 const said = at("said");
 const lowbar = at("lowbar");
 const PLAIN = { contract: plain, trace };
@@ -47,13 +48,20 @@ let place = parsed(location.hash);
 let told = null;
 let x = null;
 // The contracts read, to say on the map and in the column where each
-// stands.
+// stands, the name each is listed by, and the nodes each is on.
 let all = [];
+let names = [];
+let reach = new Map();
 let listed = null;
 // Whether the cards a contract is on stay where they are.
 let stays = false;
-// Whether the list of the contracts was asked for beside what is open.
-let beside = false;
+// Whose contracts the column lists (see `listOf` of pick.js): `driver`,
+// whose slice of the map is drawn, as it was before anything stood over
+// the map; `picked`, whose were asked for on the map; and `shut`, the
+// slice whose list was taken away.
+let driver = null;
+let picked = null;
+let shut = null;
 // Whether the map is yet to go where the address of the contract says.
 let leading = false;
 
@@ -62,6 +70,16 @@ let map = { hash: () => "#", whole: () => {}, there: false };
 /// Takes what of the map is app.js's: `hash`, where the map is, and
 /// `whole`, which has all of it drawn.
 export const join = (of) => (map = { ...map, ...of });
+/// Takes whose slice of the map is drawn, as it is read for drawing. All
+/// of it drawn under a contract is no slice chosen: the one before stays.
+export function driven(who) {
+  if (!keepsWhole() && who !== driver) {
+    driver = who;
+    picked = shut = null;
+  }
+  // The boxes a node is inside of are those of what is drawn.
+  marks();
+}
 
 const close = () => {
   location.hash = map.hash();
@@ -255,8 +273,41 @@ function unlisted() {
 }
 /// Takes the list of the contracts out of the column, for another.
 export function unlist() {
-  beside = false;
+  picked = null;
   if (place?.view === "list" && !main.classList.contains("nomap")) close();
+}
+const contracts = () => listed?.contracts ?? [];
+// Whose contracts are listed with `asked` for on the map and the list of
+// the slice `closed`.
+const whose = (asked, closed) =>
+  listOf({ picked: asked, place, open: Boolean(x), driver, shut: closed, narrow: narrow(), count: (who) => contractsOf(contracts(), who, reach).length });
+// Whose list the column has: none while it tells of what is chosen, or
+// has the drift or the states.
+const listing = () => (!elsewhere() && !chosen() ? whose(picked, shut) : null);
+// Whether the list of `who` is one to take away: with no map the list
+// stands in place of it, and beside what is not read on the map it says
+// what else there is.
+const closes = (who) => !main.classList.contains("nomap") && (place?.view === "list" || whose(null, driver) !== who);
+function shutList() {
+  picked = null;
+  shut = driver;
+  if (place?.view === "list" && !main.classList.contains("nomap")) return close();
+  side();
+}
+// The list of the contracts of `who`. All of them are listed under who
+// starts each; a driver's own can be widened to all.
+function listFor(who) {
+  const every = who === EVERYTHING;
+  const mine = contractsOf(contracts(), who, reach);
+  const drivers = canvas.drivers().map((id) => ({ id, name: canvas.node(id).name }));
+  const said = every
+    ? { title: "Contracts", count: mine.length, groups: byDriver(mine, drivers, reach), traces: listed.traces }
+    : { title: `${canvas.node(who).name} の契約`, count: mine.length, groups: [{ name: null, contracts: mine }] };
+  const widen = () => {
+    picked = EVERYTHING;
+    side();
+  };
+  return list.draw(said, place?.name, { widen: every ? null : widen, close: closes(who) ? shutList : null });
 }
 // What is told at the right of the part of the map chosen, or of the
 // contract open.
@@ -265,27 +316,23 @@ function side() {
   const target = chosen();
   // What is chosen is told in place of a list.
   if (target) {
-    beside = false;
+    picked = null;
     if (unlisted()) canvas.draw();
   }
   const other = elsewhere();
-  const contracts = all.filter(Boolean);
+  const read = all.filter(Boolean);
   const typed = target?.kind === "node" && canvas.node(target.id).kind === "type";
-  // Beside what is drawn as it always was, which tells of itself in its
-  // own place, the list says what else there is.
-  const asked = beside || place?.view === "list";
-  const listing = Boolean(place) && !other && !target && (asked || (!x && !narrow()));
-  at("ls").classList.toggle("on", listing);
-  button.classList.toggle("on", listing);
-  if (listing && listed) fill(at("ls"), list.draw(listed, place.name, asked && !main.classList.contains("nomap") ? shut : null));
+  const who = listing();
+  at("ls").classList.toggle("on", Boolean(who));
+  if (who && listed) fill(at("ls"), listFor(who));
   // A part of the model is told as the model has it, and with nothing
   // chosen, the first of them.
-  const part = !x || !parts.structured(x) || other || listing ? null : target ? parts.partAt(x.model, target, canvas.chain) : narrow() ? null : parts.firstOf(x.model);
+  const part = !x || !parts.structured(x) || other || who ? null : target ? parts.partAt(x.model, target, canvas.chain) : narrow() ? null : parts.firstOf(x.model);
   let body = null;
-  if (other || listing) body = null;
+  if (other || who) body = null;
   else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : null, toProperty });
-  else if (target && !(typed && !component.told(target, contracts)))
-    body = component.draw(target, x, contracts, {
+  else if (target && !(typed && !component.told(target, read)))
+    body = component.draw(target, x, read, {
       open: openContract,
       close: letGo,
     });
@@ -303,12 +350,21 @@ function fill(pane, body) {
   pane.replaceChildren(...body.flat(9).filter(Boolean));
   refocus();
 }
-// Closes the list of the contracts that was asked for.
-function shut() {
-  if (!beside) return close();
-  beside = false;
-  side();
-}
+// The count of contracts pressed on the card of `id` lists them, the
+// project's card all of them, and pressed again takes the list away.
+// Over a contract open, the list is of the map alone again.
+canvas.onContracts((id) => {
+  const who = id === canvas.center() ? EVERYTHING : id;
+  const on = listing() === who;
+  unlisted();
+  canvas.view.sel = canvas.view.at = null;
+  if (on) {
+    picked = null;
+    shut = driver;
+  } else picked = who;
+  if (x || (on && place?.view === "list" && closes(who))) close();
+  canvas.render();
+});
 
 // Leads to `property` in the table of what was verified.
 function toProperty(property) {
@@ -430,43 +486,41 @@ export const onTitle = (hook) => (crumb = hook);
 /// The title of what is open over the map, if something is.
 export const title = () => (place && place.view !== "list" ? (told?.[place.view]?.title ?? place.name) : null);
 
-// What the list says: on its button, on the map, and with no map, in
-// place of it.
+// What the list says: on the map, and with no map, in place of it.
 function drawList() {
-  const { any, broken, says } = list.summary(listed);
-  button.hidden = !any;
-  button.textContent = says;
-  button.classList.toggle("bad", broken);
+  marks();
+  canvas.draw();
   bare();
   side();
 }
 function bare() {
-  const none = map.none && list.summary(listed ?? {}).any;
+  const none = map.none && list.any(listed ?? {});
   main.classList.toggle("nomap", Boolean(none));
   if (none && !place) history.replaceState(null, "", LIST);
   if (none && !place) go();
 }
 
-// How many contracts broken each part of the map has a part in.
+// How many contracts each part of the map has a part in, and how many of
+// them broken. The project has a part in all that are listed, those
+// that do not read and those on nothing of the map too.
 function marks() {
-  const counts = {};
-  for (const one of all) {
-    if (!one || !one.properties.some(({ status }) => status === "broken")) continue;
-    const ids = new Set(seats.touched(one).map(canvas.nodeOf).filter(Boolean).flatMap(canvas.chain));
-    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
-  }
-  canvas.view.broken = counts;
+  const read = all.flatMap((one, n) => (one ? [{ name: names[n], ids: seats.reach(one), broken: one.properties.some(({ status }) => status === "broken") }] : []));
+  reach = new Map(read.map(({ name, ids }) => [name, new Set(ids)]));
+  const counts = tally(read);
+  if (map.there && contracts().length) counts[canvas.center()] = { total: contracts().length, broken: contracts().filter(list.isBroken).length };
+  canvas.view.contracts = counts;
 }
 
 // Reads every contract that the list has, as the list changes.
 async function readAll() {
-  const names = (listed.contracts ?? []).filter((one) => one.state === "reads").map((one) => one.name);
+  const asked = contracts().filter((one) => one.state === "reads").map((one) => one.name);
   const next = [];
-  for (const name of names) {
+  for (const name of asked) {
     const { json } = await reader.read({ view: "contract", name });
     next.push(json.state === "drawn" ? model.read(json) : null);
   }
   all = next;
+  names = asked;
   marks();
   canvas.draw();
   side();
@@ -502,7 +556,9 @@ export function go() {
   const next = parsed(location.hash);
   const same = next && place && next.view === place.view && next.name === place.name;
   place = next;
-  beside = false;
+  // The list's own address is of all the contracts, whosever were asked
+  // for before.
+  if (next?.view === "list") picked = null;
   if (next && unlisted()) canvas.draw();
   if (!next) {
     cleared();
@@ -555,8 +611,8 @@ canvas.onEscape((event) => {
     canvas.render();
     return true;
   }
-  if (beside) {
-    shut();
+  if (listing() && closes(listing())) {
+    shutList();
     return true;
   }
   if (x && (now.pair || now.setting) && (!chosen() || pinnedThere())) {
@@ -578,13 +634,6 @@ addEventListener("keydown", (event) => {
   if (place?.view === "trace" && told?.state === "drawn") trace.key(event);
 });
 
-button.addEventListener("click", () => {
-  if (button.classList.contains("on") && (beside || place.view === "list")) return shut();
-  unlisted();
-  if (place && (x || narrow())) beside = true;
-  else if (place?.view !== "list") location.hash = LIST;
-  letGo();
-});
 at("lowclose").addEventListener("click", close);
 for (const one of document.querySelectorAll("[data-stays]"))
   one.addEventListener("click", () => {

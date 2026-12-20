@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, keepsWhole, sameLine, sliceAt } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractsOf, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -35,4 +35,69 @@ test("a press on the line chosen is on it only the same way: the line back betwe
   assert.equal(sameLine(chosen, { from: "channels", to: "oes" }), false);
   assert.equal(sameLine({ kind: "state", id: "oes" }, { from: "oes", to: "channels" }), false);
   assert.equal(sameLine(null, { from: "oes", to: "channels" }), false);
+});
+
+const LISTED = [{ name: "print-slip" }, { name: "handy-order" }, { name: "boot" }, { name: "does-not-read" }];
+const REACH = new Map([
+  ["print-slip", new Set(["staff", "oes", "printers"])],
+  ["handy-order", new Set(["staff", "customer", "oes"])],
+  ["boot", new Set(["oes"])],
+]);
+const names = (contracts) => contracts.map((one) => one.name);
+
+test("each node counts the contracts it has a part in once, and those of them that are broken", () => {
+  const counts = tally([
+    { ids: ["staff", "oes", "oes"], broken: true },
+    { ids: ["staff", "customer"], broken: false },
+    { ids: [], broken: true },
+  ]);
+  assert.deepEqual(counts, { staff: { total: 2, broken: 1 }, oes: { total: 1, broken: 1 }, customer: { total: 1, broken: 0 } });
+  assert.deepEqual(tally([]), {});
+});
+
+test("a driver's contracts are those on it, and everything is all of them, what does not read too", () => {
+  assert.deepEqual(names(contractsOf(LISTED, "staff", REACH)), ["print-slip", "handy-order"]);
+  assert.deepEqual(names(contractsOf(LISTED, "developer", REACH)), []);
+  assert.deepEqual(names(contractsOf(LISTED, EVERYTHING, REACH)), ["print-slip", "handy-order", "boot", "does-not-read"]);
+});
+
+test("all the contracts are listed under each driver that starts some, then those on no driver; with no drivers, as one list", () => {
+  const drivers = [{ id: "staff", name: "Store Staff" }, { id: "developer", name: "Developer" }, { id: "customer", name: "Customer" }];
+  assert.deepEqual(
+    byDriver(LISTED, drivers, REACH).map((group) => [group.id, group.name, names(group.contracts)]),
+    [
+      ["staff", "Store Staff", ["print-slip", "handy-order"]],
+      ["customer", "Customer", ["handy-order"]],
+      [null, "その他", ["boot", "does-not-read"]],
+    ],
+  );
+  assert.deepEqual(byDriver(LISTED.slice(0, 2), drivers.slice(0, 1), REACH).map((group) => group.id), ["staff"], "with none left over, no group of the rest");
+  assert.deepEqual(byDriver(LISTED, [], REACH), [{ id: null, name: null, contracts: LISTED }]);
+});
+
+const COUNTS = { staff: 2, developer: 0, [EVERYTHING]: 4 };
+const asked = (over) => listOf({ picked: null, place: null, open: false, driver: null, shut: null, narrow: false, count: (who) => COUNTS[who] ?? 0, ...over });
+
+test("a driver's slice lists that driver's contracts by itself, on a wide page, while it has some and its list was not shut", () => {
+  assert.equal(asked({ driver: "staff" }), "staff");
+  assert.equal(asked({ driver: EVERYTHING }), EVERYTHING);
+  assert.equal(asked({ driver: "developer" }), null, "a driver with no contract opens no list");
+  assert.equal(asked({ driver: "staff", narrow: true }), null);
+  assert.equal(asked({ driver: "staff", shut: "staff" }), null);
+  assert.equal(asked({ driver: "staff", shut: EVERYTHING }), "staff", "another slice's list shut is not this one's");
+  assert.equal(asked({}), null, "the drivers alone list nothing until one is asked for");
+});
+
+test("what is asked for on the map is listed whatever the slice and the width, but not beside a contract open on the map", () => {
+  assert.equal(asked({ picked: "staff" }), "staff");
+  assert.equal(asked({ picked: EVERYTHING, driver: "staff", shut: "staff", narrow: true }), EVERYTHING);
+  assert.equal(asked({ picked: "staff", open: true, place: { view: "contract" } }), null);
+  assert.equal(asked({ driver: "staff", open: true, place: { view: "contract" } }), null);
+});
+
+test("the list's own address lists all the contracts, and so does a wide page beside what is not read on the map", () => {
+  assert.equal(asked({ place: { view: "list" }, narrow: true }), EVERYTHING);
+  assert.equal(asked({ place: { view: "trace" } }), EVERYTHING);
+  assert.equal(asked({ place: { view: "trace" }, narrow: true }), null);
+  assert.equal(asked({ place: { view: "trace" }, picked: "staff", narrow: true }), "staff");
 });

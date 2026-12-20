@@ -272,6 +272,14 @@
   }
 
   /* The list. */
+  .widen {
+    flex: none;
+    font-size: 12.5px;
+    color: var(--accent);
+  }
+  .widen:hover {
+    text-decoration: underline;
+  }
   .cons {
     display: grid;
     gap: 6px;

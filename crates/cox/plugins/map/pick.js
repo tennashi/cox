@@ -1,6 +1,6 @@
 // What of the map is drawn and chosen, as rules apart from the page: whose
 // slice of a map with drivers is drawn while something stands over it,
-// and which line a press is on.
+// which line a press is on, and whose contracts the column lists.
 
 /// All of a map with drivers, whoever starts it, in place of a driver's id.
 export const EVERYTHING = "*";
@@ -25,3 +25,46 @@ export function sliceAt(at, { driver, drivers, whole }) {
 /// Whether the line pressed, `line`, is the one chosen, `at`: the same
 /// way too, since two boxes may have a line each way, each its own.
 export const sameLine = (at, line) => at?.kind === "line" && at.from === line.from && at.to === line.to;
+
+/// How many of `contracts` each node has a part in, and how many of
+/// those are broken: each contract says the `ids` of the nodes it is on,
+/// and whether it is `broken`.
+export function tally(contracts) {
+  const counts = {};
+  for (const { ids, broken } of contracts)
+    for (const id of new Set(ids)) {
+      const at = (counts[id] ??= { total: 0, broken: 0 });
+      at.total += 1;
+      if (broken) at.broken += 1;
+    }
+  return counts;
+}
+
+/// Of `contracts`, those `who` starts: each that `reach`, the nodes a
+/// contract is on by its name, has on that driver; and all of them for
+/// `EVERYTHING`, those that do not read and those on no driver too.
+export const contractsOf = (contracts, who, reach) => (who === EVERYTHING ? contracts : contracts.filter((one) => reach.get(one.name)?.has(who)));
+
+/// `contracts` under each of the `drivers` that starts some, a contract
+/// under every driver it is on, and last those on none; of a map with no
+/// drivers, all of them under no name.
+export function byDriver(contracts, drivers, reach) {
+  if (!drivers.length) return [{ id: null, name: null, contracts }];
+  const groups = drivers.map(({ id, name }) => ({ id, name, contracts: contractsOf(contracts, id, reach) })).filter((group) => group.contracts.length);
+  const rest = contracts.filter((one) => !drivers.some(({ id }) => reach.get(one.name)?.has(id)));
+  return rest.length ? [...groups, { id: null, name: "その他", contracts: rest }] : groups;
+}
+
+/// Whose contracts the column lists, a driver's or `EVERYTHING`, or null
+/// for no list. Beside a contract `open` on the map there is none. Else
+/// it is `picked`, what was asked for on the map; else, with something
+/// at `place` over the map, all of them, where the page is wide or the
+/// place is the list itself; else those of `driver`, whose slice is
+/// drawn, where the page is wide, that slice's list was not `shut`, and
+/// `count` says the driver has any.
+export function listOf({ picked, place, open, driver, shut, narrow, count }) {
+  if (open) return null;
+  if (picked) return picked;
+  if (place) return place.view === "list" || !narrow ? EVERYTHING : null;
+  return driver && !narrow && shut !== driver && count(driver) > 0 ? driver : null;
+}

@@ -1,5 +1,6 @@
-// The contracts of the project, each with what of its evidence needs
-// attention, and under them the traces that are no run of one; and what
+// The contracts of the project, or those one driver starts, each with
+// what of its evidence needs attention, and under all of them the traces
+// that are no run of one; and what
 // stands in for what is not drawn: the problems of a file that does not
 // read, the names there are, or that coxd does not answer.
 
@@ -23,14 +24,11 @@ const need = ({ kind, count }) => {
   const is = NEEDS[kind] ?? { tone: "part", glyph: "!", word: kind };
   return h(`span.res.t-${is.tone}`, h("i", is.glyph), ` ${is.word} ${count}`);
 };
-const isBroken = (one) => (one.needs ?? []).some(({ kind }) => kind === "broken");
+/// Whether coxd counts the contract `one` of the list as broken.
+export const isBroken = (one) => (one.needs ?? []).some(({ kind }) => kind === "broken");
 
-/// What the bar's button says of the list, and whether a contract of it
-/// is broken.
-export function summary({ contracts = [], traces = [] }) {
-  const broken = contracts.filter(isBroken).length;
-  return { any: contracts.length + traces.length > 0, broken: broken > 0, says: `Contracts ${contracts.length}${broken ? ` · ${broken} 件違反` : ""}` };
-}
+/// Whether the list has anything.
+export const any = ({ contracts = [], traces = [] }) => contracts.length + traces.length > 0;
 
 function item(one, open) {
   const on = open === one.name;
@@ -60,13 +58,27 @@ function single(one) {
   );
 }
 
-/// The list, with the contract `open` marked.
-export function draw({ contracts = [], traces = [] }, open, close) {
+/// A list titled `title` of `count` contracts in `groups`, each with a
+/// `name`, or none, and its `contracts`, and under them the `traces`,
+/// with the contract `open` marked; `widen`, if given, lists all the
+/// contracts in its place, and `close`, if given, takes it away.
+export function draw({ title, count, groups, traces = [] }, open, { widen = null, close = null } = {}) {
+  const group = ({ name, contracts }) => [name ? h("h3", `${name} `, h("small", `${contracts.length} 件`)) : null, h("nav.cons", contracts.map((one) => item(one, open)))];
   return [
-    h("div.hd", h("div.ttl", h("b", "Contracts"), h("small", `${contracts.length} 件`), h("span.grow"), close ? h("button.close", { "aria-label": "一覧を閉じる", onclick: close }, "×") : null)),
+    h(
+      "div.hd",
+      h(
+        "div.ttl",
+        h("b", title),
+        h("small", `${count} 件`),
+        h("span.grow"),
+        widen ? h("button.link.widen", { onclick: widen }, "すべて見る") : null,
+        close ? h("button.close", { "aria-label": "一覧を閉じる", onclick: close }, "×") : null,
+      ),
+    ),
     h(
       "div.body",
-      contracts.length ? h("nav.cons", contracts.map((one) => item(one, open))) : h("p.dim", "契約はまだありません。契約はプロジェクトの ", h("code", "contracts"), " のフォルダーです。エージェントは ", h("code", "show_contract"), " で表示できます。"),
+      count ? groups.map(group) : h("p.dim", "契約はまだありません。契約はプロジェクトの ", h("code", "contracts"), " のフォルダーです。エージェントは ", h("code", "show_contract"), " で表示できます。"),
       traces.length ? [h("h3", "単発トレース ", h("small", `${traces.length} 件`)), h("nav.cons", traces.map(single))] : null,
     ),
   ];

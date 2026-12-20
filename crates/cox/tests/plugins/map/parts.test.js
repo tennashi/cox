@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsOf, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
 import { MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -111,4 +111,30 @@ test("a contract of the top has the map go back to the top, and another has the 
   assert.equal(levelFor(false, 1, "oes"), "oes");
   assert.equal(levelFor(false, 1, null), null, "a project that cannot be opened");
   assert.equal(levelFor(false, 2, "oes"), null, "the level the human opened stays");
+});
+
+test("a part of the model is at its node, and a boundary at its line and at each box it is between", () => {
+  const key = (target) => (target.kind === "line" ? `${target.from}>${target.to}` : target.id);
+  const at = (...keys) => partsAt(X, (targets) => targets.some((target) => keys.includes(key(target)))).map((one) => one.id);
+  assert.deepEqual(at("printers"), ["oes-printers", "printer"]);
+  assert.deepEqual(at("oes>printers"), ["oes-printers"]);
+  assert.deepEqual(at("staff"), ["staff"]);
+  assert.deepEqual(at("kitchen"), []);
+});
+
+test("where parts of the model are, the properties that read them are told, beside those told there already; all of them where none names a part", () => {
+  const reads = (part) => X.properties.filter((one) => (one.reads_parts ?? []).includes(part));
+  assert.ok(reads("oes-printers").length > 0 && reads("oes-printers").length < X.properties.length, "the fixture has properties that read the boundary and some that do not");
+  assert.deepEqual(propertiesAt(X, [part("oes-printers")]), reads("oes-printers"));
+  const other = X.properties.find((one) => !reads("oes-printers").includes(one));
+  assert.deepEqual(propertiesAt(X, [part("oes-printers")], [other]), X.properties.filter((one) => one === other || reads("oes-printers").includes(one)));
+  const unsaid = { ...X, properties: [{ id: "a" }, { id: "b" }] };
+  assert.deepEqual(propertiesAt(unsaid, [part("oes")]), unsaid.properties);
+  assert.deepEqual(propertiesAt(X, []), X.properties, "seen there with no part of the model, the contract's properties are told");
+});
+
+test("a contract of parts alone has a model that names its parts and no pairs of model and code", () => {
+  assert.equal(partsAlone({ ...X, pairs: [] }), true);
+  assert.equal(partsAlone({ ...X, pairs: [{ id: "p" }] }), false);
+  assert.equal(partsAlone({ ...EMPTY, pairs: [] }), false);
 });
