@@ -145,3 +145,10 @@ test("what is seen from outside is told as it starts, where it changed, where it
   assert.deepEqual(seenOf(SLIP, mid.steps, 4).map((one) => one.how), ["changed"]);
   assert.deepEqual(seenOf(SLIP, [{ action: "init" }], 0), [], "a step that tells no state");
 });
+
+test("a variable two actors are observed by is seen once, as the first of them names it", () => {
+  const twice = { ...MODEL, actors: [...MODEL.actors, { id: "kitchen", name: "Kitchen", role: "person", observes: [{ name: "厨房で見た紙", var: "Printer::paper" }, { name: "伝票", var: "Oes::slips" }] }] };
+  assert.deepEqual(observedOf(twice, STEPS[3]), [{ name: "紙に出た枚数", is: "Map(1 -> 1)" }, { name: "伝票", is: "Map()" }]);
+  assert.deepEqual(seenOf(twice, STEPS, 0).map((one) => [one.name, one.var]), [["紙に出た枚数", "Printer::paper"], ["伝票", "Oes::slips"]]);
+  assert.deepEqual(seenOf(twice, STEPS, 3).map((one) => one.name), ["紙に出た枚数"]);
+});

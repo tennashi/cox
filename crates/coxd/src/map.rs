@@ -101,6 +101,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "map.css",
     "over.js",
     "page.css",
+    "pick.js",
     "place.js",
     "plugin.json",
     "split.js",

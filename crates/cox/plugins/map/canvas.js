@@ -35,8 +35,9 @@
 // A contract open has the cards it touches in an area of their own, over
 // all of the level (see area.js), or where they stand, the rest faint.
 
-import { faintBeside, pulled } from "./area.js";
+import { faintBeside, pulled, tiedTo } from "./area.js";
 import { ICON } from "./icons.js";
+import { EVERYTHING, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
 
 // Sizes: an outside node's card, a part's or a type's card, whatever
@@ -120,7 +121,7 @@ export const view = {
 
 /// What stands for all of a map with drivers, whoever drives, where a
 /// driver's id would.
-export const EVERYTHING = "*";
+export { EVERYTHING };
 
 let nodes = {};
 // Whether the drivers alone are drawn, and the nodes the slice drawn
@@ -1122,7 +1123,8 @@ export function draw() {
   const chipsAt = new Map((view.parts?.lines ?? []).map((one) => [seatIn({ kind: "line", from: one.from, to: one.to }, here.r, here.id).line, one.chips]));
   // A function chosen lights the lines of its area alone.
   const flow = act?.to.lines;
-  const isLit = (x, y) => hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && (x === view.sel || y === view.sel));
+  const tied = tiedTo(act?.to, view.sel);
+  const isLit = (x, y) => hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && tied(x, y));
   const edgesOf = (gg, f) => (gg ? { ...gg.frames, ...(gg.box ? { [f]: gg.box } : {}) } : {});
   const bA = edgesOf(gA, a);
   const bB = edgesOf(gB, b);
@@ -1147,7 +1149,7 @@ export function draw() {
   const nA = near(gA);
   const nB = near(gB);
   const wires = here.wires;
-  const ofChosen = view.sel && !flow ? wires.filter(([x, y]) => x === view.sel || y === view.sel).flat() : [];
+  const ofChosen = view.sel && !flow ? wires.filter(([x, y]) => tied(x, y)).flat() : [];
   const litNodes = new Set([...lit, ...(view.sel ? [view.sel, ...ofChosen] : [])]);
   const away = pointed ? 0.45 : 1;
   // What an arrangement takes to its area is as clear there as what the
@@ -1509,7 +1511,7 @@ function press(state, on) {
 }
 // Chooses the line pressed, or lets go of it as it was.
 function pressLine(line) {
-  const on = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === pairKey(line.from, line.to);
+  const on = sameLine(view.at, line);
   view.sel = null;
   view.at = on ? null : { kind: "line", ...line };
   render();

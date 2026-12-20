@@ -38,14 +38,22 @@ export function moveOf(model, step) {
   return { from: from ?? null, to, role: said.role ?? (outside ? "external" : "system"), label: said.label ?? null, reply: Boolean(said.reply), lost: Boolean(said.lost), boundary: over?.id ?? null };
 }
 
+// What the actors are observed by that is a variable: each variable
+// once, as the first of them names it.
+function observes(model) {
+  const told = new Set();
+  return (model.actors ?? [])
+    .flatMap((one) => one.observes ?? [])
+    .filter((one) => one.var && !told.has(one.var) && told.add(one.var));
+}
+
 /// What is seen from outside after `step`: of each thing an actor is
 /// observed by that is a variable, its value, where the step tells its
 /// state.
 export function observedOf(model, step) {
   const state = step.state ?? {};
-  return (model.actors ?? [])
-    .flatMap((one) => one.observes ?? [])
-    .filter((one) => one.var && (one.var in state || bare(one.var) in state))
+  return observes(model)
+    .filter((one) => one.var in state || bare(one.var) in state)
     .map((one) => ({ name: one.name, is: state[one.var] ?? state[bare(one.var)] }));
 }
 
@@ -65,9 +73,8 @@ const valueIn = (state, name) => state?.[name] ?? state?.[bare(name)];
 /// `violation`; and at the last step what stayed as it was too, `quiet`.
 export function seenOf(model, steps, n, ending = null) {
   const last = n === steps.length - 1;
-  return (model.actors ?? [])
-    .flatMap((one) => one.observes ?? [])
-    .filter((one) => one.var && valueIn(steps[n].state, one.var) !== undefined)
+  return observes(model)
+    .filter((one) => valueIn(steps[n].state, one.var) !== undefined)
     .map((one) => {
       const is = valueIn(steps[n].state, one.var);
       const moved = n > 0 && is !== valueIn(steps[n - 1].state, one.var);

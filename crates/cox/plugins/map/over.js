@@ -27,6 +27,7 @@ import * as drift from "./drift.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
 import * as trace from "./plain/trace.js";
+import { keepsWhole as keepsWholeAt } from "./pick.js";
 import { LIST, hashOf, parsed, settle } from "./place.js";
 import * as states from "./states.js";
 import { narrow, onTurn } from "./wide.js";
@@ -419,8 +420,12 @@ function cleared() {
   crumb();
 }
 
+/// Whether all of the map is to stay drawn, whoever starts it: while a
+/// contract or a trace is open over it, read or not yet.
+export const keepsWhole = () => keepsWholeAt(place);
+
 let crumb = () => {};
-/// Has `hook` draw the bar anew, as what is open changes.
+/// Has `hook` draw the bars anew, as what is open changes.
 export const onTitle = (hook) => (crumb = hook);
 /// The title of what is open over the map, if something is.
 export const title = () => (place && place.view !== "list" ? (told?.[place.view]?.title ?? place.name) : null);

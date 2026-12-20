@@ -68,6 +68,7 @@ import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
 import * as over from "./over.js";
+import { sliceAt } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
 import "./split.js";
 import { hide as hideStates, setStates, show as showStates } from "./states.js";
@@ -125,6 +126,7 @@ function drawFor(who) {
 
 // Draws the map for `who`, where the page is, as far as that is there.
 function choose(who) {
+  if (over.keepsWhole() && who !== EVERYTHING) return;
   whenStill(() => {
     drawFor(who);
     stay();
@@ -158,7 +160,8 @@ whenElsewhere(reveal);
 // map the one chosen sets working.
 function drivers() {
   const all = slices();
-  driverBar.hidden = !all.length;
+  // A contract is on boxes of any driver's: all of the map stays under it.
+  driverBar.hidden = !all.length || over.keepsWhole();
   if (!all.length) return;
   const tab = (id, name, title) =>
     `<button class="tab${id === driver ? " on" : ""}" data-driver="${esc(id)}" title="${esc(title)}">${esc(name)}</button>`;
@@ -317,13 +320,9 @@ function goWhereNow(at) {
   const map = told.map;
   if (!map) return;
   if (slices().length) {
-    // The driver first, if the hash names one; with nothing after it,
-    // the drivers alone.
-    const first = at[0];
-    if (first === EVERYTHING || slices().some((slice) => slice.driver === first)) {
-      if (first !== driver) drawFor(first);
-      at = at.slice(1);
-    } else if (!at.length && driver !== null) drawFor(null);
+    const asked = sliceAt(at, { driver, drivers: slices().map((slice) => slice.driver), whole: over.keepsWhole() });
+    if (asked.who !== driver) drawFor(asked.who);
+    at = asked.at;
   }
   const last = at.at(-1);
   let id = last;
@@ -479,7 +478,7 @@ function shown(json) {
   }
   const map = told.map;
   // Another map's drivers are not this one's.
-  drawFor(was === told.name ? driver : null);
+  drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
   setTypes(map, tag, detail, told.root, onStage);
   setDrift(map, relative(told.file), told.state === "ready");
   setStates(map, relative(told.file), told.state === "ready", told.root, onStage);
@@ -541,7 +540,10 @@ function whole() {
   stay();
 }
 over.join({ hash: () => mapHash || "#", whole });
-over.onTitle(bar);
+over.onTitle(() => {
+  bar();
+  drivers();
+});
 drawer.onShut(() => {
   hideDrift();
   hideStates();
