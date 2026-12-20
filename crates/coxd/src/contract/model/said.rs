@@ -8,7 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use std::path::Path;
+
+use super::super::grounds;
 use super::super::table::path_wrong;
+use crate::japanese::Phrase;
 use crate::refs::Ref;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -67,6 +71,25 @@ pub(crate) struct Said {
     /// between which of `actors` it goes, and what it is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub actions: BTreeMap<String, Move>,
+    /// Files of actors, boundaries and actions that several contracts
+    /// have in common, each a JSON file by its path from the contract's
+    /// folder, as `../shared/printers.json`. What the contract says
+    /// itself of an actor, a boundary or an action stands in place of
+    /// what such a file says of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<String>,
+}
+
+/// What a file of `shared` says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Shared {
+    #[serde(default)]
+    pub actors: Vec<Actor>,
+    #[serde(default)]
+    pub boundaries: Vec<Boundary>,
+    #[serde(default)]
+    pub actions: BTreeMap<String, Move>,
 }
 
 /// What looks for a run that breaks a property.
@@ -96,12 +119,73 @@ pub struct Actor {
     /// The variables that are its state to those who use it: what it
     /// keeps beside them is not shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub states: Vec<String>,
+    pub states: Vec<StateDecl>,
     /// What is seen of it from outside, which a property is said by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observes: Vec<Observes>,
+    /// How it breaks by itself, as by stopping and starting again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<Fault>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// A variable that is a state of an actor or of a boundary: its name
+/// alone, or with what a page says of it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum StateDecl {
+    Var(String),
+    Whole(StateSaid),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateSaid {
+    pub var: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kept>,
+    /// What a page marks it with, in place of what `kind` is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What a state is to the one that keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// It outlives a restart.
+    Persist,
+    /// A restart loses it.
+    Volatile,
+    /// It is set, not come to.
+    Config,
+    /// It is seen from outside.
+    Observed,
+    /// On its way over a boundary, there and back.
+    Outbound,
+    Inbound,
+}
+
+impl StateDecl {
+    /// The variable, as the specification names it: `Oes::slips`.
+    pub fn var(&self) -> &str {
+        match self {
+            Self::Var(var) => var,
+            Self::Whole(said) => &said.var,
+        }
+    }
+
+    pub fn said(&self) -> Option<&StateSaid> {
+        match self {
+            Self::Var(_) => None,
+            Self::Whole(said) => Some(said),
+        }
+    }
 }
 
 /// What an actor is to the system the contract is of.
@@ -148,9 +232,46 @@ pub struct Boundary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<String>,
     /// What is asked and answered over it.
-    pub protocol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    /// The module of the specification that is it, where what is on its
+    /// way is kept apart from the two it is between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// The variables that are what is on its way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<StateDecl>,
+    /// What of the code each of `direction`, `sync` and `irreversible`
+    /// is said from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
     #[serde(default)]
     pub faults: Vec<Fault>,
+}
+
+/// What the profile of a boundary is said from, axis by axis.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Basis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<Basis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub irreversible: Option<Basis>,
+}
+
+/// Why the model says something as it does: how it says it, what of the
+/// real thing that is, and where the code shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Basis {
+    #[serde(default, rename = "abstract", skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, rename = "basis", skip_serializing_if = "Option::is_none")]
+    pub real: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -167,15 +288,25 @@ pub enum Sync {
     Async,
 }
 
-/// A way a boundary breaks.
+/// A way a boundary, or an actor, breaks.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fault {
-    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub status: Injected,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// What of the real thing makes it happen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
+    /// Where the code shows that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
+    /// The actions of the specification a step of which is it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
     /// The actions that answer it: that one is there shows that it was
     /// thought of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -206,6 +337,18 @@ pub struct Move {
     pub role: Option<Moves>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// It answers what was asked before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
+    /// What it sends never arrives.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+    /// The fault it is, by its id, or else its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault: Option<String>,
+    /// The boundary it crosses, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<String>,
 }
 
 /// What an action is in a run.
@@ -516,6 +659,13 @@ pub(crate) struct Observed {
     pub says: Option<String>,
 }
 
+impl Fault {
+    /// What it is known by: its id, or else its name.
+    pub fn key(&self) -> &str {
+        self.id.as_deref().unwrap_or(&self.name)
+    }
+}
+
 impl Place {
     /// The file, and the lines to look in, from 1.
     pub fn parts(&self) -> (&str, Option<(usize, usize)>) {
@@ -666,8 +816,108 @@ impl Said {
                 problems.extend(wrong(code).map(|why| format!("{place}: {why}")));
             }
         }
-        problems.extend(self.structure_problems());
+        problems.extend(self.parts_problems());
         problems
+    }
+
+    /// What is wrong with the files in common it names, and with its
+    /// actors and boundaries where it names none: with some, an actor
+    /// may be said in one of them, and what is wrong is told once they
+    /// are read.
+    fn parts_problems(&self) -> Vec<String> {
+        if self.shared.is_empty() {
+            return self.structure_problems();
+        }
+        let wrong = self.shared.iter().enumerate().filter(|(_, file)| {
+            let json = Path::new(file)
+                .extension()
+                .is_some_and(|extension| extension == "json");
+            !json || file.starts_with('/')
+        });
+        wrong
+            .map(|(nth, file)| {
+                format!(
+                    "model.shared[{nth}] is `{file}`: name a `.json` file by its path from the \
+                     contract's folder"
+                )
+            })
+            .collect()
+    }
+
+    /// It with what its files in common say, of the contract's folder
+    /// `home` in the project `root`, and why each that does not read
+    /// does not. What it says itself of an actor, a boundary or an
+    /// action stands in place of what a file says of it, and a later
+    /// file's in place of an earlier one's.
+    pub fn joined(&self, home: &Path, root: &Path) -> (Self, Vec<Phrase>) {
+        let mut problems = Vec::new();
+        let files = self.shared.iter().map(|file| {
+            let read = grounds::text(&home.join(file), root).map_err(|why| why.says(file));
+            let said = read.and_then(|(_, text)| {
+                serde_json::from_str::<Shared>(&text).map_err(|error| {
+                    Phrase::new(
+                        format!("{file} does not read: {error}"),
+                        format!("{file} を読み込めない: {error}"),
+                    )
+                })
+            });
+            said.unwrap_or_else(|why| {
+                problems.push(why);
+                Shared::default()
+            })
+        });
+        // The contract's own come first, in its order, and a later file
+        // says what an earlier one said in its place.
+        let files: Vec<Shared> = files.collect();
+        let mut all = Shared {
+            actors: self.actors.clone(),
+            boundaries: self.boundaries.clone(),
+            actions: BTreeMap::new(),
+        };
+        let own = (self.actors.len(), self.boundaries.len());
+        for said in files {
+            for actor in said.actors {
+                match all.actors.iter().position(|one| one.id == actor.id) {
+                    Some(at) if at < own.0 => {}
+                    Some(at) => all.actors[at] = actor,
+                    None => all.actors.push(actor),
+                }
+            }
+            for boundary in said.boundaries {
+                match all.boundaries.iter().position(|one| one.id == boundary.id) {
+                    Some(at) if at < own.1 => {}
+                    Some(at) => all.boundaries[at] = boundary,
+                    None => all.boundaries.push(boundary),
+                }
+            }
+            all.actions.extend(said.actions);
+        }
+        all.actions.extend(self.actions.clone());
+        let joined = Self {
+            actors: all.actors,
+            boundaries: all.boundaries,
+            actions: all.actions,
+            shared: Vec::new(),
+            ..self.clone()
+        };
+        if !self.shared.is_empty() {
+            let wrong = joined.structure_problems().into_iter();
+            problems.extend(wrong.map(|why| Phrase::new(why.clone(), why)));
+        }
+        (joined, problems)
+    }
+
+    /// The texts of its files in common, each after its name, or why it
+    /// does not read: what the model is told anew by.
+    pub fn shared_texts(&self, home: &Path, root: &Path) -> Vec<String> {
+        let texts = self.shared.iter().flat_map(|file| {
+            let text = match grounds::text(&home.join(file), root) {
+                Ok((_, text)) => text,
+                Err(why) => why.says(file).en,
+            };
+            [file.clone(), text]
+        });
+        texts.collect()
     }
 
     /// What is wrong with the actors, the boundaries and what is said of
@@ -703,13 +953,24 @@ impl Said {
                 }
             }
             let mut faults = BTreeSet::new();
-            for fault in &boundary.faults {
-                if !faults.insert(fault.id.as_str()) {
-                    problems.push(format!("{place}: two faults have the id `{}`", fault.id));
+            for id in boundary
+                .faults
+                .iter()
+                .filter_map(|fault| fault.id.as_deref())
+            {
+                if !faults.insert(id) {
+                    problems.push(format!("{place}: two faults have the id `{id}`"));
                 }
             }
         }
         for (action, said) in &self.actions {
+            let crossed = said.boundary.as_ref();
+            if let Some(id) = crossed.filter(|id| !boundaries.contains(id.as_str())) {
+                problems.push(format!(
+                    "model.actions.{action}: boundary is `{id}`, which is none of \
+                     model.boundaries"
+                ));
+            }
             for (end, id) in [("from", &said.from), ("to", &said.to)] {
                 if let Some(id) = id.as_ref().filter(|id| actor(id).is_none()) {
                     problems.push(format!(

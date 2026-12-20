@@ -11,6 +11,7 @@
 //! contract ([`Model::unpaired`]).
 
 mod acts;
+mod cards;
 mod files;
 mod objects;
 mod quint;
@@ -128,6 +129,10 @@ pub struct Model {
     /// page that draws the run between the actors.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lanes: BTreeMap<String, Move>,
+    /// What the specification says of each state of an actor or a
+    /// boundary, and of the actions that change it.
+    #[serde(flatten)]
+    pub cards: cards::Cards,
 }
 
 /// What a property speaks of.
@@ -162,6 +167,16 @@ pub(crate) fn checker_of(said: &Said, files: &[(String, String)]) -> Checker {
             Checker::Tlc
         }
     })
+}
+
+/// What is seen of the actors of `said` that is computed in a run of the
+/// specification of `files` and is no variable, each as such a run names
+/// it: a search of every state tells its value in each state too.
+pub(crate) fn computed_of(said: &Said, files: &[(String, String)]) -> Vec<String> {
+    let spec = Spec::read(files, Some(&said.main));
+    let scope = cards::Scope::of(&spec, &[]);
+    let seen = said.actors.iter().flat_map(|actor| &actor.observes);
+    scope.computed(&said.main, seen.filter_map(|seen| seen.variable.as_deref()))
 }
 
 /// The `val`s of the properties of `said` that are a `temporal` of the
@@ -290,6 +305,9 @@ pub struct Property {
     pub objects: Vec<String>,
     /// The definitions it uses.
     pub defs: Vec<String>,
+    /// The actors and the boundaries it reads, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reads_parts: Vec<String>,
     /// The operations that create or remove one of its objects, or give
     /// a field it reads.
     pub operations: Vec<String>,
@@ -590,6 +608,10 @@ impl Declared {
             }
             Err(why) => sum.update(&why.en),
         }
+        for part in self.said.shared_texts(home, root) {
+            sum.update(part);
+            sum.update([0]);
+        }
     }
 
     /// The fields that the pairs name, as `Order.intent`.
@@ -605,7 +627,20 @@ impl Declared {
     }
 
     pub(super) fn told(&self, given: &Given<'_>) -> Model {
-        let mut problems = Vec::new();
+        if self.said.shared.is_empty() {
+            return self.told_with(given, Vec::new());
+        }
+        let (said, problems) = self.said.joined(given.home, given.places.root);
+        let joined = Self {
+            said,
+            library: self.library.clone(),
+        };
+        joined.told_with(given, problems)
+    }
+
+    /// [`Self::told`], of one whose files in common are read into it,
+    /// with what was wrong with them.
+    fn told_with(&self, given: &Given<'_>, mut problems: Vec<Phrase>) -> Model {
         let files = self.files(given).unwrap_or_else(|why| {
             problems.push(why);
             Vec::new()
@@ -672,6 +707,7 @@ impl Declared {
         } = telling;
         name(&self.said, &mut derived);
         placed(&self.said, &spec, &mut derived.actions);
+        let (said, cards) = parts(&self.said, library, &spec, &derived.types, &mut properties);
         Model {
             kind: if library {
                 Whose::Library
@@ -686,7 +722,7 @@ impl Declared {
             assumptions,
             observed,
             sources: sources.told(given),
-            problems,
+            problems: [problems, cards.problems(&self.said.file)].concat(),
             types: derived.types,
             objects: derived.objects,
             actions: derived.actions,
@@ -698,12 +734,48 @@ impl Declared {
             switches,
             checker: (!library && checker_of(&self.said, &files) == Checker::Tlc)
                 .then_some(Checker::Tlc),
-            actors: self.said.actors.clone(),
-            boundaries: self.said.boundaries.clone(),
-            lanes: self.said.actions.clone(),
+            actors: said.actors,
+            boundaries: said.boundaries,
+            lanes: said.actions,
+            cards,
             files: spec.files,
         }
     }
+}
+
+/// The model `said` as a page is told its parts, and what `spec`, with
+/// its `types`, says of them: each of `properties` is told the parts it
+/// reads, and what is seen of an actor is named as a run says it,
+/// whatever an import calls its module. One that says no part, or is a
+/// library's, is told nothing more.
+fn parts(
+    said: &Said,
+    library: bool,
+    spec: &Spec,
+    types: &[TypeDeclared],
+    properties: &mut [Property],
+) -> (Said, cards::Cards) {
+    let mut said = said.clone();
+    if library || said.actors.len() + said.boundaries.len() == 0 {
+        return (said, cards::Cards::default());
+    }
+    let scope = cards::Scope::of(spec, types);
+    let cards = scope.cards(&said);
+    for one in properties {
+        let val = one.val.as_deref();
+        one.reads_parts = val.map_or_default(|val| scope.reads_parts(&said, val));
+    }
+    let main = said.main.clone();
+    for actor in &mut said.actors {
+        let own = actor.module.clone();
+        let seen = (actor.observes.iter_mut()).filter_map(|seen| seen.variable.as_mut());
+        for var in seen {
+            *var = scope
+                .canonical(var, own.as_deref(), &main)
+                .unwrap_or_else(|| var.clone());
+        }
+    }
+    (said, cards)
 }
 
 /// Says of each of `actions` the module of `spec` it is written in, for
@@ -942,11 +1014,13 @@ impl Telling<'_> {
                         format!(
                             "{file} has no action `{action}`, which the fault {} of the boundary \
                              {} is handled by",
-                            fault.id, boundary.id
+                            fault.key(),
+                            boundary.id
                         ),
                         format!(
                             "{file} に、境界 {} の壊し方 {} に対処するアクション `{action}` がない",
-                            boundary.id, fault.id
+                            boundary.id,
+                            fault.key()
                         ),
                     ));
                 }
@@ -1072,6 +1146,7 @@ impl Telling<'_> {
             reads: stands.reads,
             objects: stands.objects,
             defs: stands.defs,
+            reads_parts: Vec::new(),
             operations: stands.operations,
             switches: Vec::new(),
             switch_not_run: false,

@@ -86,7 +86,7 @@ pub(crate) use self::judge::{Unfit, Walk, millis, span};
 pub use self::model::Model;
 pub(crate) use self::model::{
     Checker as ModelChecker, Ending as ModelEnding, checker_of as model_checker_of,
-    temporal_of as model_temporal_of,
+    computed_of as model_computed_of, temporal_of as model_temporal_of,
 };
 pub(crate) use self::model::{
     Declared as ModelDeclared, In as ModelIn, LinkSaid as ModelLink, Observed as ModelSeen,

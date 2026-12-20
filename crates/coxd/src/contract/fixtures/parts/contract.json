@@ -1,0 +1,143 @@
+{
+  "title": "伝票印刷のトップ仕様",
+  "invariants": [
+    {
+      "id": "no-double-print",
+      "says": "どの時点でも、同じ伝票が紙に出るのは 1 回以下"
+    },
+    {
+      "id": "every-slip-lands",
+      "says": "発行された伝票は、いずれ紙に出るか店員に未解決として見える状態に着地し、その後ずっと留まる"
+    }
+  ],
+  "model": {
+    "file": "print_slip.qnt",
+    "main": "SlipWithRecover",
+    "scenes": [
+      {
+        "module": "SlipNoRecover",
+        "says": "処理中の停止・再起動（未監視のまま放置）"
+      },
+      {
+        "module": "SlipRequeueOnRestart",
+        "says": "処理中の停止・再起動（Queued に戻して再送）"
+      }
+    ],
+    "properties": {
+      "no-double-print": "noDoublePrint",
+      "every-slip-lands": "livenessA"
+    },
+    "shared": [
+      "../shared/oes_printers.json"
+    ],
+    "actors": [
+      {
+        "id": "staff",
+        "name": "Store Staff",
+        "role": "person",
+        "map": "staff",
+        "observes": [
+          {
+            "name": "要確認として見えている伝票",
+            "var": "OesSlip::alerted",
+            "says": "Failed / Unknown の伝票"
+          }
+        ]
+      },
+      {
+        "id": "oes",
+        "name": "OES",
+        "role": "system",
+        "module": "OesSlip",
+        "map": "oes",
+        "states": [
+          {
+            "var": "OesSlip::slips",
+            "kind": "persist",
+            "says": "伝票ごとの印刷状態"
+          },
+          {
+            "var": "OesSlip::nextId",
+            "kind": "persist"
+          },
+          {
+            "var": "OesSlip::watching",
+            "kind": "volatile",
+            "says": "応答待ちで監視中の伝票（再起動で消失）"
+          },
+          "OesSlip::restarts"
+        ],
+        "faults": [
+          {
+            "name": "処理中の停止・再起動",
+            "status": "active",
+            "detail": "永続 slips は残るが揮発 watching が消失",
+            "basis": "デプロイやクラッシュでワーカーが落ちる",
+            "refs": [
+              "apps/store-core/src/printing/worker.ts"
+            ],
+            "actions": [
+              "restart"
+            ]
+          }
+        ]
+      }
+    ],
+    "actions": {
+      "issue": {
+        "from": "staff",
+        "to": "oes",
+        "role": "system",
+        "label": "伝票を発行"
+      },
+      "sendRequest": {
+        "from": "oes",
+        "to": "printer",
+        "role": "system",
+        "label": "印刷を依頼",
+        "boundary": "oes-printers"
+      },
+      "receiveOk": {
+        "from": "printer",
+        "to": "oes",
+        "role": "system",
+        "label": "Ok を受信",
+        "reply": true,
+        "boundary": "oes-printers"
+      },
+      "receiveErr": {
+        "from": "printer",
+        "to": "oes",
+        "role": "system",
+        "label": "Err を受信",
+        "reply": true,
+        "boundary": "oes-printers"
+      },
+      "failQueued": {
+        "from": "oes",
+        "to": "oes",
+        "role": "system",
+        "label": "送信前に失敗"
+      },
+      "timeout": {
+        "from": "oes",
+        "to": "oes",
+        "role": "system",
+        "label": "タイムアウト"
+      },
+      "recover": {
+        "from": "oes",
+        "to": "oes",
+        "role": "system",
+        "label": "未監視の Printing を再監視"
+      },
+      "restart": {
+        "from": "oes",
+        "to": "oes",
+        "role": "fault",
+        "label": "停止・再起動",
+        "fault": "処理中の停止・再起動"
+      }
+    }
+  }
+}

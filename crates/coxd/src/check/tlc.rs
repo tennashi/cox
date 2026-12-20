@@ -49,6 +49,9 @@ pub(super) struct Ask<'a> {
     pub temporal: bool,
     /// What the specification's names are told apart by.
     pub names: &'a Names,
+    /// What is computed of a state and is no variable, as a run names
+    /// it, to tell the value of in each state of a run too.
+    pub seen: &'a [String],
 }
 
 /// What a search of every state came to.
@@ -110,13 +113,216 @@ pub(super) fn module_of(printed: &str) -> Option<String> {
 /// What TLC is told to check of that module: the property as Quint
 /// names it there. A state nothing goes on from is no fault of a model
 /// whose every action has a guard.
-pub(super) fn config(temporal: bool) -> String {
+pub(super) fn config(temporal: bool, alias: bool) -> String {
     let property = if temporal {
         "PROPERTY q_temporalProps"
     } else {
         "INVARIANT q_inv"
     };
-    format!("INIT q_init\nNEXT q_step\n{property}\nCHECK_DEADLOCK FALSE\n")
+    let alias = if alias { "ALIAS q_alias\n" } else { "" };
+    format!("INIT q_init\nNEXT q_step\n{property}\nCHECK_DEADLOCK FALSE\n{alias}")
+}
+
+/// What TLC is to print of each state of a run in place of its
+/// variables.
+const ALIAS: &str = "q_alias";
+
+/// What a module computes of a state that a run is to tell: each by its
+/// name in TLA+, as a run names it, and what it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Alias(Vec<(String, String, Type)>);
+
+impl Alias {
+    /// Those of `seen` that the module `tla`, run as `main`, defines
+    /// with no argument. What Quint left out of the module, as nothing
+    /// of the property uses it, is not told.
+    pub fn of(tla: &str, seen: &[String], names: &Names, main: &str) -> Self {
+        let mut all: Vec<(String, String, Type)> = Vec::new();
+        if seen.is_empty() {
+            return Self(all);
+        }
+        let lines: Vec<&str> = tla.lines().collect();
+        let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        for (at, line) in lines.iter().enumerate() {
+            let defined = line.strip_suffix(" ==");
+            let Some(name) = defined.filter(|name| !name.is_empty() && name.chars().all(is_name))
+            else {
+                continue;
+            };
+            let said = names.said(name, main);
+            // What it is, is said in a comment that ends above it.
+            let above = lines[at.saturating_sub(3)..at].iter().rev();
+            let gives = above
+                .filter_map(|line| line.trim().strip_prefix("@type: (() => "))
+                .find_map(|kind| kind.strip_suffix(");"));
+            let known = all.iter().any(|(_, known, _)| *known == said);
+            if let Some(kind) = gives.filter(|_| seen.contains(&said) && !known) {
+                all.push((name.to_owned(), said, Words { rest: kind }.kind()));
+            }
+        }
+        Self(all)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The module `tla` with what TLC is to tell of a state defined in
+    /// it, before the line that ends it: every variable, and with them
+    /// what is computed. TLC writes a run that breaks an invariant by
+    /// this, and one that breaks a `temporal` by its variables alone.
+    fn defined_in(&self, tla: &str) -> String {
+        let variables = types_of(tla).into_keys();
+        let fields: Vec<String> = (variables.chain(self.0.iter().map(|(name, _, _)| name.clone())))
+            .map(|name| format!("{name} |-> {name}"))
+            .collect();
+        let alias = format!("{ALIAS} ==\n  [{}]\n\n", fields.join(",\n   "));
+        let body = tla.trim_end();
+        match body.rfind('\n') {
+            Some(last) if body[last + 1..].bytes().all(|byte| byte == b'=') => {
+                format!("{}\n{alias}{}\n", &body[..last], &body[last + 1..])
+            }
+            _ => format!("{tla}\n{alias}"),
+        }
+    }
+
+    /// What `name` of a state TLC wrote is computed as, by its name as
+    /// a run says it.
+    fn of_name(&self, name: &str) -> Option<(&str, &Type)> {
+        let mut all = self.0.iter();
+        let (_, said, kind) = all.find(|(tla, _, _)| tla == name)?;
+        Some((said, kind))
+    }
+
+    /// What TLC `printed` of each state of the run it found, by the
+    /// state's number: each value in Quint, by its name as a run says it.
+    fn seen_in(&self, printed: &str) -> Seen {
+        let mut seen = Seen::new();
+        let mut state = None;
+        let mut lines = printed.lines().peekable();
+        while let Some(line) = lines.next() {
+            if let Some(after) = line.strip_prefix("State ") {
+                let number = after.split(':').next().and_then(|n| n.trim().parse().ok());
+                state = number;
+                continue;
+            }
+            let Some(number) = state else { continue };
+            let said = line.strip_prefix("/\\ ").unwrap_or(line);
+            let Some((name, value)) = said.split_once(" = ") else {
+                continue;
+            };
+            let Some((said, kind)) = self.of_name(name) else {
+                continue;
+            };
+            // A value goes on over the lines below it, up to the next
+            // one or the line that ends the state.
+            let mut value = value.to_owned();
+            while let Some(more) = lines.next_if(|next| {
+                !next.is_empty() && !next.starts_with("/\\ ") && !next.starts_with("State ")
+            }) {
+                value.push(' ');
+                value.push_str(more.trim());
+            }
+            if let Some(value) = (Printed { rest: &value }).value() {
+                let of_state: &mut BTreeMap<String, String> = seen.entry(number).or_default();
+                of_state.insert(said.to_owned(), quint(&value, kind));
+            }
+        }
+        seen
+    }
+}
+
+/// What is computed of each state of a run, by the state's number.
+pub(super) type Seen = BTreeMap<u64, BTreeMap<String, String>>;
+
+/// A value as TLC prints it, read as TLC writes the same in JSON: a set
+/// and a tuple as an array, a record as an object, and a function as an
+/// object by its arguments.
+struct Printed<'t> {
+    rest: &'t str,
+}
+
+impl Printed<'_> {
+    fn takes(&mut self, mark: &str) -> bool {
+        let rest = self.rest.trim_start();
+        let is = rest.starts_with(mark);
+        if is {
+            self.rest = &rest[mark.len()..];
+        }
+        is
+    }
+
+    /// The values up to `close`, with `between` between them.
+    fn all(&mut self, between: &str, close: &str) -> Option<Vec<Value>> {
+        let mut all = Vec::new();
+        while !self.takes(close) {
+            if !all.is_empty() && !self.takes(between) {
+                return None;
+            }
+            all.push(self.value()?);
+        }
+        Some(all)
+    }
+
+    fn value(&mut self) -> Option<Value> {
+        if self.takes("<<") {
+            return self.all(",", ">>").map(Value::Array);
+        }
+        if self.takes("{") {
+            return self.all(",", "}").map(Value::Array);
+        }
+        if self.takes("[") {
+            let mut fields = Map::new();
+            while !self.takes("]") {
+                if !fields.is_empty() && !self.takes(",") {
+                    return None;
+                }
+                let rest = self.rest.trim_start();
+                let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+                let name = rest[..end].to_owned();
+                self.rest = &rest[end..];
+                if !self.takes("|->") {
+                    return None;
+                }
+                fields.insert(name, self.value()?);
+            }
+            return Some(Value::Object(fields));
+        }
+        if self.takes("(") {
+            let mut pairs = Map::new();
+            while !self.takes(")") {
+                if !pairs.is_empty() && !self.takes("@@") {
+                    return None;
+                }
+                let key = self.value()?;
+                if !self.takes(":>") {
+                    return None;
+                }
+                let key = key.as_str().map_or_else(|| key.to_string(), str::to_owned);
+                pairs.insert(key, self.value()?);
+            }
+            return Some(Value::Object(pairs));
+        }
+        let rest = self.rest.trim_start();
+        if let Some(text) = rest.strip_prefix('"') {
+            let end = text.find('"')?;
+            self.rest = &text[end + 1..];
+            return Some(Value::String(text[..end].to_owned()));
+        }
+        let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+        let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
+        let word = &rest[..end];
+        self.rest = &rest[end..];
+        match word {
+            "" => None,
+            "TRUE" => Some(Value::Bool(true)),
+            "FALSE" => Some(Value::Bool(false)),
+            word => Some(
+                word.parse::<i64>()
+                    .map_or_else(|_| word.into(), Value::from),
+            ),
+        }
+    }
 }
 
 /// How many distinct states TLC says it found, last.
@@ -138,6 +344,9 @@ pub(super) struct Names {
     /// What a name may be said to be of: the modules, and what an
     /// `import … as` calls one.
     qualifiers: BTreeSet<String>,
+    /// The module that an `import … as` calls by another name, where it
+    /// is the module itself and no copy of it with constants of its own.
+    aliases: BTreeMap<String, String>,
 }
 
 impl Names {
@@ -167,13 +376,32 @@ impl Names {
                 }
                 before = word;
             }
+            // `import Wire as W`, with no `(…)` between the two names.
+            for (at, _) in code.match_indices("import") {
+                fn name(text: &str) -> (&str, &str) {
+                    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                    text.split_at(text.find(|c: char| !is_name(c)).unwrap_or(text.len()))
+                }
+                let bounded = !code[..at].ends_with(is_name);
+                let (module, rest) = name(code[at + "import".len()..].trim_start());
+                let rest = rest.trim_start();
+                let Some(after) = rest.strip_prefix("as").filter(|_| bounded) else {
+                    continue;
+                };
+                let (alias, _) = name(after.trim_start());
+                if after.starts_with(char::is_whitespace) && !module.is_empty() && !alias.is_empty()
+                {
+                    names.aliases.insert(alias.to_owned(), module.to_owned());
+                }
+            }
         }
         names
     }
 
     /// The name `tla` of the module `main` as a page says it: without
     /// what it is of, but the module that has it where that is not the
-    /// one that is run, as `Oes::slips`.
+    /// one that is run, as `Oes::slips`, by the module's own name where
+    /// an import calls it by another.
     pub fn said(&self, tla: &str, main: &str) -> String {
         let mut rest = tla;
         let mut of = None;
@@ -189,9 +417,17 @@ impl Names {
             of = Some(one.as_str());
             rest = &rest[one.len() + 1..];
         }
-        match of {
-            Some(of) if self.modules.contains(of) && of != main => format!("{of}::{rest}"),
-            _ => rest.to_owned(),
+        let module = of.and_then(|of| {
+            let module = if self.modules.contains(of) {
+                Some(of)
+            } else {
+                self.aliases.get(of).map(String::as_str)
+            };
+            module.filter(|module| *module != main)
+        });
+        match module {
+            Some(module) => format!("{module}::{rest}"),
+            None => rest.to_owned(),
         }
     }
 }
@@ -422,7 +658,17 @@ fn variant(tag: &str, carried: &Value, kind: &Type) -> String {
 /// # Errors
 ///
 /// When it is no run as TLC writes one.
-pub(super) fn read(trace: &str, tla: &str, names: &Names, main: &str) -> Result<Run, String> {
+pub(super) fn read(
+    trace: &str,
+    tla: &str,
+    names: &Names,
+    main: &str,
+    alias: &Alias,
+    seen: &Seen,
+) -> Result<Run, String> {
+    // A state as it is written: its variables, and what is computed of
+    // it, where TLC wrote that with them.
+    type State = BTreeMap<String, String>;
     let whole: Value = serde_json::from_str(trace).map_err(|error| error.to_string())?;
     let run = &whole["counterexample"];
     let numbered = |one: &Value| -> Option<(u64, Map<String, Value>)> {
@@ -430,14 +676,20 @@ pub(super) fn read(trace: &str, tla: &str, names: &Names, main: &str) -> Result<
     };
     let lacks = |what: &str| format!("TLC's run has no {what}");
     let types = types_of(tla);
-    let said = |state: &Map<String, Value>| -> BTreeMap<String, String> {
-        let vars = state.iter().map(|(name, value)| {
-            let kind = types.get(name).unwrap_or(&Type::Plain);
-            (names.said(name, main), quint(value, kind))
-        });
-        vars.collect()
+    let said = |state: &Map<String, Value>| -> (State, State) {
+        let (mut vars, mut computed) = (State::new(), State::new());
+        for (name, value) in state {
+            let seen = alias.of_name(name).filter(|_| !types.contains_key(name));
+            if let Some((said, kind)) = seen {
+                computed.insert(said.to_owned(), quint(value, kind));
+            } else {
+                let kind = types.get(name).unwrap_or(&Type::Plain);
+                vars.insert(names.said(name, main), quint(value, kind));
+            }
+        }
+        (vars, computed)
     };
-    let mut states: BTreeMap<u64, BTreeMap<String, String>> = BTreeMap::new();
+    let mut states: BTreeMap<u64, (State, State)> = BTreeMap::new();
     for state in run["state"].as_array().into_iter().flatten() {
         let (nth, state) = numbered(state).ok_or_else(|| lacks("number of a state"))?;
         states.insert(nth, said(&state));
@@ -453,20 +705,24 @@ pub(super) fn read(trace: &str, tla: &str, names: &Names, main: &str) -> Result<
         }
     }
     let first = states.get(&1).ok_or_else(|| lacks("first state"))?;
-    let step = |action: &str, before: &BTreeMap<String, String>, now: &BTreeMap<String, String>| {
-        let changes = now
-            .iter()
-            .filter(|(name, value)| before.get(*name) != Some(value));
+    // What is computed of a state is told with it, and is no change: a
+    // step changes variables.
+    let empty = (State::new(), State::new());
+    let step = |action: &str, before: &(State, State), now: &(State, State), number: u64| {
+        let changes = (now.0.iter()).filter(|(name, value)| before.0.get(*name) != Some(value));
+        let mut state = now.0.clone();
+        state.extend(now.1.clone());
+        state.extend(seen.get(&number).cloned().unwrap_or_default());
         Step {
             action: action.to_owned(),
             picks: BTreeMap::new(),
             changes: changes
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
-            state: now.clone(),
+            state,
         }
     };
-    let mut steps = vec![step("init", &BTreeMap::new(), first)];
+    let mut steps = vec![step("init", &empty, first, 1)];
     let mut ending = Ending::Violation;
     let mut at = 1;
     for edge in edges {
@@ -495,7 +751,7 @@ pub(super) fn read(trace: &str, tla: &str, names: &Names, main: &str) -> Result<
             ending = Ending::Stuttering;
             break;
         }
-        steps.push(step(&names.said(action, main), before, now));
+        steps.push(step(&names.said(action, main), before, now, to));
         if to < from {
             let back = usize::try_from(to - 1).map_err(|error| error.to_string())?;
             ending = Ending::LoopTo(back);
@@ -536,11 +792,13 @@ impl Tlc {
         main: &str,
         tla: &str,
         temporal: bool,
+        alias: bool,
     ) -> Result<(String, Option<String>), String> {
         let told = |error: std::io::Error| format!("{}: {error}", within.display());
         std::fs::create_dir_all(within).map_err(told)?;
         std::fs::write(within.join(format!("{main}.tla")), tla).map_err(told)?;
-        std::fs::write(within.join(format!("{main}.cfg")), config(temporal)).map_err(told)?;
+        let config = config(temporal, alias);
+        std::fs::write(within.join(format!("{main}.cfg")), config).map_err(told)?;
         let mut command = Command::new(&self.java);
         command.arg("-XX:+UseParallelGC").arg("-cp").arg(&self.jar);
         command.args([
@@ -614,11 +872,21 @@ pub(super) fn checks(
         return Err(quint.ended(&output));
     };
     let folder = within.join(format!("tlc-{nth}"));
-    let (printed, trace) = Tlc::found()?.run(&folder, ask.main, &tla, ask.temporal)?;
+    // TLC prints what is computed of each state of the run it found, and
+    // writes only the variables into the run's file.
+    let alias = Alias::of(&tla, ask.seen, ask.names, ask.main);
+    let asked = if alias.is_empty() {
+        tla.clone()
+    } else {
+        alias.defined_in(&tla)
+    };
+    let tlc = Tlc::found()?;
+    let (printed, trace) = tlc.run(&folder, ask.main, &asked, ask.temporal, !alias.is_empty())?;
     let distinct =
         distinct(&printed).ok_or_else(|| format!("TLC said no count of states:\n{printed}"))?;
+    let seen = alias.seen_in(&printed);
     let run = trace
-        .map(|trace| read(&trace, &tla, ask.names, ask.main))
+        .map(|trace| read(&trace, &tla, ask.names, ask.main, &alias, &seen))
         .transpose()
         .map_err(|error| format!("TLC's run does not read: {error}"))?;
     Ok(Checked { distinct, run })
@@ -683,7 +951,15 @@ pub(super) mod tests {
     }
 
     pub(in crate::check) fn run_of(trace: &str, main: &str) -> Run {
-        read(trace, &module_of(COMPILED).unwrap(), &names(), main).unwrap()
+        read(
+            trace,
+            &module_of(COMPILED).unwrap(),
+            &names(),
+            main,
+            &Alias::default(),
+            &Seen::new(),
+        )
+        .unwrap()
     }
 
     fn actions(run: &Run) -> Vec<&str> {
@@ -711,11 +987,11 @@ pub(super) mod tests {
     #[test]
     fn tlc_is_told_the_property_as_quint_names_it() {
         assert_eq!(
-            config(false),
+            config(false, false),
             "INIT q_init\nNEXT q_step\nINVARIANT q_inv\nCHECK_DEADLOCK FALSE\n"
         );
         assert_eq!(
-            config(true),
+            config(true, false),
             "INIT q_init\nNEXT q_step\nPROPERTY q_temporalProps\nCHECK_DEADLOCK FALSE\n"
         );
         let names = names();
@@ -725,6 +1001,7 @@ pub(super) mod tests {
             holds,
             temporal,
             names: &names,
+            seen: &[],
         };
         assert_eq!(
             compiles(&ask("not(allAccounted)", false)),
@@ -770,6 +1047,174 @@ pub(super) mod tests {
         assert_eq!(names.said("now1_s_rows", "now1"), "rows");
         assert_eq!(names.said("now1_spec_rows", "now1"), "spec::rows");
         assert_eq!(names.said("rows_left", "now1"), "rows_left");
+    }
+
+    #[test]
+    fn a_name_of_a_module_imported_by_another_name_is_said_by_the_modules_own() {
+        let files = [
+            (
+                "wire.qnt".to_owned(),
+                "module AsyncBoundary {\n  var outbound: Set[int]\n}\n".to_owned(),
+            ),
+            (
+                "slip.qnt".to_owned(),
+                "module OesSlip { var slips: int }\nmodule Slip {\n  import OesSlip as Oes\n  \
+                 import AsyncBoundary as Boundary from \"./wire\"\n  import OesSlip.*\n}\n\
+                 module Twice {\n  import Slip(N = 2) as two\n  // import Slip as never\n  \
+                 val reimport = 1\n}\n"
+                    .to_owned(),
+            ),
+        ];
+        let names = Names::of(&files);
+        assert_eq!(
+            names.said("Boundary_outbound", "Slip"),
+            "AsyncBoundary::outbound"
+        );
+        assert_eq!(names.said("Oes_slips", "Slip"), "OesSlip::slips");
+        assert_eq!(
+            names.said("Twice_Boundary_send", "Twice"),
+            "AsyncBoundary::send"
+        );
+        // A copy with constants of its own is no module to name it by,
+        // and nor is what a comment says.
+        assert_eq!(names.said("two_Oes_slips", "Twice"), "OesSlip::slips");
+        assert_eq!(names.said("two_step", "Twice"), "step");
+        assert_eq!(names.said("never_step", "Twice"), "never_step");
+        // The module that is run names its own by nothing, by another
+        // name too.
+        assert_eq!(names.said("Oes_slips", "OesSlip"), "slips");
+    }
+
+    fn alerted() -> (String, Alias) {
+        let module = module_of(COMPILED).unwrap();
+        let seen = [
+            "Oes::alerted".to_owned(),
+            // A variable, an action that takes a slip, and what the
+            // module has none of.
+            "Oes::slips".to_owned(),
+            "Oes::onOk".to_owned(),
+            "Oes::nowhere".to_owned(),
+        ];
+        let alias = Alias::of(&module, &seen, &names(), "NoTimeout");
+        (module, alias)
+    }
+
+    #[test]
+    fn what_a_module_computes_of_a_state_is_told_by_an_alias_of_its_variables_and_that() {
+        let (module, alias) = alerted();
+        let kind = Words { rest: "Set(Int)" }.kind();
+        assert_eq!(
+            alias,
+            Alias(vec![(
+                "Oes_alerted".to_owned(),
+                "Oes::alerted".to_owned(),
+                kind
+            )])
+        );
+        assert!(Alias::of(&module, &[], &names(), "NoTimeout").is_empty());
+        assert_eq!(
+            config(true, true),
+            "INIT q_init\nNEXT q_step\nPROPERTY q_temporalProps\nCHECK_DEADLOCK FALSE\nALIAS \
+             q_alias\n"
+        );
+        let defined = alias.defined_in(&module);
+        let (before, after) = defined.split_once("q_alias ==\n").unwrap();
+        assert!(module.starts_with(before) && before.ends_with("q_step == step\n\n"));
+        assert_eq!(
+            after,
+            "  [Oes_nextAttempt |-> Oes_nextAttempt,\n   Oes_slips |-> Oes_slips,\n   \
+             Printer_jobs |-> Printer_jobs,\n   Printer_paper |-> Printer_paper,\n   replies |-> \
+             replies,\n   Oes_alerted |-> Oes_alerted]\n\n\
+             ================================================================================\n"
+        );
+    }
+
+    #[test]
+    fn a_value_tlc_prints_reads_as_the_one_it_writes() {
+        let read = |printed: &str| Printed { rest: printed }.value();
+        let json = |text: &str| serde_json::from_str::<Value>(text).ok();
+        assert_eq!(read("{}"), json("[]"));
+        assert_eq!(read("{1, 2}"), json("[1, 2]"));
+        assert_eq!(read("<<1, \"a\">>"), json(r#"[1, "a"]"#));
+        assert_eq!(read("TRUE"), json("true"));
+        assert_eq!(read("-3"), json("-3"));
+        assert_eq!(
+            read("[state |-> [tag |-> \"Queued\", value |-> [tag |-> \"UNIT\"]], attempt |-> 0]"),
+            json(r#"{"state": {"tag": "Queued", "value": {"tag": "UNIT"}}, "attempt": 0}"#)
+        );
+        assert_eq!(
+            read("(1 :> {2} @@ 2 :> {})"),
+            json(r#"{"1": [2], "2": []}"#)
+        );
+        assert_eq!(read("(\"a\" :> FALSE)"), json(r#"{"a": false}"#));
+        assert_eq!(read("{1, 2"), None);
+        assert_eq!(read("[a 1]"), None);
+        assert_eq!(read(""), None);
+    }
+
+    #[test]
+    fn a_run_tells_what_is_computed_of_each_state_and_changes_variables_alone() {
+        let (module, alias) = alerted();
+        // A run that breaks a `temporal` is written by its variables, and
+        // what is computed is in what TLC prints alone.
+        let printed = "Error: Temporal properties were violated.\n\nError: The following behavior \
+                       constitutes a counter-example:\n\nState 1: <Initial predicate>\n/\\ \
+                       Oes_slips = << >>\n/\\ Oes_alerted = {}\n/\\ replies = << >>\n\nState 2: \
+                       <issue line 1, col 1 of module NoTimeout>\n/\\ Oes_alerted = { 1,\n  2 \
+                       }\n/\\ Oes_nextAttempt = 1\n\nState 3: Stuttering\nFinished in 01s\n";
+        let seen = alias.seen_in(printed);
+        let of = |state: u64| seen[&state].clone().into_iter().collect::<Vec<_>>();
+        assert_eq!(of(1), [("Oes::alerted".to_owned(), "Set()".to_owned())]);
+        assert_eq!(of(2), [("Oes::alerted".to_owned(), "Set(1, 2)".to_owned())]);
+        assert_eq!(seen.len(), 2);
+        let run = read(STUTTERING, &module, &names(), "NoTimeout", &alias, &seen).unwrap();
+        let plain = run_of(STUTTERING, "NoTimeout");
+        assert_eq!(run.steps[0].state["Oes::alerted"], "Set()");
+        assert_eq!(run.steps[1].state["Oes::alerted"], "Set(1, 2)");
+        assert_eq!(run.steps[2].state.get("Oes::alerted"), None);
+        for (step, plain) in run.steps.iter().zip(&plain.steps) {
+            assert_eq!(step.changes, plain.changes);
+            assert!(!step.changes.contains_key("Oes::alerted"));
+        }
+
+        // One that breaks an invariant is written by the alias itself.
+        let mut whole: Value = serde_json::from_str(VIOLATION).unwrap();
+        let with = |state: &mut Value| {
+            let slips = state[1]["Oes_slips"].as_array().map_or(0, Vec::len);
+            state[1]["Oes_alerted"] = (1..slips).collect::<Vec<_>>().into();
+        };
+        let run = &mut whole["counterexample"];
+        run["state"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .for_each(with);
+        for edge in run["action"].as_array_mut().unwrap() {
+            with(&mut edge[0]);
+            with(&mut edge[2]);
+        }
+        let told = read(
+            &whole.to_string(),
+            &module,
+            &names(),
+            "RetryOnTimeout",
+            &alias,
+            &Seen::new(),
+        )
+        .unwrap();
+        let plain = run_of(VIOLATION, "RetryOnTimeout");
+        assert_eq!(told.steps.len(), plain.steps.len());
+        for (step, plain) in told.steps.iter().zip(&plain.steps) {
+            assert_eq!(step.changes, plain.changes);
+            let mut state = step.state.clone();
+            assert!(
+                state
+                    .remove("Oes::alerted")
+                    .is_some_and(|said| said.starts_with("Set("))
+            );
+            assert_eq!(state, plain.state);
+        }
+        assert_eq!(told.steps[0].state["Oes::alerted"], "Set()");
     }
 
     #[test]
@@ -905,7 +1350,17 @@ pub(super) mod tests {
     #[test]
     fn what_is_no_run_of_tlc_is_told() {
         let tla = module_of(COMPILED).unwrap();
-        let read = |trace: &str| read(trace, &tla, &names(), "System").unwrap_err();
+        let read = |trace: &str| {
+            read(
+                trace,
+                &tla,
+                &names(),
+                "System",
+                &Alias::default(),
+                &Seen::new(),
+            )
+            .unwrap_err()
+        };
         assert!(read("{").contains("EOF"), "{}", read("{"));
         assert_eq!(read("{}"), "TLC's run has no actions");
         assert_eq!(

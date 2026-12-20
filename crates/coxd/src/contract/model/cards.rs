@@ -1,0 +1,1067 @@
+//! The states of a model's actors and boundaries as cards, read from the
+//! specification module by module: a variable that keeps one of several
+//! named states as the machine its module's actions make of it, any other
+//! by the actions that change it; which actions of its parts each action
+//! of a module that is run calls; and which actors and boundaries a
+//! property reads.
+//!
+//! A name is read here in the module it is written in, as `init` of one
+//! module is not `init` of another, and what an `import … as` calls a
+//! module is told by the module's own name.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::quint::{Def, Is, Kind, Spec, Word, words};
+use super::said::{Kept, Moves, Said, Stands, StateDecl};
+use super::typed::Declared;
+use crate::japanese::Phrase;
+
+/// How far a type that names another, and a `val` that names another,
+/// are followed.
+const DEEP: usize = 8;
+
+/// A state of an actor or of a boundary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StateCard {
+    /// The actor or the boundary whose state it is, by id.
+    pub part: String,
+    /// The variable, as the contract names it.
+    pub var: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Its type, as it is written.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    pub kind: Card,
+    /// What it is to the one that keeps it, as the contract says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Kept>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fsm: Option<Fsm>,
+    /// The actions that change it, of one that is no machine.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mutations: Vec<Mutation>,
+}
+
+/// What a card is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Card {
+    /// One of several named states, with the actions between them.
+    Fsm,
+    Set,
+    /// A number, or a number of each of something.
+    Counter,
+    Flag,
+    Value,
+}
+
+/// The machine a variable is: the states of its type, and the actions
+/// that take it from one to another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Fsm {
+    /// The type that names the states.
+    pub of: String,
+    /// The field that holds the state, of a variable that keeps records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// The states, in the order they are declared.
+    pub nodes: Vec<String>,
+    pub edges: Vec<Edge>,
+    /// The states nothing leads on from.
+    pub terminal: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Edge {
+    /// The state it leaves: none of one that makes what it is of, or
+    /// that asks for no state.
+    pub from: Option<String>,
+    pub to: String,
+    /// The action, by its name in its module.
+    pub op: String,
+    /// The comment above the action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// The fault it is, by the fault's id, or else its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fault: Option<String>,
+}
+
+/// An action that changes a variable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Mutation {
+    pub op: String,
+    /// What it does to it: `add`, `remove`, `clear`, `change`, `inc`,
+    /// `dec`, `on`, `off`, `toggle` or `set`.
+    pub tag: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fault: Option<String>,
+}
+
+/// What is read of a specification for the page of a model that says its
+/// actors.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Cards {
+    /// Each state the contract names, as the specification has it: a
+    /// machine of named states, or what is kept with the actions that
+    /// change it.
+    #[serde(rename = "state_cards", skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<StateCard>,
+    /// The actions of its parts that each action of the main module
+    /// calls, as `Oes::startPrint`, but those that change nothing.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub action_calls: BTreeMap<String, Vec<String>>,
+    /// The same of each scene, where it is not as the main module's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub scene_calls: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Each state the contract names that is no variable, with the part
+    /// it is said of.
+    #[serde(skip)]
+    pub missing: Vec<(String, String)>,
+}
+
+impl Cards {
+    /// What is wrong with the states the model of `file` names.
+    pub fn problems(&self, file: &str) -> Vec<Phrase> {
+        let said = self.missing.iter().map(|(part, var)| {
+            Phrase::new(
+                format!(
+                    "{file} has no variable `{var}`, which the model says is a state of {part}"
+                ),
+                format!("{file} に、{part} の状態とされる変数 `{var}` がない"),
+            )
+        });
+        said.collect()
+    }
+}
+
+/// A module, with what is defined in it.
+struct Module<'s> {
+    name: &'s str,
+    file: usize,
+    defs: Vec<&'s Def>,
+    /// The module that each name it may say something is of stands for.
+    aliases: BTreeMap<String, String>,
+    /// The modules whose names it says as its own (`import m.*`).
+    opened: Vec<String>,
+}
+
+/// A type, as far as it tells what a card is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ty {
+    Set(Box<Ty>),
+    List(Box<Ty>),
+    Map(Box<Ty>),
+    Int,
+    Bool,
+    Enum(String),
+    Record(String),
+    Other,
+}
+
+/// A specification, module by module.
+pub(super) struct Scope<'s> {
+    spec: &'s Spec,
+    types: &'s [Declared],
+    modules: Vec<Module<'s>>,
+}
+
+/// A definition, word by word, with where its body begins.
+struct Read<'s> {
+    words: Vec<Word<'s>>,
+    body: usize,
+}
+
+/// A variable given a new value: its name, and the words of the value.
+struct Assign<'s> {
+    var: &'s str,
+    from: usize,
+    to: usize,
+}
+
+impl<'s> Scope<'s> {
+    pub fn of(spec: &'s Spec, types: &'s [Declared]) -> Self {
+        let mut modules = Vec::new();
+        for (place, file) in spec.files.iter().enumerate() {
+            let heads = file.defs.iter().filter(|def| def.kind == Kind::Module);
+            for head in heads {
+                let inside = |def: &&Def| {
+                    def.kind != Kind::Module && head.from <= def.from && def.to <= head.to
+                };
+                let lines = &file.lines[head.from - 1..head.to.min(file.lines.len())];
+                let (aliases, opened) = imports(&lines.join("\n"));
+                modules.push(Module {
+                    name: &head.name,
+                    file: place,
+                    defs: file.defs.iter().filter(inside).collect(),
+                    aliases,
+                    opened,
+                });
+            }
+        }
+        Self {
+            spec,
+            types,
+            modules,
+        }
+    }
+
+    fn module(&self, name: &str) -> Option<usize> {
+        self.modules.iter().position(|module| module.name == name)
+    }
+
+    /// The module that `named` is in `within`: one it imports by that
+    /// name, or the module of that name.
+    fn module_in(&self, within: usize, named: &str) -> Option<usize> {
+        let alias = self.modules[within].aliases.get(named);
+        self.module(alias.map_or(named, String::as_str))
+    }
+
+    fn def(&self, module: usize, name: &str) -> Option<&'s Def> {
+        let defs = &self.modules[module].defs;
+        defs.iter().copied().find(|def| def.name == name)
+    }
+
+    /// The definition `name` as it is said in `within`: its own, or one
+    /// of a module it says the names of as its own.
+    fn found(&self, within: usize, name: &str) -> Option<(usize, &'s Def)> {
+        if let Some(def) = self.def(within, name) {
+            return Some((within, def));
+        }
+        let opened = self.modules[within].opened.iter();
+        let mut opened = opened.filter_map(|module| self.module(module));
+        opened.find_map(|module| Some((module, self.def(module, name)?)))
+    }
+
+    fn read(&self, module: usize, def: &Def) -> Read<'s> {
+        let (whole, body) = self.spec.files[self.modules[module].file].whole(def);
+        let words = words(whole);
+        let body = words.iter().position(|word| word.at >= body);
+        Read {
+            body: body.unwrap_or(words.len()),
+            words,
+        }
+    }
+
+    fn says(&self, module: usize, def: &Def) -> Option<String> {
+        self.spec.files[self.modules[module].file].above(def)
+    }
+
+    /// The variable `said`, as `Oes::slips`, or `slips` of the module
+    /// `own` or else of `main`: its module and its definition.
+    fn variable(&self, said: &str, own: Option<&str>, main: &str) -> Option<(usize, &'s Def)> {
+        let (module, name) = match said.rsplit_once("::") {
+            Some((module, name)) => (Some(module), name),
+            None => (own, said),
+        };
+        let main = self.module(main);
+        let named = |module: &str| {
+            (self.module(module)).or_else(|| main.and_then(|main| self.module_in(main, module)))
+        };
+        // A part whose module is not there is told of as that: its
+        // states are looked for in the module that is run.
+        let module = match said.rsplit_once("::") {
+            Some(_) => named(module?)?,
+            None => module.and_then(named).or(main)?,
+        };
+        let (module, def) = self.found(module, name)?;
+        Some((module, def))
+    }
+
+    /// The definition `def` of `module` as a run of `main` names it: by
+    /// its module's own name, but for one of the module that is run.
+    fn named(&self, module: usize, def: &Def, main: &str) -> String {
+        let of = self.modules[module].name;
+        if of == main {
+            def.name.clone()
+        } else {
+            format!("{of}::{}", def.name)
+        }
+    }
+
+    /// The variable or the `val` that `said` names, as a run of `main`
+    /// names it, where the specification has it.
+    pub fn canonical(&self, said: &str, own: Option<&str>, main: &str) -> Option<String> {
+        let (module, def) = self.variable(said, own, main)?;
+        Some(self.named(module, def, main))
+    }
+
+    /// The type that `name` is declared as, with the text it is another
+    /// name of, when it is neither records nor one of several.
+    fn declared(&self, name: &str) -> Option<(&'s Declared, Option<String>)> {
+        let declared = self.types.iter().find(|one| one.name == name)?;
+        let other = (declared.kind == "other").then(|| {
+            let file = &self.spec.files[declared.file];
+            let def = file.defs.iter().find(|def| {
+                def.kind == Kind::Type && def.name == name && def.from == declared.from
+            })?;
+            Some(file.body(def).trim().to_owned())
+        });
+        Some((declared, other.flatten()))
+    }
+
+    fn ty(&self, text: &str, deep: usize) -> Ty {
+        let text = text.trim();
+        if deep > DEEP {
+            return Ty::Other;
+        }
+        if let Some((_, to)) = arrow(text) {
+            return Ty::Map(Box::new(self.ty(to, deep + 1)));
+        }
+        let of = |open: &str| {
+            let inner = text.strip_prefix(open)?.strip_suffix(']')?;
+            Some(Box::new(self.ty(inner, deep + 1)))
+        };
+        if let Some(of) = of("Set[") {
+            return Ty::Set(of);
+        }
+        if let Some(of) = of("List[") {
+            return Ty::List(of);
+        }
+        if let Some(inner) = text
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            return self.ty(inner, deep + 1);
+        }
+        match text {
+            "int" => Ty::Int,
+            "bool" => Ty::Bool,
+            name => match self.declared(name) {
+                Some((declared, _)) if declared.kind == "enum" => Ty::Enum(name.to_owned()),
+                Some((declared, _)) if declared.kind == "record" => Ty::Record(name.to_owned()),
+                Some((_, Some(other))) => self.ty(&other, deep + 1),
+                _ => Ty::Other,
+            },
+        }
+    }
+
+    /// The type of states that `ty` keeps one of, with the field of its
+    /// records that holds it.
+    fn machine(&self, ty: &Ty) -> Option<(String, Option<String>)> {
+        match ty {
+            Ty::Enum(name) => Some((name.clone(), None)),
+            Ty::Record(name) => {
+                let (declared, _) = self.declared(name)?;
+                declared
+                    .fields
+                    .iter()
+                    .find_map(|field| match self.ty(&field.is, 0) {
+                        Ty::Enum(of) => Some((of, Some(field.name.clone()))),
+                        _ => None,
+                    })
+            }
+            Ty::Map(of) | Ty::Set(of) | Ty::List(of) => self.machine(of),
+            _ => None,
+        }
+    }
+
+    /// The actions of `module`, but the one that begins a run.
+    fn actions(&self, module: usize) -> impl Iterator<Item = &'s Def> + '_ {
+        let defs = self.modules[module].defs.iter().copied();
+        defs.filter(|def| def.kind == Kind::Action && def.name != "init")
+    }
+
+    /// The machine that the actions of `module` make of the variable
+    /// `var`, which keeps one of the states `of` in `field`: none where
+    /// no action names a state it comes to.
+    fn fsm(&self, module: usize, var: &str, of: &str, field: Option<&str>) -> Option<Fsm> {
+        let nodes = self.declared(of)?.0.variants.clone();
+        let vars: Vec<&str> = (self.modules[module].defs.iter())
+            .filter(|def| def.kind == Kind::Var)
+            .map(|def| def.name.as_str())
+            .collect();
+        // Whether no other variable of the module keeps a state in a
+        // field of this name: then a guard on that field is of this one.
+        let alone = !vars.iter().any(|other| {
+            *other != var
+                && self.def(module, other).is_some_and(|def| {
+                    let ty = self.ty(type_of(def), 0);
+                    self.machine(&ty)
+                        .is_some_and(|(_, other)| other.as_deref() == field)
+                })
+        });
+        let mut edges: Vec<Edge> = Vec::new();
+        for action in self.actions(module) {
+            let read = self.read(module, action);
+            let assigns = assigns(&read);
+            let Some(assign) = assigns.iter().find(|assign| assign.var == var) else {
+                continue;
+            };
+            let machine = Machine {
+                read: &read,
+                var,
+                vars: &vars,
+                field,
+                nodes: &nodes,
+                alone,
+            };
+            let outside = |at: usize| !assigns.iter().any(|one| one.from <= at && at < one.to);
+            let asked = machine.guards(read.body, read.words.len(), &outside);
+            for (at, to) in machine.targets(assign) {
+                let within = machine.branch(assign, at);
+                let from = if within.is_empty() { &asked } else { &within };
+                let mut push = |from: Option<String>| {
+                    let edge = Edge {
+                        from,
+                        to: to.clone(),
+                        op: action.name.clone(),
+                        says: self.says(module, action),
+                        fault: None,
+                    };
+                    if !edges.contains(&edge) {
+                        edges.push(edge);
+                    }
+                };
+                if from.is_empty() {
+                    push(None);
+                }
+                for from in from {
+                    push(Some(from.clone()));
+                }
+            }
+        }
+        if edges.is_empty() {
+            return None;
+        }
+        let leaves = |node: &String| {
+            let mut from = edges.iter().filter(|edge| edge.from.as_ref() == Some(node));
+            from.any(|edge| edge.to != *node)
+        };
+        let reached = |node: &String| edges.iter().any(|edge| edge.to == *node);
+        Some(Fsm {
+            of: of.to_owned(),
+            field: field.map(str::to_owned),
+            terminal: (nodes.iter())
+                .filter(|node| reached(node) && !leaves(node))
+                .cloned()
+                .collect(),
+            nodes,
+            edges,
+        })
+    }
+
+    /// The actions of `module` that change the variable `var`, which is
+    /// drawn as `kind`, each with what it does to it.
+    fn mutations(&self, module: usize, var: &str, kind: Card) -> Vec<Mutation> {
+        let mut all = Vec::new();
+        for action in self.actions(module) {
+            let read = self.read(module, action);
+            let assigns = assigns(&read);
+            let Some(assign) = assigns.iter().find(|assign| assign.var == var) else {
+                continue;
+            };
+            let value: Vec<&str> = (read.words[assign.from..assign.to].iter())
+                .map(|word| word.text)
+                .collect();
+            let has = |text: &str| value.contains(&text);
+            let tag = match kind {
+                Card::Set if value == ["Set", "(", ")"] => "clear",
+                Card::Set => match (has("union"), has("exclude") || has("filter")) {
+                    (true, true) => "change",
+                    (true, false) => "add",
+                    (false, true) => "remove",
+                    (false, false) => "set",
+                },
+                Card::Counter if has("+") => "inc",
+                Card::Counter if has("-") => "dec",
+                Card::Flag if value == ["true"] => "on",
+                Card::Flag if value == ["false"] => "off",
+                Card::Flag if has("not") => "toggle",
+                _ => "set",
+            };
+            all.push(Mutation {
+                op: action.name.clone(),
+                tag,
+                says: self.says(module, action),
+                fault: None,
+            });
+        }
+        all
+    }
+
+    /// The actions of other modules that the action `def` of `module`
+    /// calls by their module, as `Oes::startPrint`, each once and by its
+    /// module's own name, but those that give no variable a new value.
+    fn calls(&self, module: usize, def: &Def) -> Vec<String> {
+        let read = self.read(module, def);
+        let mut calls = Vec::new();
+        for at in read.body..read.words.len().saturating_sub(2) {
+            let [of, mark, name] = &read.words[at..at + 3] else {
+                continue;
+            };
+            if mark.text != "::" || of.is != Is::Name || name.is != Is::Name {
+                continue;
+            }
+            let Some(called) = self.module_in(module, of.text) else {
+                continue;
+            };
+            let Some(action) = (self.def(called, name.text)).filter(|def| def.kind == Kind::Action)
+            else {
+                continue;
+            };
+            let called_as = format!("{}::{}", self.modules[called].name, action.name);
+            let changes = !assigns(&self.read(called, action)).is_empty();
+            if changes && !calls.contains(&called_as) {
+                calls.push(called_as);
+            }
+        }
+        calls
+    }
+
+    /// [`Self::calls`] of each action of the module `name`.
+    fn calls_in(&self, name: &str) -> BTreeMap<String, Vec<String>> {
+        let Some(module) = self.module(name) else {
+            return BTreeMap::new();
+        };
+        let actions = self.actions(module);
+        let calls = actions.map(|action| (action.name.clone(), self.calls(module, action)));
+        calls.filter(|(_, calls)| !calls.is_empty()).collect()
+    }
+
+    /// The cards of the states that `said` names, and what its actions
+    /// call.
+    pub fn cards(&self, said: &Said) -> Cards {
+        let mut cards = Cards {
+            action_calls: self.calls_in(&said.main),
+            ..Cards::default()
+        };
+        for scene in &said.scenes {
+            let mut calls = self.calls_in(&scene.module);
+            calls.retain(|action, calls| cards.action_calls.get(action) != Some(calls));
+            if !calls.is_empty() {
+                cards.scene_calls.insert(scene.module.clone(), calls);
+            }
+        }
+        let actors = said.actors.iter().map(|actor| {
+            let role = (actor.role != Stands::Person).then_some(());
+            (&actor.id, role.and(actor.module.as_deref()), &actor.states)
+        });
+        let boundaries = said
+            .boundaries
+            .iter()
+            .map(|boundary| (&boundary.id, boundary.module.as_deref(), &boundary.states));
+        for (part, own, states) in actors.chain(boundaries) {
+            for state in states {
+                match self.card(said, part, own, state) {
+                    Some(card) => cards.states.push(card),
+                    None => cards.missing.push((part.clone(), state.var().to_owned())),
+                }
+            }
+        }
+        let faults = Faults::of(said, &cards);
+        for card in &mut cards.states {
+            let module = card.module.clone().unwrap_or_default();
+            let edges = card.fsm.iter_mut().flat_map(|fsm| &mut fsm.edges);
+            for edge in edges {
+                edge.fault = faults.fault_of(&module, &edge.op);
+            }
+            for mutation in &mut card.mutations {
+                mutation.fault = faults.fault_of(&module, &mutation.op);
+            }
+        }
+        cards
+    }
+
+    fn card(
+        &self,
+        said: &Said,
+        part: &str,
+        own: Option<&str>,
+        state: &StateDecl,
+    ) -> Option<StateCard> {
+        let (module, def) = self.variable(state.var(), own, &said.main)?;
+        if def.kind != Kind::Var {
+            return None;
+        }
+        let typed = type_of(def);
+        let ty = self.ty(typed, 0);
+        let machine = self.machine(&ty);
+        let fsm =
+            machine.and_then(|(of, field)| self.fsm(module, &def.name, &of, field.as_deref()));
+        let kind = match (&fsm, &ty) {
+            (Some(_), _) => Card::Fsm,
+            (None, Ty::Set(_)) => Card::Set,
+            (None, Ty::Int) => Card::Counter,
+            (None, Ty::Map(to)) if **to == Ty::Int => Card::Counter,
+            (None, Ty::Bool) => Card::Flag,
+            (None, _) => Card::Value,
+        };
+        let whole = state.said();
+        Some(StateCard {
+            part: part.to_owned(),
+            var: self.named(module, def, &said.main),
+            name: def.name.clone(),
+            module: Some(self.modules[module].name.to_owned()),
+            typed: Some(typed.to_owned()),
+            kind,
+            role: whole.and_then(|said| said.kind),
+            badge: whole.and_then(|said| said.badge.clone()),
+            says: (whole.and_then(|said| said.says.clone())).or_else(|| self.says(module, def)),
+            note: whole.and_then(|said| said.note.clone()),
+            mutations: if fsm.is_some() {
+                Vec::new()
+            } else {
+                self.mutations(module, &def.name, kind)
+            },
+            fsm,
+        })
+    }
+
+    /// All that the definition `def` of `module` is made of, through
+    /// every definition it names, each by its module.
+    fn made_of(&self, module: usize, def: &'s Def) -> BTreeSet<(usize, &'s str)> {
+        let mut all = BTreeSet::new();
+        let mut left = vec![(module, def)];
+        while let Some((module, def)) = left.pop() {
+            if !all.insert((module, def.name.as_str())) {
+                continue;
+            }
+            let read = self.read(module, def);
+            for at in read.body..read.words.len() {
+                let word = &read.words[at];
+                let before = |back: usize| at.checked_sub(back).map(|at| read.words[at].text);
+                if word.is != Is::Name
+                    || read.words.get(at + 1).is_some_and(|next| next.text == "::")
+                {
+                    continue;
+                }
+                let called = read.words.get(at + 1).is_some_and(|next| next.text == "(");
+                let named = match (before(1), before(2)) {
+                    (Some("::"), Some(of)) => (self.module_in(module, of))
+                        .and_then(|of| Some((of, self.def(of, word.text)?))),
+                    // A field of a record is no definition.
+                    (Some("."), _) if !called => None,
+                    _ => self.found(module, word.text),
+                };
+                left.extend(named);
+            }
+        }
+        all
+    }
+
+    /// The actors and the boundaries of `said` that the `val` named
+    /// `val` reads, by id, the actors first: an actor a definition of
+    /// whose module it names, or what is seen of which it names, and a
+    /// boundary whose own module it names, or both ends of which it
+    /// reads.
+    pub fn reads_parts(&self, said: &Said, val: &str) -> Vec<String> {
+        let Some(main) = self.module(&said.main) else {
+            return Vec::new();
+        };
+        let Some((module, def)) = self.found(main, val) else {
+            return Vec::new();
+        };
+        let made_of = self.made_of(module, def);
+        let of_module = |name: Option<&str>| {
+            let module = name.and_then(|name| self.module(name));
+            module.is_some_and(|module| made_of.iter().any(|(of, _)| *of == module))
+        };
+        let names = |var: &str, own: Option<&str>| {
+            let found = self.variable(var, own, &said.main);
+            found.is_some_and(|(module, def)| made_of.contains(&(module, def.name.as_str())))
+        };
+        let mut read: Vec<&str> = Vec::new();
+        for actor in &said.actors {
+            let own = actor.module.as_deref();
+            let seen = actor
+                .observes
+                .iter()
+                .filter_map(|seen| seen.variable.as_deref());
+            let states = actor.states.iter().map(StateDecl::var);
+            let person = actor.role == Stands::Person;
+            if !person && of_module(own) || seen.chain(states).any(|var| names(var, own)) {
+                read.push(&actor.id);
+            }
+        }
+        for boundary in &said.boundaries {
+            let own = boundary.module.as_deref();
+            let mut states = boundary.states.iter().map(StateDecl::var);
+            let ends =
+                read.contains(&boundary.from.as_str()) && read.contains(&boundary.to.as_str());
+            if ends || of_module(own) || states.any(|var| names(var, own)) {
+                read.push(&boundary.id);
+            }
+        }
+        read.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Those of `named` that are computed in a run of `main` and are no
+    /// variable, each once, as such a run names it: what a search is to
+    /// tell the value of beside the variables.
+    pub fn computed<'n>(&self, main: &str, named: impl Iterator<Item = &'n str>) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for said in named {
+            let Some((module, def)) = self.variable(said, None, main) else {
+                continue;
+            };
+            let name = self.named(module, def, main);
+            if def.kind == Kind::Val && !all.contains(&name) {
+                all.push(name);
+            }
+        }
+        all
+    }
+}
+
+/// The faults of a model, each with the actions a step of which is it.
+struct Faults<'s> {
+    /// Each fault's key, and the actions the contract says are it.
+    said: Vec<(&'s str, &'s [String])>,
+    said_of: &'s Said,
+    /// Every action of a module that is run, with what it calls.
+    calls: Vec<(String, Vec<String>)>,
+}
+
+impl<'s> Faults<'s> {
+    fn of(said: &'s Said, cards: &Cards) -> Self {
+        let of_boundaries = said.boundaries.iter().flat_map(|one| &one.faults);
+        let of_actors = said.actors.iter().flat_map(|one| &one.faults);
+        let scenes = cards.scene_calls.values().flatten();
+        let calls = cards.action_calls.iter().chain(scenes);
+        Self {
+            said: (of_boundaries.chain(of_actors))
+                .map(|fault| (fault.key(), fault.actions.as_slice()))
+                .collect(),
+            said_of: said,
+            calls: calls
+                .map(|(action, calls)| (action.clone(), calls.clone()))
+                .collect(),
+        }
+    }
+
+    /// The fault that the action `name` is said to be.
+    fn named(&self, name: &str) -> Option<String> {
+        let listed = self
+            .said
+            .iter()
+            .find(|(_, actions)| actions.iter().any(|one| one == name));
+        if let Some((key, _)) = listed {
+            return Some((*key).to_owned());
+        }
+        let said = self.said_of.actions.get(name)?;
+        let as_fault = (said.role == Some(Moves::Fault)).then(|| name.to_owned());
+        said.fault.clone().or(as_fault)
+    }
+
+    /// The fault that the action `op` of `module` is: one that names
+    /// it, or the one that every action that calls it is.
+    fn fault_of(&self, module: &str, op: &str) -> Option<String> {
+        let whole = format!("{module}::{op}");
+        if let Some(key) = self.named(&whole) {
+            return Some(key);
+        }
+        let callers = self
+            .calls
+            .iter()
+            .filter(|(_, calls)| calls.contains(&whole));
+        let mut faults = callers.map(|(action, _)| self.named(action));
+        let first = faults.next()??;
+        faults.all(|fault| fault.is_some()).then_some(first)
+    }
+}
+
+/// What reads the states of one variable of one action.
+struct Machine<'r, 's> {
+    read: &'r Read<'s>,
+    var: &'r str,
+    /// The variables of the module.
+    vars: &'r [&'s str],
+    field: Option<&'r str>,
+    nodes: &'r [String],
+    alone: bool,
+}
+
+impl Machine<'_, '_> {
+    fn text(&self, at: usize) -> &str {
+        self.read.words.get(at).map_or("", |word| word.text)
+    }
+
+    fn node(&self, at: usize) -> Option<&String> {
+        self.nodes.iter().find(|node| *node == self.text(at))
+    }
+
+    /// Whether what the name at `at` begins is of this variable: itself,
+    /// a `val` of the action that is made from it, or, where no other
+    /// variable has such a state, anything that is no variable.
+    fn ours(&self, at: usize) -> bool {
+        let mut name = self.text(at);
+        for _ in 0..DEEP {
+            if name == self.var {
+                return true;
+            }
+            if self.vars.contains(&name) {
+                return false;
+            }
+            let words = &self.read.words;
+            let bound = (2..words.len().saturating_sub(1)).find(|&at| {
+                words[at].text == "="
+                    && words[at - 1].text == name
+                    && ["val", "nondet"].contains(&words[at - 2].text)
+            });
+            match bound {
+                Some(equals) => name = self.text(equals + 1),
+                None => break,
+            }
+        }
+        self.alone
+    }
+
+    /// Where what ends before the `.` at `dot` begins: `cur` of
+    /// `cur.state`, and `slips` of `slips.get(s).state`.
+    fn root(&self, dot: usize) -> Option<usize> {
+        let words = &self.read.words;
+        let mut at = dot.checked_sub(1)?;
+        loop {
+            if words[at].text == ")" {
+                let mut depth = 0_usize;
+                let open = (0..=at).rev().find(|&back| {
+                    match words[back].text {
+                        ")" | "]" | "}" => depth += 1,
+                        "(" | "[" | "{" => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })?;
+                at = open.checked_sub(1)?;
+            }
+            if words[at].is != Is::Name {
+                return None;
+            }
+            if at >= 2 && words[at - 1].text == "." {
+                at -= 2;
+            } else {
+                return Some(at);
+            }
+        }
+    }
+
+    /// The states that the words `from..to`, where `counts` says so, ask
+    /// this variable to be in: `cur.state == Queued`, and every other
+    /// state of `cur.state != Queued`.
+    fn guards(&self, from: usize, to: usize, counts: &dyn Fn(usize) -> bool) -> Vec<String> {
+        let mut asked: Vec<String> = Vec::new();
+        for at in from..to.saturating_sub(1) {
+            let same = match self.text(at) {
+                "==" => true,
+                "!=" => false,
+                _ => continue,
+            };
+            let Some(node) = self.node(at + 1) else {
+                continue;
+            };
+            let subject = match self.field {
+                Some(field)
+                    if at >= 2 && self.text(at - 1) == field && self.text(at - 2) == "." =>
+                {
+                    self.root(at - 2)
+                }
+                None if at >= 1 && self.text(at - 1) == self.var => Some(at - 1),
+                _ => None,
+            };
+            if !counts(at) || !subject.is_some_and(|subject| self.ours(subject)) {
+                continue;
+            }
+            let nodes = self.nodes.iter();
+            let named = nodes.filter(|one| (*one == node) == same);
+            for one in named {
+                if !asked.contains(one) {
+                    asked.push(one.clone());
+                }
+            }
+        }
+        asked
+    }
+
+    /// The states the value of `assign` names for this variable, each
+    /// with where: `state: Printing` in a record, and of a variable that
+    /// is the state itself, a state that is not compared with.
+    fn targets(&self, assign: &Assign<'_>) -> Vec<(usize, String)> {
+        let mut targets = Vec::new();
+        for at in assign.from..assign.to {
+            let Some(node) = self.node(at) else {
+                continue;
+            };
+            let before = |back: usize| at.checked_sub(back).map_or("", |at| self.text(at));
+            let named = match self.field {
+                Some(field) => before(1) == ":" && before(2) == field,
+                None => !["==", "!=", ".", "::"].contains(&before(1)),
+            };
+            if named {
+                targets.push((at, node.clone()));
+            }
+        }
+        targets
+    }
+
+    /// The states that the `if` around the word `at` of the value of
+    /// `assign` asks for, where the word is in what holds then: the
+    /// nearest that asks for one.
+    fn branch(&self, assign: &Assign<'_>, at: usize) -> Vec<String> {
+        let words = &self.read.words;
+        let ifs = (assign.from..at)
+            .rev()
+            .filter(|&back| words[back].text == "if");
+        for start in ifs {
+            let Some(close) = closing(words, start + 1) else {
+                continue;
+            };
+            let then_ends = else_of(words, close + 1, assign.to);
+            if !(close < at && at < then_ends) {
+                continue;
+            }
+            let asked = self.guards(start + 1, close, &|_| true);
+            if !asked.is_empty() {
+                return asked;
+            }
+        }
+        Vec::new()
+    }
+}
+
+/// The word that closes what the word at `open` opens.
+fn closing(words: &[Word<'_>], open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, word) in words.iter().enumerate().skip(open) {
+        match word.text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// Where the `else` is of an `if` whose condition ends before `from`,
+/// or `to` with none before it.
+fn else_of(words: &[Word<'_>], from: usize, to: usize) -> usize {
+    let mut depth = 0_usize;
+    let mut ifs = 0_usize;
+    for (at, word) in words.iter().enumerate().take(to).skip(from) {
+        match word.text {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => match depth.checked_sub(1) {
+                Some(less) => depth = less,
+                None => return at,
+            },
+            "if" if depth == 0 => ifs += 1,
+            "else" if depth == 0 && ifs == 0 => return at,
+            "else" if depth == 0 => ifs -= 1,
+            _ => {}
+        }
+    }
+    to
+}
+
+/// The variables that the action of `read` gives a new value, each with
+/// the words of that value: not one that is said to stay as it is.
+fn assigns<'s>(read: &Read<'s>) -> Vec<Assign<'s>> {
+    let words = &read.words;
+    let mut all = Vec::new();
+    for at in read.body..words.len().saturating_sub(3) {
+        let [name, prime, equals] = &words[at..at + 3] else {
+            continue;
+        };
+        if name.is != Is::Name || prime.text != "'" || equals.text != "=" {
+            continue;
+        }
+        let from = at + 3;
+        let mut depth = 0_usize;
+        let end = (from..words.len()).find(|&at| match words[at].text {
+            "(" | "[" | "{" => {
+                depth += 1;
+                false
+            }
+            ")" | "]" | "}" => match depth.checked_sub(1) {
+                Some(less) => {
+                    depth = less;
+                    false
+                }
+                None => true,
+            },
+            "," => depth == 0,
+            _ => false,
+        });
+        let to = end.unwrap_or(words.len());
+        let stays = to == from + 1 && words[from].text == name.text;
+        if !stays {
+            all.push(Assign {
+                var: name.text,
+                from,
+                to,
+            });
+        }
+    }
+    all
+}
+
+/// The type of the variable `def`, as it is written.
+fn type_of(def: &Def) -> &str {
+    def.says
+        .split_once(':')
+        .map_or("", |(_, typed)| typed.trim())
+}
+
+/// The two sides of a type of maps, `a -> b`.
+fn arrow(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0_usize;
+    let bytes = text.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'-' if depth == 0 && bytes.get(at + 1) == Some(&b'>') => {
+                return Some((&text[..at], &text[at + 2..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What the module of the text `text` imports: the module that each
+/// name it may say something is of stands for, and the modules whose
+/// names it says as its own.
+fn imports(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
+    let words = words(text);
+    let mut aliases = BTreeMap::new();
+    let mut opened = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let Some(module) = words.get(at + 1).filter(|_| word.text == "import") else {
+            continue;
+        };
+        if module.is != Is::Name {
+            continue;
+        }
+        let mut next = at + 2;
+        if words.get(next).is_some_and(|word| word.text == "(") {
+            next = closing(&words, next).map_or(words.len(), |close| close + 1);
+        }
+        let text_at = |at: usize| words.get(at).map_or("", |word| word.text);
+        match (text_at(next), text_at(next + 1)) {
+            ("as", alias) if !alias.is_empty() => {
+                aliases.insert(alias.to_owned(), module.text.to_owned());
+            }
+            (".", "*") => opened.push(module.text.to_owned()),
+            _ => {
+                aliases.insert(module.text.to_owned(), module.text.to_owned());
+            }
+        }
+    }
+    (aliases, opened)
+}
