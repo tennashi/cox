@@ -90,10 +90,23 @@ function lead() {
   const target = pair ? seats.ofPair(x, pair)[0] : setting ? seats.ofSetting(x, setting)[0] : mutation && seats.ofMutation(mutation);
   if (target) toTarget(target, !pair || !narrow());
 }
-/// Takes that the map stands where the page opened it.
+// Has all of the map drawn, at the level the contract is read on: the
+// top for one whose parts stand there, and for another inside the
+// project, which the top draws closed.
+function stand() {
+  map.whole();
+  const top = seats.atTop(x);
+  canvas.whenStill(() => {
+    const to = parts.levelFor(top, canvas.view.stack.length, canvas.canOpen(canvas.center()) ? canvas.center() : null);
+    if (to) canvas.goTo(to);
+  });
+}
+/// Takes that the map stands where the page opened it, whichever of it
+/// and the contract was read first.
 export function arrived() {
   if (!leading || !x || !map.there) return;
   leading = false;
+  stand();
   lead();
 }
 
@@ -383,13 +396,6 @@ function shown(json, again) {
     PLAIN[place.view].shown(json, place.at, again);
   }
   if (!x) hover.over(null);
-  // The project is drawn closed at the top, and a contract is on what is
-  // in it.
-  if (x && !again && map.there) {
-    map.whole();
-    // Unless its parts are those of the top, which it is read on.
-    if (canvas.view.stack.length < 2 && canvas.canOpen(canvas.center()) && !seats.atTop(x)) canvas.whenStill(() => canvas.goTo(canvas.center()));
-  }
   pull();
   side();
   traced();
