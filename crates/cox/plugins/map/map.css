@@ -856,8 +856,9 @@ svg .mono {
 #w .ct text {
   fill: var(--foreground);
 }
+/* Opaque, since the card's edge runs behind the words. */
 #w .ct.broken rect {
-  fill: var(--failed-tint);
+  fill: color-mix(in srgb, var(--failed) 18%, var(--ground));
   stroke: var(--failed);
 }
 #w .ct.broken text {

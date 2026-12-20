@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, byDriver, contractsOf, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractBadge, contractsOf, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -100,4 +100,23 @@ test("the list's own address lists all the contracts, and so does a wide page be
   assert.equal(asked({ place: { view: "trace" } }), EVERYTHING);
   assert.equal(asked({ place: { view: "trace" }, narrow: true }), null);
   assert.equal(asked({ place: { view: "trace" }, picked: "staff", narrow: true }), "staff");
+});
+
+test("only a driver's card says how many contracts it has a part in, and how many are broken", () => {
+  const counts = { staff: { total: 4, broken: 3 }, customer: { total: 2, broken: 0 }, developer: { total: 0, broken: 0 }, handy: { total: 4, broken: 3 }, oes: { total: 9, broken: 8 } };
+  const of = (id) => contractBadge(id, { drivers: ["staff", "customer", "developer"], center: "oes", counts });
+  assert.deepEqual(of("staff"), { total: 4, broken: 3, text: "契約 4 · 違反 3" });
+  assert.deepEqual(of("customer"), { total: 2, broken: 0, text: "契約 2" });
+  assert.equal(of("developer"), null);
+  assert.equal(of("handy"), null);
+  assert.equal(of("oes"), null);
+  assert.equal(of("printers"), null);
+});
+
+test("of a map with no drivers, the card of the project says how many contracts there are", () => {
+  const counts = { oes: { total: 9, broken: 8 }, handy: { total: 4, broken: 3 } };
+  const of = (id, at = counts) => contractBadge(id, { drivers: [], center: "oes", counts: at });
+  assert.deepEqual(of("oes"), { total: 9, broken: 8, text: "契約 9 · 違反 8" });
+  assert.equal(of("handy"), null);
+  assert.equal(of("oes", {}), null);
 });
