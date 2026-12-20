@@ -67,5 +67,35 @@ test("a machine of many states wraps its rows, and one of any shape is laid out"
 test("what the machine does not declare is left out, and nothing is laid out of nothing", () => {
   const laid = laidOf({ nodes: ["A", "B"], edges: [{ from: "A", to: "Gone", op: "lose" }, { from: "Nowhere", to: "B", op: "find" }, { from: "A", to: "B", op: "go" }] });
   assert.deepEqual(laid.edges.map((edge) => edge.label), ["go"]);
-  assert.deepEqual(laidOf(), { wide: 360, high: 0, nodes: [], edges: [] });
+  assert.deepEqual(laidOf(), { x0: 0, wide: 360, high: 0, nodes: [], edges: [] });
+});
+
+test("the figure is as wide as its states and the names of its lines, with room at both sides, and no wider than it has to be", () => {
+  const EDGE = 4;
+  const left = (edge) => edge.at.x - (edge.anchor === "middle" ? edge.lw / 2 : edge.anchor === "end" ? edge.lw - 2 : 2);
+  const held = (laid) => {
+    for (const edge of laid.edges) {
+      assert.ok(left(edge) >= laid.x0 + EDGE, `${edge.label} is not cut at the left: ${left(edge)} in a figure from ${laid.x0}`);
+      assert.ok(left(edge) + edge.lw <= laid.x0 + laid.wide - EDGE, `${edge.label} is not cut at the right`);
+    }
+    for (const node of laid.nodes) assert.ok(node.x >= laid.x0 + EDGE && node.x + node.w <= laid.x0 + laid.wide - EDGE, `${node.name} is in the figure`);
+  };
+  const back = laidOf({
+    nodes: ["Queued", "Printing"],
+    edges: [
+      { from: null, to: "Queued", op: "issue" },
+      { from: "Queued", to: "Printing", op: "requestPrint" },
+      { from: "Printing", to: "Queued", op: "onErr" },
+      { from: "Printing", to: "Queued", op: "restartAndRequeue" },
+    ],
+  });
+  assert.equal(lineOf(back, "Printing", "Queued").label, "onErr / restartAndRequeue");
+  assert.ok(left(lineOf(back, "Printing", "Queued")) < 0, "the name of the line back begins left of the states' ground");
+  held(back);
+  const self = laidOf({ nodes: ["A"], edges: [{ from: "A", to: "A", op: "aVeryLongOperationThatStaysWhereItIsForEverAndEverAndEverAndEverMore" }] });
+  held(self);
+  held(laidOf(slips));
+  const plain = laidOf(jobs);
+  held(plain);
+  assert.deepEqual([plain.x0, plain.wide], [0, 360], "a figure whose names fit is as it was");
 });

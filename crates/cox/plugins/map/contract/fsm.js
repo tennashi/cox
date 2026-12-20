@@ -18,12 +18,16 @@ const TOP = 28;
 const FOOT = 14;
 const SIDE = 34;
 const SPACE = 12;
+// The room between what is drawn and the figure's sides, at the least.
+const EDGE = 4;
 
 const short = (name) => name.split("::").at(-1);
 const clamp = (n, least, most) => Math.max(least, Math.min(most, n));
 const wideOf = (name) => clamp(Math.round(short(name).length * 7) + 24, 70, 124);
 const labelWide = (text) => Math.round(text.length * 5.8) + 8;
 const middle = (node) => node.x + node.w / 2;
+// Where the ground under a line's names begins.
+const labelLeft = (edge) => edge.at.x - (edge.anchor === "middle" ? edge.lw / 2 : edge.anchor === "end" ? edge.lw - 2 : 2);
 
 // The rows of the states: by how many transitions each is from where a
 // thing enters, those reached by none after them, and last the states
@@ -100,7 +104,9 @@ function wayOf(from, to) {
 /// The machine of `nodes`, its states in the order it declares them,
 /// `edges`, each from a state, or from none, to a state by an `op`, and
 /// `terminal`, the states nothing leaves, laid out: how `wide` and
-/// `high` the figure is, where each state is, and of the transitions
+/// `high` the figure is, and where it begins at the left, `x0`, which
+/// the names of its lines may be left of the states' ground or right of
+/// it; where each state is, and of the transitions
 /// between each two states, the `ops` they are, the line as a path, `d`,
 /// and where their names stand, `at`, with what they are, `label`.
 export function laidOf({ nodes = [], edges = [], terminal = [] } = {}) {
@@ -163,7 +169,10 @@ export function laidOf({ nodes = [], edges = [], terminal = [] } = {}) {
     const [turn0, turn1] = down ? [y0 + turn, y1 - turn] : [y0 - turn, y1 + turn];
     return { ...line, d: `M${lean(from)} ${y0}V${turn0}H${gutter}V${turn1}H${lean(to)}V${y1}`, at: { x: gutter + (down ? -4 : 4), y: (turn0 + turn1) / 2 + 3 }, anchor: down ? "end" : "start" };
   });
-  return { wide: WIDE, high: rows.length ? TOP + (rows.length - 1) * PITCH + HIGH + FOOT : 0, nodes: [...at.values()], edges: lines };
+  const spans = [...[...at.values()].map((node) => [node.x, node.x + node.w]), ...lines.map((line) => [labelLeft(line), labelLeft(line) + line.lw])];
+  const x0 = Math.min(0, Math.floor(Math.min(...spans.map(([left]) => left)) - EDGE));
+  const x1 = Math.max(WIDE, Math.ceil(Math.max(...spans.map(([, right]) => right)) + EDGE));
+  return { x0, wide: x1 - x0, high: rows.length ? TOP + (rows.length - 1) * PITCH + HIGH + FOOT : 0, nodes: [...at.values()], edges: lines };
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -201,7 +210,7 @@ export function drawn(laid, lit = null) {
       s("title", {}, said),
       edge.dot ? s("circle", { class: "fsm-dot", cx: edge.dot.x, cy: edge.dot.y, r: 3 }) : null,
       s("path", { class: "fsm-edge", d: edge.d, "marker-end": "url(#fsm-head)" }),
-      s("rect", { class: "fsm-elbl-bg", x: edge.at.x - (edge.anchor === "middle" ? edge.lw / 2 : edge.anchor === "end" ? edge.lw - 2 : 2), y: edge.at.y - 10, width: edge.lw, height: 13, rx: 3 }),
+      s("rect", { class: "fsm-elbl-bg", x: labelLeft(edge), y: edge.at.y - 10, width: edge.lw, height: 13, rx: 3 }),
       s("text", { class: "fsm-elbl", x: edge.at.x, y: edge.at.y, "text-anchor": edge.anchor }, edge.label),
     );
   });
@@ -218,7 +227,7 @@ export function drawn(laid, lit = null) {
   });
   return s(
     "svg",
-    { class: "fsm-svg", viewBox: `0 0 ${laid.wide} ${laid.high}`, role: "img", "aria-label": "状態遷移図" },
+    { class: "fsm-svg", viewBox: `${laid.x0 ?? 0} 0 ${laid.wide} ${laid.high}`, role: "img", "aria-label": "状態遷移図" },
     s("defs", {}, s("marker", { id: "fsm-head", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: "auto" }, s("path", { d: "M0 .8L7.5 4L0 7.2z", fill: "context-stroke" }))),
     edges,
     nodes,

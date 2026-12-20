@@ -241,6 +241,15 @@ export function pulled(g, of) {
   };
 }
 
+/// Whether a line between two boxes is one of the box chosen, `sel`, as
+/// the level stands, `to`: a line it ends; but of a box a contract's area
+/// took, only the area's own lines, so that choosing it lights nothing
+/// the contract is not on.
+export function tiedTo(to, sel) {
+  const inside = Boolean(to?.own && to.taken?.has(sel));
+  return (x, y) => (x === sel || y === sel) && (!inside || to.own.has(pairKey(x, y)));
+}
+
 /// The level `g` as it is, but for what the contract is not on, which is
 /// faint.
 export const faintBeside = (g, as, of) => ({ ...as, taken: of.ids, own: new Set(between(g, of).map(([a, b]) => pairKey(a, b))) });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { faintBeside, pulled } from "../../../plugins/map/area.js";
+import { faintBeside, pulled, tiedTo } from "../../../plugins/map/area.js";
 
 const CARD = { w: 236, h: 76 };
 
@@ -270,4 +270,18 @@ test("the contract's name is over its own card, and nothing is written over the 
   assert.deepEqual(p.labels.map((label) => label.says), ["the-contract"]);
   assert.equal(p.labels[0].x, p.r.own.x);
   assert.ok(p.labels[0].y < p.r.own.y);
+});
+
+test("a box chosen in a contract's area lights the area's own lines alone, and one chosen elsewhere all of its lines", () => {
+  const wires = [["pos", "oes"], ["handy", "oes"], ["oes", "printers"], ["printers", "oes"]];
+  const g = level(["pos", "oes", "handy", "printers"], wires);
+  const of = contract("oes", { pos: [], oes: [] });
+  const lit = (to, sel) => wires.filter(([x, y]) => tiedTo(to, sel)(x, y)).map(([x, y]) => `${x}>${y}`);
+  for (const to of [pulled(g, of), faintBeside(g, { id: g.id, r: g.r, frames: {} }, of)]) {
+    assert.deepEqual(lit(to, "oes"), ["pos>oes"], "a box of the contract");
+    assert.deepEqual(lit(to, "pos"), ["pos>oes"]);
+    assert.deepEqual(lit(to, "handy"), ["handy>oes"], "a box the contract is not on");
+  }
+  assert.deepEqual(lit(undefined, "oes"), ["pos>oes", "handy>oes", "oes>printers", "printers>oes"], "with no contract open");
+  assert.deepEqual(lit({ lines: new Set(["oes|pos"]) }, "oes").length, 4, "an area of a function, which takes no box as a contract does");
 });
