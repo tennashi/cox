@@ -74,7 +74,8 @@ const RESIZE_NUDGE: Duration = Duration::from_millis(200);
 /// stuck at another.
 const RESIZE_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// A size CEF was told of, while no picture of that size has come yet.
+/// A wait for a picture of the size CEF was told of: after a resize, or
+/// once the page is shown again.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Resizing {
     since: Instant,
@@ -103,6 +104,8 @@ enum Ask {
     Resize,
     /// Paint a picture of the page as it is.
     Picture,
+    /// Paint the page anew, on a new surface.
+    Afresh,
 }
 
 impl Browser {
@@ -131,9 +134,10 @@ impl Browser {
     /// page is taken to be stuck at the size of its last picture: that size
     /// is reported and a picture asked for, so that the picture CEF waits
     /// for comes and the next size can be told. A page that never painted
-    /// has no such size: it is told the size it was told again, which
-    /// brings its first picture. Call it now and then as well as on every
-    /// resize.
+    /// has no such size, and one shown again may paint nothing at the
+    /// size of its last picture: it is told the screen and the size it
+    /// was told again, which brings its picture. Call it now and then as
+    /// well as on every resize.
     pub fn settle_resize(&self) {
         let mut shared = self.shared();
         let Some(host) = shared.host.clone() else {
@@ -152,11 +156,11 @@ impl Browser {
         drop(shared);
         tracing::debug!("asking CEF: {ask:?} at {reported:?}");
         #[expect(clippy::float_cmp, reason = "the same value, or not")]
-        if reported.scale != was.scale {
+        if reported.scale != was.scale || ask == Ask::Afresh {
             host.notify_screen_info_changed();
         }
         match ask {
-            Ask::Resize => host.was_resized(),
+            Ask::Resize | Ask::Afresh => host.was_resized(),
             Ask::Picture => host.invalidate(cef::PaintElementType::from(
                 cef_paint_element_type_t::PET_VIEW,
             )),
@@ -185,16 +189,15 @@ impl Shared {
                 let painted = self.painted;
                 tracing::debug!("no picture at {was:?} yet, painted {painted:?}");
                 self.resizing = Some(Resizing::new(now));
-                let Some(painted) = painted else {
-                    // It never painted, so it is stuck at no size to
-                    // report: a page hidden before its first picture, as
-                    // one made behind another tab, paints none once it is
-                    // shown, nor when asked for one, until it is told its
-                    // size again.
-                    return Some(Ask::Resize);
-                };
-                self.reported = Viewport::painted_as(painted, was.scale);
-                Some(Ask::Picture)
+                match painted {
+                    Some(painted) if painted != was.device_size() => {
+                        self.reported = Viewport::painted_as(painted, was.scale);
+                        Some(Ask::Picture)
+                    }
+                    // CEF paints such a page neither when asked for a
+                    // picture nor, always, when told its size again.
+                    None | Some(_) => Some(Ask::Afresh),
+                }
             }
             Some(resizing)
                 if now.duration_since(resizing.nudged.unwrap_or(resizing.since))
@@ -208,6 +211,13 @@ impl Shared {
             }
             _ => None,
         }
+    }
+
+    /// CEF is told at `now` that the page is shown again: its picture is
+    /// due as after a resize, since a page that is shown paints, even one
+    /// on which nothing changes.
+    pub(super) fn shown_again(&mut self, now: Instant) {
+        self.resizing.get_or_insert(Resizing::new(now));
     }
 
     /// The newest picture, if the stage is to draw it: once the stage
@@ -383,13 +393,62 @@ mod tests {
         // Its tab is shown, long after.
         shared.sight.set_drawn(true);
         let seen = start + RESIZE_TIMEOUT * 120;
-        assert_eq!(shared.next_ask(seen), Some(Ask::Resize));
+        assert_eq!(shared.next_ask(seen), Some(Ask::Afresh));
         assert_eq!(shared.reported, STAGE);
         // The wait for that picture starts over: CEF is not asked again
         // at every tick.
         assert_eq!(shared.next_ask(seen + RESIZE_NUDGE / 2), None);
         // As long as none came, it is asked again.
-        assert_eq!(shared.next_ask(seen + RESIZE_TIMEOUT), Some(Ask::Resize));
+        assert_eq!(shared.next_ask(seen + RESIZE_TIMEOUT), Some(Ask::Afresh));
+    }
+
+    fn painted(now: Instant) -> Shared {
+        let mut shared = made(now);
+        shared.painted = Some(STAGE.device_size());
+        shared.resizing = None;
+        shared
+    }
+
+    #[test]
+    fn a_page_shown_again_that_paints_is_asked_nothing() {
+        let start = Instant::now();
+        let mut shared = painted(start);
+        assert_eq!(shared.next_ask(start + RESIZE_TIMEOUT * 60), None);
+        let seen = start + RESIZE_TIMEOUT * 120;
+        shared.shown_again(seen);
+        assert_eq!(shared.next_ask(seen), None);
+        // Its picture came, as `on_paint` notes.
+        shared.resizing = None;
+        for after in [RESIZE_NUDGE, RESIZE_TIMEOUT, RESIZE_TIMEOUT * 60] {
+            assert_eq!(shared.next_ask(seen + after), None);
+        }
+    }
+
+    #[test]
+    fn a_page_shown_again_that_paints_no_more_is_painted_afresh() {
+        let start = Instant::now();
+        let mut shared = painted(start);
+        let seen = start + RESIZE_TIMEOUT * 120;
+        shared.shown_again(seen);
+        assert_eq!(shared.next_ask(seen + RESIZE_NUDGE), Some(Ask::Picture));
+        assert_eq!(shared.next_ask(seen + RESIZE_TIMEOUT), Some(Ask::Afresh));
+        assert_eq!(shared.reported, STAGE);
+        assert_eq!(
+            shared.next_ask(seen + RESIZE_TIMEOUT + RESIZE_NUDGE / 2),
+            None
+        );
+        assert_eq!(
+            shared.next_ask(seen + RESIZE_TIMEOUT * 2),
+            Some(Ask::Afresh)
+        );
+    }
+
+    #[test]
+    fn a_page_shown_again_goes_on_with_the_resize_it_waited_for() {
+        let start = Instant::now();
+        let mut shared = made(start);
+        shared.shown_again(start + RESIZE_NUDGE / 2);
+        assert_eq!(shared.next_ask(start + RESIZE_NUDGE), Some(Ask::Picture));
     }
 
     #[test]
