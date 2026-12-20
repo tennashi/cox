@@ -2909,9 +2909,10 @@ other:
 | `properties` | The `val` that says each invariant, by the invariant's id. The page shows the `val` as the file has it, under what the invariant `says`. |
 | `reaches` | By an invariant's id, the `val`s of the model that each say a state the invariant speaks of, as `val hasOrder = orders.size() > 0`. Where the invariant holds, `--model` looks for a run that reaches each: with none, the invariant may hold only because nothing happened. One written as `{ "val": "hasPaid", "scene": "normal" }` is looked for in that module alone, which is `main` or one of `scenes`, and whether the invariant holds there or not: so an invariant that a fault breaks has the run that shows what it speaks of on a day without the fault. They are `val`s of their own, and none of `properties`. A `val` that is not in the model, a `scene` that is not run, or an id that `properties` does not have, refuses the check. |
 | `checker` | What `--model` asks of the model: `"sim"`, Quint's simulator, which tries runs, or `"tlc"`, TLC, which [searches every state](#a-model-searched-in-every-state). Left out, it is the simulator, or TLC when a property is a `temporal`. |
-| `actors` | The boxes the model is of, each `{id, name, role}`, and `module`, `map`, `states`, `observes` and `note` if it has them. See [the structure of a model](#the-structure-of-a-model). |
-| `boundaries` | What passes between two actors, each `{id, from, to, direction, sync, protocol, faults}`. |
+| `actors` | The boxes the model is of, each `{id, name, role}`, and `module`, `map`, `states`, `observes`, `faults` and `note` if it has them. See [the structure of a model](#the-structure-of-a-model). |
+| `boundaries` | What passes between two actors, each `{id, from, to, direction, sync, faults}`, and `module`, `states` and `evidence` if it has them. |
 | `actions` | By an action's name, between which actors it passes, as `{from, to, role, label}`, for the page to draw a run in lanes. |
+| `shared` | Files of JSON that say `actors`, `boundaries` and `actions` for several contracts, each by its path from the contract's folder. See [a structure in common](#a-structure-in-common). |
 | `pairs` | The parts of your own code, each with the definitions that stand for it. |
 | `assumptions` | What the model takes for granted of libraries and of the world around, in the same form. |
 | `observed` | What a test reads, `by` what, and the expression of the model, `quint`, that it is. |
@@ -3156,15 +3157,18 @@ its opposite, and the switches are turned off as for the simulator.
 #### The structure of a model
 
 A model may say what it is of: who takes part, and what passes between
-them. The page shows it under "構造・境界", and draws a run that breaks a
-property in a lane for each actor. Every key is optional, and a model
+them. With it, the page shows the contract as a workbench: the
+properties and a run that breaks one, drawn in a lane for each actor,
+below the map, and beside it the actor or the boundary chosen on the map,
+with its state as the model has it. Every key is optional, and a model
 that says none of it is shown as before.
 
 ```json
 "model": {
   "actors": [
     { "id": "oes", "name": "OES", "role": "system", "module": "Oes", "map": "oes",
-      "states": ["Oes::slips"] },
+      "states": ["Oes::slips", { "var": "Oes::watching", "kind": "volatile", "says": "The slips it waits for" }],
+      "faults": [{ "name": "Restarted", "status": "active", "actions": ["restart"] }] },
     { "id": "printer", "name": "Printer", "role": "outside", "module": "Printer", "map": "printers",
       "observes": [{ "name": "Sheets of paper", "var": "Printer::paper", "says": "What came out of it" }] },
     { "id": "staff", "name": "Store staff", "role": "person", "map": "staff", "note": "Starts a print, and sees the paper" }
@@ -3172,16 +3176,22 @@ that says none of it is shown as before.
   "boundaries": [
     { "id": "oes-printer", "from": "oes", "to": "printer", "map": ["oes", "printers"],
       "direction": "both", "sync": "async", "irreversible": true,
-      "correlation": "The attempt's id", "protocol": "Asked: a job. Answered: done, or failed",
+      "module": "Wire", "states": [{ "var": "Wire::sent", "kind": "outbound" }],
+      "evidence": {
+        "irreversible": { "abstract": "The paper only grows", "basis": "What is printed stays printed",
+          "refs": ["src/printer/driver.ts:53-60"] }
+      },
       "faults": [
-        { "id": "lost", "name": "No answer", "status": "active", "detail": "The answer is dropped",
-          "handled_by": ["onTimeout"] },
-        { "id": "duplicate", "name": "Delivered twice", "status": "off" }
+        { "name": "No answer", "status": "active", "detail": "The answer is dropped",
+          "basis": "The shop's network drops requests", "refs": ["src/printer/poll.ts:82-96"],
+          "actions": ["dropAnswer"] },
+        { "name": "Delivered twice", "status": "off" }
       ] }
   ],
   "actions": {
     "sendJob": { "from": "oes", "to": "printer", "role": "system", "label": "Send the job" },
-    "dropAnswer": { "from": "printer", "to": "oes", "role": "fault" }
+    "dropAnswer": { "from": "printer", "to": "oes", "role": "fault", "reply": true, "lost": true,
+      "boundary": "oes-printer", "fault": "No answer" }
   }
 }
 ```
@@ -3192,8 +3202,9 @@ that says none of it is shown as before.
 | `role` | `"system"`, what the contract is of; `"outside"`, what it speaks with; or `"person"`, who starts things and sees what comes of them, with no boundary to it. |
 | `module` | The module of the model that is it. Its variables are the actor's. |
 | `map` | The node of the [map](#maps) that it is. Choosing the actor on the page shows the node. |
-| `states` | The variables of the model that are its state to those who use it, as `Oes::slips`. What it keeps beside them is not shown. |
-| `observes` | What is seen of it from outside, each `{name, var, says}`: `var` is the variable of the model that says it. |
+| `states` | The variables of the model that are its state to those who use it, as `Oes::slips`, or as `{var, kind, badge, says, note}` to say more of one: `kind` is how it is kept, one of `"persist"`, `"volatile"`, `"config"`, `"observed"`, `"outbound"` and `"inbound"`, `badge` a word to show beside its name, and `says` and `note` what it is. What it keeps beside them is not shown. |
+| `observes` | What is seen of it from outside, each `{name, var, says}`: `var` is the variable of the model that says it, or a `val` with no argument that is computed of a state, as `Oes::alerted`. |
+| `faults` | What may go wrong in the actor itself, as its being restarted, each as [a fault of a boundary](#the-structure-of-a-model). |
 | `note` | What else to say of it. |
 
 | Key of a boundary | What it says |
@@ -3203,19 +3214,56 @@ that says none of it is shown as before.
 | `direction` | `"one_way"` or `"both"`. |
 | `sync` | `"sync"`, where the sender waits for the answer, or `"async"`. |
 | `irreversible` | Whether what passes cannot be taken back, as a printed slip. Left out, `false`. |
-| `correlation` | What tells which answer is of which request. |
-| `protocol` | What is asked and answered over it. |
-| `faults` | What may go wrong there, each `{id, name, status}`: `status` is `"active"` when the model does it, `"partial"` when it does a part of it, and `"off"` when it does not. `detail` says how. `handled_by` names the actions of the model that deal with it, which the page shows as the evidence that it was thought of. |
+| `module` | The module of the model that is what passes, where the model has one. |
+| `states` | The variables that are what is on its way, as an actor's `states`. |
+| `evidence` | Why the model takes the boundary so, by `direction`, `sync` and `irreversible`: each `{abstract, basis, refs}`, how the model says it, what of the world makes it so, and where the code shows it. |
+| `faults` | What may go wrong there, each `{name, status}`: `status` is `"active"` when the model does it, `"partial"` when it does a part of it, and `"off"` when it does not. `detail` says how, `basis` why it is thought to happen, and `refs` where the code shows it. `actions` names the actions of the model that are the fault, so that the page lights it at a step of a run that takes one. An `id` is what an action's `fault` may name it by; left out, that is its `name`. |
+
+`correlation`, `protocol` and a fault's `handled_by` are read as before,
+and the page shows none of them.
 
 An action of `actions` has its `role`: `"system"`, `"external"`, `"fault"`
-or `"bad"`, the step that breaks the property. An action that is not
-named there is put in the lane of the actor whose module's variables it
-changes.
+or `"bad"`, the step that breaks the property. `reply` says it is an
+answer, which is drawn with a dashed arrow, and `lost` that it does not
+arrive. `boundary` is the boundary it passes over, by id, and `fault` the
+fault it is. An action that is not named there is put in the lane of the
+actor whose module's variables it changes.
+
+For each of `states`, the page is told what the model makes of the
+variable. One that keeps one of several states, as a `type` of variants
+or a record with a field of one, is drawn as a state machine: its states
+in the order the type declares them, and a transition for each action of
+its module that takes it from one to another, by what the action asks
+for and what it sets. Any other is shown with the actions that change
+it. A property is listed with each actor and boundary whose variables it
+reads.
 
 It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when
-an actor's `module` is no module of the model; and when `handled_by` or
-`actions` names what is no action of the model.
+an actor's `module` is no module of the model; when one of `states` is no
+variable of the model; when an action's `boundary` is no boundary; and
+when `handled_by` or `actions` names what is no action of the model.
+
+##### A structure in common
+
+Contracts that speak of the same actors over the same boundary say them
+once, in a file of JSON that each names in `shared`:
+
+```json
+"model": {
+  "file": "print_slip.qnt",
+  "shared": ["../shared/oes_printers.json"],
+  "actors": [{ "id": "oes", "name": "OES", "role": "system", "module": "OesSlip" }]
+}
+```
+
+The file has `actors`, `boundaries` and `actions`, as a model has them. A
+path is from the contract's folder, and stays within the project. The
+contract's own come first; what it says itself of an actor or a boundary
+of the same `id`, or of an action of the same name, stands in place of
+the file's. A file that is not there, or does not read, is a problem of
+the contract. A folder that holds such files alone, with no
+`contract.json`, is no contract.
 
 #### A model by its objects
 

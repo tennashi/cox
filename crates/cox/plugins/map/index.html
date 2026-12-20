@@ -14,8 +14,9 @@
     <link rel="stylesheet" href="./contract/objects.css" />
     <link rel="stylesheet" href="./contract/side.css" />
     <link rel="stylesheet" href="./contract/figure.css" />
-    <link rel="stylesheet" href="./contract/structure.css" />
     <link rel="stylesheet" href="./contract/lanes.css" />
+    <link rel="stylesheet" href="./contract/verify.css" />
+    <link rel="stylesheet" href="./contract/inspector.css" />
     <link rel="stylesheet" href="./plain/contract.css" />
     <link rel="stylesheet" href="./plain/trace.css" />
     <link rel="stylesheet" href="./theme.css" />
@@ -31,13 +32,17 @@
     <link rel="modulepreload" href="./contract/excerpt.js" />
     <link rel="modulepreload" href="./contract/face.js" />
     <link rel="modulepreload" href="./contract/figure.js" />
+    <link rel="modulepreload" href="./contract/fsm.js" />
     <link rel="modulepreload" href="./contract/hover.js" />
+    <link rel="modulepreload" href="./contract/inspector.js" />
     <link rel="modulepreload" href="./contract/lanes.js" />
     <link rel="modulepreload" href="./contract/links.js" />
     <link rel="modulepreload" href="./contract/list.js" />
+    <link rel="modulepreload" href="./contract/live.js" />
     <link rel="modulepreload" href="./contract/model.js" />
     <link rel="modulepreload" href="./contract/objects.js" />
     <link rel="modulepreload" href="./contract/pairs.js" />
+    <link rel="modulepreload" href="./contract/parts.js" />
     <link rel="modulepreload" href="./contract/pieces.js" />
     <link rel="modulepreload" href="./contract/proof.js" />
     <link rel="modulepreload" href="./contract/properties.js" />
@@ -50,8 +55,11 @@
     <link rel="modulepreload" href="./contract/seats.js" />
     <link rel="modulepreload" href="./contract/settings.js" />
     <link rel="modulepreload" href="./contract/state.js" />
-    <link rel="modulepreload" href="./contract/structure.js" />
+    <link rel="modulepreload" href="./contract/steps.js" />
     <link rel="modulepreload" href="./contract/switches.js" />
+    <link rel="modulepreload" href="./contract/value.js" />
+    <link rel="modulepreload" href="./contract/verdicts.js" />
+    <link rel="modulepreload" href="./contract/verify.js" />
     <link rel="modulepreload" href="./contract/walk.js" />
     <link rel="modulepreload" href="./contract/words.js" />
     <link rel="modulepreload" href="./detail.js" />
@@ -101,6 +109,7 @@
             <span class="key"><i class="line"></i>接続</span>
             <span class="key pulled"><i class="line write1"></i>共有状態への書き込み</span>
             <span class="key pulled hole"><i class="hole1"></i>元の位置</span>
+            <span class="livestep" id="livestep" hidden></span>
             <span class="grow"></span>
             <span class="zoom" id="zoom"><button data-z="-1" title="縮小">−</button><button data-z="0" title="全体を表示">⤢</button><button data-z="1" title="拡大">+</button></span>
           </div>
@@ -109,6 +118,7 @@
               <defs>
                 <marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--dim)" /></marker>
                 <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
+                <marker id="ht" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="context-stroke" /></marker>
               </defs>
               <g id="w"></g>
             </svg>

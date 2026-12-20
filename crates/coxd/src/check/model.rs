@@ -44,8 +44,8 @@ use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contract::{
     ModelChecker, ModelEnding, ModelModule, ModelPlainFlag, ModelReach, ModelSwitch, OfModel,
     OfPattern, Patternless, SwitchCell, SwitchOff, Switched, VAL_RUN, ValIs, ValRan, ValSeeks,
-    model_checker_of, model_temporal_of, of_model, of_pattern, plain_flags_of, switch_judged,
-    switches_of, val_runs_of, vals_of, vals_written,
+    model_checker_of, model_computed_of, model_temporal_of, of_model, of_pattern, plain_flags_of,
+    switch_judged, switches_of, val_runs_of, vals_of, vals_written,
 };
 use crate::named::Project;
 use crate::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
@@ -570,6 +570,7 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
         ended().map_err(|error| not_tried(format!("{}: {error}", off.of.file)))?;
     }
     let told = tlc::Names::of(&files.all);
+    let seen = model_computed_of(&of.said, &files.all);
     let ask = |module: usize, holds: &str, temporal: bool| {
         let ask = tlc::Ask {
             file,
@@ -577,6 +578,7 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
             holds,
             temporal,
             names: &told,
+            seen: &seen,
         };
         checks(&within, &ask).map_err(not_tried)
     };

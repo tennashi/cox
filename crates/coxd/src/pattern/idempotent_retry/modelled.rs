@@ -167,6 +167,7 @@ impl Declared {
                 actors: Vec::new(),
                 boundaries: Vec::new(),
                 actions: std::collections::BTreeMap::new(),
+                shared: Vec::new(),
                 unverified: Vec::new(),
                 contrasts: Vec::new(),
             },

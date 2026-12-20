@@ -237,3 +237,190 @@
     }
   }
 }
+
+/* A run as a sequence: a lifeline for each actor, a step an arrow from
+   one to another, a box on the one it stays in, or a note across them.
+   An answer is dashed, what does not arrive ends in a cross, and a break
+   has a dashed edge. The step the pointer is on, and the one pinned, are
+   marked at the left of their rows. */
+@scope (#doc, .side, #peek, #said) to (#contract) {
+  .seq .lane-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  .seq .lane-row {
+    cursor: pointer;
+    border-left: 3px solid transparent;
+  }
+  .seq .lane-row:hover {
+    background: var(--surface);
+  }
+  .seq .lane-row.is-active {
+    border-left-color: color-mix(in srgb, var(--loop) 55%, transparent);
+    background: color-mix(in srgb, var(--loop) 7%, var(--ground));
+  }
+  .seq .lane-row.is-pinned {
+    border-left-color: var(--loop);
+  }
+  .seq .lane-row.is-pinned .lane-n {
+    color: var(--loop);
+    font-weight: 700;
+  }
+  .seq .lane-row:focus-visible {
+    outline-offset: -2px;
+  }
+  .sq {
+    position: relative;
+    min-height: 40px;
+    display: grid;
+    align-content: center;
+  }
+  .sq-life {
+    position: absolute;
+    top: -7px;
+    bottom: -7px;
+    width: 1px;
+    background: var(--border-strong);
+  }
+  .sq-note,
+  .sq-self,
+  .sq-msg {
+    --c: var(--accent);
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  :is(.sq-note, .sq-self, .sq-msg).k-external {
+    --c: var(--dim);
+  }
+  :is(.sq-note, .sq-self, .sq-msg).k-fault {
+    --c: var(--unknown);
+  }
+  :is(.sq-note, .sq-self, .sq-msg).k-bad {
+    --c: var(--failed);
+  }
+  .sq-note {
+    justify-self: center;
+    padding: 2px 10px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    background: var(--ground);
+    color: var(--dim);
+    text-align: center;
+  }
+  .sq-note:is(.k-system, .k-external, .k-fault, .k-bad) {
+    border-color: var(--c);
+    color: inherit;
+  }
+  .sq-self {
+    display: grid;
+    justify-items: center;
+    gap: 1px;
+    padding: 3px 8px;
+    border: 1px solid var(--c);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--c) 12%, var(--ground));
+    text-align: center;
+  }
+  .sq-self.k-fault {
+    border-style: dashed;
+    border-width: 1.5px;
+  }
+  .sq-self.k-bad {
+    border-width: 1.5px;
+  }
+  .sq-msg {
+    display: grid;
+    justify-items: center;
+    gap: 1px;
+    text-align: center;
+  }
+  .sq-lbl {
+    padding: 0 4px;
+    background: var(--ground);
+    font-weight: 600;
+  }
+  .sq-act {
+    padding: 0 4px;
+    background: var(--ground);
+    color: var(--dim);
+    font-size: 10.5px;
+  }
+  .sq-act.unnamed {
+    font-family: inherit;
+  }
+  .sq-line {
+    position: relative;
+    width: 100%;
+    border-top: 2px solid var(--c);
+  }
+  .sq-msg.is-reply .sq-line,
+  .sq-msg.k-fault .sq-line {
+    border-top-style: dashed;
+  }
+  .sq-line::after {
+    content: "";
+    position: absolute;
+    top: -6px;
+    border: 5px solid transparent;
+  }
+  .dir-r .sq-line::after {
+    right: -1px;
+    border-left-color: var(--c);
+    border-right-width: 0;
+  }
+  .dir-l .sq-line::after {
+    left: -1px;
+    border-right-color: var(--c);
+    border-left-width: 0;
+  }
+  /* What does not arrive stops short of the lane it goes to. */
+  .sq-msg.is-lost .sq-line {
+    width: 72%;
+    border-top-style: dashed;
+  }
+  .sq-msg.is-lost.dir-r .sq-line {
+    justify-self: start;
+  }
+  .sq-msg.is-lost.dir-l .sq-line {
+    justify-self: end;
+  }
+  .sq-msg.is-lost .sq-line::after {
+    content: "✕";
+    top: -10px;
+    border: 0;
+    color: var(--failed);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .sq-msg.is-lost.dir-r .sq-line::after {
+    right: -12px;
+  }
+  .sq-msg.is-lost.dir-l .sq-line::after {
+    left: -12px;
+  }
+  .obs-chip {
+    max-width: 100%;
+    padding: 1px 7px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow-wrap: anywhere;
+  }
+  .obs-chip.changed {
+    border-color: var(--accent);
+    color: var(--foreground);
+  }
+  .obs-chip.violation {
+    border: 1.5px solid var(--failed);
+    background: var(--failed-tint);
+    color: var(--failed);
+    font-weight: 600;
+  }
+  .obs-chip.violation code {
+    color: inherit;
+  }
+}

@@ -568,6 +568,23 @@
     margin-top: 3px;
   }
 
+  /* A model that names its parts: one column, its name beside the tabs. */
+  :scope.doc.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :scope.doc.wide > .cola {
+    display: none;
+  }
+  .doc-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-right: 12px;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   @container below (max-width: 759px) {
     :scope.doc {
       display: block;

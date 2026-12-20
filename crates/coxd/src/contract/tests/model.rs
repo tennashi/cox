@@ -1456,6 +1456,32 @@ fn what_is_documented_of_a_model_reads() {
     }
 }
 
+/// The examples of a model's structure read, and name nothing that is
+/// not there.
+#[test]
+fn what_is_documented_of_the_structure_of_a_model_reads() {
+    let documented = include_str!("../../../../../docs/configuration.md");
+    let (_, section) = documented
+        .split_once("#### The structure of a model\n")
+        .unwrap();
+    let example = |after: &str| {
+        let (_, example) = after.split_once("```json\n\"model\": {\n").unwrap();
+        let (example, _) = example.split_once("```").unwrap();
+        format!(r#"{{ "file": "m.qnt", "main": "M", {example}"#)
+            .replace("\"file\": \"print_slip.qnt\",", "")
+    };
+    let whole: crate::contract::ModelSaid = serde_json::from_str(&example(section)).unwrap();
+    assert_eq!(whole.problems(&BTreeSet::new()), Vec::<String>::new());
+    assert_eq!(
+        (whole.actors.len(), whole.boundaries[0].faults.len()),
+        (3, 2)
+    );
+    let (_, common) = section.split_once("##### A structure in common\n").unwrap();
+    let common: crate::contract::ModelSaid = serde_json::from_str(&example(common)).unwrap();
+    assert_eq!(common.shared, ["../shared/oes_printers.json"]);
+    assert_eq!(common.problems(&BTreeSet::new()), Vec::<String>::new());
+}
+
 /// `"model": {…}` as `format` gives it as an example.
 fn example_of(format: &str) -> String {
     let (_, model) = format.split_once("\n\"model\": {").unwrap();
@@ -1772,5 +1798,318 @@ fn what_the_structure_names_that_is_not_there_is_a_problem() {
             "model.boundaries[0] (wire): to is `nobody`, which is none of model.actors",
             "model.actions.send: to is `nobody`, which is none of model.actors",
         ]
+    );
+}
+
+const PARTS: &str = include_str!("../fixtures/parts/contract.json");
+const PARTS_SHARED: &str = include_str!("../fixtures/parts/oes_printers.json");
+const PARTS_SPEC: &str = include_str!("../fixtures/parts/print_slip.qnt");
+const PARTS_WIRE: &str = include_str!("../fixtures/parts/oes_printers_boundary.qnt");
+
+/// A contract of a model in two files, whose printer and whose boundary
+/// to it are said in a file that other contracts have too.
+fn parts(contract: &Value, shared: &Value) -> Project {
+    Project::with(&[
+        ("contracts/print-slip/contract.json", &contract.to_string()),
+        ("contracts/print-slip/print_slip.qnt", PARTS_SPEC),
+        ("contracts/print-slip/oes_printers_boundary.qnt", PARTS_WIRE),
+        ("contracts/shared/oes_printers.json", &shared.to_string()),
+    ])
+}
+
+fn parts_said() -> (Value, Value) {
+    let said = serde_json::from_str(PARTS).unwrap();
+    (said, serde_json::from_str(PARTS_SHARED).unwrap())
+}
+
+#[test]
+fn a_model_has_the_actors_boundaries_and_actions_of_the_files_it_shares() {
+    let (mut said, shared) = parts_said();
+    let project = parts(&said, &shared);
+    let model = model_of(&project, "print-slip");
+    assert_eq!(model["problems"], json!([]));
+    let ids = |list: &Value| -> Vec<String> {
+        let all = list.as_array().unwrap().iter();
+        all.map(|one| one["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Its own first, then those of the file.
+    assert_eq!(ids(&model["actors"]), ["staff", "oes", "printer"]);
+    assert_eq!(ids(&model["boundaries"]), ["oes-printers"]);
+    assert_eq!(model["lanes"]["sendOk"], shared["actions"]["sendOk"]);
+    assert_eq!(
+        model["lanes"]["restart"],
+        said["model"]["actions"]["restart"]
+    );
+    // A folder of files in common is no contract.
+    let listed: Vec<String> = (project.listing().contracts.iter())
+        .map(|one| one.name.clone())
+        .collect();
+    assert_eq!(listed, ["print-slip"]);
+
+    // What the contract says itself of one stands in place of the file's.
+    said["model"]["actors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "printer", "name": "Kitchen printer", "role": "outside" }));
+    said["model"]["actions"]["sendOk"] = json!({ "label": "Done" });
+    let before = project.tag("print-slip");
+    project.write("contracts/print-slip/contract.json", &said.to_string());
+    let model = model_of(&project, "print-slip");
+    assert_eq!(model["actors"][2]["name"], "Kitchen printer");
+    assert_eq!(model["lanes"]["sendOk"], json!({ "label": "Done" }));
+    assert_eq!(model["lanes"]["sendErr"], shared["actions"]["sendErr"]);
+
+    // The page is told again once the file changes.
+    let before_shared = project.tag("print-slip");
+    assert_ne!(before_shared, before);
+    let mut other = shared.clone();
+    other["boundaries"][0]["irreversible"] = json!(false);
+    project.write("contracts/shared/oes_printers.json", &other.to_string());
+    assert_ne!(project.tag("print-slip"), before_shared);
+    assert_eq!(
+        model_of(&project, "print-slip")["boundaries"][0].get("irreversible"),
+        None
+    );
+}
+
+#[test]
+fn a_file_in_common_that_does_not_read_and_what_it_leaves_unsaid_are_problems() {
+    let (mut said, shared) = parts_said();
+    said["model"]["shared"] = json!(["../shared/gone.json", "../../../outside.json"]);
+    let project = parts(&said, &shared);
+    project.write("contracts/shared/broken.json", "{ \"actors\": 1 }");
+    let problems = |project: &Project| -> Vec<String> {
+        let problems = model_of(project, "print-slip")["problems"].clone();
+        serde_json::from_value(problems).unwrap()
+    };
+    let told = problems(&project);
+    assert_eq!(told[0], "../shared/gone.json がない");
+    assert!(told[1].starts_with("../../../outside.json "), "{}", told[1]);
+    // With no file, the boundary's ends and the printer are nowhere.
+    assert!(
+        told.contains(
+            &"model.actions.sendRequest: to is `printer`, which is none of model.actors".to_owned()
+        ),
+        "{told:?}"
+    );
+    said["model"]["shared"] = json!(["../shared/broken.json"]);
+    project.write("contracts/print-slip/contract.json", &said.to_string());
+    assert!(
+        problems(&project)[0].starts_with("../shared/broken.json を読み込めない: "),
+        "{:?}",
+        problems(&project)
+    );
+
+    // What names no file of JSON refuses the contract.
+    said["model"]["shared"] = json!(["/etc/hosts.json", "../shared/printers.yaml"]);
+    project.write("contracts/print-slip/contract.json", &said.to_string());
+    assert_eq!(
+        project.problems("print-slip"),
+        [
+            "model.shared[0] is `/etc/hosts.json`: name a `.json` file by its path from the \
+             contract's folder",
+            "model.shared[1] is `../shared/printers.yaml`: name a `.json` file by its path from the \
+             contract's folder",
+        ]
+    );
+}
+
+#[test]
+fn a_state_is_said_by_its_name_alone_or_with_what_a_page_says_of_it() {
+    let (said, shared) = parts_said();
+    let model = model_of(&parts(&said, &shared), "print-slip");
+    // As the contract says them, either way.
+    let oes = &model["actors"][1];
+    assert_eq!(oes["states"], said["model"]["actors"][1]["states"]);
+    assert_eq!(oes["states"][3], "OesSlip::restarts");
+    assert_eq!(oes["faults"], said["model"]["actors"][1]["faults"]);
+    assert_eq!(model["boundaries"][0], shared["boundaries"][0]);
+    let card = |var: &str| {
+        let mut cards = model["state_cards"].as_array().unwrap().iter();
+        cards.find(|card| card["var"] == var).unwrap().clone()
+    };
+    assert_eq!(
+        card("OesSlip::watching"),
+        json!({
+            "part": "oes", "var": "OesSlip::watching", "name": "watching", "module": "OesSlip",
+            "type": "Set[SlipId]", "kind": "set", "role": "volatile",
+            "says": "応答待ちで監視中の伝票（再起動で消失）",
+            "mutations": [
+                { "op": "startPrint", "tag": "add" },
+                { "op": "onOk", "tag": "remove" },
+                { "op": "onErr", "tag": "remove" },
+                { "op": "onTimeout", "tag": "remove" },
+                { "op": "restart", "tag": "clear", "fault": "処理中の停止・再起動" },
+                { "op": "recover", "tag": "add" },
+                { "op": "restartAndRequeue", "tag": "clear", "fault": "処理中の停止・再起動" },
+            ],
+        })
+    );
+    let kinds: Vec<(String, String)> = (model["state_cards"].as_array().unwrap().iter())
+        .map(|card| {
+            let text = |key: &str| card[key].as_str().unwrap().to_owned();
+            (text("var"), text("kind"))
+        })
+        .collect();
+    let kinds: Vec<(&str, &str)> = (kinds.iter())
+        .map(|(var, kind)| (var.as_str(), kind.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("OesSlip::slips", "fsm"),
+            ("OesSlip::nextId", "counter"),
+            ("OesSlip::watching", "set"),
+            ("OesSlip::restarts", "counter"),
+            ("PrinterDevice::jobs", "fsm"),
+            ("PrinterDevice::paper", "counter"),
+            // Its records have one of several, which no action takes
+            // from one to another: it is no machine.
+            ("AsyncBoundary::outbound", "set"),
+            ("AsyncBoundary::inbound", "set"),
+        ]
+    );
+    assert_eq!(card("PrinterDevice::paper")["role"], "observed");
+    assert_eq!(
+        card("AsyncBoundary::inbound")["mutations"][2],
+        json!({ "op": "dropInbound", "tag": "remove", "fault": "欠落（往路 / 復路）" })
+    );
+}
+
+#[test]
+fn a_variable_that_keeps_one_of_several_states_is_the_machine_its_actions_make() {
+    let (said, shared) = parts_said();
+    let model = model_of(&parts(&said, &shared), "print-slip");
+    let cards = model["state_cards"].as_array().unwrap();
+    let fsm = |var: &str| cards.iter().find(|card| card["var"] == var).unwrap()["fsm"].clone();
+    let edges = |fsm: &Value| -> Vec<String> {
+        let edges = fsm["edges"].as_array().unwrap().iter();
+        let said = edges.map(|edge| {
+            let from = edge["from"].as_str().unwrap_or("·");
+            let fault = edge.get("fault").map_or("", |_| " !");
+            format!(
+                "{from} -> {} by {}{fault}",
+                edge["to"].as_str().unwrap(),
+                edge["op"].as_str().unwrap()
+            )
+        });
+        said.collect()
+    };
+    let slips = fsm("OesSlip::slips");
+    assert_eq!(
+        (&slips["of"], &slips["field"]),
+        (&json!("SlipState"), &json!("state"))
+    );
+    // In the order they are declared.
+    assert_eq!(
+        slips["nodes"],
+        json!(["Queued", "Printing", "Printed", "Failed", "Unknown"])
+    );
+    assert_eq!(slips["terminal"], json!(["Printed", "Failed", "Unknown"]));
+    assert_eq!(
+        edges(&slips),
+        [
+            // One that makes a record leaves no state.
+            "· -> Queued by issue",
+            "Queued -> Printing by startPrint",
+            "Printing -> Printed by onOk",
+            // Each branch of an `if` is a state it may come to.
+            "Queued -> Queued by failQueued",
+            "Queued -> Failed by failQueued",
+            "Printing -> Queued by onErr",
+            "Printing -> Failed by onErr",
+            "Printing -> Unknown by onTimeout",
+            // What an `if` asks for inside the new value, with no guard.
+            "Printing -> Queued by restartAndRequeue !",
+        ]
+    );
+    let jobs = fsm("PrinterDevice::jobs");
+    assert_eq!(
+        jobs["nodes"],
+        json!(["JobPending", "JobEmitted", "JobClosed"])
+    );
+    assert_eq!(jobs["terminal"], json!(["JobClosed"]));
+    assert_eq!(
+        edges(&jobs),
+        [
+            "· -> JobPending by accept",
+            "JobPending -> JobEmitted by emitPaper",
+            "JobEmitted -> JobClosed by completeWithOk",
+            "JobPending -> JobClosed by rejectWithErr",
+        ]
+    );
+    // The comment above the action.
+    assert_eq!(jobs["edges"][1]["says"], "紙に出す（不可逆、2 で飽和）");
+}
+
+#[test]
+fn an_action_of_the_module_that_is_run_is_told_with_the_actions_of_its_parts_it_calls() {
+    let (said, shared) = parts_said();
+    let model = model_of(&parts(&said, &shared), "print-slip");
+    let calls = &model["action_calls"];
+    // By the module's own name, whatever the import calls it, and
+    // without those that leave everything as it is.
+    assert_eq!(
+        calls["sendRequest"],
+        json!(["OesSlip::startPrint", "AsyncBoundary::send"])
+    );
+    assert_eq!(calls["dupOutbound"], json!(["PrinterDevice::accept"]));
+    assert_eq!(calls["restart"], json!(["OesSlip::restart"]));
+    // An action that only chooses among others calls none itself.
+    assert_eq!(calls.get("step"), None);
+    assert_eq!(calls.get("oesProgress"), None);
+    // A scene is told where it is not as the main module.
+    assert_eq!(
+        model["scene_calls"],
+        json!({ "SlipRequeueOnRestart": { "restart": ["OesSlip::restartAndRequeue"] } })
+    );
+}
+
+#[test]
+fn a_property_is_told_with_the_actors_and_boundaries_it_reads() {
+    let (said, shared) = parts_said();
+    let model = model_of(&parts(&said, &shared), "print-slip");
+    let reads = |id: &str| {
+        let mut properties = model["properties"].as_array().unwrap().iter();
+        properties.find(|one| one["id"] == id).unwrap()["reads_parts"].clone()
+    };
+    // The boundary between two actors it reads, and no one whose eyes
+    // it does not speak of.
+    assert_eq!(
+        reads("no-double-print"),
+        json!(["oes", "printer", "oes-printers"])
+    );
+    // What the staff see is a `val` it comes to through `accounted`.
+    assert_eq!(
+        reads("every-slip-lands"),
+        json!(["staff", "oes", "printer", "oes-printers"])
+    );
+    // A model that says no actor is told none of it.
+    let plain = model_of(&built(&super::model::said()), "orders");
+    for key in ["state_cards", "action_calls", "scene_calls"] {
+        assert_eq!(plain.get(key), None, "{key}");
+    }
+    assert!(
+        plain["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|one| one.get("reads_parts").is_none())
+    );
+}
+
+#[test]
+fn a_state_that_is_no_variable_of_the_model_is_a_problem() {
+    let (mut said, shared) = parts_said();
+    said["model"]["actors"][1]["states"][3] = json!({ "var": "OesSlip::alerted" });
+    said["model"]["actors"][1]["states"][1] = json!("OesSlip::nowhere");
+    let model = model_of(&parts(&said, &shared), "print-slip");
+    assert_eq!(
+        model["problems"],
+        json!([
+            "print_slip.qnt に、oes の状態とされる変数 `OesSlip::nowhere` がない",
+            "print_slip.qnt に、oes の状態とされる変数 `OesSlip::alerted` がない",
+        ])
     );
 }

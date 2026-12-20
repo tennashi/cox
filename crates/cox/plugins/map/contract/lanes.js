@@ -1,17 +1,16 @@
 // A run the model found, drawn with a lane for each actor that takes
-// part in it: each step as a card from the lane it starts in to the one
-// it reaches, what it changed, what is seen from outside after it, and
-// all of the state behind a button; then how the run ends, at a state
-// that breaks the property, with nothing more to happen, or going round
-// for ever.
+// part in it. Under the map, of a model that names its parts, it is a
+// sequence: each step an arrow from the lane it starts in to the one it
+// reaches, whole for what is asked and dashed for what is answered, cut
+// short where it never arrives, or a box on the one lane it stays in;
+// beside it what the step changed, what is seen from outside after it,
+// and all of the state behind a button. Elsewhere each step is a card
+// across its lanes. Then how the run ends, at a state that breaks the
+// property, with nothing more to happen, or going round for ever.
 
 import { h } from "../dom.js";
+import { bare, callsOf, faultOf, laneOf, moduleOf, toneOf } from "./steps.js";
 import { calledOf, endingOf, walkOf } from "./walk.js";
-
-const bare = (name) => name.split("::").at(-1);
-const moduleOf = (name) => (name.includes("::") ? name.slice(0, name.lastIndexOf("::")) : null);
-// A person is fingers and eyes: none has a lane.
-const seated = (model) => (model.actors ?? []).filter((one) => one.role !== "person");
 
 /// Whether the run of `found` is drawn with lanes: one that is told how
 /// it ends, or any of a model that says who its actors are.
@@ -20,18 +19,23 @@ export const laned = (model, found) => Boolean(endingOf(found)) || (model.actors
 /// Between which actors `step` goes, by id, what it is and what it is
 /// called: as the contract says of its action, and of what that leaves
 /// out, from the first to the last of the actors whose variables it
-/// changed, as our system's of one of ours and as the outside's of one
-/// outside.
+/// changed, or with none, the two the boundary it changed joins; as our
+/// system's of one of ours and as the outside's of one outside. A person
+/// has no variables, and so a lane only where the contract names them.
+/// Whether it answers, `reply`, or never arrives, `lost`, and the
+/// `boundary` it goes over, by id, are as the contract says.
 export function moveOf(model, step) {
-  const actors = seated(model);
+  const actors = model.actors ?? [];
   const lane = (id) => (actors.some((one) => one.id === id) ? id : null);
-  const said = model.lanes?.[step.action] ?? model.lanes?.[bare(step.action ?? "")] ?? {};
+  const said = laneOf(model, step);
   const modules = new Set(Object.keys(step.changes ?? {}).map(moduleOf));
   const changed = actors.filter((one) => one.module && modules.has(one.module)).map((one) => one.id);
-  const from = lane(said.from) ?? changed[0] ?? lane(said.to);
-  const to = lane(said.to) ?? changed.at(-1) ?? from ?? null;
+  const over = (model.boundaries ?? []).find((one) => one.id === said.boundary) ?? (model.boundaries ?? []).find((one) => one.module && modules.has(one.module)) ?? null;
+  const ends = changed.length ? [changed[0], changed.at(-1)] : over ? [lane(over.from), lane(over.to)] : [null, null];
+  const from = lane(said.from) ?? ends[0] ?? lane(said.to);
+  const to = lane(said.to) ?? ends[1] ?? from ?? null;
   const outside = actors.find((one) => one.id === from)?.role === "outside";
-  return { from: from ?? null, to, role: said.role ?? (outside ? "external" : "system"), label: said.label ?? null };
+  return { from: from ?? null, to, role: said.role ?? (outside ? "external" : "system"), label: said.label ?? null, reply: Boolean(said.reply), lost: Boolean(said.lost), boundary: over?.id ?? null };
 }
 
 /// What is seen from outside after `step`: of each thing an actor is
@@ -53,26 +57,87 @@ export function pillOf({ role, from }) {
   return { fault: "境界の壊し方", bad: "誤対処", first: "初期状態" }[role] ?? role;
 }
 
-/// The run of `found` laid out: its `lanes`, the actors that take part
-/// in it, in their order; a row for each step, the first state too, with
-/// the lanes it spans, all of them where it is of none, and whether it
-/// goes round for ever; and its `ending`.
-export function laidOf(model, found) {
+const valueIn = (state, name) => state?.[name] ?? state?.[bare(name)];
+
+/// What is seen from outside after the step `n` of `steps`, each with
+/// `how` it is told: at the first state, as it starts, `init`; where the
+/// step changed it, `changed`, or at the state that breaks the property,
+/// `violation`; and at the last step what stayed as it was too, `quiet`.
+export function seenOf(model, steps, n, ending = null) {
+  const last = n === steps.length - 1;
+  return (model.actors ?? [])
+    .flatMap((one) => one.observes ?? [])
+    .filter((one) => one.var && valueIn(steps[n].state, one.var) !== undefined)
+    .map((one) => {
+      const is = valueIn(steps[n].state, one.var);
+      const moved = n > 0 && is !== valueIn(steps[n - 1].state, one.var);
+      return { name: one.name, var: one.var, is, how: n === 0 ? "init" : moved ? (last && ending?.kind === "violation" ? "violation" : "changed") : last ? "quiet" : null };
+    })
+    .filter((one) => one.how);
+}
+
+/// The run of `found` laid out, as it was found in `module`, a scene, or
+/// in the main module: its `lanes`, the actors that take part in it, in
+/// their order; a row for each step, the first state too, with the lanes
+/// it spans, all of them where it is of none, the operations it `calls`,
+/// the way of breaking it is, how it is lit, the variables it `changed`,
+/// those seen from outside that are no variable too, the `values` of
+/// all of the state after it, and whether it goes round for ever; and
+/// its `ending`.
+export function laidOf(model, found, module = null) {
   const steps = found?.steps ?? [];
   const walk = walkOf(found);
-  const moves = steps.map((step, n) => (n ? moveOf(model, step) : { from: null, to: null, role: "first", label: null }));
+  const moves = steps.map((step, n) => (n ? moveOf(model, step) : { from: null, to: null, role: "first", label: null, reply: false, lost: false, boundary: null }));
   const taking = new Set(moves.flatMap((one) => [one.from, one.to]));
-  const lanes = seated(model).filter((one) => taking.has(one.id));
+  const lanes = (model.actors ?? []).filter((one) => taking.has(one.id));
   const at = (id) => lanes.findIndex((one) => one.id === id);
   const ending = endingOf(found);
+  const joining = (a, b) => (model.boundaries ?? []).find((one) => (one.from === a && one.to === b) || (one.from === b && one.to === a)) ?? null;
   const rows = walk.map((step, n) => {
-    const { from, to, role, label } = moves[n];
+    const { from, to, label, reply, lost } = moves[n];
     const ends = [at(from), at(to)].filter((lane) => lane >= 0);
     const span = ends.length ? [Math.min(...ends), Math.max(...ends)] : [0, Math.max(lanes.length - 1, 0)];
     const state = steps[n].state ? Object.entries(steps[n].state) : null;
-    return { n, called: calledOf(step), named: Boolean(step.action), changes: step.changes, role, label, from: lanes[at(from)] ?? null, to: lanes[at(to)] ?? null, span, observed: observedOf(model, steps[n]), state, looped: ending?.kind === "loop" && n > ending.to };
+    const calls = n ? callsOf(model, module, steps[n]) : [];
+    const fault = n ? faultOf(model, steps[n], calls) : null;
+    const role = fault && !laneOf(model, steps[n]).role ? "fault" : moves[n].role;
+    const seen = seenOf(model, steps, n, ending);
+    const boundary = (model.boundaries ?? []).find((one) => one.id === (moves[n].boundary ?? (fault?.kind === "boundary" ? fault.part : null))) ?? (from && to && from !== to ? joining(from, to) : null);
+    return {
+      n,
+      action: step.action,
+      called: calledOf(step),
+      named: Boolean(step.action),
+      changes: step.changes,
+      role,
+      label,
+      reply,
+      lost,
+      from: lanes[at(from)] ?? null,
+      to: lanes[at(to)] ?? null,
+      span,
+      calls,
+      fault,
+      boundary,
+      tone: n ? toneOf({ role, fault, breaks: ending?.kind === "violation" && n === steps.length - 1 }) : "normal",
+      changed: new Set(n ? [...Object.keys(steps[n].changes ?? {}), ...seen.filter((one) => one.how === "changed" || one.how === "violation").map((one) => one.var)] : []),
+      observed: observedOf(model, steps[n]),
+      seen,
+      state,
+      values: steps[n].state ?? null,
+      looped: ending?.kind === "loop" && n > ending.to,
+    };
   });
   return { lanes, rows, ending };
+}
+
+// A run is laid out once, however often its rows are asked for.
+const laids = new WeakMap();
+/// `laidOf`, kept for as long as `found` is the run coxd told.
+export function laidFor(model, found, module = null) {
+  if (!found) return laidOf(model, found, module);
+  if (!laids.has(found)) laids.set(found, laidOf(model, found, module));
+  return laids.get(found);
 }
 
 // The states opened, which stay open as the run is drawn anew.
@@ -144,6 +209,99 @@ export function draw(model, found, key, about = null) {
     "div.lanes",
     { "data-ending": ending?.kind },
     head(lanes),
+    drawn(rows.filter((one) => !one.looped)),
+    ending?.kind === "loop"
+      ? h(
+          "div.lane-loop",
+          h("div.lane-loop-head", h("span", "∞ ここから無限ループ（以下が永遠に繰り返される）"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
+          drawn(round),
+          h("div.lane-return", `↩ ${ending.to ? `Step ${ending.to} の状態` : "初期状態"}へ戻る`, about?.says ? [h("span", "（次の性質が満たされないまま）"), said] : null),
+        )
+      : null,
+    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "活性違反" : "安全性違反"}`, said) : null,
+    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ ここで永遠に停止 (Stuttering)", about?.says ? [h("span", " — この先は何も起きず、次の性質が満たされません"), said] : null) : null,
+  );
+}
+
+const SEEN = { init: "quiet", quiet: "quiet", changed: "changed", violation: "violation" };
+
+// Where the lane `n` of `many` stands across a row, in hundredths.
+const across = (n, many) => ((n * 2 + 1) / (many * 2)) * 100;
+
+// A step in the sequence: a note of the first state and of a step of no
+// lane, a box of a step that stays in one, an arrow of one that crosses.
+function arrow(one, lanes) {
+  const lines = lanes.map((_, n) => {
+    const line = h("i.sq-life");
+    line.style.left = `${across(n, lanes.length)}%`;
+    return line;
+  });
+  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "初期状態"));
+  const kind = one.tone === "normal" ? one.role : one.tone;
+  const text = h("span.sq-lbl", one.label ?? pillOf(one));
+  const called = h(`code.sq-act${one.named ? "" : ".unnamed"}`, one.called);
+  if (!one.from || !one.to) return h("div.sq", lines, h(`div.sq-note.k-${kind}`, text, called));
+  const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];
+  if (one.from === one.to) {
+    const wide = Math.max(28, Math.min(38, Math.floor(104 / lanes.length)));
+    const box = h(`div.sq-self.k-${kind}`, text, called);
+    box.style.width = `${wide}%`;
+    box.style.marginLeft = `${Math.max(1, Math.min(99 - wide, a - wide / 2))}%`;
+    return h("div.sq", lines, box);
+  }
+  const made = h(`div.sq-msg.k-${kind}.${b > a ? "dir-r" : "dir-l"}${one.lost ? ".is-lost" : ""}${one.reply ? ".is-reply" : ""}`, text, h("span.sq-line"), called);
+  made.style.marginLeft = `${Math.min(a, b)}%`;
+  made.style.width = `${Math.abs(b - a)}%`;
+  return h("div.sq", lines, made);
+}
+
+function step(key, lanes, one, { point, pin }) {
+  const id = `${key}-state-${one.n}`;
+  const state = one.state ? h("pre.lane-state", { id, hidden: !opened.has(id) }, one.state.map(([name, is]) => `${name}: ${is}`).join("\n")) : null;
+  const toggle = (event) => {
+    // The row it is in is pressed for another thing.
+    event.stopPropagation();
+    const open = state.hidden;
+    state.hidden = !open;
+    if (open) opened.add(id);
+    else opened.delete(id);
+    event.currentTarget.setAttribute("aria-expanded", String(open));
+    event.currentTarget.textContent = open ? "閉じる" : "全状態";
+  };
+  const pressed = (event) => {
+    if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    pin(one.n);
+  };
+  return h(
+    "div.lane-row",
+    { "data-step": one.n, tabindex: 0, onmouseenter: () => point(one.n), onmouseleave: () => point(null), onclick: () => pin(one.n), onkeydown: pressed },
+    h(
+      "div.lane-grid",
+      h("span.lane-n", one.n ? `Step ${one.n}` : "初期"),
+      arrow(one, lanes),
+      h("div.lane-diffs", one.changes.map(([name, is]) => h("code.lane-diff", { title: name }, h("b", bare(name)), ` = ${is}`))),
+      h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
+      state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, state.hidden ? "全状態" : "閉じる") : h("span"),
+    ),
+    state,
+  );
+}
+
+/// The run `laid` as a sequence; `key` names it among what is opened,
+/// `about` is the property it breaks, as `draw` takes it, `point` hears
+/// the step the pointer is on, or none, and `pin` the step pressed.
+export function sequence(laid, key, about, hooks) {
+  const { lanes, rows, ending } = laid;
+  const drawn = (all) => all.map((one) => step(key, lanes, one, hooks));
+  const said = about?.says ? [": ", about.says] : null;
+  const round = rows.filter((one) => one.looped);
+  const names = h("div.lane-names", lanes.map((one) => h("span", one.name)));
+  names.style.setProperty("--lanes", String(Math.max(lanes.length, 1)));
+  return h(
+    "div.lanes.seq",
+    { "data-ending": ending?.kind },
+    h("div.lane-head", h("span", "手番"), names, h("span", "変わった状態（差分）"), h("span", "外から見える結果"), h("span", "詳細")),
     drawn(rows.filter((one) => !one.looped)),
     ending?.kind === "loop"
       ? h(

@@ -1,19 +1,26 @@
 // What stands over the map or beside it, as the hash says: the list of
 // the contracts, a contract, or a trace. This file has them read, opens
 // the lower pane for them, has the map show what the contract open is on,
-// and the column at the right tell of what is chosen.
+// and the column at the right tell of what is chosen. Of a contract whose
+// model names its parts, the map, the run open under it and the part
+// told at the right are one picture: the step lit in the run is lit in
+// all three.
 
 import * as canvas from "./canvas.js";
 import * as chips from "./contract/chips.js";
 import * as component from "./contract/component.js";
 import * as doc from "./contract/doc.js";
 import * as hover from "./contract/hover.js";
+import * as inspector from "./contract/inspector.js";
 import * as list from "./contract/list.js";
+import * as live from "./contract/live.js";
 import * as model from "./contract/model.js";
+import * as parts from "./contract/parts.js";
 import * as reader from "./contract/read.js";
 import * as rested from "./contract/rested.js";
 import * as seats from "./contract/seats.js";
 import { change, forget as forgetChosen, now, onChange } from "./contract/state.js";
+import * as verify from "./contract/verify.js";
 import { keepFocus } from "./dom.js";
 import * as drawer from "./drawer.js";
 import * as drift from "./drift.js";
@@ -205,6 +212,14 @@ function pull() {
   main.classList.toggle("stays", stays);
 }
 function arrange() {
+  const said = x && map.there && parts.structured(x) ? parts.chipsOf(x.model) : null;
+  const anew = JSON.stringify(said) !== JSON.stringify(canvas.view.parts);
+  canvas.view.parts = said;
+  placed();
+  // What the model says beside its parts is drawn though no card moves.
+  if (anew) canvas.draw();
+}
+function placed() {
   if (!x || !map.there) return canvas.pull(null);
   map.whole();
   const targets = seats.touched(x);
@@ -249,8 +264,12 @@ function side() {
   at("ls").classList.toggle("on", listing);
   button.classList.toggle("on", listing);
   if (listing && listed) fill(at("ls"), list.draw(listed, place.name, asked && !main.classList.contains("nomap") ? shut : null));
+  // A part of the model is told as the model has it, and with nothing
+  // chosen, the first of them.
+  const part = !x || !parts.structured(x) || other || listing ? null : target ? parts.partAt(x.model, target, canvas.chain) : narrow() ? null : parts.firstOf(x.model);
   let body = null;
   if (other || listing) body = null;
+  else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : null, toProperty });
   else if (target && !(typed && !component.told(target, contracts)))
     body = component.draw(target, x, contracts, {
       open: openContract,
@@ -258,7 +277,7 @@ function side() {
     });
   else if (x && !target && !narrow()) body = rested.draw(x);
   pane.classList.toggle("on", Boolean(body));
-  const key = target ? seats.keyOf(target) : "";
+  const key = part ? `part|${x.name}|${part.id}` : target ? seats.keyOf(target) : "";
   const top = pane.dataset.key === key ? drawer.at.scrollTop : 0;
   const anew = pane.dataset.key !== key;
   fill(pane, body ?? []);
@@ -277,14 +296,32 @@ function shut() {
   side();
 }
 
-// Shows what a card of the structure is on the map: nothing of one the
-// map has not.
-function toPart(target) {
-  const there = seats.had(target);
-  if (there) toTarget(there, !narrow());
+// Leads to `property` in the table of what was verified.
+function toProperty(property) {
+  verify.toProperty(property.id);
+  change({ tab: "verify" });
 }
+// The step lit of the run open, on the map.
+function traced() {
+  const next = x && parts.structured(x) ? parts.traceOf(x.model, verify.stepOfRun(x)) : null;
+  if (!next && !canvas.view.trace) return;
+  canvas.view.trace = next;
+  canvas.draw();
+}
+// A run opened or closed is drawn; a step of it lit lights only what is
+// there, so that nothing scrolls away and each card stays as it was.
+live.onLive((was) => {
+  if (!x || !parts.structured(x)) return;
+  if (live.sameRun(was)) inspector.sync(verify.stepOfRun(x));
+  else if (!opening) {
+    if (now.tab === "verify") drawDoc();
+    side();
+  }
+  traced();
+});
+let opening = false;
 function drawDoc() {
-  doc.draw(x, { pick, press, gap: toGap, focus: toPart, close });
+  doc.draw(x, { pick, press, gap: toGap, close });
   if (now.tab === "table") plain.shown(told, null, true);
   else plain.hide();
   hover.over(x);
@@ -325,10 +362,18 @@ function shown(json, again) {
       leading = true;
       forgetChosen();
       folds.forget();
+      live.forget();
+      verify.forget();
+      inspector.forget();
       Object.assign(now, choose(place.at));
       // A pair is pinned in the table it is a row of.
       const pinned = now.pair && model.pairOf(x, now.pair);
       if (pinned) now.tab = model.tabOf(pinned);
+    }
+    if (parts.structured(x)) {
+      opening = true;
+      verify.openFirst(x);
+      opening = false;
     }
     drawDoc();
     if (!again && now.pair) reveal(now.pair);
@@ -342,10 +387,12 @@ function shown(json, again) {
   // in it.
   if (x && !again && map.there) {
     map.whole();
-    if (canvas.view.stack.length < 2 && canvas.canOpen(canvas.center())) canvas.whenStill(() => canvas.goTo(canvas.center()));
+    // Unless its parts are those of the top, which it is read on.
+    if (canvas.view.stack.length < 2 && canvas.canOpen(canvas.center()) && !seats.atTop(x)) canvas.whenStill(() => canvas.goTo(canvas.center()));
   }
   pull();
   side();
+  traced();
   crumb();
   arrived();
 }
@@ -359,8 +406,10 @@ function cleared() {
   for (const id of ["below", "sizer", "doc"]) at(id).hidden = true;
   for (const one of Object.values(PLAIN)) one.hide();
   hover.over(null);
+  live.forget();
   pull();
   side();
+  traced();
   crumb();
 }
 
@@ -501,6 +550,10 @@ canvas.onEscape((event) => {
   }
   if (x && (now.pair || now.setting) && (!chosen() || pinnedThere())) {
     unpin();
+    return true;
+  }
+  if (x && live.live.pin !== null) {
+    live.pin(live.live.pin);
     return true;
   }
   if (!place || chosen()) return false;

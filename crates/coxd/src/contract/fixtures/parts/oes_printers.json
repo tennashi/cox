@@ -1,0 +1,43 @@
+{
+  "actors": [
+    { "id": "printer", "name": "Receipt Printers", "role": "outside", "module": "PrinterDevice", "map": "printers",
+      "states": [
+        { "var": "PrinterDevice::jobs", "says": "プリンタが保持する依頼の状態（全契約共通・通信欠落なし）" },
+        { "var": "PrinterDevice::paper", "kind": "observed", "says": "対象（payload）ごとに紙に出た枚数（不可逆）" }
+      ],
+      "observes": [{ "name": "紙に出た枚数", "var": "PrinterDevice::paper", "says": "対象ごとに紙に出た枚数" }] }
+  ],
+  "boundaries": [
+    { "id": "oes-printers", "from": "oes", "to": "printer", "map": ["oes", "printers"],
+      "direction": "both", "sync": "async", "irreversible": true, "module": "AsyncBoundary",
+      "states": [
+        { "var": "AsyncBoundary::outbound", "kind": "outbound", "says": "送信済み・未到達の依頼（順不同）" },
+        { "var": "AsyncBoundary::inbound", "kind": "inbound", "says": "返送済み・未受信の結果（Ok / Err の順不同バッファ）" }
+      ],
+      "evidence": {
+        "direction": { "abstract": "依頼と結果が別々に行き来する", "basis": "プリンタ起点のポーリングで依頼を取り、結果を別リクエストで返す", "refs": ["apps/printer-cloudprnt/src/cloudprnt.ts:51-96"] },
+        "sync": { "abstract": "順不同集合 outbound / inbound", "basis": "ポーリング周期（既定 5 秒）で到着が遅れる" },
+        "irreversible": { "abstract": "paper は減らない", "basis": "紙に出たものは取り消せない", "refs": ["apps/printer-cloudprnt/src/driver.ts:53-60"] }
+      },
+      "faults": [
+        { "name": "欠落（往路 / 復路）", "status": "active", "detail": "AsyncBoundary::dropOutbound / dropInbound",
+          "basis": "店舗 LAN の HTTP 断や印刷直後の電源断で確認が届かないことがある",
+          "refs": ["apps/printer-cloudprnt/src/cloudprnt.ts:82-96", "packages/store-contract/src/driver-api.ts:142-143"],
+          "actions": ["dropOutbound", "dropInbound"] },
+        { "name": "重複配送", "status": "active", "detail": "dupOutbound（同じ依頼の再配達）",
+          "basis": "同一 ExecutionId の再 PUT / 再 GET を想定している", "refs": ["apps/printer-cloudprnt/src/driver.ts:53-60,117-124"],
+          "actions": ["dupOutbound"] },
+        { "name": "遅延・順序逆転", "status": "active", "detail": "順不同集合 outbound / inbound（タイムアウト後の遅延到着を含む）" },
+        { "name": "相手の長期停止", "status": "partial", "detail": "PrinterDevice に公平性仮定なし" }
+      ] }
+  ],
+  "actions": {
+    "deliverRequest": { "from": "oes", "to": "printer", "role": "external", "label": "依頼がプリンタに到達", "boundary": "oes-printers" },
+    "dupOutbound": { "from": "oes", "to": "printer", "role": "fault", "label": "同じ依頼が重複して到達", "boundary": "oes-printers" },
+    "dropOutbound": { "from": "oes", "to": "printer", "role": "fault", "label": "依頼が境界で消える", "lost": true, "boundary": "oes-printers" },
+    "dropInbound": { "from": "printer", "to": "oes", "role": "fault", "label": "結果が境界で消える", "lost": true, "reply": true, "boundary": "oes-printers" },
+    "emitPaper": { "from": "printer", "to": "printer", "role": "external", "label": "紙に印刷" },
+    "sendOk": { "from": "printer", "to": "oes", "role": "external", "label": "印刷完了（Ok）を返す", "reply": true, "boundary": "oes-printers" },
+    "sendErr": { "from": "printer", "to": "oes", "role": "external", "label": "未印刷失敗（Err）を返す", "reply": true, "boundary": "oes-printers" }
+  }
+}

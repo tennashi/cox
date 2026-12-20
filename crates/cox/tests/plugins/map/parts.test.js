@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { laidOf } from "../../../plugins/map/contract/lanes.js";
+import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, partAt, partsOf, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { MODEL, STUTTER, X } from "./slip.fixture.js";
+
+const parts = partsOf(MODEL);
+const part = (id) => parts.find((one) => one.id === id);
+const EMPTY = { model: { actors: [], boundaries: [] }, properties: [] };
+
+test("a contract is read as a workbench only where its model names actors or boundaries", () => {
+  assert.equal(structured(X), true);
+  assert.equal(structured(EMPTY), false);
+  assert.equal(structured({ model: {} }), false);
+  assert.equal(structured(null), false);
+  assert.equal(structured({ model: { actors: [], boundaries: [{ id: "b" }] } }), true);
+});
+
+test("the parts are the boundaries, then the actors, and the first boundary is told with nothing chosen", () => {
+  assert.deepEqual(parts.map((one) => [one.kind, one.id]), [["boundary", "oes-printers"], ["actor", "staff"], ["actor", "oes"], ["actor", "printer"]]);
+  assert.equal(firstOf(MODEL).id, "oes-printers");
+  assert.equal(firstOf({ actors: MODEL.actors }).id, "oes", "with no boundary, our system");
+  assert.equal(firstOf({ actors: [MODEL.actors[0]] }).id, "staff");
+  assert.equal(firstOf({}), null);
+});
+
+test("a part is a node or a line of the map, and that node or line, whichever way it is drawn, is the part", () => {
+  assert.deepEqual(targetOf(part("oes")), { kind: "node", id: "oes" });
+  assert.deepEqual(targetOf(part("oes-printers")), { kind: "line", from: "oes", to: "printers" });
+  assert.equal(targetOf({ kind: "actor", actor: { id: "x" } }), null);
+  assert.equal(partAt(MODEL, { kind: "node", id: "printers" }).id, "printer");
+  assert.equal(partAt(MODEL, { kind: "line", from: "printers", to: "oes" }).id, "oes-printers");
+  assert.equal(partAt(MODEL, { kind: "node", id: "postgres" }), null);
+  assert.equal(partAt(MODEL, { kind: "line", from: "oes", to: "postgres" }), null);
+  assert.equal(partAt(MODEL, { kind: "state", id: "oes" }), null);
+  assert.equal(partAt(MODEL, null), null);
+});
+
+test("a line between the boxes two nodes are inside of is the boundary of those nodes", () => {
+  const chain = (id) => ({ oes: ["store", "oes"], printers: ["devices", "printers"] })[id] ?? [id];
+  assert.equal(partAt(MODEL, { kind: "line", from: "devices", to: "store" }, chain).id, "oes-printers");
+  assert.equal(partAt(MODEL, { kind: "node", id: "store" }, chain), null, "a box around an actor is not the actor");
+});
+
+test("the ways of breaking that are on, wholly or in part, count of all listed", () => {
+  assert.deepEqual(brokenIn(MODEL.boundaries[0].faults), { on: 2, all: 3 });
+  assert.deepEqual(brokenIn(), { on: 0, all: 0 });
+});
+
+test("the map says of a boundary that it is not taken back and how it is broken, and of an actor that breaks, how", () => {
+  assert.deepEqual(chipsOf(MODEL), {
+    lines: [{ from: "oes", to: "printers", chips: [{ text: "irreversible", tone: "bad" }, { text: "壊し方 2/3 有効", tone: "fault" }] }],
+    nodes: [{ id: "oes", chips: [{ text: "箱の障害 1/1 有効", tone: "fault" }] }],
+  });
+  assert.deepEqual(chipsOf({}), { lines: [], nodes: [] });
+});
+
+test("a part's state cards are its variables in the order it lists them, each as coxd tells it or by its value alone", () => {
+  const cards = cardsOf(MODEL, part("oes"));
+  assert.deepEqual(cards.map((card) => [card.name, card.kind, card.role ?? null]), [["slips", "fsm", "persist"], ["watching", "set", "volatile"], ["restarts", "value", null]]);
+  assert.equal(cards[1].says, "メモリ上の監視対象", "what the part says of a variable is said of its card");
+  assert.equal(cards[2].module, "OesSlip");
+  assert.deepEqual(cardsOf(MODEL, part("staff")), []);
+  const unlisted = cardsOf({ ...MODEL, actors: [{ id: "printer" }] }, { kind: "actor", id: "printer", actor: { id: "printer" } });
+  assert.deepEqual(unlisted.map((card) => card.name), ["jobs", "paper"], "cards told of a part that lists no variables");
+});
+
+test("a card is tagged as its variable is kept, and a boundary's by which way it carries", () => {
+  const tag = (id, n) => badgeOf(MODEL, part(id), cardsOf(MODEL, part(id))[n]);
+  assert.deepEqual([tag("oes", 0), tag("oes", 1), tag("oes", 2)], ["永続", "揮発", null]);
+  assert.equal(tag("printer", 1), "外部観測");
+  assert.deepEqual([tag("oes-printers", 0), tag("oes-printers", 1)], ["OES v2 → Receipt Printers", "Receipt Printers → OES v2"]);
+  assert.equal(badgeOf(MODEL, part("oes"), { badge: "設定値", role: "persist" }), "設定値");
+});
+
+test("the properties that read a part are those that list it", () => {
+  assert.deepEqual(readersOf(X, "staff").map((one) => one.id), ["every-slip-lands", "alerts-seen"]);
+  assert.deepEqual(readersOf(X, "oes-printers").map((one) => one.id), ["no-double-print", "every-slip-lands"]);
+  assert.deepEqual(readersOf(X, "nobody"), []);
+});
+
+test("a person starts the actions the contract says go from them, and observes what they list", () => {
+  const role = roleOf(MODEL, MODEL.actors[0]);
+  assert.deepEqual(role.starts, ["issue"]);
+  assert.deepEqual(role.observes.map((one) => one.var), ["OesSlip::alerted"]);
+  assert.deepEqual(roleOf({}, { id: "x" }), { starts: [], observes: [] });
+});
+
+test("a step lights the nodes it goes between, the line it goes over, and says what it is", () => {
+  const rows = laidOf(MODEL, STUTTER).rows;
+  assert.equal(traceOf(MODEL, null), null);
+  assert.deepEqual(traceOf(MODEL, rows[0]), { nodes: [], line: null, tone: "normal", says: "初期状態" });
+  assert.deepEqual(traceOf(MODEL, rows[1]), { nodes: ["staff", "oes"], line: null, tone: "normal", says: "Step 1 · issue" });
+  assert.deepEqual(traceOf(MODEL, rows[3]), { nodes: ["oes", "printers"], line: { from: "oes", to: "printers" }, tone: "fault", says: "Step 3 · dropOutbound" });
+  assert.deepEqual(traceOf(MODEL, rows[4]), { nodes: ["oes"], line: null, tone: "fault", says: "Step 4 · restart" });
+  assert.equal(saidOf({ n: 2, action: null }), "Step 2 · —");
+});
+
+test("a step of a boundary alone lights both of its ends", () => {
+  const bare = { ...MODEL, lanes: {} };
+  const [, row] = laidOf(bare, { steps: [{ action: "init" }, { action: "tick", changes: { "AsyncBoundary::outbound": "Set()" } }] }).rows;
+  assert.deepEqual([row.from.id, row.to.id], ["oes", "printer"]);
+  assert.deepEqual(traceOf(bare, row).line, { from: "oes", to: "printers" });
+});
