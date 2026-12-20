@@ -46,6 +46,12 @@ export function partAt(model, target, chain = (id) => [id]) {
   return partsOf(model).find((part) => part.kind === "boundary" && part.boundary.map?.length === 2 && (ends(part.boundary.map, target.from, target.to) || ends(part.boundary.map, target.to, target.from))) ?? null;
 }
 
+/// The level the map goes to as a contract opens over it, with `open`
+/// levels shown, the top being one: the top for a contract whose parts
+/// stand there (`top`), and for another, while the project is drawn
+/// closed, `inside` it. Nothing where the map stays as it is.
+export const levelFor = (top, open, inside) => (top ? (open > 1 ? "root" : null) : open < 2 ? inside : null);
+
 /// How many of `faults` the model breaks a part in, wholly or in part,
 /// of all it lists.
 export function brokenIn(faults = []) {

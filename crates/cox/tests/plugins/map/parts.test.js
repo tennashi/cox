@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, partAt, partsOf, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsOf, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
 import { MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -102,4 +102,13 @@ test("a step of a boundary alone lights both of its ends", () => {
   const [, row] = laidOf(bare, { steps: [{ action: "init" }, { action: "tick", changes: { "AsyncBoundary::outbound": "Set()" } }] }).rows;
   assert.deepEqual([row.from.id, row.to.id], ["oes", "printer"]);
   assert.deepEqual(traceOf(bare, row).line, { from: "oes", to: "printers" });
+});
+
+test("a contract of the top has the map go back to the top, and another has the project opened while it is closed", () => {
+  assert.equal(levelFor(true, 1, "oes"), null, "at the top already");
+  assert.equal(levelFor(true, 2, "oes"), "root", "from inside the project");
+  assert.equal(levelFor(true, 3, "oes"), "root", "from a box inside it");
+  assert.equal(levelFor(false, 1, "oes"), "oes");
+  assert.equal(levelFor(false, 1, null), null, "a project that cannot be opened");
+  assert.equal(levelFor(false, 2, "oes"), null, "the level the human opened stays");
 });
