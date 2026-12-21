@@ -59,23 +59,6 @@ export function brokenIn(faults = []) {
   return { on: faults.filter((one) => one.status === "active" || one.status === "partial").length, all: faults.length };
 }
 
-/// What the map says of the parts of `model` beside their lines and
-/// their nodes: of a boundary, that what is sent over it cannot be taken
-/// back, and how many of its ways of breaking are on; of an actor that
-/// breaks, how many of its.
-export function chipsOf(model) {
-  const counted = (faults, word) => {
-    const { on, all } = brokenIn(faults);
-    return all ? [{ text: `${word}${on}/${all} 有効`, tone: "fault" }] : [];
-  };
-  const lines = (model.boundaries ?? [])
-    .filter((one) => one.map?.length === 2)
-    .map((one) => ({ from: one.map[0], to: one.map[1], chips: [...(one.irreversible ? [{ text: "irreversible", tone: "bad" }] : []), ...counted(one.faults, "壊し方 ")] }))
-    .filter((one) => one.chips.length);
-  const nodes = (model.actors ?? []).filter((one) => one.map).map((one) => ({ id: one.map, chips: counted(one.faults, "箱の障害 ") })).filter((one) => one.chips.length);
-  return { lines, nodes };
-}
-
 // A variable a part shows, as it lists it: by its name alone, or with
 // what it is.
 const declOf = (decl) => (typeof decl === "string" ? { var: decl } : decl);

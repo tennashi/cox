@@ -244,11 +244,11 @@ function pull() {
   main.classList.toggle("stays", stays);
 }
 function arrange() {
-  const said = x && map.there && parts.structured(x) ? parts.chipsOf(x.model) : null;
-  const anew = JSON.stringify(said) !== JSON.stringify(canvas.view.parts);
-  canvas.view.parts = said;
+  const open = Boolean(x && map.there && parts.structured(x));
+  const anew = open !== canvas.view.parts;
+  canvas.view.parts = open;
   placed();
-  // What the model says beside its parts is drawn though no card moves.
+  // Its lines are pressed, or no longer, though no card moves.
   if (anew) canvas.draw();
 }
 function placed() {

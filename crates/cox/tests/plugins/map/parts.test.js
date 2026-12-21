@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { badgeOf, brokenIn, cardsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
 import { DOUBLE, MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -46,14 +46,6 @@ test("a line between the boxes two nodes are inside of is the boundary of those 
 test("the ways of breaking that are on, wholly or in part, count of all listed", () => {
   assert.deepEqual(brokenIn(MODEL.boundaries[0].faults), { on: 2, all: 3 });
   assert.deepEqual(brokenIn(), { on: 0, all: 0 });
-});
-
-test("the map says of a boundary that it is not taken back and how it is broken, and of an actor that breaks, how", () => {
-  assert.deepEqual(chipsOf(MODEL), {
-    lines: [{ from: "oes", to: "printers", chips: [{ text: "irreversible", tone: "bad" }, { text: "壊し方 2/3 有効", tone: "fault" }] }],
-    nodes: [{ id: "oes", chips: [{ text: "箱の障害 1/1 有効", tone: "fault" }] }],
-  });
-  assert.deepEqual(chipsOf({}), { lines: [], nodes: [] });
 });
 
 test("a part's state cards are its variables in the order it lists them, each as coxd tells it or by its value alone", () => {
