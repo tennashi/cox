@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { laidOf, laned, moveOf, observedOf, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
+import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
 import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
@@ -151,4 +151,49 @@ test("a variable two actors are observed by is seen once, as the first of them n
   assert.deepEqual(observedOf(twice, STEPS[3]), [{ name: "紙に出た枚数", is: "Map(1 -> 1)" }, { name: "伝票", is: "Map()" }]);
   assert.deepEqual(seenOf(twice, STEPS, 0).map((one) => [one.name, one.var]), [["紙に出た枚数", "Printer::paper"], ["伝票", "Oes::slips"]]);
   assert.deepEqual(seenOf(twice, STEPS, 3).map((one) => one.name), ["紙に出た枚数"]);
+});
+
+// A model in layers: the module that is run only joins the parts, and
+// keeps a variable of its own to tell the requests apart.
+const LAYERS = {
+  actors: [
+    { id: "staff", name: "Store Staff", role: "person", observes: [{ name: "一覧に見える注文", var: "OesImpl::listedOrders", says: "注文一覧に載っている注文の数" }] },
+    { id: "oes", name: "OES v2", role: "system", module: "OesImpl", states: [{ var: "OesImpl::slips", says: "伝票ごとの実行" }, "visits"] },
+    { id: "printer", name: "Printer", role: "outside", module: "PrinterDevice", states: ["PrinterDevice::printerJobs"] },
+  ],
+  boundaries: [{ id: "handy-oes", from: "staff", to: "oes", module: "HandyOesBoundary", states: ["HandyOesBoundary::handyInbound"] }],
+  action_calls: {
+    oesOpenVisit: ["OesImpl::openVisit", "HandyOesBoundary::answer"],
+    printerDeliverRequest: ["AsyncBoundary::deliver", "PrinterDevice::accept", "OesImpl::slipFetched"],
+    handyDropInbound: ["HandyOesBoundary::dropInbound"],
+  },
+};
+
+test("a step is called by the operations of the actors it calls, and the action that joins them is in its title", () => {
+  const step = (action, picks = {}) => laidOf(LAYERS, run("violation", [STEPS[0], { action, picks, changes: {} }])).rows[1];
+  const opened = step("oesOpenVisit", { r: "1" });
+  assert.equal(opened.called, "oesOpenVisit(r = 1)", "as it was");
+  assert.deepEqual(opened.op, { text: "OesImpl::openVisit", title: "OesImpl::openVisit\nHandyOesBoundary::answer\nverify: oesOpenVisit(r = 1)" });
+  assert.equal(step("printerDeliverRequest").op.text, "PrinterDevice::accept · OesImpl::slipFetched", "of two actors, in the order they are called");
+  assert.equal(step("handyDropInbound").op.text, "HandyOesBoundary::dropInbound", "of a boundary alone");
+  assert.deepEqual(step("tick").op, { text: "tick", title: null }, "one that calls none goes by its own name");
+  assert.deepEqual(operationOf(LAYERS, { action: "OesImpl::tick", called: "OesImpl::tick(n = 1)", calls: ["OesImpl::tick"] }), { text: "OesImpl::tick(n = 1)", title: null }, "an operation of a part is itself");
+});
+
+test("a row lists the changes of the variables the contract says are of its parts, and counts the others", () => {
+  const changes = [["intents", "Map(1 -> AddOrder)"], ["OesImpl::slips", "Map(1 -> Queued)"], ["OesImpl::visits", "1"], ["OesImpl::listedOrders", "1"], ["HandyOesBoundary::handyInbound", "Set()"], ["HandyDevice::handyCalls", "2"]];
+  const { shown, hidden } = diffsOf(LAYERS, changes);
+  assert.deepEqual(shown.map((one) => [one.name, one.is, one.of]), [["OesImpl::slips", "Map(1 -> Queued)", "OES v2"], ["OesImpl::visits", "1", "OES v2"], ["OesImpl::listedOrders", "1", "Store Staff"], ["HandyOesBoundary::handyInbound", "Set()", "handy-oes"]]);
+  assert.equal(shown[0].title, "OesImpl::slips — OES v2\n伝票ごとの実行");
+  assert.equal(shown[2].title, "OesImpl::listedOrders — Store Staff\n一覧に見える注文\n注文一覧に載っている注文の数", "what an actor is observed by is told by its name");
+  assert.deepEqual(hidden, ["intents", "HandyDevice::handyCalls"]);
+});
+
+test("where the contract says no variable, or a step changed none of them, every change is listed", () => {
+  const glue = [["intents", "Map()"]];
+  assert.deepEqual(diffsOf(LAYERS, glue), { shown: [{ name: "intents", is: "Map()", of: null, title: "intents" }], hidden: [] });
+  assert.deepEqual(diffsOf({}, [["Oes::slips", "Map()"]]).shown.map((one) => one.name), ["Oes::slips"]);
+  const { rows } = laidOf(MODEL, run("violation"));
+  assert.deepEqual(rows[3].diffs.shown.map((one) => one.name), ["Printer::paper"]);
+  assert.deepEqual(rows[3].diffs.hidden, ["Printer::jobs"]);
 });

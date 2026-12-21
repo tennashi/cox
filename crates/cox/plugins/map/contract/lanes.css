@@ -144,6 +144,15 @@
     font-size: 11px;
     overflow-wrap: anywhere;
   }
+  .lane-diff > small {
+    margin-right: 5px;
+    color: var(--dim);
+    font: 10px var(--sans);
+  }
+  .lane-more {
+    color: var(--dim);
+    font-size: 10.5px;
+  }
   .lane-seen {
     color: var(--dim);
     font-size: 11px;
