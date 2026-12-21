@@ -110,10 +110,10 @@ export const view = {
   drift: {},
   /// What changed in the code of each node.
   changed: {},
-  /// What the model of the contract open says beside its parts: `lines`,
-  /// each `from` a node `to` another, and `nodes`, each with the `chips`
-  /// it is given. While it is there, a line is pressed as a node is.
-  parts: null,
+  /// Whether a contract whose model names its parts is open over the
+  /// map. While it is, a line is pressed as a node is, and says nothing
+  /// of what it does at its end: the contract says that of its boundary.
+  parts: false,
   /// The step of a run lit: the `nodes` it goes between, the `line` it
   /// goes over, the `tone` it is lit in and what it `says`.
   trace: null,
@@ -518,20 +518,57 @@ function halfway(a, b) {
     y: (a.y + 3 * (a.y + a.n[1] * k) + 3 * (b.y + b.n[1] * k) + b.y) / 8,
   };
 }
-// The chips of a part of a model, in a row whose top middle is at `x`,
-// `y`; `data` says what a press of them chooses.
-const chipWide = (chip) => Math.ceil(textWidth(chip.text) * 0.7) + 14;
-const chipsWide = (chips) => chips.reduce((sum, chip) => sum + chipWide(chip), 0) + 4 * (chips.length - 1);
-function partChips(chips, x, y, data) {
-  const wide = chips.map(chipWide);
-  let left = x - chipsWide(chips) / 2;
-  return chips
-    .map((chip, n) => {
-      const at = left;
-      left += wide[n] + 4;
-      return `<g class="pchip t-${chip.tone}" ${data} transform="translate(${at},${y})"><rect width="${wide[n]}" height="18" rx="9"/><text x="${wide[n] / 2}" y="12.5" text-anchor="middle" font-size="10.5" font-weight="600">${esc(chip.text)}</text></g>`;
-    })
-    .join("");
+// What a part holds after the step lit, a line for each variable, in a
+// box whose top middle is at `x`, `y`: what the step changed is marked,
+// a line too long is cut, and all of the value is told where it is
+// pointed at. `data` says what a press of it chooses, and `flip` that the
+// line it is on has its first end at the right, so that what it carries
+// goes the other way. A row `of` names the part, over a box that could not
+// stand at it.
+const STATE = { most: 232, row: 14, font: 10.5 };
+const stateWide = (text) => (textWidth(text) * STATE.font) / 14.5;
+function cut(text) {
+  if (stateWide(text) <= STATE.most) return text;
+  const all = [...text];
+  while (all.length && stateWide(`${all.join("")}…`) > STATE.most) all.pop();
+  return `${all.join("")}…`;
+}
+const FLIPPED = { "→": "←", "←": "→" };
+function stateRows(one, flip) {
+  return one.entries.map((entry) => ({ ...entry, says: cut(`${entry.dir ? `${flip ? FLIPPED[entry.dir] : entry.dir} ` : ""}${entry.name}: ${entry.text}`) }));
+}
+const stateSize = (rows) => ({ w: Math.ceil(Math.max(...rows.map((row) => stateWide(row.says)))) + 26, h: rows.length * STATE.row + 8 });
+function stateTag(one, rows, { x, y, w, h }, data, on = "") {
+  const lines = rows.map((row, n) => {
+    if (row.of) return `<text class="of" x="10" y="${n * STATE.row + 14.5}" font-size="${STATE.font}">${esc(row.says)}</text>`;
+    const dot = row.changed ? `<circle cx="10" cy="${n * STATE.row + 11}" r="2.6"/>` : "";
+    return `<g class="${row.changed ? `chg t-${row.tone}` : ""}"><title>${esc(row.title)}</title>${dot}<text x="18" y="${n * STATE.row + 14.5}" font-size="${STATE.font}">${esc(row.says)}</text></g>`;
+  });
+  return `<g class="tstate${on}${one.changed ? ` is-changed t-${one.tone}` : ""}" ${data} transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="6"/>${lines.join("")}</g>`;
+}
+const WORSE = ["normal", "fault", "bad"];
+// What the parts hold after the step lit, at what stands for them in the
+// level `g`: by card, and by line, with the card its first end is.
+function statesIn(states, g) {
+  const cards = new Map();
+  for (const one of states.nodes) {
+    const at = standsFor(one.id, g.r, g.id);
+    const had = at && cards.get(at);
+    if (had) cards.set(at, { changed: had.changed || one.changed, tone: WORSE[Math.max(WORSE.indexOf(had.tone), WORSE.indexOf(one.tone))] ?? null, entries: [...had.entries, ...one.entries] });
+    else if (at) cards.set(at, one);
+  }
+  const lines = new Map();
+  for (const one of states.lines) {
+    const seat = seatIn({ kind: "line", from: one.from, to: one.to }, g.r, g.id);
+    if (seat.line && !lines.has(seat.line)) lines.set(seat.line, { ...one, first: seat.ends[0] });
+  }
+  return { cards, lines };
+}
+// `box` moved down until it is clear of every one of `taken`.
+function clear(box, taken) {
+  const hit = () => taken.find((one) => box.x < one.x + one.w + 4 && one.x < box.x + box.w + 4 && box.y < one.y + one.h + 4 && one.y < box.y + box.h + 4);
+  for (let over = hit(); over; over = hit()) box = { ...box, y: over.y + over.h + 5 };
+  return box;
 }
 // What the step lit is on in the level `g`: its cards, and its line.
 function tracedIn({ nodes, line, tone }, g) {
@@ -550,7 +587,7 @@ function lineMarks(x, y, a, b, op) {
     );
   }
   const effect = effects[`${x}>${y}`];
-  if (EFFECT[effect]) {
+  if (EFFECT[effect] && !view.parts) {
     const w = Math.ceil(textWidth(effect) * 0.74) + 16;
     const across = b.n[0] !== 0;
     const away = 13 + (across ? w / 2 : 9);
@@ -1141,7 +1178,10 @@ export function draw() {
   stepPill.hidden = !view.trace;
   stepPill.textContent = view.trace?.says ?? "";
   stepPill.className = `livestep t-${view.trace?.tone ?? "normal"}`;
-  const chipsAt = new Map((view.parts?.lines ?? []).map((one) => [seatIn({ kind: "line", from: one.from, to: one.to }, here.r, here.id).line, one.chips]));
+  const states = view.trace?.states && !anim ? statesIn(view.trace.states, here) : null;
+  // What the parts hold, to be written over the level, each with where
+  // it is to stand.
+  const held = [];
   // A function chosen lights the lines of its area alone.
   const flow = act?.to.lines;
   const tied = tiedTo(act?.to, view.sel);
@@ -1193,7 +1233,7 @@ export function draw() {
   // The marks of the lines, over all of the lines: once the drawing
   // stands still, for a line that goes as the level draws it.
   const said = [];
-  // What the model says of its parts, over the cards.
+  // What the parts hold after the step lit, over the cards.
   const tags = [];
   const wire = (d, x, y, back, op = 1, ends = null) => {
     const lit = isLit(x, y);
@@ -1211,14 +1251,11 @@ export function draw() {
     const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
     const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
     said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`${node(x).name} と ${node(y).name} の間`, chosen)}/>`);
-    const at = ends && chipsAt.has(key) ? halfway(ends[0], ends[1]) : null;
-    if (!at) return;
-    // Under the line where they fit between its ends, or else under
-    // the cards it joins, so that they cover neither.
-    const chips = chipsAt.get(key);
-    const room = Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y) - 12;
-    const below = Math.max(...[x, y].map((id) => (g[id] ? g[id].y + g[id].h : at.y))) + 6;
-    tags.push(partChips(chips, at.x, chipsWide(chips) <= room ? at.y + 9 : below, ended));
+    const carried = ends && states?.lines.get(key);
+    if (!carried) return;
+    const at = halfway(ends[0], ends[1]);
+    const far = carried.first === x ? y : x;
+    held.push({ one: carried, rows: stateRows(carried, g[carried.first]?.x > g[far]?.x), x: at.x, y: at.y + 9, data: ended, on: " on-line", of: `${node(x).name} ↔ ${node(y).name}` });
   };
   if (t2 === 0) {
     anchors(gA.wires, rect).forEach((P, i) => {
@@ -1284,13 +1321,25 @@ export function draw() {
       o.push(card(id, g[id], t2 * dim(id), gB.parts.includes(id)));
     }
   if (act && !anim) o.push(under(here, hot, pointing));
-  if (!anim)
-    for (const { id, chips } of view.parts?.nodes ?? []) {
-      const at = standsFor(id, here.r, here.id);
-      // On the card's top edge at its right, clear of what is written
-      // over the card.
-      if (g[at]) tags.push(partChips(chips, g[at].x + g[at].w - chipsWide(chips) / 2 - 10, g[at].y - 9, `data-pick="${esc(at)}"`));
+  if (states) {
+    for (const [at, one] of states.cards) if (g[at]) held.unshift({ one, rows: stateRows(one, false), x: g[at].x + g[at].w / 2, y: g[at].y + g[at].h + 6, data: `data-pick="${esc(at)}"`, on: "", of: node(at).name });
+    // What nothing written there is to cover: the cards, then each box
+    // as it is placed. A card that is faint, away from what is told, may
+    // be written over.
+    const taken = [];
+    taken.push(...Object.keys(here.r).filter((id) => id !== here.id && g[id] && dim(id) >= 0.5).map((id) => g[id]));
+    for (const { one, rows, x, y, data, on, of } of held) {
+      const placed = (all) => {
+        const size = stateSize(all);
+        return clear({ x: x - size.w / 2, y, ...size }, taken);
+      };
+      // Moved away from its part, it says whose it is.
+      const named = placed(rows).y - y > STATE.row ? [{ of: true, says: cut(of) }, ...rows] : rows;
+      const box = placed(named);
+      taken.push(box);
+      tags.push(stateTag(one, named, box, data, on));
     }
+  }
   if (traced && !anim)
     for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : 14}"/>`);
   o.push(...tags);
@@ -1312,7 +1361,8 @@ function heldAt(el) {
   const line = lineAt(el);
   return contracts ? { contracts } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
-// The line a part of the drawing is of: the line itself, or its chips.
+// The line a part of the drawing is of: the line itself, or what is
+// written of it.
 function lineAt(el) {
   const one = el.closest("[data-from][data-to]");
   return one ? { from: one.dataset.from, to: one.dataset.to } : null;

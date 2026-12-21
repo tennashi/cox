@@ -2,9 +2,10 @@
 // boundaries they talk: each actor and each boundary, what it is on the
 // map, the variables it shows, how many of the ways it breaks the model
 // breaks it in, the properties that read it, and what a step of a run
-// lights of it on the map.
+// lights of it on the map and leaves in it.
 
-import { bare, moduleOf } from "./steps.js";
+import { bare, cardAt, itemsOf, moduleOf, summedOf, tokensOf } from "./steps.js";
+import { heldIn, parse } from "./value.js";
 
 /// Whether the contract `x` has a model that names its parts: such a
 /// contract is read on the map, in the workspace under it and in the
@@ -56,23 +57,6 @@ export const levelFor = (top, open, inside) => (top ? (open > 1 ? "root" : null)
 /// of all it lists.
 export function brokenIn(faults = []) {
   return { on: faults.filter((one) => one.status === "active" || one.status === "partial").length, all: faults.length };
-}
-
-/// What the map says of the parts of `model` beside their lines and
-/// their nodes: of a boundary, that what is sent over it cannot be taken
-/// back, and how many of its ways of breaking are on; of an actor that
-/// breaks, how many of its.
-export function chipsOf(model) {
-  const counted = (faults, word) => {
-    const { on, all } = brokenIn(faults);
-    return all ? [{ text: `${word}${on}/${all} 有効`, tone: "fault" }] : [];
-  };
-  const lines = (model.boundaries ?? [])
-    .filter((one) => one.map?.length === 2)
-    .map((one) => ({ from: one.map[0], to: one.map[1], chips: [...(one.irreversible ? [{ text: "irreversible", tone: "bad" }] : []), ...counted(one.faults, "壊し方 ")] }))
-    .filter((one) => one.chips.length);
-  const nodes = (model.actors ?? []).filter((one) => one.map).map((one) => ({ id: one.map, chips: counted(one.faults, "箱の障害 ") })).filter((one) => one.chips.length);
-  return { lines, nodes };
 }
 
 // A variable a part shows, as it lists it: by its name alone, or with
@@ -155,3 +139,66 @@ export function traceOf(model, row) {
 
 /// What a step is called where it is lit: `Step 3 · dropOutbound`.
 export const saidOf = (row) => (row.n ? `Step ${row.n} · ${row.action ?? "—"}` : "初期状態");
+
+const WORST = ["normal", "fault", "bad"];
+const DIR = { outbound: "→", inbound: "←" };
+
+// What `card` holds after the step `row`, in a line: the things of a
+// machine by their state, or the state of its one value, what a set or
+// a map holds, or the one value.
+// `empty` of what holds nothing; nothing where the step tells no state.
+function heldAt(card, row) {
+  const { value, changed, tone } = cardAt(card, row);
+  if (value === undefined || value === null) return null;
+  const empty = heldIn(parse(value))?.length === 0;
+  const tokens = card.kind === "fsm" ? tokensOf(card, value) : new Map();
+  // One value that is in a state is said by the state alone.
+  const summed = tokens.size === 1 && [...tokens.values()][0].join() === "●" ? bare([...tokens.keys()][0]) : summedOf(tokens);
+  const text = summed || (empty ? (card.kind === "fsm" ? "空" : "∅") : itemsOf(value).join(", "));
+  return { name: card.name ?? bare(card.var), text, changed, tone: changed ? tone : null, title: [`${card.var} = ${value}`, card.says].filter(Boolean).join("\n"), empty };
+}
+
+// The entries of `cards` worth a place on the map: what the step changed,
+// and what holds something.
+function entriesOf(cards, row, kept = (one) => one.changed || !one.empty) {
+  return cards
+    .map((card) => {
+      const held = heldAt(card, row);
+      return held && kept(held) ? { ...held, ...(card.role in DIR ? { dir: DIR[card.role] } : {}) } : null;
+    })
+    .filter(Boolean)
+    .map(({ empty: _, ...entry }) => entry);
+}
+
+const lit = (entries) => {
+  const tones = entries.filter((one) => one.changed).map((one) => one.tone);
+  return { changed: tones.length > 0, tone: tones.length ? WORST[Math.max(...tones.map((tone) => WORST.indexOf(tone)))] : null };
+};
+
+/// What the parts of `model` hold after the step `row` of a run, for the
+/// map to write at them: of each actor that is a node, `nodes`, its
+/// variables that the step changed or that hold something; of a person,
+/// what they observe that no node's variable is already; and of each
+/// boundary that is a line, `lines`, what it carries or the step changed
+/// of it, with the way it goes, `dir`. Each entry is a line of `text`,
+/// with all of the value and what the contract says of it as its `title`;
+/// a part with nothing to say is left out. Nothing with no step that
+/// tells its state.
+export function statesOf(model, row) {
+  if (!row?.values) return null;
+  const actors = (model.actors ?? []).filter((one) => one.map);
+  const own = new Map(actors.map((one) => [one.id, one.role === "person" ? [] : cardsOf(model, actor(one))]));
+  const theirs = new Set([...own.values()].flat().map((card) => card.var));
+  const seen = (one) => (one.observes ?? []).filter((seen) => seen.var && !theirs.has(seen.var)).map((seen) => ({ var: seen.var, name: seen.name, says: seen.says, kind: "value" }));
+  const nodes = actors.map((one) => {
+    const entries = entriesOf(one.role === "person" ? seen(one) : own.get(one.id), row);
+    return { id: one.map, part: one.id, ...lit(entries), entries };
+  });
+  const lines = (model.boundaries ?? [])
+    .filter((one) => one.map?.length === 2)
+    .map((one) => {
+      const entries = entriesOf(cardsOf(model, boundary(one)), row);
+      return { from: one.map[0], to: one.map[1], part: one.id, ...lit(entries), entries };
+    });
+  return { nodes: nodes.filter((one) => one.entries.length), lines: lines.filter((one) => one.entries.length) };
+}

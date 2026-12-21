@@ -3,9 +3,10 @@
 // sequence: each step an arrow from the lane it starts in to the one it
 // reaches, whole for what is asked and dashed for what is answered, cut
 // short where it never arrives, or a box on the one lane it stays in;
-// beside it what the step changed, what is seen from outside after it,
-// and all of the state behind a button. Elsewhere each step is a card
-// across its lanes. Then how the run ends, at a state that breaks the
+// beside it what is seen from outside after it, and all of the state
+// behind a button; what each part holds after it is on the map. The lanes
+// stand as the run flows, who asks left of who is asked. Elsewhere each
+// step is a card across its lanes, with what it changed. Then how the run ends, at a state that breaks the
 // property, with nothing more to happen, or going round for ever.
 
 import { h } from "../dom.js";
@@ -128,9 +129,57 @@ export function seenOf(model, steps, n, ending = null) {
     .filter((one) => one.how);
 }
 
+const person = (one) => one.role === "person";
+
+/// `actors`, those that take part in a run, in the order their lanes
+/// stand in: each left of those it asks. Who asks whom is as the
+/// boundaries of `model` say, from one end to the other, then as `moves`
+/// and the contract's actions say that are no answer, a person's first;
+/// one that goes against what was said before it says nothing. Where they
+/// lead around, the one that leads back to an actor being followed is
+/// left out, a person followed first. An actor stands one lane further
+/// than the furthest that asks it, and one none asks stands just before
+/// the first it asks; one that neither asks nor is asked stands after
+/// them all, across no arrow. Of those that stand alike a person is
+/// first, then one that is asked, then as `actors` has them.
+export function orderLanes(model, actors, moves) {
+  const all = actors.map((_, n) => n);
+  const at = new Map(actors.map((one, n) => [one.id, n]));
+  const first = (a, b) => Number(person(actors[b])) - Number(person(actors[a])) || a - b;
+  const asks = actors.map(() => new Set());
+  const put = ({ from, to }) => {
+    const [a, b] = [at.get(from), at.get(to)];
+    if (a !== undefined && b !== undefined && a !== b && !asks[b].has(a)) asks[a].add(b);
+  };
+  (model.boundaries ?? []).forEach(put);
+  const said = [...moves, ...Object.values(model.lanes ?? {})].filter((one) => !one.reply && at.has(one.from));
+  [...said.filter((one) => person(actors[at.get(one.from)])), ...said].forEach(put);
+
+  const WALKED = 2;
+  const seen = actors.map(() => 0);
+  const walk = (a) => {
+    seen[a] = 1;
+    for (const b of [...asks[a]].sort(first)) {
+      if (seen[b] === 1) asks[a].delete(b);
+      else if (!seen[b]) walk(b);
+    }
+    seen[a] = WALKED;
+  };
+  for (const a of all.toSorted(first)) if (!seen[a]) walk(a);
+
+  const asked = actors.map(() => []);
+  for (const a of all) for (const b of asks[a]) asked[b].push(a);
+  const depth = actors.map(() => null);
+  const depthOf = (b) => (depth[b] ??= Math.max(-1, ...asked[b].map(depthOf)) + 1);
+  all.forEach(depthOf);
+  for (const a of all) if (!asked[a].length) depth[a] = asks[a].size ? Math.min(...[...asks[a]].map((b) => depth[b])) - 1 : Infinity;
+  const unasked = (n) => Number(!asked[n].length);
+  return all.toSorted((a, b) => (depth[a] === depth[b] ? 0 : depth[a] - depth[b]) || Number(person(actors[b])) - Number(person(actors[a])) || unasked(a) - unasked(b) || a - b).map((n) => actors[n]);
+}
+
 /// The run of `found` laid out, as it was found in `module`, a scene, or
-/// in the main module: its `lanes`, the actors that take part in it, in
-/// their order; a row for each step, the first state too, with the lanes
+/// in the main module: its `lanes`, the actors that take part in it, as
+/// `orderLanes` has them; a row for each step, the first state too, with the lanes
 /// it spans, all of them where it is of none, the operations it `calls`,
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
@@ -142,7 +191,7 @@ export function laidOf(model, found, module = null) {
   const walk = walkOf(found);
   const moves = steps.map((step, n) => (n ? moveOf(model, step) : { from: null, to: null, role: "first", label: null, reply: false, lost: false, boundary: null }));
   const taking = new Set(moves.flatMap((one) => [one.from, one.to]));
-  const lanes = (model.actors ?? []).filter((one) => taking.has(one.id));
+  const lanes = orderLanes(model, (model.actors ?? []).filter((one) => taking.has(one.id)), moves);
   const at = (id) => lanes.findIndex((one) => one.id === id);
   const ending = endingOf(found);
   const joining = (a, b) => (model.boundaries ?? []).find((one) => (one.from === a && one.to === b) || (one.from === b && one.to === a)) ?? null;
@@ -350,7 +399,6 @@ function step(key, lanes, one, { point, pin }) {
       "div.lane-grid",
       h("span.lane-n", one.n ? `Step ${one.n}` : "初期"),
       arrow(one, lanes),
-      diffs(one),
       h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
       state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, state.hidden ? "全状態" : "閉じる") : h("span"),
     ),
@@ -371,7 +419,7 @@ export function sequence(laid, key, about, hooks) {
   return h(
     "div.lanes.seq",
     { "data-ending": ending?.kind },
-    h("div.lane-head", h("span", "手番"), names, h("span", "変わった状態（差分）"), h("span", "外から見える結果"), h("span", "詳細")),
+    h("div.lane-head", h("span", "手番"), names, h("span", "外から見える結果"), h("span", "詳細（全状態）")),
     drawn(rows.filter((one) => !one.looped)),
     ending?.kind === "loop"
       ? h(

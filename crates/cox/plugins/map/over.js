@@ -244,11 +244,11 @@ function pull() {
   main.classList.toggle("stays", stays);
 }
 function arrange() {
-  const said = x && map.there && parts.structured(x) ? parts.chipsOf(x.model) : null;
-  const anew = JSON.stringify(said) !== JSON.stringify(canvas.view.parts);
-  canvas.view.parts = said;
+  const open = Boolean(x && map.there && parts.structured(x));
+  const anew = open !== canvas.view.parts;
+  canvas.view.parts = open;
   placed();
-  // What the model says beside its parts is drawn though no card moves.
+  // Its lines are pressed, or no longer, though no card moves.
   if (anew) canvas.draw();
 }
 function placed() {
@@ -373,9 +373,10 @@ function toProperty(property) {
 }
 // The step lit of the run open, on the map.
 function traced() {
-  const next = x && parts.structured(x) ? parts.traceOf(x.model, verify.stepOfRun(x)) : null;
+  const row = x && parts.structured(x) ? verify.stepOfRun(x) : null;
+  const next = parts.traceOf(x?.model, row);
   if (!next && !canvas.view.trace) return;
-  canvas.view.trace = next;
+  canvas.view.trace = next && { ...next, states: parts.statesOf(x.model, row) };
   canvas.draw();
 }
 // A run opened or closed is drawn; a step of it lit lights only what is
