@@ -313,6 +313,10 @@ pub struct Property {
     /// happening.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<cards::PropertyTerm>,
+    /// What each promise among them is given for each name it is said
+    /// of.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<cards::PropertyBinding>,
     /// The operations that create or remove one of its objects, or give
     /// a field it reads.
     pub operations: Vec<String>,
@@ -769,7 +773,7 @@ fn parts(
     for one in properties {
         let val = one.val.as_deref();
         one.reads_parts = val.map_or_default(|val| scope.reads_parts(&said, val));
-        one.terms = val.map_or_default(|val| scope.property_terms(&said, val));
+        (one.terms, one.bindings) = val.map_or_default(|val| scope.property_made_of(&said, val));
     }
     let main = said.main.clone();
     for actor in &mut said.actors {
@@ -1154,6 +1158,7 @@ impl Telling<'_> {
             defs: stands.defs,
             reads_parts: Vec::new(),
             terms: Vec::new(),
+            bindings: Vec::new(),
             operations: stands.operations,
             switches: Vec::new(),
             switch_not_run: false,

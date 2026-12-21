@@ -108,7 +108,7 @@ function placed(objects) {
 /// A property as the page reads it: what the pattern says of it, `one`,
 /// with what the model tells of it, `modelled`, either of which may be
 /// none.
-export const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], terms: modelled?.terms ?? [], switched: modelled?.switches ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
+export const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], terms: modelled?.terms ?? [], bindings: modelled?.bindings ?? [], switched: modelled?.switches ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
 
 /// What `json`, a contract drawn, tells, or nothing when it is told by
 /// neither a pattern nor a model.

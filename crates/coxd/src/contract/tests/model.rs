@@ -2224,6 +2224,13 @@ module Verify {
   val noExtraSlipHolds = noExtraSlip(slipsOnPaper, pressed(1))
   val onePaper = Paper::onePaper(slipsOnPaper)
   val told = knownOrTold(Oes::listed, slipsOnPaper)
+  val noExtraEither = and {
+    noExtraSlip(slipsOnPaper, pressed(1)),
+    noExtraSlip(
+      Printer::printedCount(2),
+      pressed(2),
+    ),
+  }
   temporal lands = weakFair(oesProgress, vars) implies always(eventually(told))
 }
 ";
@@ -2236,11 +2243,12 @@ fn layered() -> Value {
                 "title": "Layers",
                 "invariants": [{ "id": "no-extra", "says": "No slip that was not asked for" },
                                { "id": "one-paper", "says": "One paper for one request" },
-                               { "id": "lands", "says": "An order taken is told of" }],
+                               { "id": "lands", "says": "An order taken is told of" },
+                               { "id": "either", "says": "No slip of either printer" }],
                 "model": {
                     "file": "layers.qnt", "main": "Verify",
                     "properties": { "no-extra": "noExtraSlipHolds", "one-paper": "onePaper",
-                                    "lands": "lands" },
+                                    "lands": "lands", "either": "noExtraEither" },
                     "actors": [
                         { "id": "oes", "name": "Oes", "role": "system", "module": "Impl",
                           "states": ["Impl::orders"] },
@@ -2338,6 +2346,69 @@ fn a_property_of_a_whole_run_is_told_what_is_taken_to_go_on_happening() {
     let plain = model_of(&built(&super::model::said()), "orders");
     let mut properties = plain["properties"].as_array().unwrap().iter();
     assert!(properties.all(|one| one.get("terms").is_none()));
+}
+
+/// What the promises of the property `id` of `model` are given.
+fn bindings_of<'m>(model: &'m Value, id: &str) -> &'m Value {
+    let mut properties = model["properties"].as_array().unwrap().iter();
+    &properties.find(|one| one["id"] == id).unwrap()["bindings"]
+}
+
+#[test]
+fn a_promise_is_told_what_it_is_given_for_each_name_it_is_said_of() {
+    let model = layered();
+    // A promise called by its bare name, with the terms that what it is
+    // given names, itself or through what that names.
+    assert_eq!(
+        *bindings_of(&model, "no-extra"),
+        json!([
+            { "param": "slipsOnPaper", "of": "Promise::noExtraSlip",
+              "args": ["slipsOnPaper"],
+              "uses": ["slipsOnPaper", "Printer::printedCount"] },
+            { "param": "pressedOrders", "of": "Promise::noExtraSlip",
+              "args": ["pressed(1)"], "uses": ["pressed"] },
+        ])
+    );
+    // A promise called by its module, from a `val` of its own name: the
+    // promise it calls itself is given nothing.
+    assert_eq!(
+        *bindings_of(&model, "one-paper"),
+        json!([
+            { "param": "printed", "of": "Paper::onePaper", "args": ["slipsOnPaper"],
+              "uses": ["slipsOnPaper", "Printer::printedCount"] },
+        ])
+    );
+    // A property of a whole run, through the `val` that calls the
+    // promise.
+    assert_eq!(
+        *bindings_of(&model, "lands"),
+        json!([
+            { "param": "accepted", "of": "Promise::knownOrTold", "args": ["Oes::listed"],
+              "uses": ["Impl::listed"] },
+            { "param": "printed", "of": "Promise::knownOrTold", "args": ["slipsOnPaper"],
+              "uses": ["slipsOnPaper", "Printer::printedCount"] },
+        ])
+    );
+    // A model that says no part is told none of it.
+    let plain = model_of(&built(&super::model::said()), "orders");
+    let mut properties = plain["properties"].as_array().unwrap().iter();
+    assert!(properties.all(|one| one.get("bindings").is_none()));
+}
+
+#[test]
+fn a_promise_called_more_than_once_is_told_all_it_is_given() {
+    // Each text once, on one line, whatever lines and commas it is
+    // written with.
+    assert_eq!(
+        *bindings_of(&layered(), "either"),
+        json!([
+            { "param": "slipsOnPaper", "of": "Promise::noExtraSlip",
+              "args": ["slipsOnPaper", "Printer::printedCount(2)"],
+              "uses": ["slipsOnPaper", "Printer::printedCount"] },
+            { "param": "pressedOrders", "of": "Promise::noExtraSlip",
+              "args": ["pressed(1)", "pressed(2)"], "uses": ["pressed"] },
+        ])
+    );
 }
 
 #[test]

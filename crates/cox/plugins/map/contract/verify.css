@@ -156,85 +156,104 @@
     color: var(--dim);
     font-size: 11.5px;
   }
-  .pt-val {
+  /* The formula of a property, and under it what it is of: each name
+     that has a card reads as a quiet link, to be pointed at. */
+  .pt-formula {
     display: block;
     margin-top: 3px;
-    color: var(--dim);
-    font-size: 11px;
-    overflow-wrap: anywhere;
-  }
-  /* The promise itself is what the row says; the `val` that says it of
-     the parts, and what it is made of, are behind the button. */
-  .pt-val.is-promise {
-    color: var(--foreground);
     font-size: 12px;
     white-space: pre-wrap;
-  }
-  .pt-run {
-    display: block;
-    margin-top: 3px;
-    color: var(--dim);
-    font-size: 11px;
     overflow-wrap: anywhere;
   }
-  .pt-of {
-    display: block;
-    color: var(--dim);
-    font: 10.5px var(--mono);
+  .pt-tok {
+    border-radius: 3px;
+    text-decoration: underline dotted var(--dim);
+    text-underline-offset: 3px;
+    cursor: help;
   }
-  .pt-more {
-    margin-top: 3px;
-    color: var(--dim);
-    font-size: 11px;
-  }
-  .pt-more:hover {
+  .pt-tok:hover,
+  .pt-tok:focus-visible {
+    background: var(--quiet-fill);
     color: var(--foreground);
+    text-decoration-color: var(--foreground);
   }
-  .pt-parts {
-    margin-top: 4px;
-    padding: 2px 10px 8px;
-    border-left: 2px solid var(--border-strong);
+  .pt-tok:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
-  .pt-parts h6 {
-    margin-top: 6px;
+  .pt-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+    margin-top: 3px;
     color: var(--dim);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 10.5px;
   }
-  .pt-parts .pt-val {
-    margin-top: 0;
-  }
-  .pt-terms {
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 6px;
-    list-style: none;
-  }
-  .pt-term {
-    display: grid;
-    gap: 1px;
-  }
-  .pt-head {
-    font-size: 11px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .pt-term-says,
-  .pt-at {
-    color: var(--dim);
-    font-size: 11px;
-  }
-  .pt-at {
+  .pt-of,
+  .pt-chip {
     font-family: var(--mono);
   }
-  .pt-body {
+  .pt-fair {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 5px;
+  }
+  .pt-chip {
+    padding: 0 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    text-decoration: none;
+  }
+  .pt-chip:hover,
+  .pt-chip:focus-visible {
+    border-color: var(--foreground);
+  }
+
+  /* The card of a name of a formula: what each parameter is given, in
+     line at the sign, and the definitions that takes. */
+  :scope.peek .pt-where {
+    display: grid;
+    grid-template-columns: fit-content(45%) max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 2px 8px;
+    font: 12px/1.6 var(--mono);
+    overflow-wrap: anywhere;
+  }
+  :scope.peek .pt-where > b {
+    text-align: right;
+  }
+  :scope.peek .pt-where > i {
+    color: var(--dim);
+    font-style: normal;
+  }
+  :scope.peek .pt-where > span {
+    white-space: pre-wrap;
+  }
+  :scope.peek .pt-def + .pt-def,
+  :scope.peek .pt-where + .pt-def {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  :scope.peek .pt-def .cline code {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  :scope.peek .pt-def .cbody {
+    margin-top: 2px;
     padding: 3px 7px;
     border-radius: 5px;
     background: var(--quiet-fill);
-    font: 11px var(--mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    max-height: 9.6em;
+    overflow: hidden;
+  }
+  :scope.peek .pt-at {
+    display: block;
+    margin-top: 2px;
+    color: var(--dim);
+    font: 10.5px var(--mono);
   }
   .pt tr.is-sel > td {
     background: color-mix(in srgb, var(--accent) 7%, var(--ground));

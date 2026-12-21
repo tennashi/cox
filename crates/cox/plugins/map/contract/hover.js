@@ -2,8 +2,10 @@
 // and the code, or a link of one, in the rows, in the properties, in the
 // Quint and in the code, and on the map; a name in an expression of the
 // model, with a card of what it is, the object it is about and where
-// that is on the map; and from the map, all that is of the part pointed
-// at. Pointing lasts as long as the pointer stays: it opens nothing,
+// that is on the map; a name of the formula of a property that was
+// verified, with a card of what it is in the model, which the keyboard
+// and a press open too; and from the map, all that is of the part
+// pointed at. Pointing lasts as long as the pointer stays: it opens nothing,
 // scrolls nothing and changes no level.
 
 import { draw as drawMap, view } from "../canvas.js";
@@ -11,10 +13,11 @@ import { narrow } from "../wide.js";
 import { targetOf } from "./chips.js";
 import { brief, face } from "./face.js";
 import { linkOf, objectAbout, pairOf, propertyOf, settingOf } from "./model.js";
-import { card, read } from "./pieces.js";
+import { card, read, termCard } from "./pieces.js";
 import { dock, resting } from "./quint.js";
 import { keyOf, ofPair, ofSetting, standing } from "./seats.js";
 import { now } from "./state.js";
+import { hoverOf } from "./terms.js";
 
 const doc = document.getElementById("doc");
 const right = document.getElementById("right");
@@ -27,6 +30,8 @@ let x = null;
 let again = null;
 let hiding = 0;
 let docking = 0;
+// Whether the card is of a name of a formula: a press elsewhere hides it.
+let explaining = false;
 
 const each = (selector, hook) => {
   for (const one of document.querySelectorAll(selector)) hook(one);
@@ -87,6 +92,7 @@ function show(pair, from) {
   // Among the objects a pair's links are told where they are pointed at.
   if (narrow() || now.tab === "quint" || from.closest(".objs") || (from.closest(".prow") && now.pair === pair.id) || !pair.links.length) return hide(true);
   clearTimeout(hiding);
+  explaining = false;
   if (peek.hidden || peek.dataset.pair !== pair.id) {
     peek.replaceChildren(brief(x, pair, "クリックで固定"), face(x, pair));
     peek.dataset.pair = pair.id;
@@ -97,12 +103,11 @@ function show(pair, from) {
   Object.assign(peek.style, { left: `${column.left + 8}px`, width: `${column.width - 16}px`, maxHeight: `${innerHeight - 16}px` });
   peek.style.top = `${Math.max(8, Math.min(top - 8, innerHeight - peek.offsetHeight - 8))}px`;
 }
-// The card of the name `about`, under what was pointed at, or over it
-// where the page ends.
-function tell(about, from) {
-  if (narrow()) return hide(true);
+// The card that holds `said`, under `from`, or over it where the page
+// ends.
+function under(from, said) {
   clearTimeout(hiding);
-  peek.replaceChildren(...card(x, about));
+  peek.replaceChildren(...said);
   peek.dataset.pair = "";
   peek.hidden = false;
   const width = Math.min(520, innerWidth - 16);
@@ -111,10 +116,26 @@ function tell(about, from) {
   const below = at.bottom + 6;
   peek.style.top = `${below + peek.offsetHeight > innerHeight - 8 ? Math.max(8, at.top - peek.offsetHeight - 6) : below}px`;
 }
+// The card of the name `about`, under what was pointed at.
+function tell(about, from) {
+  if (narrow()) return hide(true);
+  explaining = false;
+  under(from, card(x, about));
+}
+// The card of what `token`, a name of a property's formula, names. On a
+// narrow page too, where a press or the keyboard opens it.
+function explain(token) {
+  const property = propertyOf(x, token.dataset.ptProp);
+  const told = property && hoverOf(property, token.dataset.ptTok, x.model.files);
+  if (!told) return hide(true);
+  under(token, termCard(told));
+  explaining = true;
+}
 function hide(now) {
   clearTimeout(hiding);
   const gone = () => {
     peek.hidden = true;
+    explaining = false;
   };
   if (now) gone();
   else hiding = setTimeout(gone, LEAVES);
@@ -164,8 +185,8 @@ function lightAt(target) {
   };
 }
 
-function leave() {
-  hide(false);
+// Has nothing lit but what is pinned.
+function unlit() {
   if (!again) return;
   again = null;
   unlight();
@@ -174,6 +195,10 @@ function leave() {
   clearTimeout(docking);
   const rest = now.tab === "quint" && resting(x);
   if (rest) setDock(rest);
+}
+function leave() {
+  hide(false);
+  unlit();
 }
 
 // A name of the model: its card, the object it is about, and on the map
@@ -193,7 +218,14 @@ function pointName(named) {
   tell(about, named);
 }
 
+const tokenAt = (one) => one.closest?.("[data-pt-prop]") ?? null;
+
 function point(one) {
+  const token = tokenAt(one);
+  if (token) {
+    unlit();
+    return explain(token);
+  }
   const named = one.closest("[data-kind]");
   if (named) return pointName(named);
   const found = pairAt(one);
@@ -242,6 +274,21 @@ for (const side of [doc, right]) {
     point(event.target);
   });
   side.addEventListener("pointerleave", () => x && leave());
+  side.addEventListener("focusin", (event) => x && tokenAt(event.target) && explain(tokenAt(event.target)));
+  side.addEventListener("focusout", (event) => tokenAt(event.target) && hide(false));
+  side.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !explaining || !tokenAt(event.target)) return;
+    // The card alone is let go of: what is open stays so.
+    event.stopPropagation();
+    hide(true);
+  });
+  side.addEventListener("click", (event) => {
+    const token = x && tokenAt(event.target);
+    if (!token) return explaining && hide(true);
+    // The row it is in may be pressed for another thing.
+    event.stopPropagation();
+    explain(token);
+  });
 }
 
 /// Lights what of the contract is at `target`, pointed at on the map.

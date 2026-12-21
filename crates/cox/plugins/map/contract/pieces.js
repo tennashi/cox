@@ -7,6 +7,7 @@ import { h } from "../dom.js";
 import { coded } from "./figure.js";
 import { actionOf, defOf, objectAbout, objectOf, pairOfSymbol, typeOf } from "./model.js";
 import { now } from "./state.js";
+import { placeOf } from "./terms.js";
 import { CLAUSE, namedOf } from "./words.js";
 
 const text = (all) => all.map((one) => one.text).join("");
@@ -107,3 +108,23 @@ export function card(x, about) {
     ...(ABOUT[about.kind] ?? defined)(x, about).flat(9).filter(Boolean),
   ];
 }
+
+const WHAT = { param: "仮引数", contract: "契約の補助定義", binding: "モデルでの実体", fairness: "フェアネス前提", overview: "契約" };
+const where = (lines) => (lines.length ? h("div.pt-where", lines.map((line) => [h("b", line.left), h("i", line.sign), h("span", line.right)])) : null);
+const definition = (head, says, body, place) => h("div.pt-def", h("p.cline", h("code", head)), says ? h("p", ...coded(says)) : null, body ? h("pre.cbody", body) : null, place ? h("small.pt-at", place) : null);
+const termed = (term) => definition(h("b", term.head), term.says, term.body, placeOf(term));
+const TOLD = {
+  param: ({ of, lines, defs }) => [h("header", h("span.tag", WHAT.param), h("code.dim", of)), where(lines), defs.map(termed)],
+  def: ({ term }) => [h("header", h("span.tag", WHAT[term.role])), termed(term)],
+  fairness: ({ term }) => [h("header", h("span.tag", WHAT.fairness)), termed(term)],
+  overview: ({ of, place, where: lines, applied, fairness }) => [
+    h("header", h("span.tag", WHAT.overview), h("code", h("b", of)), h("code.dim", place)),
+    where(lines),
+    definition([applied.val ? [h("b", `${applied.keyword} ${applied.val}`), " = "] : null, applied.text], null, null, applied.place),
+    fairness.length ? h("p.pt-at", `前提: ${fairness.join("、")}`) : null,
+  ],
+};
+
+/// What the card says of `told`, what a name of a property's formula
+/// names, as `hoverOf` gives it.
+export const termCard = (told) => TOLD[told.kind](told).flat(9).filter(Boolean);
