@@ -3,10 +3,10 @@
 // sequence: each step an arrow from the lane it starts in to the one it
 // reaches, whole for what is asked and dashed for what is answered, cut
 // short where it never arrives, or a box on the one lane it stays in;
-// beside it what the step changed, what is seen from outside after it,
-// and all of the state behind a button. The lanes stand as the run
-// flows, who asks left of who is asked. Elsewhere each step is a card
-// across its lanes. Then how the run ends, at a state that breaks the
+// beside it what is seen from outside after it, and all of the state
+// behind a button; what each part holds after it is on the map. The lanes
+// stand as the run flows, who asks left of who is asked. Elsewhere each
+// step is a card across its lanes, with what it changed. Then how the run ends, at a state that breaks the
 // property, with nothing more to happen, or going round for ever.
 
 import { h } from "../dom.js";
@@ -399,7 +399,6 @@ function step(key, lanes, one, { point, pin }) {
       "div.lane-grid",
       h("span.lane-n", one.n ? `Step ${one.n}` : "初期"),
       arrow(one, lanes),
-      diffs(one),
       h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
       state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, state.hidden ? "全状態" : "閉じる") : h("span"),
     ),
@@ -420,7 +419,7 @@ export function sequence(laid, key, about, hooks) {
   return h(
     "div.lanes.seq",
     { "data-ending": ending?.kind },
-    h("div.lane-head", h("span", "手番"), names, h("span", "変わった状態（差分）"), h("span", "外から見える結果"), h("span", "詳細")),
+    h("div.lane-head", h("span", "手番"), names, h("span", "外から見える結果"), h("span", "詳細（全状態）")),
     drawn(rows.filter((one) => !one.looped)),
     ending?.kind === "loop"
       ? h(

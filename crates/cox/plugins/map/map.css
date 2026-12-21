@@ -943,17 +943,49 @@ svg .mono {
 #w .wirehit[aria-pressed="true"] {
   stroke: color-mix(in srgb, var(--accent) 14%, transparent);
 }
-#w :is(.pchip, .glow, .traced),
+#w :is(.pchip, .glow, .traced, .tstate, .tstate .chg),
 .livestep {
   --t: var(--k3);
 }
-#w :is(.pchip, .glow, .traced).t-fault,
+#w :is(.pchip, .glow, .traced, .tstate, .tstate .chg).t-fault,
 .livestep.t-fault {
   --t: var(--unknown);
 }
-#w :is(.pchip, .glow, .traced).t-bad,
+#w :is(.pchip, .glow, .traced, .tstate, .tstate .chg).t-bad,
 .livestep.t-bad {
   --t: var(--failed);
+}
+/* What a part holds after the step lit, under its card or on its line:
+   what the step changed has a dot before it and is heavier, never told
+   by its color alone. */
+#w .tstate {
+  cursor: pointer;
+}
+#w .tstate rect {
+  fill: color-mix(in srgb, var(--ground) 94%, transparent);
+  stroke: var(--border-strong);
+}
+#w .tstate.is-changed rect {
+  fill: color-mix(in srgb, var(--t) 7%, var(--ground));
+  stroke: var(--t);
+}
+#w .tstate.t-fault rect {
+  stroke-dasharray: 5 3;
+}
+#w .tstate text {
+  fill: var(--dim);
+  font-family: var(--mono);
+}
+#w .tstate .of {
+  font-family: var(--sans);
+  font-weight: 600;
+}
+#w .tstate .chg text {
+  fill: var(--foreground);
+  font-weight: 600;
+}
+#w .tstate .chg circle {
+  fill: var(--t);
 }
 #w .pchip {
   cursor: pointer;

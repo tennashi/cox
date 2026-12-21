@@ -21,6 +21,11 @@
     gap: 4px 10px;
     align-items: center;
   }
+  /* Of a sequence, what each part holds is on the map, so the lanes have
+     the room. */
+  :where(.seq) :is(.lane-head, .lane-grid) {
+    grid-template-columns: 54px minmax(0, 3fr) minmax(0, 2fr) 84px;
+  }
   .lane-head {
     padding: 5px 10px;
     background: var(--surface);

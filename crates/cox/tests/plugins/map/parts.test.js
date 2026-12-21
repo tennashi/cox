@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
-import { MODEL, STUTTER, X } from "./slip.fixture.js";
+import { badgeOf, brokenIn, cardsOf, chipsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { DOUBLE, MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
 const part = (id) => parts.find((one) => one.id === id);
@@ -137,4 +137,48 @@ test("a contract of parts alone has a model that names its parts and no pairs of
   assert.equal(partsAlone({ ...X, pairs: [] }), true);
   assert.equal(partsAlone({ ...X, pairs: [{ id: "p" }] }), false);
   assert.equal(partsAlone({ ...EMPTY, pairs: [] }), false);
+});
+
+// What the map writes of a part: each entry as it reads, marked where the
+// step changed it.
+const read = (one) => one.entries.map((entry) => `${entry.changed ? "●" : ""}${entry.dir ? `${entry.dir} ` : ""}${entry.name}: ${entry.text}`);
+
+test("after a step the map says what each part holds: the things of a machine by their state, and what a set holds", () => {
+  const rows = laidOf(MODEL, STUTTER).rows;
+  const sent = statesOf(MODEL, rows[2]);
+  assert.deepEqual(sent.nodes.map((one) => [one.id, one.part, one.changed, one.tone, read(one)]), [["oes", "oes", true, "normal", ["●slips: Printing: 1", "●watching: 1"]]]);
+  assert.deepEqual(sent.nodes[0].entries[1], { name: "watching", text: "1", changed: true, tone: "normal", title: "OesSlip::watching = Set(1)\nメモリ上の監視対象" });
+  assert.deepEqual(sent.lines.map((one) => [one.from, one.to, one.part, one.changed, one.tone, read(one)]), [["oes", "printers", "oes-printers", true, "normal", ["●→ outbound: { id: 1, payload: 1 }"]]]);
+  const door = { actors: [{ id: "oes", role: "system", map: "oes", states: ["door"] }], state_cards: [{ part: "oes", var: "door", name: "door", kind: "fsm", fsm: { nodes: ["Open", "Shut"] } }] };
+  assert.deepEqual(read(statesOf(door, { n: 0, changed: new Set(), calls: [], values: { door: "Shut" } }).nodes[0]), ["door: Shut"], "one value that is in a state");
+  assert.equal(statesOf(MODEL, null), null);
+  assert.equal(statesOf(MODEL, { n: 1, values: null }), null, "a step that tells no state");
+});
+
+test("a set or a map that holds nothing is left out unless the step emptied it, and a part with nothing to say has no place", () => {
+  const rows = laidOf(MODEL, STUTTER).rows;
+  assert.deepEqual(statesOf(MODEL, rows[0]), { nodes: [], lines: [] });
+  const lost = statesOf(MODEL, rows[3]);
+  assert.deepEqual(lost.nodes.map((one) => [one.id, one.changed, one.tone, read(one)]), [["oes", false, null, ["slips: Printing: 1", "watching: 1"]]]);
+  assert.deepEqual(lost.lines.map((one) => [one.changed, one.tone, read(one)]), [[true, "fault", ["●→ outbound: ∅"]]], "what a break took away");
+  const restarted = statesOf(MODEL, { ...rows[4], values: { ...rows[4].values, "OesSlip::restarts": "1" } });
+  assert.deepEqual(read(restarted.nodes[0]), ["slips: Printing: 1", "●watching: ∅", "●restarts: 1"], "a value that is no set is said as it is");
+  assert.deepEqual(restarted.lines, []);
+});
+
+test("a boundary says what is on its way, each with the way it goes", () => {
+  const rows = laidOf(MODEL, { steps: [STUTTER.steps[0], { action: "reply", changes: { "AsyncBoundary::inbound": "Set(Ok(1))" }, state: { ...STUTTER.steps[2].state, "AsyncBoundary::inbound": "Set(Ok(1))" } }] }).rows;
+  assert.deepEqual(read(statesOf(MODEL, rows[1]).lines[0]), ["→ outbound: { id: 1, payload: 1 }", "●← inbound: Ok(1)"]);
+  const unmapped = { ...MODEL, boundaries: [{ ...MODEL.boundaries[0], map: undefined }] };
+  assert.deepEqual(statesOf(unmapped, rows[1]).lines, [], "one that is no line of the map");
+});
+
+test("a person is said what they observe by its name, but for what a node says already", () => {
+  const broke = laidOf(MODEL, DOUBLE).rows[4];
+  const told = statesOf(MODEL, broke);
+  assert.deepEqual(told.nodes.map((one) => [one.id, one.tone, read(one)]), [["oes", null, ["slips: Queued: 1"]], ["printers", "bad", ["●jobs: JobEmitted: 1,2", "●paper: 1: 2"]]], "nothing of the staff, whose notices are empty");
+  const alerted = { ...broke, values: { ...broke.values, "OesSlip::alerted": "Set(1)" } };
+  assert.deepEqual([statesOf(MODEL, alerted).nodes[0].id, read(statesOf(MODEL, alerted).nodes[0])], ["staff", ["未解決の通知: 1"]]);
+  const watching = { ...MODEL, actors: [{ ...MODEL.actors[0], observes: [{ name: "紙に出た枚数", var: "PrinterDevice::paper" }] }, ...MODEL.actors.slice(1)] };
+  assert.deepEqual(statesOf(watching, broke).nodes.map((one) => one.id), ["oes", "printers"], "the paper is the printer's");
 });

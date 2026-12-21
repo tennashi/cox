@@ -373,9 +373,10 @@ function toProperty(property) {
 }
 // The step lit of the run open, on the map.
 function traced() {
-  const next = x && parts.structured(x) ? parts.traceOf(x.model, verify.stepOfRun(x)) : null;
+  const row = x && parts.structured(x) ? verify.stepOfRun(x) : null;
+  const next = parts.traceOf(x?.model, row);
   if (!next && !canvas.view.trace) return;
-  canvas.view.trace = next;
+  canvas.view.trace = next && { ...next, states: parts.statesOf(x.model, row) };
   canvas.draw();
 }
 // A run opened or closed is drawn; a step of it lit lights only what is

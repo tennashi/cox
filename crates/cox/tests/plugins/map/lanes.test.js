@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
+import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf, sequence } from "../../../plugins/map/contract/lanes.js";
 import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
@@ -228,4 +228,35 @@ test("an answer turns no lane, and actors that ask each other around still stand
   assert.deepEqual(ordered(round), ["a", "b", "c"]);
   const asked = { actors: actorsOf(["a", "system"], ["b", "outside"], ["staff", "person"]), lanes: { ab: { from: "a", to: "b" }, bs: { from: "b", to: "staff" }, sa: { from: "staff", to: "a" } } };
   assert.deepEqual(ordered(asked), ["staff", "a", "b"], "a person is followed first");
+});
+
+// As much of a document as the page's elements are made with.
+class Made {
+  kids = [];
+  attrs = {};
+  className = "";
+  style = { setProperty() {} };
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
+  }
+  addEventListener() {}
+  append(...all) {
+    this.kids.push(...all);
+  }
+  get textContent() {
+    return this.kids.map((kid) => (typeof kid === "string" ? kid : kid.textContent)).join("");
+  }
+}
+const classed = (root, name) => (typeof root === "string" ? [] : [...(root.className.split(" ").includes(name) ? [root] : []), ...root.kids.flatMap((kid) => classed(kid, name))]);
+
+test("the sequence under the map has four columns, with what a step changed left to the map, and all of the state behind its button", (t) => {
+  globalThis.document = { createElement: () => new Made() };
+  t.after(() => delete globalThis.document);
+  const drawn = sequence(laidOf(SLIP, STUTTER), "run", null, { point() {}, pin() {} });
+  assert.deepEqual(classed(drawn, "lane-head")[0].kids.map((kid) => kid.textContent), ["手番", "Store StaffOES v2Receipt Printers", "外から見える結果", "詳細（全状態）"]);
+  const rows = classed(drawn, "lane-grid");
+  assert.equal(rows.length, STUTTER.steps.length);
+  assert.ok(rows.every((row) => row.kids.length === 4));
+  assert.deepEqual(classed(drawn, "lane-diffs"), []);
+  assert.match(classed(drawn, "lane-state")[2].textContent, /OesSlip::watching: Set\(1\)/);
 });
