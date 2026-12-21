@@ -794,7 +794,7 @@ fn make_contract_says(workflow: Option<&Path>, arguments: &Value) -> String {
 }
 
 #[test]
-fn the_contract_prompt_goes_from_the_claim_to_the_model_then_the_code() {
+fn the_contract_prompt_goes_from_the_promises_to_the_model_then_the_check() {
     let given = make_contract_says(
         None,
         &json!({ "name": "place-order", "about": "an order is placed once" }),
@@ -811,21 +811,31 @@ fn the_contract_prompt_goes_from_the_claim_to_the_model_then_the_code() {
         !given.contains("{name}") && !given.contains("{about}"),
         "{given}"
     );
+    // The promises are agreed before the code is read into a model, and
+    // the model is checked before it is reported.
     let steps = [
         "Call `show_map`",
-        "Say the claim as a formula",
-        "Write `<model>.qnt`",
-        "`model: true`",
-        "Tie the model to the code",
-        "Call `show_contract`",
-        "`check_contract` and `history`",
-        "`check_contract` and `mutation`",
+        "Propose what is verified FIRST",
+        "asking me to agree on the scope and promises",
+        "Model the real implementation",
+        "Wire `Verify*`",
+        "Run `check_contract`",
+        "call `show_contract`",
+        "Report results and trade-offs",
     ];
     let places: Vec<usize> = steps
         .iter()
         .map(|step| given.find(step).unwrap_or_else(|| panic!("{step}")))
         .collect();
     assert!(places.is_sorted(), "{places:?}");
+    // A guard is tried by a switch, and by no scene.
+    for told in [
+        "`\"checker\": \"tlc\"`",
+        "Omit `scenes` by default",
+        "GUARD implies X",
+    ] {
+        assert!(given.contains(told), "{told}");
+    }
     assert!(given.ends_with(MODEL_FORMAT), "the format");
 }
 
