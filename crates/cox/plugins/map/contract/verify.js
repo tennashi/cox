@@ -13,7 +13,7 @@ import { isOpen, live, onLive, open, pin, point, sameRun, shut, stepBy, stepOf }
 import { soundOf } from "./scenes.js";
 import { change } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
-import { placeOf, saidOf } from "./terms.js";
+import { OVERVIEW, formulaOf } from "./terms.js";
 import { countsOf, firstBroken, rowOf, rowsOf, searchedOf, shownOf } from "./verdicts.js";
 import { endedOf, reachedAs } from "./words.js";
 
@@ -92,46 +92,19 @@ function result(row) {
   );
 }
 
-// The rows whose property is opened into what it is made of, which stay
-// open as the tab is drawn anew.
-const expanded = new Set();
-
-const term = (one) => h("li.pt-term", h("code.pt-head", one.head), one.says ? h("span.pt-term-says", one.says) : null, h("pre.pt-body", one.body), h("small.pt-at", placeOf(one)));
-const terms = (title, all) => (all.length ? [h("h6", title), h("ul.pt-terms", all.map(term))] : null);
-
-// What the property of `row` says: the promise it makes where coxd tells
-// one, else the `val` as it is written; and under it, to open, what it
-// is made of.
+// What the property of `row` says: its formula, each name of it that
+// has a card to be pointed at, and under it the promise it makes and
+// what is taken to go on happening, which have cards too.
 function formula(row) {
-  const said = saidOf(row.property);
-  if (!said.applied && !said.promise) return null;
-  const written = [said.val ? [h("b", `${said.keyword} ${said.val}`), " = "] : null, said.applied];
-  const main = said.promise
-    ? h("div.pt-promise", said.concluded ? h("code.pt-run", said.concluded) : null, h("code.pt-val.is-promise", said.promise.body), h("small.pt-of", said.promise.name))
-    : h("code.pt-val", written);
-  if (!said.count) return main;
-  const id = `terms-${row.key}`;
-  const open = expanded.has(row.key);
-  const parts = h(
-    "div.pt-parts",
-    { id, hidden: !open },
-    terms("契約の定義", said.contract),
-    said.promise ? [h("h6", "verify での当て込み"), h("code.pt-val", written)] : null,
-    terms("観測値・補助定義", said.binding),
-    terms("フェアネス前提", said.fairness),
-  );
-  const label = (on) => `${on ? "▾" : "▸"} 式の内訳（${said.count}）`;
-  const toggle = (event) => {
-    // The row it is in may be pressed for another thing.
-    event.stopPropagation();
-    const on = parts.hidden;
-    parts.hidden = !on;
-    if (on) expanded.add(row.key);
-    else expanded.delete(row.key);
-    event.currentTarget.setAttribute("aria-expanded", String(on));
-    event.currentTarget.textContent = label(on);
-  };
-  return [main, h("button.pt-more", { "aria-expanded": String(open), "aria-controls": id, onclick: toggle }, label(open)), parts];
+  const said = formulaOf(row.property);
+  if (!said) return null;
+  const token = (kind, key, ...text) => h(`span.pt-tok${kind}`, { tabindex: "0", "data-pt-prop": row.id, "data-pt-tok": key }, text);
+  return [
+    h("code.pt-formula", said.lead ? [h("b", said.lead), " = "] : null, said.pieces.map((piece) => (piece.key === undefined ? piece.text : token("", piece.key, piece.text)))),
+    said.promise || said.fairness.length
+      ? h("p.pt-meta", said.promise ? token(".pt-of", OVERVIEW, said.promise.name, " · ", said.promise.place) : null, said.fairness.length ? h("span.pt-fair", "前提:", said.fairness.map((name) => token(".pt-chip", name, name))) : null)
+      : null,
+  ];
 }
 
 function line(row) {
@@ -255,6 +228,5 @@ export function toProperty(id) {
 /// Has nothing filtered and nothing chosen, as another contract is shown.
 export function forget() {
   Object.assign(shown, { stand: "all", kind: "all", chosen: null, reveal: false });
-  expanded.clear();
   tops = { key: "", table: 0, detail: 0 };
 }
