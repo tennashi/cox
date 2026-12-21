@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
+import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
 import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
@@ -196,4 +196,36 @@ test("where the contract says no variable, or a step changed none of them, every
   const { rows } = laidOf(MODEL, run("violation"));
   assert.deepEqual(rows[3].diffs.shown.map((one) => one.name), ["Printer::paper"]);
   assert.deepEqual(rows[3].diffs.hidden, ["Printer::jobs"]);
+});
+
+const actorsOf = (...all) => all.map(([id, role]) => ({ id, name: id, role }));
+const joined = (...all) => all.map(([from, to]) => ({ id: `${from}-${to}`, from, to }));
+const ordered = (model, moves = []) => orderLanes(model, model.actors, moves).map((one) => one.id);
+
+test("the lanes stand as the run flows: who asks is left of who is asked, however the contract lists them", () => {
+  const visit = { actors: actorsOf(["staff", "person"], ["oes", "system"], ["handy", "outside"], ["printer", "outside"]), boundaries: joined(["handy", "oes"], ["oes", "printer"]), lanes: { press: { from: "staff", to: "handy" } } };
+  assert.deepEqual(ordered(visit), ["staff", "handy", "oes", "printer"]);
+  const steps = [{ action: "init" }, { action: "press", changes: {} }, { action: "place", changes: {} }, { action: "print", changes: {} }];
+  const lanes = { ...visit.lanes, place: { from: "handy", to: "oes" }, print: { from: "oes", to: "printer" } };
+  assert.deepEqual(laidOf({ ...visit, lanes }, { steps }).lanes.map((one) => one.id), ["staff", "handy", "oes", "printer"]);
+  assert.deepEqual(ordered({ ...visit, lanes: {} }, [{ from: "staff", to: "oes" }]), ["staff", "handy", "oes", "printer"], "a person who asks our system stands before the others that do");
+  assert.deepEqual(orderLanes(visit, visit.actors.slice(0, 2), []).map((one) => one.id), ["staff", "oes"], "of those that take part alone");
+});
+
+test("of two that ask the same actor, each stands just before it, the one that is asked itself first", () => {
+  const checkout = { actors: actorsOf(["oes", "system"], ["staff", "person"], ["pos", "outside"], ["handy", "outside"], ["printer", "outside"]), boundaries: joined(["handy", "oes"], ["pos", "oes"], ["oes", "printer"]), lanes: { press: { from: "staff", to: "handy" } } };
+  assert.deepEqual(ordered(checkout), ["staff", "handy", "pos", "oes", "printer"]);
+});
+
+test("an answer turns no lane, and actors that ask each other around still stand in an order", () => {
+  const pair = { actors: actorsOf(["oes", "system"], ["printer", "outside"]) };
+  assert.deepEqual(ordered(pair, [{ from: "printer", to: "oes", reply: true }]), ["oes", "printer"]);
+  assert.deepEqual(ordered(pair, [{ from: "printer", to: "oes" }]), ["printer", "oes"]);
+  assert.deepEqual(ordered(pair, [{ from: "oes", to: "printer" }, { from: "printer", to: "oes" }]), ["oes", "printer"], "what goes against what was said before says nothing");
+  const apart = { actors: actorsOf(["api", "system"], ["cron", "outside"], ["db", "outside"]) };
+  assert.deepEqual(ordered(apart, [{ from: "api", to: "db" }, { from: "cron", to: "cron" }]), ["api", "db", "cron"], "one that asks no one and is asked by none stands across no arrow");
+  const round = { actors: actorsOf(["a", "system"], ["b", "outside"], ["c", "outside"]), lanes: { ab: { from: "a", to: "b" }, bc: { from: "b", to: "c" }, ca: { from: "c", to: "a" } } };
+  assert.deepEqual(ordered(round), ["a", "b", "c"]);
+  const asked = { actors: actorsOf(["a", "system"], ["b", "outside"], ["staff", "person"]), lanes: { ab: { from: "a", to: "b" }, bs: { from: "b", to: "staff" }, sa: { from: "staff", to: "a" } } };
+  assert.deepEqual(ordered(asked), ["staff", "a", "b"], "a person is followed first");
 });
