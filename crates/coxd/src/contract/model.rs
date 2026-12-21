@@ -308,6 +308,11 @@ pub struct Property {
     /// The actors and the boundaries it reads, by id.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reads_parts: Vec<String>,
+    /// What it is made of, of a model that says its parts: what is
+    /// promised, what that is said of, and what is taken to go on
+    /// happening.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<cards::PropertyTerm>,
     /// The operations that create or remove one of its objects, or give
     /// a field it reads.
     pub operations: Vec<String>,
@@ -764,6 +769,7 @@ fn parts(
     for one in properties {
         let val = one.val.as_deref();
         one.reads_parts = val.map_or_default(|val| scope.reads_parts(&said, val));
+        one.terms = val.map_or_default(|val| scope.property_terms(&said, val));
     }
     let main = said.main.clone();
     for actor in &mut said.actors {
@@ -1147,6 +1153,7 @@ impl Telling<'_> {
             objects: stands.objects,
             defs: stands.defs,
             reads_parts: Vec::new(),
+            terms: Vec::new(),
             operations: stands.operations,
             switches: Vec::new(),
             switch_not_run: false,
