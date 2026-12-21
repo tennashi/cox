@@ -179,6 +179,28 @@ pub struct PropertyTerm {
     pub line: usize,
 }
 
+/// What a property gives a promise for one of the names it is said of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PropertyBinding {
+    /// The name the promise is said of: `pressedOrders`.
+    pub param: String,
+    /// The promise, as its term names it.
+    pub of: String,
+    /// What it is given for that name, wherever the property calls it,
+    /// each once: `pressed(AddOrder)`.
+    pub args: Vec<String>,
+    /// The terms of the property that those name, themselves or through
+    /// what they name, by name and each once.
+    pub uses: Vec<String>,
+}
+
+/// A promise called, with what each name of it is given, in order: the
+/// text, and the `def`s and the `val`s the text names.
+struct Called<'s> {
+    of: (usize, &'s Def),
+    given: Vec<(String, Vec<(usize, &'s Def)>)>,
+}
+
 /// A module, with what is defined in it.
 struct Module<'s> {
     name: &'s str,
@@ -212,8 +234,36 @@ pub(super) struct Scope<'s> {
 
 /// A definition, word by word, with where its body begins.
 struct Read<'s> {
+    /// The text the words are of.
+    whole: &'s str,
     words: Vec<Word<'s>>,
     body: usize,
+}
+
+impl Read<'_> {
+    /// The text from the word at `from` up to the word at `to`, with one
+    /// space for each run of them.
+    fn text(&self, from: usize, to: usize) -> String {
+        let last = &self.words[to - 1];
+        let text = &self.whole[self.words[from].at..last.at + last.text.len()];
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The names it is said of, in order: `a` and `b` of `def f(a: int, b)`.
+    fn params(&self) -> Vec<&str> {
+        let head = &self.words[..self.body];
+        let Some(open) = head.iter().position(|word| word.text == "(") else {
+            return Vec::new();
+        };
+        let close = closing(head, open).unwrap_or(open);
+        let firsts = listed(head, open, close)
+            .into_iter()
+            .map(|(from, _)| head[from]);
+        firsts
+            .filter(|word| word.is == Is::Name)
+            .map(|word| word.text)
+            .collect()
+    }
 }
 
 /// A variable given a new value: its name, and the words of the value.
@@ -282,6 +332,7 @@ impl<'s> Scope<'s> {
         let words = words(whole);
         let body = words.iter().position(|word| word.at >= body);
         Read {
+            whole,
             body: body.unwrap_or(words.len()),
             words,
         }
@@ -315,11 +366,15 @@ impl<'s> Scope<'s> {
     /// The definition `def` of `module` as a run of `main` names it: by
     /// its module's own name, but for one of the module that is run.
     fn named(&self, module: usize, def: &Def, main: &str) -> String {
+        self.named_as(module, &def.name, main)
+    }
+
+    fn named_as(&self, module: usize, name: &str, main: &str) -> String {
         let of = self.modules[module].name;
         if of == main {
-            def.name.clone()
+            name.to_owned()
         } else {
-            format!("{of}::{}", def.name)
+            format!("{of}::{name}")
         }
     }
 
@@ -778,13 +833,20 @@ impl<'s> Scope<'s> {
     /// of a module that is neither run nor an actor or a boundary, those
     /// the property names itself first; then what the promise is said
     /// of; then the actions taken to go on happening, which are not
-    /// looked into.
-    pub fn property_terms(&self, said: &Said, val: &str) -> Vec<PropertyTerm> {
+    /// looked into. With them, what each promise is given for each name
+    /// it is said of, where the property or what the promise is said of
+    /// calls it, the promises in the order they are first called: a
+    /// promise that another calls is given nothing.
+    pub fn property_made_of(
+        &self,
+        said: &Said,
+        val: &str,
+    ) -> (Vec<PropertyTerm>, Vec<PropertyBinding>) {
         let Some(main) = self.module(&said.main) else {
-            return Vec::new();
+            return Default::default();
         };
         let Some(root) = self.found(main, val) else {
-            return Vec::new();
+            return Default::default();
         };
         let run = said.scenes.iter().map(|scene| scene.module.as_str());
         let actors = said.actors.iter().filter_map(|one| one.module.as_deref());
@@ -795,8 +857,9 @@ impl<'s> Scope<'s> {
             .collect();
         let mut seen = BTreeSet::from([(root.0, root.1.name.as_str())]);
         let mut terms = Vec::new();
-        let mut left = std::collections::VecDeque::from([root]);
-        while let Some((module, def)) = left.pop_front() {
+        let mut called = Vec::new();
+        let mut left = std::collections::VecDeque::from([(root.0, root.1, false)]);
+        while let Some((module, def, promised)) = left.pop_front() {
             let read = self.read(module, def);
             let text = |at: usize| read.words.get(at).map_or("", |word| word.text);
             let given: Vec<&str> = (1..read.body)
@@ -823,20 +886,87 @@ impl<'s> Scope<'s> {
                         Kind::Def | Kind::Val => TermRole::Binding,
                         _ => continue,
                     };
-                    let own = of == module && given.contains(&named.name.as_str());
-                    if own || !seen.insert((of, named.name.as_str())) {
+                    if of == module && given.contains(&named.name.as_str()) {
+                        continue;
+                    }
+                    let calls = role == TermRole::Contract && !promised && text(at + 1) == "(";
+                    if let Some(end) = calls.then(|| closing(&read.words, at + 1)).flatten() {
+                        let args = listed(&read.words, at + 1, end).into_iter();
+                        let args = args.map(|(from, to)| {
+                            let said = (from..to).filter_map(|at| self.named_at(module, &read, at));
+                            let said =
+                                said.filter(|(_, def)| matches!(def.kind, Kind::Def | Kind::Val));
+                            (read.text(from, to), said.collect())
+                        });
+                        called.push(Called {
+                            of: (of, named),
+                            given: args.collect(),
+                        });
+                    }
+                    if !seen.insert((of, named.name.as_str())) {
                         continue;
                     }
                     terms.push(self.term(role, of, named, &said.main));
                     if role != TermRole::Fairness {
-                        left.push_back((of, named));
+                        left.push_back((of, named, role == TermRole::Contract));
                     }
                 }
                 at = close.map_or(until, |close| close + 1);
             }
         }
         terms.sort_by_key(|term| term.role);
-        terms
+        let bindings = self.bindings(&called, &terms, &said.main);
+        (terms, bindings)
+    }
+
+    /// What the promises `called` are given, one for each name of each
+    /// promise that is given anything, of a property made of `terms`.
+    fn bindings(
+        &self,
+        called: &[Called<'s>],
+        terms: &[PropertyTerm],
+        main: &str,
+    ) -> Vec<PropertyBinding> {
+        let mut promises: Vec<((usize, &str), Vec<PropertyBinding>)> = Vec::new();
+        for call in called {
+            let (module, def) = call.of;
+            let key = (module, def.name.as_str());
+            let known = promises.iter().position(|(of, _)| *of == key);
+            let place = known.unwrap_or_else(|| {
+                let of = self.named(module, def, main);
+                let read = self.read(module, def);
+                let empty = read.params().into_iter().map(|param| PropertyBinding {
+                    param: param.to_owned(),
+                    of: of.clone(),
+                    args: Vec::new(),
+                    uses: Vec::new(),
+                });
+                promises.push((key, empty.collect()));
+                promises.len() - 1
+            });
+            for (binding, (text, names)) in promises[place].1.iter_mut().zip(&call.given) {
+                if !binding.args.contains(text) {
+                    binding.args.push(text.clone());
+                }
+                for (of, named) in names {
+                    let made_of: BTreeSet<String> = (self.made_of(*of, named).into_iter())
+                        .map(|(module, name)| self.named_as(module, name, main))
+                        .collect();
+                    let itself = self.named(*of, named, main);
+                    let names = terms.iter().map(|term| &term.name);
+                    let mut used: Vec<&String> =
+                        names.filter(|name| made_of.contains(*name)).collect();
+                    used.sort_by_key(|name| **name != itself);
+                    for name in used {
+                        if !binding.uses.contains(name) {
+                            binding.uses.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let all = promises.into_iter().flat_map(|(_, bindings)| bindings);
+        all.filter(|binding| !binding.args.is_empty()).collect()
     }
 
     fn term(&self, role: TermRole, module: usize, def: &Def, main: &str) -> PropertyTerm {
@@ -1103,6 +1233,35 @@ fn closing(words: &[Word<'_>], open: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// What is between the word at `open` and the one at `close` that closes
+/// it, cut at each `,` that is inside nothing more: each run that has a
+/// word, from its first word up to the word after its last.
+fn listed(words: &[Word<'_>], open: usize, close: usize) -> Vec<(usize, usize)> {
+    let mut all = Vec::new();
+    let mut depth = 0_usize;
+    let mut from = open + 1;
+    for (at, word) in words.iter().enumerate().take(close + 1).skip(open + 1) {
+        match word.text {
+            _ if at == close => {}
+            "," if depth == 0 => {}
+            "(" | "[" | "{" => {
+                depth += 1;
+                continue;
+            }
+            ")" | "]" | "}" => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            _ => continue,
+        }
+        if from < at {
+            all.push((from, at));
+        }
+        from = at + 1;
+    }
+    all
 }
 
 /// Where the `else` is of an `if` whose condition ends before `from`,
