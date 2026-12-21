@@ -144,7 +144,10 @@ impl Alias {
         let lines: Vec<&str> = tla.lines().collect();
         let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
         for (at, line) in lines.iter().enumerate() {
-            let defined = line.strip_suffix(" ==");
+            // `Oes_alerted ==`, with what it is below, or all of it on
+            // the one line. What takes an argument, as `accounted(s) ==`,
+            // is none.
+            let defined = line.split_once(" ==").map(|(name, _)| name);
             let Some(name) = defined.filter(|name| !name.is_empty() && name.chars().all(is_name))
             else {
                 continue;
@@ -344,8 +347,8 @@ pub(super) struct Names {
     /// What a name may be said to be of: the modules, and what an
     /// `import … as` calls one.
     qualifiers: BTreeSet<String>,
-    /// The module that an `import … as` calls by another name, where it
-    /// is the module itself and no copy of it with constants of its own.
+    /// The module that an `import … as` calls by another name, be it
+    /// the module itself or a copy of it with constants of its own.
     aliases: BTreeMap<String, String>,
 }
 
@@ -376,7 +379,8 @@ impl Names {
                 }
                 before = word;
             }
-            // `import Wire as W`, with no `(…)` between the two names.
+            // `import Wire as W`, and `import Wire(N = 1) as W`, whose
+            // constants may go over several lines.
             for (at, _) in code.match_indices("import") {
                 fn name(text: &str) -> (&str, &str) {
                     let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -384,6 +388,9 @@ impl Names {
                 }
                 let bounded = !code[..at].ends_with(is_name);
                 let (module, rest) = name(code[at + "import".len()..].trim_start());
+                let Some(rest) = after_constants(rest.trim_start()) else {
+                    continue;
+                };
                 let rest = rest.trim_start();
                 let Some(after) = rest.strip_prefix("as").filter(|_| bounded) else {
                     continue;
@@ -430,6 +437,31 @@ impl Names {
             None => rest.to_owned(),
         }
     }
+}
+
+/// What of `text` comes after the constants an import gives a module,
+/// `(…)`, where it begins with them: all of it where it does not, and
+/// nothing where they do not end. A bracket in a string is none.
+fn after_constants(text: &str) -> Option<&str> {
+    if !text.starts_with('(') {
+        return Some(text);
+    }
+    let mut open = 0_usize;
+    let mut quoted = false;
+    for (at, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => open += 1,
+            ')' if !quoted => {
+                open -= 1;
+                if open == 0 {
+                    return Some(&text[at + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// What a variable is, as Apalache's `@type` says it, as far as it tells
@@ -1037,14 +1069,15 @@ pub(super) mod tests {
         // The module that is run names its own by nothing.
         assert_eq!(names.said("System_replies", "System"), "replies");
         assert_eq!(names.said("NoTimeout_Oes_slips", "NoTimeout"), "Oes::slips");
-        // What an import calls a module is no module.
+        // What an import calls a module is the module, and what a
+        // comment says is nothing.
         let aliased = [(
             "a.qnt".to_owned(),
             "module spec { var rows: int }\nmodule now1 {\n  import spec(N = 1) as s // as rows\n}\n"
                 .to_owned(),
         )];
         let names = Names::of(&aliased);
-        assert_eq!(names.said("now1_s_rows", "now1"), "rows");
+        assert_eq!(names.said("now1_s_rows", "now1"), "spec::rows");
         assert_eq!(names.said("now1_spec_rows", "now1"), "spec::rows");
         assert_eq!(names.said("rows_left", "now1"), "rows_left");
     }
@@ -1075,14 +1108,58 @@ pub(super) mod tests {
             names.said("Twice_Boundary_send", "Twice"),
             "AsyncBoundary::send"
         );
-        // A copy with constants of its own is no module to name it by,
-        // and nor is what a comment says.
+        // A copy with constants of its own is named by its module too,
+        // and what a comment says is no name.
         assert_eq!(names.said("two_Oes_slips", "Twice"), "OesSlip::slips");
-        assert_eq!(names.said("two_step", "Twice"), "step");
+        assert_eq!(names.said("two_step", "Twice"), "Slip::step");
         assert_eq!(names.said("never_step", "Twice"), "never_step");
         // The module that is run names its own by nothing, by another
         // name too.
         assert_eq!(names.said("Oes_slips", "OesSlip"), "slips");
+    }
+
+    #[test]
+    fn a_copy_of_a_module_with_constants_of_its_own_is_said_by_the_modules_name() {
+        let files = [(
+            "verify.qnt".to_owned(),
+            "module OesImpl {\n  const GUARD: bool\n  const NAME: str\n  var bill: int\n}\n             module Wire { var sent: int }\n             module Verify {\n  import OesImpl(GUARD = true) as Impl from \"./oes_impl\"\n               import OesImpl(\n    GUARD = (1 + 1) > 1, // as Never\n    NAME = \"a) as Quoted\",\n               ) as Late\n  import Wire(N = 1).*\n  import Wire(N = (2) as Open\n}\n"
+                .to_owned(),
+        )];
+        let names = Names::of(&files);
+        assert_eq!(names.said("Impl_bill", "Verify"), "OesImpl::bill");
+        assert_eq!(names.said("Verify_Impl_bill", "Verify"), "OesImpl::bill");
+        assert_eq!(names.said("Late_bill", "Verify"), "OesImpl::bill");
+        // The module that is run names its own by nothing, as a copy too.
+        assert_eq!(names.said("Impl_bill", "OesImpl"), "bill");
+        // What is in the constants, or after constants that do not end,
+        // is no name of a module.
+        for none in ["Never", "Quoted", "Open"] {
+            assert!(!names.aliases.contains_key(none), "{none}");
+        }
+        assert_eq!(names.aliases.len(), 2, "{:?}", names.aliases);
+    }
+
+    #[test]
+    fn what_is_computed_on_one_line_is_told_as_what_goes_over_several() {
+        let tla = "(*\n  @type: (() => Int);\n*)\nOes_billTotal == Oes_bill[\"total\"]\n\n\
+                   (*\n  @type: (() => Set(Int));\n*)\nOes_alerted ==\n  {\n    s \\in DOMAIN \
+                   Oes_slips:\n      Oes_slips[s] == Oes_Failed\n  }\n\n\
+                   (*\n  @type: ((Int) => Bool);\n*)\nOes_accounted(s_1) == s_1 \\in \
+                   Oes_alerted\n\n\
+                   (*\n  @type: (() => Bool);\n*)\nOes_unseen == TRUE\n";
+        let seen = ["billTotal", "alerted", "accounted"].map(|name| format!("Oes::{name}"));
+        let alias = Alias::of(tla, &seen, &names(), "NoTimeout");
+        assert_eq!(
+            alias,
+            Alias(vec![
+                ("Oes_billTotal".to_owned(), seen[0].clone(), Type::Plain),
+                (
+                    "Oes_alerted".to_owned(),
+                    seen[1].clone(),
+                    Words { rest: "Set(Int)" }.kind()
+                ),
+            ])
+        );
     }
 
     fn alerted() -> (String, Alias) {
