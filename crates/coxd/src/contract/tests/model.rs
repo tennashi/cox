@@ -2161,3 +2161,194 @@ fn a_state_that_is_no_variable_of_the_model_is_a_problem() {
         ])
     );
 }
+
+/// What is promised, said of what is seen from outside alone.
+const PROMISE: &str = "\
+module Promise {
+  // No more slips than orders pressed.
+  pure def noExtraSlip(slipsOnPaper: int, pressedOrders: int): bool =
+    slipsOnPaper <= pressedOrders
+  // The kitchen knows of every order taken.
+  pure def knownOrTold(accepted: int, printed: int): bool =
+    accepted <= printed
+}
+
+module Paper {
+  // One paper for one request.
+  pure def onePaper(printed: int): bool = within(printed, 1)
+  pure def within(n: int, most: int): bool = n <= most
+}
+";
+
+/// The parts, and the module that joins them and says the promises of
+/// them: one by a name of its own, one by the promise's name, and one of
+/// a whole run.
+const LAYERS: &str = "\
+module Impl {
+  var orders: int
+  action init = orders' = 0
+  action unchanged = orders' = orders
+  action place = orders' = orders + 1
+  // The table is full.
+  action refuse = all { orders >= 2, orders' = orders }
+  val listed = orders
+}
+
+module Printer {
+  var paper: int
+  action init = paper' = 0
+  action unchanged = paper' = paper
+  action print = paper' = paper + 1
+  def printedCount(n: int): int = if (n > 0) paper else 0
+}
+
+module Verify {
+  import Promise.* from \"./promise\"
+  import Paper from \"./promise\"
+  import Impl as Oes
+  import Printer
+
+  var intents: int
+  def pressed(k: int): int = intents * k
+  val slipsOnPaper = Printer::printedCount(1)
+  action init = all { intents' = 0, Oes::init, Printer::init }
+  action printSideUnchanged = all { Printer::unchanged }
+  action answerWith(n: int): bool = all { intents' = intents + n, Printer::print }
+  action oesPlace = all { Oes::place, answerWith(1) }
+  action oesRefuse = all { Oes::refuse, intents' = intents, printSideUnchanged }
+  action idle = all { Oes::unchanged, intents' = intents, printSideUnchanged }
+  // What the system does by itself.
+  action oesProgress = any { oesPlace, oesRefuse }
+  action step = any { oesPlace, oesRefuse, idle }
+  val vars = (intents, Oes::orders, Printer::paper)
+  val noExtraSlipHolds = noExtraSlip(slipsOnPaper, pressed(1))
+  val onePaper = Paper::onePaper(slipsOnPaper)
+  val told = knownOrTold(Oes::listed, slipsOnPaper)
+  temporal lands = weakFair(oesProgress, vars) implies always(eventually(told))
+}
+";
+
+fn layered() -> Value {
+    let project = Project::with(&[
+        (
+            "contracts/layers/contract.json",
+            &json!({
+                "title": "Layers",
+                "invariants": [{ "id": "no-extra", "says": "No slip that was not asked for" },
+                               { "id": "one-paper", "says": "One paper for one request" },
+                               { "id": "lands", "says": "An order taken is told of" }],
+                "model": {
+                    "file": "layers.qnt", "main": "Verify",
+                    "properties": { "no-extra": "noExtraSlipHolds", "one-paper": "onePaper",
+                                    "lands": "lands" },
+                    "actors": [
+                        { "id": "oes", "name": "Oes", "role": "system", "module": "Impl",
+                          "states": ["Impl::orders"] },
+                        { "id": "printer", "name": "Printer", "role": "outside",
+                          "module": "Printer", "states": ["Printer::paper"] },
+                    ],
+                },
+            })
+            .to_string(),
+        ),
+        ("contracts/layers/layers.qnt", LAYERS),
+        ("contracts/layers/promise.qnt", PROMISE),
+    ]);
+    let model = model_of(&project, "layers");
+    assert_eq!(model["problems"], json!([]));
+    model
+}
+
+/// The terms of the property `id` of `model`, each by its role and name.
+fn terms_of(model: &Value, id: &str) -> Vec<(String, String)> {
+    let mut properties = model["properties"].as_array().unwrap().iter();
+    let property = properties.find(|one| one["id"] == id).unwrap();
+    let terms = property["terms"].as_array().unwrap().iter();
+    let told = |key: &str, term: &Value| term[key].as_str().unwrap().to_owned();
+    terms
+        .map(|term| (told("role", term), told("name", term)))
+        .collect()
+}
+
+fn roled(terms: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(role, name): &(&str, &str)| ((*role).to_owned(), (*name).to_owned());
+    terms.iter().map(owned).collect()
+}
+
+#[test]
+fn a_property_is_told_what_is_promised_with_what_it_is_said_of() {
+    let model = layered();
+    // The promise of a module whose names are said as the main module's
+    // own, first, then what it is said of, through what that names.
+    assert_eq!(
+        terms_of(&model, "no-extra"),
+        roled(&[
+            ("contract", "Promise::noExtraSlip"),
+            ("binding", "slipsOnPaper"),
+            ("binding", "pressed"),
+            ("binding", "Printer::printedCount"),
+        ])
+    );
+    let promise = &model["properties"][0]["terms"][0];
+    assert_eq!(
+        *promise,
+        json!({
+            "role": "contract", "name": "Promise::noExtraSlip", "module": "Promise",
+            "head": "pure def noExtraSlip(slipsOnPaper: int, pressedOrders: int): bool",
+            "body": "slipsOnPaper <= pressedOrders",
+            "says": "No more slips than orders pressed.",
+            "file": "promise.qnt", "line": 3,
+        })
+    );
+    // A promise is told by its module, though the `val` that says it of
+    // the parts has its name, and with the promises it is made of.
+    assert_eq!(
+        terms_of(&model, "one-paper"),
+        roled(&[
+            ("contract", "Paper::onePaper"),
+            ("contract", "Paper::within"),
+            ("binding", "slipsOnPaper"),
+            ("binding", "Printer::printedCount"),
+        ])
+    );
+}
+
+#[test]
+fn a_property_of_a_whole_run_is_told_what_is_taken_to_go_on_happening() {
+    let model = layered();
+    // Through the `val` between, with the action that is to go on, and
+    // neither the variables that is said over nor what the action
+    // chooses among.
+    assert_eq!(
+        terms_of(&model, "lands"),
+        roled(&[
+            ("contract", "Promise::knownOrTold"),
+            ("binding", "told"),
+            ("binding", "Impl::listed"),
+            ("binding", "slipsOnPaper"),
+            ("binding", "Printer::printedCount"),
+            ("fairness", "oesProgress"),
+        ])
+    );
+    let fair = &model["properties"][2]["terms"][5];
+    assert_eq!(fair["head"], "action oesProgress");
+    assert_eq!(fair["body"], "any { oesPlace, oesRefuse }");
+    assert_eq!(fair["says"], "What the system does by itself.");
+    // A model that says no part is told none of it.
+    let plain = model_of(&built(&super::model::said()), "orders");
+    let mut properties = plain["properties"].as_array().unwrap().iter();
+    assert!(properties.all(|one| one.get("terms").is_none()));
+}
+
+#[test]
+fn an_action_is_told_what_it_calls_through_the_actions_of_its_own_module() {
+    let calls = &layered()["action_calls"];
+    assert_eq!(calls["oesPlace"], json!(["Impl::place", "Printer::print"]));
+    // One that asks for something and changes nothing is called, and one
+    // that only leaves everything as it is is not.
+    assert_eq!(calls["oesRefuse"], json!(["Impl::refuse"]));
+    assert_eq!(calls.get("idle"), None);
+    assert_eq!(calls.get("printSideUnchanged"), None);
+    assert_eq!(calls.get("oesProgress"), None);
+    assert_eq!(calls.get("step"), None);
+}

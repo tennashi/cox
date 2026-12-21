@@ -2,8 +2,9 @@
 //! specification module by module: a variable that keeps one of several
 //! named states as the machine its module's actions make of it, any other
 //! by the actions that change it; which actions of its parts each action
-//! of a module that is run calls; and which actors and boundaries a
-//! property reads.
+//! of a module that is run calls; which actors and boundaries a property
+//! reads; and what a property is made of, the promise apart from what it
+//! is said of.
 //!
 //! A name is read here in the module it is written in, as `init` of one
 //! module is not `init` of another, and what an `import … as` calls a
@@ -145,6 +146,37 @@ impl Cards {
         });
         said.collect()
     }
+}
+
+/// What a part of a property is to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TermRole {
+    /// What is promised, said of what is seen from outside alone.
+    Contract,
+    /// What the promise is said of, counted from the actors and the
+    /// boundaries.
+    Binding,
+    /// What is taken to go on happening.
+    Fairness,
+}
+
+/// A definition that a property is made of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PropertyTerm {
+    pub role: TermRole,
+    /// As a run of the main module names it.
+    pub name: String,
+    pub module: String,
+    /// What it is before its body: `pure def atMost(a: int, b: int): bool`.
+    pub head: String,
+    pub body: String,
+    /// The comment above it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    pub file: String,
+    /// The line it begins on, from 1.
+    pub line: usize,
 }
 
 /// A module, with what is defined in it.
@@ -492,31 +524,90 @@ impl<'s> Scope<'s> {
         all
     }
 
-    /// The actions of other modules that the action `def` of `module`
-    /// calls by their module, as `Oes::startPrint`, each once and by its
-    /// module's own name, but those that give no variable a new value.
-    fn calls(&self, module: usize, def: &Def) -> Vec<String> {
+    /// What the name at `at` of `read`, which is of `module`, is the
+    /// definition of: one of the module named before it, or one the
+    /// module says as its own. A module's name, and a field of a record,
+    /// are none.
+    fn named_at(&self, module: usize, read: &Read<'s>, at: usize) -> Option<(usize, &'s Def)> {
+        let word = &read.words[at];
+        let next = read.words.get(at + 1).map(|next| next.text);
+        if word.is != Is::Name || next == Some("::") {
+            return None;
+        }
+        let before = |back: usize| at.checked_sub(back).map(|at| read.words[at].text);
+        match (before(1), before(2)) {
+            (Some("::"), Some(of)) => {
+                let of = self.module_in(module, of)?;
+                Some((of, self.def(of, word.text)?))
+            }
+            (Some("."), _) if next != Some("(") => None,
+            _ => self.found(module, word.text),
+        }
+    }
+
+    /// Whether the action `def` of `module` does more than leave every
+    /// variable as it is: it gives one a new value, asks for something,
+    /// or calls an action that does.
+    fn acts(&self, module: usize, def: &'s Def, seen: &mut BTreeSet<(usize, &'s str)>) -> bool {
+        if def.name == "unchanged" || !seen.insert((module, def.name.as_str())) {
+            return false;
+        }
         let read = self.read(module, def);
+        let text = |at: usize| read.words.get(at).map_or("", |word| word.text);
+        let mut at = read.body;
+        while at < read.words.len() {
+            let stays = text(at + 1) == "'" && text(at + 2) == "=" && text(at + 3) == text(at);
+            let called = (self.named_at(module, &read, at))
+                .filter(|(_, called)| called.kind == Kind::Action);
+            at += match (text(at), called) {
+                ("all" | "{" | "}" | ",", _) => 1,
+                (_, _) if stays => 4,
+                (_, _) if text(at + 1) == "::" => 2,
+                (_, Some((of, called))) if !self.acts(of, called, seen) => 1,
+                _ => return true,
+            };
+        }
+        false
+    }
+
+    /// The actions of other modules that the action `def` of `module`
+    /// calls by their module, as `Oes::startPrint`, itself or through
+    /// the actions of its own module it calls, each once and by its
+    /// module's own name, but those that leave everything as it is. One
+    /// that only chooses among others calls none itself.
+    fn calls(&self, module: usize, def: &'s Def) -> Vec<String> {
         let mut calls = Vec::new();
-        for at in read.body..read.words.len().saturating_sub(2) {
-            let [of, mark, name] = &read.words[at..at + 3] else {
-                continue;
-            };
-            if mark.text != "::" || of.is != Is::Name || name.is != Is::Name {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![def];
+        while let Some(def) = left.pop() {
+            let read = self.read(module, def);
+            let chooses = read
+                .words
+                .get(read.body)
+                .is_some_and(|word| word.text == "any");
+            if chooses || !seen.insert(def.name.as_str()) {
                 continue;
             }
-            let Some(called) = self.module_in(module, of.text) else {
-                continue;
-            };
-            let Some(action) = (self.def(called, name.text)).filter(|def| def.kind == Kind::Action)
-            else {
-                continue;
-            };
-            let called_as = format!("{}::{}", self.modules[called].name, action.name);
-            let changes = !assigns(&self.read(called, action)).is_empty();
-            if changes && !calls.contains(&called_as) {
-                calls.push(called_as);
+            // What it calls of its own module is read after it, in the
+            // order it is called.
+            let mut own = Vec::new();
+            for at in read.body..read.words.len() {
+                let Some((of, called)) = self.named_at(module, &read, at) else {
+                    continue;
+                };
+                if called.kind != Kind::Action {
+                    continue;
+                }
+                if of == module {
+                    own.push(called);
+                    continue;
+                }
+                let called_as = format!("{}::{}", self.modules[of].name, called.name);
+                if !calls.contains(&called_as) && self.acts(of, called, &mut BTreeSet::new()) {
+                    calls.push(called_as);
+                }
             }
+            left.extend(own.into_iter().rev());
         }
         calls
     }
@@ -630,24 +721,8 @@ impl<'s> Scope<'s> {
                 continue;
             }
             let read = self.read(module, def);
-            for at in read.body..read.words.len() {
-                let word = &read.words[at];
-                let before = |back: usize| at.checked_sub(back).map(|at| read.words[at].text);
-                if word.is != Is::Name
-                    || read.words.get(at + 1).is_some_and(|next| next.text == "::")
-                {
-                    continue;
-                }
-                let called = read.words.get(at + 1).is_some_and(|next| next.text == "(");
-                let named = match (before(1), before(2)) {
-                    (Some("::"), Some(of)) => (self.module_in(module, of))
-                        .and_then(|of| Some((of, self.def(of, word.text)?))),
-                    // A field of a record is no definition.
-                    (Some("."), _) if !called => None,
-                    _ => self.found(module, word.text),
-                };
-                left.extend(named);
-            }
+            let names = read.body..read.words.len();
+            left.extend(names.filter_map(|at| self.named_at(module, &read, at)));
         }
         all
     }
@@ -696,6 +771,89 @@ impl<'s> Scope<'s> {
             }
         }
         read.into_iter().map(str::to_owned).collect()
+    }
+
+    /// What the property `val` of `said` is made of, through every
+    /// definition it names, each once: what is promised, the definitions
+    /// of a module that is neither run nor an actor or a boundary, those
+    /// the property names itself first; then what the promise is said
+    /// of; then the actions taken to go on happening, which are not
+    /// looked into.
+    pub fn property_terms(&self, said: &Said, val: &str) -> Vec<PropertyTerm> {
+        let Some(main) = self.module(&said.main) else {
+            return Vec::new();
+        };
+        let Some(root) = self.found(main, val) else {
+            return Vec::new();
+        };
+        let run = said.scenes.iter().map(|scene| scene.module.as_str());
+        let actors = said.actors.iter().filter_map(|one| one.module.as_deref());
+        let boundaries = (said.boundaries.iter()).filter_map(|one| one.module.as_deref());
+        let wired: BTreeSet<usize> = (run.chain(actors).chain(boundaries))
+            .filter_map(|name| self.module(name).or_else(|| self.module_in(main, name)))
+            .chain([main])
+            .collect();
+        let mut seen = BTreeSet::from([(root.0, root.1.name.as_str())]);
+        let mut terms = Vec::new();
+        let mut left = std::collections::VecDeque::from([root]);
+        while let Some((module, def)) = left.pop_front() {
+            let read = self.read(module, def);
+            let text = |at: usize| read.words.get(at).map_or("", |word| word.text);
+            let given: Vec<&str> = (1..read.body)
+                .filter(|&at| text(at + 1) == ":" && read.words[at].is == Is::Name)
+                .map(text)
+                .collect();
+            let mut at = read.body;
+            while at < read.words.len() {
+                let fair = ["weakFair", "strongFair"].contains(&text(at)) && text(at + 1) == "(";
+                let close = fair.then(|| closing(&read.words, at + 1)).flatten();
+                // Of what is taken to go on happening, the action, and
+                // not the variables it is said over.
+                let until = close.map_or(at + 1, |close| {
+                    let comma = (at + 2..close).find(|&at| text(at) == ",");
+                    comma.unwrap_or(close)
+                });
+                for at in at..until {
+                    let Some((of, named)) = self.named_at(module, &read, at) else {
+                        continue;
+                    };
+                    let role = match named.kind {
+                        Kind::Action if close.is_some() => TermRole::Fairness,
+                        Kind::Def if !wired.contains(&of) => TermRole::Contract,
+                        Kind::Def | Kind::Val => TermRole::Binding,
+                        _ => continue,
+                    };
+                    let own = of == module && given.contains(&named.name.as_str());
+                    if own || !seen.insert((of, named.name.as_str())) {
+                        continue;
+                    }
+                    terms.push(self.term(role, of, named, &said.main));
+                    if role != TermRole::Fairness {
+                        left.push_back((of, named));
+                    }
+                }
+                at = close.map_or(until, |close| close + 1);
+            }
+        }
+        terms.sort_by_key(|term| term.role);
+        terms
+    }
+
+    fn term(&self, role: TermRole, module: usize, def: &Def, main: &str) -> PropertyTerm {
+        let file = &self.spec.files[self.modules[module].file];
+        let (whole, body) = file.whole(def);
+        let head = whole.get(..body).unwrap_or_default().trim();
+        let head = head.strip_suffix('=').unwrap_or(head);
+        PropertyTerm {
+            role,
+            name: self.named(module, def, main),
+            module: self.modules[module].name.to_owned(),
+            head: head.split_whitespace().collect::<Vec<_>>().join(" "),
+            body: outdented(file.body(def)),
+            says: file.above(def),
+            file: file.name.clone(),
+            line: def.from,
+        }
     }
 
     /// Those of `named` that are computed in a run of `main` and are no
@@ -1008,6 +1166,21 @@ fn assigns<'s>(read: &Read<'s>) -> Vec<Assign<'s>> {
         }
     }
     all
+}
+
+/// `text` without what is around it, its lines after the first as far
+/// in as they are beyond the least of them.
+fn outdented(text: &str) -> String {
+    let mut lines = text.trim().lines();
+    let first = lines.next().unwrap_or_default();
+    let depth = |line: &str| line.len() - line.trim_start().len();
+    let rest = lines.clone().filter(|line| !line.trim().is_empty());
+    let least = rest.map(depth).min().unwrap_or(0);
+    let rest = lines.map(|line| line.get(least.min(depth(line))..).unwrap_or_default());
+    std::iter::once(first)
+        .chain(rest)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The type of the variable `def`, as it is written.

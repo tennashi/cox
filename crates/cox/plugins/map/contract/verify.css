@@ -163,6 +163,79 @@
     font-size: 11px;
     overflow-wrap: anywhere;
   }
+  /* The promise itself is what the row says; the `val` that says it of
+     the parts, and what it is made of, are behind the button. */
+  .pt-val.is-promise {
+    color: var(--foreground);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+  .pt-run {
+    display: block;
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .pt-of {
+    display: block;
+    color: var(--dim);
+    font: 10.5px var(--mono);
+  }
+  .pt-more {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .pt-more:hover {
+    color: var(--foreground);
+  }
+  .pt-parts {
+    margin-top: 4px;
+    padding: 2px 10px 8px;
+    border-left: 2px solid var(--border-strong);
+  }
+  .pt-parts h6 {
+    margin-top: 6px;
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .pt-parts .pt-val {
+    margin-top: 0;
+  }
+  .pt-terms {
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+    list-style: none;
+  }
+  .pt-term {
+    display: grid;
+    gap: 1px;
+  }
+  .pt-head {
+    font-size: 11px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .pt-term-says,
+  .pt-at {
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .pt-at {
+    font-family: var(--mono);
+  }
+  .pt-body {
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: var(--quiet-fill);
+    font: 11px var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .pt tr.is-sel > td {
     background: color-mix(in srgb, var(--accent) 7%, var(--ground));
   }

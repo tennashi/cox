@@ -9,7 +9,7 @@
 // property, with nothing more to happen, or going round for ever.
 
 import { h } from "../dom.js";
-import { bare, callsOf, faultOf, laneOf, moduleOf, toneOf } from "./steps.js";
+import { bare, callsOf, faultOf, laneOf, moduleOf, same, toneOf } from "./steps.js";
 import { calledOf, endingOf, walkOf } from "./walk.js";
 
 /// Whether the run of `found` is drawn with lanes: one that is told how
@@ -57,6 +57,51 @@ export function observedOf(model, step) {
     .map((one) => ({ name: one.name, is: state[one.var] ?? state[bare(one.var)] }));
 }
 
+/// What a step is called by what it does to the parts: the operations
+/// of the actors it `calls`, or with none of an actor, those of the
+/// boundaries, and not the action of the module that joins them, which
+/// is `called` where it calls none. `title` has all it calls, and the
+/// action.
+export function operationOf(model, { action, called, calls }) {
+  if (!calls.length || (calls.length === 1 && calls[0] === action)) return { text: called, title: null };
+  const actors = new Set((model.actors ?? []).map((one) => one.module).filter(Boolean));
+  const theirs = calls.filter((name) => actors.has(moduleOf(name)));
+  return { text: (theirs.length ? theirs : calls).join(" · "), title: [...calls, `verify: ${called}`].join("\n") };
+}
+
+// The variables the contract says are a state of an actor or of a
+// boundary, or what an actor is observed by, each with the part it is
+// of; one said twice is told as it is said first.
+function declared(model) {
+  const all = [];
+  const put = (part, name, more) => {
+    const whole = name.includes("::") || !part.module ? name : `${part.module}::${name}`;
+    if (!all.some((one) => one.var === whole)) all.push({ var: whole, part, ...more });
+  };
+  for (const part of [...(model.actors ?? []), ...(model.boundaries ?? [])]) {
+    for (const state of part.states ?? []) put(part, state.var ?? state, { says: state.says ?? null, seen: null });
+  }
+  for (const part of model.actors ?? []) for (const one of part.observes ?? []) if (one.var) put(part, one.var, { says: one.says ?? null, seen: one.name });
+  return all;
+}
+
+/// The `changes` of a step as its row lists them: those of the variables
+/// the contract says are of its parts, `shown`, each with the part
+/// `of`, by name or else by id, and a `title` of all the contract says
+/// of it; and the others, `hidden`, by name. Where the contract says no
+/// variable, or the step changed none of them, all are shown as they
+/// are.
+export function diffsOf(model, changes) {
+  const known = declared(model);
+  const told = changes.map(([name, is]) => ({ name, is, as: known.find((one) => same(one.var, name)) ?? null }));
+  if (!told.some((one) => one.as)) return { shown: changes.map(([name, is]) => ({ name, is, of: null, title: name })), hidden: [] };
+  const of = (part) => part.name ?? part.id;
+  return {
+    shown: told.filter((one) => one.as).map(({ name, is, as }) => ({ name, is, of: of(as.part), title: [`${as.var} — ${of(as.part)}`, as.seen, as.says].filter(Boolean).join("\n") })),
+    hidden: told.filter((one) => !one.as).map((one) => one.name),
+  };
+}
+
 const PILLS = { system: "操作", external: "動作" };
 /// What a row is said to be: whose doing, a boundary breaking, or our
 /// system answering wrongly.
@@ -87,6 +132,7 @@ export function seenOf(model, steps, n, ending = null) {
 /// in the main module: its `lanes`, the actors that take part in it, in
 /// their order; a row for each step, the first state too, with the lanes
 /// it spans, all of them where it is of none, the operations it `calls`,
+/// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
 /// those seen from outside that are no variable too, the `values` of
 /// all of the state after it, and whether it goes round for ever; and
@@ -110,10 +156,13 @@ export function laidOf(model, found, module = null) {
     const role = fault && !laneOf(model, steps[n]).role ? "fault" : moves[n].role;
     const seen = seenOf(model, steps, n, ending);
     const boundary = (model.boundaries ?? []).find((one) => one.id === (moves[n].boundary ?? (fault?.kind === "boundary" ? fault.part : null))) ?? (from && to && from !== to ? joining(from, to) : null);
+    const called = calledOf(step);
     return {
       n,
       action: step.action,
-      called: calledOf(step),
+      called,
+      op: operationOf(model, { action: step.action, called, calls }),
+      diffs: diffsOf(model, step.changes),
       named: Boolean(step.action),
       changes: step.changes,
       role,
@@ -153,13 +202,27 @@ const ALL = ["全状態を見る", "閉じる"];
 
 const numbered = (n) => (n ? `Step ${n}` : "初期状態");
 
+// The name a step goes by, with all it calls to point at.
+const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, one.op.text);
+
+// What a step changed, of the parts: each with the part it is of, and
+// how many more there are behind the button of all of the state.
+function diffs(one) {
+  const { shown, hidden } = one.diffs;
+  return h(
+    "div.lane-diffs",
+    shown.map(({ name, is, of, title }) => h("code.lane-diff", { title }, of ? h("small", of) : null, h("b", bare(name)), ` = ${is}`)),
+    hidden.length ? h("span.lane-more", { title: hidden.join("\n") }, `ほか ${hidden.length} 件（全状態）`) : null,
+  );
+}
+
 function card(one) {
   const top = h("span.lane-top", h("span.lane-pill", pillOf(one)), one.label ? h("span", one.label) : null);
   const crossing = one.from && one.to && one.from !== one.to;
   const right = crossing && one.span[0] === one.lane;
   // The arrow is at the end the step reaches.
   const ends = crossing ? [right ? one.from.name : `◀ ${one.to.name}`, right ? `${one.to.name} ▶` : one.from.name] : [];
-  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, one.role === "first" ? null : h(`code.lane-called${one.named ? "" : ".unnamed"}`, one.called));
+  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, one.role === "first" ? null : named("code.lane-called", one));
   made.style.setProperty("grid-column", `${one.span[0] + 1} / ${one.span[1] + 2}`);
   return made;
 }
@@ -189,7 +252,7 @@ function row(key, lanes, one) {
       "div.lane-grid",
       h("span.lane-n", numbered(one.n)),
       canvas,
-      h("div.lane-diffs", one.changes.map(([name, is]) => h("code.lane-diff", h("b", name), ` = ${is}`))),
+      diffs(one),
       h("div.lane-seen", one.observed.map(({ name, is }) => h("span", `${name}: `, h("code", is)))),
       state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, ALL[Number(!state.hidden)]) : h("span"),
     ),
@@ -246,7 +309,7 @@ function arrow(one, lanes) {
   if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "初期状態"));
   const kind = one.tone === "normal" ? one.role : one.tone;
   const text = h("span.sq-lbl", one.label ?? pillOf(one));
-  const called = h(`code.sq-act${one.named ? "" : ".unnamed"}`, one.called);
+  const called = named("code.sq-act", one);
   if (!one.from || !one.to) return h("div.sq", lines, h(`div.sq-note.k-${kind}`, text, called));
   const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];
   if (one.from === one.to) {
@@ -287,7 +350,7 @@ function step(key, lanes, one, { point, pin }) {
       "div.lane-grid",
       h("span.lane-n", one.n ? `Step ${one.n}` : "初期"),
       arrow(one, lanes),
-      h("div.lane-diffs", one.changes.map(([name, is]) => h("code.lane-diff", { title: name }, h("b", bare(name)), ` = ${is}`))),
+      diffs(one),
       h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
       state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, state.hidden ? "全状態" : "閉じる") : h("span"),
     ),
