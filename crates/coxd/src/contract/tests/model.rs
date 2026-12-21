@@ -1560,6 +1560,54 @@ fn the_format_s_example_of_a_model_names_nothing_that_is_not_there() {
     assert_eq!(unguarded["code"].as_array().unwrap().len(), 1);
 }
 
+/// The example says the model's structure as the format has it written:
+/// one module run by TLC with no scene beside it, a person with no
+/// module, and a boundary with the ground of each of its three axes.
+#[test]
+fn the_format_s_example_of_a_structure_is_written_as_the_format_says() {
+    let project = of_example();
+    assert_eq!(model_of(&project, "place-order")["problems"], json!([]));
+    let said: crate::contract::ModelSaid = serde_json::from_str(&format!(
+        "{{{}",
+        example_of(MODEL_FORMAT).split_once('{').unwrap().1
+    ))
+    .unwrap();
+    let invariants = BTreeSet::from(["no-duplicate-order"]);
+    assert_eq!(said.problems(&invariants), Vec::<String>::new());
+    let said = serde_json::to_value(&said).unwrap();
+    assert_eq!(
+        (&said["checker"], &said["scenes"], &said["main"]),
+        (&json!("tlc"), &Value::Null, &json!("place_order_now"))
+    );
+    let roles: Vec<&Value> = (said["actors"].as_array().unwrap().iter())
+        .map(|actor| &actor["role"])
+        .collect();
+    assert_eq!(roles, ["system", "outside", "person"]);
+    let person = said["actors"][2].as_object().unwrap();
+    assert!(!person.contains_key("module") && !person.contains_key("states"));
+    let boundary = &said["boundaries"][0];
+    for axis in ["direction", "sync", "irreversible"] {
+        assert!(boundary["evidence"][axis]["refs"][0].is_string(), "{axis}");
+    }
+    for legacy in ["protocol", "correlation"] {
+        assert!(boundary.get(legacy).is_none(), "{legacy}");
+    }
+    let fault = &boundary["faults"][0];
+    assert_eq!(
+        (&fault["status"], &fault["actions"]),
+        (&json!("active"), &json!(["place"]))
+    );
+    assert_eq!(said["actions"]["place"]["boundary"], boundary["id"]);
+    // The switch is turned off by Cox, in no module of the example.
+    let (_, spec) = MODEL_FORMAT.split_once("// place_order.qnt\n").unwrap();
+    let (spec, _) = spec.split_once("\n\n").unwrap();
+    assert!(spec.contains("DEDUP = true") && !spec.contains("DEDUP = false"));
+    assert!(
+        spec.contains("clock < MOST,\n      DEDUP implies"),
+        "a bound that is no guard's"
+    );
+}
+
 /// What the example is refused for once it is written the ways the
 /// format says not to.
 #[test]
@@ -1617,7 +1665,7 @@ fn the_form_of_a_contract_of_properties_has_all_of_the_model_and_no_table_or_pat
         model
     };
     assert_eq!(of_model(MODEL_FORMAT), of_model(FORMAT));
-    for left_out in ["\"states\":", "\"pattern\":"] {
+    for left_out in ["\"views\":", "\"pattern\":"] {
         assert!(FORMAT.contains(left_out), "{left_out}");
         assert!(!MODEL_FORMAT.contains(left_out), "{left_out}");
     }
