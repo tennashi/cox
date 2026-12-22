@@ -1210,3 +1210,47 @@ fn evidence_of_a_declared_contract_stands_while_its_code_does() {
         Some(bound.sha256)
     );
 }
+
+#[test]
+fn a_gap_the_binding_and_the_contract_both_say_is_told_once_as_the_contract_says_it() {
+    let reason = "No test covers a printer that prints a slip and loses power before the driver \
+                  hears of it.";
+    assert!(INSPECTED.contains(reason));
+    let read = |reason_now: &str, unverified: Value| {
+        let inspected = INSPECTED.replace(reason, reason_now);
+        let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+        collected["cox_bundle"]["contracts"][0]["unverified"] = unverified;
+        let bundle = Bundle::of(&inspected, CHECKED, Some(&collected.to_string())).unwrap();
+        said(&written(&bundle))["model"]["unverified"].clone()
+    };
+    let slip = json!({ "kind": "invariant", "id": "slip_printed_once" });
+    let power = json!({ "invariant": slip, "says": "Power lost after the print.", "note": "Held.", "gap_id": "G7" });
+    let told = json!({ "property": "slip_printed_once", "says": "Power lost after the print.", "note": "Held.", "gap_id": "G7" });
+    // The binding's reason names the id of what the contract says.
+    let named = "No test covers a power loss after the print (contract gap G7).";
+    assert_eq!(read(named, json!([power])), json!([told]));
+    // Another id, or the id of another invariant, is another gap.
+    let other = "No test covers a power loss after the print (contract gap G70).";
+    assert_eq!(
+        read(other, json!([power])),
+        json!([{ "property": "slip_printed_once", "says": other }, told])
+    );
+    let of_another = json!({
+        "invariant": { "kind": "invariant", "id": "no_duplicate_order" },
+        "says": "Two orders at most.",
+        "gap_id": "G7",
+    });
+    assert_eq!(
+        read(named, json!([of_another])),
+        json!([
+            { "property": "slip_printed_once", "says": named },
+            { "property": "no_duplicate_order", "says": "Two orders at most.", "gap_id": "G7" },
+        ])
+    );
+    // With no id, the same words are the same gap.
+    let same = json!({ "invariant": slip, "says": reason, "note": "Held." });
+    assert_eq!(
+        read(reason, json!([same])),
+        json!([{ "property": "slip_printed_once", "says": reason, "note": "Held." }])
+    );
+}

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::MAP;
 use super::map::literal;
-use super::read::{Bundle, C4Kind, QuintContract, QuintLink};
+use super::read::{Bundle, C4Kind, QuintContract, QuintLink, QuintUnverified};
 use crate::contract::model::{
     Actor, Boundary, Evidence, In, LinkSaid, Move, PairSaid, ReachIn, ReachSaid, Said, SpotSaid,
     Stands, StateDecl, UnverifiedSaid,
@@ -378,7 +378,14 @@ impl<'b> Writing<'b> {
                     ));
                 }
             }
-            unverified.extend(invariant.gaps.iter().map(|gap| UnverifiedSaid {
+            // A gap the contract says too is told once, as the contract
+            // says it, which has its id and its note.
+            let said_too = |gap: &&String| {
+                let of_it = |said: &&QuintUnverified| said.invariant.id == id;
+                (contract.unverified.iter().filter(of_it)).any(|said| same_gap(gap, said))
+            };
+            let gaps = invariant.gaps.iter().filter(|gap| !said_too(gap));
+            unverified.extend(gaps.map(|gap| UnverifiedSaid {
                 property: id.to_owned(),
                 says: gap.clone(),
                 note: None,
@@ -485,6 +492,17 @@ impl<'b> Writing<'b> {
             })
             .collect()
     }
+}
+
+/// Whether `gap`, the reason of a gap in the binding of an invariant, is
+/// what `said` says is not verified of it: the reason names the id of
+/// `said`, as a binding has no id of its own to give, or says the same.
+fn same_gap(gap: &str, said: &QuintUnverified) -> bool {
+    let named = |id: &String| {
+        let words = gap.split(|letter: char| !(letter.is_alphanumeric() || "_-".contains(letter)));
+        !id.is_empty() && words.into_iter().any(|word| word == id)
+    };
+    gap.trim() == said.says.trim() || said.gap_id.as_ref().is_some_and(named)
 }
 
 /// What the contract says of an actor, or, where it says nothing, what
