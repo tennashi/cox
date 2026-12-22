@@ -1355,8 +1355,10 @@ fn unread(which: &str, file: &str, declared: bool, problems: &[String]) -> Strin
 /// of the vocabulary's format.
 const DECLARED: &str = "The map is drawn from the repository's AEL specification: its \
      components, interfaces and states, as `ael` reads them, and beside them the `cox.C4Role` \
-     and `cox.BoundaryProfile` objects in `.ael/cox/`, whose schemas are in `.ael/ext/cox.k`. \
-     It has no vocabulary to write.";
+     and `cox.BoundaryProfile` objects in `.cox/`, a KCL package beside `.ael/` whose schemas \
+     are those of the package `cox` it depends on (`kcl/cox` of github.com/tennashi/cox). A \
+     repository without `.cox/kcl.mod` has them in `.ael/cox/`, by the schemas in \
+     `.ael/ext/cox.k`. It has no vocabulary to write.";
 
 /// The drift of `map`, where its vocabulary, `file`, and the code
 /// disagree, as the agent is told it to talk through with the human: that

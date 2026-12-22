@@ -1,13 +1,24 @@
 //! An AEL repository, read: the entities `ael inspect` tells, what `ael
 //! check` finds wrong, and what Cox inserts beside the entities, as
-//! `kcl` collects it (see `.ael/ext/cox.k`). It is read once for each
-//! state of `.ael/`: a page that asks every few seconds is told what was
-//! read last until a file there changes.
+//! `kcl` collects it. It is read once for each state of `.ael/` and
+//! `.cox/`: a page that asks every few seconds is told what was read
+//! last until a file there changes.
+//!
+//! What Cox inserts is said in `.cox/`, a KCL package beside `.ael/`
+//! that depends on Cox's own (`kcl/cox` of Cox's repository): `ael`
+//! fetches no package, so `.ael/` holds AEL's alone. A repository
+//! without `.cox/kcl.mod` may still say it in `.ael/`, by the schemas
+//! of `.ael/ext/cox.k`, as before there was a package.
 //!
 //! `kcl` writes a lock beside the `kcl.mod` it runs with, so it runs in
-//! a folder of links to what `.ael/` holds, with a `kcl.mod` and a
-//! collector of its own: nothing is written in `.ael/`, and `ael check`
-//! sees the same files before and after.
+//! a folder of links to what the folder holds, with a `kcl.mod` and a
+//! collector of its own: nothing is written in the repository, and `ael
+//! check` sees the same files before and after.
+//!
+//! `kcl` fetches a package from Git again on every run, so the packages
+//! `.cox/` depends on are found once for each state of its module and
+//! its lock, and `kcl` is given where they are from then on (see
+//! [`resolved`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::DirBuilderExt as _;
@@ -35,13 +46,26 @@ const MODULE: &str = "kcl.mod";
 const LOCK: &str = "kcl.mod.lock";
 /// The folder of [`AEL`] that `ael` generates.
 const GENERATED: &str = ".gen";
-/// The files of [`AEL`], beside its `.k` files, a reading is of.
-const STAMPED: [&str; 2] = [MODULE, "ael.pins"];
+/// The folder of a repository that says what Cox inserts: a KCL package
+/// that depends on Cox's own.
+const COX: &str = ".cox";
+/// The folders a reading is of, each with the files, beside its `.k`
+/// files, that count.
+const STAMPED: [(&str, &[&str]); 2] = [(AEL, &[MODULE, "ael.pins"]), (COX, &[MODULE, LOCK])];
 /// The collector's file, in the folder `kcl` runs in.
 const COLLECTOR: &str = "_cox_collect.k";
-/// What `kcl` evaluates after the files of [`AEL`].
+/// The module `kcl` collects [`COX`] with: it depends on nothing, as
+/// `kcl` is given where each package is.
+const BARE: &str = "\
+[package]
+name = \"cox_collect\"
+edition = \"v0.13.3\"
+version = \"0.0.1\"
+";
+/// What `kcl` evaluates after the files of [`COX`], and, with the
+/// schemas imported from [`AEL`]'s own, after the files of [`AEL`].
 const COLLECT: &str = "\
-import ext.cox
+import cox
 
 cox_bundle = {
     c4_roles   = cox.C4Role.instances(True)
@@ -51,6 +75,8 @@ cox_bundle = {
     held       = cox.Held.instances(True)
 }
 ";
+/// What [`COLLECT`] imports from in [`AEL`].
+const COLLECT_FROM_AEL: &str = "import ext.cox";
 /// How long each program has.
 const WITHIN: Duration = Duration::from_mins(2);
 /// How long a reading that failed stands before it is tried again, as
@@ -669,22 +695,27 @@ impl Read {
     }
 }
 
-/// What stands for the state of the `.ael/` of `repository`: its `.k`
-/// files, but those `ael` generates, its module and its pins, by their
-/// sizes and times, with none read.
+/// What stands for the state of the `.ael/` and the `.cox/` of
+/// `repository`: their `.k` files, but those `ael` generates, with the
+/// module and the pins of the one and the module and the lock of the
+/// other, by their sizes and times, with none read.
 pub(crate) fn stamp(repository: &Path) -> String {
-    let mut files = Vec::new();
-    stamped(&repository.join(AEL), Path::new(""), &mut files);
-    files.sort();
     let mut sum = Sha256::new();
-    for (file, size, changed) in files {
-        sum.update(format!("{}\0{size}\0{changed}\0", file.display()));
+    for (folder, beside) in STAMPED {
+        let mut files = Vec::new();
+        stamped(&repository.join(folder), Path::new(""), beside, &mut files);
+        files.sort();
+        for (file, size, changed) in files {
+            sum.update(format!("{folder}\0{}\0{size}\0{changed}\0", file.display()));
+        }
     }
     let sum = format!("{:x}", sum.finalize());
     sum[..16].to_owned()
 }
 
-fn stamped(top: &Path, below: &Path, files: &mut Vec<(PathBuf, u64, u128)>) {
+/// The `.k` files below `below` of `top`, and those of `beside` in `top`
+/// itself, each with its size and when it changed.
+fn stamped(top: &Path, below: &Path, beside: &[&str], files: &mut Vec<(PathBuf, u64, u128)>) {
     let entries = std::fs::read_dir(top.join(below));
     for entry in entries.into_iter().flatten().flatten() {
         let name = entry.file_name();
@@ -694,12 +725,12 @@ fn stamped(top: &Path, below: &Path, files: &mut Vec<(PathBuf, u64, u128)>) {
         };
         if stat.is_dir() {
             if name != GENERATED {
-                stamped(top, &path, files);
+                stamped(top, &path, beside, files);
             }
             continue;
         }
         let counts = path.extension().is_some_and(|extension| extension == "k")
-            || (below.as_os_str().is_empty() && STAMPED.iter().any(|file| name == *file));
+            || (below.as_os_str().is_empty() && beside.iter().any(|file| name == *file));
         if counts {
             let changed = stat.modified().ok();
             let changed = changed.and_then(|changed| changed.duration_since(UNIX_EPOCH).ok());
@@ -740,7 +771,7 @@ pub(crate) fn read(repository: &Path) -> Arc<Read> {
     if let Some(read) = kept(repository, &stamp) {
         return read;
     }
-    let bundle = Tools::found(inserts(repository))
+    let bundle = Tools::found(inserts(repository).is_some())
         .map_err(|why| vec![why])
         .and_then(|tools| read_with(repository, &tools));
     let read = Arc::new(Read {
@@ -764,25 +795,43 @@ pub(crate) fn read_with(repository: &Path, tools: &Tools) -> Result<Bundle, Vec<
     // before `kcl`.
     let inspected = ael(repository, tools, &["inspect", "--all", "--json"])?;
     let checked = ael(repository, tools, &["check", "--json"])?;
-    let collected = match &tools.kcl {
-        Some(kcl) if inserts(repository) => Some(collected(repository, kcl, tools)?),
+    let collected = match (&tools.kcl, inserts(repository)) {
+        (Some(kcl), Some(inserts)) => Some(collected(repository, kcl, tools, inserts)?),
         _ => None,
     };
     Bundle::of(&inspected, &checked, collected.as_deref())
 }
 
-/// Whether `repository` has the schemas of what Cox inserts, which `kcl`
-/// alone reads.
-fn inserts(repository: &Path) -> bool {
-    repository.join(AEL).join(SCHEMAS).join("cox.k").is_file()
+/// Where a repository says what Cox inserts, which `kcl` alone reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inserts {
+    /// In [`COX`], a package of its own.
+    Package,
+    /// In [`AEL`], by the schemas it keeps there itself.
+    Legacy,
+}
+
+/// Where `repository` says what Cox inserts, if it says any: in its
+/// package when it has one, whatever its `.ael/` holds.
+fn inserts(repository: &Path) -> Option<Inserts> {
+    if repository.join(COX).join(MODULE).is_file() {
+        return Some(Inserts::Package);
+    }
+    let schemas = repository.join(AEL).join(SCHEMAS).join("cox.k");
+    schemas.is_file().then_some(Inserts::Legacy)
+}
+
+/// Where `kcl` keeps its own files, and Cox what it found with it.
+fn home(tools: &Tools) -> PathBuf {
+    let among_temporary = || std::env::temp_dir().join("cox-kcl-home");
+    tools.kcl_home.clone().unwrap_or_else(among_temporary)
 }
 
 /// Where `kcl` is to keep its own files, for it and for `ael`.
 fn at_home(command: &mut Command, tools: &Tools) {
     // Left to itself it keeps them in the human's own folder, and stops
     // where it may not write there.
-    let among_temporary = || std::env::temp_dir().join("cox-kcl-home");
-    let home = tools.kcl_home.clone().unwrap_or_else(among_temporary);
+    let home = home(tools);
     command.env("KCL_PKG_PATH", home.join("packages"));
     command.env("KCL_LIB_HOME", home.join("lib"));
 }
@@ -798,12 +847,29 @@ fn ael(repository: &Path, tools: &Tools, arguments: &[&str]) -> Result<String, V
     command.env("AEL_NO_DAEMON", "1");
     at_home(&mut command, tools);
     let said = format!("ael {}", arguments.join(" "));
-    wrote(&mut command, &said)
+    wrote(&mut command, &said, |out| out)
 }
 
-/// What `command`, named `said` to the human, wrote on its standard
-/// output.
-fn wrote(command: &mut Command, said: &str) -> Result<String, Vec<String>> {
+/// The JSON object in what `kcl` wrote: `kcl` says what it fetches, as
+/// `cloning '...'`, on the lines before it.
+fn object(out: &str) -> &str {
+    let mut from = 0;
+    for line in out.split_inclusive('\n') {
+        if line.starts_with('{') {
+            return &out[from..];
+        }
+        from += line.len();
+    }
+    ""
+}
+
+/// The answer in what `command`, named `said` to the human, wrote on
+/// its standard output, which `answer` finds there.
+fn wrote(
+    command: &mut Command,
+    said: &str,
+    answer: fn(&str) -> &str,
+) -> Result<String, Vec<String>> {
     let output = crate::process::run_with_deadline(command, None, WITHIN, |_| {})
         .map_err(|error| vec![format!("`{said}` did not start: {error}")])?;
     let out = String::from_utf8_lossy(&output.stdout);
@@ -813,6 +879,7 @@ fn wrote(command: &mut Command, said: &str) -> Result<String, Vec<String>> {
             WITHIN.as_secs()
         )]);
     }
+    let out = answer(&out);
     if out.trim().is_empty() {
         let why = String::from_utf8_lossy(&output.stderr);
         let why: Vec<&str> = why.lines().filter(|line| !line.trim().is_empty()).collect();
@@ -822,7 +889,7 @@ fn wrote(command: &mut Command, said: &str) -> Result<String, Vec<String>> {
             why[last..].join("\n")
         )]);
     }
-    Ok(out.into_owned())
+    Ok(out.to_owned())
 }
 
 /// A folder `kcl` runs in, among the system's temporary files, taken
@@ -833,9 +900,10 @@ struct Mirror(PathBuf);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
 impl Mirror {
-    /// One that holds a link to each thing `ael` holds, a copy of its
-    /// module, and the collector.
-    fn of(ael: &Path) -> std::io::Result<Self> {
+    /// One that holds a link to each thing `folder` holds but its module
+    /// and its lock, which `kcl` writes, and the module `module` and
+    /// the collector `collect` if they are given.
+    fn of(folder: &Path, module: Option<&str>, collect: Option<&str>) -> std::io::Result<Self> {
         let made = loop {
             let nth = MADE.fetch_add(1, Ordering::Relaxed);
             let folder = std::env::temp_dir().join(format!("cox-ael-{}-{nth}", std::process::id()));
@@ -846,21 +914,33 @@ impl Mirror {
                 Err(error) => return Err(error),
             }
         };
-        for entry in std::fs::read_dir(ael)? {
+        for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
             let name = entry.file_name();
-            if name == LOCK || name == COLLECTOR {
-                continue;
-            }
-            if name == MODULE {
-                std::fs::copy(entry.path(), made.0.join(&name))?;
-            } else {
+            if name != MODULE && name != LOCK && name != COLLECTOR {
                 std::os::unix::fs::symlink(entry.path(), made.0.join(&name))?;
             }
         }
-        std::fs::write(made.0.join(COLLECTOR), COLLECT)?;
+        for (name, text) in [(MODULE, module), (COLLECTOR, collect)] {
+            if let Some(text) = text {
+                std::fs::write(made.0.join(name), text)?;
+            }
+        }
         Ok(made)
     }
+
+    /// Copies `name` of `folder` into it, if `folder` has it.
+    fn copies(&self, folder: &Path, name: &str) -> std::io::Result<()> {
+        match std::fs::copy(folder.join(name), self.0.join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `made`, or why `kcl` has no folder to run in.
+fn mirrored<T>(made: std::io::Result<T>) -> Result<T, Vec<String>> {
+    made.map_err(|error| vec![format!("no folder for `kcl` to run in was made: {error}")])
 }
 
 impl Drop for Mirror {
@@ -874,28 +954,120 @@ impl Drop for Mirror {
 const SCHEMAS: &str = "ext";
 
 /// The `.k` files below `top` that `kcl` is given, each by its path from
-/// `top`, in order: all but those `ael` generates and the schemas.
-fn sources(top: &Path) -> Vec<PathBuf> {
+/// `top`, in order: all but those `ael` generates and, in [`AEL`], the
+/// schemas.
+fn sources(top: &Path, inserts: Inserts) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    stamped(top, Path::new(""), &mut files);
+    stamped(top, Path::new(""), &[], &mut files);
     let sources = files.into_iter().map(|(file, ..)| file);
     let mut sources: Vec<PathBuf> = sources
-        .filter(|file| file.extension().is_some_and(|extension| extension == "k"))
-        .filter(|file| !file.starts_with(SCHEMAS))
+        .filter(|file| inserts == Inserts::Package || !file.starts_with(SCHEMAS))
         .collect();
     sources.sort();
     sources
 }
 
-/// What `kcl` collects of what Cox inserts in `repository`.
-fn collected(repository: &Path, kcl: &Path, tools: &Tools) -> Result<String, Vec<String>> {
-    let ael = repository.join(AEL);
-    let mirror = Mirror::of(&ael)
-        .map_err(|error| vec![format!("no folder for `kcl` to run in was made: {error}")])?;
+/// What `kcl mod metadata` answers.
+#[derive(Deserialize)]
+struct Metadata {
+    #[serde(default)]
+    packages: BTreeMap<String, Package>,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    #[serde(default)]
+    manifest_path: PathBuf,
+}
+
+/// The folder of each package the module of `cox` depends on, by the
+/// package's name. `kcl` fetches them, once for each state of the module
+/// and its lock: what it answered is kept by their hash, and stands
+/// while each folder is there, so a later reading reaches for no network.
+fn resolved(
+    cox: &Path,
+    kcl: &Path,
+    tools: &Tools,
+) -> Result<BTreeMap<String, PathBuf>, Vec<String>> {
+    let mut sum = Sha256::new();
+    for name in [MODULE, LOCK] {
+        let text = std::fs::read(cox.join(name)).unwrap_or_default();
+        sum.update(format!("{name}\0{}\0", text.len()));
+        sum.update(text);
+    }
+    let kept = home(tools).join("resolved");
+    let file = kept.join(format!("{:x}.json", sum.finalize()));
+    let stands = |packages: &BTreeMap<String, PathBuf>| packages.values().all(|at| at.is_dir());
+    let before = std::fs::read(&file).ok();
+    let before = before.and_then(|text| serde_json::from_slice(&text).ok());
+    if let Some(packages) = before.filter(stands) {
+        return Ok(packages);
+    }
+    let said = "kcl mod metadata --update";
+    let mirror = mirrored(Mirror::of(cox, None, None))?;
+    for name in [MODULE, LOCK] {
+        mirrored(mirror.copies(cox, name))?;
+    }
     let mut command = Command::new(kcl);
-    command.arg("run").args(sources(&ael)).arg(COLLECTOR);
+    command.args(["mod", "metadata", "--update"]);
+    command.current_dir(&mirror.0);
+    at_home(&mut command, tools);
+    let answered = wrote(&mut command, said, object)?;
+    let answered: Metadata = serde_json::from_str(&answered)
+        .map_err(|error| vec![format!("what `{said}` answered does not read: {error}")])?;
+    let mut packages = BTreeMap::new();
+    for (name, package) in answered.packages {
+        if !package.manifest_path.is_dir() {
+            return Err(vec![format!(
+                "`{said}` did not find the package `{name}`, which `{COX}/{MODULE}` depends on"
+            )]);
+        }
+        packages.insert(name, package.manifest_path);
+    }
+    // Kept whole or not at all: another reading may keep the same.
+    let whole = serde_json::to_vec(&packages).unwrap_or_default();
+    let partly = kept.join(mirror.0.file_name().unwrap_or_default());
+    let keep = std::fs::create_dir_all(&kept)
+        .and_then(|()| std::fs::write(&partly, whole))
+        .and_then(|()| std::fs::rename(&partly, &file));
+    if let Err(error) = keep {
+        tracing::warn!(file = %file.display(), "where the packages are was not kept: {error}");
+    }
+    Ok(packages)
+}
+
+/// What `kcl` collects of what Cox inserts in `repository`.
+fn collected(
+    repository: &Path,
+    kcl: &Path,
+    tools: &Tools,
+    inserts: Inserts,
+) -> Result<String, Vec<String>> {
+    let mut command = Command::new(kcl);
+    command.arg("run");
+    let mirror = match inserts {
+        Inserts::Package => {
+            let cox = repository.join(COX);
+            let packages = resolved(&cox, kcl, tools)?;
+            command.args(sources(&cox, inserts)).arg(COLLECTOR);
+            for (name, at) in packages {
+                let mut is_at = std::ffi::OsString::from(format!("{name}="));
+                is_at.push(at);
+                command.arg("-E").arg(is_at);
+            }
+            Mirror::of(&cox, Some(BARE), Some(COLLECT))
+        }
+        Inserts::Legacy => {
+            let ael = repository.join(AEL);
+            command.args(sources(&ael, inserts)).arg(COLLECTOR);
+            let collect = COLLECT.replacen("import cox", COLLECT_FROM_AEL, 1);
+            let mirror = Mirror::of(&ael, None, Some(&collect));
+            mirror.and_then(|mirror| mirror.copies(&ael, MODULE).map(|()| mirror))
+        }
+    };
+    let mirror = mirrored(mirror)?;
     command.args(["--format", "json", "--disable_none"]);
     command.current_dir(&mirror.0);
     at_home(&mut command, tools);
-    wrote(&mut command, "kcl run")
+    wrote(&mut command, "kcl run", object)
 }
