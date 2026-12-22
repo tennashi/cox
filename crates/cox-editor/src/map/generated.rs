@@ -557,6 +557,9 @@ pub enum DriftKind {
     StateStale,
     /// An agreement that no drift matches any longer.
     AgreedStale,
+    /// What the checker of a map that is no vocabulary's found wrong, as
+    /// `ael check` of an AEL repository's.
+    Spec,
 }
 
 /// A place in the code.

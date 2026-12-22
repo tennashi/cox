@@ -235,9 +235,9 @@ impl Measured {
         };
         match cox_git::stamp::of(&top).filter(|stamp| stamp.top == top) {
             Some(stamp) => Self::In(Checkout {
-                contract: file
-                    .strip_prefix(&top)
-                    .ok()
+                // What `.ael/` declares is one file at no commit.
+                contract: (file.strip_prefix(&top).ok())
+                    .filter(|_| !file.is_dir())
                     .map(|file| file.to_string_lossy().into_owned()),
                 top,
                 shown,

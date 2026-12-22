@@ -172,6 +172,7 @@ impl Declared {
                 contrasts: Vec::new(),
             },
             library,
+            told: Vec::new(),
         }
     }
 

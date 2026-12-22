@@ -48,7 +48,7 @@ mod evidence;
 mod fresh;
 mod grounds;
 mod judge;
-mod model;
+pub(crate) mod model;
 mod patterned;
 mod recovery;
 mod table;
@@ -65,8 +65,8 @@ use sha2::{Digest as _, Sha256};
 
 pub use self::attention::{Attention, Headline, Needed, Needs};
 pub(crate) use self::bound::{
-    Bound, OfModel, OfPattern, Patternless, Stamp, Unbound, bound, home_named, of_model,
-    of_pattern, path_named,
+    Bound, OfModel, OfPattern, Patternless, Stamp, Unbound, bound, hash_named, hash_of, home_named,
+    of_model, of_pattern,
 };
 pub use self::drawn::{
     At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
@@ -103,6 +103,7 @@ pub use self::recovery::By;
 pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
 pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
+use crate::ael::contract::Written;
 use crate::japanese::Phrase;
 use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
@@ -658,7 +659,7 @@ fn glance(project: &Project, named: &File) -> Glance {
             within: &named.home.within,
             runs: Vec::new(),
         }),
-        model: model_of(&table, pattern.as_ref()),
+        model: model_of(named, &table, pattern.as_ref()),
         home: &named.home,
         side: &|_| Which::Code,
         alone: true,
@@ -789,7 +790,7 @@ pub(crate) fn told_in(
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
     sum.update(&standing);
-    let model = model_of(&table, pattern.as_ref());
+    let model = model_of(named, &table, pattern.as_ref());
     // What it rests on may be in nothing it watches.
     for ground in pattern.iter().flat_map(Pattern::grounds) {
         stamp_file(&mut sum, &named.home.within.join(&ground.file));
@@ -973,9 +974,25 @@ struct File {
     before: Option<PathBuf>,
     /// Which of the project's places it is of.
     place: usize,
+    /// Of a contract an AEL repository declares: what it is written as,
+    /// or why it is not.
+    declared: Option<Result<Written, Vec<String>>>,
 }
 
 impl File {
+    /// The hash of its text as it is now, which a check of a trace keeps
+    /// to tell whether it was judged by this text; none of one that is
+    /// not there, or is not written.
+    fn sha256(&self) -> Option<String> {
+        match &self.declared {
+            Some(written) => {
+                let written = written.as_ref().ok()?;
+                Some(crate::trace::sha256(written.text.as_bytes()))
+            }
+            None => Some(crate::trace::sha256(&std::fs::read(&self.path).ok()?)),
+        }
+    }
+
     /// Its evidence's file, if there is one.
     fn evidence(&self) -> Option<PathBuf> {
         Some(self.home.evidence()).filter(|file| file.is_file())
@@ -1086,15 +1103,13 @@ fn named(project: &Project) -> Vec<File> {
         let folder = place.within.join(CONTRACTS);
         let files = stats(&folder);
         let before: BTreeSet<&str> = files.keys().filter_map(|file| stem_before(file)).collect();
-        let home = |stem: &str| Home {
-            within: place.within.clone(),
-            stem: stem.to_owned(),
-        };
+        let home = |stem: &str| Home::kept(&place.within, stem);
         let mut stems: BTreeSet<String> = shelf::homes(&place.within)
             .into_iter()
             .filter(|stem| home(stem).contract().is_file())
             .collect();
         stems.extend(before.iter().map(|stem| (*stem).to_owned()));
+        let declared = declared_in(place, index, &stems);
         for stem in stems {
             let home = home(&stem);
             let before =
@@ -1109,10 +1124,57 @@ fn named(project: &Project) -> Vec<File> {
                 home,
                 before,
                 place: index,
+                declared: None,
             });
         }
+        all.extend(declared);
     }
     all
+}
+
+/// The contracts the `.ael/` of `place` declares, if it has one: each by
+/// its `QuintContract`'s id, with the folder of its specification as its
+/// own. A repository whose `.ael/` does not read has one, named after
+/// the folder, that tells why, and so does one whose id is that of one
+/// of `kept`, those in the repository's `contracts`, which is the one
+/// its name is asked of.
+fn declared_in(place: &Kept, index: usize, kept: &BTreeSet<String>) -> Vec<File> {
+    if !crate::ael::is_backed(&place.within) {
+        return Vec::new();
+    }
+    let file = |stem: &str, at: &str, declared| File {
+        name: place.name(stem),
+        home: Home {
+            within: place.within.clone(),
+            stem: stem.to_owned(),
+            at: Some(at.to_owned()),
+        },
+        path: place.within.join(crate::ael::AEL),
+        before: None,
+        place: index,
+        declared: Some(declared),
+    };
+    let read = crate::ael::read(&place.within);
+    if let Err(problems) = &read.bundle {
+        return vec![file(
+            crate::ael::MAP,
+            crate::ael::AEL,
+            Err(problems.clone()),
+        )];
+    }
+    let contracts = read.contracts().iter().map(|written| match written {
+        Ok(written) if kept.contains(&written.id) => {
+            let why = format!(
+                "the QuintContract `{id}` has the id of the contract in `{CONTRACTS}/{id}`, \
+                 which is the one read by that name: give one of the two another",
+                id = written.id
+            );
+            file(&written.id, crate::ael::AEL, Err(vec![why]))
+        }
+        Ok(written) => file(&written.id, &written.folder, Ok(written.clone())),
+        Err((id, problems)) => file(id, crate::ael::AEL, Err(problems.clone())),
+    });
+    contracts.collect()
 }
 
 /// The contract a file named `file` beside the contracts' folders was,
@@ -1132,11 +1194,20 @@ pub(crate) fn stamp_all(sum: &mut Sha256, within: &Path) {
     for stem in shelf::homes(within) {
         stamp(sum, &within.join(CONTRACTS).join(stem), |_| true);
     }
+    if crate::ael::is_backed(within) {
+        sum.update(crate::ael::stamp(within));
+        for (_, folder) in crate::ael::homes(within) {
+            stamp(sum, &within.join(folder), |_| true);
+        }
+    }
 }
 
 /// Adds the files of the contract of `home` to `sum`, and the one beside
 /// it that is not read.
 fn stamp_home(sum: &mut Sha256, home: &Home) {
+    if home.at.is_some() {
+        sum.update(crate::ael::stamp(&home.within));
+    }
     stamp(sum, &home.folder(), |_| true);
     stamp(sum, &home.within.join(CONTRACTS), |file| {
         file.strip_suffix(EVIDENCE_BEFORE) == Some(&home.stem)
@@ -1165,17 +1236,45 @@ fn read(project: &Project, named: &File) -> Result<Read, Vec<String>> {
     })
 }
 
-/// The model of a contract: its own, and else its pattern's.
-fn model_of(table: &table::Table, pattern: Option<&Pattern>) -> Option<ModelDeclared> {
+/// The ids of the invariants of the contract `text` says, as a
+/// `contract.json` does.
+///
+/// # Errors
+///
+/// Every problem of it.
+#[cfg(test)]
+pub(crate) fn read_declared(text: &str) -> Result<Vec<String>, Vec<String>> {
+    let table = table::read(text)?;
+    let invariants = table.invariants.into_iter();
+    Ok(invariants.map(|invariant| invariant.id).collect())
+}
+
+/// The model of the contract `named`: its own, and else its pattern's.
+fn model_of(
+    named: &File,
+    table: &table::Table,
+    pattern: Option<&Pattern>,
+) -> Option<ModelDeclared> {
+    let notes = match &named.declared {
+        Some(Ok(written)) => written.notes.as_slice(),
+        _ => &[],
+    };
     let own = table.model.clone().map(|said| ModelDeclared {
         said,
         library: Vec::new(),
+        told: notes.iter().map(Phrase::as_said).collect(),
     });
     own.or_else(|| pattern.map(Pattern::modelled))
 }
 
-/// The text of `named`, which is read from its folder alone.
+/// The text of `named`: what `.ael/` declares, written, or else what is
+/// read from its folder alone.
 fn text_of(project: &Project, named: &File) -> Result<String, Vec<String>> {
+    match &named.declared {
+        Some(Ok(written)) => return Ok(written.text.clone()),
+        Some(Err(problems)) => return Err(problems.clone()),
+        None => {}
+    }
     if let Some(why) = named.misplaced(project) {
         return Err(vec![why]);
     }

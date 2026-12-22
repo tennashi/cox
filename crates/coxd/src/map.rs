@@ -420,7 +420,9 @@ impl Maps {
         crate::storage::keep_on_this_thread(self.0.data.clone());
         let (root, directory) = project_of(folder);
         let repositories = crate::repositories::of(root);
-        let maps = listed(root, &repositories);
+        let declared = declared(folder);
+        let mut maps = listed(root, &repositories);
+        maps.extend(declared.iter().map(|declared| declared.named.clone()));
         let named = match name {
             None => maps.first().cloned(),
             Some(name) => maps
@@ -455,6 +457,9 @@ impl Maps {
             }
             return told;
         };
+        if let Some(declared) = declared.iter().find(|declared| declared.named == named) {
+            return told_declared(told, declared);
+        }
         let read = std::fs::read_to_string(root.join(&named.file))
             .map_err(|error| vec![format!("{}: {error}", named.file)])
             .and_then(|text| match Vocabulary::parse(&text) {
@@ -500,7 +505,8 @@ impl Maps {
             }
         }
         told.state = State::of(&told.indexes);
-        told.changed = changed(&map, &changed_files(root));
+        let checkouts = repositories.iter().map(|(_, folder)| folder.as_path());
+        told.changed = changed(&map, &changed_files(root, checkouts));
         told.map = Some(map);
         told.tag = Some(tag);
         writers::keep(&self.0.writers, &told, &vocabulary_sum);
@@ -887,7 +893,70 @@ impl Maps {
 #[must_use]
 pub fn list(folder: &Path) -> Vec<Named> {
     let (root, _) = project_of(folder);
-    listed(root, &crate::repositories::of(root))
+    let mut maps = listed(root, &crate::repositories::of(root));
+    maps.extend(declared(folder).into_iter().map(|declared| declared.named));
+    maps
+}
+
+/// A map an AEL repository declares (see [`crate::ael`]): it is drawn of
+/// what its `.ael/` says, with no vocabulary and no index of the code.
+pub(crate) struct Declared {
+    /// Its file is the repository's `.ael/`.
+    pub named: Named,
+    /// The repository's folder.
+    pub within: PathBuf,
+}
+
+/// The maps the AEL repositories of the project `folder` is of declare,
+/// one each, named `ael` after its repository's name. Unlike a
+/// vocabulary's, the map of a chat that works in a worktree Cox made is
+/// of the worktree in place of the checkout of its repository, as its
+/// contracts are (see [`crate::named`]): it is of what `.ael/` says
+/// there, which the chat may just have written.
+pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
+    let project = crate::named::Project::of(folder);
+    let declared = project.places.iter().filter_map(|place| {
+        if !crate::ael::is_backed(&place.within) {
+            return None;
+        }
+        let within = place.within.strip_prefix(&project.root).ok()?.to_str()?;
+        let files_from = match within {
+            "" => String::new(),
+            within => format!("{within}/"),
+        };
+        Some(Declared {
+            named: Named {
+                name: place.name(crate::ael::MAP),
+                file: format!("{files_from}{}", crate::ael::AEL),
+                files_from,
+                says: "What `.ael/` tells, as a C4 map".to_owned(),
+            },
+            within: place.within.clone(),
+        })
+    });
+    declared.collect()
+}
+
+/// `told` with the map `declared` is, of what its `.ael/` says now.
+fn told_declared(mut told: Told, declared: &Declared) -> Told {
+    let read = crate::ael::read(&declared.within);
+    match &read.bundle {
+        Err(problems) => {
+            told.state = State::Invalid;
+            told.problems.clone_from(problems);
+        }
+        Ok(bundle) => {
+            let files = crate::ael::map::files_of(&declared.within);
+            let map = crate::ael::map::generated(bundle, &files, &declared.named.files_from);
+            told.state = State::Ready;
+            told.problems.clone_from(&bundle.problems);
+            let changed_files = changed_files(&told.root, [declared.within.as_path()]);
+            told.changed = changed(&map, &changed_files);
+            told.tag = Some(tag_of(&map));
+            told.map = Some(Arc::new(map));
+        }
+    }
+    told
 }
 
 /// The folder whose maps are those of `folder`, and the directory of the
@@ -948,11 +1017,14 @@ impl Drop for Ending {
 /// The files that changed in the project in `root`, by their paths from
 /// its folder, with the lines each gained and lost, as the Changes tab
 /// shows each of its repositories' changes (see [`cox_git::changes`]).
-fn changed_files(root: &Path) -> BTreeMap<String, (usize, usize)> {
+fn changed_files<'c>(
+    root: &Path,
+    checkouts: impl IntoIterator<Item = &'c Path>,
+) -> BTreeMap<String, (usize, usize)> {
     let roots = [Some(root.to_owned()), std::fs::canonicalize(root).ok()];
     let mut files = BTreeMap::new();
-    for (_, folder) in crate::repositories::of(root) {
-        let Ok(diff) = cox_git::changes::read(&folder) else {
+    for folder in checkouts {
+        let Ok(diff) = cox_git::changes::read(folder) else {
             continue;
         };
         for (path, lines) in cox_git::changes::changed_files(&diff) {

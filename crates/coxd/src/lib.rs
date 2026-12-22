@@ -69,6 +69,7 @@
 //! - [`home`] is the human's home directory.
 
 pub mod activity;
+mod ael;
 pub mod agent;
 pub mod agents;
 pub mod awake;

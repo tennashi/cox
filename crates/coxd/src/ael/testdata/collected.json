@@ -1,0 +1,302 @@
+{
+    "target": {
+        "kind": "invariant",
+        "id": "slip_printed_once"
+    },
+    "unverified": [
+        {
+            "reason": "No test covers a printer that prints a slip and loses power before the driver hears of it."
+        }
+    ],
+    "verified_by": [
+        {
+            "kind": "file",
+            "path": "specs/quint/order/verify.qnt",
+            "purpose": "Model check of VerifyOrder; val slipPrintedOnceHolds."
+        }
+    ],
+    "cox_bundle": {
+        "c4_roles": [
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "staff"
+                },
+                "role": "person"
+            },
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "handy"
+                },
+                "role": "external",
+                "icon": "phone",
+                "place": "floor",
+                "place_name": "Shop floor",
+                "quint_module": "HandyDevice",
+                "observes": [
+                    {
+                        "name": "handyWishes",
+                        "var": "wished",
+                        "says": "How many orders staff tried to send."
+                    }
+                ]
+            },
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "printers"
+                },
+                "role": "external",
+                "icon": "plug",
+                "place": "kitchen",
+                "place_name": "Kitchen"
+            },
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "shop"
+                },
+                "role": "system",
+                "place": "device",
+                "place_name": "Store device",
+                "quint_module": "VerifyOrder",
+                "states": [
+                    {
+                        "var": "accepted",
+                        "kind": "persist",
+                        "says": "Orders the shop took."
+                    }
+                ]
+            },
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "core"
+                },
+                "role": "container"
+            },
+            {
+                "target": {
+                    "kind": "component",
+                    "id": "printer_driver"
+                },
+                "role": "container",
+                "runs_on": "Printer box"
+            }
+        ],
+        "boundaries": [
+            {
+                "target": {
+                    "kind": "interface",
+                    "id": "handy_api"
+                },
+                "from_comp": {
+                    "kind": "component",
+                    "id": "handy"
+                },
+                "to_comp": {
+                    "kind": "component",
+                    "id": "orders"
+                },
+                "direction": "both",
+                "sync": "sync",
+                "irreversible": false,
+                "protocol": "HTTP on the store network",
+                "evidence": {
+                    "direction": {
+                        "abstract": "The handy asks and the shop answers.",
+                        "basis": "POST /orders",
+                        "refs": [
+                            "apps/core/src/orders/rules.ts:1"
+                        ]
+                    }
+                },
+                "faults": [
+                    {
+                        "id": "drop_answer",
+                        "name": "The answer is lost",
+                        "status": "active",
+                        "actions": [
+                            "answerLost"
+                        ]
+                    }
+                ],
+                "actions": {
+                    "handySends": {
+                        "from": "handy",
+                        "to": "orders",
+                        "role": "external",
+                        "label": "Send order",
+                        "reply": false,
+                        "lost": false
+                    },
+                    "answerLost": {
+                        "from": "orders",
+                        "to": "handy",
+                        "role": "fault",
+                        "reply": true,
+                        "lost": true,
+                        "fault": "drop_answer"
+                    }
+                }
+            },
+            {
+                "target": {
+                    "kind": "interface",
+                    "id": "printer_poll"
+                },
+                "from_comp": {
+                    "kind": "component",
+                    "id": "printer_driver"
+                },
+                "to_comp": {
+                    "kind": "component",
+                    "id": "printers"
+                },
+                "direction": "one_way",
+                "sync": "async",
+                "irreversible": true
+            }
+        ],
+        "contracts": [
+            {
+                "id": "order",
+                "title": "An order reaches the kitchen once",
+                "about": "What the shop promises of an order the handy sends, whatever is lost on the way.",
+                "requirement": {
+                    "kind": "requirement",
+                    "id": "orders_reach_kitchen"
+                },
+                "file": "specs/quint/order/verify.qnt",
+                "main": "VerifyOrder",
+                "checker": "tlc",
+                "actors": [
+                    {
+                        "comp": {
+                            "kind": "component",
+                            "id": "handy"
+                        }
+                    },
+                    {
+                        "comp": {
+                            "kind": "component",
+                            "id": "shop"
+                        },
+                        "note": "The whole shop is one actor of this contract."
+                    },
+                    {
+                        "comp": {
+                            "kind": "component",
+                            "id": "printers"
+                        }
+                    }
+                ],
+                "boundaries": [
+                    {
+                        "kind": "interface",
+                        "id": "handy_api"
+                    },
+                    {
+                        "kind": "interface",
+                        "id": "printer_poll"
+                    }
+                ],
+                "actions": {
+                    "shopAccepts": {
+                        "from": "orders",
+                        "role": "system",
+                        "label": "Accept order",
+                        "reply": false,
+                        "lost": false
+                    },
+                    "printerPrints": {
+                        "from": "printer_driver",
+                        "to": "printers",
+                        "role": "system",
+                        "reply": false,
+                        "lost": false,
+                        "boundary": "printer_poll"
+                    }
+                },
+                "pairs": [
+                    {
+                        "id": "accept-once",
+                        "symbols": [
+                            "shopAccepts"
+                        ],
+                        "says": "The shop accepts an order only while fewer are accepted than wished.",
+                        "links": [
+                            {
+                                "says": "The guard of the accept.",
+                                "role": "precondition",
+                                "gap": false,
+                                "quint": [
+                                    {
+                                        "within": "shopAccepts",
+                                        "has": "accepted < wished"
+                                    }
+                                ],
+                                "code": [
+                                    {
+                                        "code": "apps/core/src/orders/rules.ts",
+                                        "has": "decidePlaceOrder",
+                                        "comment": false
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "unverified": [
+                    {
+                        "invariant": {
+                            "kind": "invariant",
+                            "id": "no_duplicate_order"
+                        },
+                        "says": "The model has two orders at most.",
+                        "gap_id": "G1"
+                    }
+                ]
+            }
+        ],
+        "checks": [
+            {
+                "target": {
+                    "kind": "invariant",
+                    "id": "no_duplicate_order"
+                },
+                "contract": "order",
+                "val": "noDuplicateOrderHolds",
+                "reaches": [
+                    "orderAccepted"
+                ],
+                "observes": [
+                    "handyWishes",
+                    "accepted"
+                ]
+            },
+            {
+                "target": {
+                    "kind": "invariant",
+                    "id": "slip_printed_once"
+                },
+                "contract": "order",
+                "val": "slipPrintedOnceHolds",
+                "reaches": [
+                    "slipPrinted"
+                ]
+            }
+        ],
+        "held": [
+            {
+                "target": {
+                    "kind": "decision",
+                    "id": "answer_is_kept"
+                },
+                "held_on": "2026-12-22",
+                "revisit_when": "The handy can tell a lost answer from a lost request."
+            }
+        ]
+    }
+}

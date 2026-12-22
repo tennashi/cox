@@ -251,7 +251,7 @@ pub enum Stands {
 pub(super) fn shown(
     file: &Path,
     shown: String,
-    contract: impl Fn(&str) -> Option<(PathBuf, String)>,
+    contract: impl Fn(&str) -> Option<(Option<String>, String)>,
     read: &[Hashed],
 ) -> Option<Check> {
     let text = match std::fs::read_to_string(file) {
@@ -277,8 +277,8 @@ pub(super) fn shown(
             Some((_, name)) => (name.clone(), Some(contract_href(name))),
             None => (part.contract.name.clone(), None),
         });
-        match found.and_then(|(file, _)| std::fs::read(file).ok()) {
-            Some(bytes) if sha256(&bytes) != part.contract.sha256 => {
+        match found.and_then(|(now, _)| now) {
+            Some(now) if now != part.contract.sha256 => {
                 changed = true;
                 let name = &named[named.len() - 1].0;
                 if parts.len() > 1 && !contracts.contains(name) {

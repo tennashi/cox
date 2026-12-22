@@ -58,6 +58,10 @@ use crate::pattern::{Standing, Status, Step};
 use crate::refs::{Atlas, Ref};
 
 pub(crate) use self::said::Spot as SpotSaid;
+pub(crate) use self::said::{
+    Basis, Direction, Evidence, Fault, Observes, ReachIn, Role as LinkRole, Stands, StateDecl,
+    Sync, Unverified as UnverifiedSaid,
+};
 
 /// How many lines of the code are shown above and below one that is
 /// named.
@@ -74,6 +78,10 @@ pub(crate) struct Declared {
     /// The files of the specification, each its name and its text, when
     /// they are the pattern's own and no file of the contract.
     pub library: Vec<(String, String)>,
+    /// What whoever declared it found wrong with it, told with what is
+    /// wrong with the specification: of one an AEL repository declares,
+    /// what `.ael/` says of it that does not hold.
+    pub told: Vec<Phrase>,
 }
 
 /// The model as the page is told it.
@@ -637,14 +645,15 @@ impl Declared {
 
     pub(super) fn told(&self, given: &Given<'_>) -> Model {
         if self.said.shared.is_empty() {
-            return self.told_with(given, Vec::new());
+            return self.told_with(given, self.told.clone());
         }
         let (said, problems) = self.said.joined(given.home, given.places.root);
         let joined = Self {
             said,
             library: self.library.clone(),
+            told: Vec::new(),
         };
-        joined.told_with(given, problems)
+        joined.told_with(given, [self.told.clone(), problems].concat())
     }
 
     /// [`Self::told`], of one whose files in common are read into it,

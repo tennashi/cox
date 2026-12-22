@@ -5,9 +5,11 @@
 //! text, and is never a problem of the file, since maps drift and a
 //! project with no map still has traces and contracts.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cox_core::address::percent_encoded;
+use cox_editor::map::generated::Generated;
 use cox_editor::map::vocabulary::Vocabulary;
 use serde::{Deserialize, Serialize};
 
@@ -57,11 +59,66 @@ pub(crate) enum Ref {
     Code(String),
 }
 
+/// What a map names, by id, whatever it is drawn of: a vocabulary's,
+/// or what an AEL repository declares.
+struct Legend {
+    /// The nodes, the states and the places, each with its name.
+    nodes: BTreeMap<String, String>,
+    states: BTreeMap<String, String>,
+    places: BTreeMap<String, String>,
+    /// The node each node is inside of.
+    inside_of: BTreeMap<String, String>,
+}
+
+impl Legend {
+    fn of_vocabulary(vocabulary: &Vocabulary) -> Self {
+        let named = |(id, name): (&String, &String)| (id.clone(), name.clone());
+        let inside_of = vocabulary.inside_of();
+        Self {
+            nodes: (vocabulary.nodes.iter())
+                .map(|(id, node)| named((id, &node.name)))
+                .collect(),
+            states: (vocabulary.states.iter())
+                .map(|(id, state)| named((id, &state.name)))
+                .collect(),
+            places: (vocabulary.places.iter())
+                .map(|(id, place)| named((id, &place.name)))
+                .collect(),
+            inside_of: (inside_of.into_iter())
+                .map(|(part, opened)| (part.to_owned(), opened.to_owned()))
+                .collect(),
+        }
+    }
+
+    fn of_generated(map: &Generated) -> Self {
+        let mut inside_of = BTreeMap::new();
+        for (opened, level) in &map.levels {
+            for part in level.parts.keys() {
+                inside_of
+                    .entry(part.clone())
+                    .or_insert_with(|| opened.clone());
+            }
+        }
+        Self {
+            nodes: (map.nodes.iter())
+                .map(|(id, node)| (id.clone(), node.name.clone()))
+                .collect(),
+            states: (map.states.iter())
+                .map(|state| (state.id.clone(), state.name.clone()))
+                .collect(),
+            places: (map.places.iter())
+                .map(|(id, place)| (id.clone(), place.name.clone()))
+                .collect(),
+            inside_of,
+        }
+    }
+}
+
 /// What a file's references resolve against: the vocabulary of the Map
 /// it names, if the project has it and it reads, and the folder its code
 /// paths are from.
 pub(crate) struct Atlas {
-    map: Option<(String, Vocabulary)>,
+    map: Option<(String, Legend)>,
     /// The sum of the vocabulary's text, as who writes the map's states
     /// is kept by (see [`crate::map::writers`]).
     sum: Option<String>,
@@ -84,15 +141,24 @@ impl Atlas {
                 maps.iter().find(|named| named.name == map)
             }),
         };
+        let declared = crate::map::declared(folder);
         let read = named.and_then(|named| {
+            if let Some(declared) = declared.iter().find(|declared| declared.named == *named) {
+                // What `.ael/` says has no vocabulary whose text the
+                // writers of its states are kept by.
+                let read = crate::ael::read(&declared.within);
+                let map = crate::ael::map::generated(read.bundle.as_ref().ok()?, &[], "");
+                return Some(((named.name.clone(), Legend::of_generated(&map)), None));
+            }
             let text = std::fs::read_to_string(project.join(&named.file)).ok()?;
             let vocabulary = Vocabulary::parse(&text).ok()?;
             Some((
-                (named.name.clone(), vocabulary),
-                crate::map::writers::sum(&text),
+                (named.name.clone(), Legend::of_vocabulary(&vocabulary)),
+                Some(crate::map::writers::sum(&text)),
             ))
         });
-        let (map, sum) = read.unzip();
+        let (map, sum): (Option<_>, Option<Option<String>>) = read.unzip();
+        let sum = sum.flatten();
         Self {
             map,
             sum,
@@ -118,20 +184,19 @@ impl Atlas {
 
     /// Whether the Map has the place `id`.
     pub fn has_place(&self, id: &str) -> bool {
-        self.vocabulary()
-            .is_some_and(|map| map.places.contains_key(id))
+        self.legend().is_some_and(|map| map.places.contains_key(id))
     }
 
     /// The place `id`: its name and colour as the Map has them, or else
     /// its id and a colour after the Map's, by where it is in
     /// `elsewhere`, the file's places the Map has none of.
     pub fn place(&self, id: &str, elsewhere: &[String]) -> Place {
-        let on_map = self.vocabulary().and_then(|map| {
+        let on_map = self.legend().and_then(|map| {
             // The Map page colours its places in the order of their ids.
             let order = map.places.keys().position(|place| place == id)?;
-            Some((map.places[id].name.clone(), order))
+            Some((map.places[id].clone(), order))
         });
-        let mapped = self.vocabulary().map_or(0, |map| map.places.len());
+        let mapped = self.legend().map_or(0, |map| map.places.len());
         match on_map {
             Some((name, order)) => Place {
                 id: id.to_owned(),
@@ -168,13 +233,13 @@ impl Atlas {
                     })
             }
             Ref::State(id) => self
-                .vocabulary()
+                .legend()
                 .and_then(|map| map.states.get(id))
-                .map(|state| (state.name.clone(), None)),
+                .map(|state| (state.clone(), None)),
             Ref::Place(id) => self
-                .vocabulary()
+                .legend()
                 .and_then(|map| map.places.get(id))
-                .map(|place| (place.name.clone(), None)),
+                .map(|place| (place.clone(), None)),
         };
         match found {
             Some((text, href)) => Link {
@@ -193,24 +258,23 @@ impl Atlas {
         }
     }
 
-    fn vocabulary(&self) -> Option<&Vocabulary> {
-        self.map.as_ref().map(|(_, vocabulary)| vocabulary)
+    fn legend(&self) -> Option<&Legend> {
+        self.map.as_ref().map(|(_, legend)| legend)
     }
 
     /// The name of the Map's node `id`, if it has it.
     pub fn node(&self, id: &str) -> Option<&str> {
-        let node = self.vocabulary()?.nodes.get(id)?;
-        Some(node.name.as_str())
+        let name = self.legend()?.nodes.get(id)?;
+        Some(name.as_str())
     }
 
     /// The address of the Map page open at the node `id`, under the
     /// nodes it is inside of, from the top down.
     fn opened_at(&self, id: &str) -> Option<String> {
-        let (name, vocabulary) = self.map.as_ref()?;
-        let inside_of = vocabulary.inside_of();
+        let (name, legend) = self.map.as_ref()?;
         let mut way: Vec<&str> = vec![id];
-        while let Some(&outer) = inside_of.get(way[0]) {
-            if way.contains(&outer) {
+        while let Some(outer) = legend.inside_of.get(way[0]) {
+            if way.contains(&outer.as_str()) {
                 break;
             }
             way.insert(0, outer);

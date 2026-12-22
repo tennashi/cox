@@ -457,15 +457,12 @@ fn told_at(
     } else {
         "The map of the project".to_owned()
     };
+    let declared = file.ends_with(crate::ael::AEL);
     let file = file.strip_prefix(&told.root).unwrap_or(file).display();
     let Some(map) = told.map.as_ref().filter(|_| told.state != State::Invalid) else {
         return Ok((
             Vec::new(),
-            format!(
-                "{which} is on the stage, but its vocabulary, {file}, does not read, as the \
-                 Map tab says too:\n{}\nFix it, and show it again. {MAP_FORMAT}",
-                told.problems.join("\n")
-            ),
+            unread(&which, &file.to_string(), declared, &told.problems),
         ));
     };
     let viewed = viewed(map, driver, at)?;
@@ -1338,6 +1335,29 @@ fn callers(uses: &[Use]) -> String {
     }
 }
 
+/// What an agent is told of the map `which` names, whose file `file`
+/// does not read for `problems`: `declared` of one an AEL repository
+/// declares.
+fn unread(which: &str, file: &str, declared: bool, problems: &[String]) -> String {
+    let (what, format) = if declared {
+        ("the specification it is drawn from", DECLARED)
+    } else {
+        ("its vocabulary", MAP_FORMAT)
+    };
+    format!(
+        "{which} is on the stage, but {what}, {file}, does not read, as the Map tab says too:\n\
+         {}\nFix it, and show it again. {format}",
+        problems.join("\n")
+    )
+}
+
+/// What an agent is told of a map an AEL repository declares, in place
+/// of the vocabulary's format.
+const DECLARED: &str = "The map is drawn from the repository's AEL specification: its \
+     components, interfaces and states, as `ael` reads them, and beside them the `cox.C4Role` \
+     and `cox.BoundaryProfile` objects in `.ael/cox/`, whose schemas are in `.ael/ext/cox.k`. \
+     It has no vocabulary to write.";
+
 /// The drift of `map`, where its vocabulary, `file`, and the code
 /// disagree, as the agent is told it to talk through with the human: that
 /// on the nodes `shown` first, as many as [`DRIFT_TOLD`].
@@ -1353,7 +1373,14 @@ fn drift(map: &Generated, told: &Told, file: &str, shown: &BTreeSet<&str>) -> St
         };
     }
     let mut text = String::new();
-    if !open.is_empty() {
+    if !open.is_empty() && file.ends_with(crate::ael::AEL) {
+        let _ = write!(
+            text,
+            "\nWhat `ael check` found of the specification, {file}, {}: talk each through with \
+             the human, then fix the specification or change the code.",
+            open.len()
+        );
+    } else if !open.is_empty() {
         let _ = write!(
             text,
             "\nDrift, where the vocabulary, {file}, and the code disagree, {}: talk each through \
