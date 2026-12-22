@@ -683,6 +683,13 @@ impl Place {
 }
 
 impl Said {
+    /// The module that each actor and each boundary is said to be.
+    pub fn part_modules(&self) -> impl Iterator<Item = &str> {
+        let actors = self.actors.iter().map(|actor| &actor.module);
+        let boundaries = self.boundaries.iter().map(|boundary| &boundary.module);
+        (actors.chain(boundaries)).filter_map(|module| module.as_deref())
+    }
+
     /// The modules that are run: the main one, then each scene once.
     pub fn modules(&self) -> Vec<Module<'_>> {
         let mut all = vec![Module {

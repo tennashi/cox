@@ -183,7 +183,7 @@ pub(crate) fn checker_of(said: &Said, files: &[(String, String)]) -> Checker {
 /// it: a search of every state tells its value in each state too.
 pub(crate) fn computed_of(said: &Said, files: &[(String, String)]) -> Vec<String> {
     let spec = Spec::read(files, Some(&said.main));
-    let scope = cards::Scope::of(&spec, &[]);
+    let scope = cards::Scope::of(&spec, &[]).keeping(said.part_modules());
     let seen = said.actors.iter().flat_map(|actor| &actor.observes);
     scope.computed(&said.main, seen.filter_map(|seen| seen.variable.as_deref()))
 }
@@ -778,7 +778,7 @@ fn parts(
     if library || said.actors.len() + said.boundaries.len() == 0 {
         return (said, cards::Cards::default());
     }
-    let scope = cards::Scope::of(spec, types);
+    let scope = cards::Scope::of(spec, types).keeping(said.part_modules());
     let cards = scope.cards(&said);
     for one in properties {
         let val = one.val.as_deref();
@@ -1004,10 +1004,9 @@ impl Telling<'_> {
     /// what comes to be.
     fn structure(&mut self) {
         let file = &self.said.file;
-        let is_module = |name: &str| {
-            let mut defs = self.spec.files.iter().flat_map(|file| &file.defs);
-            defs.any(|def| def.kind == Kind::Module && def.name == name)
-        };
+        // A module, or what the module that is run calls a copy of one.
+        let scope = cards::Scope::of(self.spec, &[]);
+        let is_module = |name: &str| scope.is_module_in(&self.said.main, name);
         let is_action = |name: &str| {
             let name = name.rsplit("::").next().unwrap_or(name);
             (self.spec.def(name)).is_some_and(|(_, def)| def.kind == Kind::Action)

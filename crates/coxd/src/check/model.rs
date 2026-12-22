@@ -569,7 +569,7 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
         };
         ended().map_err(|error| not_tried(format!("{}: {error}", off.of.file)))?;
     }
-    let told = tlc::Names::of(&files.all);
+    let told = tlc::Names::of(&files.all).keeping(of.said.part_modules());
     let seen = model_computed_of(&of.said, &files.all);
     let ask = |module: usize, holds: &str, temporal: bool| {
         let ask = tlc::Ask {
