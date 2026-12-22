@@ -68,15 +68,15 @@ touch kcl.mod.lock
 case "$*" in
 "mod metadata --update")
     grep -q 'tennashi/cox' kcl.mod || exit 3
-    at="$KCL_PKG_PATH/cox_kcl-cox-v0.1.0/kcl/cox"
+    at="$KCL_PKG_PATH/cox_kcl-cox-v0.2.0/kcl/cox"
     mkdir -p "$at"
-    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.1.0'"
+    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.2.0'"
     echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
     ;;
 *)
     if test -f order.k; then
         grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
-        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.1.0'"
+        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.2.0'"
     else
         test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3
     fi
@@ -1266,7 +1266,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     assert_eq!(
         runs[3],
         format!(
-            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.1.0/kcl/cox --format \
+            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.2.0/kcl/cox --format \
              json --disable_none (lock {home})",
             home = home.display()
         )
@@ -1372,6 +1372,63 @@ fn a_gap_the_binding_and_the_contract_both_say_is_told_once_as_the_contract_says
     );
 }
 
+#[test]
+fn the_name_the_code_gives_a_pair_and_what_the_model_assumes_are_told_of_the_model() {
+    let change = |inserted: &mut Value| {
+        inserted["contracts"][0]["pairs"][0]["code"] =
+            json!({ "name": "PlaceOrder", "kind": "interface" });
+        inserted["contracts"][0]["assumptions"] = json!([
+            {
+                "id": "one-handy",
+                "symbols": ["handySends"],
+                "says": "One handy sends at a time.",
+                "why": "The shop floor has one.",
+                "state": "unconfirmed",
+                "links": [{ "says": "The only sender.", "quint": [{ "has": "wished" }] }],
+            },
+            { "id": "printer-stub", "symbols": ["printerPrints"], "state": "substituted" },
+            { "id": "bare", "symbols": ["shopAccepts"] },
+        ]);
+    };
+    let model = said(&written(&bundle_with(change)))["model"].clone();
+    // As a `contract.json` says them: the kind of the name is its `type`.
+    assert_eq!(
+        model["pairs"][0]["code"],
+        json!({ "name": "PlaceOrder", "type": "interface" })
+    );
+    let assumptions = model["assumptions"].as_array().unwrap();
+    assert_eq!(assumptions.len(), 3);
+    assert_eq!(assumptions[0]["id"], "one-handy");
+    assert_eq!(assumptions[0]["symbols"], json!(["handySends"]));
+    assert_eq!(assumptions[0]["says"], "One handy sends at a time.");
+    assert_eq!(assumptions[0]["why"], "The shop floor has one.");
+    assert_eq!(assumptions[0]["state"], "unconfirmed");
+    assert_eq!(assumptions[0]["links"][0]["quint"], json!(["wished"]));
+    assert_eq!(assumptions[1]["state"], "substituted");
+    assert_eq!(assumptions[2]["state"], Value::Null);
+    // A contract that says neither has neither.
+    let plain = said(&written(&bundle()))["model"].clone();
+    assert_eq!(plain["pairs"][0]["code"], Value::Null);
+    assert_eq!(plain["assumptions"], json!([]));
+    // A state the schema has no word for does not read.
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    collected["cox_bundle"]["contracts"][0]["assumptions"] =
+        json!([{ "id": "a", "symbols": ["shopAccepts"], "state": "hoped" }]);
+    let why = Bundle::of(INSPECTED, CHECKED, Some(&collected.to_string())).unwrap_err();
+    assert!(why[0].contains("`kcl run`"), "{why:?}");
+
+    // And the contract reads with them as any other.
+    let shop = Shop::new();
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    change(&mut collected["cox_bundle"]);
+    shop.answers("collected.json", &collected.to_string());
+    let told = crate::contract::told(shop.root(), "shop/order", None).told;
+    assert!(
+        matches!(told, crate::contract::Told::Drawn { .. }),
+        "{told:?}"
+    );
+}
+
 /// Reads the shop's `.cox/` with the real `ael` and `kcl`, named in
 /// `COX_AEL_BIN` and `COX_KCL_BIN`, with Cox's package (`kcl/cox`)
 /// fetched from a tag of a Git repository made here, as `kcl` fetches
@@ -1389,7 +1446,7 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
     run_git(&upstream, &["init", "-q"]).unwrap();
     run_git(&upstream, &["add", "-A"]).unwrap();
     run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
-    run_git(&upstream, &["tag", "-am", "0.1.0", "kcl-cox-v0.1.0"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.2.0", "kcl-cox-v0.2.0"]).unwrap();
     let module = std::fs::read_to_string(repository.join(".cox/kcl.mod")).unwrap();
     let from = format!("file://{}", upstream.display());
     shop.write(

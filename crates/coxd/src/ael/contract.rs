@@ -19,8 +19,8 @@ use super::MAP;
 use super::map::literal;
 use super::read::{Bundle, C4Kind, QuintContract, QuintLink, QuintUnverified};
 use crate::contract::model::{
-    Actor, Boundary, Evidence, In, LinkSaid, Move, PairSaid, ReachIn, ReachSaid, Said, SpotSaid,
-    Stands, StateDecl, UnverifiedSaid,
+    Actor, Boundary, Evidence, In, LinkSaid, Move, Named, PairSaid, ReachIn, ReachSaid, Said,
+    SpotSaid, Stands, StateDecl, UnverifiedSaid,
 };
 use crate::refs::Ref;
 
@@ -418,9 +418,22 @@ impl<'b> Writing<'b> {
         let pairs = contract.pairs.iter().map(|pair| PairSaid {
             id: pair.id.clone(),
             symbols: pair.symbols.clone(),
+            code: pair.code.as_ref().map(|code| Named {
+                name: code.name.clone(),
+                kind: code.kind.clone(),
+            }),
             says: pair.says.clone(),
             why: pair.why.clone(),
             links: pair.links.iter().map(link).collect(),
+            ..PairSaid::default()
+        });
+        let assumptions = contract.assumptions.iter().map(|taken| PairSaid {
+            id: taken.id.clone(),
+            symbols: taken.symbols.clone(),
+            says: taken.says.clone(),
+            why: taken.why.clone(),
+            state: taken.state,
+            links: taken.links.iter().map(link).collect(),
             ..PairSaid::default()
         });
         let model = Said {
@@ -430,7 +443,7 @@ impl<'b> Writing<'b> {
             properties,
             reaches,
             pairs: pairs.collect(),
-            assumptions: Vec::new(),
+            assumptions: assumptions.collect(),
             observed: Vec::new(),
             stores: Vec::new(),
             outside: Vec::new(),
