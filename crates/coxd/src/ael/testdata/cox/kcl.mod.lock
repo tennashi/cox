@@ -1,0 +1,7 @@
+[dependencies]
+  [dependencies.cox]
+    name = "cox"
+    full_name = "cox_0.1.0"
+    version = "0.1.0"
+    url = "https://github.com/tennashi/cox"
+    git_tag = "kcl-cox-v0.1.0"

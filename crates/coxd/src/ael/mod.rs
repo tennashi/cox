@@ -1,7 +1,8 @@
 //! A repository told in AEL: its `.ael/` folder holds the entities of
-//! the system, which `ael` reads, and, beside them, what Cox needs that
-//! AEL has no word for, as objects of the schemas of `.ael/ext/cox.k`,
-//! which `kcl` collects (see [`read`]). Cox draws a C4 map of such a
+//! the system, which `ael` reads, and its `.cox/` folder, beside it,
+//! what Cox needs that AEL has no word for, as objects of the schemas
+//! of Cox's KCL package (`kcl/cox` of Cox's repository), which `kcl`
+//! collects (see [`read`]). Cox draws a C4 map of such a
 //! repository from them (see [`map`]), with no index of its code, and
 //! reads each `QuintContract` there as a contract (see [`contract`]).
 //!

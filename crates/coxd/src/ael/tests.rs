@@ -59,6 +59,32 @@ fn program(file: &Path, script: &str) {
     std::fs::write(file, script).unwrap();
 }
 
+/// What stands for `kcl`: of a `.cox/`, it tells where the package is
+/// once it "fetched" it, and collects with the module Cox gives it; of
+/// an `.ael/`, it collects with the schemas there.
+const KCL: &str = r#"#!/bin/sh
+echo "kcl $* (lock $KCL_PKG_PATH)" >> {log}
+touch kcl.mod.lock
+case "$*" in
+"mod metadata --update")
+    grep -q 'tennashi/cox' kcl.mod || exit 3
+    at="$KCL_PKG_PATH/cox_kcl-cox-v0.1.0/kcl/cox"
+    mkdir -p "$at"
+    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.1.0'"
+    echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
+    ;;
+*)
+    if test -f order.k; then
+        grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
+        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.1.0'"
+    else
+        test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3
+    fi
+    cat {bin}/collected.json
+    ;;
+esac
+"#;
+
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
 struct Shop {
@@ -96,21 +122,29 @@ impl Shop {
             log = log.display(),
             bin = bin.display(),
         );
-        // As the real one: it writes a lock where it runs, and finds
-        // what the files import from where it runs alone.
-        let kcl = format!(
-            "#!/bin/sh\necho \"kcl $* (lock $KCL_PKG_PATH)\" >> {log}\ntouch kcl.mod.lock\n\
-             test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3\n\
-             cat {bin}/collected.json\n",
-            log = log.display(),
-            bin = bin.display(),
-        );
+        // As the real one: it writes a lock where it runs, finds what
+        // the files import from where it runs alone, and says what it
+        // fetches before it answers.
+        let kcl = KCL
+            .replace("{log}", &log.display().to_string())
+            .replace("{bin}", &bin.display().to_string());
         program(&shop.tools.ael, &ael);
         program(&shop.root().join("bin/kcl"), &kcl);
         run_git(&shop.repository(), &["init", "-q"]).unwrap();
         run_git(&shop.repository(), &["add", "-A"]).unwrap();
         run_git(&shop.repository(), &["commit", "-qm", "the shop"]).unwrap();
         tools::on_this_thread(Some(shop.tools.clone()));
+        shop
+    }
+
+    /// The shop that says what Cox inserts in its `.cox/` too, as a
+    /// package that depends on Cox's own.
+    fn packaged() -> Self {
+        let shop = Self::new();
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
+        copy(&testdata.join("cox"), &shop.repository().join(".cox"));
+        run_git(&shop.repository(), &["add", "-A"]).unwrap();
+        run_git(&shop.repository(), &["commit", "-qm", "the package"]).unwrap();
         shop
     }
 
@@ -754,8 +788,10 @@ fn reading_leaves_nothing_in_the_ael_folder_but_what_ael_generates() {
         .filter_map(Result::ok)
         .filter(|entry| {
             let name = entry.file_name().into_string().unwrap_or_default();
-            name.starts_with(&format!("cox-ael-{}-", std::process::id()))
-                && entry.path().join("kcl.mod.lock").exists()
+            // Another test's folder may be there while that test reads.
+            let of_this_shop = std::fs::read_link(entry.path().join("system.k"))
+                .is_ok_and(|linked| linked.starts_with(shop.root()));
+            name.starts_with(&format!("cox-ael-{}-", std::process::id())) && of_this_shop
         })
         .collect();
     assert!(temporary.is_empty(), "{temporary:?}");
@@ -1212,6 +1248,87 @@ fn evidence_of_a_declared_contract_stands_while_its_code_does() {
 }
 
 #[test]
+fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() {
+    let shop = Shop::packaged();
+    let repository = shop.repository();
+    // The schemas of `.ael/ext/` are still there, and not read.
+    assert!(repository.join(".ael/ext/cox.k").is_file());
+    let first = read::read(&repository);
+    assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
+    let runs = shop.runs();
+    assert_eq!(runs.len(), 4, "{runs:#?}");
+    let home = shop.root().join("kcl-home/packages");
+    assert_eq!(
+        runs[2],
+        format!("kcl mod metadata --update (lock {})", home.display())
+    );
+    // Only the files of `.cox/` are given, with where its package is.
+    assert_eq!(
+        runs[3],
+        format!(
+            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.1.0/kcl/cox --format \
+             json --disable_none (lock {home})",
+            home = home.display()
+        )
+    );
+    // `kcl` wrote its locks where it ran, and none in the repository.
+    assert_eq!(
+        run_git(&repository, &["status", "--porcelain"]).unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once() {
+    let shop = Shop::packaged();
+    let repository = shop.repository();
+    let first = read::read(&repository);
+    assert_eq!(read::read(&repository).stamp, first.stamp);
+    assert_eq!(shop.runs().len(), 4);
+    let fetches = || {
+        let runs = shop.runs();
+        runs.iter()
+            .filter(|run| run.contains("mod metadata"))
+            .count()
+    };
+    // A file of `.cox/` is read again with the package where it was.
+    shop.write(".cox/more/held.k", "import cox\n# Nothing more.\n");
+    let second = read::read(&repository);
+    assert_ne!(second.stamp, first.stamp);
+    assert_eq!(second.bundle.as_ref().unwrap(), &bundle());
+    let runs = shop.runs();
+    assert_eq!(runs.len(), 7, "{runs:#?}");
+    assert!(runs[6].starts_with("kcl run more/held.k order.k _cox_collect.k -E cox="));
+    assert_eq!(fetches(), 1);
+    // Another lock may be of another package: it is fetched anew.
+    shop.write(".cox/kcl.mod.lock", "[dependencies]\n");
+    let third = read::read(&repository);
+    assert_ne!(third.stamp, second.stamp);
+    assert_eq!(fetches(), 2);
+    // And so once the package is gone from where it was kept.
+    std::fs::remove_dir_all(shop.root().join("kcl-home/packages")).unwrap();
+    shop.write(".cox/order.k", "import cox\n");
+    read::read(&repository).bundle.as_ref().unwrap();
+    assert_eq!(fetches(), 3);
+}
+
+#[test]
+fn a_package_that_is_not_fetched_is_the_reason_nothing_is_read() {
+    let shop = Shop::packaged();
+    program(
+        &shop.root().join("bin/kcl"),
+        "#!/bin/sh\necho \"cloning 'https://github.com/tennashi/cox' with tag 'nope'\"\n\
+         echo 'error downloading: invalid ref: \"nope\"' >&2\nexit 1\n",
+    );
+    let read = read::read(&shop.repository());
+    let why = read.bundle.as_ref().unwrap_err();
+    assert!(
+        why[0].starts_with("`kcl mod metadata --update` answered nothing: error downloading"),
+        "{why:?}"
+    );
+}
+
+#[test]
 fn a_gap_the_binding_and_the_contract_both_say_is_told_once_as_the_contract_says_it() {
     let reason = "No test covers a printer that prints a slip and loses power before the driver \
                   hears of it.";
@@ -1252,5 +1369,58 @@ fn a_gap_the_binding_and_the_contract_both_say_is_told_once_as_the_contract_says
     assert_eq!(
         read(reason, json!([same])),
         json!([{ "property": "slip_printed_once", "says": reason, "note": "Held." }])
+    );
+}
+
+/// Reads the shop's `.cox/` with the real `ael` and `kcl`, named in
+/// `COX_AEL_BIN` and `COX_KCL_BIN`, with Cox's package (`kcl/cox`)
+/// fetched from a tag of a Git repository made here, as `kcl` fetches
+/// it from Cox's own: run it when the package or either program changes.
+#[test]
+#[ignore = "runs the real ael and kcl"]
+fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
+    let shop = Shop::packaged();
+    let repository = shop.repository();
+    std::fs::remove_dir_all(repository.join(".ael/ext")).unwrap();
+    std::fs::remove_dir_all(repository.join(".ael/cox")).unwrap();
+    let upstream = shop.root().join("upstream");
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kcl/cox");
+    copy(&package, &upstream.join("kcl/cox"));
+    run_git(&upstream, &["init", "-q"]).unwrap();
+    run_git(&upstream, &["add", "-A"]).unwrap();
+    run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.1.0", "kcl-cox-v0.1.0"]).unwrap();
+    let module = std::fs::read_to_string(repository.join(".cox/kcl.mod")).unwrap();
+    let from = format!("file://{}", upstream.display());
+    shop.write(
+        ".cox/kcl.mod",
+        &module.replace("https://github.com/tennashi/cox", &from),
+    );
+    std::fs::remove_file(repository.join(".cox/kcl.mod.lock")).unwrap();
+    run_git(&repository, &["add", "-A"]).unwrap();
+    run_git(&repository, &["commit", "-qm", "from here"]).unwrap();
+    let named = |variable: &str| PathBuf::from(std::env::var_os(variable).unwrap());
+    let tools = Tools {
+        ael: named("COX_AEL_BIN"),
+        kcl: Some(named("COX_KCL_BIN")),
+        kcl_home: Some(shop.root().join("kcl-home")),
+    };
+    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    assert_eq!(
+        run_git(&repository, &["status", "--porcelain"]).unwrap(),
+        ""
+    );
+    // Once fetched, the package is read with nothing to fetch it from.
+    std::fs::remove_dir_all(&upstream).unwrap();
+    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    let check = std::process::Command::new(&tools.ael)
+        .args(["--no-daemon", "check", "--json"])
+        .current_dir(&repository)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
     );
 }

@@ -227,8 +227,9 @@ async fn shown_in(
                 let _ = write!(
                     text,
                     "\n\nThe repository declares it in its AEL specification: a \
-                     `cox.QuintContract` in `.ael/cox/`, with the `cox.QuintCheck` of each of \
-                     its invariants, as the schemas in `.ael/ext/cox.k` say them. Fix it there: \
+                     `cox.QuintContract` in `.cox/`, with the `cox.QuintCheck` of each of its \
+                     invariants, as the schemas of the package `cox` say them (in `.ael/cox/`, \
+                     by `.ael/ext/cox.k`, when it has no `.cox/kcl.mod`). Fix it there: \
                      a `contract.json` written for it would be read in its place."
                 );
             } else {
