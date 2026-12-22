@@ -2423,3 +2423,156 @@ fn an_action_is_told_what_it_calls_through_the_actions_of_its_own_module() {
     assert_eq!(calls.get("oesProgress"), None);
     assert_eq!(calls.get("step"), None);
 }
+
+/// A module of which the module that is run has a copy for each of the
+/// names `copies`, each with a constant of its own, beside a copy of
+/// another that it calls by another name.
+fn copied(copies: &[&str]) -> String {
+    let each =
+        |line: &dyn Fn(&str) -> String| copies.iter().map(|copy| line(copy)).collect::<String>();
+    let others = |but: &str, does: &str| {
+        let does = |copy: &str| if copy == but { does } else { "unchanged" };
+        each(&|copy| format!("{copy}::{}, ", does(copy)))
+    };
+    let imports = each(&|copy| format!("  import Wire(NAME = \"{copy}\") as {copy}\n"));
+    let inits = each(&|copy| format!("{copy}::init, "));
+    let acts = each(&|copy| {
+        format!(
+            "  action send{copy} = all {{ Oes::place, {} }}\n  \
+             action lose{copy} = all {{ Oes::unchanged, {} }}\n  \
+             val quiet{copy} = {copy}::inFlight <= 1\n",
+            others(copy, "send(1)"),
+            others(copy, "dropOutbound"),
+        )
+    });
+    let steps = each(&|copy| format!("send{copy}, lose{copy}, "));
+    format!(
+        "module Wire {{\n  const NAME: str\n  var outbound: Set[int]\n  \
+         action init = outbound' = Set()\n  action unchanged = outbound' = outbound\n  \
+         action send(n: int): bool = outbound' = outbound.union(Set(n))\n  \
+         // It is lost on the way.\n  \
+         action dropOutbound = all {{ outbound.size() > 0, outbound' = Set() }}\n  \
+         val inFlight = outbound.size()\n}}\n\n\
+         module Impl {{\n  const GUARD: bool\n  var orders: int\n  action init = orders' = 0\n  \
+         action unchanged = orders' = orders\n  action place = orders' = orders + 1\n}}\n\n\
+         module Verify {{\n  import Impl(GUARD = true) as Oes\n{imports}\n  \
+         action init = all {{ Oes::init, {inits} }}\n{acts}  \
+         action step = any {{ {steps} }}\n}}\n"
+    )
+}
+
+/// The model of a contract whose boundaries are the copies `copies`,
+/// each by the name the module that is run gives it.
+fn of_copies(copies: &[&str]) -> Value {
+    let boundary = |copy: &&str| {
+        // One says the action that is its fault, and the other leaves
+        // it to the action of the run that calls it.
+        let actions = if *copy == "WireA" {
+            json!(["WireA::dropOutbound"])
+        } else {
+            json!([])
+        };
+        json!({ "id": format!("oes-{copy}"), "from": "oes", "to": "device", "direction": "both",
+                "sync": "async", "module": copy, "states": ["outbound"],
+                "faults": [{ "id": format!("lost-{copy}"), "name": "Lost", "status": "active",
+                             "actions": actions }] })
+    };
+    let quiet = |copy: &&str| (format!("quiet-{copy}"), json!(format!("quiet{copy}")));
+    let says = |copy: &&str| json!({ "id": format!("quiet-{copy}"), "says": "Little on the way" });
+    let contract = json!({
+        "title": "Copies",
+        "invariants": copies.iter().map(says).collect::<Vec<_>>(),
+        "model": {
+            "file": "copies.qnt", "main": "Verify",
+            "properties": copies.iter().map(quiet).collect::<serde_json::Map<_, _>>(),
+            "actors": [
+                { "id": "oes", "name": "Oes", "role": "system", "module": "Oes",
+                  "states": ["orders"] },
+                { "id": "device", "name": "Device", "role": "outside" },
+            ],
+            "boundaries": copies.iter().map(boundary).collect::<Vec<_>>(),
+            "actions": { "loseWireB": { "role": "fault", "fault": "lost-WireB" } },
+        },
+    });
+    let project = Project::with(&[
+        ("contracts/copies/contract.json", &contract.to_string()),
+        ("contracts/copies/copies.qnt", &copied(copies)),
+    ]);
+    model_of(&project, "copies")
+}
+
+/// Of `model`, the card of the state of the boundary of the copy `copy`:
+/// its variable, its module, and each action that changes it with the
+/// fault it is.
+fn card_of_copy(model: &Value, copy: &str) -> Value {
+    let mut cards = model["state_cards"].as_array().unwrap().iter();
+    let card = cards.find(|card| card["part"] == format!("oes-{copy}"));
+    let card = card.unwrap_or_else(|| panic!("no card of {copy}: {}", model["state_cards"]));
+    let mutations = card["mutations"].as_array().unwrap().iter();
+    let faults: Vec<Value> = mutations
+        .map(|one| json!([one["op"], one["fault"]]))
+        .collect();
+    json!([card["var"], card["module"], faults])
+}
+
+fn reads_of(model: &Value, id: &str) -> Value {
+    let mut properties = model["properties"].as_array().unwrap().iter();
+    properties.find(|one| one["id"] == id).unwrap()["reads_parts"].clone()
+}
+
+#[test]
+fn two_copies_of_a_module_that_the_contract_names_are_two_parts() {
+    let model = of_copies(&["WireA", "WireB"]);
+    assert_eq!(model["problems"], json!([]));
+    assert_eq!(
+        card_of_copy(&model, "WireA"),
+        json!([
+            "WireA::outbound",
+            "WireA",
+            [["send", null], ["dropOutbound", "lost-WireA"]]
+        ])
+    );
+    assert_eq!(
+        card_of_copy(&model, "WireB"),
+        json!([
+            "WireB::outbound",
+            "WireB",
+            [["send", null], ["dropOutbound", "lost-WireB"]]
+        ])
+    );
+    // An actor that is a copy with constants of its own, by the name
+    // the module that is run gives it.
+    let mut cards = model["state_cards"].as_array().unwrap().iter();
+    let oes = cards.find(|card| card["part"] == "oes").unwrap();
+    assert_eq!(
+        (&oes["var"], &oes["module"]),
+        (&json!("Oes::orders"), &json!("Oes"))
+    );
+    let calls = &model["action_calls"];
+    assert_eq!(calls["sendWireA"], json!(["Oes::place", "WireA::send"]));
+    assert_eq!(calls["sendWireB"], json!(["Oes::place", "WireB::send"]));
+    assert_eq!(calls["loseWireA"], json!(["WireA::dropOutbound"]));
+    assert_eq!(calls["loseWireB"], json!(["WireB::dropOutbound"]));
+    // What a property reads of one copy, through what the copy's own
+    // names are made of, is not read of the other.
+    assert_eq!(reads_of(&model, "quiet-WireA"), json!(["oes-WireA"]));
+    assert_eq!(reads_of(&model, "quiet-WireB"), json!(["oes-WireB"]));
+}
+
+#[test]
+fn one_copy_of_a_module_that_the_contract_names_is_told_by_its_own_name() {
+    let model = of_copies(&["WireB"]);
+    assert_eq!(model["problems"], json!([]));
+    assert_eq!(
+        card_of_copy(&model, "WireB"),
+        json!([
+            "WireB::outbound",
+            "WireB",
+            [["send", null], ["dropOutbound", "lost-WireB"]]
+        ])
+    );
+    let calls = &model["action_calls"];
+    assert_eq!(calls["sendWireB"], json!(["Oes::place", "WireB::send"]));
+    assert_eq!(calls["loseWireB"], json!(["WireB::dropOutbound"]));
+    assert_eq!(reads_of(&model, "quiet-WireB"), json!(["oes-WireB"]));
+}

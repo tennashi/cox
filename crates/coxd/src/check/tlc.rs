@@ -350,6 +350,9 @@ pub(super) struct Names {
     /// The module that an `import … as` calls by another name, be it
     /// the module itself or a copy of it with constants of its own.
     aliases: BTreeMap<String, String>,
+    /// The names of copies that a contract tells apart: each is said by
+    /// its own name, as two copies of one module are two parts.
+    kept: BTreeSet<String>,
 }
 
 impl Names {
@@ -405,27 +408,39 @@ impl Names {
         names
     }
 
+    /// With `names` kept as they are said, but those that are modules:
+    /// what a contract says its actors and its boundaries are.
+    pub fn keeping<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        let names = names.into_iter();
+        let copies = names.filter(|name| !self.modules.contains(*name));
+        self.kept.extend(copies.map(str::to_owned));
+        self
+    }
+
     /// The name `tla` of the module `main` as a page says it: without
     /// what it is of, but the module that has it where that is not the
     /// one that is run, as `Oes::slips`, by the module's own name where
-    /// an import calls it by another.
+    /// an import calls it by another, unless that name is kept.
     pub fn said(&self, tla: &str, main: &str) -> String {
         let mut rest = tla;
         let mut of = None;
         loop {
-            let peeled = (self.qualifiers.iter())
+            // The module that is run may be one made for the search,
+            // which no file names.
+            let qualifiers = self.qualifiers.iter().map(String::as_str);
+            let peeled = (qualifiers.chain([main]))
                 .filter(|one| {
-                    rest.strip_prefix(one.as_str())
+                    rest.strip_prefix(one)
                         .and_then(|after| after.strip_prefix('_'))
                         .is_some_and(|after| !after.is_empty())
                 })
                 .max_by_key(|one| one.len());
             let Some(one) = peeled else { break };
-            of = Some(one.as_str());
+            of = Some(one);
             rest = &rest[one.len() + 1..];
         }
         let module = of.and_then(|of| {
-            let module = if self.modules.contains(of) {
+            let module = if self.modules.contains(of) || self.kept.contains(of) {
                 Some(of)
             } else {
                 self.aliases.get(of).map(String::as_str)
@@ -1137,6 +1152,100 @@ pub(super) mod tests {
             assert!(!names.aliases.contains_key(none), "{none}");
         }
         assert_eq!(names.aliases.len(), 2, "{:?}", names.aliases);
+    }
+
+    fn wired(imports: &str) -> Names {
+        let text = format!(
+            "module Wire {{\n  const NAME: str\n  var outbound: Set[int]\n}}\n\
+             module OesImpl {{ var visits: int }}\n\
+             module Verify {{\n  import OesImpl(GUARD = true) as Impl\n{imports}}}\n"
+        );
+        Names::of(&[("verify.qnt".to_owned(), text)])
+    }
+
+    #[test]
+    fn two_copies_of_a_module_that_a_contract_tells_apart_are_said_by_their_own_names() {
+        let names = wired(
+            "  import Wire(NAME = \"handy\") as HandyWire\n  \
+             import Wire(NAME = \"printer\") as PrinterWire\n",
+        )
+        .keeping(["HandyWire", "PrinterWire", "OesImpl"]);
+        assert_eq!(
+            names.said("Verify_HandyWire_outbound", "Verify"),
+            "HandyWire::outbound"
+        );
+        assert_eq!(
+            names.said("Verify_PrinterWire_outbound", "Verify"),
+            "PrinterWire::outbound"
+        );
+        assert_eq!(
+            names.said("HandyWire_dropOutbound", "Verify"),
+            "HandyWire::dropOutbound"
+        );
+        // A copy the contract names by its module is said by the module.
+        assert_eq!(
+            names.said("Verify_Impl_visits", "Verify"),
+            "OesImpl::visits"
+        );
+    }
+
+    #[test]
+    fn one_copy_of_a_module_that_a_contract_names_is_said_by_its_own_name() {
+        let names =
+            wired("  import Wire(NAME = \"printer\") as PrinterWire\n").keeping(["PrinterWire"]);
+        assert_eq!(
+            names.said("Verify_PrinterWire_outbound", "Verify"),
+            "PrinterWire::outbound"
+        );
+        assert_eq!(
+            names.said("PrinterWire_outbound", "Verify"),
+            "PrinterWire::outbound"
+        );
+    }
+
+    #[test]
+    fn a_copy_that_no_contract_names_is_said_by_its_module() {
+        let imports = "  import Wire(NAME = \"handy\") as HandyWire\n  \
+                       import Wire(NAME = \"printer\") as PrinterWire\n";
+        let names = wired(imports).keeping(["PrinterWire"]);
+        assert_eq!(
+            names.said("Verify_HandyWire_outbound", "Verify"),
+            "Wire::outbound"
+        );
+        assert_eq!(
+            names.said("Verify_PrinterWire_outbound", "Verify"),
+            "PrinterWire::outbound"
+        );
+        // A module is no copy to keep, and nothing kept is as it was.
+        assert_eq!(wired(imports).keeping(["Wire", "OesImpl"]), wired(imports));
+        assert_eq!(
+            wired(imports).said("Verify_PrinterWire_outbound", "Verify"),
+            "Wire::outbound"
+        );
+    }
+
+    #[test]
+    fn a_name_of_a_module_made_for_a_search_is_said_without_that_module() {
+        let names = wired("  import Wire(NAME = \"handy\") as HandyWire\n").keeping(["HandyWire"]);
+        let off = "__cox_off_Verify_GUARD";
+        assert_eq!(
+            names.said("__cox_off_Verify_GUARD_OesImpl_visits", off),
+            "OesImpl::visits"
+        );
+        assert_eq!(
+            names.said("__cox_off_Verify_GUARD_Impl_visits", off),
+            "OesImpl::visits"
+        );
+        assert_eq!(
+            names.said("__cox_off_Verify_GUARD_HandyWire_outbound", off),
+            "HandyWire::outbound"
+        );
+        assert_eq!(names.said("__cox_off_Verify_GUARD_step", off), "step");
+        // Of another run, it is no module to leave out.
+        assert_eq!(
+            names.said("__cox_off_Verify_GUARD_step", "Verify"),
+            "__cox_off_Verify_GUARD_step"
+        );
     }
 
     #[test]

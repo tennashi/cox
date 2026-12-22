@@ -8,7 +8,9 @@
 //!
 //! A name is read here in the module it is written in, as `init` of one
 //! module is not `init` of another, and what an `import … as` calls a
-//! module is told by the module's own name.
+//! module is told by the module's own name. A copy that the contract
+//! says a part is, by the name the import gives it, is told by that
+//! name: two copies of one module are two parts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -196,10 +198,14 @@ pub struct PropertyBinding {
 
 /// A promise called, with what each name of it is given, in order: the
 /// text, and the `def`s and the `val`s the text names.
-struct Called<'s> {
-    of: (usize, &'s Def),
-    given: Vec<(String, Vec<(usize, &'s Def)>)>,
+struct Called<'a, 's> {
+    of: (Of<'a>, &'s Def),
+    given: Vec<(String, Vec<(Of<'a>, &'s Def)>)>,
 }
+
+/// The module a definition is read in: its place among the modules, and
+/// the name of the copy of it that is kept, where it is read as one.
+type Of<'a> = (usize, Option<&'a str>);
 
 /// A module, with what is defined in it.
 struct Module<'s> {
@@ -230,6 +236,8 @@ pub(super) struct Scope<'s> {
     spec: &'s Spec,
     types: &'s [Declared],
     modules: Vec<Module<'s>>,
+    /// The names of copies that are told apart from their module.
+    kept: BTreeSet<String>,
 }
 
 /// A definition, word by word, with where its body begins.
@@ -297,18 +305,48 @@ impl<'s> Scope<'s> {
             spec,
             types,
             modules,
+            kept: BTreeSet::new(),
         }
+    }
+
+    /// With `names` kept as they are said, but those that are modules:
+    /// what a contract says its actors and its boundaries are.
+    pub fn keeping<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+        let names = names.into_iter();
+        let copies = names.filter(|name| self.module(name).is_none());
+        let copies: Vec<String> = copies.map(str::to_owned).collect();
+        self.kept.extend(copies);
+        self
     }
 
     fn module(&self, name: &str) -> Option<usize> {
         self.modules.iter().position(|module| module.name == name)
     }
 
+    /// Whether `name` is a module, or what `main` calls one.
+    pub fn is_module_in(&self, main: &str, name: &str) -> bool {
+        let called = || self.module_in(self.module(main)?, name);
+        self.module(name).is_some() || called().is_some()
+    }
+
     /// The module that `named` is in `within`: one it imports by that
     /// name, or the module of that name.
-    fn module_in(&self, within: usize, named: &str) -> Option<usize> {
+    fn module_in(&self, within: usize, named: &str) -> Option<Of<'_>> {
         let alias = self.modules[within].aliases.get(named);
-        self.module(alias.map_or(named, String::as_str))
+        let module = self.module(alias.map_or(named, String::as_str))?;
+        Some((module, self.kept.get(named).map(String::as_str)))
+    }
+
+    /// The module that `named` is in a run of `main`: the module of
+    /// that name, or one that `main` imports by it.
+    fn module_run(&self, main: Option<usize>, named: &str) -> Option<Of<'_>> {
+        let own = self.module(named).map(|module| (module, None));
+        own.or_else(|| self.module_in(main?, named))
+    }
+
+    /// What a run names the module `of` by.
+    fn name_of<'a>(&'a self, of: Of<'a>) -> &'a str {
+        of.1.unwrap_or(self.modules[of.0].name)
     }
 
     fn def(&self, module: usize, name: &str) -> Option<&'s Def> {
@@ -325,6 +363,13 @@ impl<'s> Scope<'s> {
         let opened = self.modules[within].opened.iter();
         let mut opened = opened.filter_map(|module| self.module(module));
         opened.find_map(|module| Some((module, self.def(module, name)?)))
+    }
+
+    /// [`Self::found`] in a module read as `within`: what is its own is
+    /// of the same copy.
+    fn found_in<'a>(&self, within: Of<'a>, name: &str) -> Option<(Of<'a>, &'s Def)> {
+        let (module, def) = self.found(within.0, name)?;
+        Some(((module, within.1.filter(|_| module == within.0)), def))
     }
 
     fn read(&self, module: usize, def: &Def) -> Read<'s> {
@@ -344,33 +389,31 @@ impl<'s> Scope<'s> {
 
     /// The variable `said`, as `Oes::slips`, or `slips` of the module
     /// `own` or else of `main`: its module and its definition.
-    fn variable(&self, said: &str, own: Option<&str>, main: &str) -> Option<(usize, &'s Def)> {
+    fn variable(&self, said: &str, own: Option<&str>, main: &str) -> Option<(Of<'_>, &'s Def)> {
         let (module, name) = match said.rsplit_once("::") {
             Some((module, name)) => (Some(module), name),
             None => (own, said),
         };
         let main = self.module(main);
-        let named = |module: &str| {
-            (self.module(module)).or_else(|| main.and_then(|main| self.module_in(main, module)))
-        };
+        let named = |module: &str| self.module_run(main, module);
         // A part whose module is not there is told of as that: its
         // states are looked for in the module that is run.
         let module = match said.rsplit_once("::") {
             Some(_) => named(module?)?,
-            None => module.and_then(named).or(main)?,
+            None => (module.and_then(named)).or(main.map(|main| (main, None)))?,
         };
-        let (module, def) = self.found(module, name)?;
-        Some((module, def))
+        self.found_in(module, name)
     }
 
     /// The definition `def` of `module` as a run of `main` names it: by
-    /// its module's own name, but for one of the module that is run.
-    fn named(&self, module: usize, def: &Def, main: &str) -> String {
+    /// its module's own name, or the name its copy is kept by, but for
+    /// one of the module that is run.
+    fn named(&self, module: Of<'_>, def: &Def, main: &str) -> String {
         self.named_as(module, &def.name, main)
     }
 
-    fn named_as(&self, module: usize, name: &str, main: &str) -> String {
-        let of = self.modules[module].name;
+    fn named_as(&self, module: Of<'_>, name: &str, main: &str) -> String {
+        let of = self.name_of(module);
         if of == main {
             name.to_owned()
         } else {
@@ -583,7 +626,12 @@ impl<'s> Scope<'s> {
     /// definition of: one of the module named before it, or one the
     /// module says as its own. A module's name, and a field of a record,
     /// are none.
-    fn named_at(&self, module: usize, read: &Read<'s>, at: usize) -> Option<(usize, &'s Def)> {
+    fn named_at<'a>(
+        &'a self,
+        module: Of<'a>,
+        read: &Read<'s>,
+        at: usize,
+    ) -> Option<(Of<'a>, &'s Def)> {
         let word = &read.words[at];
         let next = read.words.get(at + 1).map(|next| next.text);
         if word.is != Is::Name || next == Some("::") {
@@ -592,11 +640,11 @@ impl<'s> Scope<'s> {
         let before = |back: usize| at.checked_sub(back).map(|at| read.words[at].text);
         match (before(1), before(2)) {
             (Some("::"), Some(of)) => {
-                let of = self.module_in(module, of)?;
-                Some((of, self.def(of, word.text)?))
+                let of = self.module_in(module.0, of)?;
+                Some((of, self.def(of.0, word.text)?))
             }
             (Some("."), _) if next != Some("(") => None,
-            _ => self.found(module, word.text),
+            _ => self.found_in(module, word.text),
         }
     }
 
@@ -612,13 +660,13 @@ impl<'s> Scope<'s> {
         let mut at = read.body;
         while at < read.words.len() {
             let stays = text(at + 1) == "'" && text(at + 2) == "=" && text(at + 3) == text(at);
-            let called = (self.named_at(module, &read, at))
+            let called = (self.named_at((module, None), &read, at))
                 .filter(|(_, called)| called.kind == Kind::Action);
             at += match (text(at), called) {
                 ("all" | "{" | "}" | ",", _) => 1,
                 (_, _) if stays => 4,
                 (_, _) if text(at + 1) == "::" => 2,
-                (_, Some((of, called))) if !self.acts(of, called, seen) => 1,
+                (_, Some((of, called))) if !self.acts(of.0, called, seen) => 1,
                 _ => return true,
             };
         }
@@ -628,8 +676,9 @@ impl<'s> Scope<'s> {
     /// The actions of other modules that the action `def` of `module`
     /// calls by their module, as `Oes::startPrint`, itself or through
     /// the actions of its own module it calls, each once and by its
-    /// module's own name, but those that leave everything as it is. One
-    /// that only chooses among others calls none itself.
+    /// module's own name, or the name its copy is kept by, but those
+    /// that leave everything as it is. One that only chooses among
+    /// others calls none itself.
     fn calls(&self, module: usize, def: &'s Def) -> Vec<String> {
         let mut calls = Vec::new();
         let mut seen = BTreeSet::new();
@@ -647,18 +696,18 @@ impl<'s> Scope<'s> {
             // order it is called.
             let mut own = Vec::new();
             for at in read.body..read.words.len() {
-                let Some((of, called)) = self.named_at(module, &read, at) else {
+                let Some((of, called)) = self.named_at((module, None), &read, at) else {
                     continue;
                 };
                 if called.kind != Kind::Action {
                     continue;
                 }
-                if of == module {
+                if of.0 == module {
                     own.push(called);
                     continue;
                 }
-                let called_as = format!("{}::{}", self.modules[of].name, called.name);
-                if !calls.contains(&called_as) && self.acts(of, called, &mut BTreeSet::new()) {
+                let called_as = format!("{}::{}", self.name_of(of), called.name);
+                if !calls.contains(&called_as) && self.acts(of.0, called, &mut BTreeSet::new()) {
                     calls.push(called_as);
                 }
             }
@@ -728,7 +777,8 @@ impl<'s> Scope<'s> {
         own: Option<&str>,
         state: &StateDecl,
     ) -> Option<StateCard> {
-        let (module, def) = self.variable(state.var(), own, &said.main)?;
+        let (of, def) = self.variable(state.var(), own, &said.main)?;
+        let module = of.0;
         if def.kind != Kind::Var {
             return None;
         }
@@ -748,9 +798,9 @@ impl<'s> Scope<'s> {
         let whole = state.said();
         Some(StateCard {
             part: part.to_owned(),
-            var: self.named(module, def, &said.main),
+            var: self.named(of, def, &said.main),
             name: def.name.clone(),
-            module: Some(self.modules[module].name.to_owned()),
+            module: Some(self.name_of(of).to_owned()),
             typed: Some(typed.to_owned()),
             kind,
             role: whole.and_then(|said| said.kind),
@@ -768,14 +818,14 @@ impl<'s> Scope<'s> {
 
     /// All that the definition `def` of `module` is made of, through
     /// every definition it names, each by its module.
-    fn made_of(&self, module: usize, def: &'s Def) -> BTreeSet<(usize, &'s str)> {
+    fn made_of<'a>(&'a self, module: Of<'a>, def: &'s Def) -> BTreeSet<(Of<'a>, &'s str)> {
         let mut all = BTreeSet::new();
         let mut left = vec![(module, def)];
         while let Some((module, def)) = left.pop() {
             if !all.insert((module, def.name.as_str())) {
                 continue;
             }
-            let read = self.read(module, def);
+            let read = self.read(module.0, def);
             let names = read.body..read.words.len();
             left.extend(names.filter_map(|at| self.named_at(module, &read, at)));
         }
@@ -791,12 +841,12 @@ impl<'s> Scope<'s> {
         let Some(main) = self.module(&said.main) else {
             return Vec::new();
         };
-        let Some((module, def)) = self.found(main, val) else {
+        let Some((module, def)) = self.found_in((main, None), val) else {
             return Vec::new();
         };
         let made_of = self.made_of(module, def);
         let of_module = |name: Option<&str>| {
-            let module = name.and_then(|name| self.module(name));
+            let module = name.and_then(|name| self.module_run(Some(main), name));
             module.is_some_and(|module| made_of.iter().any(|(of, _)| *of == module))
         };
         let names = |var: &str, own: Option<&str>| {
@@ -845,14 +895,14 @@ impl<'s> Scope<'s> {
         let Some(main) = self.module(&said.main) else {
             return Default::default();
         };
-        let Some(root) = self.found(main, val) else {
+        let Some(root) = self.found_in((main, None), val) else {
             return Default::default();
         };
         let run = said.scenes.iter().map(|scene| scene.module.as_str());
         let actors = said.actors.iter().filter_map(|one| one.module.as_deref());
         let boundaries = (said.boundaries.iter()).filter_map(|one| one.module.as_deref());
         let wired: BTreeSet<usize> = (run.chain(actors).chain(boundaries))
-            .filter_map(|name| self.module(name).or_else(|| self.module_in(main, name)))
+            .filter_map(|name| Some(self.module_run(Some(main), name)?.0))
             .chain([main])
             .collect();
         let mut seen = BTreeSet::from([(root.0, root.1.name.as_str())]);
@@ -860,7 +910,7 @@ impl<'s> Scope<'s> {
         let mut called = Vec::new();
         let mut left = std::collections::VecDeque::from([(root.0, root.1, false)]);
         while let Some((module, def, promised)) = left.pop_front() {
-            let read = self.read(module, def);
+            let read = self.read(module.0, def);
             let text = |at: usize| read.words.get(at).map_or("", |word| word.text);
             let given: Vec<&str> = (1..read.body)
                 .filter(|&at| text(at + 1) == ":" && read.words[at].is == Is::Name)
@@ -882,7 +932,7 @@ impl<'s> Scope<'s> {
                     };
                     let role = match named.kind {
                         Kind::Action if close.is_some() => TermRole::Fairness,
-                        Kind::Def if !wired.contains(&of) => TermRole::Contract,
+                        Kind::Def if !wired.contains(&of.0) => TermRole::Contract,
                         Kind::Def | Kind::Val => TermRole::Binding,
                         _ => continue,
                     };
@@ -923,18 +973,18 @@ impl<'s> Scope<'s> {
     /// promise that is given anything, of a property made of `terms`.
     fn bindings(
         &self,
-        called: &[Called<'s>],
+        called: &[Called<'_, 's>],
         terms: &[PropertyTerm],
         main: &str,
     ) -> Vec<PropertyBinding> {
-        let mut promises: Vec<((usize, &str), Vec<PropertyBinding>)> = Vec::new();
+        let mut promises: Vec<((Of<'_>, &str), Vec<PropertyBinding>)> = Vec::new();
         for call in called {
             let (module, def) = call.of;
             let key = (module, def.name.as_str());
             let known = promises.iter().position(|(of, _)| *of == key);
             let place = known.unwrap_or_else(|| {
                 let of = self.named(module, def, main);
-                let read = self.read(module, def);
+                let read = self.read(module.0, def);
                 let empty = read.params().into_iter().map(|param| PropertyBinding {
                     param: param.to_owned(),
                     of: of.clone(),
@@ -969,15 +1019,15 @@ impl<'s> Scope<'s> {
         all.filter(|binding| !binding.args.is_empty()).collect()
     }
 
-    fn term(&self, role: TermRole, module: usize, def: &Def, main: &str) -> PropertyTerm {
-        let file = &self.spec.files[self.modules[module].file];
+    fn term(&self, role: TermRole, module: Of<'_>, def: &Def, main: &str) -> PropertyTerm {
+        let file = &self.spec.files[self.modules[module.0].file];
         let (whole, body) = file.whole(def);
         let head = whole.get(..body).unwrap_or_default().trim();
         let head = head.strip_suffix('=').unwrap_or(head);
         PropertyTerm {
             role,
             name: self.named(module, def, main),
-            module: self.modules[module].name.to_owned(),
+            module: self.name_of(module).to_owned(),
             head: head.split_whitespace().collect::<Vec<_>>().join(" "),
             body: outdented(file.body(def)),
             says: file.above(def),

@@ -3200,7 +3200,7 @@ that says none of it is shown as before.
 | --- | --- |
 | `id`, `name` | What the rest of the model calls it by, and what the page calls it. |
 | `role` | `"system"`, what the contract is of; `"outside"`, what it speaks with; or `"person"`, who starts things and sees what comes of them, with no boundary to it. |
-| `module` | The module of the model that is it. Its variables are the actor's. |
+| `module` | The module of the model that is it, or the name the main module imports a copy of one by, as `HandyWire` of `import Wire(NAME = "handy") as HandyWire`: two copies of one module are then two parts, each told by its own name, as `HandyWire::outbound`. Its variables are the actor's. |
 | `map` | The node of the [map](#maps) that it is. Choosing the actor on the page shows the node. |
 | `states` | The variables of the model that are its state to those who use it, as `Oes::slips`, or as `{var, kind, badge, says, note}` to say more of one: `kind` is how it is kept, one of `"persist"`, `"volatile"`, `"config"`, `"observed"`, `"outbound"` and `"inbound"`, `badge` a word to show beside its name, and `says` and `note` what it is. What it keeps beside them is not shown. |
 | `observes` | What is seen of it from outside, each `{name, var, says}`: `var` is the variable of the model that says it, or a `val` with no argument that is computed of a state, as `Oes::alerted`. |
@@ -3240,7 +3240,8 @@ reads.
 
 It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when
-an actor's `module` is no module of the model; when one of `states` is no
+an actor's `module` is no module of the model, nor a name the main
+module imports one by; when one of `states` is no
 variable of the model; when an action's `boundary` is no boundary; and
 when `handled_by` or `actions` names what is no action of the model.
 
