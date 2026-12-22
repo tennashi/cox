@@ -27,10 +27,7 @@ impl Project {
     }
 
     fn moves(&self) -> Vec<String> {
-        let home = crate::shelf::Home {
-            within: self.0.to_path_buf(),
-            stem: "order".to_owned(),
-        };
+        let home = crate::shelf::Home::kept(&self.0, "order");
         crate::contract::moves(&named::Project::of(&self.0), &home)
     }
 }
@@ -516,10 +513,7 @@ fn what_is_given_of_one_contract_is_not_in_the_place_of_anothers() {
     );
     // That a contract is gone changes nothing of the trace.
     project.remove("contracts/refund/contract.json");
-    let home = crate::shelf::Home {
-        within: project.0.to_path_buf(),
-        stem: "order".to_owned(),
-    };
+    let home = crate::shelf::Home::kept(&project.0, "order");
     let (found, _) = crate::trace::found_of(&named::Project::of(&project.0), &home);
     assert!(!found.is_empty() && found.iter().all(|one| !one.changed.trace));
 }

@@ -123,7 +123,8 @@ pub enum Kept {
     /// The indexes of the code of the commits the maps were drawn from
     /// (see [`crate::map`]).
     Indexes,
-    /// The indexers Cox installed for the maps (see [`crate::map`]).
+    /// The programs Cox installed for the maps: the indexers (see
+    /// [`crate::map`]), and `ael` and `kcl` (see `crate::ael::tools`).
     IndexerDownloads,
     /// What the indexers build to read the code, kept from one commit to
     /// the next (see [`crate::map`]).

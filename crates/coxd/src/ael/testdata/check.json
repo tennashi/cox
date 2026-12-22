@@ -1,0 +1,31 @@
+{
+  "strict": false,
+  "status": "evaluated",
+  "phases": {
+    "spec_compile": "ran",
+    "static_graph": "ran",
+    "code_boundaries": "ran",
+    "drift_and_pins": "ran"
+  },
+  "entities": 18,
+  "active_changes": [],
+  "diagnostics": [
+    {
+      "severity": "warning",
+      "rule": "pin/needs-update",
+      "message": "`.ael/ael.pins` is missing. The spec binds 2 signature(s), verifier(s), or label(s) that are not pinned. Run `ael pin`.",
+      "entity": null,
+      "loc": null,
+      "fix_in_code": "No code change is needed. The pins do not match the current bindings.",
+      "escalate_hint": "For a first spec, review the bindings and run `ael pin`. For an existing spec, ask the user to review the bindings and update the pins. This rule cannot be waived.",
+      "doc": "ael doc pin/needs-update"
+    }
+  ],
+  "coverage": {
+    "modeled_public_symbols": 3,
+    "total_public_symbols": 3
+  },
+  "coverage_label": "public TypeScript symbols covered by component ownership or explicit anchors",
+  "resolved_verifiers": 2,
+  "total_verifiers": 2
+}

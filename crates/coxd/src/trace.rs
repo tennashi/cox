@@ -467,7 +467,7 @@ fn check_of(project: &Project, named: &Named, read: &[Hashed]) -> Option<Check> 
     let check = checked::file_of(&named.shelf.folder(), &named.stem);
     let shown = project.shown(&check);
     let repository = named.shelf.repository.as_deref();
-    let contract = |name: &str| crate::contract::path_named(project, name, repository);
+    let contract = |name: &str| crate::contract::hash_named(project, name, repository);
     let mut shown = checked::shown(&check, shown, contract, read)?;
     let contract_alone = matches!(
         shown.stands,
@@ -504,7 +504,7 @@ fn comes_to_the_same(project: &Project, named: &Named, file: &Path) -> bool {
 pub(crate) fn found_of(project: &Project, home: &Home) -> (Vec<OfTrace>, Vec<Met>) {
     let mut evidence = Vec::new();
     let mut met = Vec::new();
-    let own = std::fs::read(home.contract()).map(|bytes| checked::sha256(&bytes));
+    let own = crate::contract::hash_of(project, home);
     let of_another = |shelf: &Shelf| {
         let contract = shelf.contract();
         contract.is_some_and(|contract| contract != home.stem || shelf.within != home.within)
@@ -535,7 +535,7 @@ pub(crate) fn found_of(project: &Project, home: &Home) -> (Vec<OfTrace>, Vec<Met
             trace: named.name.clone(),
             changed: Changed {
                 trace: written.trace() != read.hashed,
-                contract: own.as_ref().ok().map(|own| *own != part.contract.sha256),
+                contract: own.as_ref().map(|own| *own != part.contract.sha256),
             },
             found: found.clone(),
         }));
@@ -1097,6 +1097,7 @@ fn shelf_for<'n>(project: &Project, name: &'n str) -> (Shelf, &'n str) {
                 within: project.root.clone(),
                 repository: None,
                 holds: Holds::Single,
+                at: None,
             }),
             name,
         ),
@@ -1545,10 +1546,7 @@ fn run_of_one(project: &Project, shelf: &Shelf, text: &str) -> Option<(Home, Str
 /// Why the single trace `named` is not read, if a contract has its name:
 /// the name alone would be the contract's.
 fn named_as_a_contract(project: &Project, named: &Named) -> Option<String> {
-    let own = Home {
-        within: named.shelf.within.clone(),
-        stem: named.stem.clone(),
-    };
+    let own = Home::kept(&named.shelf.within, &named.stem);
     (named.shelf.holds == Holds::Single && own.contract().is_file()).then(|| {
         format!(
             "a contract is named {} too, and what is asked of that name is asked of it: give \

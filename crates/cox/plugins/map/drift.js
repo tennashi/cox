@@ -19,6 +19,7 @@ const KINDS = [
   ["unlisted-driver", "Drivers that reach a write of a state that does not list them"],
   ["state-stale", "States whose declaration matches no code"],
   ["agreed-stale", "Agreements nothing matches"],
+  ["spec", "What the check of the specification found"],
   ["agreed", "Agreed"],
 ];
 

@@ -223,7 +223,17 @@ async fn shown_in(
             for problem in problems {
                 let _ = write!(text, "\n- {problem}");
             }
-            let _ = write!(text, "\n\n{FORMAT}");
+            if file.ends_with(crate::ael::AEL) {
+                let _ = write!(
+                    text,
+                    "\n\nThe repository declares it in its AEL specification: a \
+                     `cox.QuintContract` in `.ael/cox/`, with the `cox.QuintCheck` of each of \
+                     its invariants, as the schemas in `.ael/ext/cox.k` say them. Fix it there: \
+                     a `contract.json` written for it would be read in its place."
+                );
+            } else {
+                let _ = write!(text, "\n\n{FORMAT}");
+            }
             Ok(text)
         }
         Told::Drawn {

@@ -1,0 +1,1212 @@
+//! An AEL repository read and drawn: `testdata/shop` is one, and the
+//! three `.json` files beside it are what `ael` 0.3.0 and `kcl` 0.13.3
+//! answered of it. The tests read them with programs that answer the
+//! same; [`the_real_programs_read_the_shop`] runs the real ones, when it
+//! is told where they are.
+
+use std::path::{Path, PathBuf};
+
+use cox_editor::map::generated::{DriftKind, NodeKind};
+use cox_editor::map::vocabulary::{Effect, Outer, Side};
+use serde_json::{Value, json};
+
+use super::contract::Written;
+use super::read::{self, Bundle};
+use super::tools::{self, Tools};
+use crate::refs::{Atlas, Ref};
+use crate::testing::{TempDir, run_git};
+
+const INSPECTED: &str = include_str!("testdata/inspect.json");
+const CHECKED: &str = include_str!("testdata/check.json");
+const COLLECTED: &str = include_str!("testdata/collected.json");
+
+fn bundle() -> Bundle {
+    Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap()
+}
+
+/// The bundle of the shop with what it collects changed by `change`.
+fn bundle_with(change: impl FnOnce(&mut Value)) -> Bundle {
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    change(&mut collected["cox_bundle"]);
+    Bundle::of(INSPECTED, CHECKED, Some(&collected.to_string())).unwrap()
+}
+
+fn written(bundle: &Bundle) -> Written {
+    let mut all = super::contract::written(bundle);
+    assert_eq!(all.len(), 1);
+    all.remove(0).unwrap()
+}
+
+fn said(written: &Written) -> Value {
+    serde_json::from_str(&written.text).unwrap()
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+fn program(file: &Path, script: &str) {
+    crate::testing::program(file);
+    std::fs::write(file, script).unwrap();
+}
+
+/// A project with the shop as its repository `shop`, and programs that
+/// answer as `ael` and `kcl` did of it, writing each run in a log.
+struct Shop {
+    folder: TempDir,
+    tools: Tools,
+}
+
+impl Shop {
+    fn new() -> Self {
+        let folder = TempDir::new();
+        let shop = Self {
+            tools: Tools {
+                ael: folder.path().join("bin/ael"),
+                kcl: Some(folder.path().join("bin/kcl")),
+                kcl_home: Some(folder.path().join("kcl-home")),
+            },
+            folder,
+        };
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
+        copy(&testdata.join("shop"), &shop.repository());
+        std::fs::create_dir_all(shop.root().join("bin")).unwrap();
+        for (file, text) in [
+            ("inspect.json", INSPECTED),
+            ("check.json", CHECKED),
+            ("collected.json", COLLECTED),
+        ] {
+            shop.answers(file, text);
+        }
+        let (bin, log) = (shop.root().join("bin"), shop.root().join("log"));
+        // As the real one: it generates what the module depends on, and
+        // ends badly when its check found something.
+        let ael = format!(
+            "#!/bin/sh\necho \"ael $*\" >> {log}\nmkdir -p \"$3/.ael/.gen\"\ncase \"$*\" in\n\
+             *inspect*) cat {bin}/inspect.json ;;\n*check*) cat {bin}/check.json; exit 1 ;;\nesac\n",
+            log = log.display(),
+            bin = bin.display(),
+        );
+        // As the real one: it writes a lock where it runs, and finds
+        // what the files import from where it runs alone.
+        let kcl = format!(
+            "#!/bin/sh\necho \"kcl $* (lock $KCL_PKG_PATH)\" >> {log}\ntouch kcl.mod.lock\n\
+             test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3\n\
+             cat {bin}/collected.json\n",
+            log = log.display(),
+            bin = bin.display(),
+        );
+        program(&shop.tools.ael, &ael);
+        program(&shop.root().join("bin/kcl"), &kcl);
+        run_git(&shop.repository(), &["init", "-q"]).unwrap();
+        run_git(&shop.repository(), &["add", "-A"]).unwrap();
+        run_git(&shop.repository(), &["commit", "-qm", "the shop"]).unwrap();
+        tools::on_this_thread(Some(shop.tools.clone()));
+        shop
+    }
+
+    fn root(&self) -> &Path {
+        self.folder.path()
+    }
+
+    fn repository(&self) -> PathBuf {
+        self.root().join("directories/shop")
+    }
+
+    /// What a program answers from now on.
+    fn answers(&self, file: &str, text: &str) {
+        std::fs::write(self.root().join("bin").join(file), text).unwrap();
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let file = self.repository().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    /// The runs of the programs so far, a line each.
+    fn runs(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.root().join("log")).unwrap_or_default();
+        log.lines().map(str::to_owned).collect()
+    }
+
+    fn maps(&self) -> crate::map::Maps {
+        let kept = self.root().join("kept");
+        crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
+    }
+}
+
+#[test]
+fn the_entities_and_what_cox_inserts_are_read_together() {
+    let bundle = bundle();
+    assert_eq!(
+        bundle.components.keys().collect::<Vec<_>>(),
+        [
+            "core",
+            "handy",
+            "orders",
+            "printer_driver",
+            "printers",
+            "shop",
+            "slips",
+            "staff"
+        ]
+    );
+    let orders = &bundle.components["orders"];
+    assert_eq!(orders.parent.as_deref(), Some("core"));
+    assert_eq!(orders.owns, ["apps/core/src/orders/**"]);
+    assert_eq!(orders.implements, ["handy_api"]);
+    assert!(bundle.components["handy"].external);
+    assert_eq!(bundle.interfaces["handy_api"], "Handy to shop boundary");
+    assert_eq!(bundle.states["orders::accepted"].component, "orders");
+    assert_eq!(
+        bundle.operations["orders::place_order"].writes,
+        ["orders::accepted"]
+    );
+    let slip = &bundle.invariants["slip_printed_once"];
+    assert_eq!(slip.gaps.len(), 1);
+    assert!(
+        slip.gaps[0].starts_with("No test covers a printer"),
+        "{:?}",
+        slip.gaps
+    );
+    assert_eq!(bundle.roles.len(), 6);
+    assert_eq!(bundle.boundaries["handy_api"].to_comp.id, "orders");
+    assert_eq!(bundle.contracts[0].id, "order");
+    assert_eq!(bundle.checks.len(), 2);
+    assert_eq!(bundle.held[0].held_on, "2026-12-22");
+    assert_eq!(bundle.diagnostics[0].rule, "pin/needs-update");
+    assert_eq!(bundle.problems, [] as [&str; 0]);
+    assert_eq!(
+        bundle.outwards("orders").collect::<Vec<_>>(),
+        ["orders", "core", "shop"]
+    );
+}
+
+#[test]
+fn a_repository_that_inserts_nothing_reads_as_its_entities_alone() {
+    let bundle = Bundle::of(INSPECTED, CHECKED, None).unwrap();
+    assert_eq!(bundle.components.len(), 8);
+    assert!(bundle.roles.is_empty() && bundle.contracts.is_empty());
+}
+
+#[test]
+fn an_answer_that_does_not_read_says_which_program_gave_it() {
+    let why = Bundle::of("{", CHECKED, None).unwrap_err();
+    assert!(why[0].contains("ael inspect --all --json"), "{why:?}");
+    let why = Bundle::of(INSPECTED, CHECKED, Some("{\"other\": 1}")).unwrap_err();
+    assert!(why[0].contains("kcl run"), "{why:?}");
+}
+
+#[test]
+fn every_reference_of_what_cox_inserts_is_to_an_entity() {
+    let key = |kind: &str, id: &str| json!({ "kind": kind, "id": id });
+    let bundle = bundle_with(|inserted| {
+        inserted["c4_roles"][0]["target"] = key("component", "kitchen");
+        inserted["boundaries"][0]["target"] = key("interface", "fax");
+        inserted["boundaries"][0]["from_comp"] = key("component", "pager");
+        inserted["boundaries"][0]["to_comp"] = key("component", "tray");
+        inserted["contracts"][0]["requirement"] = key("requirement", "be_quick");
+        inserted["contracts"][0]["actors"][0]["comp"] = key("component", "cook");
+        inserted["contracts"][0]["boundaries"][1] = key("interface", "telex");
+        inserted["contracts"][0]["unverified"][0]["invariant"] = key("invariant", "no_fire");
+        inserted["checks"][0]["target"] = key("invariant", "no_flood");
+        inserted["checks"][1]["contract"] = json!("refund");
+        inserted["held"][0]["target"] = key("decision", "paper_only");
+    });
+    let named = |what: &str| {
+        let found = bundle.problems.iter().any(|problem| problem.contains(what));
+        assert!(found, "no problem names {what}: {:#?}", bundle.problems);
+    };
+    for what in [
+        "the C4Role of `kitchen` names `component.kitchen` as its target",
+        "the BoundaryProfile of `fax` names `interface.fax` as its target",
+        "names `component.pager` as its from_comp",
+        "names `component.tray` as its to_comp",
+        "the QuintContract `order` names `requirement.be_quick` as its requirement",
+        "names `component.cook` as its actors[].comp",
+        "names `interface.telex` as its boundaries[]",
+        "names `invariant.no_fire` as its unverified[].invariant",
+        "the QuintCheck of `no_flood` names `invariant.no_flood` as its target",
+        "names the contract `refund`, and no QuintContract has that id: there are order",
+        "the Held of `paper_only` names `decision.paper_only` as its target",
+    ] {
+        named(what);
+    }
+    assert_eq!(bundle.problems.len(), 11, "{:#?}", bundle.problems);
+}
+
+#[test]
+fn what_is_said_twice_and_evidence_of_nothing_a_boundary_has_are_problems() {
+    let bundle = bundle_with(|inserted| {
+        let again = inserted["c4_roles"][0].clone();
+        inserted["c4_roles"].as_array_mut().unwrap().push(again);
+        let again = inserted["contracts"][0].clone();
+        inserted["contracts"].as_array_mut().unwrap().push(again);
+        let grounds = inserted["boundaries"][0]["evidence"]["direction"].clone();
+        inserted["boundaries"][0]["evidence"]["speed"] = grounds;
+    });
+    assert_eq!(bundle.roles.len(), 6);
+    assert_eq!(bundle.contracts.len(), 1);
+    assert_eq!(bundle.problems.len(), 3, "{:#?}", bundle.problems);
+    assert!(
+        bundle
+            .problems
+            .iter()
+            .any(|problem| problem.contains("evidence of `speed`"))
+    );
+}
+
+#[test]
+fn the_top_is_the_c4_context_with_who_starts_left_and_what_is_reached_right() {
+    let map = super::map::generated(&bundle(), &[], "");
+    assert_eq!(map.top.center, "shop");
+    assert_eq!(map.top.left, ["staff", "handy"]);
+    assert_eq!(map.top.right, ["printers"]);
+    assert!(map.top.drivers.is_empty() && map.slices.is_empty() && map.types.is_empty());
+    let lines: Vec<(&str, &str, bool, Option<Effect>)> = (map.top.lines.iter())
+        .map(|line| (line.from.as_str(), line.to.as_str(), line.both, line.effect))
+        .collect();
+    // A boundary to a container deep inside is the system's at the top.
+    assert_eq!(
+        lines,
+        [
+            ("handy", "shop", true, None),
+            ("shop", "printers", false, Some(Effect::Irreversible)),
+            ("staff", "handy", false, None),
+        ]
+    );
+}
+
+#[test]
+fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
+    let map = super::map::generated(&bundle(), &[], "");
+    assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
+    let shop = &map.levels["shop"];
+    assert_eq!(shop.area, Some([0, 0, 700, 220]));
+    assert_eq!(shop.parts["core"], [60, 80]);
+    assert_eq!(shop.parts["printer_driver"], [380, 80]);
+    assert_eq!(shop.outer["staff"], Outer(Side::Left, 25));
+    assert_eq!(shop.outer["handy"], Outer(Side::Left, 135));
+    assert_eq!(shop.outer["printers"], Outer(Side::Right, 80));
+    let ends = |level: &str| -> Vec<(String, String)> {
+        let lines = map.levels[level].lines.iter();
+        lines
+            .map(|line| (line.from.clone(), line.to.clone()))
+            .collect()
+    };
+    let pair = |from: &str, to: &str| (from.to_owned(), to.to_owned());
+    // What is inside the core stands as the core where the core is closed.
+    assert_eq!(
+        ends("shop"),
+        [
+            pair("handy", "core"),
+            pair("printer_driver", "printers"),
+            pair("core", "printer_driver")
+        ]
+    );
+    let core = &map.levels["core"];
+    // What a line leaves the core for stands beside it, or the line
+    // would end nowhere.
+    assert_eq!(core.outer["handy"], Outer(Side::Left, 80));
+    assert_eq!(core.outer["printer_driver"], Outer(Side::Right, 80));
+    assert_eq!(core.outer.len(), 2);
+    assert_eq!(core.parts["orders"], [60, 80]);
+    assert_eq!(core.parts["slips"], [380, 80]);
+    // A line that leaves the level goes to what is drawn beside it.
+    assert_eq!(
+        ends("core"),
+        [
+            pair("handy", "orders"),
+            pair("orders", "slips"),
+            pair("slips", "printer_driver")
+        ]
+    );
+    assert!(core.lines[0].both);
+    assert_eq!(shop.lines[1].effect, Some(Effect::Irreversible));
+}
+
+#[test]
+fn a_node_is_drawn_as_its_role_says_in_the_place_of_what_it_is_inside_of() {
+    let map = super::map::generated(&bundle(), &[], "");
+    let node = |id: &str| &map.nodes[id];
+    assert_eq!(node("staff").kind, NodeKind::Outside);
+    assert_eq!(node("staff").icon.as_deref(), Some("person"));
+    assert_eq!(node("handy").icon.as_deref(), Some("phone"));
+    assert_eq!(node("shop").icon.as_deref(), Some("box"));
+    assert_eq!(node("core").icon.as_deref(), Some("server"));
+    assert_eq!(node("orders").kind, NodeKind::Part);
+    assert_eq!(node("orders").name, "Orders");
+    assert_eq!(node("core").code.as_deref(), Some("bun_container"));
+    assert_eq!(
+        node("orders").code.as_deref(),
+        Some("apps/core/src/orders/**")
+    );
+    // The orders are in the core, which is in the shop, which says where.
+    assert_eq!(node("orders").place.as_deref(), Some("device"));
+    assert_eq!(node("printer_driver").place.as_deref(), Some("printer_box"));
+    assert_eq!(node("staff").place, None);
+    let places: Vec<(&str, &str)> = (map.places.iter())
+        .map(|(id, place)| (id.as_str(), place.name.as_str()))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("device", "Store device"),
+            ("floor", "Shop floor"),
+            ("kitchen", "Kitchen"),
+            ("printer_box", "Printer box"),
+        ]
+    );
+}
+
+#[test]
+fn a_file_is_of_the_component_whose_glob_says_the_most_of_its_path() {
+    let files = [
+        "apps/core/src/orders/rules.ts",
+        "apps/core/src/slips/queue.ts",
+        "apps/core/src/entry.ts",
+        "apps/printer/src/driver.ts",
+        "specs/quint/order/verify.qnt",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let map = super::map::generated(&bundle(), &files, "directories/shop/");
+    let owner = |file: &str| map.files.get(file).map(String::as_str);
+    assert_eq!(
+        owner("directories/shop/apps/core/src/orders/rules.ts"),
+        Some("orders")
+    );
+    assert_eq!(
+        owner("directories/shop/apps/core/src/slips/queue.ts"),
+        Some("slips")
+    );
+    assert_eq!(
+        owner("directories/shop/apps/core/src/entry.ts"),
+        Some("core")
+    );
+    assert_eq!(
+        owner("directories/shop/apps/printer/src/driver.ts"),
+        Some("printer_driver")
+    );
+    assert_eq!(owner("directories/shop/specs/quint/order/verify.qnt"), None);
+}
+
+#[test]
+fn the_states_are_told_with_who_writes_them_and_what_the_check_found_as_drift() {
+    let checked = json!({ "diagnostics": [
+        { "severity": "error", "rule": "arch/forbidden-dep", "message": "slips imports orders",
+          "entity": { "kind": "component", "id": "slips" },
+          "loc": { "file": ".ael/system.k", "line": 61 } },
+        { "severity": "warning", "rule": "pin/needs-update", "message": "run `ael pin`" },
+    ] });
+    let bundle = Bundle::of(INSPECTED, &checked.to_string(), Some(COLLECTED)).unwrap();
+    let map = super::map::generated(&bundle, &[], "directories/shop/");
+    assert_eq!(map.states.len(), 1);
+    assert_eq!(map.states[0].id, "orders::accepted");
+    assert_eq!(map.states[0].name, "Accepted orders");
+    assert_eq!(map.states[0].node, "orders");
+    assert_eq!(map.states[0].writers[0].node, "orders");
+    assert!(map.states[0].writers[0].listed);
+    assert_eq!(map.drift.len(), 2);
+    assert_eq!(map.drift[0].kind, DriftKind::Spec);
+    assert_eq!(map.drift[0].id, "spec:arch/forbidden-dep:component.slips");
+    assert_eq!(map.drift[0].nodes, ["slips"]);
+    assert_eq!(
+        map.drift[0].text,
+        "arch/forbidden-dep (error): slips imports orders"
+    );
+    assert_eq!(map.drift[0].at[0].file, "directories/shop/.ael/system.k");
+    assert_eq!(map.drift[0].at[0].line, 61);
+    assert_eq!(map.drift[1].nodes, [] as [&str; 0]);
+}
+
+#[test]
+fn a_map_is_the_same_each_time_it_is_drawn() {
+    let (one, other) = (bundle(), bundle());
+    let files = vec!["apps/core/src/entry.ts".to_owned()];
+    let draw = |bundle: &Bundle| {
+        serde_json::to_string(&super::map::generated(bundle, &files, "")).unwrap()
+    };
+    assert_eq!(draw(&one), draw(&other));
+}
+
+#[test]
+fn a_repository_with_no_roles_is_drawn_from_its_components_alone() {
+    let map = super::map::generated(&Bundle::of(INSPECTED, CHECKED, None).unwrap(), &[], "");
+    assert_eq!(map.top.center, "shop");
+    // Every external is a system with no role to say who is a person;
+    // with no boundary, the lines are those `uses` says.
+    assert_eq!(map.top.left, ["handy", "staff"]);
+    assert_eq!(map.top.right, ["printers"]);
+    assert_eq!(map.nodes["staff"].icon.as_deref(), Some("globe"));
+    let core: Vec<(&str, &str)> = (map.levels["core"].lines.iter())
+        .map(|line| (line.from.as_str(), line.to.as_str()))
+        .collect();
+    assert_eq!(
+        core,
+        [
+            ("handy", "orders"),
+            ("orders", "slips"),
+            ("slips", "printer_driver")
+        ]
+    );
+}
+
+#[test]
+fn a_contract_is_written_as_cox_reads_one_in_the_folder_of_its_specification() {
+    let bundle = bundle();
+    let written = written(&bundle);
+    assert_eq!(written.id, "order");
+    assert_eq!(written.folder, "specs/quint/order");
+    let said = said(&written);
+    assert_eq!(said["title"], "An order reaches the kitchen once");
+    assert_eq!(said["map"], "ael");
+    assert_eq!(said["model"]["file"], "verify.qnt");
+    assert_eq!(said["model"]["main"], "VerifyOrder");
+    assert_eq!(said["model"]["checker"], "tlc");
+    assert_eq!(
+        said["invariants"],
+        json!([
+            { "id": "no_duplicate_order",
+              "says": "The orders the shop accepts never outnumber the orders staff tried to send." },
+            { "id": "slip_printed_once",
+              "says": "The slips the kitchen printers put on paper never outnumber the orders the shop accepted." },
+        ])
+    );
+    assert_eq!(
+        said["model"]["properties"],
+        json!({ "no_duplicate_order": "noDuplicateOrderHolds", "slip_printed_once": "slipPrintedOnceHolds" })
+    );
+    assert_eq!(
+        said["model"]["reaches"]["no_duplicate_order"],
+        json!([{ "val": "orderAccepted", "scene": "VerifyOrder" }])
+    );
+    assert_eq!(
+        said["see"],
+        json!([{ "node": "handy" }, { "node": "shop" }, { "node": "printers" }])
+    );
+    // Of the components its invariants are about, those of the code.
+    assert_eq!(
+        said["paths"],
+        json!([
+            "apps/core/src/orders",
+            "apps/core/src/slips",
+            "apps/printer/src"
+        ])
+    );
+    // What `ael check` found of nothing of the contract is not its note.
+    assert_eq!(written.notes, [] as [&str; 0]);
+    // All that reads a contract reads it.
+    let table = crate::contract::read_declared(&written.text).unwrap();
+    assert_eq!(table, ["no_duplicate_order", "slip_printed_once"]);
+}
+
+#[test]
+fn an_actor_is_told_by_the_contract_then_its_role_then_its_component() {
+    let bundle = bundle_with(|inserted| {
+        let handy = &mut inserted["contracts"][0]["actors"][0];
+        handy["module"] = json!("HandyInOrder");
+        handy["note"] = json!("As this contract sees the handy.");
+    });
+    let said = said(&written(&bundle));
+    let actors = said["model"]["actors"].as_array().unwrap();
+    assert_eq!(actors.len(), 3);
+    assert_eq!(
+        actors[0],
+        json!({
+            "id": "handy", "name": "Handy", "module": "HandyInOrder", "map": "handy",
+            "role": "outside",
+            "observes": [{ "name": "handyWishes", "var": "wished",
+                           "says": "How many orders staff tried to send." }],
+            "note": "As this contract sees the handy.",
+        })
+    );
+    // The contract says nothing of the shop but a note: the rest is its role's.
+    assert_eq!(actors[1]["role"], "system");
+    assert_eq!(actors[1]["module"], "VerifyOrder");
+    assert_eq!(actors[1]["states"][0]["var"], "accepted");
+    assert_eq!(
+        actors[1]["note"],
+        "The whole shop is one actor of this contract."
+    );
+    assert_eq!(
+        actors[2],
+        json!({ "id": "printers", "name": "Kitchen printers", "map": "printers", "role": "outside" })
+    );
+    let person = bundle_with(|inserted| {
+        inserted["contracts"][0]["actors"][0]["comp"]["id"] = json!("staff");
+    });
+    assert_eq!(
+        self::said(&written(&person))["model"]["actors"][0]["role"],
+        "person"
+    );
+}
+
+#[test]
+fn a_boundary_and_an_action_are_told_of_the_actors_their_ends_are_inside_of() {
+    let said = said(&written(&bundle()));
+    let boundaries = said["model"]["boundaries"].as_array().unwrap();
+    // `handy_api` ends at the orders, inside the core, inside the shop.
+    assert_eq!(boundaries[0]["id"], "handy_api");
+    assert_eq!(boundaries[0]["from"], "handy");
+    assert_eq!(boundaries[0]["to"], "shop");
+    assert_eq!(boundaries[0]["map"], json!(["handy", "shop"]));
+    assert_eq!(boundaries[0]["direction"], "both");
+    assert_eq!(boundaries[0]["sync"], "sync");
+    assert_eq!(boundaries[0]["protocol"], "HTTP on the store network");
+    assert_eq!(
+        boundaries[0]["evidence"]["direction"]["basis"],
+        "POST /orders"
+    );
+    assert_eq!(boundaries[0]["faults"][0]["id"], "drop_answer");
+    assert_eq!(boundaries[1]["map"], json!(["shop", "printers"]));
+    assert_eq!(boundaries[1]["irreversible"], true);
+    assert_eq!(
+        said["model"]["actions"],
+        json!({
+            // Of the boundary, which the action is then of.
+            "handySends": { "from": "handy", "to": "shop", "role": "external",
+                            "label": "Send order", "boundary": "handy_api" },
+            "answerLost": { "from": "shop", "to": "handy", "role": "fault", "reply": true,
+                            "lost": true, "fault": "drop_answer", "boundary": "handy_api" },
+            // Of the contract.
+            "shopAccepts": { "from": "shop", "role": "system", "label": "Accept order" },
+            "printerPrints": { "from": "shop", "to": "printers", "role": "system",
+                               "boundary": "printer_poll" },
+        })
+    );
+}
+
+#[test]
+fn the_contract_says_an_action_in_place_of_what_a_boundary_says_of_it() {
+    let bundle = bundle_with(|inserted| {
+        inserted["contracts"][0]["actions"]["handySends"] = json!({ "from": "handy", "to": "core", "label": "Send it", "reply": false, "lost": false });
+    });
+    let said = said(&written(&bundle));
+    assert_eq!(
+        said["model"]["actions"]["handySends"],
+        json!({ "from": "handy", "to": "shop", "label": "Send it" })
+    );
+}
+
+#[test]
+fn the_pairs_and_what_is_not_verified_are_told_of_the_model() {
+    let said = said(&written(&bundle()));
+    assert_eq!(
+        said["model"]["pairs"][0]["links"][0]["quint"],
+        json!([{ "in": "shopAccepts", "has": "accepted < wished" }])
+    );
+    assert_eq!(
+        said["model"]["pairs"][0]["links"][0]["role"],
+        "precondition"
+    );
+    assert_eq!(
+        said["model"]["pairs"][0]["links"][0]["code"][0]["code"],
+        "apps/core/src/orders/rules.ts"
+    );
+    // What the binding of an invariant says is not tested, then what
+    // the contract says is not verified.
+    assert_eq!(
+        said["model"]["unverified"],
+        json!([
+            { "property": "slip_printed_once",
+              "says": "No test covers a printer that prints a slip and loses power before the driver hears of it." },
+            { "property": "no_duplicate_order", "says": "The model has two orders at most.", "gap_id": "G1" },
+        ])
+    );
+    let bare = bundle_with(|inserted| {
+        inserted["contracts"][0]["pairs"][0]["links"][0]["quint"] = json!([{ "has": "accepted" }]);
+    });
+    let bare = self::said(&written(&bare));
+    assert_eq!(
+        bare["model"]["pairs"][0]["links"][0]["quint"],
+        json!(["accepted"])
+    );
+}
+
+#[test]
+fn what_a_contract_names_that_is_not_there_is_noted_and_the_rest_is_read() {
+    let checked = json!({ "diagnostics": [
+        { "severity": "error", "rule": "arch/invariant-coverage", "message": "not preserved",
+          "entity": { "kind": "invariant", "id": "slip_printed_once" } },
+        { "severity": "error", "rule": "arch/forbidden-dep", "message": "slips imports orders",
+          "entity": { "kind": "component", "id": "slips" } },
+        { "severity": "error", "rule": "arch/other", "message": "of the staff",
+          "entity": { "kind": "component", "id": "staff" } },
+    ] });
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    let inserted = &mut collected["cox_bundle"];
+    inserted["checks"][0]["observes"] =
+        json!(["Handy::handyWishes", "wished", "accepted", "kitchenHeat"]);
+    inserted["contracts"][0]["actions"]["staffAsks"] =
+        json!({ "from": "staff", "reply": false, "lost": false });
+    inserted["boundaries"].as_array_mut().unwrap().remove(1);
+    inserted["contracts"][0]["unverified"][0]["invariant"]["id"] = json!("slip_printed_once");
+    inserted["checks"].as_array_mut().unwrap().remove(1);
+    let bundle = Bundle::of(
+        INSPECTED,
+        &checked.to_string(),
+        Some(&collected.to_string()),
+    )
+    .unwrap();
+    let written = written(&bundle);
+    let noted = |what: &str| {
+        let found = written.notes.iter().any(|note| note.contains(what));
+        assert!(found, "no note says {what}: {:#?}", written.notes);
+    };
+    noted("observes `kitchenHeat`, which no actor or boundary of the contract `order`");
+    noted(
+        "the action `staffAsks` names `staff`, which is no actor of the contract `order` and inside none, and is left out",
+    );
+    noted("names the boundary `printer_poll`, which has no BoundaryProfile");
+    noted("says `slip_printed_once` is not verified, and no QuintCheck of that invariant");
+    // Of the shop's own, by the actor it is inside of; not of the staff's.
+    noted("ael check: arch/forbidden-dep (error): slips imports orders");
+    assert_eq!(written.notes.len(), 5, "{:#?}", written.notes);
+    crate::contract::read_declared(&written.text).unwrap();
+    let said = said(&written);
+    assert_eq!(said["model"]["boundaries"].as_array().unwrap().len(), 1);
+    assert_eq!(said["model"]["actions"]["staffAsks"], Value::Null);
+    assert_eq!(said["invariants"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_contract_whose_file_is_in_no_folder_is_not_written() {
+    let bundle = bundle_with(|inserted| inserted["contracts"][0]["file"] = json!("verify.qnt"));
+    let (id, why) = super::contract::written(&bundle).remove(0).unwrap_err();
+    assert_eq!(id, "order");
+    assert!(why[0].contains("is in no folder"), "{why:?}");
+}
+
+#[test]
+fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
+    let shop = Shop::new();
+    let repository = shop.repository();
+    assert!(read::is_backed(&repository));
+    assert!(!read::is_backed(shop.root()));
+    let first = read::read(&repository);
+    assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
+    let runs = shop.runs();
+    assert_eq!(runs.len(), 3, "{runs:#?}");
+    let root = repository.display();
+    assert_eq!(
+        runs[0],
+        format!("ael --no-daemon --root {root} inspect --all --json")
+    );
+    assert_eq!(
+        runs[1],
+        format!("ael --no-daemon --root {root} check --json")
+    );
+    // The schemas are imported, and never given.
+    let home = shop.root().join("kcl-home/packages");
+    assert_eq!(
+        runs[2],
+        format!(
+            "kcl run cox/order.k system.k _cox_collect.k --format json --disable_none (lock {})",
+            home.display()
+        )
+    );
+    // A page that asks again and again runs nothing.
+    for _ in 0..5 {
+        assert_eq!(read::read(&repository).stamp, first.stamp);
+    }
+    assert_eq!(shop.runs().len(), 3);
+    // Code is no part of `.ael/`.
+    shop.write("apps/core/src/entry.ts", "export const entry = 'core 2';\n");
+    read::read(&repository);
+    assert_eq!(shop.runs().len(), 3);
+    shop.write(".ael/cox/order.k", "import ext.cox\n# Nothing more.\n");
+    let again = read::read(&repository);
+    assert_ne!(again.stamp, first.stamp);
+    assert_eq!(shop.runs().len(), 6);
+}
+
+#[test]
+fn reading_leaves_nothing_in_the_ael_folder_but_what_ael_generates() {
+    let shop = Shop::new();
+    let ael = shop.repository().join(".ael");
+    read::read(&shop.repository()).bundle.as_ref().unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(&ael)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    // `kcl` wrote its lock where it ran, which is gone with the folder.
+    assert_eq!(
+        left,
+        [".gen", ".gitignore", "cox", "ext", "kcl.mod", "system.k"]
+    );
+    assert_eq!(
+        run_git(&shop.repository(), &["status", "--porcelain"]).unwrap(),
+        ""
+    );
+    let temporary: Vec<_> = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name().into_string().unwrap_or_default();
+            name.starts_with(&format!("cox-ael-{}-", std::process::id()))
+                && entry.path().join("kcl.mod.lock").exists()
+        })
+        .collect();
+    assert!(temporary.is_empty(), "{temporary:?}");
+}
+
+#[test]
+fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
+    let shop = Shop::new();
+    program(
+        &shop.root().join("bin/kcl"),
+        "#!/bin/sh\necho 'error[E2F04]: CannotFindModule' >&2\nexit 1\n",
+    );
+    let read = read::read(&shop.repository());
+    let why = read.bundle.as_ref().unwrap_err();
+    assert!(
+        why[0].starts_with("`kcl run` answered nothing: error[E2F04]"),
+        "{why:?}"
+    );
+    // It stands until `.ael/` changes: the page does not run it again.
+    read::read(&shop.repository());
+    assert_eq!(shop.runs().len(), 2);
+    let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
+    assert_eq!(told.state, crate::map::State::Invalid);
+    assert_eq!(&told.problems, why);
+    let crate::contract::Contracts::Listed(listing) = crate::contract::listed(shop.root(), None)
+    else {
+        panic!("not listed");
+    };
+    assert_eq!(listing.contracts.len(), 1);
+    assert_eq!(listing.contracts[0].name, "shop/ael");
+    let crate::contract::Glance::Invalid { first, .. } = &listing.contracts[0].glance else {
+        panic!("{:?}", listing.contracts[0].glance);
+    };
+    assert_eq!(first, &why[0]);
+}
+
+#[test]
+fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() {
+    let shop = Shop::new();
+    std::fs::create_dir_all(shop.root().join("maps")).unwrap();
+    let own = r#"{ "nodes": { "app": { "name": "App" } }, "top": { "center": "app" } }"#;
+    std::fs::write(shop.root().join("maps/use.json"), own).unwrap();
+    let names: Vec<String> = (crate::map::list(shop.root()).into_iter())
+        .map(|named| named.name)
+        .collect();
+    assert_eq!(names, ["use", "shop/ael"]);
+    shop.write(
+        "apps/core/src/orders/rules.ts",
+        "export const changed = 1;\n\n",
+    );
+    let maps = shop.maps();
+    let told = maps.told(shop.root(), Some("shop/ael"), false);
+    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.problems, [] as [&str; 0]);
+    assert_eq!(told.indexes.len(), 0);
+    assert_eq!(told.file, Some(shop.root().join("directories/shop/.ael")));
+    let map = told.map.as_ref().unwrap();
+    assert_eq!(map.top.center, "shop");
+    assert_eq!(
+        map.files["directories/shop/apps/core/src/orders/rules.ts"],
+        "orders"
+    );
+    // What changed in a file falls on its box, and on those around it.
+    for node in ["orders", "core", "shop"] {
+        assert_eq!(told.changed[node].files, 1, "{node}: {:?}", told.changed);
+    }
+    assert!(!told.changed.contains_key("slips"));
+    // The project's own map is told as before.
+    let own = maps.told(shop.root(), None, false);
+    assert_eq!(own.name.as_deref(), Some("use"));
+    assert_eq!(own.map.as_ref().unwrap().top.center, "app");
+    // A chat that works in the repository names its map without it.
+    let near = maps.told(&shop.repository(), Some("ael"), false);
+    assert_eq!(near.file, Some(shop.repository().join(".ael")));
+    assert_eq!(near.state, crate::map::State::Ready);
+}
+
+#[test]
+fn a_contract_of_an_ael_repository_is_listed_told_and_bound_as_any_other() {
+    let shop = Shop::new();
+    let root = shop.root();
+    let project = crate::named::Project::of(root);
+    assert_eq!(crate::contract::names(&project), ["shop/order"]);
+    let crate::contract::Contracts::Listed(listing) = crate::contract::listed(root, None) else {
+        panic!("not listed");
+    };
+    assert_eq!(listing.contracts[0].name, "shop/order");
+    assert_eq!(listing.contracts[0].file, "directories/shop/.ael");
+    let crate::contract::Glance::Reads { title, .. } = &listing.contracts[0].glance else {
+        panic!("{:?}", listing.contracts[0].glance);
+    };
+    assert_eq!(title, "An order reaches the kitchen once");
+    // The page is told the list again only once something changed.
+    let crate::contract::Contracts::Same { .. } = crate::contract::listed(root, Some(&listing.tag))
+    else {
+        panic!("told again");
+    };
+
+    let told = crate::contract::told(root, "shop/order", None).told;
+    let crate::contract::Told::Drawn {
+        file,
+        contract,
+        tag,
+        ..
+    } = &told
+    else {
+        panic!("{told:?}");
+    };
+    assert_eq!(file, "directories/shop/.ael");
+    let drawn = serde_json::to_value(contract).unwrap();
+    assert_eq!(drawn["title"], "An order reaches the kitchen once");
+    let model = &drawn["model"];
+    assert_eq!(model["main"], "VerifyOrder");
+    assert_eq!(model["files"][0]["name"], "verify.qnt");
+    let actors: Vec<&str> = (model["actors"].as_array().unwrap().iter())
+        .map(|actor| actor["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(actors, ["handy", "shop", "printers"]);
+    assert_eq!(model["boundaries"][0]["map"], json!(["handy", "shop"]));
+    let properties: Vec<&str> = (model["properties"].as_array().unwrap().iter())
+        .map(|property| property["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(properties, ["no_duplicate_order", "slip_printed_once"]);
+    assert_eq!(model["properties"][0]["val"], "noDuplicateOrderHolds");
+    let crate::contract::Told::Same { .. } =
+        crate::contract::told(root, "shop/order", Some(tag)).told
+    else {
+        panic!("told again");
+    };
+
+    let of_model = crate::contract::of_model(&project, "order", Some("shop")).unwrap();
+    assert_eq!(of_model.name, "shop/order");
+    assert_eq!(
+        of_model.home.folder(),
+        shop.repository().join("specs/quint/order")
+    );
+    assert_eq!(
+        of_model.home.model(),
+        shop.repository().join("specs/quint/order/model")
+    );
+    assert_eq!(of_model.said.main, "VerifyOrder");
+    assert_eq!(of_model.files.unwrap().all[0].0, "verify.qnt");
+    let bound = crate::contract::bound(&project, "shop/order", None).unwrap();
+    assert_eq!(
+        bound.invariants(),
+        ["no_duplicate_order", "slip_printed_once"]
+    );
+    assert_eq!(bound.file, "directories/shop/.ael");
+    assert_eq!(
+        bound.evidence_file,
+        "directories/shop/specs/quint/order/evidence.json"
+    );
+    let (_, unpaired) = crate::contract::unpaired(root, "shop/order").unwrap();
+    assert!(unpaired.map.is_empty(), "{:?}", unpaired.map);
+
+    // The runs of its model are kept beside its specification.
+    let shelves = crate::shelf::Shelf::of(&project.places[1]);
+    let model = shelves
+        .iter()
+        .find(|shelf| shelf.holds == crate::shelf::Holds::Model("order".to_owned()));
+    assert_eq!(
+        model.unwrap().folder(),
+        shop.repository().join("specs/quint/order/model")
+    );
+    assert_eq!(model.unwrap().home(), Some(of_model.home));
+    assert_eq!(shop.runs().len(), 3);
+}
+
+#[test]
+fn what_a_contract_points_at_is_named_as_the_ael_map_names_it() {
+    let shop = Shop::new();
+    let atlas = Atlas::of(shop.root(), Some("ael"), Some("shop"), &shop.repository());
+    assert_eq!(atlas.node("orders"), Some("Orders"));
+    let link = atlas.link(&Ref::Node("orders".to_owned()));
+    assert_eq!(link.text, "Orders");
+    assert_eq!(
+        link.href.as_deref(),
+        Some("cox://map/#shop%2Fael:shop/core/orders")
+    );
+    let between = atlas.link(&Ref::Line(["handy".to_owned(), "shop".to_owned()]));
+    assert_eq!(between.text, "Handy → Shop");
+    assert!(!between.missing);
+    assert_eq!(
+        atlas.link(&Ref::State("orders::accepted".to_owned())).text,
+        "Accepted orders"
+    );
+    assert_eq!(
+        atlas.link(&Ref::Place("kitchen".to_owned())).text,
+        "Kitchen"
+    );
+    assert!(atlas.has_place("device"));
+    assert!(atlas.link(&Ref::Node("oven".to_owned())).missing);
+    // It has no vocabulary whose text the writers of its states are kept by.
+    assert_eq!(atlas.map(), None);
+}
+
+#[test]
+fn a_chat_in_a_worktree_is_told_what_its_worktree_says() {
+    let shop = Shop::new();
+    let worktree = shop.root().join("worktrees/shop/feature");
+    std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+    let at = worktree.to_str().unwrap();
+    run_git(
+        &shop.repository(),
+        &["worktree", "add", "-q", "-b", "feature", at],
+    )
+    .unwrap();
+    // Only the worktree has what `.ael/` tells; its checkout has none.
+    run_git(&shop.repository(), &["rm", "-rq", ".ael"]).unwrap();
+    run_git(&shop.repository(), &["commit", "-qm", "no ael"]).unwrap();
+    let _ = std::fs::remove_dir_all(shop.repository().join(".ael"));
+    assert_eq!(crate::map::list(shop.root()).len(), 0);
+    let names: Vec<String> = (crate::map::list(&worktree).into_iter())
+        .map(|named| named.name)
+        .collect();
+    assert_eq!(names, ["shop/ael"]);
+    let told = shop.maps().told(&worktree, Some("ael"), false);
+    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.file, Some(worktree.join(".ael")));
+    let project = crate::named::Project::of(&worktree);
+    assert_eq!(crate::contract::names(&project), ["shop/order"]);
+    let of_model = crate::contract::of_model(&project, "order", Some("shop")).unwrap();
+    assert_eq!(of_model.home.folder(), worktree.join("specs/quint/order"));
+}
+
+#[test]
+fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
+    let folder = TempDir::new();
+    let project = crate::named::Project::of(folder.path());
+    assert_eq!(crate::contract::names(&project), [] as [&str; 0]);
+    assert_eq!(crate::map::list(folder.path()).len(), 0);
+    assert_eq!(super::homes(folder.path()), []);
+    let home = crate::shelf::Home::kept(folder.path(), "order");
+    assert_eq!(home.folder(), folder.path().join("contracts/order"));
+    assert_eq!(
+        home.contract(),
+        folder.path().join("contracts/order/contract.json")
+    );
+    assert_eq!(home.local(), "contracts/order/contract.json");
+    assert_eq!(home.model(), folder.path().join("contracts/order/model"));
+    let declared = crate::shelf::Home {
+        at: Some("specs/quint/order".to_owned()),
+        ..home
+    };
+    assert_eq!(declared.folder(), folder.path().join("specs/quint/order"));
+    assert_eq!(declared.contract(), folder.path().join(".ael"));
+    assert_eq!(declared.local(), ".ael");
+    assert_eq!(
+        declared.evidence(),
+        folder.path().join("specs/quint/order/evidence.json")
+    );
+    assert_eq!(
+        declared.runs(),
+        folder.path().join("specs/quint/order/runs")
+    );
+}
+
+/// Reads the shop with the real `ael` and `kcl`, named in `COX_AEL_BIN`
+/// and `COX_KCL_BIN`, and holds what they answer against what is kept in
+/// `testdata`: run it when either is given a new version.
+#[test]
+#[ignore = "runs the real ael and kcl"]
+fn the_real_programs_read_the_shop() {
+    let shop = Shop::new();
+    let named = |variable: &str| PathBuf::from(std::env::var_os(variable).unwrap());
+    let tools = Tools {
+        ael: named("COX_AEL_BIN"),
+        kcl: Some(named("COX_KCL_BIN")),
+        kcl_home: Some(shop.root().join("kcl-home")),
+    };
+    let read = read::read_with(&shop.repository(), &tools).unwrap();
+    assert_eq!(read, bundle());
+    assert_eq!(
+        run_git(&shop.repository(), &["status", "--porcelain"]).unwrap(),
+        ""
+    );
+    let check = std::process::Command::new(&tools.ael)
+        .args(["--no-daemon", "check", "--json"])
+        .current_dir(shop.repository())
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+}
+
+#[test]
+fn a_boundary_inside_one_actor_is_left_out_and_the_rest_is_read() {
+    let bundle = bundle_with(|inserted| {
+        // The shop alone: both ends of each boundary but the handy's
+        // are inside it, and the handy is no actor.
+        let actors = inserted["contracts"][0]["actors"].as_array_mut().unwrap();
+        actors.retain(|actor| actor["comp"]["id"] == "shop");
+        inserted["boundaries"][1]["from_comp"]["id"] = json!("slips");
+        inserted["boundaries"][1]["to_comp"]["id"] = json!("printer_driver");
+        inserted["contracts"][0]["actions"] = json!({});
+        inserted["contracts"][0]["pairs"] = json!([]);
+    });
+    let written = written(&bundle);
+    let noted = |what: &str| {
+        let found = written.notes.iter().any(|note| note.contains(what));
+        assert!(found, "no note says {what}: {:#?}", written.notes);
+    };
+    noted("the BoundaryProfile of `handy_api` names `handy`, which is no actor");
+    noted("names the boundary `printer_poll`, and both its ends are inside the actor `shop`");
+    crate::contract::read_declared(&written.text).unwrap();
+    let said = said(&written);
+    assert_eq!(said["model"]["boundaries"], Value::Null);
+    assert_eq!(said["model"]["actions"], Value::Null);
+}
+
+#[test]
+fn each_contract_has_a_folder_of_its_own_in_the_repository_and_a_plain_id() {
+    let why = |change: &dyn Fn(&mut Value)| -> String {
+        let bundle = bundle_with(|inserted| change(inserted));
+        let mut all = super::contract::written(&bundle);
+        all.pop().unwrap().unwrap_err().1.remove(0)
+    };
+    let twice = why(&|inserted| {
+        let mut other = inserted["contracts"][0].clone();
+        other["id"] = json!("refund");
+        other["file"] = json!("specs/quint/order/refund.qnt");
+        inserted["contracts"].as_array_mut().unwrap().push(other);
+    });
+    assert!(
+        twice.contains(
+            "`refund` has its file in `specs/quint/order`, the folder of the contract `order`"
+        ),
+        "{twice}"
+    );
+    let above = why(&|inserted| inserted["contracts"][0]["file"] = json!("../other/verify.qnt"));
+    assert!(above.contains("which is not in the repository"), "{above}");
+    let top = why(&|inserted| inserted["contracts"][0]["file"] = json!("/tmp/x/verify.qnt"));
+    assert!(top.contains("which is not in the repository"), "{top}");
+    let named = why(&|inserted| inserted["contracts"][0]["id"] = json!("order/one"));
+    assert!(
+        named.contains("the id `order/one` is not letters"),
+        "{named}"
+    );
+}
+
+#[test]
+fn a_repository_that_inserts_nothing_is_read_without_kcl() {
+    let shop = Shop::new();
+    std::fs::remove_dir_all(shop.repository().join(".ael/ext")).unwrap();
+    std::fs::remove_dir_all(shop.repository().join(".ael/cox")).unwrap();
+    std::fs::remove_file(shop.root().join("bin/kcl")).unwrap();
+    let read = read::read(&shop.repository());
+    assert_eq!(read.bundle.as_ref().unwrap().components.len(), 8);
+    assert_eq!(shop.runs().len(), 2);
+    let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
+    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(
+        crate::contract::names(&crate::named::Project::of(shop.root())),
+        [] as [&str; 0]
+    );
+}
+
+#[test]
+fn the_pages_are_told_again_once_the_ael_folder_changed() {
+    let shop = Shop::new();
+    let root = shop.root();
+    let crate::contract::Contracts::Listed(listing) = crate::contract::listed(root, None) else {
+        panic!("not listed");
+    };
+    let crate::contract::Told::Drawn { tag, .. } =
+        crate::contract::told(root, "shop/order", None).told
+    else {
+        panic!("not drawn");
+    };
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    collected["cox_bundle"]["contracts"][0]["title"] = json!("An order is printed once");
+    shop.answers("collected.json", &collected.to_string());
+    shop.write(".ael/cox/order.k", "import ext.cox\n# Another title.\n");
+    let crate::contract::Contracts::Listed(again) =
+        crate::contract::listed(root, Some(&listing.tag))
+    else {
+        panic!("the list is told as it was");
+    };
+    let crate::contract::Glance::Reads { title, .. } = &again.contracts[0].glance else {
+        panic!("{:?}", again.contracts[0].glance);
+    };
+    assert_eq!(title, "An order is printed once");
+    let told = crate::contract::told(root, "shop/order", Some(&tag)).told;
+    assert!(
+        matches!(told, crate::contract::Told::Drawn { .. }),
+        "{told:?}"
+    );
+    // And once its evidence did.
+    shop.write("specs/quint/order/evidence.json", "{ \"records\": [] }");
+    let listed = crate::contract::listed(root, Some(&again.tag));
+    assert!(matches!(listed, crate::contract::Contracts::Listed(_)));
+}
+
+#[test]
+fn a_contract_kept_in_contracts_is_the_one_read_by_the_name_of_both() {
+    let shop = Shop::new();
+    let kept = r#"{ "title": "Kept", "invariants": [{ "id": "one", "says": "One." }] }"#;
+    shop.write("contracts/order/contract.json", kept);
+    let crate::contract::Contracts::Listed(listing) = crate::contract::listed(shop.root(), None)
+    else {
+        panic!("not listed");
+    };
+    assert_eq!(listing.contracts.len(), 2);
+    let crate::contract::Glance::Reads { title, .. } = &listing.contracts[0].glance else {
+        panic!("{:?}", listing.contracts[0].glance);
+    };
+    assert_eq!(title, "Kept");
+    let crate::contract::Glance::Invalid { first, .. } = &listing.contracts[1].glance else {
+        panic!("{:?}", listing.contracts[1].glance);
+    };
+    assert!(
+        first.contains("has the id of the contract in `contracts/order`"),
+        "{first}"
+    );
+}
+
+#[test]
+fn evidence_of_a_declared_contract_stands_while_its_code_does() {
+    let shop = Shop::new();
+    let head = run_git(&shop.repository(), &["rev-parse", "HEAD"]).unwrap();
+    let records = json!({ "records": [
+        { "for": "no_duplicate_order", "verdict": "conformant", "commit": head.trim(), "test": "a" }
+    ] });
+    shop.write("specs/quint/order/evidence.json", &records.to_string());
+    run_git(&shop.repository(), &["add", "-A"]).unwrap();
+    run_git(&shop.repository(), &["commit", "-qm", "evidence"]).unwrap();
+    let fresh = || {
+        let told = crate::contract::told(shop.root(), "shop/order", None).told;
+        let crate::contract::Told::Drawn { contract, .. } = told else {
+            panic!("not drawn");
+        };
+        let drawn = serde_json::to_value(&contract).unwrap();
+        drawn["invariants"][0]["records"][0]["fresh"].clone()
+    };
+    assert_eq!(fresh(), json!({ "is": "fresh" }));
+    // Its text is of no commit: only the code it watches makes it stale.
+    shop.write(
+        "apps/core/src/orders/rules.ts",
+        "export const changed = 2;\n",
+    );
+    assert_eq!(fresh()["is"], "stale");
+    // A check of a trace keeps the hash of the text it was judged by.
+    let project = crate::named::Project::of(shop.root());
+    let bound = crate::contract::bound(&project, "shop/order", None).unwrap();
+    let now = crate::contract::hash_named(&project, "order", Some("shop")).unwrap();
+    assert_eq!(now, (Some(bound.sha256.clone()), "shop/order".to_owned()));
+    assert_eq!(
+        crate::contract::hash_of(&project, &bound.home),
+        Some(bound.sha256)
+    );
+}

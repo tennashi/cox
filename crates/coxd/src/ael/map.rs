@@ -1,0 +1,465 @@
+//! The C4 map of an AEL repository: its components as nodes, those with
+//! components inside them as levels, placed by [`super::layout`], and
+//! the lines its boundaries and its `uses` say, each drawn on every
+//! level between what stands there for its two ends. It is made of what
+//! `.ael/` says alone, with no index of the code: it has no types, and
+//! tells no driver's slice.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+
+use cox_editor::map::generated::{
+    Allowed, By, Drift, DriftKind, Generated, Level, Line, Node, NodeKind, Site, State, Top, Writer,
+};
+use cox_editor::map::vocabulary::{Effect, Outer, Place, Side};
+use globset::{GlobBuilder, GlobMatcher};
+
+use super::layout;
+use super::read::{Bundle, C4Kind};
+use crate::contract::model::Direction;
+
+/// A line as `.ael/` says it, between two components.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Said<'b> {
+    from: &'b str,
+    to: &'b str,
+    both: bool,
+    irreversible: bool,
+}
+
+impl Bundle {
+    /// What the component `id` is in C4's words: what its role says, or
+    /// else what its place among the components makes it.
+    pub(crate) fn c4(&self, id: &str) -> C4Kind {
+        if let Some(role) = self.roles.get(id) {
+            return role.role;
+        }
+        match self.components.get(id) {
+            Some(component) if component.external => C4Kind::External,
+            Some(component) if component.parent.is_some() => C4Kind::Container,
+            _ => C4Kind::System,
+        }
+    }
+
+    /// The lines `.ael/` says: one for each boundary, from its one end
+    /// to its other; and, of what no boundary tells, one for each `uses`
+    /// and one from each component that consumes an interface to each
+    /// that implements it.
+    fn lines(&self) -> Vec<Said<'_>> {
+        let known = |id: &str| self.components.contains_key(id);
+        let mut lines: Vec<Said<'_>> = Vec::new();
+        for boundary in self.boundaries.values() {
+            let (from, to) = (boundary.from_comp.id.as_str(), boundary.to_comp.id.as_str());
+            if known(from) && known(to) {
+                lines.push(Said {
+                    from,
+                    to,
+                    both: boundary.direction == Direction::Both,
+                    irreversible: boundary.irreversible,
+                });
+            }
+        }
+        let told = |via: &str| self.boundaries.contains_key(via);
+        for (id, component) in &self.components {
+            for (target, via) in &component.uses {
+                if known(target) && !via.iter().any(|via| told(via)) {
+                    lines.push(Said {
+                        from: id,
+                        to: target,
+                        both: false,
+                        irreversible: false,
+                    });
+                }
+            }
+        }
+        for (id, component) in &self.components {
+            for interface in component.consumes.iter().filter(|via| !told(via)) {
+                for (to, other) in &self.components {
+                    if other.implements.contains(interface) && to != id {
+                        lines.push(Said {
+                            from: id,
+                            to,
+                            both: false,
+                            irreversible: false,
+                        });
+                    }
+                }
+            }
+        }
+        lines
+    }
+
+    /// What stands for the component `id` while the levels of `open` are
+    /// open: itself, or the outermost component it is inside of that is
+    /// drawn then. None for one of `open`, which is drawn as its level.
+    fn stands<'b>(&'b self, id: &'b str, open: &BTreeSet<&str>) -> Option<&'b str> {
+        let drawn = |at: &&str| {
+            let parent = self.components.get(*at).and_then(|at| at.parent.as_deref());
+            parent
+                .is_none_or(|parent| open.contains(parent) || !self.components.contains_key(parent))
+        };
+        let stands = self.outwards(id).find(drawn)?;
+        (!open.contains(stands)).then_some(stands)
+    }
+
+    /// The lines drawn while the levels of `open` are open, of `lines`,
+    /// each once, whichever way it is said: those `counts` takes, by
+    /// what stands for their ends.
+    fn drawn(
+        &self,
+        lines: &[Said<'_>],
+        open: &BTreeSet<&str>,
+        counts: impl Fn(&str, &str) -> bool,
+    ) -> Vec<Line> {
+        let mut drawn: Vec<Line> = Vec::new();
+        for said in lines {
+            let ends = self.stands(said.from, open).zip(self.stands(said.to, open));
+            let Some((from, to)) = ends.filter(|(from, to)| from != to && counts(from, to)) else {
+                continue;
+            };
+            let effect = said.irreversible.then_some(Effect::Irreversible);
+            let same = |line: &&mut Line| {
+                (line.from == from && line.to == to) || (line.from == to && line.to == from)
+            };
+            if let Some(line) = drawn.iter_mut().find(same) {
+                // Said both ways, it is drawn both ways from the end
+                // that was said to start it first.
+                line.both |= said.both || line.from != from;
+                line.effect = line.effect.or(effect);
+                continue;
+            }
+            drawn.push(Line {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                both: said.both,
+                sides: None,
+                weak: false,
+                stops: false,
+                effect,
+                by: By::Hand,
+            });
+        }
+        drawn
+    }
+
+    /// The place the component `id` runs in, by id: its role's, or that
+    /// of the nearest component it is inside of whose role says one.
+    fn place_of(&self, id: &str) -> Option<String> {
+        self.outwards(id)
+            .find_map(|at| self.roles.get(at).and_then(place_said))
+    }
+}
+
+/// The place a role says, by id: the one it names, or one named after
+/// what it says it runs on.
+fn place_said(role: &super::read::C4Role) -> Option<String> {
+    role.place.clone().or_else(|| {
+        let runs_on = role.runs_on.as_deref()?;
+        let id: String = runs_on
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let id = id.trim_matches('_').to_owned();
+        (!id.is_empty()).then_some(id)
+    })
+}
+
+/// The icon a component of `kind` is drawn with when its role says none.
+fn icon_of(kind: C4Kind) -> &'static str {
+    match kind {
+        C4Kind::Person => "person",
+        C4Kind::System => "box",
+        C4Kind::Container => "server",
+        C4Kind::External => "globe",
+    }
+}
+
+/// The map of `bundle`, with `files` the files of its repository, each
+/// by its path from the repository's folder, and `files_from` the
+/// repository's folder from the project's, with a `/` after it, or
+/// empty.
+#[expect(clippy::too_many_lines, reason = "one map, a part after another")]
+pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> Generated {
+    let lines = bundle.lines();
+    let nothing = BTreeSet::new();
+    let roots: Vec<&str> = (bundle.components.iter())
+        .filter(|(_, component)| {
+            let parent = component.parent.as_deref();
+            parent.is_none_or(|parent| !bundle.components.contains_key(parent))
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let inside_ours = |id: &&str| !bundle.components[*id].external;
+    let center = (roots.iter().copied())
+        .find(|id| bundle.c4(id) == C4Kind::System && inside_ours(id))
+        .or_else(|| roots.iter().copied().find(inside_ours))
+        .or_else(|| roots.first().copied())
+        .unwrap_or_default();
+    let top_lines = bundle.drawn(&lines, &nothing, |_, _| true);
+    // What starts a line to the center stands left of it, with the
+    // people and with what starts a line to one that does; the rest,
+    // which the center reaches or nothing ties to it, stands right.
+    let around = roots.iter().copied().filter(|id| *id != center);
+    let (people, systems): (Vec<&str>, Vec<&str>) =
+        around.partition(|id| bundle.c4(id) == C4Kind::Person);
+    let mut before: BTreeSet<&str> = BTreeSet::from([center]);
+    loop {
+        let more: Vec<&str> = (systems.iter().copied())
+            .filter(|id| !before.contains(id))
+            .filter(|id| {
+                let mut started = top_lines.iter().filter(|line| line.from == *id);
+                started.any(|line| before.contains(line.to.as_str()))
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        before.extend(more);
+    }
+    let (inbound, right): (Vec<&str>, Vec<&str>) =
+        (systems.iter().copied()).partition(|id| before.contains(id));
+    let left: Vec<&str> = people.into_iter().chain(inbound).collect();
+
+    let mut levels = BTreeMap::new();
+    for id in bundle.components.keys() {
+        let parts: BTreeSet<&str> = bundle.inside(id).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let open: BTreeSet<&str> = bundle.outwards(id).collect();
+        let level_lines = bundle.drawn(&lines, &open, |from, to| {
+            parts.contains(from) || parts.contains(to)
+        });
+        let flows: Vec<(&str, &str)> = (level_lines.iter())
+            .map(|line| (line.from.as_str(), line.to.as_str()))
+            .collect();
+        let placed = layout::placed(&parts, &flows);
+        // Beside the system stands all that is around it. Beside a level
+        // inside it stands what its lines leave it for, or they would
+        // end nowhere: who starts one on the left, the rest on the right.
+        let (before, after): (Vec<&str>, Vec<&str>) = if id == center {
+            (left.clone(), right.clone())
+        } else {
+            let beside = |id: &str| !parts.contains(id);
+            let starts: BTreeSet<&str> = (flows.iter())
+                .filter(|(from, _)| beside(from))
+                .map(|(from, _)| *from)
+                .collect();
+            let ends: BTreeSet<&str> = (flows.iter())
+                .filter(|(_, to)| beside(to) && !starts.contains(to))
+                .map(|(_, to)| *to)
+                .collect();
+            (starts.into_iter().collect(), ends.into_iter().collect())
+        };
+        let mut outer = BTreeMap::new();
+        for (side, nodes) in [(Side::Left, &before), (Side::Right, &after)] {
+            let down = layout::beside(placed.area, nodes.len());
+            for (node, down) in nodes.iter().zip(down) {
+                outer.insert((*node).to_owned(), Outer(side, down));
+            }
+        }
+        levels.insert(
+            id.clone(),
+            Level {
+                area: Some(placed.area),
+                size: None,
+                outer,
+                at: BTreeMap::new(),
+                frames: BTreeMap::new(),
+                parts: placed.parts,
+                lines: level_lines,
+            },
+        );
+    }
+
+    let mut places: BTreeMap<String, Place> = BTreeMap::new();
+    for role in bundle.roles.values() {
+        let Some(id) = place_said(role) else {
+            continue;
+        };
+        let name = role.place_name.clone().or_else(|| role.runs_on.clone());
+        match (places.get_mut(&id), name) {
+            (None, name) => {
+                let name = name.unwrap_or_else(|| id.clone());
+                places.insert(id, Place { name });
+            }
+            // The first role that names the place says its name.
+            (Some(place), Some(name)) if place.name == id => place.name = name,
+            _ => {}
+        }
+    }
+
+    let nodes = bundle.components.iter().map(|(id, component)| {
+        let kind = bundle.c4(id);
+        let icon = bundle.roles.get(id).and_then(|role| role.icon.clone());
+        let outside = component.external || matches!(kind, C4Kind::Person | C4Kind::External);
+        let node = Node {
+            name: component.title.clone(),
+            icon: Some(icon.unwrap_or_else(|| icon_of(kind).to_owned())),
+            kind: if outside {
+                NodeKind::Outside
+            } else {
+                NodeKind::Part
+            },
+            place: bundle.place_of(id),
+            code: (component.runtime.clone()).or_else(|| component.owns.first().cloned()),
+            many: false,
+        };
+        (id.clone(), node)
+    });
+
+    let states = bundle.states.iter().map(|(id, state)| {
+        let writers = bundle.operations.values();
+        let writers = writers.filter(|operation| operation.writes.contains(id));
+        let writers: BTreeSet<&str> = writers.map(|of| of.component.as_str()).collect();
+        State {
+            id: id.clone(),
+            name: state.title.clone(),
+            node: state.component.clone(),
+            rule: None,
+            types: Vec::new(),
+            changing: Vec::new(),
+            allowed: (writers.iter())
+                .map(|writer| Allowed {
+                    node: (*writer).to_owned(),
+                    rule: None,
+                })
+                .collect(),
+            drivers: None,
+            writers: (writers.iter())
+                .map(|writer| Writer {
+                    node: (*writer).to_owned(),
+                    owner: None,
+                    listed: true,
+                    drivers: Vec::new(),
+                    sites: Vec::new(),
+                })
+                .collect(),
+        }
+    });
+
+    Generated {
+        says: bundle
+            .components
+            .get(center)
+            .map_or_else(String::new, |center| {
+                format!("{}, as `.ael/` tells it", center.title)
+            }),
+        places,
+        nodes: nodes.collect(),
+        top: Top {
+            center: center.to_owned(),
+            drivers: Vec::new(),
+            left: left.into_iter().map(str::to_owned).collect(),
+            right: right.into_iter().map(str::to_owned).collect(),
+            lines: top_lines,
+        },
+        levels,
+        types: BTreeMap::new(),
+        edges: Vec::new(),
+        drift: drift(bundle, files_from),
+        files: owners(bundle, files, files_from),
+        slices: Vec::new(),
+        states: states.collect(),
+    }
+}
+
+/// What `ael check` found wrong, as the map's drift, each on the
+/// component it is of, if it is of one.
+fn drift(bundle: &Bundle, files_from: &str) -> Vec<Drift> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let told = bundle.diagnostics.iter().map(|found| {
+        let entity = found.entity.as_ref();
+        let of = entity.map_or_else(String::new, ToString::to_string);
+        let node = entity.and_then(|entity| match entity.kind.as_str() {
+            "component" => Some(entity.id.clone()),
+            "state" => Some(bundle.states.get(&entity.id)?.component.clone()),
+            "operation" => Some(bundle.operations.get(&entity.id)?.component.clone()),
+            _ => None,
+        });
+        let id = format!("spec:{}:{of}", found.rule);
+        let nth = seen.entry(id.clone()).or_insert(0);
+        *nth += 1;
+        Drift {
+            id: if *nth > 1 { format!("{id}:{nth}") } else { id },
+            kind: DriftKind::Spec,
+            nodes: node
+                .filter(|node| bundle.components.contains_key(node))
+                .into_iter()
+                .collect(),
+            text: format!("{} ({}): {}", found.rule, found.severity, found.message),
+            count: None,
+            at: (found.loc.iter())
+                .map(|loc| Site {
+                    file: format!("{files_from}{}", loc.file),
+                    line: loc.line,
+                    within: String::new(),
+                })
+                .collect(),
+            agreed: None,
+        }
+    });
+    told.collect()
+}
+
+/// What `glob` says literally before its first wildcard.
+pub(super) fn literal(glob: &str) -> &str {
+    let wild = glob.find(['*', '?', '[', '{']).unwrap_or(glob.len());
+    &glob[..wild]
+}
+
+/// The component that owns each of `files`, of those one owns: the one
+/// whose glob says the most of the file's path literally, of the globs
+/// that take it.
+fn owners(bundle: &Bundle, files: &[String], files_from: &str) -> BTreeMap<String, String> {
+    let mut globs: Vec<(usize, &str, GlobMatcher)> = Vec::new();
+    for (id, component) in &bundle.components {
+        for glob in &component.owns {
+            let built = GlobBuilder::new(glob).literal_separator(true).build();
+            if let Ok(built) = built {
+                globs.push((literal(glob).len(), id, built.compile_matcher()));
+            }
+        }
+    }
+    // The longest first, and of two as long the one whose component's id
+    // is first.
+    globs.sort_by(|one, other| other.0.cmp(&one.0).then(one.1.cmp(other.1)));
+    let owner = |file: &String| {
+        let (_, owner, _) = globs.iter().find(|(_, _, glob)| glob.is_match(file))?;
+        Some((format!("{files_from}{file}"), (*owner).to_owned()))
+    };
+    files.iter().filter_map(owner).collect()
+}
+
+/// The files of the repository in `folder`, each by its path from it:
+/// those Git tracks, and those it would, were they added. None of a
+/// folder Git does not answer for.
+pub(crate) fn files_of(folder: &Path) -> Vec<String> {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder);
+    git.args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]);
+    let Ok(output) = git.output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let files = output.stdout.split(|byte| *byte == 0);
+    let files = files.filter(|file| !file.is_empty());
+    files
+        .map(|file| String::from_utf8_lossy(file).into_owned())
+        .collect()
+}

@@ -5,7 +5,7 @@
 //! the evidence.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::evidence::{Baseline, New};
 use super::fresh::{self, Measured, Watch};
@@ -70,15 +70,21 @@ fn file_named<'f>(all: &'f [File], name: &str, repository: Option<&str>) -> Opti
         .or_else(|| all.iter().find(|file| file.name == name))
 }
 
-/// The file of the contract a trace of a place of `repository` names
-/// `name`, if the project has one, and its name as `show_contract` takes
-/// it.
-pub(crate) fn path_named(
+/// The hash of the text, as it is now, of the contract a trace of a
+/// place of `repository` names `name`, if the project has one and it
+/// reads, and its name as `show_contract` takes it.
+pub(crate) fn hash_named(
     project: &Project,
     name: &str,
     repository: Option<&str>,
-) -> Option<(PathBuf, String)> {
-    file_named(&named(project), name, repository).map(|file| (file.path.clone(), file.name.clone()))
+) -> Option<(Option<String>, String)> {
+    file_named(&named(project), name, repository).map(|file| (file.sha256(), file.name.clone()))
+}
+
+/// The hash of the text, as it is now, of the contract of `home`.
+pub(crate) fn hash_of(project: &Project, home: &Home) -> Option<String> {
+    let all = named(project);
+    all.iter().find(|file| file.home == *home)?.sha256()
 }
 
 /// The folder of the contract a trace of a place of `repository` names
