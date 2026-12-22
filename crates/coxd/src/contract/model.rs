@@ -32,9 +32,10 @@ use self::objects::{Defined, Derived, Object};
 use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
 pub(crate) use self::said::In;
 pub use self::said::{Actor, Boundary, Checker, Move};
-use self::said::{Beside, Named, Role, Side as SideSaid, Spot, Unverified};
+use self::said::{Beside, Role, Side as SideSaid, Spot, Unverified};
 pub(crate) use self::said::{
-    Link as LinkSaid, Module, Observed, Pair as PairSaid, Place, Reach as ReachSaid, Said, Taken,
+    Link as LinkSaid, Module, Named, Observed, Pair as PairSaid, Place, Reach as ReachSaid, Said,
+    Taken,
 };
 pub use self::switches::Switched;
 pub(crate) use self::switches::{

@@ -35,7 +35,7 @@ use sha2::{Digest as _, Sha256};
 use super::contract::{self, Declared};
 use super::tools::Tools;
 use crate::contract::model::{
-    Basis, Checker, Direction, Fault, LinkRole, Move, Observes, Place, StateDecl, Sync,
+    Basis, Checker, Direction, Fault, LinkRole, Move, Observes, Place, StateDecl, Sync, Taken,
 };
 
 /// The folder of a repository that AEL keeps.
@@ -237,12 +237,34 @@ pub(crate) struct QuintLink {
     pub code: Vec<Place>,
 }
 
+/// What the code calls what a pair is of, and what kind of thing it
+/// is there, as `interface`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct CodeName {
+    pub name: String,
+    pub kind: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct QuintPair {
     pub id: String,
     pub symbols: Vec<String>,
+    pub code: Option<CodeName>,
     pub says: Option<String>,
     pub why: Option<String>,
+    #[serde(default)]
+    pub links: Vec<QuintLink>,
+}
+
+/// What the model takes for granted, with why no change of the code
+/// tells that it fails.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct QuintAssumption {
+    pub id: String,
+    pub symbols: Vec<String>,
+    pub says: Option<String>,
+    pub why: Option<String>,
+    pub state: Option<Taken>,
     #[serde(default)]
     pub links: Vec<QuintLink>,
 }
@@ -271,6 +293,8 @@ pub(crate) struct QuintContract {
     pub actions: BTreeMap<String, Move>,
     #[serde(default)]
     pub pairs: Vec<QuintPair>,
+    #[serde(default)]
+    pub assumptions: Vec<QuintAssumption>,
     #[serde(default)]
     pub unverified: Vec<QuintUnverified>,
 }

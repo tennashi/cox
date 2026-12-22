@@ -58,6 +58,7 @@ type StateKind = "persist" | "volatile" | "config" | "observed" | "outbound" | "
 type MoveRole = "system" | "external" | "fault" | "bad"
 type LinkRole = "precondition" | "result" | "stored" | "structure" | "reference" | "unguarded"
 type Checker = "tlc" | "sim"
+type AssumptionState = "unconfirmed" | "substituted"
 
 schema Evidence:
     abstract?: str
@@ -115,11 +116,24 @@ schema QuintLink:
     quint?: [QuintSpot]
     code?: [CodePlace]
 
+schema CodeName:
+    name: str
+    kind?: str
+
 schema QuintPair:
+    id: str
+    symbols: [str]
+    code?: CodeName
+    says?: str
+    why?: str
+    links?: [QuintLink]
+
+schema QuintAssumption:
     id: str
     symbols: [str]
     says?: str
     why?: str
+    state?: AssumptionState
     links?: [QuintLink]
 
 schema ContractActor:
@@ -185,6 +199,7 @@ schema QuintContract[slug: str]:
     boundaries?: [InterfaceRef]
     actions?: {str: QuintMove}
     pairs?: [QuintPair]
+    assumptions?: [QuintAssumption]
     unverified?: [QuintUnverified]
     check:
         len(id) > 0, "contract id must be non-empty"
