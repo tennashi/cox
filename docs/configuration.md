@@ -3367,6 +3367,18 @@ Quint reads `<path>.qnt` from the folder of the file that has the
 import, so write the path without `.qnt`. A file that is imported can
 import others in the same way.
 
+[`quint/wire.qnt`](../quint/wire.qnt) is a module for the wire of a
+boundary, the way out and the way back between two parties, with the
+losses that happen on it. The file in Cox's repository is the original.
+Quint has no package manager, so copy the one file into the specs of
+your repository, and import it once for each boundary, each under a name
+of its own:
+
+```quint
+import Wire(NAME = "handy") as HandyWire from "../wire"
+import Wire(NAME = "billing") as BillingWire from "../wire"
+```
+
 - **Where a file can be.** Anywhere in the project's folder. Cox refuses
   a path that leads out of it, as `../../../elsewhere`, a path from the
   root of the disk, and a link that leads out of it.
