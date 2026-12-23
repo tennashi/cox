@@ -530,11 +530,17 @@ mod tests {
         assert_eq!(name("python"), Some("pyright"));
         assert_eq!(name("typescriptreact"), Some("typescript-language-server"));
         assert_eq!(name("go"), Some("gopls"));
+        for language in ["terraform", "terraform-vars", "terraform-test"] {
+            assert_eq!(name(language), Some("terraform-ls"));
+        }
         assert_eq!(name("toml"), None);
         let rust = servers.of("rust").unwrap();
         assert_eq!(rust.command, ["rust-analyzer"]);
         assert_eq!(rust.markers, ["Cargo.toml"]);
         assert_eq!(rust.initialization_options["checkOnSave"], false);
+        let terraform = servers.of("terraform").unwrap();
+        assert_eq!(terraform.command, ["terraform-ls", "serve"]);
+        assert_eq!(terraform.markers, [".terraform", ".terraform.lock.hcl"]);
     }
 
     #[test]
@@ -590,6 +596,15 @@ mod tests {
         };
         assert_eq!(package, "golang.org/x/tools/gopls");
         assert_eq!(program, "gopls");
+        let terraform = servers.of("terraform").unwrap();
+        assert_eq!(
+            terraform.got_on("windows-x86_64"),
+            Some(Got::Go {
+                package: "github.com/hashicorp/terraform-ls",
+                version: "v0.39.1",
+                program: "terraform-ls".to_owned(),
+            })
+        );
         assert_eq!(servers.of("python").unwrap().got_on("linux-x86_64"), None);
     }
 
@@ -601,6 +616,10 @@ mod tests {
         );
         assert_eq!(filled("ra-{target}.gz", "1", "freebsd-x86_64"), None);
         assert_eq!(go_program("golang.org/x/tools/gopls"), "gopls");
+        assert_eq!(
+            go_program("github.com/hashicorp/terraform-ls"),
+            "terraform-ls"
+        );
         assert_eq!(go_program("example.com/cmd/tool/v2"), "tool");
         assert_eq!(go_program("example.com/vet"), "vet");
     }

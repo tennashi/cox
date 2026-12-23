@@ -1159,9 +1159,11 @@ more, so move them up out of it.
 
 Cox starts a language server for a code tab's language:
 `rust-analyzer`, which Cox downloads the first time it needs it,
-`gopls`, which Cox installs with `go install` the first time it needs it
-(so `go` has to be on `PATH`), or `pyright-langserver`,
-`typescript-language-server` or `clangd`, if it is on `PATH`. You name
+`gopls`, and `terraform-ls` for Terraform's files (`.tf`, `.tfvars`, and
+the `.tf*.hcl` and `.policy*.hcl` kinds), which Cox installs with `go
+install` the first time it needs them (so `go` has to be on `PATH`), or
+`pyright-langserver`, `typescript-language-server` or `clangd`, if it is
+on `PATH`. You name
 servers of your own, for every project, in `servers.json` in the
 [data folder](#the-data-folder), as the settings screen's "Language
 servers" does, and a project names its own in `servers.json` in its

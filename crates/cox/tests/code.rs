@@ -229,14 +229,26 @@ fn open_project<'a>(
     servers: &Servers,
 ) -> (Entity<Code>, &'a mut VisualTestContext) {
     fake_lsp::write_project(directory);
+    open_with_server(cx, directory, "main.rs", fake_lsp::MAIN, servers)
+}
+
+/// Opens a tab showing the file `name` in `directory`, which says `text`,
+/// asking the server of `servers` that knows it, once it is ready.
+fn open_with_server<'a>(
+    cx: &'a mut TestAppContext,
+    directory: &Path,
+    name: &str,
+    text: &str,
+    servers: &Servers,
+) -> (Entity<Code>, &'a mut VisualTestContext) {
     cx.update(cox::stage::code::bind_keys);
-    let path = directory.join("main.rs");
+    let path = directory.join(name);
     let server: Entity<LanguageServer> = cx
         .update(|cx| servers.of(directory, &path, cx))
-        .expect("the editor knows Rust's server");
+        .expect("the editor knows the file's server");
     let ready = server.clone();
-    let (code, cx) =
-        cx.add_window_view(|_, cx| Code::new(path, fake_lsp::MAIN, None, Some(server), cx));
+    let text = text.to_owned();
+    let (code, cx) = cx.add_window_view(|_, cx| Code::new(path, &text, None, Some(server), cx));
     wait_until(cx, |cx| {
         ready.read_with(cx, |server, _| server.client().is_some())
     });
@@ -308,6 +320,29 @@ fn shares_a_projects_server_between_its_files(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn shares_a_terraform_root_module_s_server_between_its_files(cx: &mut TestAppContext) {
+    let directory = scratch("terraform-shared");
+    let lab = directory.join("lab");
+    std::fs::create_dir_all(lab.join("gateway")).unwrap();
+    std::fs::write(lab.join(".terraform.lock.hcl"), "").unwrap();
+    let started = Arc::new(AtomicUsize::new(0));
+    let servers = Servers::new(fake_lsp::start(Arc::clone(&started)));
+    cx.update(|cx| {
+        let root = servers.of(&directory, &lab.join("main.tf"), cx).unwrap();
+        let module = servers
+            .of(&directory, &lab.join("gateway/main.tf"), cx)
+            .unwrap();
+        assert_eq!(root.entity_id(), module.entity_id());
+        // A module under no root module gets a server of its own.
+        let elsewhere = servers
+            .of(&directory, &directory.join("modules/net/main.tf"), cx)
+            .unwrap();
+        assert_ne!(root.entity_id(), elsewhere.entity_id());
+    });
+    assert_eq!(started.load(Ordering::Relaxed), 2);
+}
+
+#[gpui::test]
 fn a_project_says_which_server_knows_a_language(cx: &mut TestAppContext) {
     let directory = scratch("languages");
     let servers = Servers::new(fake_lsp::start(Arc::default()));
@@ -320,6 +355,10 @@ fn a_project_says_which_server_knows_a_language(cx: &mut TestAppContext) {
         // A language Cox draws no colors of has its server all the same.
         assert_eq!(name("main.go", cx).as_deref(), Some("gopls"));
         assert_eq!(name("app.py", cx).as_deref(), Some("pyright"));
+        for terraform in ["main.tf", "terraform.tfvars", "run.tftest.hcl"] {
+            assert_eq!(name(terraform, cx).as_deref(), Some("terraform-ls"));
+        }
+        assert_ne!(name("main.tf.json", cx).as_deref(), Some("terraform-ls"));
     });
     std::fs::write(
         directory.join("servers.json"),
@@ -366,6 +405,20 @@ fn shows_what_the_server_says_of_the_name_the_mouse_rests_on(cx: &mut TestAppCon
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(hover(&code, cx), None);
+}
+
+#[gpui::test]
+fn shows_what_the_server_says_in_a_file_cox_has_no_grammar_for(cx: &mut TestAppContext) {
+    let directory = scratch("hover-terraform");
+    let servers = Servers::new(fake_lsp::start(Arc::default()));
+    let text = "resource \"aws_vpc\" \"lab\" {\n  cidr_block = var.cidr\n}\n";
+    let (code, cx) = open_with_server(cx, &directory, "main.tf", text, &servers);
+
+    let cidr_block = at(&code, cx, 1, 4);
+    cx.simulate_mouse_move(cidr_block, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(400));
+    wait_until(cx, |cx| hover(&code, cx).is_some());
+    assert_eq!(hover(&code, cx).as_deref(), Some(fake_lsp::HOVER));
 }
 
 #[gpui::test]
