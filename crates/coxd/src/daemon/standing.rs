@@ -35,6 +35,9 @@
 //!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
+//! - when the human talks with it ([`Talk`]): while they do, what the
+//!   chats came to, and the reports of the chats it opened, start no turn
+//!   of it, and are held until the talk has rested for [`SETTLES`];
 //! - what it is told of what the human did in a chat directly, not
 //!   through it ([`directly`], [`direct_told`]): of each chat the last,
 //!   with the next line that goes to its agent, once, beside how the
@@ -132,6 +135,14 @@ const WHY_MOST: usize = 500;
 /// keep ending do not put the wake off; what a chat asks rings the human
 /// by itself meanwhile.
 pub(super) const GATHERS: Duration = Duration::from_mins(2);
+
+/// How long the talk between the human and the thread rests before it has
+/// settled: what the chats came to meanwhile is held until then, so that it
+/// does not cut into what they say to each other. Counted from the last
+/// the human wrote or answered, or from the end of the turn their line
+/// started, whichever is later: a pause to read a reply and write the next
+/// line is shorter.
+pub(super) const SETTLES: Duration = Duration::from_mins(3);
 
 /// The longest span of time the ruler is told the wakes of at once: twice
 /// the longest it shows.
@@ -276,6 +287,100 @@ pub(super) enum Wrote {
     Phone,
 }
 
+/// The talk between the human and the thread: when it last moved. It
+/// alone says whether the talk has settled, which every line Cox would
+/// start a turn of the thread with by itself on what the chats came to
+/// asks first. Not kept: a coxd that starts holds no talk, and tells at
+/// once what was held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Talk {
+    /// When it last moved, if it did since coxd started.
+    last: Option<Instant>,
+}
+
+impl Talk {
+    /// It moved at `now`: the human wrote to the thread or answered what
+    /// it asked them, or the turn a line of theirs started ended. It only
+    /// moves forward.
+    pub(super) fn moved(&mut self, now: Instant) {
+        self.last = Some(self.last.map_or(now, |last| last.max(now)));
+    }
+
+    /// Whether it has settled at `now`: there was none, or it rested for
+    /// [`SETTLES`] since it last moved.
+    pub(super) fn settled(self, now: Instant) -> bool {
+        self.last
+            .is_none_or(|last| now.saturating_duration_since(last) >= SETTLES)
+    }
+}
+
+/// Whether `message`, from the window or a phone, moves the human's talk
+/// with the thread, which goes by the key `thread`: a line they write to
+/// it that says something, and their answer to what it asks them. Each
+/// message is named, as in [`takes`], so that a new one is put on one side
+/// before Cox builds.
+pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
+    match message {
+        ToDaemon::Submit {
+            key,
+            text,
+            attached,
+            ..
+        } => *key == thread && entry::says_something(text, attached),
+        ToDaemon::Choose { key, .. } | ToDaemon::AnswerQuestion { key, .. } => *key == thread,
+        // What is done to the thread, or to a chat, without saying
+        // anything to its agent, and what is done to no chat.
+        ToDaemon::Shown { .. }
+        | ToDaemon::Watch { .. }
+        | ToDaemon::Stop { .. }
+        | ToDaemon::Resolve { .. }
+        | ToDaemon::Archive { .. }
+        | ToDaemon::Rename { .. }
+        | ToDaemon::Set { .. }
+        | ToDaemon::SwitchAgent { .. }
+        | ToDaemon::SetGoal { .. }
+        | ToDaemon::AnswerProposal { .. }
+        | ToDaemon::ChangeProposal { .. }
+        | ToDaemon::AnswerKeep { .. }
+        | ToDaemon::StartSketch { .. }
+        | ToDaemon::EndSketch { .. }
+        | ToDaemon::SaveToWiki { .. }
+        | ToDaemon::Float { .. }
+        | ToDaemon::Unbook { .. }
+        | ToDaemon::Habit(_)
+        | ToDaemon::Pulse { .. }
+        | ToDaemon::Open { .. }
+        | ToDaemon::NewProject
+        | ToDaemon::NewProjectAside
+        | ToDaemon::NewChat { .. }
+        | ToDaemon::StageOf { .. }
+        | ToDaemon::Tabs { .. }
+        | ToDaemon::Ran { .. }
+        | ToDaemon::Seen { .. }
+        | ToDaemon::Looked { .. }
+        | ToDaemon::Prepared { .. }
+        | ToDaemon::Home { .. }
+        | ToDaemon::UnpairPhones
+        | ToDaemon::Mcp(_)
+        | ToDaemon::RenameProject { .. }
+        | ToDaemon::SetAbout { .. }
+        | ToDaemon::CompareWith { .. }
+        | ToDaemon::ArchiveProject { .. }
+        | ToDaemon::DeleteProject { .. }
+        | ToDaemon::Sync { .. }
+        | ToDaemon::Map { .. } => false,
+    }
+}
+
+/// Whether the end of a turn of the thread that started on `opener` moves
+/// the human's talk with it: one a line of theirs started. A turn Cox
+/// started, on a wake or on the reports of the chats it opened, is not
+/// the human talking, so that what is told at a break does not hold back
+/// what comes next.
+pub(super) fn turn_talks(opener: Option<&Entry>) -> bool {
+    matches!(opener, Some(Entry::Human(_)))
+}
+
 /// The standing thread in coxd.
 pub(super) struct Standing {
     /// Its conversation and how it stands, as a chat's slot holds them.
@@ -298,6 +403,8 @@ pub(super) struct Standing {
     /// Where the human wrote their last line to it: the float may stay
     /// open in the window while they talk to it from their phone.
     wrote: Wrote,
+    /// The human's talk with it, as it last moved.
+    talk: Talk,
     /// When a schedule wakes it next, if one does.
     next: Option<Timestamp>,
     /// The wakes its agent booked that did not go yet, the one due first
@@ -906,6 +1013,7 @@ impl Standing {
             kept_unseen: unseen,
             float_open: false,
             wrote: Wrote::Window,
+            talk: Talk::default(),
             next: None,
             booked,
             told_booked: None,
@@ -947,6 +1055,18 @@ impl Standing {
     /// nothing by itself, and asks the human nothing.
     pub(super) fn wakeable(&self, now: Instant) -> bool {
         !self.slot.at_work(now) && self.slot.state != State::Asking
+    }
+
+    /// The human's talk with it moved at `now` (see [`Talk::moved`]).
+    pub(super) fn talked(&mut self, now: Instant) {
+        self.talk.moved(now);
+    }
+
+    /// Whether the human's talk with it has settled at `now`, so that Cox
+    /// starts a turn of it on what the chats came to (see
+    /// [`Talk::settled`]).
+    pub(super) fn talk_settled(&self, now: Instant) -> bool {
+        self.talk.settled(now)
     }
 
     /// What a line that goes to its agent now tells of the projects, which
@@ -2084,6 +2204,59 @@ mod tests {
         gathered.forget(2);
         assert!(!gathered.due(start + GATHERS));
         assert!(gathered.note(happened(1, What::Ended), start));
+    }
+
+    #[test]
+    fn the_talk_has_settled_once_it_rested_since_it_last_moved_and_while_there_was_none() {
+        let start = Instant::now();
+        let mut talk = Talk::default();
+        assert!(talk.settled(start), "no talk holds nothing back");
+
+        talk.moved(start);
+        assert!(!talk.settled(start));
+        assert!(!talk.settled(start + SETTLES / 2));
+        assert!(talk.settled(start + SETTLES));
+
+        // Each move counts anew, and none moves it back.
+        talk.moved(start + SETTLES / 2);
+        talk.moved(start);
+        assert!(!talk.settled(start + SETTLES));
+        assert!(talk.settled(start + SETTLES / 2 + SETTLES));
+    }
+
+    #[test]
+    fn the_human_s_line_and_answer_to_the_thread_move_the_talk_and_nothing_to_another_chat() {
+        let line = |key, text: &str| ToDaemon::Submit {
+            key,
+            text: text.to_owned(),
+            attached: Vec::new(),
+            step: None,
+        };
+        assert!(talks(&line(7, "hello"), 7));
+        assert!(!talks(&line(7, "  "), 7), "an empty line says nothing");
+        assert!(!talks(&line(8, "hello"), 7));
+        assert!(talks(&ToDaemon::Choose { key: 7, index: 0 }, 7));
+        assert!(!talks(&ToDaemon::Choose { key: 8, index: 0 }, 7));
+        let answer = |key| ToDaemon::AnswerQuestion {
+            key,
+            answer: entry::QuestionAnswer::Declined,
+        };
+        assert!(talks(&answer(7), 7));
+        assert!(!talks(&answer(8), 7));
+        assert!(!talks(&ToDaemon::Stop { key: 7 }, 7));
+        assert!(!talks(&ToDaemon::Float { open: true }, 7));
+    }
+
+    #[test]
+    fn only_the_end_of_a_turn_the_human_s_line_started_moves_the_talk() {
+        assert!(turn_talks(Some(&Entry::Human("hello".to_owned()))));
+        assert!(!turn_talks(Some(&wake())));
+        let reports = Entry::Reports(entry::Reports {
+            of: Vec::new(),
+            line: "The subagent ended its turn.".to_owned(),
+        });
+        assert!(!turn_talks(Some(&reports)));
+        assert!(!turn_talks(None));
     }
 
     #[test]

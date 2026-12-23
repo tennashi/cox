@@ -617,6 +617,7 @@ fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_st
         daemon.act(ToDaemon::Habit(keep("報告は日本語で書く。")));
         ends(&agents, 1, "Found it.");
         pump(&mut daemon, &mut heard).await;
+        talk_rested(&mut daemon);
 
         let sent = thread_prompts(&agents);
         let [line] = &sent[..] else {
@@ -637,6 +638,7 @@ fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_st
         pump(&mut daemon, &mut heard).await;
         ends(&agents, 2, "Found it.");
         pump(&mut daemon, &mut heard).await;
+        talk_rested(&mut daemon);
         let sent = thread_prompts(&agents);
         let [line] = &sent[..] else {
             panic!("the other report went: {sent:?}");
