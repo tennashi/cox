@@ -36,12 +36,13 @@ use std::time::Duration;
 use anyhow::Context as _;
 use cox_core::store::Store;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
 use super::wire::{FromDaemon, Hello, ToDaemon};
 use super::{Daemon, Internal, Spawns};
+use crate::socket::Listener;
 use crate::telemetry::{Counter, Gauge, Telemetry};
 
 /// How often coxd looks whether it was asked to stop, and whether its
@@ -219,7 +220,7 @@ fn let_go(socket: &Path, bound: Option<u64>) {
 
 /// Listens on `socket`, unless a coxd answers there already: a socket no
 /// coxd answers at was left by one that ended.
-fn listen(socket: &Path) -> anyhow::Result<UnixListener> {
+fn listen(socket: &Path) -> anyhow::Result<Listener> {
     if socket.exists() {
         anyhow::ensure!(
             std::os::unix::net::UnixStream::connect(socket).is_err(),
@@ -231,7 +232,9 @@ fn listen(socket: &Path) -> anyhow::Result<UnixListener> {
     if let Some(folder) = socket.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    UnixListener::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))
+    crate::socket::bind(socket)
+        .and_then(crate::socket::Bound::listen)
+        .with_context(|| format!("cannot listen on {}", socket.display()))
 }
 
 /// The file, beside coxd's socket, that says a coxd that measures itself
@@ -316,14 +319,14 @@ async fn schedules(internal: UnboundedSender<Internal>) {
 /// Takes each window that comes to `listener`, passing on what it says to
 /// the daemon, on `to`, once the daemon took it, as `internal` asks.
 async fn accept(
-    listener: UnixListener,
+    listener: Listener,
     to: UnboundedSender<ToDaemon>,
     internal: UnboundedSender<Internal>,
 ) {
     let mut last = 0;
     loop {
         let stream = match listener.accept().await {
-            Ok((stream, _)) => stream,
+            Ok(stream) => stream,
             Err(error) => {
                 tracing::error!("a window could not come: {error}");
                 continue;

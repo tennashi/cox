@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use tokio::net::UnixListener;
+use crate::socket::Listener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 
@@ -191,7 +191,7 @@ impl Hub {
     fn serve(&self, name: Name, remote: Remote, terms: Terms) -> Listed {
         let socket = self.sockets.join(name.as_str());
         let listener = crate::agent::mcp::listen(&socket)
-            .and_then(|listener| UnixListener::from_std(listener).map_err(anyhow::Error::from));
+            .and_then(|bound| bound.listen().map_err(anyhow::Error::from));
         let listener = match listener {
             Ok(listener) => listener,
             Err(error) => {
@@ -476,13 +476,13 @@ impl Hub {
 
 /// Relays each agent that connects to `listener` to `server`, until
 /// dropped, which drops every relay.
-async fn accept(listener: UnixListener, server: Rc<Server>, web: Web) {
+async fn accept(listener: Listener, server: Rc<Server>, web: Web) {
     let mut relays = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let stream = match accepted {
-                    Ok((stream, _)) => stream,
+                    Ok(stream) => stream,
                     Err(error) => {
                         tracing::error!(server = %server.name, "its agents cannot come: {error}");
                         return;

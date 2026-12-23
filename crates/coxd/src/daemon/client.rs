@@ -450,6 +450,10 @@ fn carry(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test plays the coxd the window comes to"
+)]
 mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::Arc;
