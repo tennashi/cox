@@ -44,6 +44,7 @@ const ANSWER_CHAT: &str = "answer_chat";
 const SHOW_CHAT: &str = "show_chat";
 const WAKE_ME: &str = "wake_me";
 const CANCEL_WAKE: &str = "cancel_wake";
+const HELD_REPORTS: &str = "held_reports";
 const RENAME_CHAT: &str = "rename_chat";
 const PROPOSE_GOAL: &str = "propose_goal";
 const PROPOSE_NAME: &str = "propose_name";
@@ -204,6 +205,7 @@ const STANDING_TOOLS: &[&str] = &[
     RESOLVE_CHAT,
     WAKE_ME,
     CANCEL_WAKE,
+    HELD_REPORTS,
     habits::KEEP_HABIT,
     habits::DROP_HABIT,
     WIKI_SEARCH,
@@ -233,6 +235,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
+            HELD_REPORTS,
             habits::KEEP_HABIT,
             habits::DROP_HABIT,
         ]
@@ -246,6 +249,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             SHOW_CHAT,
             WAKE_ME,
             CANCEL_WAKE,
+            HELD_REPORTS,
             habits::KEEP_HABIT,
             habits::DROP_HABIT,
         ]
@@ -356,6 +360,7 @@ fn all_tools() -> Value {
     show_chat_tool(),
     wake_me_tool(),
     cancel_wake_tool(),
+    held_reports_tool(),
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
@@ -1207,6 +1212,35 @@ fn cancel_wake_tool() -> Value {
     })
 }
 
+/// The tool that reads what Cox holds of the chats behind the human's
+/// talk with the standing thread, as its agent, which alone gets it,
+/// learns of it.
+fn held_reports_tool() -> Value {
+    json!(
+    {
+        "name": HELD_REPORTS,
+        "description": "Reads what Cox holds for you of the chats behind the human's talk \
+            with you, those Cox named as held with the human's line: of each chat you opened \
+            its report, and of each you did not what happened in it, whole, as Cox tells you \
+            by itself once the talk has rested. Use it when the human asks what a chat that \
+            is held came to. What it answers is taken from the queue as told, and Cox does \
+            not tell it again: tell the human what you read. Give the chats' numbers as \
+            `chats`, or leave it out for all that is held. The answer ends with the chats \
+            held still. A chat that asks the human stays in the queue until it is answered.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chats": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": "The numbers of the chats to read, as Cox named them \
+                        held; all that is held when left out.",
+                },
+            },
+        },
+    })
+}
+
 /// The tool that passes the human's answer on to what a chat asks them,
 /// as the standing thread's agent, which alone gets it, learns of it.
 fn answer_chat_tool() -> Value {
@@ -1465,6 +1499,7 @@ pub(super) async fn call(
         SHOW_CHAT => show_chat(arguments, chats).await,
         WAKE_ME => wake_me(arguments, chats).await,
         CANCEL_WAKE => cancel_wake(arguments, chats).await,
+        HELD_REPORTS => held_reports(arguments, chats).await,
         habits::KEEP_HABIT => habits::keep_habit(arguments, chats).await,
         habits::DROP_HABIT => habits::drop_habit(arguments, chats).await,
         RESOLVE_CHAT => resolve_chat(arguments, chats).await,
@@ -2029,6 +2064,40 @@ async fn cancel_wake(
     taken
         .await
         .map_err(|_| "the chat closed before the wake was taken back".to_owned())?
+}
+
+/// The chats `arguments` name to read what is held of, by their numbers:
+/// none named is all that is held.
+fn held_chats(arguments: &Value) -> Result<Option<Vec<i64>>, String> {
+    match arguments.get("chats") {
+        None | Some(Value::Null) => Ok(None),
+        Some(chats) => chats
+            .as_array()
+            .and_then(|chats| chats.iter().map(Value::as_i64).collect())
+            .map(Some)
+            .ok_or_else(|| {
+                "`chats` is a list of the chats' numbers, as Cox named them held".to_owned()
+            }),
+    }
+}
+
+/// Asks the window what Cox holds of the chats `arguments` name behind
+/// the human's talk with the standing thread, and tells the agent, which
+/// takes it as told.
+async fn held_reports(
+    arguments: &Value,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let held = held_chats(arguments)?;
+    let (answer, told) = oneshot::channel();
+    chats
+        .send(ChatRequest::HeldReports {
+            chats: held,
+            answer,
+        })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    told.await
+        .map_err(|_| "the chat closed before it read what is held".to_owned())?
 }
 
 /// Asks the window to mark the chat of the project `arguments` name
@@ -2789,6 +2858,7 @@ mod tests {
             "show_chat",
             "wake_me",
             "cancel_wake",
+            "held_reports",
             "resolve_chat",
             "rename_chat",
             "show_media",
@@ -3676,6 +3746,26 @@ mod tests {
         // No number asks nothing.
         let none = show(json!({ "chat": "Cart" })).await;
         assert_eq!(none["isError"], true);
+    }
+
+    #[test]
+    fn only_the_standing_thread_reads_what_is_held_of_the_chats_it_names_or_of_all() {
+        assert!(
+            for_chat(None, Seat::Standing)
+                .iter()
+                .any(|name| name == HELD_REPORTS)
+        );
+        for seat in [Seat::Project, Seat::Home] {
+            assert!(!for_chat(None, seat).iter().any(|name| name == HELD_REPORTS));
+        }
+
+        assert_eq!(held_chats(&json!({})), Ok(None));
+        assert_eq!(
+            held_chats(&json!({ "chats": [12, 9] })),
+            Ok(Some(vec![12, 9]))
+        );
+        assert!(held_chats(&json!({ "chats": 12 })).is_err());
+        assert!(held_chats(&json!({ "chats": ["Look"] })).is_err());
     }
 
     #[test]

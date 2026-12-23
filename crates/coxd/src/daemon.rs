@@ -2772,7 +2772,109 @@ impl Daemon {
                 now,
             ),
             direct: self.standing_direct(key, zone),
+            held: None,
         }
+    }
+
+    /// As [`Self::standing_projects`], with a line of the human's: the
+    /// chats whose word is held behind their talk with the thread are
+    /// named with it too (see [`standing::held_told`]).
+    fn standing_projects_talking(&mut self, key: u64) -> Option<standing::Projects> {
+        self.glance_projects();
+        let zone = jiff::tz::TimeZone::system();
+        let mut brief = self.standing_brief(key, &zone);
+        brief.held = standing::held_told(&self.standing_held(&zone));
+        Some(self.standing.as_ref()?.projects(&brief, &zone))
+    }
+
+    /// The chats whose word for the standing thread is held until the
+    /// human's talk with it has settled, in the time of `zone` (see
+    /// [`standing::held`]): none while there is no thread.
+    fn standing_held(&self, zone: &jiff::tz::TimeZone) -> Vec<standing::Held<'_>> {
+        let Some(standing) = &self.standing else {
+            return Vec::new();
+        };
+        standing::held(
+            &self.projects,
+            &self.chats,
+            &self.archived,
+            &self.gathered,
+            standing.key(),
+            zone,
+        )
+    }
+
+    /// Answers the agent of the standing thread, whose chat goes by
+    /// `key`, what Cox holds of the chats kept as `chats`, or of every
+    /// chat held, as it asks with `held_reports`: of each all that a
+    /// report's line or a wake would have told of it, which is told by
+    /// that, so that neither tells it again: a chat the thread opened
+    /// heard (see [`Self::heard`]), another forgotten of what was
+    /// gathered. Then the chats held still, which its agent knows from
+    /// there. Only the thread is held anything.
+    fn held_reports(&mut self, key: u64, chats: Option<&[i64]>) -> Result<String, String> {
+        if !self.standing_is(key) {
+            return Err("only the human's standing thread is held reports".to_owned());
+        }
+        let zone = jiff::tz::TimeZone::system();
+        let held: Vec<(i64, u64, Option<String>)> = self
+            .standing_held(&zone)
+            .iter()
+            .filter_map(|held| {
+                let told = match &held.holds {
+                    standing::Holds::Report => None,
+                    standing::Holds::Happened { told, .. } => Some(told.clone()),
+                };
+                Some((held.slot.kept?.number(), held.slot.key, told))
+            })
+            .collect();
+        let mut asked: Vec<i64> = match chats {
+            Some(chats) => chats.to_vec(),
+            None => held.iter().map(|(number, ..)| *number).collect(),
+        };
+        let mut seen = HashSet::new();
+        asked.retain(|number| seen.insert(*number));
+        let mut told: Vec<String> = Vec::new();
+        for number in asked {
+            let report = match held.iter().find(|(held, ..)| *held == number) {
+                Some((_, chat, Some(happened))) => {
+                    self.gathered.forget(*chat);
+                    Some(happened.clone())
+                }
+                Some((_, child, None)) => self.report_of(*child, number).inspect(|_| {
+                    self.heard(*child);
+                }),
+                None => None,
+            };
+            told.push(report.unwrap_or_else(|| {
+                format!(
+                    "Chat {number} is not held: Cox holds nothing of it that you were not told. \
+                     Read what it talked through with read_chat."
+                )
+            }));
+        }
+        let rest = standing::held_told(&self.standing_held(&zone));
+        told.push(match &rest {
+            Some((rest, _)) => {
+                let names = rest.strip_prefix(standing::HELD).unwrap_or(rest);
+                format!("Held still:{names}")
+            }
+            None => "Nothing is held now.".to_owned(),
+        });
+        if let Some(standing) = &mut self.standing {
+            standing.knows_held(rest.map(|(_, mark)| mark));
+        }
+        Ok(told.join("\n\n"))
+    }
+
+    /// The report of the chat `child`, kept as `number`, as the agent
+    /// that opened it is told it in a line of reports (see
+    /// [`workflow::subagent_report`]), if the chat is there.
+    fn report_of(&mut self, child: u64, number: i64) -> Option<String> {
+        let slot = self.slot(child)?;
+        let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
+        let stands = self.stands(child)?;
+        Some(workflow::subagent_report(number, &name, &stands, ended))
     }
 
     /// What the standing thread's agent, whose chat goes by `key`, is told
@@ -3056,10 +3158,11 @@ impl Daemon {
         // Cox tells the chat why its agent does not start, if it does not.
         let _ = self.start_again(key);
         // The standing thread's agent is told the projects with the line,
-        // when they changed since a line last told them. A line on a step
-        // may wait for the turn to end, and goes without.
+        // when they changed since a line last told them, and the chats
+        // held behind the talk. A line on a step may wait for the turn to
+        // end, and goes without.
         let projects = (self.standing_is(key) && step.is_none())
-            .then(|| self.standing_projects(key))
+            .then(|| self.standing_projects_talking(key))
             .flatten();
         let also = projects
             .as_ref()
@@ -3121,6 +3224,7 @@ impl Daemon {
             && let Some(standing) = &mut self.standing
         {
             standing.told(projects);
+            standing.told_what_was_held();
         }
         went
     }
@@ -3799,6 +3903,7 @@ impl Daemon {
         self.gathered.clear();
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
+            standing.told_what_was_held();
         }
     }
 
@@ -4183,6 +4288,13 @@ impl Daemon {
             }
             ChatRequest::CancelWake { wake, answer } => {
                 answer.send(self.cancel_wake(key, wake)).ok();
+            }
+            // Reading takes what is held as told, so nothing is read for
+            // an agent that gave the call up.
+            ChatRequest::HeldReports { chats, answer } => {
+                if !answer.is_closed() {
+                    answer.send(self.held_reports(key, chats.as_deref())).ok();
+                }
             }
             ChatRequest::Habit { edit, said, answer } => {
                 let editor = habits::Editor::Thread { key, said: &said };

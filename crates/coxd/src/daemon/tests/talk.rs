@@ -312,3 +312,275 @@ fn a_report_held_while_the_human_talked_with_the_thread_is_told_once_coxd_starts
         assert!(sent[0].starts_with(FOUND_IT), "{sent:?}");
     });
 }
+
+/// Has the agent of the chat `key` read what Cox holds of the chats kept
+/// as `chats`, or of all that is held, as `held_reports` does.
+fn reads_held(daemon: &mut Daemon, key: u64, chats: Option<Vec<i64>>) -> Result<String, String> {
+    let (answer, mut told) = oneshot::channel();
+    daemon.asked(key, ChatRequest::HeldReports { chats, answer });
+    told.try_recv().unwrap()
+}
+
+/// A daemon with the standing thread, by its key, which the human talks
+/// with, and two chats whose word is held behind the talk, by their
+/// numbers: `Look`, which the thread opened in `shop` and which ended
+/// saying `Found it.`, and the human's chat of `notes`, by its key too,
+/// which ended saying `Noted.`.
+async fn two_held(
+    home: &Path,
+    agents: &Rc<PlayedAgents>,
+) -> (Daemon, UnboundedReceiver<Internal>, u64, i64, (u64, i64)) {
+    let (mut daemon, mut heard, thread, [_, notes]) =
+        thread_beside_shop_and_notes(home, agents).await;
+    says(&mut daemon, thread, "look at the shop");
+    pump(&mut daemon, &mut heard).await;
+    let look = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+    pump(&mut daemon, &mut heard).await;
+    standing_ends(agents, "A chat looks.");
+    pump(&mut daemon, &mut heard).await;
+    project_ends(agents, 0, "Found it.");
+    pump(&mut daemon, &mut heard).await;
+    submit(&mut daemon, notes);
+    pump(&mut daemon, &mut heard).await;
+    last_ends(agents, "Noted.");
+    pump(&mut daemon, &mut heard).await;
+    standing_prompts(agents);
+    let number = daemon.slot(notes).unwrap().kept.unwrap().number();
+    (daemon, heard, thread, look, (notes, number))
+}
+
+#[test]
+fn the_human_s_next_line_names_the_chats_held_once_and_not_what_they_came_to() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, look, (_, notes)) = two_held(&home, &agents).await;
+
+        says(&mut daemon, thread, "and what else?");
+        pump(&mut daemon, &mut heard).await;
+
+        let sent = standing_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("the line went: {sent:?}");
+        };
+        let named = format!(
+            "{}\n- \"Look\" (chat {look}), in shop: its turn ended.\n- \"work\" (chat {notes}), \
+             in notes: its turn ended.",
+            standing::HELD
+        );
+        assert!(line.starts_with("and what else?\n\n"), "{line}");
+        assert!(line.contains(&named), "{line}");
+        assert!(
+            !line.contains("Found it.") && !line.contains("Noted."),
+            "{line}"
+        );
+        // It starts no turn by itself, and a further line names them no
+        // more while they are the same.
+        standing_ends(&agents, "Nothing else.");
+        pump(&mut daemon, &mut heard).await;
+        says(&mut daemon, thread, "thanks");
+        pump(&mut daemon, &mut heard).await;
+        let sent = standing_prompts(&agents);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(!sent[0].contains(standing::HELD), "{sent:?}");
+    });
+}
+
+#[test]
+fn a_wake_and_a_line_of_reports_do_not_name_the_chats_held() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, _heard, ..) = two_held(&home, &agents).await;
+
+        talk_rested(&mut daemon);
+
+        let sent = standing_prompts(&agents);
+        let [line] = &sent[..] else {
+            panic!("the report went: {sent:?}");
+        };
+        assert!(line.starts_with(FOUND_IT), "{line}");
+        assert!(!line.contains(standing::HELD), "{line}");
+    });
+}
+
+#[test]
+fn what_the_thread_read_with_held_reports_is_not_told_again() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, look, (notes_key, notes)) =
+            two_held(&home, &agents).await;
+        says(&mut daemon, thread, "what did the look find?");
+        pump(&mut daemon, &mut heard).await;
+        standing_prompts(&agents);
+
+        // It reads the one it names, whole, and is told what is held
+        // still.
+        let read = reads_held(&mut daemon, thread, Some(vec![look])).unwrap();
+        assert!(read.starts_with(FOUND_IT), "{read}");
+        assert!(
+            read.ends_with(&format!(
+                "\n\nHeld still:\n- \"work\" (chat {notes}), in notes: its turn ended."
+            )),
+            "{read}"
+        );
+        // A chat that is not held is answered so, and only the thread
+        // reads what is held.
+        let read = reads_held(&mut daemon, thread, Some(vec![look])).unwrap();
+        assert!(
+            read.starts_with(&format!("Chat {look} is not held")),
+            "{read}"
+        );
+        assert!(reads_held(&mut daemon, notes_key, None).is_err());
+
+        // Its report read, the chat is told no more once the talk
+        // rested, and the other is, in its wake.
+        standing_ends(&agents, "It found it.");
+        pump(&mut daemon, &mut heard).await;
+        talk_rested(&mut daemon);
+        assert_eq!(standing_prompts(&agents), Vec::<String>::new());
+        gathered_and_rested(&mut daemon, "09:10");
+        pump(&mut daemon, &mut heard).await;
+        let woken = wakes(&mut daemon);
+        let [(_, line)] = &woken[..] else {
+            panic!("one wake tells the other chat: {woken:?}");
+        };
+        assert!(
+            line.contains(&format!(
+                "\n- \"work\" (chat {notes}), in notes: its turn ended at "
+            )),
+            "{line}"
+        );
+        assert!(!line.contains("\"Look\""), "{line}");
+    });
+}
+
+#[test]
+fn a_chat_held_again_once_its_report_was_told_is_named_again_with_the_human_s_next_line() {
+    use crate::github::CheckState;
+
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, _) = thread_beside_shop_and_notes(&home, &agents).await;
+        says(&mut daemon, thread, "ship the shop");
+        pump(&mut daemon, &mut heard).await;
+        let look = runs_look(&mut daemon, thread, Some("shop")).unwrap().number;
+        pump(&mut daemon, &mut heard).await;
+        standing_ends(&agents, "A chat ships it.");
+        pump(&mut daemon, &mut heard).await;
+        let opens = opens_423();
+        tells(
+            agents
+                .0
+                .borrow()
+                .iter()
+                .find(|agent| agent.seat == Seat::Project)
+                .expect("its agent started"),
+            [opens],
+        );
+        project_ends(&agents, 0, "Found it.");
+        pump(&mut daemon, &mut heard).await;
+        standing_prompts(&agents);
+        let named = format!(
+            "{}\n- \"Look\" (chat {look}), in shop: its turn ended.",
+            standing::HELD
+        );
+
+        says(&mut daemon, thread, "what came in?");
+        pump(&mut daemon, &mut heard).await;
+        let sent = standing_prompts(&agents);
+        assert!(sent[0].contains(&named), "{sent:?}");
+        standing_ends(&agents, "A chat ended.");
+        pump(&mut daemon, &mut heard).await;
+        talk_rested(&mut daemon);
+        let sent = standing_prompts(&agents);
+        assert!(sent[0].starts_with(FOUND_IT), "{sent:?}");
+        standing_ends(&agents, "It found it.");
+        pump(&mut daemon, &mut heard).await;
+
+        let (pull, status) = pull_423();
+        let now = Instant::now();
+        daemon.due_pulls(now);
+        daemon.pulled(&pull, Ok(status(CheckState::Pending)), now);
+        daemon.pulled(&pull, Ok(status(CheckState::Failed)), now);
+        pump(&mut daemon, &mut heard).await;
+        daemon.tell_reports(Instant::now() + standing::SETTLES / 2);
+        assert_eq!(
+            standing_prompts(&agents),
+            Vec::<String>::new(),
+            "how CI ended is held behind the talk"
+        );
+
+        says(&mut daemon, thread, "anything new?");
+        pump(&mut daemon, &mut heard).await;
+        let sent = standing_prompts(&agents);
+        assert!(sent[0].contains(&named), "{sent:?}");
+    });
+}
+
+#[test]
+fn what_held_reports_cannot_answer_stays_held() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, _heard, thread, ..) = two_held(&home, &agents).await;
+
+        let (answer, told) = oneshot::channel();
+        drop(told);
+        daemon.asked(
+            thread,
+            ChatRequest::HeldReports {
+                chats: None,
+                answer,
+            },
+        );
+
+        let read = reads_held(&mut daemon, thread, None).unwrap();
+        assert!(read.starts_with(FOUND_IT), "{read}");
+        assert!(read.contains("Noted."), "{read}");
+    });
+}
+
+#[test]
+fn all_that_is_held_read_with_held_reports_starts_no_turn_once_the_talk_rested() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, _, (_, notes)) = two_held(&home, &agents).await;
+        says(&mut daemon, thread, "what came in?");
+        pump(&mut daemon, &mut heard).await;
+
+        let read = reads_held(&mut daemon, thread, None).unwrap();
+        assert!(read.starts_with(FOUND_IT), "{read}");
+        assert!(
+            read.contains(&format!(
+                "- \"work\" (chat {notes}), in notes: its turn ended at "
+            )) && read.contains("Noted.")
+                && read.ends_with("\n\nNothing is held now."),
+            "{read}"
+        );
+        assert_eq!(daemon.gathered.happened(), []);
+
+        standing_ends(&agents, "Two chats ended.");
+        pump(&mut daemon, &mut heard).await;
+        standing_prompts(&agents);
+        talk_rested(&mut daemon);
+        gathered_and_rested(&mut daemon, "09:10");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(standing_prompts(&agents), Vec::<String>::new());
+        assert_eq!(wakes(&mut daemon), []);
+        // With nothing held, a line names none.
+        says(&mut daemon, thread, "thanks");
+        pump(&mut daemon, &mut heard).await;
+        let sent = standing_prompts(&agents);
+        assert!(!sent[0].contains(standing::HELD), "{sent:?}");
+    });
+}
