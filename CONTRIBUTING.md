@@ -199,7 +199,15 @@ such as `device_event_log_impl=1`; see
 ## Making a pull request
 
 1. Make a branch from `main`.
-2. Make each commit pass `cargo xtask ci` on its own.
+2. Make each commit pass `cargo xtask ci` on its own. GitHub Actions runs
+   it on Linux only, so run it on a Mac too, and check there that the app
+   still assembles:
+
+   ```sh
+   cargo xtask bundle
+   codesign --verify --deep --strict target/debug/Cox.app
+   ```
+
 3. Open the pull request. It is merged with a merge commit.
 
 ## Commit messages
