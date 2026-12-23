@@ -28,6 +28,7 @@ use crate::chat::conversation::{
     self, Answer, Came, Conversation, Does, Due, Entry, Gathered, Goal, LoginOption, Patch,
     Proposed, QuestionAnswer, State, TerminalLogin,
 };
+use crate::chat::handover::{Brief, Handover};
 use crate::chat::judge::{Heard, Judge, Starts};
 use crate::chat::meter::{self, Measured, Meter, Noted};
 use crate::chat::spent::Spent;
@@ -612,6 +613,20 @@ impl Chat {
     /// telemetry.
     pub const fn led_by(&mut self, turn: Ids) {
         self.meter.led_by(turn);
+    }
+
+    /// The chat's agent asked for a subagent, saying as much as `brief`
+    /// says, which opened here as the chat numbered `child`, if it did:
+    /// answers the handover, as the turn that runs stands, for the
+    /// telemetry.
+    pub fn hands(&mut self, brief: Brief, child: Option<i64>) -> Handover {
+        self.meter.hands(brief, child, Instant::now())
+    }
+
+    /// The agent of another chat opened this chat with `handover`, for
+    /// the telemetry.
+    pub fn opened_by(&mut self, handover: Handover) {
+        self.meter.opened_by(handover);
     }
 
     /// What starts the agent of the closed chat again, if it can, and has

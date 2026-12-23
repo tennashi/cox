@@ -34,7 +34,7 @@ fn runs(
             title: Some("Look".to_owned()),
             setup: Setup::default(),
             agent: agent.map(Into::into),
-            model: model.map(str::to_owned),
+            model: model.map(Into::into),
             goal: None,
             sketch: None,
             within: Box::new(Within::Here {
@@ -42,6 +42,7 @@ fn runs(
                 directory: None,
                 worktree: None,
             }),
+            brief: Box::default(),
             answer,
         },
     );

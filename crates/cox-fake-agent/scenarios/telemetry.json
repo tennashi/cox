@@ -4,11 +4,48 @@
       "when": "Run a subagent",
       "steps": [
         {
+          "tool": {
+            "id": "lead-read-1",
+            "title": "Read src/stock.rs",
+            "kind": "read",
+            "status": "completed"
+          }
+        },
+        {
+          "tool": {
+            "id": "lead-search-1",
+            "title": "Search for tins",
+            "kind": "search",
+            "status": "completed"
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 20000,
+            "size": 200000,
+            "cost": {
+              "amount": 0.05,
+              "currency": "USD"
+            }
+          }
+        },
+        {
           "call": {
             "tool": "agent",
             "arguments": {
               "description": "Count the stock",
-              "prompt": "Count the stock, then report."
+              "prompt": "Count the stock in src/stock.rs:12, as stock::count does, then report.",
+              "context": "Change no file."
+            }
+          }
+        },
+        {
+          "call": {
+            "tool": "agent_continue",
+            "arguments": {
+              "title": "Count the stock",
+              "prompt": "Count the shelf again, then report."
             }
           }
         },
@@ -16,12 +53,23 @@
           "call": {
             "tool": "agent_report",
             "arguments": {
-              "chat": "{result:number after chat }"
+              "title": "Count the stock"
             }
           }
         },
         {
           "say": "The subagent said: {result}"
+        }
+      ]
+    },
+    {
+      "when": "Count the shelf again",
+      "steps": [
+        {
+          "sleep": 1000
+        },
+        {
+          "say": "Still 12 tins of tea."
         }
       ]
     },

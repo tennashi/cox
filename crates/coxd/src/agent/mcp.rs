@@ -49,6 +49,7 @@ use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use crate::agent::setup::{Seat, Setup};
+use crate::chat::handover::Brief;
 use crate::chat::sketch::Sketch;
 
 mod bridge;
@@ -355,20 +356,24 @@ pub enum ChatRequest {
     /// `model` as far as its session offers it (see
     /// [`crate::agent::model`]), works until `goal` is met if given, and
     /// gets `text` as its first line; answer how the chat goes by, or why
-    /// it could not open.
+    /// it could not open. `brief` is how much the agent that asks said,
+    /// for the telemetry.
     OpenChat {
         text: String,
         title: Option<String>,
         setup: Setup,
         /// Boxed, as `within` is, to keep the request small.
         agent: Option<Box<str>>,
-        model: Option<String>,
+        /// Boxed likewise.
+        model: Option<Box<str>>,
         goal: Option<Goal>,
         /// What the chat starts from when it is a sketch, working in a
         /// folder of its own.
         sketch: Option<Sketch>,
         /// Where the chat works, beside what its setup says.
         within: Box<Within>,
+        /// Boxed likewise.
+        brief: Box<Brief>,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     },
     /// Open a sketch beside the chat, under it in the list, that starts

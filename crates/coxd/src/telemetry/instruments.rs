@@ -461,6 +461,44 @@ pub const TOOL: Label = Label {
     ]),
 };
 
+/// Who the chat an agent works in is, by the top of the tree of chats it
+/// is in: the standing thread, or a chat the human opened, itself, a
+/// chat its agent opened, or one opened further under it. `other` for a
+/// chat run for a Cox elsewhere.
+pub const ROLE: Label = Label {
+    key: "role",
+    values: Values::Listed(&[
+        "standing",
+        "human",
+        "child_of_standing",
+        "below_standing",
+        "child_of_human",
+        "below_human",
+    ]),
+};
+
+/// Which of what an agent wrote as it asked for a subagent: the prompt,
+/// or the context it gave beside it.
+pub const PART: Label = Label {
+    key: "part",
+    values: Values::Listed(&["prompt", "context"]),
+};
+
+/// What a tool call did, of those a turn ended before its agent asked
+/// for a subagent: `change` for an edit, a deletion or a move, `other`
+/// for a call of another kind, or of none the agent said.
+pub const DID: Label = Label {
+    key: "did",
+    values: Values::Listed(&["read", "search", "fetch", "execute", "change"]),
+};
+
+/// Who sent a subagent a line after the one that opened it: the agent
+/// that opened it, or the human.
+pub const FROM: Label = Label {
+    key: "from",
+    values: Values::Listed(&["parent", "human"]),
+};
+
 /// How a tool call, or a compaction, ended.
 pub const RESULT: Label = Label {
     key: "result",
@@ -1113,7 +1151,7 @@ instruments! {
         RunDuration = "cox.daemon.run.duration", LongSeconds, [], None;
         /// How long a turn of an agent took, from the line it was sent
         /// until it ended.
-        TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED], None;
+        TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED, ROLE], None;
         /// How long after a turn's line the agent first said or did
         /// something.
         TurnFirstOutput = "cox.agent.turn.first_output", LongSeconds, [PROJECT], None;
@@ -1209,13 +1247,13 @@ instruments! {
         /// How often coxd sent its telemetry.
         TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SIGNAL, SENT];
         /// How many tool calls of agents ended.
-        ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT];
+        ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT, ROLE];
         /// How often an agent asked permission, or questions.
-        Asks = "cox.agent.asks", Things("{ask}"), [PROJECT, ASKED, ANSWERS];
+        Asks = "cox.agent.asks", Things("{ask}"), [PROJECT, ASKED, ANSWERS, ROLE];
         /// How many tokens the turns of agents spent.
-        Tokens = "cox.agent.tokens", Things("{token}"), [PROJECT, TOKEN];
+        Tokens = "cox.agent.tokens", Things("{token}"), [PROJECT, TOKEN, ROLE];
         /// What the sessions of agents cost.
-        Cost = "cox.agent.cost", Dollars, [PROJECT];
+        Cost = "cox.agent.cost", Dollars, [PROJECT, ROLE];
         /// How often an agent compacted its context.
         Compactions = "cox.agent.compactions", Things("{compaction}"), [PROJECT, TRIGGER, RESULT];
         /// How often an agent did not start.
@@ -1223,6 +1261,23 @@ instruments! {
         /// How often an agent asked for a subagent.
         SubagentOpens = "cox.subagent.opens", Things("{subagent}"),
             [PROJECT, WHERE, SKETCH, WORKTREE, OPENING];
+        /// How often an agent asked for a subagent with `agent`, by who
+        /// the chat that asked is.
+        Handovers = "cox.subagent.handovers", Things("{handover}"), [ROLE];
+        /// How many bytes agents wrote as they asked for subagents.
+        HandoverSize = "cox.subagent.handover.size", Bytes, [ROLE, PART];
+        /// How many places in the code agents named as they asked for
+        /// subagents.
+        HandoverPlaces = "cox.subagent.handover.places", Things("{place}"), [ROLE];
+        /// How many tool calls the turns of agents had ended as they
+        /// asked for subagents.
+        HandoverLeadCalls = "cox.subagent.handover.lead.calls", Things("{call}"), [ROLE, DID];
+        /// How long the turns of agents had run as they asked for
+        /// subagents.
+        HandoverLeadDuration = "cox.subagent.handover.lead.duration", LongSeconds, [ROLE];
+        /// How many lines subagents were sent after the one that opened
+        /// them.
+        SubagentLines = "cox.subagent.lines", Things("{line}"), [ROLE, FROM];
         /// How often a trigger started to run on what happened in a chat.
         TriggerFires = "cox.trigger.fires", Things("{fire}"), [PROJECT, ON, RUN_BY, SCOPE];
         /// How often a schedule that opens a chat was due.
@@ -1518,6 +1573,34 @@ mod tests {
         ] {
             assert_eq!(ENDED.value(how.word(), &none), how.word());
         }
+    }
+
+    #[test]
+    fn the_labels_list_the_roles_of_a_chat() {
+        use crate::chat::handover::Role;
+        let none = ProjectNames::default();
+        let words: Vec<_> = Role::EACH.iter().map(|role| role.word()).collect();
+        assert_eq!(words, ROLE.listed());
+        assert_eq!(ROLE.value(Role::Guest.word(), &none), OTHER);
+    }
+
+    #[test]
+    fn the_labels_list_what_a_tool_call_did() {
+        use crate::chat::handover::Did;
+        let none = ProjectNames::default();
+        let words: Vec<_> = Did::EACH.iter().map(|did| did.word()).collect();
+        let listed: Vec<_> = DID.listed().iter().copied().chain([OTHER]).collect();
+        assert_eq!(words, listed);
+        for did in Did::EACH {
+            assert_eq!(DID.value(did.word(), &none), did.word());
+        }
+    }
+
+    #[test]
+    fn the_labels_list_who_sends_a_subagent_a_line() {
+        use crate::chat::handover::Line;
+        let words: Vec<_> = Line::EACH.iter().map(|line| line.word()).collect();
+        assert_eq!(words, FROM.listed());
     }
 
     #[test]

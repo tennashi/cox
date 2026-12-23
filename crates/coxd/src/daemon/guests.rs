@@ -76,6 +76,13 @@ pub(super) struct Guests {
     homes: HashMap<u64, Follower>,
 }
 
+impl Guests {
+    /// Whether the chat `key` is one coxd runs for a home elsewhere.
+    pub(super) fn runs(&self, key: u64) -> bool {
+        self.runs.values().any(|guest| guest.key == key)
+    }
+}
+
 /// A chat coxd runs for its home.
 struct Guest {
     key: u64,

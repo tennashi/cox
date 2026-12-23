@@ -15,6 +15,7 @@ use cox_core::store::ResolvedBy;
 
 use super::Daemon;
 use crate::agent::mcp::Within;
+use crate::chat::handover::{Brief, Handover};
 use crate::chat::sketch::Sketch;
 use crate::machines::{Down, Reached};
 use crate::telemetry::instruments::PROJECT;
@@ -105,6 +106,10 @@ pub(super) struct Asked {
     machine: bool,
     sketch: Option<Sketch>,
     worktree: bool,
+    /// How much the agent said, for one whose handover is told as it
+    /// opens: one asked to run on another machine was told as it was
+    /// asked for.
+    brief: Option<Brief>,
 }
 
 impl Asked {
@@ -113,11 +118,14 @@ impl Asked {
         machine: true,
         sketch: None,
         worktree: true,
+        brief: None,
     };
 
-    /// On this machine, as `sketch` and `within` say.
-    pub(super) fn here(sketch: Option<Sketch>, within: &Within) -> Self {
+    /// On this machine, as `sketch` and `within` say, saying as much as
+    /// `brief` says.
+    pub(super) fn here(sketch: Option<Sketch>, within: &Within, brief: Brief) -> Self {
         Self {
+            brief: Some(brief),
             machine: false,
             sketch,
             worktree: matches!(
@@ -194,19 +202,42 @@ impl Daemon {
             .into_owned()
     }
 
+    /// Notes, for the telemetry, that the agent of the chat `parent`
+    /// asked for a subagent, saying as much as `brief` says, which opened
+    /// here as the chat numbered `child`, if it did: under the turn of
+    /// `parent` that runs, with what that turn did before. Answers the
+    /// handover, for the subagent's first turn to tell.
+    pub(super) fn hands(
+        &mut self,
+        parent: u64,
+        brief: Brief,
+        child: Option<i64>,
+    ) -> Option<Handover> {
+        let chat = self.slot_mut(parent)?.chat.as_mut()?;
+        Some(chat.hands(brief, child))
+    }
+
     /// Counts that the agent of the chat `parent` asked for a subagent as
     /// `how` says, which opened as the chat kept as `number`, or did
     /// not: of the project the subagent is in, or else of its parent's.
     pub(super) fn subagent_asked(&mut self, parent: u64, how: Asked, number: Option<i64>) {
-        if !self.telemetry.on() {
-            return;
-        }
         let child = number.and_then(|number| {
             self.every()
                 .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
         });
         let project = child.or_else(|| self.slot(parent)).map(|slot| slot.project);
         let child = child.map(|slot| slot.key);
+        if let Some(brief) = how.brief {
+            let handover = self.hands(parent, brief, number.filter(|_| child.is_some()));
+            if let (Some(child), Some(handover)) = (child, handover)
+                && let Some(chat) = self.slot_mut(child).and_then(|slot| slot.chat.as_mut())
+            {
+                chat.opened_by(handover);
+            }
+        }
+        if !self.telemetry.on() {
+            return;
+        }
         if let Some(child) = child {
             self.stock.subagents.insert(child, Instant::now());
         }

@@ -343,7 +343,8 @@ started and how long it took:
 
 | Span | Under | Tells | Carries |
 | --- | --- | --- | --- |
-| `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
+| `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `cost`, what the chat's sessions cost more while it ran, in US dollars. `questions`, how many it asked you. `delegations`, how many subagents it asked for. The first turn of a subagent opened on this machine also carries what the `delegation` that asked for it does, but `child`. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
+| `delegation` | `turn` | An agent asked for a subagent with `agent`. It has no length. | `prompt.bytes` and `context.bytes`, as `cox.subagent.handover.size` has them. `places`, as `cox.subagent.handover.places` has it. `goal`, whether a goal came with it. What the turn had done before it asked: `lead.seconds`, how long it had run, `lead.read`, `lead.search`, `lead.fetch`, `lead.execute`, `lead.change` and `lead.other`, the tool calls it had ended, as `cox.subagent.handover.lead.calls` has them, `lead.cost`, in US dollars, `lead.questions` and `lead.delegations`. `child`, the number of the chat it opened, when it opened one on this machine. |
 | `first_output` | `turn` | The wait until the agent first said or did something. | |
 | `tool_call` | `turn` | A tool call, with its wait for your permission. | `tool` and `result`, as `cox.agent.tool.calls` has them. `waited`, the seconds of it that waited for your permission. |
 | `wait` | the `tool_call` it asked permission for, or `turn` | The wait for you to answer a permission request or a question. | `asked`, `permission` or `question`. `answered`, whether you did before the turn ended. |
@@ -358,20 +359,31 @@ A span that tells a failure has the status `error`: a turn that ended
 failed, an agent that did not start, and a trigger's run that did not
 pass.
 
-Every span also carries `chat`, the number of its chat, and `project`,
-as a label tells it: the name of the chat's project, or `other`.
-`"chats": false` keeps the first out, and `"projects": false` tells
-every project as `other`.
+Every span also carries `chat`, the number of its chat, `project`, as a
+label tells it: the name of the chat's project, or `other`, and `role`,
+who the chat is among the chats that opened each other, as
+[the label `role`](#the-instruments) tells it. `"chats": false` keeps
+the first out, and a `delegation`'s `child` with it, and
+`"projects": false` tells every project as `other`.
 
 A span carries nothing else. A tool call is told by its kind and how it
 ended. Its title, its arguments, a command's text, a file's name, a
 chat's title, a question's or an answer's words, and anything you or an
 agent typed or said are in no span: an attribute holds a word of a list
-in Cox's code, a number, or whether something is so.
+in Cox's code, a number, or whether something is so. A number may be
+counted from what an agent typed, as how long a prompt was and how many
+places in the code it named. It tells nothing of which.
 
 The first turn of a subagent names the turn in which the agent that
 opened it asked for it, as a link. It is not under that turn, since a
-subagent may work on after the turn that asked for it ended.
+subagent may work on after the turn that asked for it ended. The
+`delegation` is under the turn that asked, where it was asked for, so
+that the tool calls before it in the trace are what led up to it. A
+subagent that runs on another machine has its turns told by the `coxd`
+there, with the `role` `other`, and neither the link nor what the
+`delegation` carries. A subagent that Claude Code's own Task tool runs,
+when `"subagents"` is not `"chats"`, is no chat of Cox's, and nothing of
+it is told apart from the turn that ran it.
 
 A warning or an error `coxd` logs with a chat's number while a turn of
 that chat runs carries that turn's trace, so that Grafana goes from the
@@ -429,19 +441,25 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.daemon.disk.measure.duration` | histogram | s | `kept` | How long `coxd` took to measure a kind. |
 | `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
 | `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics`, `logs` or `traces`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
-| `cox.agent.turn.duration` | histogram | s | `project`, `ended` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. Its count is how many turns ended. |
+| `cox.agent.turn.duration` | histogram | s | `project`, `ended`, `role` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. `role` says who the turn's chat is: see below. Its count is how many turns ended. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
-| `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
+| `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result`, `role` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
 | `cox.agent.tool.duration` | histogram | s | `tool` | How long a tool call took, without the time it waited for you to give it permission. |
-| `cox.agent.asks` | counter | {ask} | `project`, `asked`, `by` | How often an agent asked `permission` for a tool call, or a `question`. `by` says who answers: `policy`, when the chat's setup answered in your place, or `human`. |
+| `cox.agent.asks` | counter | {ask} | `project`, `asked`, `by`, `role` | How often an agent asked `permission` for a tool call, or a `question`. `by` says who answers: `policy`, when the chat's setup answered in your place, or `human`. |
 | `cox.agent.ask.wait` | histogram | s | `project`, `asked`, `answered` | How long an agent waited for you to answer what it asked. `answered` is `no` when the turn stopped, or the agent closed, before you did. It counts the time the triggers took to gather what you need to answer. |
-| `cox.agent.tokens` | counter | {token} | `project`, `token` | How many tokens the turns of agents spent, as the agents told: `input`, `output`, `cache_read`, `cache_write`. |
-| `cox.agent.cost` | counter | {USD} | `project` | What the sessions of agents cost, in US dollars, as the agents told. |
+| `cox.agent.tokens` | counter | {token} | `project`, `token`, `role` | How many tokens the turns of agents spent, as the agents told: `input`, `output`, `cache_read`, `cache_write`. |
+| `cox.agent.cost` | counter | {USD} | `project`, `role` | What the sessions of agents cost, in US dollars, as the agents told. |
 | `cox.agent.context.used` | histogram | 1 | `project` | How full an agent's context was, from 0 to 1, each time the agent told it. |
 | `cox.agent.compactions` | counter | {compaction} | `project`, `trigger`, `result` | How often an agent compacted its context. `trigger` is `idle`, `automatic` or `manual`. `result` is `completed` or `failed`. |
 | `cox.agent.start.duration` | histogram | s | `project`, `opened` | How long an agent took to start, from when Cox started it until its session opened. `opened` is `new`, `resumed`, or `retold`, for a new session that was told the conversation so far. Its count is how many agents started. |
 | `cox.agent.start.failures` | counter | {failure} | `project` | How often an agent closed with an error before its session opened. |
 | `cox.subagent.opens` | counter | {subagent} | `project`, `where`, `sketch`, `worktree`, `result` | How often an agent asked for a subagent. `where` is `here` or `machine`, for one that runs on another machine. `sketch` is `none`, `project` or `empty`. `worktree` is `yes` when Cox made a worktree for it. `result` is `opened` or `failed`. |
+| `cox.subagent.handovers` | counter | {handover} | `role` | How often an agent asked for a subagent with `agent`, by the `role` of the chat that asked. One that did not open is counted too, as is one asked to run on another machine, as it is asked for. |
+| `cox.subagent.handover.size` | counter | By | `role`, `part` | How many bytes the agents wrote as they asked: `prompt`, and `context`, what the agent gave as `context`, without what Cox adds to it. |
+| `cox.subagent.handover.places` | counter | {place} | `role` | How many places in the code those prompts and contexts named: see below. |
+| `cox.subagent.handover.lead.calls` | counter | {call} | `role`, `did` | How many tool calls the turn that asked had ended before it asked. `did` is `read`, `search`, `fetch`, `execute`, `change`, for an edit, a deletion or a move, or `other`, as a call of an MCP tool. |
+| `cox.subagent.handover.lead.duration` | counter | s | `role` | How many seconds the turn that asked had run before it asked. |
+| `cox.subagent.lines` | counter | {line} | `role`, `from` | How many lines subagents were sent after the one that opened them, by the `role` of the subagent. `from` is `parent`, for a line of the agent that opened it, sent with `agent_continue`, or `human`, for a line you sent in its chat. An answer to what it asked is no line: see `cox.agent.asks`. A line to a subagent on another machine is counted here, as it is sent. |
 | `cox.subagent.duration` | histogram | s | `project`, `by` | How long a subagent lasted, from when an agent opened it until it was marked done. `by` says who marked it: `human` or `agent`, for Cox, once its report reached the agent that opened it. Only a subagent opened since `coxd` started is measured. Its count is how many were marked done. |
 | `cox.subagents.at_work` | gauge | {subagent} | `project` | How many chats an agent opened are at work. |
 | `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `sketch.end`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
@@ -507,6 +525,58 @@ What an agent does is told by its chat's project, and never by the
 agent's name, which comes from `agents.json` and the registry.
 `cox.agent.tool.duration` is not told by project, to keep the series
 few: `cox.agent.tool.calls` is.
+
+`role` says who a chat is among the chats that opened each other, by
+the chat its tree starts from, which no agent opened:
+
+| `role` | The chat is |
+| --- | --- |
+| `standing` | The standing thread. |
+| `human` | A chat you opened. |
+| `child_of_standing` | A chat the standing thread's agent opened. |
+| `below_standing` | A chat an agent under the standing thread's opened: a subagent's own subagent, or one further down. |
+| `child_of_human` | A chat the agent of a chat of yours opened. |
+| `below_human` | A chat an agent under that one opened. |
+| `other` | A chat this Cox runs for a Cox on another machine. |
+
+So what the subagents of the standing thread cost is the sum of
+`cox.agent.cost` over `child_of_standing` and `below_standing`: what a
+subagent hands on is still work the thread asked for. A chat stays what
+it was opened as: a subagent you write to is a subagent still. A sketch
+a chat's agent started beside it with `start_sketch` is told as that
+chat's child. A chat whose opener is deleted is told as `human` from
+then on. `coxd` works a role out from who opened each chat, which it
+keeps, so a subagent is told as one after `coxd` starts again. A sum
+over `role` is what the instrument told before it had the label.
+
+The counters named `cox.subagent.handover.*` are sums over the
+handovers that `cox.subagent.handovers` counts, so each over that one is
+a mean for one handover: how long a prompt was, how many tool calls came
+before it. They are not told by project, to keep the series few. The
+turn that asked is the turn in which the agent called `agent`: what it
+read in an earlier turn of the same chat is not in what led up to it.
+What a turn did before the second subagent it asked for holds what it
+did before the first.
+
+A place in the code is counted by its look in what the agent wrote: a
+path that ends in a file's name with an ending, as `src/main.rs`, a file
+with a line, as `main.rs:12`, and an item's path, as `chat::Meter`. A
+bare file's name, a folder and an address of the web are not counted.
+The count is a number, as the sizes are: no word of a prompt or a
+context is told, by a metric or a span.
+
+`cox.subagent.lines` over the handovers of the role above it, as
+`child_of_standing` over `standing`, is how many more lines a handover
+took: a line of the parent goes on with the work or corrects it, and one
+of yours steps in.
+
+`coxd` sets every series of these counters to 0 as it starts, for each
+`role`, and of `cox.subagent.lines` for each that a subagent has. A counter that first shows at 1, after one handover, reads to a
+Prometheus that is told no start as one that went on from the last run
+when it held 1 then too, and the handover is lost. Told 0 first, what it
+rises by is counted: see [Asking Prometheus](#asking-prometheus). A
+handover in the first minute after `coxd` starts can still be lost so,
+as the 0 is sent with the first of what `coxd` sends.
 
 The window looks at its own thread every 50 ms, and a look that comes
 100 ms late or more is a while the thread was busy:
@@ -613,6 +683,55 @@ curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
 What happened since the last whole minute is counted once the next one
 begins, so a count read this way shows up to a minute late, and is not
 lost.
+
+To compare how an agent handed work to its subagents before and after
+you changed how it does, ask the same of the days before and of the
+days after. Each of these is a total read as above, over the total of
+`cox_subagent_handovers_total`, the handovers of the same time: a mean
+for one handover. How many bytes the standing thread's prompts had, of
+the last seven days:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum(sum_over_time(((cox_subagent_handover_size_bytes_total{role="standing",part="prompt"} - last_over_time(cox_subagent_handover_size_bytes_total{role="standing",part="prompt"}[7d] offset 1m)) >= 0 or cox_subagent_handover_size_bytes_total{role="standing",part="prompt"} * 1)[7d:1m])) / sum(sum_over_time(((cox_subagent_handovers_total{role="standing"} - last_over_time(cox_subagent_handovers_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handovers_total{role="standing"} * 1)[7d:1m]))'
+```
+
+For the seven days before those, give the query a `time`, as
+`--data-urlencode "time=$(date -v-7d +%s)"` does on a Mac. In place of
+the first counter:
+
+| For one handover of the standing thread | The counter |
+|---|---|
+| The tool calls its turn had ended before it asked, by what they did | `cox_subagent_handover_lead_calls_total{role="standing"}`, summed `by (did)` |
+| The seconds its turn had run before it asked | `cox_subagent_handover_lead_duration_seconds_total{role="standing"}` |
+| The places in the code it named | `cox_subagent_handover_places_total{role="standing"}` |
+| What the subagents cost, with those they opened, in US dollars | `cox_agent_cost_total{role=~"child_of_standing|below_standing"}` |
+| The lines the subagents were sent after, by who sent them | `cox_subagent_lines_total{role="child_of_standing"}`, summed `by (from)` |
+| The questions the subagents asked you | `cox_agent_asks_total{role=~"child_of_standing|below_standing",asked="question"}` |
+
+The tool calls by what they did, as one query:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (did) (sum_over_time(((cox_subagent_handover_lead_calls_total{role="standing"} - last_over_time(cox_subagent_handover_lead_calls_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handover_lead_calls_total{role="standing"} * 1)[7d:1m])) / scalar(sum(sum_over_time(((cox_subagent_handovers_total{role="standing"} - last_over_time(cox_subagent_handovers_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handovers_total{role="standing"} * 1)[7d:1m])))'
+```
+
+A count under a `role` is of the chats that were that `role` as each
+thing happened. `standing` is the standing thread, `child_of_standing` a
+chat it opened, and `below_standing` a chat one of those opened, so the
+last two together are all the work the thread handed on. A mean of few
+handovers says little: read `cox_subagent_handovers_total` beside it.
+The cost and the questions of a time are of the subagents that worked
+in it, which the handovers of that time may not have opened: over a week
+the two differ little, over an hour much.
+
+Not all of what an agent hands on is in these numbers. A subagent on
+another machine is counted as it is asked for and as it is sent a line,
+but what it costs and asks is told by the `coxd` there, with the `role`
+`other`. Where Claude Code runs its subagents itself, with its own
+`Agent` and `Task` tools, as it does unless `"subagents"` is `"chats"`,
+Cox sees no handover: the subagent's cost is in its chat's, and the call
+is a tool call of that chat.
 
 #### Prometheus and Grafana on the Mac
 
