@@ -459,6 +459,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.subagent.handover.places` | counter | {place} | `role` | How many places in the code those prompts and contexts named: see below. |
 | `cox.subagent.handover.lead.calls` | counter | {call} | `role`, `did` | How many tool calls the turn that asked had ended before it asked. `did` is `read`, `search`, `fetch`, `execute`, `change`, for an edit, a deletion or a move, or `other`, as a call of an MCP tool. |
 | `cox.subagent.handover.lead.duration` | counter | s | `role` | How many seconds the turn that asked had run before it asked. |
+| `cox.subagent.lines` | counter | {line} | `role`, `from` | How many lines subagents were sent after the one that opened them, by the `role` of the subagent. `from` is `parent`, for a line of the agent that opened it, sent with `agent_continue`, or `human`, for a line you sent in its chat. An answer to what it asked is no line: see `cox.agent.asks`. A line to a subagent on another machine is counted here, as it is sent. |
 | `cox.subagent.duration` | histogram | s | `project`, `by` | How long a subagent lasted, from when an agent opened it until it was marked done. `by` says who marked it: `human` or `agent`, for Cox, once its report reached the agent that opened it. Only a subagent opened since `coxd` started is measured. Its count is how many were marked done. |
 | `cox.subagents.at_work` | gauge | {subagent} | `project` | How many chats an agent opened are at work. |
 | `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `sketch.end`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
@@ -564,8 +565,13 @@ bare file's name, a folder and an address of the web are not counted.
 The count is a number, as the sizes are: no word of a prompt or a
 context is told, by a metric or a span.
 
+`cox.subagent.lines` over the handovers of the role above it, as
+`child_of_standing` over `standing`, is how many more lines a handover
+took: a line of the parent goes on with the work or corrects it, and one
+of yours steps in.
+
 `coxd` sets every series of these counters to 0 as it starts, for each
-`role`. A counter that first shows at 1, after one handover, reads to a
+`role`, and of `cox.subagent.lines` for each that a subagent has. A counter that first shows at 1, after one handover, reads to a
 Prometheus that is told no start as one that went on from the last run
 when it held 1 then too, and the handover is lost. Told 0 first, what it
 rises by is counted: see [Asking Prometheus](#asking-prometheus). A

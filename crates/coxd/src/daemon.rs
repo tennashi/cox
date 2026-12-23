@@ -78,7 +78,7 @@ use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki
 use crate::agent::{Agent, AgentEvent, Start};
 use crate::agents::{Agents, Known};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
-use crate::chat::handover::{Role, Top};
+use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
 use crate::chat::sketch::{self, Sketch};
 use crate::chat::spent::Spent;
@@ -3064,6 +3064,9 @@ impl Daemon {
         let went = self
             .chat(key)
             .is_some_and(|chat| chat.submit_told(text, attached, step, also));
+        if went {
+            Line::Human.record(&self.telemetry, self.role(key));
+        }
         if went
             && let Some(projects) = &projects
             && let Some(standing) = &mut self.standing
@@ -4520,6 +4523,7 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(child) {
             slot.whose = Whose::ran(asking, slot.setup.as_ref());
         }
+        Line::Parent.record(&self.telemetry, self.role(child));
         Ok((child, name, Went::Sent(took)))
     }
 
@@ -16720,6 +16724,43 @@ mod tests {
                     assert!(!told.contains(said), "{told} holds {said:?}");
                 }
             }
+        });
+    }
+
+    #[test]
+    fn the_telemetry_is_told_the_lines_a_subagent_is_sent_after_the_one_that_opened_it() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+            let look = a_turn_that_hands_over(&mut daemon, &mut heard, &agents, key, A_BRIEF).await;
+
+            // The subagent's agent ended with its turn, and starts again
+            // for the line.
+            let child = keyed(&daemon, look);
+            submit(&mut daemon, child);
+            let ends = AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            told(&mut daemon, &mut heard, &agents, 2, [opened_new(), ends]).await;
+            continue_look(&mut daemon, key, "And the tests.").unwrap();
+            continue_look(&mut daemon, key, "And the documents.").unwrap();
+            submit(&mut daemon, key);
+            pump(&mut daemon, &mut heard).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let role = "role=child_of_human";
+            let expected = [
+                (format!("cox.subagent.lines{{from=human,{role}}}"), 1.0),
+                (format!("cox.subagent.lines{{from=parent,{role}}}"), 2.0),
+            ]
+            .map(|(series, total)| (series, Held::Total(total)));
+            assert_eq!(
+                series_of(&sent, "cox.subagent.lines"),
+                expected,
+                "not the line that opened it, nor a line to the chat that did"
+            );
         });
     }
 

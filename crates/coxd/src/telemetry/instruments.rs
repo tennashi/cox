@@ -490,6 +490,13 @@ pub const DID: Label = Label {
     values: Values::Listed(&["read", "search", "fetch", "execute", "change"]),
 };
 
+/// Who sent a subagent a line after the one that opened it: the agent
+/// that opened it, or the human.
+pub const FROM: Label = Label {
+    key: "from",
+    values: Values::Listed(&["parent", "human"]),
+};
+
 /// How a tool call, or a compaction, ended.
 pub const RESULT: Label = Label {
     key: "result",
@@ -1266,6 +1273,9 @@ instruments! {
         /// How long the turns of agents had run as they asked for
         /// subagents.
         HandoverLeadDuration = "cox.subagent.handover.lead.duration", LongSeconds, [ROLE];
+        /// How many lines subagents were sent after the one that opened
+        /// them.
+        SubagentLines = "cox.subagent.lines", Things("{line}"), [ROLE, FROM];
         /// How often a trigger started to run on what happened in a chat.
         TriggerFires = "cox.trigger.fires", Things("{fire}"), [PROJECT, ON, RUN_BY, SCOPE];
         /// How often a schedule that opens a chat was due.
@@ -1581,6 +1591,13 @@ mod tests {
         for did in Did::EACH {
             assert_eq!(DID.value(did.word(), &none), did.word());
         }
+    }
+
+    #[test]
+    fn the_labels_list_who_sends_a_subagent_a_line() {
+        use crate::chat::handover::Line;
+        let words: Vec<_> = Line::EACH.iter().map(|line| line.word()).collect();
+        assert_eq!(words, FROM.listed());
     }
 
     #[test]

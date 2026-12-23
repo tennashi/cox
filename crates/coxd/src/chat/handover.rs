@@ -266,6 +266,41 @@ pub fn starts(telemetry: &Telemetry) {
             let labels: Vec<_> = std::iter::once(role.word()).chain(more).collect();
             telemetry.add(counter, 0.0, &labels);
         }
+        for line in Line::EACH.into_iter().filter(|_| role.is_a_subagent()) {
+            telemetry.add(Counter::SubagentLines, 0.0, &[role.word(), line.word()]);
+        }
+    }
+}
+
+/// Who sent a subagent a line after the one that opened it. Each is
+/// work its handover left to do: a line of the agent that opened it
+/// goes on with it or corrects it, and one of the human steps in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The agent that opened it, with `agent_continue`.
+    Parent,
+    /// The human, in its chat.
+    Human,
+}
+
+impl Line {
+    pub const EACH: [Self; 2] = [Self::Parent, Self::Human];
+
+    /// Who sent it, as the label `from` says it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Parent => "parent",
+            Self::Human => "human",
+        }
+    }
+
+    /// Tells `telemetry` that a chat that is `role` was sent the line,
+    /// when an agent opened that chat.
+    pub fn record(self, telemetry: &Telemetry, role: Role) {
+        if role.is_a_subagent() {
+            telemetry.count(Counter::SubagentLines, &[role.word(), self.word()]);
+        }
     }
 }
 
@@ -313,6 +348,12 @@ impl Role {
             1 => Self::Child(top),
             _ => Self::Below(top),
         }
+    }
+
+    /// Whether an agent of this Cox opened the chat.
+    #[must_use]
+    pub const fn is_a_subagent(self) -> bool {
+        matches!(self, Self::Child(_) | Self::Below(_))
     }
 
     /// The role as the label and the attribute `role` say it.
@@ -405,6 +446,9 @@ mod tests {
                     age: Duration::from_secs(3),
                 };
                 handover.record(&telemetry, role);
+                for line in Line::EACH {
+                    line.record(&telemetry, role);
+                }
             }
             let mut sent = collector.sent_by(&telemetry);
             sent.sort_by_key(|series| (series.name.clone(), series.labels.clone()));
@@ -412,9 +456,9 @@ mod tests {
         };
 
         let started = series(false);
-        assert_eq!(started.len(), Role::EACH.len() * 11, "{started:?}");
+        assert_eq!(started.len(), Role::EACH.len() * 11 + 4 * 2, "{started:?}");
         for series in &started {
-            assert!(series.name.starts_with("cox.subagent.handover"));
+            assert!(series.name.starts_with("cox.subagent."));
             assert_eq!(series.held, Held::Total(0.0), "{series:?}");
         }
         let asked = series(true);

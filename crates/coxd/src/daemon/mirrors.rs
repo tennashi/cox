@@ -26,6 +26,7 @@ use super::stock::Asked;
 use super::{Behind, Daemon, NAME_LENGTH, Reopens, Slot, State, Whose};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, StageUse, Withheld};
+use crate::chat::handover::Line;
 use crate::daemon::wire::ToDaemon;
 use crate::machines::{Fetched, MachineSaid, Machines, NotDone};
 use crate::worktrees;
@@ -1058,6 +1059,7 @@ impl Daemon {
                 if let Some(slot) = self.slot_mut(key) {
                     slot.whose = Whose::Human;
                 }
+                Line::Human.record(&self.telemetry, self.role(key));
                 Order::Line {
                     text,
                     attached,
