@@ -23,7 +23,9 @@ use cox_core::store::{BookedWake, ChatId, Habit, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use super::super::wire::{Background, ChatRow, Listing, Pill, ProjectRow, PullRow, StandingRow};
+use super::super::wire::{
+    Background, ChatRow, Listing, Pill, ProjectRow, PullRow, Queued as QueuedRow, StandingRow,
+};
 use crate::chat::conversation::{self, State};
 use crate::chat::sketch::Sketch;
 use crate::needs::{Needs, Stands};
@@ -66,6 +68,35 @@ struct Standing<'a> {
     /// The human's habits, for the page to list, change and remove.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     habits: &'a [Habit],
+    /// Its queue, for the page to count and list: the chats whose word
+    /// it did not tell the human yet, and those that ask them now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    queue: Vec<Queued<'a>>,
+}
+
+/// A chat in the standing thread's queue, as the page lists it: by the
+/// number it is kept by, which the page asks coxd of the chat by, with
+/// its project's name, how its report reads, and the entry it asks with
+/// when the page can answer it on a card.
+#[derive(Serialize)]
+struct Queued<'a> {
+    kept: ChatId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<&'a str>,
+    report: &'a cox_core::entry::Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ask: Option<usize>,
+}
+
+impl<'a> Queued<'a> {
+    fn of(row: &'a QueuedRow) -> Self {
+        Self {
+            kept: row.kept,
+            project: row.project.as_deref(),
+            report: &row.report,
+            ask: row.ask,
+        }
+    }
 }
 
 impl<'a> Standing<'a> {
@@ -82,6 +113,7 @@ impl<'a> Standing<'a> {
             quiet: conversation::QUIET,
             wakes: &row.wakes,
             habits: &row.habits,
+            queue: row.queue.iter().map(Queued::of).collect(),
         }
     }
 }
@@ -276,6 +308,59 @@ mod tests {
                 "tag": tag,
             })
         );
+    }
+
+    #[test]
+    fn tells_a_phone_the_standing_thread_s_queue_by_the_numbers_the_chats_are_kept_by() {
+        let mut with = listing(vec![opened_by_an_agent()]);
+        with.standing = Some(
+            serde_json::from_value(serde_json::json!({
+                "key": 9, "kept": 30, "name": "Cox", "open": false, "again": true,
+                "state": "Closed", "agent": "claude", "cwd": "/home",
+                "pill": { "pill": "sleeps" },
+            }))
+            .unwrap(),
+        );
+        let (json, tag) = listed(&with).unwrap();
+        let told: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            told["standing"].get("queue"),
+            None,
+            "none while it is empty"
+        );
+
+        // Each chat by the number it is kept by, and not by the key the
+        // window names it by.
+        let mut queued = with;
+        queued.standing.as_mut().unwrap().queue = serde_json::from_value(serde_json::json!([
+            {
+                "key": 4, "kept": 9, "project": "shop",
+                "report": { "name": "Login", "stands": { "asks": "to allow a tool call" } },
+                "ask": 7,
+            },
+            {
+                "key": 5, "kept": 12,
+                "report": { "name": "Cart total check", "stands": "ended", "said": "Adds up." },
+            },
+        ]))
+        .unwrap();
+        let (json, with_a_queue) = listed(&queued).unwrap();
+        let told_queued: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            told_queued["standing"]["queue"],
+            serde_json::json!([
+                {
+                    "kept": 9, "project": "shop",
+                    "report": { "name": "Login", "stands": { "asks": "to allow a tool call" } },
+                    "ask": 7,
+                },
+                {
+                    "kept": 12,
+                    "report": { "name": "Cart total check", "stands": "ended", "said": "Adds up." },
+                },
+            ])
+        );
+        assert_ne!(with_a_queue, tag);
     }
 
     #[test]

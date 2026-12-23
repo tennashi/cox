@@ -1747,8 +1747,16 @@ impl Daemon {
     /// (see [`Slot::stands`]).
     fn stands(&mut self, key: u64) -> Option<Waited> {
         self.chat(key)?;
-        let mut stands = self.slot(key)?.stands()?;
-        self.mirror_stands(key, &mut stands);
+        self.slot_stands(self.slot(key)?)
+    }
+
+    /// How the chat of `slot` stands, once read, as the agent that waits
+    /// for it hears it: as its slot says (see [`Slot::stands`]), one that
+    /// works on another machine as its coxd says (see
+    /// [`Self::mirror_stands`]).
+    fn slot_stands(&self, slot: &Slot) -> Option<Waited> {
+        let mut stands = slot.stands()?;
+        self.mirror_stands(slot.key, &mut stands);
         Some(stands)
     }
 
@@ -5564,7 +5572,16 @@ impl Daemon {
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {
                 let slot = standing.slot();
-                standing.row(self.row(slot, &agents), self.cwd(slot))
+                let queue = standing::queue(
+                    &self.projects,
+                    &self.chats,
+                    &self.archived,
+                    &self.gathered,
+                    standing.key(),
+                    &jiff::tz::TimeZone::system(),
+                    |slot| self.slot_stands(slot),
+                );
+                standing.row(self.row(slot, &agents), self.cwd(slot), queue)
             }),
         };
         let ids: HashSet<&str> = listing

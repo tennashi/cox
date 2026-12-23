@@ -42,6 +42,8 @@
 //!   never kept apart, which its agent is told by name with the human's
 //!   next line ([`HELD`]), and reads whole with `held_reports`, which
 //!   takes it as told;
+//! - what its queue lists to the window and the phones ([`queue`]): what
+//!   is held, and every chat that asks the human now;
 //! - what it is told of what the human did in a chat directly, not
 //!   through it ([`directly`], [`direct_told`]): of each chat the last,
 //!   with the next line that goes to its agent, once, beside how the
@@ -1020,6 +1022,98 @@ pub(super) fn held<'a>(
     held
 }
 
+/// The thread's queue, as the window and the phones list it, for the
+/// thread that goes by the key `thread`: a row for each chat whose word
+/// is held (see [`held`]), and for every other chat that asks the human
+/// now, the thread's own asking left out, whether the thread was told of
+/// it or not, until it is answered. Read each time from the chats listed,
+/// `chats`, and put away, `archived`, each of `projects`, and from what
+/// was `gathered`, in the time of `zone`, and never kept, each standing
+/// as `stands` reads it (see [`super::Daemon::slot_stands`]). The chats
+/// that ask come first, in the order the turns they ask in started,
+/// which holds for as long as they ask, so that no row moves under the
+/// human's hand as the thread is told of it; then each in the order it
+/// happened.
+pub(super) fn queue(
+    projects: &[Project],
+    chats: &[Slot],
+    archived: &[Slot],
+    gathered: &Gathered,
+    thread: u64,
+    zone: &TimeZone,
+    stands: impl Fn(&Slot) -> Option<crate::agent::mcp::Waited>,
+) -> Vec<wire::Queued> {
+    let held = held(projects, chats, archived, gathered, thread, zone);
+    let asking = chats
+        .iter()
+        .chain(archived)
+        .filter(|slot| slot.asks && slot.key != thread)
+        .filter(|slot| !held.iter().any(|held| held.slot.key == slot.key));
+    let mut rows: Vec<(&Slot, Option<&str>, i64)> = held
+        .iter()
+        .map(|held| (held.slot, held.project, held.at))
+        .chain(asking.map(|slot| {
+            let project = projects
+                .get(slot.project)
+                .filter(|project| project.id.is_some())
+                .map(|project| project.name.as_str());
+            (slot, project, slot.active)
+        }))
+        .collect();
+    rows.sort_by_key(|(slot, _, at)| (!slot.asks, if slot.asks { slot.active } else { *at }));
+    rows.into_iter()
+        .filter_map(|(slot, project, _)| queued(slot, project, stands(slot)))
+        .collect()
+}
+
+/// The row of the thread's queue for the chat of `slot`, of the project
+/// named `project`, if it is of one, which stands as `stands`, once
+/// read: how a report of it reads (see
+/// [`crate::workflow::subagent_reported`]), what it said cut at
+/// [`SAID_TOLD`], and the entry it asks with, when that is a card the
+/// human answers. None for a chat that is not kept.
+fn queued(
+    slot: &Slot,
+    project: Option<&str>,
+    stands: Option<crate::agent::mcp::Waited>,
+) -> Option<wire::Queued> {
+    let conversation = slot.chat.as_ref().map(super::chat::Chat::conversation);
+    let mut report = match stands {
+        Some(stands) => crate::workflow::subagent_reported(&slot.name, &stands),
+        // A chat not read since coxd started: Cox holds nothing it said.
+        None => entry::Report {
+            name: slot.name.clone(),
+            stands: entry::Stands::Ended,
+            said: None,
+            ci: Vec::new(),
+        },
+    };
+    // Its slot says that it asks where Cox holds no word of what: a chat
+    // not read, and one on another machine whose coxd told none.
+    if slot.asks && !matches!(report.stands, entry::Stands::Asks(_)) {
+        report.stands = entry::Stands::Asks("something".to_owned());
+    }
+    report.said = report.said.map(|said| {
+        let said = said.trim();
+        match said.char_indices().nth(SAID_TOLD) {
+            Some((cut, _)) => format!("{}\u{2026}", said[..cut].trim_end()),
+            None => said.to_owned(),
+        }
+    });
+    let ask = conversation
+        .filter(|_| slot.asks)
+        .and_then(|conversation| conversation.asks_now())
+        .filter(|(_, entry)| matches!(entry, Entry::Permission { .. } | Entry::Question { .. }))
+        .map(|(ask, _)| ask);
+    Some(wire::Queued {
+        key: slot.key,
+        kept: slot.kept?,
+        project: project.map(str::to_owned),
+        report,
+        ask,
+    })
+}
+
 /// What the thread's agent is told of the chats `held`, with a line of
 /// the human's ([`HELD`], then each by name), and what marks them, each
 /// as it happened, and by the entry it asks with, so that a chat that
@@ -1797,8 +1891,14 @@ impl Standing {
     }
 
     /// How the window and the phones are told of it: what `row`, its
-    /// slot's as a chat's, has of it, working in `cwd`.
-    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<Box<StandingRow>> {
+    /// slot's as a chat's, has of it, working in `cwd`, with its `queue`
+    /// (see [`queue`]).
+    pub(super) fn row(
+        &self,
+        row: ChatRow,
+        cwd: PathBuf,
+        queue: Vec<wire::Queued>,
+    ) -> Option<Box<StandingRow>> {
         Some(Box::new(StandingRow {
             key: row.key,
             kept: row.kept?,
@@ -1812,6 +1912,7 @@ impl Standing {
             pill: self.pill(Instant::now()),
             wakes: self.booked.clone(),
             habits: self.habits.holding().to_vec(),
+            queue,
         }))
     }
 }

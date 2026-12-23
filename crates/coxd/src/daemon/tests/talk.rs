@@ -584,3 +584,227 @@ fn all_that_is_held_read_with_held_reports_starts_no_turn_once_the_talk_rested()
         assert!(!sent[0].contains(standing::HELD), "{sent:?}");
     });
 }
+
+/// The standing thread's queue, as the window and the phones were last
+/// told it.
+fn queue(daemon: &Daemon) -> Vec<wire::Queued> {
+    let listing = daemon.listed.as_ref().expect("the list was told");
+    let standing = listing.standing.as_ref().expect("the thread is listed");
+    standing.queue.clone()
+}
+
+/// Has the agent started last ask the human to allow a tool call.
+fn last_asks(agents: &PlayedAgents) {
+    tells(
+        agents.0.borrow().last().expect("an agent started"),
+        [AgentEvent::PermissionRequest {
+            id: "rm".to_owned(),
+            title: Some("rm -rf build".to_owned()),
+            content: None,
+            options: vec!["Allow".to_owned(), "Reject".to_owned()],
+        }],
+    );
+}
+
+#[test]
+fn the_thread_s_queue_lists_the_chats_that_ask_first_then_what_is_held_as_it_happened() {
+    use cox_core::entry::{Report, Stands};
+
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, _, look, (notes_key, notes)) = two_held(&home, &agents).await;
+        let ended = |name: &str, said: &str| Report {
+            name: name.to_owned(),
+            stands: Stands::Ended,
+            said: Some(said.to_owned()),
+            ci: Vec::new(),
+        };
+        let look_key = keyed(&daemon, look);
+        let held = [
+            wire::Queued {
+                key: look_key,
+                kept: daemon.slot(look_key).unwrap().kept.unwrap(),
+                project: Some("shop".to_owned()),
+                report: ended("Look", "Found it."),
+                ask: None,
+            },
+            wire::Queued {
+                key: notes_key,
+                kept: daemon.slot(notes_key).unwrap().kept.unwrap(),
+                project: Some("notes".to_owned()),
+                report: ended("work", "Noted."),
+                ask: None,
+            },
+        ];
+        assert_eq!(notes, held[1].kept.number());
+        assert_eq!(queue(&daemon), held);
+
+        // A chat that comes to ask later is listed ahead of them, with
+        // the entry a card answers it by.
+        let shop = daemon.chats.iter().find(|slot| slot.project == 1).unwrap();
+        let shop = shop.key;
+        submit(&mut daemon, shop);
+        pump(&mut daemon, &mut heard).await;
+        last_asks(&agents);
+        pump(&mut daemon, &mut heard).await;
+        let listed = queue(&daemon);
+        let [asks, rest @ ..] = &listed[..] else {
+            panic!("three chats are listed: {listed:?}");
+        };
+        assert_eq!(rest, held);
+        let ask = daemon.chat(shop).unwrap().conversation().asked_at();
+        assert_eq!((asks.key, asks.ask), (shop, ask));
+        assert!(ask.is_some());
+        assert_eq!(asks.project.as_deref(), Some("shop"));
+        assert!(matches!(asks.report.stands, Stands::Asks(_)), "{asks:?}");
+
+        // Told once the talk rested, what was held leaves the queue, and
+        // the chat that asks stays.
+        talk_rested(&mut daemon);
+        pump(&mut daemon, &mut heard).await;
+        standing_ends(&agents, "Look found it.");
+        pump(&mut daemon, &mut heard).await;
+        gathered_and_rested(&mut daemon, "09:10");
+        pump(&mut daemon, &mut heard).await;
+        let listed = queue(&daemon);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!((listed[0].key, listed[0].ask), (shop, ask));
+    });
+}
+
+#[test]
+fn the_chats_that_ask_keep_their_order_in_the_queue_once_the_thread_was_told() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, [shop, _]) =
+            thread_beside_shop_and_notes(&home, &agents).await;
+        says(&mut daemon, thread, "look at the notes");
+        pump(&mut daemon, &mut heard).await;
+        let look = runs_look(&mut daemon, thread, Some("notes"))
+            .unwrap()
+            .number;
+        let look = keyed(&daemon, look);
+        pump(&mut daemon, &mut heard).await;
+        standing_ends(&agents, "A chat looks.");
+        pump(&mut daemon, &mut heard).await;
+        submit(&mut daemon, shop);
+        pump(&mut daemon, &mut heard).await;
+        daemon.slot_mut(shop).unwrap().active = 1_000;
+        daemon.slot_mut(look).unwrap().active = 2_000;
+        for agent in agents
+            .0
+            .borrow()
+            .iter()
+            .filter(|agent| agent.seat == Seat::Project)
+        {
+            tells(
+                agent,
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+        }
+        pump(&mut daemon, &mut heard).await;
+        let order = |daemon: &Daemon| -> Vec<u64> {
+            let listed = queue(daemon);
+            assert!(listed.iter().all(|row| row.ask.is_some()), "{listed:?}");
+            listed.iter().map(|row| row.key).collect()
+        };
+        assert_eq!(order(&daemon), [shop, look], "as their turns started");
+
+        talk_rested(&mut daemon);
+        pump(&mut daemon, &mut heard).await;
+        standing_ends(&agents, "Look asks.");
+        pump(&mut daemon, &mut heard).await;
+        gathered_and_rested(&mut daemon, "09:10");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(wakes(&mut daemon).len(), 1, "the thread was told of both");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(order(&daemon), [shop, look], "told, they stay as they were");
+    });
+}
+
+#[test]
+fn a_chat_that_asks_stays_in_the_queue_once_the_thread_was_told_until_the_human_answers() {
+    on_daemon(async {
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, _) = thread_with_no_talk_opened_two(&home, &agents).await;
+        let child = daemon
+            .chats
+            .iter()
+            .find(|slot| slot.name == "Look")
+            .unwrap();
+        let child = child.key;
+        let asks = |agents: &PlayedAgents| {
+            let agents = agents.0.borrow();
+            let agent = agents.iter().find(|agent| agent.seat == Seat::Project);
+            tells(
+                agent.expect("its agent started"),
+                [AgentEvent::PermissionRequest {
+                    id: "rm".to_owned(),
+                    title: Some("rm -rf build".to_owned()),
+                    content: None,
+                    options: vec!["Allow".to_owned(), "Reject".to_owned()],
+                }],
+            );
+        };
+
+        // With no talk, the thread is told at once that it asks.
+        asks(&agents);
+        pump(&mut daemon, &mut heard).await;
+        let sent = standing_prompts(&agents);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            daemon.slot(child).unwrap().whose.report(),
+            Some(Report::Heard)
+        );
+        pump(&mut daemon, &mut heard).await;
+
+        let listed = queue(&daemon);
+        let ask = daemon.chat(child).unwrap().conversation().asked_at();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!((listed[0].key, listed[0].ask), (child, ask));
+        assert!(ask.is_some());
+
+        daemon.act(ToDaemon::Choose {
+            key: child,
+            index: 0,
+        });
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(queue(&daemon), []);
+    });
+}
+
+#[test]
+fn a_chat_that_asks_stays_in_the_queue_once_the_thread_read_it_with_held_reports() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, thread, [shop, _]) =
+            thread_beside_shop_and_notes(&home, &agents).await;
+        submit(&mut daemon, shop);
+        pump(&mut daemon, &mut heard).await;
+        last_asks(&agents);
+        pump(&mut daemon, &mut heard).await;
+        let number = daemon.slot(shop).unwrap().kept.unwrap().number();
+        assert_eq!(queue(&daemon).len(), 1);
+
+        let read = reads_held(&mut daemon, thread, Some(vec![number])).unwrap();
+        assert!(read.contains("rm -rf build"), "{read}");
+        assert!(read.ends_with("\n\nNothing is held now."), "{read}");
+        pump(&mut daemon, &mut heard).await;
+
+        let listed = queue(&daemon);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].key, shop);
+    });
+}
