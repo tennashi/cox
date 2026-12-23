@@ -145,8 +145,9 @@ pub struct Client {
 
 /// What the client shares with its threads and its documents.
 struct Shared {
-    /// Each message to write, whole.
-    outgoing: Mutex<mpsc::Sender<Vec<u8>>>,
+    /// Where each message to write goes, whole, or `None` once the
+    /// client is gone, and nothing more is written.
+    outgoing: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     next_id: AtomicI64,
     /// What answers each request the server has not answered yet, or
     /// `None` once the server stopped.
@@ -175,9 +176,11 @@ impl Shared {
         let body = message.to_string();
         let mut framed = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
         framed.extend_from_slice(body.as_bytes());
-        // Once the writer stopped, the server did too, which the reader
-        // tells of.
-        let _ = lock(&self.outgoing).send(framed);
+        if let Some(outgoing) = lock(&self.outgoing).as_ref() {
+            // Once the writer stopped, the server did too, which the
+            // reader tells of.
+            let _ = outgoing.send(framed);
+        }
     }
 
     fn notify(&self, method: &str, params: &Value) {
@@ -277,7 +280,7 @@ impl Client {
     ) -> Result<Self, Error> {
         let (outgoing, to_write) = mpsc::channel();
         let shared = Arc::new(Shared {
-            outgoing: Mutex::new(outgoing),
+            outgoing: Mutex::new(Some(outgoing)),
             next_id: AtomicI64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
             documents: Mutex::new(HashMap::new()),
@@ -473,12 +476,15 @@ impl Client {
 }
 
 impl Drop for Client {
-    /// Asks the server to stop, which it does once it has read that, and
-    /// ends its process if it has not after a while.
+    /// Asks the server to stop, and ends its input after that, which a
+    /// server may wait for before it stops, and ends its process if it has
+    /// not stopped after a while.
     fn drop(&mut self) {
         let shutdown = self.shared.request("shutdown", &Value::Null);
         drop(shutdown);
         self.shared.notify("exit", &Value::Null);
+        // The writer writes what is left to write, then drops the input.
+        lock(&self.shared.outgoing).take();
         if let Some(mut child) = self.child.take() {
             std::thread::spawn(move || {
                 for _ in 0..20 {
@@ -911,6 +917,43 @@ mod tests {
             .filter_map(|message| message.get("method").and_then(Value::as_str))
             .collect();
         assert_eq!(methods[methods.len() - 2..], ["shutdown", "exit"]);
+    }
+
+    #[tokio::test]
+    async fn a_client_dropped_ends_the_input_of_a_server_that_reads_on_after_exit() {
+        let (output, mut writes) = std::io::pipe().unwrap();
+        let (reads, input) = std::io::pipe().unwrap();
+        let (ended, server_ended) = std::sync::mpsc::channel();
+        // It answers `initialize`, and reads on until its input ends,
+        // whatever it is told.
+        std::thread::spawn(move || {
+            let mut reads = BufReader::new(reads);
+            let mut heard = Vec::new();
+            while let Some(message) = read_message(&mut reads) {
+                if message["method"] == "initialize" {
+                    let body = json!({ "jsonrpc": "2.0", "id": message["id"], "result": {
+                        "capabilities": {},
+                    } })
+                    .to_string();
+                    write!(writes, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                }
+                heard.push(message["method"].as_str().unwrap_or("answer").to_owned());
+            }
+            let _ = ended.send(heard);
+        });
+        let client = Client::over(output, input, Path::new("/src"), &Server::default())
+            .await
+            .unwrap();
+        let document = client.open(Path::new(MAIN), "rust", "").unwrap();
+
+        drop(client);
+
+        let heard = server_ended
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the server reads the end of its input");
+        assert_eq!(heard[heard.len() - 2..], ["shutdown", "exit"]);
+        // Held past the client, it tells nothing.
+        document.change("fn main() {}");
     }
 
     #[tokio::test]
