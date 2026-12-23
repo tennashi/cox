@@ -129,6 +129,22 @@ const talk = el("div", { class: "conversation" });
 // entry by what the entry holds, which stays in the sheet while the entry
 // is the same, so that what the human scrolled to in it stays.
 let details = null;
+// The standing thread's queue the human opened, in a sheet over its
+// conversation, or null: `node`, the sheet; `drawn`, the row of each
+// chat in it, by the number the chat is kept by, which stays in the sheet
+// while the chat is in the queue: `{ node, told, report }`, with what
+// coxd listed of the chat when its report was drawn; and `asks`, what
+// the chats ask with, by `<kept>:<ask>`: `{ told, node, failed }`, the
+// entry as coxd told it, its card, and where an answer coxd would not
+// take is said. A card stays while its entry is the same, so that what
+// the human picked and wrote on it outlasts the page drawing again.
+let queue = null;
+// The pills over the conversation, as last drawn: they stay while they
+// say the same (see `samePills`).
+let pillsDrawn = null;
+// How long until the page reads again an entry a trigger still gathers
+// for, in milliseconds.
+const GATHERS_EVERY = 2000;
 // Whether the human opened the plan under the head.
 let planOpen = false;
 // How many turns toward its goal a chat takes on a line of the human's,
@@ -508,6 +524,7 @@ function connect(again = false) {
     };
     contents.clear();
     closeDetails();
+    closeQueue();
     drawnPlaces = PLACES;
     shownQuiet.clear();
     pulse.sel = null;
@@ -631,6 +648,7 @@ function draw() {
   if (chat) drawChat();
   else drawHome();
   drawDetails();
+  drawQueue();
   drawCommands();
   telemetry.drew(chat ? "chat" : "home", from, chat !== null && chat.came);
 }
@@ -1498,15 +1516,17 @@ function drawChat() {
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const agent = (row && listing.agents && listing.agents[row.agent]) || "Agent";
   // Before the chats are listed there is no pill: nothing stands for it.
-  const pills = pill(row);
-  const nodes = pills ? [pills] : [];
+  let pills = pill(row);
   // How the standing thread stands, before its agent, whose pill gives
   // way to it: when it wakes next.
   if (chat.thread && row) {
     const stands = el("span", { class: "pill stands" }, pillWords(row));
-    if (nodes[0]) nodes[0].prepend(stands);
-    else nodes[0] = el("div", { class: "pills" }, stands);
+    if (pills) pills.prepend(stands);
+    else pills = el("div", { class: "pills" }, stands);
+    const queued = queueOf(row);
+    if (queued.length) stands.after(queueControl(queued));
   }
+  const nodes = pills ? [samePills(pills)] : [];
   // The wakes the thread booked that did not go yet, each with what takes
   // it back.
   if (chat.thread && row && row.wakes && row.wakes.length) nodes.push(bookedWakes(row.wakes));
@@ -2264,14 +2284,14 @@ function bubbles(entries, asked) {
   return threadRows().map((row) => ({ at: entriesOf(row).start, make: () => MESSAGES[row.row](entries, row, asked) }));
 }
 
-// Opens the details of the work of Cox's that holds the entry at `of`,
-// in a sheet from the foot of the screen, over a shade: the conversation
-// under it neither grows nor scrolls. Its control, its grab bar, the
-// shade and Escape close it.
-function openDetails(of) {
-  closeDetails();
+// Shows a sheet from the foot of the screen, over a shade, as `id`,
+// named `label`, and answers it: the conversation under it neither grows
+// nor scrolls. Its control, its grab bar, the shade and Escape close it,
+// and so does another sheet that opens: one shows at a time.
+function openSheet(id, label) {
+  closeSheets();
   const close = () => {
-    closeDetails();
+    closeSheets();
     redraw();
   };
   const sheet = el("div", { class: "sheet", tabindex: "-1" },
@@ -2280,13 +2300,29 @@ function openDetails(of) {
       el("span", { class: "words" }),
       el("button", { type: "button", class: "close", "aria-label": "Close", onclick: close }, "×")),
     el("div", { class: "body" }));
-  const node = el("div", { id: "details", role: "dialog", "aria-modal": "true", "aria-label": "Details" },
+  const node = el("div", { id, class: "foot-sheet", role: "dialog", "aria-modal": "true", "aria-label": label },
     el("div", { class: "shade", onclick: close }),
     sheet);
-  details = { of, node, drawn: new Map() };
   document.body.classList.add("trying");
   document.body.append(node);
   sheet.focus();
+  return node;
+}
+
+function closeSheets() {
+  closeDetails();
+  closeQueue();
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !(details || queue)) return;
+  closeSheets();
+  redraw();
+});
+
+// Opens the details of the work of Cox's that holds the entry at `of`,
+// in a sheet (see `openSheet`).
+function openDetails(of) {
+  details = { of, node: openSheet("details", "Details"), drawn: new Map() };
   draw();
 }
 
@@ -2295,11 +2331,6 @@ function closeDetails() {
   shut(details.node);
   details = null;
 }
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !details) return;
-  closeDetails();
-  redraw();
-});
 
 // Draws the details that are open as the conversation is now: the words
 // that sum up the work, and each entry of it, a node that stays while
@@ -2421,16 +2452,140 @@ async function readEarlier() {
 // it stands: what it last said, and how CI ended on its pull requests.
 // What Cox tells the agent with them is not drawn.
 function reported(reports) {
-  return el("div", { class: "reports" }, ...reports.map((report) => {
-    const asks = report.stands && report.stands.asks;
-    const stands = asks ? `Asks · ${asks}` : report.stands === "works" ? "At work" : "Reported";
-    return el("div", { class: "report" },
-      el("div", { class: "report-head" },
-        el("span", { class: "name" }, report.name),
-        el("span", { class: "stands" }, stands)),
-      report.said ? markdown(report.said) : null,
-      ...(report.ci || []).map((line) => el("div", { class: "cox-line" }, line)));
-  }));
+  return el("div", { class: "reports" }, ...reports.map((report) => reportOf(report)));
+}
+
+// What one chat reported, under its name and how it stands, with `more`
+// beside them.
+function reportOf(report, ...more) {
+  return el("div", { class: "report" },
+    el("div", { class: "report-head" },
+      el("span", { class: "name" }, report.name),
+      el("span", { class: "stands" }, standsWords(report)),
+      more),
+    report.said ? markdown(report.said) : null,
+    ...(report.ci || []).map((line) => el("div", { class: "cox-line" }, line)));
+}
+
+// The pills as last drawn, when `pills`, made for this draw, say the
+// same; else `pills`, which are the ones drawn from now on. The thread's
+// conversation is drawn again with each word of a reply, and a pill made
+// anew under the finger loses the tap it is half through (see `settle`).
+// What a pill does on a tap follows from what it says.
+function samePills(pills) {
+  if (!pillsDrawn || pillsDrawn.outerHTML !== pills.outerHTML) pillsDrawn = pills;
+  return pillsDrawn;
+}
+
+// The control of the standing thread's queue, beside how the thread
+// stands: how many chats are in it, `queued`, in amber while one of them
+// asks the human, whether a card answers it here or not. It opens the
+// queue.
+function queueControl(queued) {
+  const asks = queued.some((one) => asksNow(one.report));
+  return el("button", {
+    type: "button",
+    class: asks ? "pill queue asks" : "pill queue",
+    "aria-haspopup": "dialog",
+    onclick: openQueue,
+  }, queueWords(queued.length));
+}
+
+// Opens the standing thread's queue in a sheet (see `openSheet`): the
+// chats whose word the thread did not tell the human yet, and those that
+// ask them now, as coxd lists them.
+function openQueue() {
+  queue = { node: openSheet("queue", "Queue"), drawn: new Map(), asks: new Map() };
+  draw();
+}
+
+function closeQueue() {
+  if (!queue) return;
+  shut(queue.node);
+  queue = null;
+}
+
+// Draws the queue that is open as coxd lists it now: a row for each
+// chat, in coxd's order, its report over the card of what it asks, which
+// answers it there. It closes once the queue is empty, and when the
+// thread shows no more.
+function drawQueue() {
+  if (!queue) return;
+  const queued = chat && chat.thread ? queueOf(thread()) : [];
+  if (!queued.length) {
+    closeQueue();
+    return;
+  }
+  queue.node.querySelector(".words").textContent = queueWords(queued.length);
+  const drawn = new Map();
+  const asks = new Map();
+  for (const one of queued) {
+    const row = queue.drawn.get(one.kept) || { node: el("div", {}), told: null, report: null };
+    const told = JSON.stringify(one);
+    if (row.told !== told) {
+      row.told = told;
+      row.report = reportOf(one.report,
+        one.project ? el("span", { class: "project" }, one.project) : null,
+        el("a", { class: "open", href: `#kept/${one.kept}` }, "Open", el("span", { class: "go" }, "›")));
+    }
+    const asked = one.ask === undefined ? null : askedBy(one);
+    if (asked) asks.set(`${one.kept}:${one.ask}`, asked);
+    row.node.className = asksNow(one.report) ? "queued asks" : "queued";
+    settle(row.node, [row.report, asked && asked.node, asked && asked.failed].filter(Boolean));
+    drawn.set(one.kept, row);
+  }
+  queue.drawn = drawn;
+  queue.asks = asks;
+  settle(queue.node.querySelector(".body"), [...drawn.values()].map((row) => row.node));
+}
+
+// What the chat `one` of the queue asks with, as the queue holds it:
+// read from coxd the first time it is drawn, a hint standing for its card
+// until it comes.
+function askedBy(one) {
+  const key = `${one.kept}:${one.ask}`;
+  const held = queue.asks.get(key);
+  if (held) return held;
+  const asked = {
+    told: null,
+    node: el("p", { class: "hint" }, "Reading…"),
+    failed: el("p", { class: "failed", hidden: true }),
+  };
+  queue.asks.set(key, asked);
+  readAsked(one, asked);
+  return asked;
+}
+
+// Asks coxd for the entry the chat `one` of the queue asks with, and
+// makes `asked` its card, which answers in that chat: a new card only
+// when the entry changed, as it does while a trigger gathers for it, for
+// which the page reads it again after a while.
+async function readAsked(one, asked) {
+  const key = `${one.kept}:${one.ask}`;
+  const told = await fetch(`/entries?kept=${one.kept}&before=${one.ask + 1}`)
+    .then((answer) => (answer.ok ? answer.json() : null))
+    .catch(() => null);
+  if (!queue || queue.asks.get(key) !== asked) return;
+  const again = () => setTimeout(() => {
+    if (queue && queue.asks.get(key) === asked) readAsked(one, asked);
+  }, GATHERS_EVERY);
+  if (!told) {
+    // Never read, it is asked for again as the queue is drawn next.
+    if (asked.told === null) queue.asks.delete(key);
+    else again();
+    return;
+  }
+  const entry = askOf(told.entries, one.ask);
+  const now = JSON.stringify(entry);
+  if (asked.told !== now) {
+    asked.told = now;
+    const whose = { kept: one.kept, key: keyOf(one.kept), failed: asked.failed };
+    const card = { permission, question }[entry ? entry[0] : ""];
+    // Answered since coxd listed it, it has no card: the list drops it.
+    asked.node = card ? card(one.ask, entry[1], true, whose) : null;
+    redraw();
+  }
+  if (gathers(entry)) again();
 }
 
 // What the entry at `at`, of `kind`, holding `value`, shows.
