@@ -23,6 +23,7 @@ use cox_core::entry::{CheckState, ToolCallResult};
 use cox_core::store::Ended;
 
 use crate::agent::{AgentEvent, Opened};
+use crate::chat::handover::Role;
 use crate::telemetry::traces::{Ids, Place, Span, Told};
 use crate::telemetry::{Counter, Histogram, Telemetry};
 use crate::trigger::{By, Scope};
@@ -164,9 +165,11 @@ const fn ran_as(state: CheckState) -> Option<&'static str> {
 }
 
 impl Measured {
-    /// Records it to `telemetry`, as of the project named `project`.
-    pub fn record(&self, telemetry: &Telemetry, project: &str) {
+    /// Records it to `telemetry`, as of a chat that is `role` in the
+    /// project named `project`.
+    pub fn record(&self, telemetry: &Telemetry, project: &str, role: Role) {
         let yes_no = |yes| if yes { "yes" } else { "no" };
+        let role = role.word();
         match *self {
             Self::Started { how, took, .. } => {
                 telemetry.record(
@@ -179,7 +182,7 @@ impl Measured {
             Self::Turn { ended, took } => telemetry.record(
                 Histogram::TurnDuration,
                 took.as_secs_f64(),
-                &[project, ended.word()],
+                &[project, ended.word(), role],
             ),
             Self::FirstOutput(took) => {
                 telemetry.record(Histogram::TurnFirstOutput, took.as_secs_f64(), &[project]);
@@ -188,12 +191,12 @@ impl Measured {
                 kind, result, took, ..
             } => {
                 let tool = kind.map_or("", ToolKind::name);
-                telemetry.count(Counter::ToolCalls, &[project, tool, ended_as(result)]);
+                telemetry.count(Counter::ToolCalls, &[project, tool, ended_as(result), role]);
                 telemetry.record(Histogram::ToolDuration, took.as_secs_f64(), &[tool]);
             }
             Self::Asks { asked, by_policy } => {
                 let by = if by_policy { "policy" } else { "human" };
-                telemetry.count(Counter::Asks, &[project, asked.word(), by]);
+                telemetry.count(Counter::Asks, &[project, asked.word(), by, role]);
             }
             Self::Waited {
                 asked,
@@ -215,10 +218,10 @@ impl Measured {
                         clippy::cast_precision_loss,
                         reason = "a turn spends far fewer tokens than a float holds whole"
                     )]
-                    telemetry.add(Counter::Tokens, spent as f64, &[project, token]);
+                    telemetry.add(Counter::Tokens, spent as f64, &[project, token, role]);
                 }
             }
-            Self::Cost(cost) => telemetry.add(Counter::Cost, cost.dollars(), &[project]),
+            Self::Cost(cost) => telemetry.add(Counter::Cost, cost.dollars(), &[project, role]),
             Self::Context(share) => telemetry.record(Histogram::ContextUsed, share, &[project]),
             Self::Compacted {
                 trigger, failed, ..
@@ -988,7 +991,8 @@ mod tests {
 
         meter.note(Measured::NotKept("entry"));
         for noted in meter.take() {
-            noted.measured.record(&telemetry, "shop");
+            let human = Role::Top(crate::chat::handover::Top::Human);
+            noted.measured.record(&telemetry, "shop", human);
         }
 
         let sent = collector.sent_by(&telemetry);

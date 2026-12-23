@@ -502,10 +502,11 @@ impl Telemetry {
     /// Sends `span`, which ended, as of the chat numbered `chat` in the
     /// project named `project`, which it tells as a label does: by its
     /// name once coxd knows it, unless the settings turn the names off,
-    /// or as `other`. Nothing waits for the send.
-    pub fn trace(&self, span: traces::Span, chat: Option<i64>, project: &str) {
+    /// or as `other`. The chat is `role` among the chats that opened each
+    /// other, a word of the label `role`. Nothing waits for the send.
+    pub fn trace(&self, span: traces::Span, chat: Option<i64>, project: &str, role: &'static str) {
         if let Some(traces) = self.0.as_ref().and_then(|sending| sending.traces.as_ref()) {
-            traces.send(span, chat, &self.project(project));
+            traces.send(span, chat, &self.project(project), role);
         }
     }
 

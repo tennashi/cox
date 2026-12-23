@@ -78,6 +78,7 @@ use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki
 use crate::agent::{Agent, AgentEvent, Start};
 use crate::agents::{Agents, Known};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
+use crate::chat::handover::{Role, Top};
 use crate::chat::judge::{Heard, Starts};
 use crate::chat::sketch::{self, Sketch};
 use crate::chat::spent::Spent;
@@ -1502,6 +1503,30 @@ impl Daemon {
         self.standing
             .as_ref()
             .is_some_and(|standing| standing.key() == key)
+    }
+
+    /// Who the chat `key` is among the chats that opened each other, for
+    /// the telemetry: worked out from who opened each, which the store
+    /// keeps, never kept on its slot. A chat whose opener is no more is
+    /// the top of its tree, as the human has it from then on.
+    fn role(&self, key: u64) -> Role {
+        if self.guests.runs(key) {
+            return Role::Guest;
+        }
+        let opener = |key| {
+            let parent = self.slot(key)?.parent?;
+            self.slot(parent).map(|slot| slot.key)
+        };
+        let (mut top, mut under) = (key, 0);
+        while let Some(parent) = opener(top) {
+            (top, under) = (parent, under + 1);
+        }
+        let top = if self.standing_is(top) {
+            Top::Standing
+        } else {
+            Top::Human
+        };
+        Role::under(top, under)
     }
 
     /// Every slot whose conversation coxd follows (see [`every_mut`]).
@@ -5243,15 +5268,16 @@ impl Daemon {
     }
 
     /// Tells the telemetry what the chats' agents did since it was last
-    /// told, each as of its chat's project, and how many projects and
-    /// chats there are at `now`.
+    /// told, each as of its chat's project and of who its chat is (see
+    /// [`Self::role`]), and how many projects and chats there are at
+    /// `now`.
     fn measure(&mut self, now: Instant) {
         let mut measured = Vec::new();
         let mut turns = BTreeMap::new();
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             if let Some(chat) = &mut slot.chat {
                 let number = slot.kept.map(ChatId::number);
-                let of = (slot.project, number);
+                let of = (slot.key, slot.project, number);
                 measured.extend(chat.take_measured().into_iter().map(|one| (of, one)));
                 turns.extend(number.zip(chat.turn_traced()));
             }
@@ -5283,11 +5309,13 @@ impl Daemon {
         )]
         let projects = known().filter(|project| project.id.is_some()).count() as f64;
         self.telemetry.set(Gauge::Projects, projects, &[]);
-        for ((project, chat), noted) in measured {
+        let mut roles = HashMap::new();
+        for ((key, project, chat), noted) in measured {
             let project = &self.projects[project].name;
-            noted.measured.record(&self.telemetry, project);
+            let role = *roles.entry(key).or_insert_with(|| self.role(key));
+            noted.measured.record(&self.telemetry, project, role);
             for span in noted.spans() {
-                self.telemetry.trace(span, chat, project);
+                self.telemetry.trace(span, chat, project, role.word());
             }
         }
         let chats = self.chats_standing(now);
@@ -15841,15 +15869,15 @@ mod tests {
                     measured(1),
                 ),
                 (
-                    "asks{asked=permission,by=human,project=shop}",
+                    "asks{asked=permission,by=human,project=shop,role=human}",
                     Held::Total(1.0),
                 ),
                 (
-                    "asks{asked=permission,by=policy,project=shop}",
+                    "asks{asked=permission,by=policy,project=shop,role=human}",
                     Held::Total(1.0),
                 ),
                 (
-                    "asks{asked=question,by=human,project=shop}",
+                    "asks{asked=question,by=human,project=shop,role=human}",
                     Held::Total(1.0),
                 ),
                 (
@@ -15857,31 +15885,43 @@ mod tests {
                     Held::Total(1.0),
                 ),
                 ("context.used{project=shop}", measured(2)),
-                ("cost{project=shop}", Held::Total(0.4)),
+                ("cost{project=shop,role=human}", Held::Total(0.4)),
                 ("start.duration{opened=new,project=shop}", measured(1)),
                 (
-                    "tokens{project=shop,token=cache_read}",
+                    "tokens{project=shop,role=human,token=cache_read}",
                     Held::Total(40_000.0),
                 ),
-                ("tokens{project=shop,token=cache_write}", Held::Total(0.0)),
-                ("tokens{project=shop,token=input}", Held::Total(1200.0)),
-                ("tokens{project=shop,token=output}", Held::Total(300.0)),
                 (
-                    "tool.calls{project=shop,result=completed,tool=execute}",
+                    "tokens{project=shop,role=human,token=cache_write}",
+                    Held::Total(0.0),
+                ),
+                (
+                    "tokens{project=shop,role=human,token=input}",
+                    Held::Total(1200.0),
+                ),
+                (
+                    "tokens{project=shop,role=human,token=output}",
+                    Held::Total(300.0),
+                ),
+                (
+                    "tool.calls{project=shop,result=completed,role=human,tool=execute}",
                     Held::Total(1.0),
                 ),
                 (
-                    "tool.calls{project=shop,result=completed,tool=other}",
+                    "tool.calls{project=shop,result=completed,role=human,tool=other}",
                     Held::Total(1.0),
                 ),
                 (
-                    "tool.calls{project=shop,result=failed,tool=read}",
+                    "tool.calls{project=shop,result=failed,role=human,tool=read}",
                     Held::Total(1.0),
                 ),
                 ("tool.duration{tool=execute}", measured(1)),
                 ("tool.duration{tool=other}", measured(1)),
                 ("tool.duration{tool=read}", measured(1)),
-                ("turn.duration{ended=done,project=shop}", measured(1)),
+                (
+                    "turn.duration{ended=done,project=shop,role=human}",
+                    measured(1),
+                ),
                 ("turn.first_output{project=shop}", measured(1)),
             ]
             .map(|(series, held)| (format!("cox.agent.{series}"), held));
@@ -15928,7 +15968,7 @@ mod tests {
                 held(
                     &sent,
                     "cox.agent.turn.duration",
-                    &[shop, ("ended", "stopped")]
+                    &[shop, ("ended", "stopped"), ("role", "human")]
                 ),
                 Some(Held::Measurements(1))
             );
@@ -16138,6 +16178,7 @@ mod tests {
                     ("chat", "1"),
                     ("project", "shop"),
                     ("result", "failed"),
+                    ("role", "human"),
                     ("tool", "read"),
                     ("waited", "0"),
                 ]
@@ -16178,7 +16219,8 @@ mod tests {
                         "cox.agent.turn.duration",
                         &[
                             ("project", if traced { "other" } else { "shop" }),
-                            ("ended", "done")
+                            ("ended", "done"),
+                            ("role", "human"),
                         ]
                     )
                     .is_some(),
@@ -16224,6 +16266,107 @@ mod tests {
     }
 
     #[test]
+    fn the_telemetry_says_who_a_chat_is_among_the_chats_that_opened_each_other() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, _told, _thread, look) =
+                thread_opened_look(&home, &agents).await;
+            daemon.telemetry = collector.telemetry();
+            let look = keyed(&daemon, look);
+            asks_for_a_subagent(&mut daemon, look, Within::default()).unwrap();
+            let chat = named(&daemon, "Chat");
+            submit(&mut daemon, chat);
+            pump(&mut daemon, &mut heard).await;
+
+            // The thread's, its subagent's, that one's subagent's, and
+            // the human's chat's, as they started.
+            for agent in 0..4 {
+                let ends = AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+                told(
+                    &mut daemon,
+                    &mut heard,
+                    &agents,
+                    agent,
+                    [opened_new(), ends],
+                )
+                .await;
+            }
+
+            let roles = ["below_standing", "child_of_standing", "human", "standing"];
+            let sent = collector.sent_by(&daemon.telemetry);
+            let mut of_turns: Vec<_> = sent
+                .iter()
+                .filter(|series| series.name == "cox.agent.turn.duration")
+                .map(|series| series.labels["role"].as_str())
+                .collect();
+            of_turns.sort_unstable();
+            assert_eq!(of_turns, roles);
+            let spans = collector.spans_by(&daemon.telemetry);
+            for role in roles {
+                let turn = span_of(&spans, "turn", ("role", role));
+                let start = span_of(&spans, "agent_start", ("role", role));
+                assert_eq!(turn.told("chat"), start.told("chat"));
+            }
+        });
+    }
+
+    #[test]
+    fn a_subagent_is_told_as_one_once_coxd_starts_again_and_the_human_writes_to_it() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, _told, _thread, look) =
+                thread_opened_look(&home, &agents).await;
+            let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            for agent in 0..2 {
+                told(
+                    &mut daemon,
+                    &mut heard,
+                    &agents,
+                    agent,
+                    [opened_new(), ends()],
+                )
+                .await;
+            }
+
+            let (mut again, mut heard) = started_again(&daemon, &agents);
+            again.telemetry = collector.telemetry();
+            pump(&mut again, &mut heard).await;
+            let started = agents.0.borrow().len();
+            let look = keyed(&again, look);
+            submit(&mut again, look);
+            pump(&mut again, &mut heard).await;
+            let now = agents.0.borrow().len();
+            for agent in started..now {
+                told(
+                    &mut again,
+                    &mut heard,
+                    &agents,
+                    agent,
+                    [opened_new(), ends()],
+                )
+                .await;
+            }
+
+            let sent = collector.sent_by(&again.telemetry);
+            let of_its_turn = [
+                ("project", "shop"),
+                ("ended", "done"),
+                ("role", "child_of_standing"),
+            ];
+            assert_eq!(
+                held(&sent, "cox.agent.turn.duration", &of_its_turn),
+                Some(Held::Measurements(1)),
+                "{:?}",
+                series_of(&sent, "cox.agent.turn.duration")
+            );
+        });
+    }
+
+    #[test]
     fn a_trigger_s_run_and_an_agent_that_did_not_start_are_traced() {
         on_daemon(async {
             let collector = Collector::start();
@@ -16258,6 +16401,7 @@ mod tests {
                     ("on", "turn.end"),
                     ("project", "shop"),
                     ("result", "passed"),
+                    ("role", "human"),
                     ("scope", "global"),
                 ]
             );
@@ -16350,7 +16494,7 @@ mod tests {
                 held(
                     &sent,
                     "cox.agent.turn.duration",
-                    &[other, ("ended", "done")]
+                    &[other, ("ended", "done"), ("role", "human")]
                 ),
                 Some(Held::Measurements(1))
             );

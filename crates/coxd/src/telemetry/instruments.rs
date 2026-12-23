@@ -459,6 +459,22 @@ pub const TOOL: Label = Label {
     ]),
 };
 
+/// Who the chat an agent works in is, by the top of the tree of chats it
+/// is in: the standing thread, or a chat the human opened, itself, a
+/// chat its agent opened, or one opened further under it. `other` for a
+/// chat run for a Cox elsewhere.
+pub const ROLE: Label = Label {
+    key: "role",
+    values: Values::Listed(&[
+        "standing",
+        "human",
+        "child_of_standing",
+        "below_standing",
+        "child_of_human",
+        "below_human",
+    ]),
+};
+
 /// How a tool call, or a compaction, ended.
 pub const RESULT: Label = Label {
     key: "result",
@@ -1111,7 +1127,7 @@ instruments! {
         RunDuration = "cox.daemon.run.duration", LongSeconds, [], None;
         /// How long a turn of an agent took, from the line it was sent
         /// until it ended.
-        TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED], None;
+        TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED, ROLE], None;
         /// How long after a turn's line the agent first said or did
         /// something.
         TurnFirstOutput = "cox.agent.turn.first_output", LongSeconds, [PROJECT], None;
@@ -1207,13 +1223,13 @@ instruments! {
         /// How often coxd sent its telemetry.
         TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SIGNAL, SENT];
         /// How many tool calls of agents ended.
-        ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT];
+        ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT, ROLE];
         /// How often an agent asked permission, or questions.
-        Asks = "cox.agent.asks", Things("{ask}"), [PROJECT, ASKED, ANSWERS];
+        Asks = "cox.agent.asks", Things("{ask}"), [PROJECT, ASKED, ANSWERS, ROLE];
         /// How many tokens the turns of agents spent.
-        Tokens = "cox.agent.tokens", Things("{token}"), [PROJECT, TOKEN];
+        Tokens = "cox.agent.tokens", Things("{token}"), [PROJECT, TOKEN, ROLE];
         /// What the sessions of agents cost.
-        Cost = "cox.agent.cost", Dollars, [PROJECT];
+        Cost = "cox.agent.cost", Dollars, [PROJECT, ROLE];
         /// How often an agent compacted its context.
         Compactions = "cox.agent.compactions", Things("{compaction}"), [PROJECT, TRIGGER, RESULT];
         /// How often an agent did not start.
@@ -1515,6 +1531,15 @@ mod tests {
         ] {
             assert_eq!(ENDED.value(how.word(), &none), how.word());
         }
+    }
+
+    #[test]
+    fn the_labels_list_the_roles_of_a_chat() {
+        use crate::chat::handover::Role;
+        let none = ProjectNames::default();
+        let words: Vec<_> = Role::EACH.iter().map(|role| role.word()).collect();
+        assert_eq!(words, ROLE.listed());
+        assert_eq!(ROLE.value(Role::Guest.word(), &none), OTHER);
     }
 
     #[test]

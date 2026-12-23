@@ -13,9 +13,10 @@
 //! A span carries its name, its times, and what [`Told`] can hold: a word
 //! of a list in Cox's code, a number, or whether something is so. No text
 //! of a chat fits in one. [`Traces::send`] adds the number of the chat
-//! (`chat`), unless `settings.json` turns it off, and the project
+//! (`chat`), unless `settings.json` turns it off, the project
 //! (`project`) as the metrics tell it: by its name, or as `other` when
-//! `settings.json` turns the names off.
+//! `settings.json` turns the names off, and who the chat is among the
+//! chats that opened each other (`role`), as the metrics tell it too.
 //!
 //! The SDK's batch processor has the queue and the thread, as for the
 //! logs: at most [`MOST_QUEUED`] spans wait and the rest are dropped, and
@@ -56,6 +57,10 @@ const CHAT: &str = "chat";
 
 /// The attribute that tells a project's name.
 const PROJECT: &str = "project";
+
+/// The attribute that tells who a chat is among the chats that opened
+/// each other.
+const ROLE: &str = "role";
 
 /// The ids a span goes by: its trace's, and its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -241,9 +246,9 @@ impl Traces {
     }
 
     /// Hands `span`, of the chat numbered `chat` in the project told as
-    /// `project`, to the batch processor, which drops it when
-    /// [`MOST_QUEUED`] wait already.
-    pub(super) fn send(&self, span: Span, chat: Option<i64>, project: &str) {
+    /// `project`, which is `role` among the chats, to the batch
+    /// processor, which drops it when [`MOST_QUEUED`] wait already.
+    pub(super) fn send(&self, span: Span, chat: Option<i64>, project: &str, role: &'static str) {
         let Span {
             place,
             name,
@@ -261,6 +266,7 @@ impl Traces {
             attributes.push(KeyValue::new(CHAT, chat));
         }
         attributes.push(KeyValue::new(PROJECT, project.to_owned()));
+        attributes.push(KeyValue::new(ROLE, role));
         if place.left_out > 0 {
             attributes.push(KeyValue::new("left_out", i64::from(place.left_out)));
         }
@@ -318,7 +324,8 @@ mod tests {
 
         let place = Place::first(SystemTime::now());
         for _ in 0..10 * MOST_QUEUED {
-            traces.send(Span::new(place, "turn", Duration::ZERO), Some(1), "shop");
+            let turn = Span::new(place, "turn", Duration::ZERO);
+            traces.send(turn, Some(1), "shop", "human");
         }
         assert_eq!(collector.requests(), 0);
         drop(answers);
@@ -348,7 +355,7 @@ mod tests {
         };
 
         let turn = Span::new(place, "turn", Duration::from_secs(90)).failed_if(true);
-        traces.send(turn, None, "shop");
+        traces.send(turn, None, "shop", "human");
         traces.stop();
 
         let spans = collector.spans_by(&Telemetry::off());
