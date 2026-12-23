@@ -26,6 +26,7 @@ import * as verify from "./contract/verify.js";
 import { keepFocus } from "./dom.js";
 import * as drawer from "./drawer.js";
 import * as drift from "./drift.js";
+import * as quint from "./contract/quint.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
 import * as trace from "./plain/trace.js";
@@ -64,6 +65,15 @@ let picked = null;
 let shut = null;
 // Whether the map is yet to go where the address of the contract says.
 let leading = false;
+// Of a contract whose model names its parts: the part asked for at the
+// right, which the map may have no place for, or share a line with
+// another; whether it was told with its place chosen (`seated`), so that
+// letting go of the place lets go of it; the part told there now; and
+// the spot gone to there that is in view.
+let asked = null;
+let seated = false;
+let beside = null;
+let inView = null;
 
 // The map's own: where it is, and whether it is there.
 let map = { hash: () => "#", whole: () => {}, there: false };
@@ -106,6 +116,7 @@ function lead() {
   const pair = now.pair && model.pairOf(x, now.pair);
   const setting = now.setting && model.settingOf(x, now.setting);
   const mutation = x.mutations.find((one) => one.id === place.at);
+  if (pair && besideMap(pair)) return inspect(parts.spotOfPair(x, pair), pair);
   const target = pair ? seats.ofPair(x, pair)[0] : setting ? seats.ofSetting(x, setting)[0] : mutation && seats.ofMutation(mutation);
   if (target) toTarget(target, !pair || !narrow());
 }
@@ -176,20 +187,50 @@ function revealScene() {
 function pinnedThere() {
   const pair = now.pair && model.pairOf(x, now.pair);
   const setting = now.setting && model.settingOf(x, now.setting);
-  const own = [...(pair ? seats.ofPair(x, pair) : []), ...(setting ? seats.ofSetting(x, setting) : [])];
+  // A pair told beside the map chose the part that tells it.
+  const part = pair && besideMap(pair) ? parts.partOfPair(x, pair) : null;
+  const seat = part && seats.had(parts.targetOf(part));
+  const own = [...(pair ? seats.ofPair(x, pair) : []), ...(setting ? seats.ofSetting(x, setting) : []), ...(seat ? [seat] : [])];
   return Boolean(chosen()) && own.some((one) => seats.keyOf(one) === seats.keyOf(chosen()));
 }
 // Lets go of the pair and the setting, and of what of the map they chose.
 function unpin() {
   const there = pinnedThere();
-  change({ pair: null, setting: null });
+  change({ pair: null, setting: null, ...(parts.structured(x) ? { spot: null } : {}) });
   if (there) letGo();
 }
+// Whether `pair` is told beside the map, at a part of the model: one of
+// a model that names its parts, but for what it takes for granted, which
+// has a tab, and while the Quint is read, where a pair is told under it.
+const besideMap = (pair) => parts.structured(x) && pair.group !== "assumption" && now.tab !== "quint";
+// Tells `spot` of the objects in the column at the right, with `pair`,
+// what is told there, pinned: the part that tells it is chosen on the
+// map, where it has a place. The part told there already stays, where
+// it tells the spot too, as a type two boundaries carry is told at both.
+function inspect(spot, pair = null) {
+  hover.rest();
+  inView = null;
+  const here = inspector.tells(spot) ? parts.partsOf(x.model).find((one) => one.id === beside) : null;
+  const part = here ?? parts.partOfSpot(x, spot) ?? parts.partOfPair(x, pair);
+  const target = part && seats.had(parts.targetOf(part));
+  if (part) {
+    asked = part.id;
+    seated = false;
+  }
+  if (part && !target && chosen()) letGo();
+  change({ spot, ...(pair ? { pair: pair.id, setting: null } : {}) });
+  if (target && !(here && chosen())) toTarget(target);
+}
+// Leads to where the model writes `at`, an action, a definition or a
+// type, in the Quint.
+const toQuint = (at) => change({ tab: "quint", spot: quint.spotOf(at.file, at.from) });
 // Pins `pair`: its row opens, unless it was pressed `here`, where it is
 // in sight, and what it is of is chosen on the map, or on a narrow page,
-// where that would cover the row, only shown.
+// where that would cover the row, only shown. Of a model that names its
+// parts, it is told at the right.
 function pin(pair, here = false) {
   hover.rest();
+  if (besideMap(pair)) return inspect(parts.spotOfPair(x, pair), pair);
   const home = now.tab === "objects" && model.homeOf(x, pair);
   if (home) return toSpot(home, pair);
   change({ pair: pair.id, setting: null, tab: now.tab === "quint" ? "quint" : model.tabOf(pair) });
@@ -199,8 +240,10 @@ function pin(pair, here = false) {
   else if (chosen()) letGo();
 }
 // Goes to `spot` among the objects, with `pair`, what is told there,
-// pinned.
+// pinned: in their tab, or of a model that names its parts, at the
+// right.
 function toSpot(spot, pair = null) {
+  if (parts.structured(x)) return inspect(spot, pair);
   hover.rest();
   change({ ...model.toward(x, spot, now.prop), ...(pair ? { pair: pair.id, setting: null } : {}) });
   const target = pair && seats.ofPair(x, pair)[0];
@@ -327,10 +370,17 @@ function side() {
   if (who && listed) fill(at("ls"), listFor(who));
   // A part of the model is told as the model has it, and with nothing
   // chosen, the first of them.
-  const part = !x || !parts.structured(x) || other || who ? null : target ? parts.partAt(x.model, target, canvas.chain) : narrow() ? null : parts.firstOf(x.model);
+  // Of the parts along one line, the one asked for; another place
+  // chosen, or the place let go of, lets go of what was asked for.
+  const there = x && target ? parts.partsOn(x.model, target, canvas.chain) : [];
+  if (!x || (target ? !there.some((one) => one.id === asked) : seated)) asked = null;
+  seated = Boolean(target && asked);
+  const wanted = asked && parts.partsOf(x.model).find((one) => one.id === asked);
+  const part = !x || !parts.structured(x) || other || who ? null : target ? (there.find((one) => one.id === asked) ?? there[0] ?? null) : (wanted ?? (narrow() ? null : parts.firstOf(x.model)));
+  beside = part?.id ?? null;
   let body = null;
   if (other || who) body = null;
-  else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : null, toProperty });
+  else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : wanted ? unask : null, toProperty, press, toSpot, toQuint });
   else if (target && !(typed && !component.told(target, read)))
     body = component.draw(target, x, read, {
       open: openContract,
@@ -344,7 +394,27 @@ function side() {
   fill(pane, body ?? []);
   pane.dataset.key = key;
   if (body && (anew || drawer.at.scrollTop !== top)) drawer.at.scrollTop = top;
+  // The spot gone to is brought into view once, and marked while it is
+  // the one gone to.
+  if (!now.spot) inView = null;
+  else if (part && inspector.show(now.spot, inView !== now.spot)) inView = now.spot;
 }
+// Lets go of the part asked for.
+function unask() {
+  asked = null;
+  side();
+}
+// The spot gone to is marked until the next press, at the right too
+// where a model that names its parts is told there.
+drawer.at.addEventListener(
+  "pointerdown",
+  () => {
+    if (!now.spot || !x || !parts.structured(x)) return;
+    now.spot = inView = null;
+    for (const one of document.querySelectorAll(".spot")) one.classList.remove("spot");
+  },
+  true,
+);
 function fill(pane, body) {
   const refocus = keepFocus(pane, ".close");
   pane.replaceChildren(...body.flat(9).filter(Boolean));
@@ -437,9 +507,12 @@ function shown(json, again) {
       verify.forget();
       inspector.forget();
       Object.assign(now, choose(place.at));
-      // A pair is pinned in the table it is a row of.
+      asked = beside = inView = null;
+      seated = false;
+      // A pair is pinned in the table it is a row of, or of a model that
+      // names its parts, where the map leads once it is there.
       const pinned = now.pair && model.pairOf(x, now.pair);
-      if (pinned) now.tab = model.tabOf(pinned);
+      if (pinned && !besideMap(pinned)) now.tab = model.tabOf(pinned);
     }
     if (parts.structured(x)) {
       opening = true;
@@ -447,7 +520,9 @@ function shown(json, again) {
       opening = false;
     }
     drawDoc();
-    if (!again && now.pair) reveal(now.pair);
+    const pinned = !again && now.pair && model.pairOf(x, now.pair);
+    if (pinned && besideMap(pinned)) inspect(parts.spotOfPair(x, pinned), pinned);
+    else if (pinned) reveal(now.pair);
     if (!again && now.tab === "scene") revealScene();
   } else {
     hover.over(null);
@@ -622,6 +697,10 @@ canvas.onEscape((event) => {
   }
   if (x && live.live.pin !== null) {
     live.pin(live.live.pin);
+    return true;
+  }
+  if (x && asked && !chosen()) {
+    unask();
     return true;
   }
   if (!place || chosen()) return false;

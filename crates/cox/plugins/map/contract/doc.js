@@ -3,14 +3,15 @@
 // code, the model as it is written, and a scenario tried; and at the
 // right what it protects. A model that names its parts has the pane to
 // one column, with what was verified of it first: its parts are told
-// beside the map, and its properties in that tab. Drawn anew, each side
-// stays where it is scrolled to, and the keyboard where it was.
+// beside the map, its objects and its pairs with them, and its properties
+// in that tab. Drawn anew, each side stays where it is scrolled to, and
+// the keyboard where it was.
 
 import { h, keepFocus } from "../dom.js";
 import { open as unfold, set as setFold } from "../plain/folds.js";
 import * as objects from "./objects.js";
 import * as pairs from "./pairs.js";
-import { structured } from "./parts.js";
+import { structured, tabsOf } from "./parts.js";
 import * as properties from "./properties.js";
 import * as quint from "./quint.js";
 import * as scene from "./scene.js";
@@ -23,21 +24,6 @@ const colb = document.getElementById("colb");
 const left = document.getElementById("left");
 const plain = document.getElementById("contract");
 
-const TABS = [
-  ["verify", "検証・反例", structured],
-  ["objects", (x) => `オブジェクト（${x.objects.length}）`, (x) => x.objects.length > 0],
-  ["env", (x) => `前提（${x.model.assumptions.length}）`, (x) => x.model.assumptions.length > 0],
-  ["model", "全対応", (x) => x.modelled],
-  ["quint", "Quint", (x) => x.modelled && x.model.files.length > 0],
-  ["scene", "シナリオ検証", (x) => x.properties.some((one) => one.scenarios.length)],
-  ["table", "状況の表", (x) => x.tabled],
-];
-// The order of the tabs of a model that names its parts.
-const WIDE = ["verify", "quint", "objects", "env", "model", "scene", "table"];
-function tabsOf(x) {
-  const tabs = TABS.filter(([, , has]) => has(x));
-  return structured(x) ? tabs.sort(([a], [b]) => WIDE.indexOf(a) - WIDE.indexOf(b)) : tabs;
-}
 // The scenarios are chosen among the properties, which keep their column
 // beside them.
 const wideAt = (x) => structured(x) && now.tab !== "scene";
@@ -74,7 +60,7 @@ export function draw(x, { pick, press, gap, close }) {
     h(
       "div.tabs",
       wide ? h("b.doc-title", x.title) : null,
-      h("div.levels", { role: "group", "aria-label": "表示" }, tabs.map(([id, name]) => h("button", { "aria-pressed": String(now.tab === id), onclick: () => change({ tab: id }) }, typeof name === "function" ? name(x) : name))),
+      h("div.levels", { role: "group", "aria-label": "表示" }, tabs.map(([id, name]) => h("button", { "aria-pressed": String(now.tab === id), onclick: () => change({ tab: id }) }, name))),
       h("span.grow"),
       h("button.close", { "aria-label": "契約を閉じる", onclick: close }, "×"),
     ),
@@ -107,7 +93,7 @@ doc.addEventListener(
   () => {
     if (!now.spot) return;
     now.spot = null;
-    for (const one of doc.querySelectorAll(".spot")) one.classList.remove("spot");
+    for (const one of document.querySelectorAll(".spot")) one.classList.remove("spot");
   },
   true,
 );

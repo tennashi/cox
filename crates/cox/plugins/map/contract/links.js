@@ -35,7 +35,7 @@ export const lines = (x, tokens, links = []) => places(x, tokens, links).flatMap
 
 /// The badge of the gap `id`: at what carries it, what it is called, and
 /// elsewhere a button that `go` hears.
-export const gap = (id, go = null) => (id ? (go ? h("button.gl.to", { "data-goes": id, title: "左の該当箇所へ", onclick: () => go(id) }, `← ${id}`) : h("span.gl", id)) : null);
+export const gap = (id, go = null) => (id ? (go ? h("button.gl.to", { "data-goes": id, title: "該当箇所へ", onclick: () => go(id) }, `← ${id}`) : h("span.gl", id)) : null);
 
 /// The mark of how something stands, with its word for who cannot see
 /// the glyph.

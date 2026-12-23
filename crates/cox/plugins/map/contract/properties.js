@@ -9,6 +9,7 @@ import { glyph, said, settings } from "./chips.js";
 import { coded } from "./figure.js";
 import { against, resultOf } from "./model.js";
 import { choose } from "./objects.js";
+import { structured } from "./parts.js";
 import { pieces } from "./pieces.js";
 import { robust } from "./robust.js";
 import { missedOf, talliedOf } from "./scenes.js";
@@ -85,11 +86,14 @@ function guard(x, property) {
   return h("p.guard", h("b", "検知確認"), all.length ? glyph(caught === all.length ? caughtOf("killed") : caughtOf(all.some((one) => resultOf(one) === "survived") ? "survived" : "not_run"), `${caughtOf("killed").word} ${caught} / ${all.length}`) : h("span.dim", "未実施"));
 }
 
+// Whether the model is read by its objects in a tab of their own: one
+// that names its parts tells them beside the map.
+const byObjects = (x) => x.objects.length > 0 && !structured(x);
 // With objects to read the model by, a property chosen is what they are
 // drawn for; with none, its scenarios are where it leads.
 function press(x, property, open) {
-  if (x.objects.length) return choose(x, open ? null : property);
-  if (open) return change({ prop: null, scene: null, tab: now.tab === "scene" ? "model" : now.tab });
+  if (byObjects(x)) return choose(x, open ? null : property);
+  if (open) return change({ prop: null, scene: null, tab: now.tab === "scene" ? (structured(x) ? "verify" : "model") : now.tab });
   toScene(property, null);
 }
 
@@ -98,7 +102,7 @@ function press(x, property, open) {
 // unfolded.
 function toFound(x, property, module) {
   if (now.prop !== property.id) {
-    if (x.objects.length) choose(x, property);
+    if (byObjects(x)) choose(x, property);
     else change({ prop: property.id, scene: null });
   }
   const at = document.querySelector(`.rb [data-model-scene="${CSS.escape(module)}"]`);
