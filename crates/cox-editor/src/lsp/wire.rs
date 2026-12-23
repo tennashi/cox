@@ -15,7 +15,8 @@ use url::Url;
 use super::{Error, Server, Shared, Status, lock};
 
 /// Writes each message of `to_write` to `input`, the server's, until the
-/// client is gone or the server stopped reading.
+/// client is gone and all it sent is written, or the server stopped
+/// reading. It drops `input` then, which ends it for the server.
 pub(super) fn write(mut input: impl Write, to_write: &mpsc::Receiver<Vec<u8>>) {
     while let Ok(message) = to_write.recv() {
         if input

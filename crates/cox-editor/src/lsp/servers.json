@@ -38,6 +38,23 @@
       },
       "version": "2026-11-09"
     },
+    "terraform-ls": {
+      "command": ["terraform-ls", "serve"],
+      "languages": [
+        "terraform",
+        "terraform-vars",
+        "terraform-stack",
+        "terraform-deploy",
+        "terraform-test",
+        "terraform-mock",
+        "terraform-search",
+        "terraform-policy",
+        "terraform-policytest"
+      ],
+      "markers": [".terraform", ".terraform.lock.hcl"],
+      "source": { "go": "github.com/hashicorp/terraform-ls" },
+      "version": "v0.39.1"
+    },
     "typescript-language-server": {
       "command": ["typescript-language-server", "--stdio"],
       "languages": ["typescript", "typescriptreact", "javascript", "javascriptreact"],
