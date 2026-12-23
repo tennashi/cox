@@ -410,6 +410,7 @@ pub fn spawn<T: Transport + Send + 'static>(
         close_on_exec();
         storage::keep_on_this_thread(data.clone());
         let outcome = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(WORKERS)
             .enable_all()
             .on_thread_start(move || storage::keep_on_this_thread(data.clone()))
             .build()
@@ -444,6 +445,11 @@ pub fn spawn<T: Transport + Send + 'static>(
         },
     }
 }
+
+/// How many threads the runtime of one chat's agent works on. It passes
+/// messages between Cox and the agent's process, and waits, so it needs
+/// no thread for each core, which every chat open would have of its own.
+const WORKERS: usize = 2;
 
 /// Why no agent starts when Cox was opened without an agent command, as
 /// from the Finder, and the settings name none.
