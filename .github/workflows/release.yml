@@ -63,12 +63,22 @@ jobs:
             exit 1
           fi
           echo "COX_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Install the pinned development tools
+        run: cargo xtask setup
       - name: Build Cox.app and sign it
         run: cargo xtask bundle --release
       - name: Check the signature
         run: |
           codesign --verify --deep --strict target/release/Cox.app
           codesign --display --verbose=2 target/release/Cox.app 2>&1 | grep -x 'Authority=Cox'
+      - name: Check that the app carries the licenses of what it holds
+        run: |
+          for name in Cox-LICENSE.txt CEF-LICENSE.txt Chromium-CREDITS.html Rust-crates-LICENSES.txt; do
+            test -s "target/release/Cox.app/Contents/Resources/licenses/$name" || {
+              echo "::error::Cox.app carries no $name"
+              exit 1
+            }
+          done
       # As Homebrew installs it: what an installed Cox does differs from a
       # build's, as where it keeps its data, and its start at login.
       - name: Install the app in Applications and open it
