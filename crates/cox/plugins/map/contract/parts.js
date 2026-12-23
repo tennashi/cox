@@ -1,9 +1,12 @@
 // The parts of a model that says who its actors are and over which
 // boundaries they talk: each actor and each boundary, what it is on the
 // map, the variables it shows, how many of the ways it breaks the model
-// breaks it in, the properties that read it, and what a step of a run
-// lights of it on the map and leaves in it.
+// breaks it in, the properties that read it, what a step of a run
+// lights of it on the map and leaves in it, and which of the objects of
+// the model, of its pairs with the code and of what the tests read is
+// told at which part.
 
+import { homeOf, rowsOf } from "./model.js";
 import { bare, cardAt, itemsOf, moduleOf, summedOf, tokensOf } from "./steps.js";
 import { heldIn, parse } from "./value.js";
 
@@ -11,6 +14,28 @@ import { heldIn, parse } from "./value.js";
 /// contract is read on the map, in the workspace under it and in the
 /// column beside it, and every other as it always was.
 export const structured = (x) => Boolean(x) && (x.model.actors ?? []).length + (x.model.boundaries ?? []).length > 0;
+
+// The tabs of the lower pane, in the order a model that names no part
+// has them: what each is called and whether the contract has it.
+const TABS = [
+  ["verify", "検証・反例", (x) => structured(x)],
+  ["objects", (x) => `オブジェクト（${x.objects.length}）`, (x) => x.objects.length > 0],
+  ["env", (x) => `前提（${x.model.assumptions.length}）`, (x) => x.model.assumptions.length > 0],
+  ["model", "全対応", (x) => x.modelled],
+  ["quint", "Quint", (x) => x.modelled && x.model.files.length > 0],
+  ["scene", "シナリオ検証", (x) => x.properties.some((one) => one.scenarios.length)],
+  ["table", "状況の表", (x) => x.tabled],
+];
+// Those of a model that names its parts, in their order: its objects and
+// its pairs are told at its parts, beside the map.
+const WIDE = ["verify", "quint", "env", "scene", "table"];
+
+/// The tabs of the lower pane for the contract `x`, each its id and what
+/// it is called.
+export function tabsOf(x) {
+  const tabs = TABS.filter(([, , has]) => has(x)).map(([id, name]) => [id, typeof name === "function" ? name(x) : name]);
+  return structured(x) ? tabs.filter(([id]) => WIDE.includes(id)).sort(([a], [b]) => WIDE.indexOf(a) - WIDE.indexOf(b)) : tabs;
+}
 
 const actor = (one) => ({ kind: "actor", id: one.id, actor: one });
 const boundary = (one) => ({ kind: "boundary", id: one.id, boundary: one });
@@ -39,12 +64,17 @@ export function targetOf(part) {
 /// node, or the boundary of that line, whichever way it is drawn.
 /// `chain` gives the boxes a node is inside of, itself too, so that a
 /// line drawn between the boxes two nodes are in is the boundary's.
-export function partAt(model, target, chain = (id) => [id]) {
-  if (!target) return null;
-  if (target.kind === "node") return partsOf(model).find((part) => part.kind === "actor" && part.actor.map === target.id) ?? null;
-  if (target.kind !== "line") return null;
+export const partAt = (model, target, chain) => partsOn(model, target, chain)[0] ?? null;
+
+/// Every part of `model` that `target` of the map is: one actor of a
+/// node, and of a line each boundary drawn along it, as two that go
+/// opposite ways between the same boxes are.
+export function partsOn(model, target, chain = (id) => [id]) {
+  if (!target) return [];
+  if (target.kind === "node") return partsOf(model).filter((part) => part.kind === "actor" && part.actor.map === target.id).slice(0, 1);
+  if (target.kind !== "line") return [];
   const ends = (map, a, b) => chain(map[0]).includes(a) && chain(map[1]).includes(b);
-  return partsOf(model).find((part) => part.kind === "boundary" && part.boundary.map?.length === 2 && (ends(part.boundary.map, target.from, target.to) || ends(part.boundary.map, target.to, target.from))) ?? null;
+  return partsOf(model).filter((part) => part.kind === "boundary" && part.boundary.map?.length === 2 && (ends(part.boundary.map, target.from, target.to) || ends(part.boundary.map, target.to, target.from)));
 }
 
 /// The level the map goes to as a contract opens over it, with `open`
@@ -201,4 +231,164 @@ export function statesOf(model, row) {
       return { from: one.map[0], to: one.map[1], part: one.id, ...lit(entries), entries };
     });
   return { nodes: nodes.filter((one) => one.entries.length), lines: lines.filter((one) => one.entries.length) };
+}
+
+// The lines each module of the file `file` takes, as its actions say,
+// from the first of them down.
+function spansOf(x, file) {
+  const spans = new Map();
+  for (const one of x.actions.values()) {
+    if (!one.module || one.file !== file) continue;
+    const span = spans.get(one.module) ?? { module: one.module, from: Infinity, to: -Infinity };
+    spans.set(one.module, { ...span, from: Math.min(span.from, one.from ?? 0), to: Math.max(span.to, one.to ?? one.from ?? 0) });
+  }
+  return [...spans.values()].sort((a, b) => a.from - b.from);
+}
+// The module what is called `name` in the model is of: an action's own.
+// A definition or a type says none, and a file may write several
+// modules one after another, so it is of the module whose actions are
+// around it, or else of the next one down, which it is written ahead
+// of, or of the last.
+function moduleAbout(x, name) {
+  const action = x.actions.get(name);
+  if (action) return action.module ?? null;
+  const one = x.defs.get(name) ?? x.types.get(name);
+  if (!one) return null;
+  const spans = spansOf(x, one.file);
+  const line = one.from ?? 0;
+  return (spans.find((span) => span.from <= line && line <= span.to) ?? spans.find((span) => span.from > line) ?? spans.at(-1))?.module ?? null;
+}
+
+// Whether `card` shows what holds `object`: the variable a state is, or
+// one that holds things of a type. A type held only in a field of
+// another type is told where that type is (see `laidOf`).
+const holds = (object, card) => (object.kind === "state" ? object.name === card.name : object.kind === "type" && object.held.some((one) => one.name === card.name || one.name.split(".")[0] === card.name));
+// How well `card` fits `object` among cards of one name: its type is
+// what the object is held as, which the model says outright, and then
+// its module is the object's, which is read off where it is written.
+function fit(x, object, card) {
+  const typed = object.kind === "type" ? (card.type ?? "").split(/\W+/).includes(object.name) : object.held.some((one) => one.is === card.type);
+  return (typed ? 2 : 0) + (card.module && card.module === moduleAbout(x, object.name) ? 1 : 0);
+}
+
+// The part told where nothing says which: our system, or else the first
+// actor, or the first boundary.
+function restOf(model) {
+  const actors = model.actors ?? [];
+  const ours = actors.find((one) => one.role === "system") ?? actors[0];
+  return ours ? actor(ours) : (model.boundaries ?? []).map(boundary)[0] ?? null;
+}
+
+const laid = new WeakMap();
+// Where everything of `x` is told: of each object the cards that hold it,
+// `seats`, and of what no card holds, the part it is told under, `apart`.
+function laidOf(x) {
+  if (laid.has(x)) return laid.get(x);
+  const parts = partsOf(x.model);
+  const all = parts.flatMap((part) => cardsOf(x.model, part).map((card) => ({ part, card })));
+  const rest = restOf(x.model);
+  const ofModule = (module) => (module && parts.find((part) => (part.actor ?? part.boundary).module === module)) || null;
+  const about = (names) => names.map((name) => ofModule(moduleAbout(x, name))).find(Boolean) ?? rest;
+  const seats = new Map();
+  for (const object of x.objects) {
+    const holding = all.filter(({ card }) => holds(object, card));
+    // Of cards of one name, in two parts, the one that fits best.
+    const best = (name) => Math.max(...holding.filter(({ card }) => card.name === name).map(({ card }) => fit(x, object, card)));
+    seats.set(object.name, holding.filter(({ card }) => fit(x, object, card) === best(card.name)));
+  }
+  // A type held in a field of another, as `Order.dishes`, is told at the
+  // cards of that one, however deep.
+  const through = (object) => [...new Map(object.held.flatMap((one) => (one.name.includes(".") && one.name.split(".")[0] !== object.name && seats.get(one.name.split(".")[0])) || []).map((seat) => [`${seat.part.id}|${seat.card.var}`, seat])).values()];
+  for (let more = true; more; ) {
+    more = false;
+    for (const object of x.objects) {
+      if (object.kind !== "type" || seats.get(object.name).length || !through(object).length) continue;
+      seats.set(object.name, through(object));
+      more = true;
+    }
+  }
+  const apart = new Map(parts.map((part) => [part.id, { objects: [], pairs: [], observed: [], ran: part.id === rest?.id ? (x.pattern?.ran_with ?? []) : [], whole: part.id === rest?.id }]));
+  const under = (part) => apart.get(part.id);
+  const loose = x.objects.filter((object) => !seats.get(object.name).length);
+  for (const object of loose) under(about([object.name, ...rowsOf(object).filter((row) => row.kind === "op" && row.op.primary).map((row) => row.action.name)])).objects.push(object);
+  for (const pair of x.model.pairs ?? []) if (rest && pair.group !== "assumption" && !homeOf(x, pair)) under(about(pair.symbols ?? [])).pairs.push(pair);
+  for (const seen of x.model.observed ?? []) if (rest) under(about((seen.quint ?? []).map((piece) => piece.symbol ?? piece.text))).observed.push(seen);
+  const made = { seats, apart, rest };
+  laid.set(x, made);
+  return made;
+}
+const sameCard = (a, b) => a.part.id === b.part.id && a.card.var === b.card.var;
+
+/// The objects of the model of `x` told at the state card `card` of
+/// `part`: the state the card's variable is, and the types it holds. Of
+/// cards of one name in two parts, an object is told at the one whose
+/// module and type are its own, and at both where neither tells.
+export function objectsForCard(x, part, card) {
+  const { seats } = laidOf(x);
+  return x.objects.filter((object) => seats.get(object.name).some((seat) => sameCard(seat, { part, card })));
+}
+
+/// The operations of the objects of `card` there: `named`, by the name of
+/// each operation the card lists, as a transition or as what changes it,
+/// the rows of its objects that are that operation; and `rest`, of each
+/// object the first of the part's cards to hold it leads, the rows no
+/// card of the part lists, with whether this card is that first, `leads`.
+export function operationsForCard(x, part, card) {
+  const { seats } = laidOf(x);
+  const listedBy = (one) => new Set([...(one.fsm?.edges ?? []), ...(one.mutations ?? [])].map((op) => bare(op.op)));
+  const mine = listedBy(card);
+  const named = new Map();
+  const rest = [];
+  for (const object of objectsForCard(x, part, card)) {
+    const here = seats.get(object.name).filter((seat) => seat.part.id === part.id);
+    const listed = new Set(here.flatMap((seat) => [...listedBy(seat.card)]));
+    const rows = rowsOf(object);
+    for (const row of rows) if (row.kind === "op" && mine.has(bare(row.action.name))) named.set(bare(row.action.name), [...(named.get(bare(row.action.name)) ?? []), row]);
+    const leads = here[0].card.var === card.var;
+    rest.push({ object, leads, lead: here[0].card, rows: leads ? rows.filter((row) => row.kind !== "op" || !listed.has(bare(row.action.name))) : [] });
+  }
+  return { named, rest };
+}
+
+/// What of the model of `x` is told under `part` for want of a state
+/// card: the `objects` no card holds, the `pairs` with the code that no
+/// object tells, and what the tests `observed`. Each is under the part
+/// whose module it is of, and with none, under our system, so that
+/// nothing of the model goes untold; what the pattern's tests `ran` with
+/// is under our system too. `whole` is whether the part is that one,
+/// where what is said of the model as a whole is told.
+export function extrasForPart(x, part) {
+  return laidOf(x).apart.get(part.id) ?? { objects: [], pairs: [], observed: [], ran: [], whole: false };
+}
+
+/// The spot `pair` is told at beside the map: among the objects, or with
+/// no object that tells it, a spot of its own.
+export const spotOfPair = (x, pair) => homeOf(x, pair) ?? `pair:${pair.id}`;
+
+/// The part of the model of `x` whose column tells `pair`: where its
+/// object is, or the part it is told under. None for what the model
+/// takes for granted, which has a tab of its own.
+export function partOfPair(x, pair) {
+  if (!pair || pair.group === "assumption") return null;
+  const home = homeOf(x, pair);
+  if (home) return partOfSpot(x, home);
+  const { apart } = laidOf(x);
+  return partsOf(x.model).find((part) => apart.get(part.id).pairs.includes(pair)) ?? null;
+}
+
+/// The part of the model of `x` whose column tells `spot`: an object, an
+/// operation, a gap, a reference or a link among the objects, or a pair
+/// that no object tells.
+export function partOfSpot(x, spot) {
+  if (!spot) return null;
+  const { seats, apart } = laidOf(x);
+  const parts = partsOf(x.model);
+  const name = x.objectOf.get(spot);
+  if (name === undefined) {
+    const pair = spot.startsWith("pair:") ? x.pairs.find((one) => one.id === spot.slice(5)) : spot.startsWith("link:") ? x.links.find((link) => link.key === spot.slice(5))?.pair : null;
+    return pair && !homeOf(x, pair) ? partOfPair(x, pair) : null;
+  }
+  const seat = seats.get(name)?.[0];
+  if (seat) return seat.part;
+  return parts.find((part) => apart.get(part.id).objects.some((object) => object.name === name)) ?? null;
 }

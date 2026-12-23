@@ -54,7 +54,7 @@ function pinned() {
   view.pin = pair ? ofPair(x, pair) : [];
   if (!pair) return;
   const through = pair.affects.flatMap((one) => one.through);
-  each("#doc .sym", (one) => one.classList.toggle("via", through.includes(one.dataset.symbol) && one.dataset.pair !== pair.id));
+  each(":is(#doc, .insp) .sym", (one) => one.classList.toggle("via", through.includes(one.dataset.symbol) && one.dataset.pair !== pair.id));
   for (const { property } of pair.affects) each(`#cola .pline${at("property", property)}`, (one) => one.classList.add("lit"));
 }
 function onMap(targets) {
@@ -69,7 +69,7 @@ function light(pair, links = null) {
   const exact = links?.length && links.every((link) => link.symbols.length) ? links : null;
   const direct = exact ? exact.flatMap((link) => link.symbols) : pair.symbols;
   const through = exact ? [] : pair.affects.flatMap((one) => one.through);
-  each("#doc .sym", (one) => {
+  each(":is(#doc, .insp) .sym", (one) => {
     const { symbol } = one.dataset;
     if (direct.includes(symbol)) {
       one.classList.add("lit");
@@ -89,8 +89,9 @@ function light(pair, links = null) {
 // The face of `pair` over the right column, beside the tables: it takes
 // no pointer.
 function show(pair, from) {
-  // Among the objects a pair's links are told where they are pointed at.
-  if (narrow() || now.tab === "quint" || from.closest(".objs") || (from.closest(".prow") && now.pair === pair.id) || !pair.links.length) return hide(true);
+  // Among the objects, in their tab or beside the map, a pair's links
+  // are told where they are pointed at.
+  if (narrow() || now.tab === "quint" || from.closest(".objs, .insp") || (from.closest(".prow") && now.pair === pair.id) || !pair.links.length) return hide(true);
   clearTimeout(hiding);
   explaining = false;
   if (peek.hidden || peek.dataset.pair !== pair.id) {

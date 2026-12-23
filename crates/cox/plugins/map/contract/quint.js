@@ -11,7 +11,8 @@ import { now } from "./state.js";
 import { foundOf } from "./words.js";
 
 // The lines `from` to `to` of a file of the model. The line a name is
-// made in is of the pair that name is of.
+// made in is of the pair that name is of, and each line is a spot to go
+// to.
 function text(x, at, from, to) {
   const file = x.model.files[at];
   const named = new Map(file.defs.map((one) => [one.from, pairOfSymbol(x, one.name)]));
@@ -19,6 +20,7 @@ function text(x, at, from, to) {
     "pre.qnt.src",
     file.lines.slice(from - 1, to).map((words, n) => {
       const made = line("quint", at, from + n, words, x.links);
+      made.dataset.spot = spotOf(at, from + n);
       const pair = named.get(from + n);
       if (pair) {
         made.dataset.pair = pair.id;
@@ -30,6 +32,9 @@ function text(x, at, from, to) {
     }),
   );
 }
+
+/// The spot of the line `n` of the file `at` of the model.
+export const spotOf = (at, n) => `quint:${at}:${n}`;
 
 /// The pair under the Quint with nothing pointed at.
 export const resting = (x) => pairOf(x, now.pair) ?? x.pairs.find((pair) => pair.links.length) ?? null;

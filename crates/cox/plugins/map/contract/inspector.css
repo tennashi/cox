@@ -412,4 +412,176 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+
+  /* The objects of the model, told at the card of what holds each: one
+     thing under another, each behind a fold, for a column this narrow. */
+  .st-impl {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 5px;
+    font-size: 11px;
+  }
+  .st-impl > code {
+    padding: 0 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    max-width: 190px;
+    color: var(--foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .st-impl .gp {
+    min-width: 0;
+    font-size: 11px;
+  }
+  .st-object {
+    display: grid;
+    gap: 5px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+  .st-object > *,
+  .ifold > .in > * {
+    min-width: 0;
+  }
+  .ifold > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    font-size: 12px;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+  .ifold > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ifold:not(.op-fold) > summary::before {
+    content: "▸";
+    width: 10px;
+    color: var(--dim);
+    font-size: 10px;
+  }
+  .ifold:not(.op-fold)[open] > summary::before {
+    content: "▾";
+  }
+  .ifold > summary:hover {
+    color: var(--foreground);
+  }
+  .ifold > summary > code {
+    color: var(--foreground);
+    font-size: 11.5px;
+  }
+  .ifold > summary .gp {
+    min-width: 0;
+    margin-left: auto;
+  }
+  .ifold > .in {
+    display: grid;
+    gap: 6px;
+    margin: 4px 0 2px;
+    padding-left: 9px;
+    border-left: 2px solid var(--border);
+  }
+  .ifold > .in > * + * {
+    margin-top: 0;
+  }
+  .ifold .osays {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+  /* A row of a transition or of a change that opens on its operation. */
+  .op-fold > summary {
+    display: block;
+    color: inherit;
+  }
+  .op-fold > summary > :is(.fsm-row, .mut-row):hover {
+    background: var(--surface);
+  }
+  .op-chev::before {
+    content: "▸";
+    color: var(--dim);
+    font-size: 10px;
+  }
+  .op-fold[open] > summary .op-chev::before {
+    content: "▾";
+  }
+  .op-tally .gp {
+    min-width: 0;
+    font-size: 11px;
+  }
+  .op-body,
+  .cl-item,
+  .ref-item,
+  .ipair,
+  .contrast,
+  .pair-note {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    scroll-margin-top: 50px;
+  }
+  .op-body {
+    padding: 2px 5px 4px;
+  }
+  .op-im,
+  .pn-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .pn-top > i {
+    color: var(--dim);
+    font-style: normal;
+  }
+  .pair-note {
+    font-size: 12px;
+  }
+  .pair-note .face {
+    font-size: 11.5px;
+  }
+  .ref-item + .ref-item,
+  .ipair + .ipair {
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+  .ifold :is(.lcard, .defn, .snip, code.q) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ifold .defn {
+    overflow-x: auto;
+  }
+  .to-quint {
+    justify-self: start;
+    margin-top: 0;
+  }
+  .insp-apart {
+    display: grid;
+    gap: 6px;
+  }
+  .obs-row {
+    display: grid;
+    gap: 2px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .apart-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin: 0 0 4px;
+    font-size: 12px;
+  }
+  .cl-item > .unsaid,
+  .ref-item > .unsaid {
+    margin: 2px 0 0;
+    font-size: 11px;
+  }
 }
