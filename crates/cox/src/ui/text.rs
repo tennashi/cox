@@ -492,6 +492,15 @@ impl Reading {
             .any(|text| text.shows_at(position))
     }
 
+    /// Whether a click that came up at `position` was on the text alone:
+    /// it selected nothing, and is on no link.
+    #[must_use]
+    pub fn clicked_plain(&self, position: Point<Pixels>) -> bool {
+        self.selection.is_none_or(|selection| selection.is_empty())
+            && self.is_on_text(position)
+            && self.painted.link_at(position).is_none()
+    }
+
     /// Lets go of what is selected: answers whether something was.
     pub fn deselect(&mut self) -> bool {
         self.selection.take().is_some()
@@ -930,6 +939,8 @@ pub struct Writer {
     selection: Option<Selection>,
     /// Where the cursor of Vim's keys is drawn, if it is.
     cursor: Option<Spot>,
+    /// The ground code is drawn on.
+    code_ground: u32,
     entry: usize,
     part: usize,
 }
@@ -944,9 +955,18 @@ impl Writer {
             diagrams: None,
             selection,
             cursor: None,
+            code_ground: RAISED,
             entry,
             part: 0,
         }
+    }
+
+    /// Draws code and diagrams on `ground`, for text that is itself on
+    /// the ground they are drawn on otherwise.
+    #[must_use]
+    pub fn code_on(mut self, ground: u32) -> Self {
+        self.code_ground = ground;
+        self
     }
 
     /// Gives the code blocks that are snippets the buttons of `runs`.
@@ -986,8 +1006,11 @@ impl Writer {
         let shared = SharedString::from(text.text.clone());
         SelectableText {
             id,
-            styled: StyledText::new(shared.clone())
-                .with_highlights(highlights(text, selected.as_ref())),
+            styled: StyledText::new(shared.clone()).with_highlights(highlights(
+                text,
+                selected.as_ref(),
+                self.code_ground,
+            )),
             text: shared,
             joined,
             links,
@@ -1079,7 +1102,7 @@ impl Writer {
             .gap_2()
             .p_2()
             .rounded_sm()
-            .bg(rgb(RAISED))
+            .bg(rgb(self.code_ground))
             .font_family(CODE_FONT)
             .text_size(px(13.))
             .child(div().flex_1().min_w_0().child(self.text(text, "\n\n")))
@@ -1125,7 +1148,7 @@ impl Writer {
                 .max_w_full()
                 .p_2()
                 .rounded_sm()
-                .bg(rgb(RAISED))
+                .bg(rgb(self.code_ground))
                 .child(picture);
         };
         let source = source.to_owned();
@@ -1137,7 +1160,7 @@ impl Writer {
                 .max_w_full()
                 .p_2()
                 .rounded_sm()
-                .bg(rgb(RAISED))
+                .bg(rgb(self.code_ground))
                 .cursor(CursorStyle::PointingHand)
                 .hover(|style| style.bg(rgb(BUTTON_HOVER)))
                 .on_hint_click(move |_, window, cx| diagrams(&source, window, cx))
@@ -1194,11 +1217,12 @@ fn depth_f32(depth: usize) -> f32 {
     depth as f32
 }
 
-/// How each part of `text` looks: in its style, and marked where it is
-/// selected.
+/// How each part of `text` looks: in its style, its code on
+/// `code_ground`, and marked where it is selected.
 fn highlights(
     text: &markdown::Text,
     selected: Option<&Range<usize>>,
+    code_ground: u32,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut cuts: Vec<usize> = text
         .runs
@@ -1231,7 +1255,7 @@ fn highlights(
             }
             if style.code {
                 highlight.color = Some(color(CODE));
-                highlight.background_color = Some(color(RAISED));
+                highlight.background_color = Some(color(code_ground));
             }
             if style.link.is_some() {
                 highlight.color = Some(color(LINK));

@@ -51,10 +51,10 @@ use cox_core::goal;
 use cox_core::store::ChatId;
 use cox_core::tabs::KeptTabs;
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight,
-    KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, Subscription, Window, actions, div, list, prelude::*, px,
-    relative, rgb,
+    AnyElement, AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    FontWeight, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Subscription, Window, actions, div, list,
+    prelude::*, px, relative, rgb,
 };
 
 use crate::chat::region::{self, Described};
@@ -80,9 +80,12 @@ use coxd::theme::{
     OFFERING_EDGE, RAISED, UI_FONT,
 };
 
-use crate::vim::keymap::{Across, Motion, Place, Selects};
+use crate::vim::keymap::{self, Across, Motion, Selects};
 
+mod bubbles;
 mod complete;
+mod details;
+pub(crate) use details::DETAILS;
 mod entries;
 mod find;
 mod pulls;
@@ -246,6 +249,54 @@ enum Settle {
     Last,
 }
 
+/// How a view draws its conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// Down a line on its left, each speaker named where they start, the
+    /// work folded in place.
+    #[default]
+    Timeline,
+    /// As messages, the human's at the right and what Cox shows at the
+    /// left, the work behind each apart, in details that open over the
+    /// conversation: as the standing thread's float draws it, whose ruler
+    /// marks each wake, so that the wakes that found nothing are left
+    /// out, but for the runs of them the human opens (see
+    /// [`ChatView::show_quiet`]).
+    Bubbles,
+}
+
+/// One place of the list the conversation is drawn in. The list, and
+/// what scrolls and searches it, know a place by the entry it starts at
+/// alone.
+#[derive(Clone, Debug)]
+enum Place {
+    /// On the timeline.
+    OnLine(entries::Place),
+    /// A row of the conversation as messages.
+    Row(coxd::chat::bubbles::Row),
+}
+
+impl Place {
+    /// The first entry the place shows, which stays the same as the
+    /// place grows.
+    fn first(&self) -> usize {
+        match self {
+            Self::OnLine(place) => place.first(),
+            Self::Row(row) => row.first(),
+        }
+    }
+
+    /// The turns of the wakes that found nothing it shows, if it is a
+    /// run of them.
+    fn quiet(&self) -> Option<std::ops::Range<usize>> {
+        match self {
+            Self::OnLine(place) => place.quiet(),
+            Self::Row(coxd::chat::bubbles::Row::Quiet { at }) => Some(at.clone()),
+            Self::Row(_) => None,
+        }
+    }
+}
+
 pub struct ChatView {
     /// What the chat goes by to the daemon.
     key: u64,
@@ -260,7 +311,7 @@ pub struct ChatView {
     /// that only the places in sight are laid out again as it scrolls.
     list: ListState,
     /// The places of the conversation, as the last frame worked them out.
-    places: Vec<entries::Place>,
+    places: Vec<Place>,
     /// Whether the next frame scrolls the conversation to its end, to
     /// keep it in view as entries arrive.
     to_end: bool,
@@ -270,10 +321,13 @@ pub struct ChatView {
     /// The entry marked a moment, as one the human asked to see, while it
     /// is.
     pub(super) marked: Option<usize>,
-    /// Whether the wakes that found nothing show only while the human
-    /// opened their run, as in the standing thread's float, whose ruler
-    /// marks each (see [`Self::rule_quiet`]).
-    pub(super) ruled: bool,
+    /// How the conversation is drawn (see [`Self::set_look`]).
+    pub(super) look: Look,
+    /// The details of a row that are open over the conversation, while
+    /// they are.
+    details: Option<details::Details>,
+    /// The details, as they have the keyboard while they are open.
+    details_focus: FocusHandle,
     /// The line the human is typing.
     input: Entity<LineInput>,
     /// The list over the input of the agent's commands the line can go on
@@ -403,7 +457,9 @@ impl ChatView {
             to_end: true,
             to_entry: None,
             marked: None,
-            ruled: false,
+            look: Look::default(),
+            details: None,
+            details_focus: cx.focus_handle(),
             input,
             completion,
             stage: None,
@@ -440,6 +496,7 @@ impl ChatView {
         if !self.attached.contains(&attachment) {
             self.attached.push(attachment);
         }
+        self.close_details(cx);
         window.focus(&self.input.focus_handle(cx));
         cx.notify();
     }
@@ -466,6 +523,7 @@ impl ChatView {
         }
         self.refused.clear();
         self.arriving += sources.len();
+        self.close_details(cx);
         window.focus(&self.input.focus_handle(cx));
         cx.notify();
         let background = cx.background_executor().clone();
@@ -516,7 +574,7 @@ impl ChatView {
     /// What of the conversation shows under `over`, a stretch of a region
     /// in the window's points.
     fn described(&self, over: Bounds<Pixels>) -> Described {
-        let text = self.reading.text_within(over);
+        let text = self.front().text_within(over);
         let shown = if text.trim().is_empty() {
             String::new()
         } else {
@@ -859,7 +917,15 @@ impl ChatView {
     /// The text the human selected in the conversation.
     #[must_use]
     pub fn selected_text(&self) -> String {
-        self.reading.selected_text()
+        self.front().selected_text()
+    }
+
+    /// The text the human reads now: that of the details, while they lie
+    /// over the conversation, or else the conversation's.
+    fn front(&self) -> &Reading {
+        self.details
+            .as_ref()
+            .map_or(&self.reading, |details| &details.reading)
     }
 
     /// A button went down on the conversation: start selecting there, a
@@ -1022,15 +1088,15 @@ impl ChatView {
 
     /// Gives the keyboard back to the input, to type in it, as `place`
     /// says.
-    fn type_in_input(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+    fn type_in_input(&mut self, place: keymap::Place, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.input.focus_handle(cx));
         match place {
-            Place::Cursor => {}
-            Place::After => window.dispatch_action(Box::new(input::Right), cx),
-            Place::LineStart | Place::LineAbove => {
+            keymap::Place::Cursor => {}
+            keymap::Place::After => window.dispatch_action(Box::new(input::Right), cx),
+            keymap::Place::LineStart | keymap::Place::LineAbove => {
                 window.dispatch_action(Box::new(input::LineStart), cx);
             }
-            Place::LineEnd | Place::LineBelow => {
+            keymap::Place::LineEnd | keymap::Place::LineBelow => {
                 window.dispatch_action(Box::new(input::LineEnd), cx);
             }
         }
@@ -1062,7 +1128,8 @@ impl ChatView {
             )
             .children(self.render_finding(cx))
             .children(self.render_settling(window, cx))
-            .children(drag::follow(&self.dragging, cx))
+            // A drag in the details over the conversation is theirs.
+            .children(drag::follow(&self.dragging, cx).filter(|_| self.details.is_none()))
     }
 
     /// Draws the cursor of Vim's keys in the conversation while it has
@@ -1230,7 +1297,8 @@ impl ChatView {
     /// the agent waits on chooses it, in place of typing the number.
     fn choose_with_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.conversation.options_asked();
-        if count == 0 {
+        // Under the details, what asks is out of sight.
+        if count == 0 || self.details.is_some() {
             return;
         }
         let keystroke = &event.keystroke;
@@ -1457,6 +1525,9 @@ impl ChatView {
 
 impl Focusable for ChatView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.details.is_some() {
+            return self.details_focus.clone();
+        }
         self.input.focus_handle(cx)
     }
 }
@@ -1638,7 +1709,12 @@ impl ChatView {
         let goal_input = self.render_goal_input(cx);
         let sketch_input = self.render_sketch_input(cx);
         let other_input = self.render_other_input(cx);
-        let plan = self.render_plan(cx);
+        // As messages, the plan is among the details of the work.
+        let plan = match self.look {
+            Look::Timeline => self.render_plan(cx),
+            Look::Bubbles => None,
+        };
+        let details = self.render_details(cx);
         let goal = self.render_goal();
         let pulls = self.render_pulls(cx);
         div()
@@ -1665,8 +1741,10 @@ impl ChatView {
                     cx.stop_propagation();
                 }
             }))
+            // Escape puts away what lies over the conversation, before it
+            // stops a turn.
             .capture_action(cx.listener(|view, _: &Stop, window, cx| {
-                if view.complete_close(window, cx) {
+                if view.close_details(cx) || view.complete_close(window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -1722,6 +1800,8 @@ impl ChatView {
                     .child(self.render_input_box(running, cx))
                     .children(self.render_completions(cx)),
             )
+            // Drawn last, over the conversation and its input.
+            .children(details)
     }
 }
 
@@ -1762,12 +1842,31 @@ impl ChatView {
         }
     }
 
-    /// Leaves the wakes that found nothing out of the conversation, but
-    /// for the runs of them the human opens (see [`Self::show_quiet`]):
-    /// something else shows when each woke, as the ruler of the standing
-    /// thread's float does.
-    pub fn rule_quiet(&mut self) {
-        self.ruled = true;
+    /// Draws the conversation in `look`, from the next frame on.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
+    /// The places of the conversation, in order, as its look has them.
+    fn places(&self) -> Vec<Place> {
+        match self.look {
+            Look::Timeline => self
+                .places_on_line()
+                .into_iter()
+                .map(Place::OnLine)
+                .collect(),
+            Look::Bubbles => self.rows_drawn().into_iter().map(Place::Row).collect(),
+        }
+    }
+
+    /// Place `place` of the conversation, as [`Self::places`] last worked
+    /// them out.
+    fn render_place(&self, place: usize, cx: &mut Context<Self>) -> AnyElement {
+        match self.places.get(place).cloned() {
+            Some(Place::OnLine(at)) => self.render_on_line(place, at, cx),
+            Some(Place::Row(row)) => self.render_bubbles_row(place, &row, cx),
+            None => div().into_any_element(),
+        }
     }
 
     /// The entry marked a moment, as one the human asked to see.
@@ -1782,7 +1881,7 @@ impl ChatView {
     pub fn quiet_shown(&self) -> Vec<(std::ops::Range<usize>, bool)> {
         self.places()
             .iter()
-            .filter_map(entries::Place::quiet)
+            .filter_map(Place::quiet)
             .map(|run| {
                 let open = self.folds.is_open(entries::Fold::Quiet(run.start), false);
                 (run, open)
@@ -1795,12 +1894,9 @@ impl ChatView {
     /// marks it a moment, as the human asked to see it.
     pub fn show_quiet(&mut self, index: usize, cx: &mut Context<Self>) {
         let running = !matches!(self.conversation.state(), State::Idle | State::Closed);
-        let run = entries::shown(self.conversation.entries(), running)
+        let run = coxd::chat::conversation::quiet_runs(self.conversation.entries(), running)
             .into_iter()
-            .find_map(|shown| match shown {
-                entries::Shown::Quiet(run) if run.contains(&index) => Some(run),
-                _ => None,
-            });
+            .find(|run| run.contains(&index));
         let Some(run) = run else {
             return;
         };
@@ -1812,6 +1908,7 @@ impl ChatView {
     /// moment, as the human asked to see it: the line that started a turn
     /// a commit was made in.
     pub fn show_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.close_details(cx);
         self.to_entry = Some(index);
         self.to_end = false;
         self.marked = Some(index);
@@ -2195,6 +2292,7 @@ impl ChatView {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.close_other_unless_asked(window, cx);
+        self.settle_details(window, cx);
         div()
             .size_full()
             .flex()
@@ -2217,10 +2315,17 @@ impl Drags for ChatView {
     }
 
     fn select_to(&mut self, position: Point<Pixels>, _: &mut Context<Self>) -> bool {
-        self.reading.drag(position)
+        match &mut self.details {
+            Some(details) => details.reading.drag(position),
+            None => self.reading.drag(position),
+        }
     }
 
     fn scroll_by(&mut self, distance: Pixels, _: &mut Context<Self>) {
-        self.list.scroll_by(distance);
+        if self.details.is_some() {
+            self.scroll_details_by(distance);
+        } else {
+            self.list.scroll_by(distance);
+        }
     }
 }

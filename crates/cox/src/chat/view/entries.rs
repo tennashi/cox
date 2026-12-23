@@ -28,6 +28,7 @@ use cox_core::goal::Goal;
 use crate::chat::view::ChatView;
 use crate::stage::commands;
 use crate::ui::ellipsis::ellipsis;
+use crate::ui::markdown;
 use crate::ui::text::Writer;
 use crate::vim::hints::Hinted as _;
 use coxd::chat::conversation::{
@@ -52,7 +53,7 @@ const CONTENT_HEIGHT: f32 = 320.;
 
 /// How far the work of a fold, and the steps of a plan, are moved right,
 /// under their line.
-const INDENT: f32 = 16.;
+pub(super) const INDENT: f32 = 16.;
 
 /// What the conversation shows in one place: one entry, or the work of
 /// the entries in a range, which the agent did one after another.
@@ -223,7 +224,7 @@ fn on_timeline(first: bool, mark: Option<Mark>, element: AnyElement) -> AnyEleme
 }
 
 /// The text of a speaker's name, and of what goes with it.
-fn label() -> gpui::Div {
+pub(super) fn label() -> gpui::Div {
     div()
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -243,19 +244,16 @@ fn is_work(entry: &Entry) -> bool {
 /// alone, to show as a step. A receipt of how the plan changed that the
 /// drift after it tells (see [`drift_revision`]) shows in none. The
 /// wakes that found nothing, as coxd tells them (see
-/// [`conversation::quiet_wakes`]), fold into one place for each run of
+/// [`conversation::quiet_runs`]), fold into one place for each run of
 /// them, the last turn being none of them while it is `running`.
 pub(super) fn shown(entries: &[Entry], running: bool) -> Vec<Shown> {
-    let mut quiet = conversation::quiet_wakes(entries, running)
+    let mut quiet = conversation::quiet_runs(entries, running)
         .into_iter()
         .peekable();
     let mut shown = Vec::new();
     let mut index = 0;
     while index < entries.len() {
-        if let Some(mut run) = quiet.next_if(|turn| turn.start == index) {
-            while let Some(next) = quiet.next_if(|turn| turn.start == run.end) {
-                run.end = next.end;
-            }
+        if let Some(run) = quiet.next_if(|run| run.start == index) {
             index = run.end;
             shown.push(Shown::Quiet(run));
             continue;
@@ -358,7 +356,7 @@ impl Folds {
     }
 
     /// Opens `fold` if it is closed, or else closes it.
-    fn flip(&mut self, fold: Fold) {
+    pub(super) fn flip(&mut self, fold: Fold) {
         if !self.0.remove(&fold) {
             self.0.insert(fold);
         }
@@ -374,8 +372,8 @@ impl ChatView {
     /// The places of the conversation, in order: what each shows, and
     /// what the timeline marks beside it. Working them out reads the
     /// entries alone, so it is cheap; drawing them is not, and the list
-    /// draws only the places in sight (see [`Self::render_place`]).
-    pub(super) fn places(&self) -> Vec<Place> {
+    /// draws only the places in sight (see [`Self::render_on_line`]).
+    pub(super) fn places_on_line(&self) -> Vec<Place> {
         let entries = self.conversation.entries();
         let mut agents = AgentNames::new(entries, self.agent_name());
         let mut speaking = None;
@@ -387,13 +385,6 @@ impl ChatView {
                 Shown::Work(work) => work.start,
                 // A row across the conversation, of no speaker, after
                 // which whoever speaks is named again.
-                // Where something else marks each wake, a run shows only
-                // while the human opened it.
-                Shown::Quiet(run)
-                    if self.ruled && !self.folds.is_open(Fold::Quiet(run.start), false) =>
-                {
-                    continue;
-                }
                 Shown::Quiet(_) => {
                     speaking = None;
                     places.push(Place {
@@ -469,12 +460,16 @@ impl ChatView {
             && closing(self.conversation.entries()).is_some()
     }
 
-    /// Place `place` of the conversation, as [`Self::places`] last worked
-    /// them out, on the timeline.
-    pub(super) fn render_place(&self, place: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(Place { shown, mark, name }) = self.places.get(place).cloned() else {
-            return div().into_any_element();
-        };
+    /// What is at `at`, the place numbered `place` of the conversation, on
+    /// the timeline.
+    pub(super) fn render_on_line(
+        &self,
+        place: usize,
+        at: Place,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let first = at.first();
+        let Place { shown, mark, name } = at;
         let element = match shown {
             Shown::Entry(index) => {
                 let entries = self.conversation.entries();
@@ -487,11 +482,7 @@ impl ChatView {
             Shown::Quiet(turns) => self.render_quiet(turns, cx),
             Shown::Closing(index) => self.render_closing(index, cx),
         };
-        let marked = self.marked.is_some_and(|marked| {
-            self.places
-                .get(place)
-                .is_some_and(|at| at.first() == marked)
-        });
+        let marked = self.marked == Some(first);
         // The list lays each place out on its own, so each keeps the
         // conversation's margins itself.
         div()
@@ -608,15 +599,18 @@ impl ChatView {
             .into_any_element()
     }
 
-    /// The wakes of `turns` that found nothing, on one muted row: which
-    /// schedule woke the thread, when, and how many times. A click opens
-    /// what their turns said under it.
-    fn render_quiet(&self, turns: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
-        let entries = self.conversation.entries();
+    /// The row of the wakes of `turns` that found nothing, with those
+    /// wakes: which schedule woke the thread, when, and how many times. A
+    /// click on it opens what is under it, or puts it away.
+    pub(super) fn quiet_row(
+        &self,
+        turns: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> (Stateful<gpui::Div>, Vec<&conversation::Wake>) {
         let start = turns.start;
         let fold = Fold::Quiet(start);
         let open = self.folds.is_open(fold, false);
-        let wakes: Vec<&conversation::Wake> = entries[turns.clone()]
+        let wakes: Vec<&conversation::Wake> = self.conversation.entries()[turns]
             .iter()
             .filter_map(|entry| match entry {
                 Entry::Wake(wake) => Some(wake),
@@ -642,9 +636,17 @@ impl ChatView {
                 view.folds.flip(fold);
                 cx.notify();
             }));
-        if self.ruled {
-            return Self::render_ruled_quiet(row, &wakes);
-        }
+        (row, wakes)
+    }
+
+    /// The wakes of `turns` that found nothing, on one muted row (see
+    /// [`Self::quiet_row`]). A click opens what their turns said under
+    /// it.
+    fn render_quiet(&self, turns: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.conversation.entries();
+        let start = turns.start;
+        let open = self.folds.is_open(Fold::Quiet(start), false);
+        let (row, wakes) = self.quiet_row(turns.clone(), cx);
         // The row of one wake alone is that wake's.
         let alone = wakes.len() == 1;
         let said = turns
@@ -662,75 +664,6 @@ impl ChatView {
                     .flex_col()
                     .gap_2()
                     .children(said),
-            )
-            .into_any_element()
-    }
-
-    /// The run of `wakes` that found nothing, opened from what marks each
-    /// of them elsewhere, under `row`, which puts it away again and says
-    /// so: each wake on a line, when it woke, what woke it, by name, and
-    /// the chats one on chats tells of.
-    fn render_ruled_quiet(
-        row: gpui::Stateful<gpui::Div>,
-        wakes: &[&conversation::Wake],
-    ) -> AnyElement {
-        let zone = jiff::tz::TimeZone::system();
-        let hide = div()
-            .flex_none()
-            .h(px(20.))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .text_size(px(11.))
-            .text_color(rgb(DIM))
-            .child("Hide");
-        let lines = wakes.iter().map(|wake| {
-            let (source, name) = match &wake.by {
-                conversation::WokenBy::Schedule { name } => ("Schedule", name.clone()),
-                conversation::WokenBy::Booked { why } => ("Booked", why.replace('\n', " ")),
-                conversation::WokenBy::Chats { chats: 1, .. } => ("Chats", "1 chat".to_owned()),
-                conversation::WokenBy::Chats { chats, .. } => ("Chats", format!("{chats} chats")),
-            };
-            let name = match wake.by.line() {
-                Some(line) => format!("{name} · {line}"),
-                None => name,
-            };
-            let at = jiff::Timestamp::from_millisecond(wake.at)
-                .map_or_default(|at| at.to_zoned(zone.clone()).strftime("%H:%M").to_string());
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_none().w(px(36.)).text_color(rgb(DIM)).child(at))
-                .child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .text_size(px(11.))
-                        .child(source),
-                )
-                .child(div().flex_1().min_w_0().child(ellipsis(name)))
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(row.child(div().flex_1()).child(hide))
-            .child(
-                div()
-                    .pl(px(INDENT + 12.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_size(px(12.))
-                    .text_color(rgb(FAINT))
-                    .children(lines),
             )
             .into_any_element()
     }
@@ -831,29 +764,41 @@ impl ChatView {
     /// gist (see [`commands::called`]), which opens or closes the call's
     /// line, the command whole, under the chips.
     fn render_step(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Entry::ToolCall {
+        let fold = Fold::Step(index);
+        let open = self.folds.is_open(fold, false);
+        self.step_chip(index, RAISED, open)
+            .debug_selector(move || format!("step-{index}"))
+            .on_hint_click(cx.listener(move |view, _, _, cx| {
+                view.folds.flip(fold);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The chip of the tool call at `index`, on `ground` unless it
+    /// failed, edged while what it opens is `open`: what is drawn of it,
+    /// for whoever shows the call to say what a click on it opens.
+    pub(super) fn step_chip(&self, index: usize, ground: u32, open: bool) -> Stateful<gpui::Div> {
+        let Some(Entry::ToolCall {
             title,
             command,
             about,
             result,
             ..
-        } = &self.conversation.entries()[index]
+        }) = self.conversation.entries().get(index)
         else {
-            return div().into_any_element();
+            return div().id(("step", index));
         };
         let (shown, said) = step_title(title, *command, about.as_deref());
         let font = if said { UI_FONT } else { CODE_FONT };
         let (dot, ground, text) = match result {
-            None => (LINK, RAISED, DIM),
-            Some(ToolCallResult::Completed) => (ACCENT, RAISED, DIM),
+            None => (LINK, ground, DIM),
+            Some(ToolCallResult::Completed) => (ACCENT, ground, DIM),
             Some(ToolCallResult::Failed) => (FAILED_MARK, FAILED_GROUND, FAILED),
-            Some(ToolCallResult::Cancelled) => (DISABLED, RAISED, FAINT),
+            Some(ToolCallResult::Cancelled) => (DISABLED, ground, FAINT),
         };
-        let fold = Fold::Step(index);
-        let open = self.folds.is_open(fold, false);
         div()
             .id(("step", index))
-            .debug_selector(move || format!("step-{index}"))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -885,11 +830,6 @@ impl ChatView {
                     .overflow_hidden()
                     .child(ellipsis(SharedString::from(shown))),
             )
-            .on_hint_click(cx.listener(move |view, _, _, cx| {
-                view.folds.flip(fold);
-                cx.notify();
-            }))
-            .into_any_element()
     }
 
     /// What runs as a turn ends, or as something else happens, on one
@@ -1087,9 +1027,22 @@ impl ChatView {
             .into_any_element()
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each kind of entry")]
+    /// The entry at `index`, its text among the conversation's.
     fn render_entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
-        let mut writer = self.reading.writer(index);
+        self.write_entry(index, entry, self.reading.writer(index), cx)
+    }
+
+    /// The entry at `index`, its text written with `writer`, which says
+    /// what text it is among: the conversation's, or that of what lies
+    /// over it.
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of entry")]
+    pub(super) fn write_entry(
+        &self,
+        index: usize,
+        entry: &Entry,
+        mut writer: Writer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match entry {
             // A line of what the human handed alone: what they handed,
             // after it, is the line.
@@ -1128,15 +1081,8 @@ impl ChatView {
                 ))
                 .into_any_element(),
             Entry::Reports(reports) => self.render_reports(index, &reports.of, &mut writer, cx),
-            Entry::Reply(text) => writer
-                .running(self.runs(cx))
-                .showing(
-                    self.stage
-                        .as_ref()
-                        .map(|stage| std::rc::Rc::clone(&stage.diagrams)),
-                )
-                .markdown(text)
-                .debug_selector(|| format!("reply-{index}"))
+            Entry::Reply(text) => self
+                .write_reply(index, &markdown::parse(text), writer, cx)
                 .into_any_element(),
             Entry::ToolCall {
                 id,
@@ -1253,6 +1199,26 @@ impl ChatView {
                 }
             }
         }
+    }
+
+    /// The reply at `index`, the `blocks` of its Markdown, its snippets to
+    /// run and its diagrams to show larger where the chat has a stage.
+    pub(super) fn write_reply(
+        &self,
+        index: usize,
+        blocks: &[markdown::Block],
+        writer: Writer,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        writer
+            .running(self.runs(cx))
+            .showing(
+                self.stage
+                    .as_ref()
+                    .map(|stage| std::rc::Rc::clone(&stage.diagrams)),
+            )
+            .blocks(blocks)
+            .debug_selector(move || format!("reply-{index}"))
     }
 
     /// The questions the agent asks, `message` saying what: while it waits
@@ -2836,7 +2802,7 @@ fn line_of(
 /// A small "flow" at the end of the line of the tool call `id`, which
 /// opens the flow of the call through Cox on the stage (see
 /// [`crate::stage::flow`]).
-fn flow_button(index: usize, id: &str, cx: &mut Context<ChatView>) -> impl IntoElement {
+pub(super) fn flow_button(index: usize, id: &str, cx: &mut Context<ChatView>) -> impl IntoElement {
     let link = crate::stage::flow::link(id);
     div()
         .id(("flow", index))
@@ -2900,7 +2866,7 @@ fn short(title: &str) -> String {
 /// what the agent said it is for, `about`, or else the command's gist
 /// (see [`commands::called`]), short; for another call, its title,
 /// short. With whether it shows what the agent said, as prose.
-fn step_title(title: &str, command: bool, about: Option<&str>) -> (String, bool) {
+pub(super) fn step_title(title: &str, command: bool, about: Option<&str>) -> (String, bool) {
     match about {
         Some(about) if command => (about.to_owned(), true),
         _ if command => (short(&commands::called(title, None)), false),
@@ -2958,7 +2924,7 @@ pub(super) fn disclosure(open: Option<bool>) -> gpui::Div {
 /// `None` when it shows nothing: text as Markdown, as the agent sends
 /// what a command printed in a code block. It scrolls on its own once it
 /// is tall, such as a long output or a change to a large file.
-fn render_content(
+pub(super) fn render_content(
     index: usize,
     content: &[Content],
     writer: &mut Writer,

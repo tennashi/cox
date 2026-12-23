@@ -20,9 +20,11 @@ use cox_core::entry::Attachment;
 use cox_core::settings::{Choice, Setting};
 use cox_core::store::{Habit, Store, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
+use coxd::chat::bubbles::Row;
 use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
 use coxd::storage;
+use fake_agent::Event;
 use fake_daemon::{
     Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, OpenedOn, SECOND_AGENT, settle,
     settle_until, settled,
@@ -911,6 +913,438 @@ async fn a_link_clicked_in_the_float_opens_on_the_stage_of_its_project(cx: &mut 
     .await;
     workspace.read_with(cx, |workspace, _| assert_eq!(workspace.chosen(), shop));
     assert_eq!(opened.borrow().last(), Some(&(shop_folder, readme)));
+}
+
+/// Where what `selector` names is drawn, if it is.
+fn drawn(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    selector: String,
+) -> Option<gpui::Bounds<Pixels>> {
+    settled(cx, workspace);
+    cx.debug_bounds(selector.leak())
+}
+
+/// The rows the conversation `view` shows reads as.
+fn rows(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<Row> {
+    view.read_with(cx, |view, _| view.rows())
+}
+
+/// The entries whose details the conversation `view` shows has open.
+fn details(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    view: &Entity<ChatView>,
+) -> Option<std::ops::Range<usize>> {
+    settled(cx, workspace);
+    view.read_with(cx, |view, _| view.details())
+}
+
+/// Whether a turn of the conversation `view` shows runs.
+fn runs(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> bool {
+    view.read_with(cx, |view, _| {
+        !matches!(view.conversation().state(), State::Idle | State::Closed)
+    })
+}
+
+/// Opens the window with its float open on the standing thread, which
+/// took a first turn: the human's line, a step, as what Cox tells the
+/// agent with the thread's first line has the fake agent take one, and
+/// its reply, the entries before [`BEFORE`].
+async fn open_thread(
+    cx: &mut TestAppContext,
+) -> (
+    Agents,
+    Entity<Workspace>,
+    Entity<ChatView>,
+    &mut VisualTestContext,
+) {
+    let (agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    let entries = thread.read_with(cx, |view, _| view.conversation().entries().len());
+    assert_eq!(entries, BEFORE);
+    (agents, workspace, thread, cx)
+}
+
+/// How many entries the thread [`open_thread`] opens holds.
+const BEFORE: usize = 3;
+
+/// The rows the thread [`open_thread`] opens reads as.
+fn rows_before() -> Vec<Row> {
+    let greeted = Row::Cox {
+        work: 1..2,
+        shows: Some(2),
+        live: false,
+    };
+    vec![Row::Said { at: 0..1 }, greeted]
+}
+
+#[gpui::test]
+async fn the_work_behind_a_reply_is_one_row_and_opens_inside_the_float(cx: &mut TestAppContext) {
+    let (_agents, workspace, thread, cx) = open_thread(cx).await;
+    cx.simulate_input("think tool twice");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // The human's line, then a thought, a step and the reply they led
+    // to: the agent's other step is the one of its first turn, by its
+    // id, taken again.
+    let behind = Row::Cox {
+        work: 4..6,
+        shows: Some(6),
+        live: false,
+    };
+    let read = rows(cx, &thread);
+    assert_eq!(read[..2], rows_before());
+    assert_eq!(read[2..], [Row::Said { at: 3..4 }, behind.clone()]);
+    thread.read_with(cx, |view, _| {
+        let words = behind.summary(view.conversation().entries());
+        assert_eq!(words.as_deref(), Some("1 step · 1 thought"));
+    });
+    let float = at(cx, &workspace, "float");
+    let said = at(cx, &workspace, "said-3");
+    let bubble = at(cx, &workspace, "bubble-6");
+    let summary = at(cx, &workspace, "summary-4");
+    assert!(
+        float.right() - said.right() < px(24.),
+        "the human's at the right"
+    );
+    assert!(bubble.left() - float.left() < px(24.), "Cox's at the left");
+    assert!(
+        said.bottom() <= summary.top() && summary.bottom() <= bubble.top(),
+        "{said:?} over {summary:?} over {bubble:?}"
+    );
+    for index in 4..6 {
+        for work in ["step", "work", "gathered", "content"] {
+            let drawn = drawn(cx, &workspace, format!("{work}-{index}"));
+            assert_eq!(drawn, None, "{work}-{index} is drawn among the messages");
+        }
+    }
+    assert_eq!(details(cx, &workspace, &thread), None);
+    assert_eq!(cx.debug_bounds("details"), None);
+
+    click(cx, &workspace, "summary-4");
+
+    assert_eq!(details(cx, &workspace, &thread), Some(4..6));
+    let sheet = at(cx, &workspace, "details");
+    assert!(
+        float.contains(&sheet.origin) && float.contains(&sheet.bottom_right()),
+        "the sheet lies inside the float: {sheet:?} in {float:?}"
+    );
+    for detail in ["detail-4", "detail-5"] {
+        let detail = at(cx, &workspace, detail);
+        assert!(sheet.contains(&detail.origin));
+    }
+    // The float and the conversation under the sheet are where they were.
+    assert_eq!(at(cx, &workspace, "float"), float);
+    assert_eq!(at(cx, &workspace, "bubble-6"), bubble);
+    assert!(
+        has_keyboard(cx, &workspace),
+        "the keyboard stays in the float"
+    );
+    assert!(!types_in(cx, &thread), "the sheet has the keys");
+
+    // The state tells the rows, and that the details of one are open.
+    let told =
+        cx.update(|window, cx| cox::inspect::describe(workspace.read(cx), None, None, window, cx));
+    let rows = "  Shown as bubbles, 4 rows:\n    entry 1: the human's\n    \
+        entries 2–3: Cox's, under \"1 step\"\n    entry 4: the human's\n    \
+        entries 5–7: Cox's, under \"1 step · 1 thought\", its details open\n";
+    assert!(told.contains(rows), "{told}");
+
+    // A click on the text of the reply opens them as well.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(details(cx, &workspace, &thread), None);
+    let reply = at(cx, &workspace, "reply-6");
+    cx.simulate_click(
+        point(
+            reply.origin.x + px(CHARACTER * 1.5),
+            reply.origin.y + px(5.),
+        ),
+        Modifiers::none(),
+    );
+    assert_eq!(details(cx, &workspace, &thread), Some(4..6));
+}
+
+#[gpui::test]
+async fn escape_the_shade_and_the_close_control_put_the_details_away_and_stop_nothing(
+    cx: &mut TestAppContext,
+) {
+    type Closes = fn(&mut VisualTestContext, &Entity<Workspace>);
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    cx.simulate_input("think wait");
+    cx.simulate_keystrokes("enter");
+    settle_until(cx, |cx| {
+        thread.read_with(cx, |view, _| {
+            let entries = view.conversation().entries();
+            matches!(entries.last(), Some(Entry::Reply(reply)) if reply == "waiting")
+        })
+    })
+    .await;
+    assert!(runs(cx, &thread));
+
+    let ways: [(&str, Closes); 3] = [
+        ("Escape", |cx, _| cx.simulate_keystrokes("escape")),
+        ("the close control", |cx, workspace| {
+            click(cx, workspace, "details-close");
+        }),
+        ("the shade", |cx, workspace| {
+            // Over the sheet, which leaves the top of the conversation
+            // in sight.
+            let shade = at(cx, workspace, "details-shade");
+            let beside = shade.origin + point(px(20.), px(10.));
+            cx.simulate_click(beside, Modifiers::none());
+        }),
+    ];
+    for (way, close) in ways {
+        click(cx, &workspace, "summary-4");
+        assert_eq!(details(cx, &workspace, &thread), Some(4..5));
+        assert!(!types_in(cx, &thread));
+
+        close(cx, &workspace);
+
+        assert_eq!(details(cx, &workspace, &thread), None, "{way} closes");
+        assert!(runs(cx, &thread), "{way} stops no turn");
+        assert!(types_in(cx, &thread), "{way} gives the input the keys");
+    }
+    assert_eq!(agents.borrow()[1].cancels(), 0);
+
+    // With no details open, Escape stops the turn, as it did.
+    cx.simulate_keystrokes("escape");
+    wait_for_turn(cx, &thread).await;
+    assert_eq!(agents.borrow()[1].cancels(), 1);
+}
+
+/// Adds `entry` to the conversation `view` shows, as the daemon tells of
+/// one more.
+fn hears(cx: &mut VisualTestContext, view: &Entity<ChatView>, entry: Entry) {
+    view.update(cx, |view, cx| {
+        let mut patch = view.conversation().patch(&[]);
+        patch.entries.push((patch.len, entry));
+        patch.len += 1;
+        view.apply(patch, cx);
+    });
+}
+
+#[gpui::test]
+async fn the_details_follow_the_turn_as_it_runs_and_go_with_its_work(cx: &mut TestAppContext) {
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    cx.simulate_input("slow");
+    cx.simulate_keystrokes("enter");
+    let agent = agents.borrow()[1].clone();
+    settle_until(cx, |_| agent.did(&Event::Held)).await;
+    // The turn did nothing yet: there is nothing to open.
+    let working = Row::Cox {
+        work: 4..4,
+        shows: None,
+        live: true,
+    };
+    assert_eq!(
+        rows(cx, &thread)[2..],
+        [Row::Said { at: 3..4 }, working.clone()]
+    );
+    thread.read_with(cx, |view, _| {
+        let words = working.summary(view.conversation().entries());
+        assert_eq!(words.as_deref(), Some("At work"));
+    });
+    click(cx, &workspace, "summary-4");
+    assert_eq!(details(cx, &workspace, &thread), None);
+
+    hears(
+        cx,
+        &thread,
+        Entry::Thought("Where is the total?".to_owned()),
+    );
+    click(cx, &workspace, "summary-4");
+    assert_eq!(details(cx, &workspace, &thread), Some(4..5));
+    assert_eq!(cx.debug_bounds("detail-5"), None);
+
+    // What the turn does next is listed as it comes.
+    hears(cx, &thread, Entry::Thought("In cart.rs.".to_owned()));
+    assert_eq!(details(cx, &workspace, &thread), Some(4..6));
+    at(cx, &workspace, "detail-5");
+
+    // The daemon tells the turn whole, which thought nothing: with no
+    // work left to list, the details go, and the input has the keys.
+    agent.go_on();
+    wait_for_turn(cx, &thread).await;
+    let told = Row::Cox {
+        work: 4..4,
+        shows: Some(4),
+        live: false,
+    };
+    assert_eq!(rows(cx, &thread)[2..], [Row::Said { at: 3..4 }, told]);
+    assert_eq!(details(cx, &workspace, &thread), None);
+    assert!(types_in(cx, &thread));
+}
+
+#[gpui::test]
+async fn a_link_in_a_bubble_opens_the_link_alone_and_a_drag_selects(cx: &mut TestAppContext) {
+    let opened = OpenedOn::default();
+    let stages = FakeStages {
+        opened_on: Some(opened.clone()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home-bubble-links");
+    let (workspace, cx) =
+        fake_daemon::open_window(cx, home, Kept::Memory, Fakes::default(), stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // The reply reads "echo: think of this", "this" a link, under the
+    // row of its thought.
+    let slack = "https://acme.slack.com/archives/C1/p1700000000";
+    let line = format!("think of [this]({slack})");
+    say_and_click(cx, &workspace, &thread, &line, 16.5).await;
+
+    assert_eq!(rows(cx, &thread).last().and_then(Row::details), Some(4..5));
+    assert_eq!(opened.borrow().len(), 1);
+    assert_eq!(opened.borrow()[0].1, slack);
+    assert_eq!(details(cx, &workspace, &thread), None, "the link alone");
+
+    // A drag over its words selects them, and opens nothing.
+    let reply = at(cx, &workspace, "reply-5");
+    let from = point(
+        reply.origin.x + px(CHARACTER * 0.5),
+        reply.origin.y + px(5.),
+    );
+    drag(cx, from, point(px(CHARACTER * 3.), px(0.)));
+    settled(cx, &workspace);
+    let selected = thread.read_with(cx, |view, _| view.selected_text());
+    assert!(
+        !selected.is_empty() && "echo: think".contains(&selected),
+        "{selected:?} is selected"
+    );
+    assert_eq!(
+        details(cx, &workspace, &thread),
+        None,
+        "a drag opens nothing"
+    );
+    assert_eq!(opened.borrow().len(), 1);
+}
+
+#[gpui::test]
+async fn a_mark_of_the_ruler_puts_the_details_away(cx: &mut TestAppContext) {
+    let (_store, _booked, workspace, cx) = open_woken(cx);
+    settle_until(cx, |cx| marks(cx).len() == 5).await;
+    let thread = thread(cx, &workspace);
+    // The thread's first line, with which Cox tells the agent what the
+    // thread is, and then one the agent thinks about.
+    for line in ["hello Cox", "think"] {
+        cx.simulate_input(line);
+        cx.simulate_keystrokes("enter");
+        wait_for_turn(cx, &thread).await;
+    }
+    let work = rows(cx, &thread).last().and_then(Row::details);
+    let work = work.expect("the agent thought");
+    let summary: &'static str = format!("summary-{}", work.start).leak();
+    click(cx, &workspace, summary);
+    assert_eq!(details(cx, &workspace, &thread), Some(work.clone()));
+
+    // A turn that found something: the conversation goes to it.
+    click(cx, &workspace, "pulse-mark-4");
+
+    assert_eq!(details(cx, &workspace, &thread), None);
+    thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(4)));
+    assert!(has_keyboard(cx, &workspace), "the float keeps the keys");
+
+    // A wake that found nothing: its run opens among the messages.
+    thread.update(cx, |view, cx| view.show_entry(work.start, cx));
+    click(cx, &workspace, summary);
+    assert_eq!(details(cx, &workspace, &thread), Some(work));
+    click(cx, &workspace, "pulse-mark-2");
+    assert_eq!(details(cx, &workspace, &thread), None);
+    let quiet = thread.read_with(cx, |view, _| view.quiet_shown());
+    assert_eq!(quiet, [(0..4, true)]);
+    at(cx, &workspace, "quiet-0");
+}
+
+#[gpui::test]
+async fn what_cox_asks_is_answered_on_its_card_among_the_bubbles(cx: &mut TestAppContext) {
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    let asked =
+        |cx: &mut VisualTestContext| thread.read_with(cx, |view, _| view.conversation().asked_at());
+
+    // Leave to edit a file: the card shows under the work that led to
+    // it, and answered, it is one more of the work behind the reply.
+    cx.simulate_input("think permission");
+    cx.simulate_keystrokes("enter");
+    settle_until(cx, |cx| asked(cx).is_some()).await;
+    let asks = Row::Cox {
+        work: 4..6,
+        shows: Some(6),
+        live: true,
+    };
+    assert_eq!(rows(cx, &thread)[2..], [Row::Said { at: 3..4 }, asks]);
+    let float = at(cx, &workspace, "float");
+    let option = at(cx, &workspace, "option-1");
+    assert!(float.contains(&option.origin));
+    at(cx, &workspace, "summary-4");
+    click(cx, &workspace, "option-1");
+    wait_for_turn(cx, &thread).await;
+    let answered = Row::Cox {
+        work: 4..7,
+        shows: Some(7),
+        live: false,
+    };
+    assert_eq!(rows(cx, &thread)[2..], [Row::Said { at: 3..4 }, answered]);
+    assert_eq!(agents.borrow()[1].answers().len(), 1);
+
+    // Questions: their card, in a row of its own.
+    cx.simulate_input("questions");
+    cx.simulate_keystrokes("enter");
+    settle_until(cx, |cx| asked(cx).is_some()).await;
+    assert_eq!(asked(cx), Some(9));
+    let option = at(cx, &workspace, "question-9-1-option-1");
+    assert!(float.contains(&option.origin));
+    click(cx, &workspace, "question-9-1-option-1");
+    click(cx, &workspace, "question-send-9");
+    wait_for_turn(cx, &thread).await;
+    let card = Row::Cox {
+        work: 9..9,
+        shows: Some(9),
+        live: false,
+    };
+    assert_eq!(rows(cx, &thread)[4..6], [Row::Said { at: 8..9 }, card]);
+    let told = thread.read_with(cx, |view, _| view.conversation().entries().to_vec());
+    assert!(
+        told.iter()
+            .any(|entry| matches!(entry, Entry::Reply(reply) if reply.contains("question_1"))),
+        "the answer went to the agent: {told:?}"
+    );
+}
+
+#[gpui::test]
+async fn a_chat_of_a_project_draws_its_timeline_as_it_did(cx: &mut TestAppContext) {
+    let (_agents, workspace, cx) = open(cx);
+    let chat = shown(cx, &workspace);
+    cx.simulate_input("think tool twice");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &chat).await;
+
+    // The work on the line, gathered under its row once the turn ended,
+    // and the reply under it: no bubbles, no row of words.
+    at(cx, &workspace, "work-1");
+    at(cx, &workspace, "step-2");
+    at(cx, &workspace, "step-3");
+    at(cx, &workspace, "reply-4");
+    for index in 0..5 {
+        for message in ["said", "bubble", "summary"] {
+            let drawn = drawn(cx, &workspace, format!("{message}-{index}"));
+            assert_eq!(drawn, None, "{message}-{index} is drawn in a chat");
+        }
+    }
+    chat.read_with(cx, |view, _| assert_eq!(view.details(), None));
 }
 
 const CONFIRM: &str = "Confirm before a merge.";

@@ -2400,6 +2400,20 @@ pub fn quiet_wakes(entries: &[Entry], running: bool) -> Vec<Range<usize>> {
     quiet
 }
 
+/// The runs of [`quiet_wakes`] among `entries`: the turns of the wakes
+/// that found nothing, those right after one another as one.
+#[must_use]
+pub fn quiet_runs(entries: &[Entry], running: bool) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for turn in quiet_wakes(entries, running) {
+        match runs.last_mut() {
+            Some(run) if run.end == turn.start => run.end = turn.end,
+            _ => runs.push(turn),
+        }
+    }
+    runs
+}
+
 /// The last `length` characters of `text`, at most, less blank lines at
 /// its end, with a mark of what is left out.
 /// The start of `text`, at most `length` characters of it.
