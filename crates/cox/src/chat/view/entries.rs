@@ -25,7 +25,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude
 use cox_core::entry::{MediaKind, Revision, StepsDone};
 use cox_core::goal::Goal;
 
-use crate::chat::view::ChatView;
+use crate::chat::view::{ChatView, Look};
 use crate::stage::commands;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::text::Writer;
@@ -243,19 +243,16 @@ fn is_work(entry: &Entry) -> bool {
 /// alone, to show as a step. A receipt of how the plan changed that the
 /// drift after it tells (see [`drift_revision`]) shows in none. The
 /// wakes that found nothing, as coxd tells them (see
-/// [`conversation::quiet_wakes`]), fold into one place for each run of
+/// [`conversation::quiet_runs`]), fold into one place for each run of
 /// them, the last turn being none of them while it is `running`.
 pub(super) fn shown(entries: &[Entry], running: bool) -> Vec<Shown> {
-    let mut quiet = conversation::quiet_wakes(entries, running)
+    let mut quiet = conversation::quiet_runs(entries, running)
         .into_iter()
         .peekable();
     let mut shown = Vec::new();
     let mut index = 0;
     while index < entries.len() {
-        if let Some(mut run) = quiet.next_if(|turn| turn.start == index) {
-            while let Some(next) = quiet.next_if(|turn| turn.start == run.end) {
-                run.end = next.end;
-            }
+        if let Some(run) = quiet.next_if(|run| run.start == index) {
             index = run.end;
             shown.push(Shown::Quiet(run));
             continue;
@@ -374,8 +371,8 @@ impl ChatView {
     /// The places of the conversation, in order: what each shows, and
     /// what the timeline marks beside it. Working them out reads the
     /// entries alone, so it is cheap; drawing them is not, and the list
-    /// draws only the places in sight (see [`Self::render_place`]).
-    pub(super) fn places(&self) -> Vec<Place> {
+    /// draws only the places in sight (see [`Self::render_on_line`]).
+    pub(super) fn places_on_line(&self) -> Vec<Place> {
         let entries = self.conversation.entries();
         let mut agents = AgentNames::new(entries, self.agent_name());
         let mut speaking = None;
@@ -390,7 +387,8 @@ impl ChatView {
                 // Where something else marks each wake, a run shows only
                 // while the human opened it.
                 Shown::Quiet(run)
-                    if self.ruled && !self.folds.is_open(Fold::Quiet(run.start), false) =>
+                    if self.look == Look::Bubbles
+                        && !self.folds.is_open(Fold::Quiet(run.start), false) =>
                 {
                     continue;
                 }
@@ -469,12 +467,16 @@ impl ChatView {
             && closing(self.conversation.entries()).is_some()
     }
 
-    /// Place `place` of the conversation, as [`Self::places`] last worked
-    /// them out, on the timeline.
-    pub(super) fn render_place(&self, place: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(Place { shown, mark, name }) = self.places.get(place).cloned() else {
-            return div().into_any_element();
-        };
+    /// What is at `at`, the place numbered `place` of the conversation, on
+    /// the timeline.
+    pub(super) fn render_on_line(
+        &self,
+        place: usize,
+        at: Place,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let first = at.first();
+        let Place { shown, mark, name } = at;
         let element = match shown {
             Shown::Entry(index) => {
                 let entries = self.conversation.entries();
@@ -487,11 +489,7 @@ impl ChatView {
             Shown::Quiet(turns) => self.render_quiet(turns, cx),
             Shown::Closing(index) => self.render_closing(index, cx),
         };
-        let marked = self.marked.is_some_and(|marked| {
-            self.places
-                .get(place)
-                .is_some_and(|at| at.first() == marked)
-        });
+        let marked = self.marked == Some(first);
         // The list lays each place out on its own, so each keeps the
         // conversation's margins itself.
         div()
@@ -642,7 +640,7 @@ impl ChatView {
                 view.folds.flip(fold);
                 cx.notify();
             }));
-        if self.ruled {
+        if self.look == Look::Bubbles {
             return Self::render_ruled_quiet(row, &wakes);
         }
         // The row of one wake alone is that wake's.
@@ -1087,9 +1085,22 @@ impl ChatView {
             .into_any_element()
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each kind of entry")]
+    /// The entry at `index`, its text among the conversation's.
     fn render_entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
-        let mut writer = self.reading.writer(index);
+        self.write_entry(index, entry, self.reading.writer(index), cx)
+    }
+
+    /// The entry at `index`, its text written with `writer`, which says
+    /// what text it is among: the conversation's, or that of what lies
+    /// over it.
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of entry")]
+    pub(super) fn write_entry(
+        &self,
+        index: usize,
+        entry: &Entry,
+        mut writer: Writer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match entry {
             // A line of what the human handed alone: what they handed,
             // after it, is the line.

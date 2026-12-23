@@ -48,7 +48,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::chat::view::{ChatView, Over, Row, SETTINGS_HEIGHT};
+use crate::chat::view::{ChatView, Look, Over, Row, SETTINGS_HEIGHT};
 use crate::ui::depth::Stand as _;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
@@ -497,7 +497,7 @@ impl Float {
             view.set_open_link(open_link);
             view.set_lay_region(lay_region);
             // The wakes that found nothing are the ruler's to show.
-            view.rule_quiet();
+            view.set_look(Look::Bubbles);
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();

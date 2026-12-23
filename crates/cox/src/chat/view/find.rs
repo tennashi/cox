@@ -38,7 +38,7 @@ impl ChatView {
             .selected_entry()
             .or_else(|| {
                 let top = self.list.logical_scroll_top().item_ix;
-                self.places.get(top).map(super::entries::Place::first)
+                self.places.get(top).map(super::Place::first)
             })
             .filter(|&start| start < self.conversation.entries().len())
     }
