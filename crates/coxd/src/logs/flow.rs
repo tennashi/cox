@@ -16,6 +16,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::WITH_MESSAGES;
 use crate::agent::mcp::{self, ASKED};
 
 /// How long after a tool asks the stage its carrying the request out
@@ -130,7 +131,8 @@ struct Gathered {
 ///
 /// # Errors
 ///
-/// When the files cannot be read, or none of them names the call.
+/// When the files cannot be read, or none of them names the call, as when
+/// its run did not keep the messages (see [`WITH_MESSAGES`]).
 pub fn read(logs: &Path, call: &str) -> Result<Flow, String> {
     for run in runs(logs)? {
         let file =
@@ -141,7 +143,8 @@ pub fn read(logs: &Path, call: &str) -> Result<Flow, String> {
         }
     }
     Err(format!(
-        "no run Cox kept in {} names the call {call}",
+        "no run Cox kept in {} names the call {call}: a run keeps what Cox and an agent say \
+         to each other only when Cox is started with COX_LOG={WITH_MESSAGES}",
         logs.display()
     ))
 }

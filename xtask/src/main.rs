@@ -402,6 +402,14 @@ impl Run {
     }
 }
 
+/// The variable that says what Cox keeps in the file of a run.
+const COX_LOG: &str = "COX_LOG";
+
+/// What [`COX_LOG`] asks for to keep the messages between Cox and an
+/// agent too, which a run keeps only when asked: `coxd::logs::WITH_MESSAGES`.
+/// A run of [`run`] is for debugging, in a data folder of its own.
+const WITH_MESSAGES: &str = "info,cox=debug";
+
 /// Builds Cox and runs it as `args` ask (see [`USAGE`]) until it quits.
 fn run(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
     let asked = Run::parse(args)?;
@@ -482,6 +490,9 @@ fn run(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
     }
     let behind = asked.behind.then_some("--behind");
     let mut cox = cmd!(sh, "{cox} --data {data} {behind...} {agent...}");
+    if env::var_os(COX_LOG).is_none() {
+        cox = cox.env(COX_LOG, WITH_MESSAGES);
+    }
     if let Some(display) = &display {
         cox = cox.env("DISPLAY", &display.name);
     }

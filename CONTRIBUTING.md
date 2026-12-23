@@ -80,7 +80,9 @@ To make a scenario from a real run, run:
 cox-fake-agent --from-log <run> [--chat <id>]
 ```
 
-with a run's [log file](#logs) and the chat's number.
+with a run's [log file](#logs) and the chat's number. The run has to
+keep the messages between Cox and the agent, as one of `cargo xtask run`
+does.
 
 ### Without a screen (Linux)
 
@@ -188,6 +190,17 @@ Each run's log is a file of JSON lines in `logs` in the data folder, such
 as `target/debug/cox-run/logs`. `COX_LOG` sets what goes into it, and the
 doc comment of [`logs.rs`](crates/coxd/src/logs.rs) lists the targets
 worth asking for.
+
+Unless `COX_LOG` asks, a run does not keep what the human typed, what an
+agent said, or what a page or a program showed. To keep them too, as
+every message between Cox and an agent, start Cox with:
+
+```sh
+COX_LOG=info,cox=debug
+```
+
+`cargo xtask run` sets it, unless you set `COX_LOG` yourself. An
+installed Cox takes it from your login shell.
 
 The stage's Chromium keeps its errors beside each run's log, in
 `<run>.chromium.log`, kept under 1 MiB with what it held before as

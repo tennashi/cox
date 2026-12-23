@@ -3,11 +3,16 @@
 //! other crates that say it through `log` reach the same place.
 //!
 //! It goes to standard error, as `RUST_LOG` asks, and only the errors
-//! unless it asks for more. The Cox that runs as the app also keeps all of
-//! it down to `debug`, or as `COX_LOG` asks, in a file of each run's own,
+//! unless it asks for more. The Cox that runs as the app also keeps it
+//! down to `debug`, or as `COX_LOG` asks, in a file of each run's own,
 //! one JSON object a line, for an agent that debugs Cox to read and search
 //! once the run is over too: `logs/<time>-<process id>.jsonl` where Cox
-//! keeps what lasts (see [`crate::storage`]). The stage's Chromium keeps
+//! keeps what lasts (see [`crate::storage`]). Unless `COX_LOG` asks, the
+//! file keeps nothing below `info` of the targets that hold what the
+//! human typed, what an agent said, and what a page or a program showed
+//! ([`NEVER_SENT`]): that is the human's, which Cox keeps in the chats
+//! alone, and it would fill the file without end. `COX_LOG` set to
+//! [`WITH_MESSAGES`] keeps them too. The stage's Chromium keeps
 //! its errors beside it, in `<time>-<process id>.chromium.log` (see
 //! [`chromium`]). It keeps the files of the last [`RUNS_KEPT`] runs. A
 //! panic goes there too, with its backtrace. The warnings and the errors
@@ -16,15 +21,16 @@
 //! Each line says where in Cox's code it was said, so that what Cox did
 //! can be followed back to the code, as [`flow`] does for a tool call.
 //!
-//! The targets worth asking for when debugging:
+//! The targets worth asking for when debugging, the first of which only
+//! `COX_LOG` has the file keep:
 //!
 //! - `cox_acp::wire`: every ACP message between Cox and an agent.
-//! - `cox_acp::stderr`: what an agent writes to standard error.
 //! - `cox::agent::mcp::wire`: every message between an agent and Cox's
 //!   tool server, in brief; at `trace`, whole, with what it carries:
 //!   pages, commands' output, screenshots.
 //! - `cox::agent::mcp::asks`: what a tool asks of the stage, and
 //!   `cox::stage::asked`, the stage carrying it out.
+//! - `cox_acp::stderr`: what an agent writes to standard error.
 //! - `coxd::daemon::looks`: at `trace`, each look a phone takes at a tab
 //!   of the stage, as the window is asked for it, answers it, and is told
 //!   to look no more.
@@ -59,15 +65,27 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use crate::telemetry::Counter;
 use crate::telemetry::aside::{ASIDE, Aside};
 use crate::telemetry::instruments::{OTHER, SOURCE};
-use crate::telemetry::logs::LINES;
+use crate::telemetry::logs::{LINES, NEVER_SENT};
 
 pub mod flow;
 
 /// How many runs' files Cox keeps, this one's with them.
 pub const RUNS_KEPT: usize = 20;
 
-/// What the file of a run keeps when `COX_LOG` does not say.
-const KEPT: &str = "info,cox=debug,coxd=debug";
+/// What `COX_LOG` asks for to have the file of a run keep the messages
+/// too, as [`flow`] and `cox-fake-agent --from-log` read them: all Cox
+/// says, down to `debug`.
+pub const WITH_MESSAGES: &str = "info,cox=debug";
+
+/// What the file of a run keeps when `COX_LOG` does not say: all Cox
+/// says down to `debug`, but nothing below `info` of [`NEVER_SENT`].
+fn kept_unasked() -> EnvFilter {
+    let quiet: Vec<String> = NEVER_SENT
+        .iter()
+        .map(|(target, _)| format!("{target}=info"))
+        .collect();
+    EnvFilter::new(format!("{WITH_MESSAGES},{}", quiet.join(",")))
+}
 
 /// The mode of a run's file: what the agents say is the human's user's only.
 const OWNER_ONLY: u32 = 0o600;
@@ -133,7 +151,7 @@ pub fn init(directory: Option<&Path>) -> Option<PathBuf> {
         let _ = FILE.set(path.clone());
     }
     let kept = file.map(|(_, file)| {
-        let filter = EnvFilter::try_from_env("COX_LOG").unwrap_or_else(|_| EnvFilter::new(KEPT));
+        let filter = EnvFilter::try_from_env("COX_LOG").unwrap_or_else(|_| kept_unasked());
         kept(file).with_filter(filter)
     });
     tracing_subscriber::registry()
@@ -443,8 +461,8 @@ mod tests {
         let file = File::create(&path).unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = std::thread::spawn(move || {
-            let subscriber =
-                tracing_subscriber::registry().with(kept(file).with_filter(EnvFilter::new(KEPT)));
+            let subscriber = tracing_subscriber::registry()
+                .with(kept(file).with_filter(EnvFilter::new(WITH_MESSAGES)));
             tracing::subscriber::with_default(subscriber, || {
                 mcp::serve(listener, Arc::new(Screenshot { bytes: 1 << 20 }), async {
                     let _ = stopped.await;
@@ -478,6 +496,60 @@ mod tests {
         assert_eq!(answered["id"], 3);
         assert_eq!(answered["result"]["content"][0]["mimeType"], "image/png");
         assert!(kept.len() < 4096, "{} bytes kept", kept.len());
+    }
+
+    /// The targets and messages `said` leaves in a run's file kept with
+    /// `filter`.
+    fn kept_of(filter: EnvFilter, said: impl FnOnce()) -> Vec<(String, String)> {
+        let directory = TempDir::new();
+        let path = directory.join("run.jsonl");
+        let file = File::create(&path).unwrap();
+        let subscriber = tracing_subscriber::registry().with(kept(file).with_filter(filter));
+        tracing::subscriber::with_default(subscriber, said);
+        fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .map(|line| {
+                let text = |value: &Value| value.as_str().unwrap().to_owned();
+                (text(&line["target"]), text(&line["fields"]["message"]))
+            })
+            .collect()
+    }
+
+    fn says_what_a_chat_holds() {
+        tracing::debug!(target: "cox_acp::wire", from = "cox", "what the human typed");
+        tracing::debug!(target: "cox::agent::mcp::wire", from = "cox", "a page's text");
+        tracing::debug!(target: "cox::agent::mcp::asks", "asks the stage to type a password");
+        tracing::debug!(target: "cox::stage::asked", "the stage carries it out");
+        tracing::info!(target: "cox_acp::stderr", "the agent could not start");
+        tracing::warn!(target: "cox_acp::wire", "a line the agent sent is no JSON");
+        tracing::debug!(target: "coxd::daemon", "a chat starts");
+    }
+
+    #[test]
+    fn a_run_keeps_no_message_of_a_chat_unasked() {
+        let kept = kept_of(kept_unasked(), says_what_a_chat_holds);
+
+        let kept: Vec<(&str, &str)> = kept
+            .iter()
+            .map(|(target, message)| (target.as_str(), message.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("cox_acp::stderr", "the agent could not start"),
+                ("cox_acp::wire", "a line the agent sent is no JSON"),
+                ("coxd::daemon", "a chat starts"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_asked_for_the_messages_keeps_them() {
+        let kept = kept_of(EnvFilter::new(WITH_MESSAGES), says_what_a_chat_holds);
+
+        assert_eq!(kept.len(), 7, "{kept:?}");
     }
 
     #[test]

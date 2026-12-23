@@ -3541,7 +3541,7 @@ file of that name. Cox's own plugins, in
 | Variable | Meaning |
 | --- | --- |
 | `RUST_LOG` | What Cox writes to standard error. Errors only by default. |
-| `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. Down to `debug` by default. |
+| `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. By default, what Cox does down to `debug`, without what you typed, what an agent said, and what a page or a program showed: the [targets the telemetry never sends](#telemetry) are kept from `info` up only. `COX_LOG=info,cox=debug` keeps those too, as every message between Cox and an agent. An installed Cox takes it from your login shell. |
 | `COX_CHROMIUM_LOG` | What the stage's Chromium keeps in `logs/<run>.chromium.log` in the data folder, besides its errors: Chromium's `--vmodule`, as `device_event_log_impl=1` for passkeys, Bluetooth and USB devices. Only the errors by default. |
 | `COX_REGISTRY` | Another ACP Registry to fetch, such as a mirror. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
