@@ -171,6 +171,30 @@ fn place_said(role: &super::read::C4Role) -> Option<String> {
     })
 }
 
+/// The row each of `people` and of `systems` stands in, left of a level,
+/// by the `lines` drawn there: none unless there are some of both, when
+/// all stand in one column.
+fn rows<'b>(
+    bundle: &'b Bundle,
+    people: &[&'b str],
+    systems: &[&'b str],
+    lines: &[(String, String)],
+) -> BTreeMap<&'b str, usize> {
+    if people.is_empty() || systems.is_empty() {
+        return BTreeMap::new();
+    }
+    let known = |id: &String| {
+        bundle
+            .components
+            .get_key_value(id)
+            .map(|(id, _)| id.as_str())
+    };
+    let lines: Vec<(&str, &str)> = (lines.iter())
+        .filter_map(|(from, to)| known(from).zip(known(to)))
+        .collect();
+    layout::rows(people, systems, &lines)
+}
+
 /// The icon a component of `kind` is drawn with when its role says none.
 fn icon_of(kind: C4Kind) -> &'static str {
     match kind {
@@ -225,6 +249,13 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
     }
     let (inbound, right): (Vec<&str>, Vec<&str>) =
         (systems.iter().copied()).partition(|id| before.contains(id));
+    let ends = |lines: &[Line]| -> Vec<(String, String)> {
+        let ends = lines.iter();
+        ends.map(|line| (line.from.clone(), line.to.clone()))
+            .collect()
+    };
+    let top_ends = ends(&top_lines);
+    let top_rows = rows(bundle, &people, &inbound, &top_ends);
     let left: Vec<&str> = people.into_iter().chain(inbound).collect();
 
     let mut levels = BTreeMap::new();
@@ -265,6 +296,21 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
                 outer.insert((*node).to_owned(), Outer(side, down));
             }
         }
+        // The people left of it stand in a column of their own, in the
+        // rows of the systems they use.
+        let rows = if id == center {
+            top_rows.clone()
+        } else {
+            let (people, systems): (Vec<&str>, Vec<&str>) =
+                (before.iter()).partition(|id| bundle.c4(id) == C4Kind::Person);
+            let around = ends(&bundle.drawn(&lines, &open, |_, _| true));
+            rows(bundle, &people, &systems, &around)
+        };
+        let count = rows.values().max().map_or(0, |last| last + 1);
+        let down = layout::beside(placed.area, count);
+        for (node, row) in &rows {
+            outer.insert((*node).to_owned(), Outer(Side::Left, down[*row]));
+        }
         levels.insert(
             id.clone(),
             Level {
@@ -299,14 +345,14 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
     let nodes = bundle.components.iter().map(|(id, component)| {
         let kind = bundle.c4(id);
         let icon = bundle.roles.get(id).and_then(|role| role.icon.clone());
-        let outside = component.external || matches!(kind, C4Kind::Person | C4Kind::External);
         let node = Node {
             name: component.title.clone(),
             icon: Some(icon.unwrap_or_else(|| icon_of(kind).to_owned())),
-            kind: if outside {
-                NodeKind::Outside
-            } else {
-                NodeKind::Part
+            kind: match kind {
+                C4Kind::Person => NodeKind::Person,
+                C4Kind::External => NodeKind::Outside,
+                _ if component.external => NodeKind::Outside,
+                _ => NodeKind::Part,
             },
             place: bundle.place_of(id),
             code: (component.runtime.clone()).or_else(|| component.owns.first().cloned()),
@@ -358,6 +404,9 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
             center: center.to_owned(),
             drivers: Vec::new(),
             left: left.into_iter().map(str::to_owned).collect(),
+            rows: (top_rows.into_iter())
+                .map(|(id, row)| (id.to_owned(), row))
+                .collect(),
             right: right.into_iter().map(str::to_owned).collect(),
             lines: top_lines,
         },

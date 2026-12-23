@@ -285,3 +285,20 @@ test("a box chosen in a contract's area lights the area's own lines alone, and o
   assert.deepEqual(lit(undefined, "oes"), ["pos>oes", "handy>oes", "oes>printers", "printers>oes"], "with no contract open");
   assert.deepEqual(lit({ lines: new Set(["oes|pos"]) }, "oes").length, 4, "an area of a function, which takes no box as a contract does");
 });
+
+test("a card taken to the area leaves the side its lines left it at in its column", () => {
+  const r = { staff: { x: -966, y: 0, w: 248, h: 60 }, handy: { x: -608, y: 0, w: 248, h: 60 }, shop: { x: -130, y: -66, w: 260, h: 132 }, timer: { x: -608, y: 78, w: 248, h: 60 } };
+  const wires = [
+    ["staff", "handy", 0, undefined, 0, ["r", "l"]],
+    ["handy", "shop", 0, undefined, 0, ["r", undefined]],
+    ["timer", "shop", 0, undefined, 0, ["r", undefined]],
+  ];
+  const ids = new Set(["staff", "handy"]);
+  const of = { own: "handy", name: "order", ids, keeps: new Set(), added: new Set(), lines: new Set(), inside: new Map([...ids].map((id) => [id, []])), rows: new Map(), wide: new Map() };
+  const to = pulled({ id: "root", r, frames: {}, wires }, of);
+  // Its own line goes from side to side, as the area has its columns.
+  assert.deepEqual(to.wires[0].slice(3), [["r", "l"], 0]);
+  assert.equal(to.wires[1].length, 5);
+  // What stays in its column keeps the side that faces the project.
+  assert.equal(to.wires[2], wires[2]);
+});

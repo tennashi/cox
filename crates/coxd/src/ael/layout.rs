@@ -95,6 +95,75 @@ pub(super) fn beside(area: [i32; 4], count: usize) -> Vec<i32> {
     (0..count).map(|nth| first + BESIDE * nth).collect()
 }
 
+/// The row of each of `people` and of each of `systems`, from 0, where
+/// the people stand in a column left of the systems', a row with one of
+/// each at most, by `lines`, each between two nodes whichever way. A
+/// person stands in the row of the first system they have a line to, or
+/// the first row under it that has no person, so that the line crosses
+/// no card. One with a line past the systems, or with none, stands
+/// above them all, where the systems' column is empty for that line,
+/// with a row left empty between.
+pub(super) fn rows<'p>(
+    people: &[&'p str],
+    systems: &[&'p str],
+    lines: &[(&'p str, &'p str)],
+) -> BTreeMap<&'p str, usize> {
+    let other = |person: &str, (from, to): &(&'p str, &'p str)| match () {
+        () if *from == person => Some(*to),
+        () if *to == person => Some(*from),
+        () => None,
+    };
+    let uses = |person: &str| -> Vec<&'p str> {
+        let mut used = lines.iter().filter_map(|line| other(person, line));
+        let used: BTreeSet<&str> = used.by_ref().collect();
+        (systems.iter().copied())
+            .filter(|system| used.contains(system))
+            .collect()
+    };
+    let passes = |person: &&&str| {
+        let mut ends = lines.iter().filter_map(|line| other(person, line));
+        ends.any(|end| !systems.contains(&end)) || uses(person).is_empty()
+    };
+    let (above, beside): (Vec<&&str>, Vec<&&str>) = people.iter().partition(passes);
+    // Of those above, the ones that use a system stand nearest them.
+    let (apart, near): (Vec<&&str>, Vec<&&str>) =
+        (above.into_iter()).partition(|person| uses(person).is_empty());
+    let mut row: BTreeMap<&str, usize> = BTreeMap::new();
+    for person in apart.iter().chain(&near) {
+        row.insert(**person, row.len());
+    }
+    // A row is left empty under them, for their lines to pass over the
+    // first of the systems.
+    let mut next = row.len() + usize::from(!row.is_empty());
+    let mut taken: BTreeSet<usize> = BTreeSet::new();
+    let mut stand = |row: &mut BTreeMap<&'p str, usize>, system: &'p str| {
+        if !row.contains_key(system) {
+            row.insert(system, next);
+            next += 1;
+        }
+    };
+    for person in &near {
+        for system in uses(person) {
+            stand(&mut row, system);
+        }
+    }
+    for person in beside {
+        let theirs = uses(person);
+        for system in &theirs {
+            stand(&mut row, system);
+        }
+        let mut at = row[theirs[0]];
+        while !taken.insert(at) {
+            at += 1;
+        }
+        row.insert(*person, at);
+    }
+    for system in systems {
+        stand(&mut row, system);
+    }
+    row
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +233,81 @@ mod tests {
         assert_eq!(beside([0, 0, 700, 420], 1), [180]);
         assert_eq!(beside([0, 0, 700, 420], 3), [70, 180, 290]);
         assert_eq!(beside([0, 0, 700, 420], 0), Vec::<i32>::new());
+    }
+
+    fn row_of(
+        people: &[&'static str],
+        systems: &[&'static str],
+        lines: &[(&'static str, &'static str)],
+    ) -> Vec<(&'static str, usize)> {
+        let rows = rows(people, systems, lines);
+        let all = people.iter().chain(systems);
+        all.map(|id| (*id, rows[id])).collect()
+    }
+
+    #[test]
+    fn a_person_stands_in_the_row_of_the_system_they_use() {
+        let rows = row_of(
+            &["cook", "guest"],
+            &["kiosk", "tablet", "timer"],
+            &[("guest", "kiosk"), ("cook", "tablet"), ("timer", "shop")],
+        );
+        assert_eq!(
+            rows,
+            [
+                ("cook", 0),
+                ("guest", 1),
+                ("kiosk", 1),
+                ("tablet", 0),
+                ("timer", 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_person_with_a_line_past_the_systems_stands_above_them_all() {
+        let rows = row_of(
+            &["admin", "guest", "owner"],
+            &["kiosk", "panel"],
+            &[
+                ("guest", "kiosk"),
+                ("owner", "shop"),
+                ("admin", "shop"),
+                ("admin", "panel"),
+                ("kiosk", "shop"),
+            ],
+        );
+        // The owner uses no system, and the admin one: the admin stands
+        // nearest it, and it first of the systems, under the row left
+        // empty.
+        assert_eq!(
+            rows,
+            [
+                ("admin", 1),
+                ("guest", 4),
+                ("owner", 0),
+                ("kiosk", 4),
+                ("panel", 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn people_who_use_one_system_stand_in_rows_of_their_own() {
+        let rows = row_of(
+            &["cook", "guest", "idle"],
+            &["kiosk", "tablet"],
+            &[("cook", "kiosk"), ("guest", "kiosk")],
+        );
+        assert_eq!(
+            rows,
+            [
+                ("cook", 2),
+                ("guest", 3),
+                ("idle", 0),
+                ("kiosk", 2),
+                ("tablet", 3)
+            ]
+        );
     }
 }

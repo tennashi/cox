@@ -36,6 +36,7 @@
 // all of the level (see area.js), or where they stand, the rest faint.
 
 import { faintBeside, pulled, tiedTo } from "./area.js";
+import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { ICON } from "./icons.js";
 import { EVERYTHING, contractBadge, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
@@ -127,7 +128,7 @@ let nodes = {};
 // Whether the drivers alone are drawn, and the nodes the slice drawn
 // ends at.
 let marks = { idle: false, ends: new Set() };
-let top = { center: "", left: [], right: [], wires: [] };
+let top = { center: "", left: [], rows: {}, right: [], wires: [] };
 // Who starts the map working, whatever of it is drawn.
 let starters = [];
 let levels = {};
@@ -174,7 +175,7 @@ export function setMap(map, changed, who = null) {
     line.sides ? line.sides.map((side) => SIDE[side]) : undefined,
     line.weak ? 1 : 0,
   ];
-  top = { center: map.top.center, left: map.top.left, right: map.top.right, wires: map.top.lines.map(wire) };
+  top = { center: map.top.center, left: map.top.left, rows: map.top.rows ?? {}, right: map.top.right, wires: map.top.lines.map(wire) };
   levels = {};
   parents = {};
   for (const [id, level] of Object.entries(map.levels)) {
@@ -213,7 +214,8 @@ const textWidth = (text) => [...text].reduce((w, c) => w + (/[\x20-\x7e]/.test(c
 
 /// The node `id`, as drawn.
 export const node = (id) => nodes[id] ?? { name: id, kind: "part" };
-const inside = (id) => node(id).kind !== "outside";
+const kindOf = (id) => node(id).kind;
+const inside = (id) => !around(kindOf(id));
 const iconOf = (id) => node(id).icon ?? (node(id).kind === "type" ? "braces" : "box");
 /// The ids of all of the map's nodes.
 export const nodeIds = () => Object.keys(nodes);
@@ -331,9 +333,9 @@ function wiresOf(f, shown, mark) {
 }
 // A level laid out, with its lines and the cards lit in it, and the
 // nodes it places at the `edge` of its box.
-function laid(f, r, box, frames, parts, edge = []) {
+function laid(f, r, box, frames, parts, edge = [], columns = new Map()) {
   const mark = marked(r, f);
-  return { id: f, r, box, frames, mark, wires: wiresOf(f, { ...r, ...frames }, mark), parts, edge };
+  return { id: f, r, box, frames, mark, wires: wiresOf(f, { ...r, ...frames }, mark).map((wire) => faced(wire, (id) => columns.get(id))), parts, edge };
 }
 
 /// The level inside `f`, or the top for "root", laid out: where each node
@@ -345,11 +347,13 @@ export function geo(f) {
       const h = list.length * PH + (list.length - 1) * GAP;
       list.forEach((id, i) => (r[id] = R(x, -h / 2 + i * (PH + GAP), PW, PH)));
     };
-    column(top.left, -GX - PW);
+    for (const [id, [x, y]] of leftOfTop(top.left, kindOf, top.rows, { x: -GX - PW, w: PW, h: PH, gap: GAP })) r[id] = R(x, y, PW, PH);
     column(top.right, GX);
     r[top.center] = R(-CW / 2, -CH / 2, CW, CH);
     const mark = marked(r, f);
-    return { id: f, r, box: null, frames: {}, mark, wires: top.wires.filter(showWeak(mark)), parts: [] };
+    const out = apart(top.left, kindOf);
+    const columns = new Map([...top.left.map((id) => [id, out.has(id) ? -2 : -1]), ...top.right.map((id) => [id, 1])]);
+    return { id: f, r, box: null, frames: {}, mark, wires: top.wires.filter(showWeak(mark)).map((wire) => faced(wire, (id) => columns.get(id))), parts: [] };
   }
   const d = levels[f];
   // A level gone as the map was read again draws as the top until the
@@ -389,11 +393,16 @@ export function geo(f) {
   const [bx, by, bw, bh] = d.box;
   const box = R(bx, by, bw, bh);
   for (const [id, [x, y]] of Object.entries(d.at)) r[id] = R(x, y, ...size(id));
+  // The people left of the box, in a column of their own.
+  const out = apart(
+    d.outer.filter(([, side]) => side === "l").map(([id]) => id),
+    kindOf,
+  );
   for (const [id, side, along] of d.outer) {
     const [w, h] = size(id);
     r[id] =
       side === "l"
-        ? R(bx - OUT - w, along, w, h)
+        ? R(bx - OUT - w - (out.has(id) ? APART + PW : 0), along, w, h)
         : side === "r"
           ? R(bx + bw + OUT, along, w, h)
           : side === "t"
@@ -411,6 +420,7 @@ export function geo(f) {
     frames,
     d.parts.map((p) => p[0]),
     d.outer.map((o) => o[0]),
+    new Map(d.outer.filter(([, side]) => side === "l" || side === "r").map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1])),
   );
 }
 
@@ -476,7 +486,8 @@ function anchors(list, rect) {
       ["a", e[0], e[1]],
       ["b", e[1], e[0]],
     ]) {
-      const sd = e[3]?.[k === "a" ? 0 : 1] ?? side(rect(me), rect(other));
+      const end = k === "a" ? 0 : 1;
+      const sd = e[3]?.[end] ?? e[5]?.[end] ?? side(rect(me), rect(other));
       (ends[me + sd] ??= []).push({ i, k, sd, me, other });
     }
   });
@@ -661,12 +672,12 @@ function label(p, x, room, h) {
 }
 
 // What changed in a node's code, as a tab over its top left edge.
-function changedTab(id) {
+function changedTab(id, inset = 0) {
   const changed = view.changed[id];
   if (!changed) return "";
   const text = `+${changed.added} −${changed.removed}`;
   const w = Math.ceil(textWidth(text) * 0.72) + 14;
-  return `<g class="ch" transform="translate(12,-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
+  return `<g class="ch" transform="translate(${12 + inset / 2},-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
 }
 // What a card says at its upper edge of the contracts: how many of the
 // open one's settings rest on it; with none open, what `contractsPick`
@@ -691,9 +702,9 @@ function contractsPick(id, left, y) {
   const says = `${node(id).name} の契約 ${total} 件${broken ? `、違反 ${broken} 件` : ""}`;
   return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
-const driftBadge = (id, w) =>
+const driftBadge = (id, w, down = 0) =>
   view.drift[id] && !anim
-    ? `<g class="dn" transform="translate(${w - 2},2)"><circle r="9" fill="var(--drift)"/><text y="4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1b1408">${view.drift[id]}</text></g>`
+    ? `<g class="dn" transform="translate(${w - 2},${2 + down})"><circle r="9" fill="var(--drift)"/><text y="4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1b1408">${view.drift[id]}</text></g>`
     : "";
 
 // What has a part of the drawing reached and pressed from the keyboard.
@@ -706,12 +717,13 @@ function card(id, r, op = 1, appearing = 0) {
   const h = r.h;
   const sc = appearing ? lerp(0.85, 1, op) : 1;
   const on = id === view.sel || lit.has(id);
+  const { round, face, inset } = shape(p.kind, h);
   const tf = `translate(${r.x + w / 2},${r.y + h / 2}) scale(${sc}) translate(${-w / 2},${-h / 2})`;
   const stack = p.many
     ? [8, 4]
         .map(
           (d) =>
-            `<rect x="${d}" y="${-d}" width="${w}" height="${h}" rx="10" fill="var(--surface)" stroke="${inn ? "color-mix(in srgb, var(--accent) 30%, transparent)" : "var(--border)"}"/>`,
+            `<rect x="${d}" y="${-d}" width="${w}" height="${h}" rx="${round}" fill="var(--surface)" stroke="${inn ? "color-mix(in srgb, var(--accent) 30%, transparent)" : "var(--border)"}"/>`,
         )
         .join("")
     : "";
@@ -719,16 +731,16 @@ function card(id, r, op = 1, appearing = 0) {
     canOpen(id) && !anim
       ? `<g class="open" data-open="${esc(id)}" transform="translate(${w - 26},6)"><title>Open</title><rect width="20" height="20" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.6)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>`
       : "";
-  const text = label(p, 58, w - 58 - (canOpen(id) ? 30 : 12), h);
+  const text = label(p, 58, w - 58 - (canOpen(id) ? 30 : 12) - inset / 2, h);
   // Where the slice drawn ends.
   const ended = marks.ends.has(id);
   const end = ended
     ? `<title>${p.kind === "type" ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
-  return `<g class="obj${inn ? " in" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="10" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
-  <rect x="11" y="${(h - 36) / 2}" width="36" height="36" rx="8" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
+  return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
+  <rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
   <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
-  ${text}${open}${anim ? "" : changedTab(id) + contractTab(id, w)}${driftBadge(id, w)}</g>`;
+  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${driftBadge(id, w - inset / 4, inset / 4)}</g>`;
 }
 
 // The node of the project, in the middle of the top.
@@ -1341,7 +1353,7 @@ export function draw() {
     }
   }
   if (traced && !anim)
-    for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : 14}"/>`);
+    for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : shape(kindOf(id), g[id].h).round + 4}"/>`);
   o.push(...tags);
   redrawn(o.join(""));
   const b0 = bounds(gA);
