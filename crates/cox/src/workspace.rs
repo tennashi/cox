@@ -815,17 +815,7 @@ impl Workspace {
                 cx.notify();
             }
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
-            FromDaemon::ThreadShows { key } => {
-                let held = self
-                    .float
-                    .has_keyboard(window, cx)
-                    .then(|| window.focused(cx))
-                    .flatten();
-                self.reveal(key, window, cx);
-                if let Some(held) = held {
-                    window.focus(&held);
-                }
-            }
+            FromDaemon::ThreadShows { key } => self.reveal_beside_float(key, window, cx),
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
                 let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);
@@ -1000,6 +990,7 @@ impl Workspace {
         self.follow_commands(cx);
         self.badge(cx);
         self.follow_waits(window, cx);
+        self.follow_queue(window, cx);
         cx.notify();
     }
 
@@ -1808,6 +1799,26 @@ impl Workspace {
                 key,
                 archived: false,
             });
+        }
+    }
+
+    /// Shows the chat `key` names as the standing thread, or the human
+    /// from its float, has it shown: what of the float has the keyboard
+    /// keeps it.
+    pub(crate) fn reveal_beside_float(
+        &mut self,
+        key: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = self
+            .float
+            .has_keyboard(window, cx)
+            .then(|| window.focused(cx))
+            .flatten();
+        self.reveal(key, window, cx);
+        if let Some(held) = held {
+            window.focus(&held);
         }
     }
 

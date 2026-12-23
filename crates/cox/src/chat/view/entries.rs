@@ -503,20 +503,34 @@ impl ChatView {
     /// conversation to show, its buttons answering as the conversation's
     /// do.
     pub fn render_asked(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.conversation.asked_at()?;
-        // The card's text takes the place of what a frame before laid out
-        // of its entry, rather than piling up while the chat is not shown.
-        self.reading.age(self.conversation.entries().len());
-        let card = self.render_entry(at, &self.conversation.entries()[at], cx);
+        let (card, other) = self.render_asked_apart(cx)?;
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(card)
-                .children(self.render_other_input(cx))
+                .children(other)
                 .into_any_element(),
         )
+    }
+
+    /// As [`Self::render_asked`], the card and the input each on its
+    /// own: for a place that scrolls the card, to keep the input in
+    /// sight.
+    pub fn render_asked_apart(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Option<AnyElement>)> {
+        let at = self.conversation.asked_at()?;
+        // The card's text takes the place of what a frame before laid out
+        // of its entry, rather than piling up while the chat is not shown.
+        self.reading.age(self.conversation.entries().len());
+        let card = self.render_entry(at, &self.conversation.entries()[at], cx);
+        let other = self
+            .render_other_input(cx)
+            .map(IntoElement::into_any_element);
+        Some((card, other))
     }
 
     /// Whether the entry at `index` is still arriving: the last of a turn
@@ -541,54 +555,20 @@ impl ChatView {
         let fold = Fold::Content(index);
         let open = self.folds.is_open(fold, true);
         let rows = reports.iter().enumerate().map(|(at, report)| {
-            let stands = match &report.stands {
-                Stands::Ended => "Reported".to_owned(),
-                Stands::Works => "At work".to_owned(),
-                Stands::Asks(asking) => format!("Asks · {asking}"),
-            };
-            let row = div()
+            let row = report_row(disclosure(Some(open)), report)
                 .id(("report", index * 1000 + at))
                 .debug_selector(move || format!("report-{index}-{at}"))
-                .flex()
-                .gap_2()
-                .text_size(px(12.))
-                .text_color(rgb(DIM))
                 .cursor_pointer()
-                .child(disclosure(Some(open)))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w_1_2()
-                        .overflow_hidden()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(FOREGROUND))
-                        .child(ellipsis(report.name.clone())),
-                )
-                .child(div().min_w_0().overflow_hidden().child(ellipsis(stands)))
                 .on_hint_click(cx.listener(move |view, _, _, cx| {
                     view.folds.flip(fold);
                     cx.notify();
                 }));
-            let said = report.said.as_deref().filter(|_| open).map(|said| {
-                writer
-                    .markdown(said)
-                    .debug_selector(move || format!("report-said-{index}-{at}"))
-            });
-            let ci = report.ci.iter().filter(|_| open).map(|line| {
+            let said = if open {
+                report_said(report, format!("report-said-{index}-{at}"), writer)
+            } else {
                 div()
-                    .text_size(px(12.))
-                    .text_color(rgb(DIM))
-                    .child(writer.plain(line, "\n\n"))
-            });
-            div().flex().flex_col().gap_1().child(row).child(
-                div()
-                    .pl(px(INDENT))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(said)
-                    .children(ci.collect::<Vec<_>>()),
-            )
+            };
+            div().flex().flex_col().gap_1().child(row).child(said)
         });
         div()
             .debug_selector(move || format!("reports-{index}"))
@@ -2903,6 +2883,67 @@ pub(super) fn render_steps(steps: &[Step]) -> gpui::Div {
                     .child(SharedString::from(step.text.clone())),
             )
     }))
+}
+
+/// How a report says its chat stands, after the chat's name.
+fn report_stands(stands: &Stands) -> String {
+    match stands {
+        Stands::Ended => "Reported".to_owned(),
+        Stands::Works => "At work".to_owned(),
+        Stands::Asks(asking) => format!("Asks · {asking}"),
+    }
+}
+
+/// The row of `report`, wherever a chat's report is drawn: `mark`, the
+/// chat's name, and how it stands.
+pub(crate) fn report_row(mark: impl IntoElement, report: &Report) -> gpui::Div {
+    div()
+        .flex()
+        .gap_2()
+        .text_size(px(12.))
+        .text_color(rgb(DIM))
+        .child(mark)
+        .child(
+            div()
+                .flex_shrink_0()
+                .max_w_1_2()
+                .overflow_hidden()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(FOREGROUND))
+                .child(ellipsis(report.name.clone())),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .child(ellipsis(report_stands(&report.stands))),
+        )
+}
+
+/// What `report` holds under its row: what its chat last said, which a
+/// test finds by `named`, and how CI ended on its pull requests.
+pub(crate) fn report_said(report: &Report, named: String, writer: &mut Writer) -> gpui::Div {
+    let said = report
+        .said
+        .as_deref()
+        .map(|said| writer.markdown(said).debug_selector(move || named));
+    let ci: Vec<_> = report
+        .ci
+        .iter()
+        .map(|line| {
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(DIM))
+                .child(writer.plain(line, "\n\n"))
+        })
+        .collect();
+    div()
+        .pl(px(INDENT))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children(said)
+        .children(ci)
 }
 
 /// The mark of whether a part is open, `None` for one with nothing to

@@ -87,6 +87,7 @@ mod complete;
 mod details;
 pub(crate) use details::DETAILS;
 mod entries;
+pub(crate) use entries::{report_row, report_said};
 mod find;
 mod pulls;
 mod settings;

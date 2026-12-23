@@ -415,7 +415,9 @@ impl Float {
         self.link.send(ToDaemon::Habit(HabitEdit::Remove { habit }));
     }
 
-    fn keyboard_to_thread(&self, window: &mut Window, cx: &App) {
+    /// Gives the keyboard to the thread's composer, or to the float
+    /// until the thread has its view.
+    pub(super) fn keyboard_to_thread(&self, window: &mut Window, cx: &App) {
         match &self.view {
             Some(view) => window.focus(&view.focus_handle(cx)),
             None => window.focus(&self.focus),

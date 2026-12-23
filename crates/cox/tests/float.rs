@@ -30,8 +30,8 @@ use fake_daemon::{
     settle_until, settled,
 };
 use gpui::{
-    Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point, px,
+    Entity, Focusable, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, TouchPhase, VisualTestContext, point, px,
 };
 use waits::given_up;
 
@@ -2107,4 +2107,511 @@ async fn a_model_chosen_for_the_thread_is_not_what_new_chats_start_with(cx: &mut
         store.choices(FIRST_AGENT).unwrap() == [(fake_agent::MODEL.to_owned(), "small".to_owned())]
     })
     .await;
+}
+
+/// How many chats the thread's queue holds, as coxd last listed it.
+fn queued(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> usize {
+    workspace.read_with(cx, |workspace, _| workspace.float().queue().len())
+}
+
+/// Whether the sheet of the thread's queue is open.
+fn queue_open(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> bool {
+    settled(cx, workspace);
+    workspace.read_with(cx, |workspace, _| workspace.float().queue_open())
+}
+
+/// How Cox stands, as `cox --inspect state` tells it.
+fn state(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> String {
+    settled(cx, workspace);
+    cx.update(|window, cx| cox::inspect::describe(workspace.read(cx), None, None, window, cx))
+}
+
+/// Opens a chat of Cox's own beside the float, which its first line
+/// names `name`, sends it `line`, and shows another in its place before
+/// its agent goes on: the view of the chat, which the human does not see
+/// from then on, and its key. The name is no cue of the fake agent's,
+/// as Cox names the chat to the thread's agent.
+async fn open_unseen(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    name: &str,
+    line: &str,
+) -> (Entity<ChatView>, u64) {
+    cx.simulate_keystrokes("secondary-n");
+    let chat = shown(cx, workspace);
+    cx.simulate_input(name);
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &chat).await;
+    cx.simulate_input(line);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, workspace);
+    let key = chat.read_with(cx, |view, _| view.key());
+    (chat, key)
+}
+
+/// Waits until the chat `view` shows asks the human, and the thread's
+/// queue holds `held` chats.
+async fn wait_for_ask(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    view: &Entity<ChatView>,
+    held: usize,
+) {
+    settle_until(cx, |cx| {
+        view.read_with(cx, |view, _| view.conversation().asked_at().is_some())
+            && queued(cx, workspace) == held
+    })
+    .await;
+}
+
+/// As [`open_thread`], the human talking with the thread, beside two
+/// chats they do not see, whose views and keys follow: `Cart`, whose
+/// turn ended, and `Login`, which asks leave to edit a file. The float
+/// has the keyboard.
+async fn open_queued(
+    cx: &mut TestAppContext,
+) -> (
+    Agents,
+    Entity<Workspace>,
+    Entity<ChatView>,
+    [(Entity<ChatView>, u64); 2],
+    &mut VisualTestContext,
+) {
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    let reported = open_unseen(cx, &workspace, "Cart", "slowly").await;
+    let agent = Arc::clone(&agents.borrow()[2]);
+    settle_until(cx, |_| agent.did(&Event::Held)).await;
+    agent.go_on();
+    wait_for_turn(cx, &reported.0).await;
+    let asks = open_unseen(cx, &workspace, "Login", "permission").await;
+    wait_for_ask(cx, &workspace, &asks.0, 2).await;
+    cx.simulate_keystrokes("secondary-j");
+    assert!(has_keyboard(cx, &workspace));
+    (agents, workspace, thread, [reported, asks], cx)
+}
+
+#[gpui::test]
+async fn the_head_counts_what_is_held_and_shows_no_control_at_zero(cx: &mut TestAppContext) {
+    let (agents, workspace, _thread, cx) = open_thread(cx).await;
+    assert_eq!(queued(cx, &workspace), 0);
+    assert_eq!(drawn(cx, &workspace, "float-queue".to_owned()), None);
+    let told = state(cx, &workspace);
+    assert!(
+        told.contains("\n  Queue: empty, with no control in the head\n"),
+        "{told}"
+    );
+
+    // A chat whose turn ends while the human talks with the thread is
+    // held, and counted.
+    let (reported, key) = open_unseen(cx, &workspace, "Cart", "slowly").await;
+    let agent = Arc::clone(&agents.borrow()[2]);
+    settle_until(cx, |_| agent.did(&Event::Held)).await;
+    agent.go_on();
+    wait_for_turn(cx, &reported).await;
+    settle_until(cx, |cx| queued(cx, &workspace) == 1).await;
+    let head = at(cx, &workspace, "float-head");
+    let control = at(cx, &workspace, "float-queue");
+    let habits = at(cx, &workspace, "float-habits");
+    assert!(head.contains(&control.origin) && control.right() <= habits.left());
+    let told = state(cx, &workspace);
+    let counted = format!("\n  Queue 1, its sheet put away:\n    chat {key} \"Cart\": reported\n");
+    assert!(told.contains(&counted), "{told}");
+
+    // A chat that asks is counted with it, and comes first.
+    let (asks, asking) = open_unseen(cx, &workspace, "Login", "permission").await;
+    wait_for_ask(cx, &workspace, &asks, 2).await;
+    workspace.read_with(cx, |workspace, _| {
+        let keys: Vec<u64> = workspace.float().queue().iter().map(|q| q.key).collect();
+        assert_eq!(keys, [asking, key]);
+    });
+    let told = state(cx, &workspace);
+    assert!(
+        told.contains("\n  Queue 2, its sheet put away:\n"),
+        "{told}"
+    );
+    // The pill and how the thread stands say nothing of it.
+    assert_eq!(pill(cx), Some(Pill::Sleeps { next: None }));
+}
+
+#[gpui::test]
+async fn the_queue_opens_as_a_sheet_inside_the_float(cx: &mut TestAppContext) {
+    let (_agents, workspace, thread, [(_, reported), (_, asks)], cx) = open_queued(cx).await;
+    let float = at(cx, &workspace, "float");
+    let head = at(cx, &workspace, "float-head");
+    assert!(!queue_open(cx, &workspace));
+    assert_eq!(cx.debug_bounds("queue"), None);
+
+    click(cx, &workspace, "float-queue");
+
+    assert!(queue_open(cx, &workspace));
+    let sheet = at(cx, &workspace, "queue");
+    assert!(
+        float.contains(&sheet.origin) && float.contains(&sheet.bottom_right()),
+        "the sheet lies inside the float: {sheet:?} in {float:?}"
+    );
+    assert!(sheet.top() >= head.bottom(), "the head stays in sight");
+    // A row for each chat, the one that asks first, with its card.
+    let row = |cx: &mut VisualTestContext, key: u64| {
+        drawn(cx, &workspace, format!("queue-row-{key}")).expect("its row is drawn")
+    };
+    let (first, second) = (row(cx, asks), row(cx, reported));
+    assert!(sheet.contains(&first.origin) && sheet.contains(&second.origin));
+    assert!(first.bottom() <= second.top(), "{first:?} over {second:?}");
+    let card = at(cx, &workspace, "option-1");
+    assert!(first.contains(&card.origin), "{card:?} in {first:?}");
+    let said = drawn(cx, &workspace, format!("queue-said-{reported}"));
+    assert!(second.contains(&said.expect("what it said is drawn").origin));
+    // The float is where it was, and keeps the keyboard, in the sheet.
+    assert_eq!(at(cx, &workspace, "float"), float);
+    assert!(has_keyboard(cx, &workspace));
+    assert!(!types_in(cx, &thread), "the sheet has the keys");
+    // The control puts it away again.
+    click(cx, &workspace, "float-queue");
+    assert!(!queue_open(cx, &workspace));
+    assert!(types_in(cx, &thread));
+}
+
+/// As [`open_thread`], a turn of the thread running, beside a chat the
+/// human does not see, `Login`, which asks leave to edit a file. The
+/// float has the keyboard.
+async fn open_at_work_beside_an_ask(
+    cx: &mut TestAppContext,
+) -> (
+    Agents,
+    Entity<Workspace>,
+    Entity<ChatView>,
+    &mut VisualTestContext,
+) {
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    cx.simulate_input("think wait");
+    cx.simulate_keystrokes("enter");
+    settle_until(cx, |cx| {
+        thread.read_with(cx, |view, _| {
+            let entries = view.conversation().entries();
+            matches!(entries.last(), Some(Entry::Reply(reply)) if reply == "waiting")
+        })
+    })
+    .await;
+    // A chat comes to ask while the thread's turn runs: Cox tells the
+    // thread's agent the line it was sent only with the human's next.
+    let (asks, _) = open_unseen(cx, &workspace, "Login", "permission").await;
+    wait_for_ask(cx, &workspace, &asks, 1).await;
+    cx.simulate_keystrokes("secondary-j");
+    assert!(runs(cx, &thread));
+    (agents, workspace, thread, cx)
+}
+
+#[gpui::test]
+async fn escape_closes_the_queue_and_stops_no_turn(cx: &mut TestAppContext) {
+    type Closes = fn(&mut VisualTestContext, &Entity<Workspace>);
+    let (agents, workspace, thread, cx) = open_at_work_beside_an_ask(cx).await;
+
+    let ways: [(&str, Closes); 3] = [
+        ("Escape", |cx, _| cx.simulate_keystrokes("escape")),
+        ("the close control", |cx, workspace| {
+            click(cx, workspace, "queue-close");
+        }),
+        ("the shade", |cx, workspace| {
+            let shade = at(cx, workspace, "queue-shade");
+            let beside = shade.origin + point(px(20.), px(10.));
+            cx.simulate_click(beside, Modifiers::none());
+        }),
+    ];
+    for (way, close) in ways {
+        click(cx, &workspace, "float-queue");
+        assert!(queue_open(cx, &workspace));
+        assert!(!types_in(cx, &thread));
+
+        close(cx, &workspace);
+
+        assert!(!queue_open(cx, &workspace), "{way} closes");
+        assert!(runs(cx, &thread), "{way} stops no turn");
+        assert!(types_in(cx, &thread), "{way} gives the input the keys");
+    }
+    assert_eq!(agents.borrow()[1].cancels(), 0);
+
+    // The float put away takes the sheet with it.
+    click(cx, &workspace, "float-queue");
+    click(cx, &workspace, "float-hide");
+    assert!(!queue_open(cx, &workspace));
+    click(cx, &workspace, "float-pill");
+    assert!(!queue_open(cx, &workspace));
+    assert!(types_in(cx, &thread));
+
+    // With the sheet away, Escape stops the turn, as it did.
+    cx.simulate_keystrokes("escape");
+    wait_for_turn(cx, &thread).await;
+    assert_eq!(agents.borrow()[1].cancels(), 1);
+}
+
+#[gpui::test]
+async fn escape_closes_the_queue_the_human_came_back_to_and_stops_no_turn(cx: &mut TestAppContext) {
+    type Returns = fn(&mut VisualTestContext, &Entity<Workspace>);
+    let (agents, workspace, thread, cx) = open_at_work_beside_an_ask(cx).await;
+
+    let ways: [(&str, Returns); 2] = [
+        ("the key", |cx, workspace| {
+            let beside = shown(cx, workspace).read_with(cx, Focusable::focus_handle);
+            cx.update(|window, _| window.focus(&beside));
+            assert!(!has_keyboard(cx, workspace));
+            cx.simulate_keystrokes("secondary-j");
+        }),
+        ("a click on the head", |cx, workspace| {
+            let head = at(cx, workspace, "float-head");
+            cx.simulate_click(head.origin + point(px(60.), px(20.)), Modifiers::none());
+        }),
+    ];
+    for (way, back) in ways {
+        click(cx, &workspace, "float-queue");
+
+        back(cx, &workspace);
+
+        assert!(
+            has_keyboard(cx, &workspace),
+            "{way} gives the float the keys"
+        );
+        assert!(queue_open(cx, &workspace), "{way} leaves the sheet");
+        assert!(!types_in(cx, &thread), "{way} types under no sheet");
+        cx.simulate_keystrokes("escape");
+        assert!(!queue_open(cx, &workspace), "Escape closes after {way}");
+        assert!(runs(cx, &thread), "Escape stops no turn after {way}");
+        assert!(types_in(cx, &thread));
+    }
+    assert_eq!(agents.borrow()[1].cancels(), 0);
+}
+
+#[gpui::test]
+async fn the_queue_that_goes_by_itself_leaves_the_keyboard_in_the_chat_beside_it(
+    cx: &mut TestAppContext,
+) {
+    let (_agents, workspace, thread, cx) = open_thread(cx).await;
+    let (asks, asking) = open_unseen(cx, &workspace, "Login", "questions").await;
+    wait_for_ask(cx, &workspace, &asks, 1).await;
+    let at_entry = asks.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+    cx.simulate_keystrokes("secondary-j");
+    click(cx, &workspace, "float-queue");
+    click(cx, &workspace, format!("queue-open-{asking}").leak());
+    let named = |piece: &str| -> &'static str { format!("question-{at_entry}-{piece}").leak() };
+
+    click(cx, &workspace, named("1-other"));
+    cx.simulate_input("my own way");
+    cx.simulate_keystrokes("enter");
+    assert!(types_in(cx, &asks), "its own input has the keys");
+    click(cx, &workspace, format!("question-send-{at_entry}").leak());
+    settle_until(cx, |cx| {
+        asks.read_with(cx, |view, _| view.conversation().asked_at().is_none())
+    })
+    .await;
+    wait_for_turn(cx, &asks).await;
+
+    assert!(!queue_open(cx, &workspace));
+    assert!(
+        types_in(cx, &asks),
+        "the chat the human answers in keeps the keys"
+    );
+    assert!(!types_in(cx, &thread));
+}
+
+#[gpui::test]
+async fn the_head_keeps_hide_inside_the_smallest_float(cx: &mut TestAppContext) {
+    let (_agents, workspace, _thread, cx) = open_at_work_beside_an_ask(cx).await;
+    let corner = at(cx, &workspace, "float-corner");
+    drag(cx, corner.center(), point(px(-2000.), px(-2000.)));
+
+    let float = at(cx, &workspace, "float");
+    assert_eq!(
+        (f32::from(float.size.width), f32::from(float.size.height)),
+        cox::float::LEAST
+    );
+    let pieces: Vec<String> = ["float-says", "float-queue", "float-habits", "float-hide"]
+        .into_iter()
+        .map(|piece| format!("{piece} {:?}", at(cx, &workspace, piece)))
+        .collect();
+    let hide = at(cx, &workspace, "float-hide");
+    assert!(
+        float.contains(&hide.origin) && float.contains(&hide.bottom_right()),
+        "{pieces:?} in {float:?}"
+    );
+}
+
+#[gpui::test]
+async fn a_chat_shown_in_a_folded_panel_has_its_card_in_the_queue(cx: &mut TestAppContext) {
+    let (_agents, workspace, _thread, [_, (_, asking)], cx) = open_queued(cx).await;
+    click(cx, &workspace, "float-queue");
+    click(cx, &workspace, format!("queue-open-{asking}").leak());
+    let row = |answered: &str| format!("    chat {asking} \"Login\": asks Edit x.txt{answered}\n");
+    let told = state(cx, &workspace);
+    assert!(
+        told.contains(&row(", its card in the chat shown")),
+        "{told}"
+    );
+
+    cx.dispatch_action(cox::workspace::ToggleChat);
+
+    assert!(workspace.read_with(cx, |workspace, _| workspace.is_folded()));
+    let told = state(cx, &workspace);
+    assert!(told.contains(&row(", its card drawn to answer")), "{told}");
+    let sheet = at(cx, &workspace, "queue");
+    let option = at(cx, &workspace, "option-1");
+    assert!(sheet.contains(&option.origin), "{option:?} in {sheet:?}");
+}
+
+#[gpui::test]
+async fn a_card_in_the_queue_answers_the_chat_that_asks_not_the_thread(cx: &mut TestAppContext) {
+    let (agents, workspace, thread, [_, (asks, asking)], cx) = open_queued(cx).await;
+    click(cx, &workspace, "float-queue");
+    let sheet = at(cx, &workspace, "queue");
+    let option = at(cx, &workspace, "option-1");
+    assert!(sheet.contains(&option.origin));
+
+    click(cx, &workspace, "option-1");
+    wait_for_turn(cx, &asks).await;
+
+    let answers: Vec<usize> = agents
+        .borrow()
+        .iter()
+        .map(|agent| agent.answers().len())
+        .collect();
+    assert_eq!(
+        answers,
+        [0, 0, 0, 0, 1, 0],
+        "the chat that asked was answered"
+    );
+    thread.read_with(cx, |view, _| {
+        assert_eq!(view.conversation().entries().len(), BEFORE);
+    });
+    // The chat shown and the float are as they were: its turn ended, the
+    // chat is held as the other is, and the sheet stays.
+    settle_until(cx, |cx| {
+        let told = state(cx, &workspace);
+        told.contains(&format!("    chat {asking} \"Login\": reported\n"))
+    })
+    .await;
+    assert!(queue_open(cx, &workspace));
+    assert!(has_keyboard(cx, &workspace));
+    workspace.read_with(cx, |workspace, _| {
+        assert_ne!(
+            workspace.shown().map(cox::workspace::Chat::key),
+            Some(asking)
+        );
+    });
+}
+
+#[gpui::test]
+async fn an_answer_in_words_leaves_the_keyboard_in_the_queue_which_goes_once_it_is_empty(
+    cx: &mut TestAppContext,
+) {
+    let (agents, workspace, thread, cx) = open_thread(cx).await;
+    let (asks, _) = open_unseen(cx, &workspace, "Login", "questions").await;
+    wait_for_ask(cx, &workspace, &asks, 1).await;
+    let at_entry = asks.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+    cx.simulate_keystrokes("secondary-j");
+    click(cx, &workspace, "float-queue");
+    let named = |piece: &str| -> &'static str { format!("question-{at_entry}-{piece}").leak() };
+
+    // Their own answer, typed in the sheet: the input is the chat's, and
+    // the keyboard comes back to the sheet as it closes.
+    click(cx, &workspace, named("1-other"));
+    let sheet = at(cx, &workspace, "queue");
+    let input = at(cx, &workspace, "other-input");
+    assert!(
+        sheet.contains(&input.origin) && sheet.contains(&input.bottom_right()),
+        "the input is in sight at the sheet's foot: {input:?} in {sheet:?}"
+    );
+    cx.simulate_input("my own way");
+    cx.simulate_keystrokes("enter");
+    assert!(queue_open(cx, &workspace));
+    assert!(has_keyboard(cx, &workspace), "the float keeps the keys");
+    assert!(!types_in(cx, &asks) && !types_in(cx, &thread));
+    cx.simulate_input("typed nowhere");
+    for view in [&asks, &thread] {
+        let typed = view.read_with(cx, |view, cx| view.input().read(cx).text().to_owned());
+        assert_eq!(typed, "");
+    }
+
+    // Sent, the chat asks no more: nothing is held, and the sheet goes,
+    // the keyboard to the thread's input.
+    let body = at(cx, &workspace, "queue-body");
+    cx.simulate_event(ScrollWheelEvent {
+        position: body.center(),
+        delta: ScrollDelta::Lines(point(0., -1000.)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    let send = at(cx, &workspace, format!("question-send-{at_entry}").leak());
+    assert!(body.contains(&send.center()), "{send:?} in {body:?}");
+    click(cx, &workspace, format!("question-send-{at_entry}").leak());
+    settle_until(cx, |cx| {
+        asks.read_with(cx, |view, _| view.conversation().asked_at().is_none())
+    })
+    .await;
+    wait_for_turn(cx, &asks).await;
+    assert!(!queue_open(cx, &workspace));
+    assert!(types_in(cx, &thread));
+    let told = asks.read_with(cx, |view, _| view.conversation().entries().to_vec());
+    assert!(
+        told.iter()
+            .any(|entry| matches!(entry, Entry::Reply(reply) if reply.contains("my own way"))),
+        "the words went to the chat's agent: {told:?}"
+    );
+    assert_eq!(agents.borrow()[1].answers().len(), 0);
+}
+
+#[gpui::test]
+async fn a_row_of_the_queue_goes_to_its_chat(cx: &mut TestAppContext) {
+    let (_agents, workspace, thread, [(_, reported), (_, asking)], cx) = open_queued(cx).await;
+    let shown_key = |cx: &mut VisualTestContext| {
+        settled(cx, &workspace);
+        workspace.read_with(cx, |workspace, _| {
+            workspace.shown().map(cox::workspace::Chat::key)
+        })
+    };
+    click(cx, &workspace, "float-queue");
+
+    click(cx, &workspace, format!("queue-open-{reported}").leak());
+
+    assert_eq!(shown_key(cx), Some(reported));
+    assert!(queue_open(cx, &workspace), "the sheet stays");
+    assert!(has_keyboard(cx, &workspace), "the float keeps the keys");
+    assert!(!types_in(cx, &thread));
+
+    // The chat that asks, shown, has its card in its conversation: the
+    // sheet draws none of it.
+    click(cx, &workspace, format!("queue-open-{asking}").leak());
+    assert_eq!(shown_key(cx), Some(asking));
+    let told = state(cx, &workspace);
+    assert!(
+        told.contains(&format!(
+            "    chat {asking} \"Login\": asks Edit x.txt, its card in the chat shown\n"
+        )),
+        "{told}"
+    );
+    let sheet = at(cx, &workspace, "queue");
+    let option = at(cx, &workspace, "option-1");
+    assert!(!sheet.contains(&option.origin), "{option:?} in {sheet:?}");
+    assert!(has_keyboard(cx, &workspace));
+}
+
+#[gpui::test]
+async fn the_state_tells_the_queue(cx: &mut TestAppContext) {
+    let (_agents, workspace, _thread, [(_, reported), (_, asking)], cx) = open_queued(cx).await;
+    let rows = |answered: &str| {
+        format!(
+            "    chat {asking} \"Login\": asks Edit x.txt{answered}\n    \
+             chat {reported} \"Cart\": reported\n"
+        )
+    };
+
+    let told = state(cx, &workspace);
+    let away = format!("\n  Queue 2, its sheet put away:\n{}", rows(""));
+    assert!(told.contains(&away), "{told}");
+
+    click(cx, &workspace, "float-queue");
+    let told = state(cx, &workspace);
+    let open = format!(
+        "\n  Queue 2, its sheet open over the float:\n{}",
+        rows(", its card drawn to answer")
+    );
+    assert!(told.contains(&open), "{told}");
 }
