@@ -29,6 +29,9 @@ pub enum Region {
     ProjectCard,
     /// The translation of what was selected.
     Translation,
+    /// The details of a row of the standing thread's float, over its
+    /// conversation.
+    Details,
     /// The sheet a region of the window is dragged on.
     Sheet,
     /// The menu of the stage's +.
@@ -140,7 +143,7 @@ impl Props {
 
 impl Region {
     /// Every region, in the order they are declared.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Workspace,
         Self::Rail,
         Self::List,
@@ -152,6 +155,7 @@ impl Region {
         Self::Settings,
         Self::ProjectCard,
         Self::Translation,
+        Self::Details,
         Self::Sheet,
         Self::StageMenu,
         Self::Page,
@@ -254,6 +258,10 @@ impl Region {
             },
             Self::Translation => Props {
                 context: crate::ui::translation::KEY_CONTEXT,
+                ..Props::NONE
+            },
+            Self::Details => Props {
+                context: crate::chat::view::DETAILS,
                 ..Props::NONE
             },
             Self::Sheet => Props {
