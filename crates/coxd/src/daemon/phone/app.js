@@ -205,16 +205,18 @@ async function post(path, body) {
 }
 
 // Does `message` in coxd, as the window would: a ToDaemon, as serde
-// writes it, in the chat shown. Says so under the input when coxd would
-// not.
-async function act(message) {
-  compose.failed.hidden = true;
+// writes it, in the chat `whose`, the one shown unless given: `{ kept,
+// key }`, and `failed`, where the page says so when coxd would not,
+// under the input unless given.
+async function act(message, whose = chat) {
+  const failed = (whose && whose.failed) || compose.failed;
+  failed.hidden = true;
   try {
-    await post(chat ? `/act?kept=${chat.kept}` : "/act", message);
+    await post(whose ? `/act?kept=${whose.kept}` : "/act", message);
     return true;
   } catch (error) {
-    compose.failed.textContent = `Not done: ${error.message}`;
-    compose.failed.hidden = false;
+    failed.textContent = `Not done: ${error.message}`;
+    failed.hidden = false;
     return false;
   }
 }
@@ -2714,9 +2716,10 @@ function permissionSaid(asked) {
 }
 
 // A permission request: while the agent waits on it, the amber card with
-// what triggers gathered, what it shows and its options; answered, its
-// line, which opens to what was asked.
-function permission(at, asked, asks) {
+// what triggers gathered, what it shows and its options, which answer it
+// in the chat `whose` (see `act`); answered, its line, which opens to
+// what was asked.
+function permission(at, asked, asks, whose = chat) {
   if (asks) {
     const gathering = (asked.gathered || []).some((check) => check.state === "running");
     return el("div", { class: "card-ask" },
@@ -2724,7 +2727,7 @@ function permission(at, asked, asks) {
       gathered(asked.gathered),
       asked.content.map(content),
       el("div", { class: "answers options" }, asked.options.map((option, index) =>
-        el("button", { type: "button", class: index === 0 ? "first" : null, onclick: (event) => choose(event, index) },
+        el("button", { type: "button", class: index === 0 ? "first" : null, onclick: (event) => choose(event, index, whose) },
           `${index + 1} · ${option}`))));
   }
   const answer = permissionSaid(asked);
@@ -2756,9 +2759,9 @@ function questionSaid(questions, answer) {
 // The questions the agent asks: while it waits on them, the amber card of
 // each question's options, which a tap answers when it asks one question
 // of which the human picks one, and else picks until Send, with a box for
-// the human's own words where it takes them, and Decline; answered, its
-// line.
-function question(at, asked, asks) {
+// the human's own words where it takes them, and Decline, all answering
+// in the chat `whose` (see `act`); answered, its line.
+function question(at, asked, asks, whose = chat) {
   if (!asks) return line(`question-${at}`, "?", "var(--asking)", asked.message, questionSaid(asked.questions, asked.answer), false);
   const byATap = asked.questions.length === 1 && !asked.questions[0].multiple && asked.questions[0].options.length > 0;
   const picks = asked.questions.map(() => new Set());
@@ -2769,7 +2772,7 @@ function question(at, asked, asks) {
         el("span", {}, byATap ? `${index + 1} · ${option.label}` : option.label),
         option.description ? el("span", { class: "why" }, option.description) : null);
       button.onclick = (event) => {
-        if (byATap) return choose(event, index);
+        if (byATap) return choose(event, index, whose);
         const picked = picks[at];
         if (picked.has(index)) picked.delete(index);
         else {
@@ -2794,14 +2797,14 @@ function question(at, asked, asks) {
     const words = boxes[at] ? boxes[at].value.trim() : "";
     return words ? { chosen: [...picks[at]].sort(), other: words } : { chosen: [...picks[at]].sort() };
   }) });
-  const answers = [["Decline", { AnswerQuestion: { key: chat.key, answer: "declined" } }]];
+  const answers = [["Decline", { AnswerQuestion: { key: whose.key, answer: "declined" } }]];
   const card = el("div", { class: "card-ask" }, cardHead("?", asked.message, "waiting for you"), parts);
   if (!byATap) {
     const send = el("button", { type: "button", class: "first" }, "Send");
-    send.onclick = () => act({ AnswerQuestion: { key: chat.key, answer: given() } });
+    send.onclick = () => act({ AnswerQuestion: { key: whose.key, answer: given() } }, whose);
     card.append(el("div", { class: "answers" }, send));
   }
-  card.append(buttons(answers));
+  card.append(buttons(answers, whose));
   return card;
 }
 
@@ -3438,18 +3441,20 @@ function gathered(list) {
   }));
 }
 
-// Answers what the agent asks with the option at `index`, once.
-function choose(event, index) {
+// Answers what the agent of the chat `whose` asks (see `act`) with the
+// option at `index`, once.
+function choose(event, index, whose = chat) {
   const row = event.target.closest(".options");
   for (const button of row.querySelectorAll("button")) button.disabled = true;
-  act({ Choose: { key: chat.key, index } }).then((done) => {
+  act({ Choose: { key: whose.key, index } }, whose).then((done) => {
     if (!done) for (const button of row.querySelectorAll("button")) button.disabled = false;
   });
 }
 
-// Buttons that each do a message once, all of them off while it goes,
-// the first standing out, as the one most likely tapped.
-function buttons(list) {
+// Buttons that each do a message once, in the chat `whose` (see `act`),
+// all of them off while it goes, the first standing out, as the one most
+// likely tapped.
+function buttons(list, whose = chat) {
   const row = el("div", { class: "answers" });
   for (const [label, message, first] of list) {
     row.append(el("button", {
@@ -3457,7 +3462,7 @@ function buttons(list) {
       class: first ? "first" : null,
       onclick: () => {
         for (const button of row.querySelectorAll("button")) button.disabled = true;
-        act(message).then((done) => {
+        act(message, whose).then((done) => {
           if (!done) for (const button of row.querySelectorAll("button")) button.disabled = false;
         });
       },
