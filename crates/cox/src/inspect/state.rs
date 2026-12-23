@@ -12,6 +12,7 @@ use gpui::{App, Focusable as _, Window};
 use crate::chat::view::ChatView;
 use crate::ui::translation::Shown;
 use crate::workspace::{Chat, Gives, Workspace};
+use coxd::chat::bubbles::Row;
 use coxd::chat::conversation::{
     Answer, Attachment, Check, CheckState, Content, Entry, GOAL_TURNS, Proposal, Proposed, State,
     Step, StepState, ToolCallResult,
@@ -266,6 +267,50 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
     let _ = writeln!(told, "  Conversation, {} entries:", entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let _ = writeln!(told, "    {} {}", index + 1, describe_entry(entry));
+    }
+    bubbles(told, view);
+}
+
+/// The rows the float draws the standing thread's conversation as, each
+/// by its entries, numbered as the conversation's are: whose it is, the
+/// words over what Cox shows for the work behind it, which the float
+/// draws nowhere else, and whether its details are open.
+fn bubbles(told: &mut String, view: &ChatView) {
+    let entries = view.conversation().entries();
+    let rows = view.rows();
+    let open = view.details();
+    let quiet = view.quiet_shown();
+    let _ = writeln!(told, "  Shown as bubbles, {} rows:", rows.len());
+    for row in &rows {
+        let at = row.entries();
+        let of = match at.len() {
+            0 => "no entry yet".to_owned(),
+            1 => format!("entry {}", at.start + 1),
+            _ => format!("entries {}–{}", at.start + 1, at.end),
+        };
+        let what = match row {
+            Row::Said { .. } => "the human's".to_owned(),
+            Row::Cox { live, .. } => {
+                let mut what = "Cox's".to_owned();
+                if let Some(words) = row.summary(entries) {
+                    let _ = write!(what, ", under {words:?}");
+                }
+                if *live {
+                    what.push_str(", its turn running");
+                }
+                if open.is_some() && open == row.details() {
+                    what.push_str(", its details open");
+                }
+                what
+            }
+            Row::Reports { .. } => "what chats reported".to_owned(),
+            Row::Line { .. } => "a note between".to_owned(),
+            Row::Quiet { at } if quiet.iter().any(|(run, _)| run == at) => {
+                "wakes that found nothing, opened from the ruler".to_owned()
+            }
+            Row::Quiet { .. } => "wakes that found nothing, on the ruler alone".to_owned(),
+        };
+        let _ = writeln!(told, "    {of}: {what}");
     }
 }
 

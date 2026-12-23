@@ -1048,6 +1048,14 @@ async fn the_work_behind_a_reply_is_one_row_and_opens_inside_the_float(cx: &mut 
     );
     assert!(!types_in(cx, &thread), "the sheet has the keys");
 
+    // The state tells the rows, and that the details of one are open.
+    let told =
+        cx.update(|window, cx| cox::inspect::describe(workspace.read(cx), None, None, window, cx));
+    let rows = "  Shown as bubbles, 4 rows:\n    entry 1: the human's\n    \
+        entries 2–3: Cox's, under \"1 step\"\n    entry 4: the human's\n    \
+        entries 5–7: Cox's, under \"1 step · 1 thought\", its details open\n";
+    assert!(told.contains(rows), "{told}");
+
     // A click on the text of the reply opens them as well.
     cx.simulate_keystrokes("escape");
     assert_eq!(details(cx, &workspace, &thread), None);
