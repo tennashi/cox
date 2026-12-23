@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 
 use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Took, Waited, Went, Within};
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
+use crate::chat::handover::Brief;
 use crate::chat::sketch::Sketch;
 
 pub(super) const AGENT: &str = crate::agent::mcp::AGENT_TOOL;
@@ -618,14 +619,16 @@ pub(super) async fn agent(
         .and_then(|kind| kinds.definition(kind))
         .and_then(|path| std::fs::read_to_string(path).ok());
     let model = string(arguments, "model")?.or_else(|| definition.as_deref().and_then(model_of));
+    let said = string(arguments, "context")?;
     let context = subagent_context(
         kind.as_deref(),
         definition.as_deref(),
         description.as_deref(),
-        string(arguments, "context")?.as_deref(),
+        said.as_deref(),
     );
     let setup = setup(arguments, context)?;
     let goal = string(arguments, "goal")?.as_deref().and_then(Goal::parse);
+    let brief = Brief::of(&prompt, said.as_deref(), goal.is_some());
     let sketch = string(arguments, "sketch")?
         .map(|name| Sketch::parse(&name).ok_or("`sketch` is not \"project\" or \"empty\""))
         .transpose()?;
@@ -658,10 +661,11 @@ pub(super) async fn agent(
             title: description,
             setup,
             agent: string(arguments, "agent")?.map(String::into_boxed_str),
-            model: model.clone(),
+            model: model.clone().map(String::into_boxed_str),
             goal,
             sketch,
             within: Box::new(within),
+            brief: Box::new(brief),
             answer,
         })
         .map_err(|_| "the chat has closed".to_owned())?;
@@ -1180,6 +1184,7 @@ mod tests {
                         goal,
                         sketch,
                         within,
+                        brief,
                         answer,
                     } => {
                         let _ = answer.send(Ok(opened.clone()));
@@ -1193,6 +1198,7 @@ mod tests {
                             goal,
                             sketch,
                             within,
+                            brief,
                             answer,
                         }
                     }
@@ -1275,6 +1281,39 @@ mod tests {
             answered["isError"].as_bool().unwrap(),
             answered["content"][0]["text"].as_str().unwrap().to_owned(),
         )
+    }
+
+    #[tokio::test]
+    async fn measures_what_the_agent_wrote_without_what_cox_joins_to_its_context() {
+        let (chats, asked) = unbounded_channel();
+        let window = window(asked, opened(2), vec![Waited::default()]);
+        let kinds = Kinds {
+            config: None,
+            project: Path::new("/nowhere"),
+        };
+        let said = json!({
+            "description": "Fix it",
+            "prompt": "Fix src/main.rs:12.",
+            "context": "Change nothing else.",
+            "goal": "$ cargo test",
+        });
+
+        agent(&said, &kinds, false, &chats).await.unwrap();
+        drop(chats);
+
+        let heard = window.await.unwrap();
+        let [ChatRequest::OpenChat { brief, setup, .. }, _] = &heard[..] else {
+            panic!("the window was asked {} times", heard.len());
+        };
+        let wrote = Brief {
+            prompt: 19,
+            context: 20,
+            places: 1,
+            goal: true,
+        };
+        assert_eq!(**brief, wrote);
+        let told = setup.context.as_deref().unwrap();
+        assert!(told.len() > 20 && told.ends_with("Change nothing else."));
     }
 
     #[tokio::test]

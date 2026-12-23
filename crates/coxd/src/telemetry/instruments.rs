@@ -475,6 +475,21 @@ pub const ROLE: Label = Label {
     ]),
 };
 
+/// Which of what an agent wrote as it asked for a subagent: the prompt,
+/// or the context it gave beside it.
+pub const PART: Label = Label {
+    key: "part",
+    values: Values::Listed(&["prompt", "context"]),
+};
+
+/// What a tool call did, of those a turn ended before its agent asked
+/// for a subagent: `change` for an edit, a deletion or a move, `other`
+/// for a call of another kind, or of none the agent said.
+pub const DID: Label = Label {
+    key: "did",
+    values: Values::Listed(&["read", "search", "fetch", "execute", "change"]),
+};
+
 /// How a tool call, or a compaction, ended.
 pub const RESULT: Label = Label {
     key: "result",
@@ -1237,6 +1252,20 @@ instruments! {
         /// How often an agent asked for a subagent.
         SubagentOpens = "cox.subagent.opens", Things("{subagent}"),
             [PROJECT, WHERE, SKETCH, WORKTREE, OPENING];
+        /// How often an agent asked for a subagent with `agent`, by who
+        /// the chat that asked is.
+        Handovers = "cox.subagent.handovers", Things("{handover}"), [ROLE];
+        /// How many bytes agents wrote as they asked for subagents.
+        HandoverSize = "cox.subagent.handover.size", Bytes, [ROLE, PART];
+        /// How many places in the code agents named as they asked for
+        /// subagents.
+        HandoverPlaces = "cox.subagent.handover.places", Things("{place}"), [ROLE];
+        /// How many tool calls the turns of agents had ended as they
+        /// asked for subagents.
+        HandoverLeadCalls = "cox.subagent.handover.lead.calls", Things("{call}"), [ROLE, DID];
+        /// How long the turns of agents had run as they asked for
+        /// subagents.
+        HandoverLeadDuration = "cox.subagent.handover.lead.duration", LongSeconds, [ROLE];
         /// How often a trigger started to run on what happened in a chat.
         TriggerFires = "cox.trigger.fires", Things("{fire}"), [PROJECT, ON, RUN_BY, SCOPE];
         /// How often a schedule that opens a chat was due.
@@ -1540,6 +1569,18 @@ mod tests {
         let words: Vec<_> = Role::EACH.iter().map(|role| role.word()).collect();
         assert_eq!(words, ROLE.listed());
         assert_eq!(ROLE.value(Role::Guest.word(), &none), OTHER);
+    }
+
+    #[test]
+    fn the_labels_list_what_a_tool_call_did() {
+        use crate::chat::handover::Did;
+        let none = ProjectNames::default();
+        let words: Vec<_> = Did::EACH.iter().map(|did| did.word()).collect();
+        let listed: Vec<_> = DID.listed().iter().copied().chain([OTHER]).collect();
+        assert_eq!(words, listed);
+        for did in Did::EACH {
+            assert_eq!(DID.value(did.word(), &none), did.word());
+        }
     }
 
     #[test]

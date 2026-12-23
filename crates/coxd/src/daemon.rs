@@ -4222,17 +4222,22 @@ impl Daemon {
                 goal,
                 sketch,
                 within,
+                brief,
                 answer,
             } => {
                 let setup = Setup { sketch, ..setup };
                 match *within {
                     Within::On { machine, worktree } => {
+                        // Told as it is asked for: whether the machine
+                        // opens it is known turns later, and the chat is
+                        // that machine's to tell.
+                        self.hands(key, *brief, None);
                         let asked = mirrors::OpenAway {
                             text,
                             title,
                             setup,
                             agent: agent.map(String::from),
-                            model,
+                            model: model.map(String::from),
                             goal,
                             machine,
                             worktree,
@@ -4240,7 +4245,7 @@ impl Daemon {
                         self.open_away(key, asked, answer);
                     }
                     within @ Within::Here { .. } => {
-                        let asked = stock::Asked::here(setup.sketch, &within);
+                        let asked = stock::Asked::here(setup.sketch, &within, *brief);
                         let opened = self.open_chat(
                             key,
                             &text,
@@ -5765,6 +5770,7 @@ pub fn at_work(state: State) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::chat::handover::Brief;
     use std::time::Duration;
 
     use cox_core::entry::ToolCallResult;
@@ -7375,6 +7381,7 @@ mod tests {
                         goal: None,
                         sketch: None,
                         within: Box::default(),
+                        brief: Box::default(),
                         answer,
                     },
                 );
@@ -7496,6 +7503,7 @@ mod tests {
                             from: None,
                         }),
                     }),
+                    brief: Box::default(),
                     answer,
                 },
             );
@@ -7541,6 +7549,7 @@ mod tests {
                             from: None,
                         }),
                     }),
+                    brief: Box::default(),
                     answer,
                 },
             );
@@ -7744,6 +7753,7 @@ mod tests {
                         from: None,
                     }),
                 }),
+                brief: Box::default(),
                 answer,
             },
         );
@@ -8044,6 +8054,7 @@ mod tests {
                     goal: None,
                     sketch: Some(Sketch::Empty),
                     within: Box::default(),
+                    brief: Box::default(),
                     answer,
                 },
             );
@@ -8225,6 +8236,7 @@ mod tests {
                     goal: None,
                     sketch: Some(Sketch::Project),
                     within: Box::default(),
+                    brief: Box::default(),
                     answer,
                 },
             );
@@ -9548,6 +9560,7 @@ mod tests {
                         from: None,
                     }),
                 }),
+                brief: Box::default(),
                 answer,
             },
         );
@@ -10868,6 +10881,7 @@ mod tests {
                         goal: None,
                         sketch: None,
                         within: Box::default(),
+                        brief: Box::default(),
                         answer,
                     },
                 );
@@ -10980,6 +10994,7 @@ mod tests {
                     goal: None,
                     sketch: Some(Sketch::Empty),
                     within: Box::default(),
+                    brief: Box::default(),
                     answer,
                 },
             );
@@ -12564,6 +12579,7 @@ mod tests {
                     directory: None,
                     worktree: None,
                 }),
+                brief: Box::default(),
                 answer,
             },
         );
@@ -16515,6 +16531,16 @@ mod tests {
         key: u64,
         within: Within,
     ) -> Result<OpenedChat, String> {
+        hands_over(daemon, key, within, Brief::default())
+    }
+
+    /// As [`asks_for_a_subagent`], having said as much as `brief` says.
+    fn hands_over(
+        daemon: &mut Daemon,
+        key: u64,
+        within: Within,
+        brief: Brief,
+    ) -> Result<OpenedChat, String> {
         let (answer, mut opened) = oneshot::channel();
         daemon.asked(
             key,
@@ -16527,10 +16553,194 @@ mod tests {
                 goal: None,
                 sketch: None,
                 within: Box::new(within),
+                brief: Box::new(brief),
                 answer,
             },
         );
         opened.try_recv().unwrap()
+    }
+
+    /// Has the agent of the chat `key`, the first that started, in a turn
+    /// of the human's line, read twice, search once, spend a quarter of a
+    /// dollar and ask the human a question, then ask for a subagent,
+    /// having said as much as `brief` says. The subagent's turn then
+    /// ends, and the turn that asked. Answers the subagent's number.
+    async fn a_turn_that_hands_over(
+        daemon: &mut Daemon,
+        heard: &mut UnboundedReceiver<Internal>,
+        agents: &PlayedAgents,
+        key: u64,
+        brief: Brief,
+    ) -> i64 {
+        let tool = |id: &str, kind, result| AgentEvent::ToolCall {
+            id: id.to_owned(),
+            title: Some("Read notes.txt".to_owned()),
+            kind,
+            content: None,
+            result,
+        };
+        let (read, search) = (cox_acp::ToolKind::Read, cox_acp::ToolKind::Search);
+        told(daemon, heard, agents, 0, [opened_new()]).await;
+        submit(daemon, key);
+        let leads_up = [
+            tool("one", Some(read), Some(ToolCallResult::Completed)),
+            tool("two", Some(read), Some(ToolCallResult::Failed)),
+            tool("three", Some(search), Some(ToolCallResult::Completed)),
+            usage(50_000, 250_000),
+            tool("agent", None, None),
+            AgentEvent::Question {
+                message: "Which?".to_owned(),
+                questions: Vec::new(),
+            },
+        ];
+        told(daemon, heard, agents, 0, leads_up).await;
+        daemon.act(ToDaemon::AnswerQuestion {
+            key,
+            answer: cox_core::entry::QuestionAnswer::Declined,
+        });
+        let look = hands_over(daemon, key, Within::default(), brief).unwrap();
+        pump(daemon, heard).await;
+        let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+        let works = [opened_new(), usage(1000, 50_000), ends()];
+        told(daemon, heard, agents, 1, works).await;
+        let asked = tool("agent", None, Some(ToolCallResult::Completed));
+        told(daemon, heard, agents, 0, [asked, ends()]).await;
+        look.number
+    }
+
+    const A_BRIEF: Brief = Brief {
+        prompt: 1200,
+        context: 300,
+        places: 4,
+        goal: true,
+    };
+
+    #[test]
+    fn the_telemetry_is_told_how_much_an_agent_said_and_did_as_it_asked_for_a_subagent() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) =
+                metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            let look = a_turn_that_hands_over(&mut daemon, &mut heard, &agents, key, A_BRIEF).await;
+
+            let sent = collector.sent_by(&daemon.telemetry);
+            let mut told = series_of(&sent, "cox.subagent.handover");
+            let lead = "cox.subagent.handover.lead";
+            let ran = told
+                .iter()
+                .position(|(series, _)| series.contains("duration"));
+            let (ran, _) = told.remove(ran.unwrap());
+            assert_eq!(ran, format!("{lead}.duration{{role=human}}"));
+            let expected = [
+                (format!("{lead}.calls{{did=change,role=human}}"), 0.0),
+                (format!("{lead}.calls{{did=execute,role=human}}"), 0.0),
+                (format!("{lead}.calls{{did=fetch,role=human}}"), 0.0),
+                (format!("{lead}.calls{{did=other,role=human}}"), 0.0),
+                (format!("{lead}.calls{{did=read,role=human}}"), 2.0),
+                (format!("{lead}.calls{{did=search,role=human}}"), 1.0),
+                ("cox.subagent.handover.places{role=human}".to_owned(), 4.0),
+                (
+                    "cox.subagent.handover.size{part=context,role=human}".to_owned(),
+                    300.0,
+                ),
+                (
+                    "cox.subagent.handover.size{part=prompt,role=human}".to_owned(),
+                    1200.0,
+                ),
+                ("cox.subagent.handovers{role=human}".to_owned(), 1.0),
+            ]
+            .map(|(series, total)| (series, Held::Total(total)));
+            assert_eq!(told, expected);
+            let cost = |role| {
+                held(
+                    &sent,
+                    "cox.agent.cost",
+                    &[("project", "shop"), ("role", role)],
+                )
+            };
+            assert_eq!(cost("human"), Some(Held::Total(0.25)));
+            assert_eq!(cost("child_of_human"), Some(Held::Total(0.05)));
+
+            let spans = collector.spans_by(&daemon.telemetry);
+            let asked = span_of(&spans, "turn", ("role", "human"));
+            let delegation = span_of(&spans, "delegation", ("role", "human"));
+            let length = delegation.to - delegation.from;
+            assert_eq!(
+                (&delegation.trace, &delegation.under, length),
+                (&asked.trace, &asked.id, 0)
+            );
+            let look = look.to_string();
+            let mut carried = carries(delegation);
+            carried.retain(|(key, _)| *key != "lead.seconds");
+            assert_eq!(
+                carried,
+                [
+                    ("chat", "1"),
+                    ("child", look.as_str()),
+                    ("context.bytes", "300"),
+                    ("goal", "true"),
+                    ("lead.change", "0"),
+                    ("lead.cost", "0.25"),
+                    ("lead.delegations", "0"),
+                    ("lead.execute", "0"),
+                    ("lead.fetch", "0"),
+                    ("lead.other", "0"),
+                    ("lead.questions", "1"),
+                    ("lead.read", "2"),
+                    ("lead.search", "1"),
+                    ("places", "4"),
+                    ("project", "shop"),
+                    ("prompt.bytes", "1200"),
+                    ("role", "human"),
+                ]
+            );
+            let of_the_turn = |turn: &Spanned| {
+                ["cost", "questions", "delegations"].map(|key| turn.told(key).map(str::to_owned))
+            };
+            let all = |told: [&str; 3]| told.map(|told| Some(told.to_owned()));
+            assert_eq!(of_the_turn(asked), all(["0.25", "1", "1"]));
+            assert_eq!(asked.told("prompt.bytes"), None);
+
+            let first = span_of(&spans, "turn", ("role", "child_of_human"));
+            assert_eq!(first.told("chat"), Some(look.as_str()));
+            assert_eq!(of_the_turn(first), all(["0.05", "0", "0"]));
+            assert_eq!(first.after, [(asked.trace.clone(), asked.id.clone())]);
+            let mut handed: Vec<_> = carries(delegation);
+            handed.retain(|(key, _)| !["chat", "child", "project", "role"].contains(key));
+            for (key, told) in handed {
+                assert_eq!(first.told(key), Some(told), "{key}");
+            }
+            for span in &spans {
+                let told = format!("{} {:?}", span.name, span.carries);
+                for said in SAID_IN_A_CHAT.into_iter().chain(["look", "Look", "Read"]) {
+                    assert!(!told.contains(said), "{told} holds {said:?}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_delegation_names_no_chat_when_the_settings_keep_the_chats_numbers_out() {
+        on_daemon(async {
+            let collector = Collector::start();
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let chats_off = serde_json::json!({"chats": false});
+            let (mut daemon, mut heard) = metered_daemon(&home, &agents, &collector, chats_off);
+            let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+
+            a_turn_that_hands_over(&mut daemon, &mut heard, &agents, key, A_BRIEF).await;
+
+            let spans = collector.spans_by(&daemon.telemetry);
+            let delegation = span_of(&spans, "delegation", ("role", "human"));
+            assert_eq!(delegation.told("prompt.bytes"), Some("1200"));
+            assert_eq!(delegation.told("child"), None);
+            assert_eq!(delegation.told("chat"), None);
+        });
     }
 
     #[test]
@@ -16565,8 +16775,10 @@ mod tests {
             assert_eq!(at_work, Some(1), "while it worked");
             let sent = collector.sent_by(&daemon.telemetry);
             let here = "sketch=none,where=here,worktree=no";
+            let mut told = series_of(&sent, "cox.subagent");
+            told.retain(|(series, _)| !series.starts_with("cox.subagent.handover"));
             assert_eq!(
-                series_of(&sent, "cox.subagent"),
+                told,
                 [
                     (
                         "cox.subagent.duration{by=agent,project=shop}".to_owned(),

@@ -4465,6 +4465,7 @@ async fn opened_by_an_agent<'a>(
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -4602,6 +4603,7 @@ async fn opened_on(
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -4740,6 +4742,7 @@ async fn a_chat_opened_by_a_chat_is_allowed_no_more_than_it(cx: &mut TestAppCont
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -4824,6 +4827,7 @@ async fn open_sketch(
             goal: None,
             sketch: Some(sketch),
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -5056,6 +5060,7 @@ async fn an_ended_sketch_goes_on_in_the_project(cx: &mut TestAppContext) {
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -5109,8 +5114,7 @@ async fn an_ended_sketch_goes_on_in_the_project(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     for (open, setup) in setups {
-        assert!(!open);
-        assert_eq!((setup.folder, setup.sketch), (None, None));
+        assert_eq!((open, setup.folder, setup.sketch), (false, None, None));
         assert_eq!(setup.policy, Policy::default());
     }
     let last = opened.read_with(cx, |view, _| {
@@ -5579,6 +5583,7 @@ async fn open_child_of(
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -5695,10 +5700,11 @@ async fn a_subagent_goes_by_its_title_and_runs_with_the_model_asked_as_offered(
                 title: Some(title.to_owned()),
                 setup: Setup::default(),
                 agent: None,
-                model: Some(model.to_owned()),
+                model: Some(model.into()),
                 goal: None,
                 sketch: None,
                 within: Box::default(),
+                brief: Box::default(),
                 answer,
             })
             .unwrap();
@@ -5779,6 +5785,7 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
             goal: None,
             sketch: None,
             within: Box::default(),
+            brief: Box::default(),
             answer,
         })
         .unwrap();
@@ -6712,6 +6719,7 @@ async fn a_chat_in_a_worktree_has_its_project_s_stage_while_cox_has_taken_the_wo
                     from: None,
                 }),
             }),
+            brief: Box::default(),
             answer,
         })
         .unwrap();

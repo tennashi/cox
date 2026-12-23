@@ -12,7 +12,8 @@
 //!
 //! A span carries its name, its times, and what [`Told`] can hold: a word
 //! of a list in Cox's code, a number, or whether something is so. No text
-//! of a chat fits in one. [`Traces::send`] adds the number of the chat
+//! of a chat fits in one, though a number may be counted from one, as how
+//! long a prompt was. [`Traces::send`] adds the number of the chat
 //! (`chat`), unless `settings.json` turns it off, the project
 //! (`project`) as the metrics tell it: by its name, or as `other` when
 //! `settings.json` turns the names off, and who the chat is among the
@@ -154,6 +155,12 @@ pub enum Told {
     Whether(bool),
     Number(i64),
     Seconds(f64),
+    /// An amount of US dollars.
+    Dollars(f64),
+    /// The number of another chat than the span's own, as the subagent a
+    /// delegation opened: left out, as `chat` is, when the settings keep
+    /// the chats' numbers out.
+    Chat(i64),
 }
 
 impl From<Told> for Value {
@@ -161,8 +168,8 @@ impl From<Told> for Value {
         match told {
             Told::Word(word) => word.into(),
             Told::Whether(whether) => whether.into(),
-            Told::Number(number) => number.into(),
-            Told::Seconds(seconds) => seconds.into(),
+            Told::Number(number) | Told::Chat(number) => number.into(),
+            Told::Seconds(amount) | Told::Dollars(amount) => amount.into(),
         }
     }
 }
@@ -258,6 +265,7 @@ impl Traces {
         } = span;
         let mut attributes: Vec<_> = attributes
             .into_iter()
+            .filter(|(_, told)| self.chats || !matches!(told, Told::Chat(_)))
             .map(|(key, told)| KeyValue::new(key, told))
             .collect();
         if self.chats

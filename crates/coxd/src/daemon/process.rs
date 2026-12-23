@@ -245,6 +245,7 @@ const RUNNING: &str = "coxd.running";
 fn started(telemetry: &Telemetry, running: &Path) {
     telemetry.count(Counter::Starts, &[]);
     telemetry.now(Gauge::StartedAt, &[]);
+    crate::chat::handover::starts(telemetry);
     if running.exists() {
         telemetry.now(Gauge::StoppedAt, &["crashed"]);
     }
@@ -465,6 +466,12 @@ mod tests {
             Some(Held::Total(3.0))
         );
         assert_eq!(moment(held("cox.daemon.started_at")), labels(&[]));
+        let asked: Vec<_> = sent
+            .iter()
+            .filter(|series| series.name == "cox.subagent.handovers")
+            .map(|series| series.held)
+            .collect();
+        assert_eq!(asked, [Held::Total(0.0); 6], "none yet, for each role");
         assert_eq!(
             moment(held("cox.daemon.stopped_at")),
             labels(&[("why", "crashed")])

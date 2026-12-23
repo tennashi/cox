@@ -23,7 +23,7 @@ use cox_core::entry::{CheckState, ToolCallResult};
 use cox_core::store::Ended;
 
 use crate::agent::{AgentEvent, Opened};
-use crate::chat::handover::Role;
+use crate::chat::handover::{Brief, Did, Handover, Role, Tally};
 use crate::telemetry::traces::{Ids, Place, Span, Told};
 use crate::telemetry::{Counter, Histogram, Telemetry};
 use crate::trigger::{By, Scope};
@@ -66,8 +66,21 @@ pub enum Measured {
         took: Duration,
         connected: Option<Duration>,
     },
-    /// A turn ended as `ended` says, `took` after its line was sent.
-    Turn { ended: Ended, took: Duration },
+    /// A turn ended as `ended` says, `took` after its line was sent, in
+    /// which the agent `did` this. The first turn of a subagent was
+    /// `opened_by` the handover that asked for it.
+    Turn {
+        ended: Ended,
+        took: Duration,
+        did: Tally,
+        opened_by: Option<Handover>,
+    },
+    /// The agent asked for a subagent, as `handover` says, which opened
+    /// here as the chat numbered `child`, if it did.
+    Handed {
+        handover: Handover,
+        child: Option<i64>,
+    },
     /// The agent first said or did something this long after a turn's
     /// line was sent.
     FirstOutput(Duration),
@@ -169,7 +182,6 @@ impl Measured {
     /// project named `project`.
     pub fn record(&self, telemetry: &Telemetry, project: &str, role: Role) {
         let yes_no = |yes| if yes { "yes" } else { "no" };
-        let role = role.word();
         match *self {
             Self::Started { how, took, .. } => {
                 telemetry.record(
@@ -179,11 +191,12 @@ impl Measured {
                 );
             }
             Self::NotStarted { .. } => telemetry.count(Counter::StartFailures, &[project]),
-            Self::Turn { ended, took } => telemetry.record(
+            Self::Turn { ended, took, .. } => telemetry.record(
                 Histogram::TurnDuration,
                 took.as_secs_f64(),
-                &[project, ended.word(), role],
+                &[project, ended.word(), role.word()],
             ),
+            Self::Handed { handover, .. } => handover.record(telemetry, role),
             Self::FirstOutput(took) => {
                 telemetry.record(Histogram::TurnFirstOutput, took.as_secs_f64(), &[project]);
             }
@@ -191,12 +204,15 @@ impl Measured {
                 kind, result, took, ..
             } => {
                 let tool = kind.map_or("", ToolKind::name);
-                telemetry.count(Counter::ToolCalls, &[project, tool, ended_as(result), role]);
+                telemetry.count(
+                    Counter::ToolCalls,
+                    &[project, tool, ended_as(result), role.word()],
+                );
                 telemetry.record(Histogram::ToolDuration, took.as_secs_f64(), &[tool]);
             }
             Self::Asks { asked, by_policy } => {
                 let by = if by_policy { "policy" } else { "human" };
-                telemetry.count(Counter::Asks, &[project, asked.word(), by, role]);
+                telemetry.count(Counter::Asks, &[project, asked.word(), by, role.word()]);
             }
             Self::Waited {
                 asked,
@@ -218,10 +234,16 @@ impl Measured {
                         clippy::cast_precision_loss,
                         reason = "a turn spends far fewer tokens than a float holds whole"
                     )]
-                    telemetry.add(Counter::Tokens, spent as f64, &[project, token, role]);
+                    telemetry.add(
+                        Counter::Tokens,
+                        spent as f64,
+                        &[project, token, role.word()],
+                    );
                 }
             }
-            Self::Cost(cost) => telemetry.add(Counter::Cost, cost.dollars(), &[project, role]),
+            Self::Cost(cost) => {
+                telemetry.add(Counter::Cost, cost.dollars(), &[project, role.word()]);
+            }
             Self::Context(share) => telemetry.record(Histogram::ContextUsed, share, &[project]),
             Self::Compacted {
                 trigger, failed, ..
@@ -274,25 +296,21 @@ impl Noted {
             failed: false,
             attributes: attributes.to_vec(),
         };
-        let start = |took, connected: Option<Duration>, how: Option<&'static str>| {
-            let told: Vec<_> = how.map(|how| word("opened", how)).into_iter().collect();
-            let failed = how.is_none();
-            let whole = span("agent_start", took, &told).failed_if(failed);
-            // Told in two parts when Cox knows when it was connected to
-            // the agent's program.
-            let parts = connected.into_iter().flat_map(|connected| {
-                let opening = took.saturating_sub(connected);
-                [
-                    Span::new(place.under(Duration::ZERO), "connect", connected),
-                    Span::new(place.under(connected), "open_session", opening).failed_if(failed),
-                ]
-            });
-            std::iter::once(whole).chain(parts).collect()
-        };
         match self.measured {
-            Measured::Turn { ended, took } => {
+            Measured::Turn {
+                ended,
+                took,
+                did,
+                opened_by,
+            } => {
                 let failed = matches!(ended, Ended::Failed | Ended::Limited);
-                vec![span("turn", took, &[word("ended", ended.word())]).failed_if(failed)]
+                let told = turn_told(ended, did, opened_by);
+                vec![span("turn", took, &told).failed_if(failed)]
+            }
+            Measured::Handed { handover, child } => {
+                let mut told = handover.told();
+                told.extend(child.map(|child| ("child", Told::Chat(child))));
+                vec![span("delegation", Duration::ZERO, &told)]
             }
             Measured::FirstOutput(took) => vec![span("first_output", took, &[])],
             Measured::ToolCall {
@@ -335,8 +353,8 @@ impl Noted {
                 how,
                 took,
                 connected,
-            } => start(took, connected, Some(how)),
-            Measured::NotStarted { took, connected } => start(took, connected, None),
+            } => start_spans(place, took, connected, Some(how)),
+            Measured::NotStarted { took, connected } => start_spans(place, took, connected, None),
             Measured::TriggerRan {
                 on,
                 by,
@@ -363,6 +381,46 @@ impl Noted {
             | Measured::Fired { .. } => Vec::new(),
         }
     }
+}
+
+/// The spans of an agent's start at `place`, which `took` this long and
+/// opened its session as `how` says, or did not: told in two parts when
+/// Cox knows when it was `connected` to the agent's program.
+fn start_spans(
+    place: Place,
+    took: Duration,
+    connected: Option<Duration>,
+    how: Option<&'static str>,
+) -> Vec<Span> {
+    let failed = how.is_none();
+    let whole = Span {
+        attributes: how
+            .map(|how| ("opened", Told::Word(how)))
+            .into_iter()
+            .collect(),
+        ..Span::new(place, "agent_start", took).failed_if(failed)
+    };
+    let parts = connected.into_iter().flat_map(|connected| {
+        let opening = took.saturating_sub(connected);
+        [
+            Span::new(place.under(Duration::ZERO), "connect", connected),
+            Span::new(place.under(connected), "open_session", opening).failed_if(failed),
+        ]
+    });
+    std::iter::once(whole).chain(parts).collect()
+}
+
+/// What the span of a turn that ended as `ended` says carries, in which
+/// the agent `did` this, the first of a subagent `opened_by` a handover.
+fn turn_told(ended: Ended, did: Tally, opened_by: Option<Handover>) -> Vec<(&'static str, Told)> {
+    let mut told = vec![
+        ("ended", Told::Word(ended.word())),
+        ("cost", Told::Dollars(did.cost.dollars())),
+        ("questions", Told::Number(did.questions.into())),
+        ("delegations", Told::Number(did.delegations.into())),
+    ];
+    told.extend(opened_by.iter().flat_map(Handover::told));
+    told
 }
 
 /// What runs a trigger, as the telemetry names it.
@@ -403,6 +461,11 @@ struct Turn {
     place: Place,
     /// How many spans under it have a place.
     spans: u32,
+    /// What the agent did in it so far.
+    did: Tally,
+    /// The handover that opened the chat, for a subagent's first turn:
+    /// boxed, as few turns have one.
+    opened_by: Option<Box<Handover>>,
 }
 
 impl Turn {
@@ -460,6 +523,8 @@ pub struct Meter {
     /// The turn of another chat in which its agent opened this chat,
     /// until this chat's next turn starts.
     led_by: Option<Ids>,
+    /// The handover that opened this chat, until its next turn starts.
+    opened_by: Option<Box<Handover>>,
     /// The tool calls that have not ended, by their ids.
     tools: HashMap<String, Tool>,
     /// What the agent asks the human, since when, and the tool call it
@@ -503,6 +568,8 @@ impl Meter {
                     ..Place::first(SystemTime::now())
                 },
                 spans: 0,
+                did: Tally::default(),
+                opened_by: self.opened_by.take(),
             });
         }
     }
@@ -522,6 +589,36 @@ impl Meter {
         }
     }
 
+    /// The agent asked for a subagent at `now`, saying as much as `brief`
+    /// says, which opened here as the chat numbered `child`, if it did.
+    /// Notes the delegation, with what the turn that runs did so far as
+    /// what led up to it, counts it in that turn, and answers it as the
+    /// subagent's first turn is to tell it.
+    pub fn hands(&mut self, brief: Brief, child: Option<i64>, now: Instant) -> Handover {
+        let (lead, age, place) = match &mut self.turn {
+            Some(turn) => {
+                let lead = turn.did;
+                turn.did.delegations = lead.delegations.saturating_add(1);
+                let age = now.saturating_duration_since(turn.since);
+                (lead, age, turn.under(now))
+            }
+            None => (Tally::default(), Duration::ZERO, None),
+        };
+        let handover = Handover { brief, lead, age };
+        self.keep(Measured::Handed { handover, child }, place);
+        handover
+    }
+
+    /// The agent of another chat opened this chat with `handover`, which
+    /// the turn that runs tells, or else the chat's next.
+    pub fn opened_by(&mut self, handover: Handover) {
+        let handover = Some(Box::new(handover));
+        match &mut self.turn {
+            Some(runs) => runs.opened_by = handover,
+            None => self.opened_by = handover,
+        }
+    }
+
     /// The human answered what the agent asks at `now`.
     pub fn answered(&mut self, now: Instant) {
         self.waited(true, now);
@@ -530,6 +627,9 @@ impl Meter {
     /// The chat's sessions cost `more` than they did.
     pub fn cost(&mut self, more: Microdollars) {
         if more > Microdollars::default() {
+            if let Some(turn) = &mut self.turn {
+                turn.did.cost.0 = turn.did.cost.0.saturating_add(more.0);
+            }
             self.note(Measured::Cost(more));
         }
     }
@@ -681,8 +781,12 @@ impl Meter {
         // A call that ends in the news that starts it took no time.
         let tool = self.tools.remove(id).unwrap_or_else(started);
         let waited = tool.waited;
+        let kind = kind.or(tool.kind);
+        if let Some(turn) = &mut self.turn {
+            turn.did.ended(Did::of(kind));
+        }
         let call = Measured::ToolCall {
-            kind: kind.or(tool.kind),
+            kind,
             result,
             took: now
                 .saturating_duration_since(tool.since)
@@ -696,6 +800,9 @@ impl Meter {
     /// for a permission.
     fn asks(&mut self, asked: Asked, tool: Option<&str>, now: Instant) {
         self.said(now);
+        if let (Asked::Question, Some(turn)) = (asked, &mut self.turn) {
+            turn.did.questions = turn.did.questions.saturating_add(1);
+        }
         self.note(Measured::Asks {
             asked,
             by_policy: false,
@@ -739,7 +846,13 @@ impl Meter {
         self.tools.clear();
         if let Some(turn) = self.turn.take() {
             let took = now.saturating_duration_since(turn.since);
-            self.keep(Measured::Turn { ended, took }, Some(turn.place));
+            let ended = Measured::Turn {
+                ended,
+                took,
+                did: turn.did,
+                opened_by: turn.opened_by.map(|handover| *handover),
+            };
+            self.keep(ended, Some(turn.place));
         }
     }
 
@@ -791,6 +904,8 @@ mod tests {
                 Measured::Turn {
                     ended: Ended::Done,
                     took: Duration::from_secs(5),
+                    did: Tally::default(),
+                    opened_by: None,
                 },
             ],
             "what the agent stops of what it does by itself is no turn"
@@ -898,6 +1013,8 @@ mod tests {
             asked: Asked::Question,
             by_policy: false,
         };
+        let mut asked_twice = Tally::default();
+        asked_twice.questions = 2;
         assert_eq!(
             measured(&mut meter),
             [
@@ -917,6 +1034,8 @@ mod tests {
                 Measured::Turn {
                     ended: Ended::Stopped,
                     took: Duration::from_secs(45),
+                    did: asked_twice,
+                    opened_by: None,
                 },
             ]
         );
@@ -973,10 +1092,14 @@ mod tests {
                 Measured::Turn {
                     ended: Ended::Closed,
                     took: Duration::from_secs(7),
+                    did: Tally::default(),
+                    opened_by: None,
                 },
                 Measured::Turn {
                     ended: Ended::Failed,
                     took: Duration::from_secs(1),
+                    did: Tally::default(),
+                    opened_by: None,
                 },
             ]
         );
@@ -1032,6 +1155,53 @@ mod tests {
     }
 
     #[test]
+    fn a_handover_tells_what_its_turn_did_before_it_and_the_next_that_one_came_before() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let done = Some(ToolCallResult::Completed);
+        let brief = Brief::of("Look at src/main.rs.", None, false);
+
+        meter.prompted(start);
+        meter.hear(&tool_call("read", Some(ToolKind::Read), done), after(1));
+        meter.hear(&tool_call("edit", Some(ToolKind::Edit), None), after(2));
+        let first = meter.hands(brief, Some(7), after(4));
+        let second = meter.hands(brief, None, after(5));
+        meter.hear(&AgentEvent::TurnEnded(StopReason::EndTurn), after(6));
+
+        assert_eq!((first.brief, first.age), (brief, Duration::from_secs(4)));
+        let calls = |handover: Handover| Did::EACH.map(|did| handover.lead.calls(did));
+        assert_eq!(
+            calls(first),
+            [1, 0, 0, 0, 0, 0],
+            "the call left open is not"
+        );
+        assert_eq!((first.lead.delegations, second.lead.delegations), (0, 1));
+        let noted = meter.take();
+        let turn = noted.last().unwrap();
+        let Measured::Turn { did, .. } = turn.measured else {
+            panic!("{turn:?}");
+        };
+        assert_eq!(did.delegations, 2);
+        let under: Vec<_> = noted
+            .iter()
+            .filter(|noted| matches!(noted.measured, Measured::Handed { .. }))
+            .map(|noted| noted.place.unwrap().under)
+            .collect();
+        assert_eq!(under, [Some(turn.place.unwrap().ids.span); 2]);
+
+        let outside = meter.hands(brief, None, after(9));
+        assert_eq!(
+            outside,
+            Handover {
+                brief,
+                ..Handover::default()
+            },
+            "nothing led up to one asked for in no turn"
+        );
+    }
+
+    #[test]
     fn a_line_steered_in_after_the_turn_ended_starts_a_turn_of_its_own() {
         let mut meter = Meter::default();
         let start = Instant::now();
@@ -1046,6 +1216,8 @@ mod tests {
         let turn = |took| Measured::Turn {
             ended: Ended::Done,
             took: Duration::from_secs(took),
+            did: Tally::default(),
+            opened_by: None,
         };
         assert_eq!(measured(&mut meter), [turn(4), turn(2)]);
     }
