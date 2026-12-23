@@ -195,6 +195,7 @@ pub const ROUTE: Label = Label {
         "/theme.css",
         "/habits.js",
         "/habits.css",
+        "/bubbles.js",
         "/sw.js",
         "/manifest.webmanifest",
         "/icon.svg",
@@ -384,6 +385,7 @@ pub const FILE: Label = Label {
         "theme.css",
         "habits.js",
         "habits.css",
+        "bubbles.js",
     ]),
 };
 
@@ -1328,6 +1330,7 @@ mod tests {
         assert_eq!(route("/pair/the-secret"), "/pair/*");
         assert_eq!(route("/habits.js"), "/habits.js");
         assert_eq!(route("/habits.css"), "/habits.css");
+        assert_eq!(route("/bubbles.js"), "/bubbles.js");
         assert_eq!(route("/wp-login.php"), OTHER);
     }
 

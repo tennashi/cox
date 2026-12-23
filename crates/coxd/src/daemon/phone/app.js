@@ -312,7 +312,7 @@ const telemetry = (() => {
     const same = entry.responseStatus === 304 || entry.transferSize < entry.encodedBodySize;
     return same ? "revalidated" : "network";
   };
-  const FILES = ["app.js", "app.css", "theme.css", "habits.js", "habits.css"];
+  const FILES = ["app.js", "app.css", "theme.css", "habits.js", "habits.css", "bubbles.js"];
   const tellFile = (entry, file) => {
     const seconds = (entry.responseEnd - entry.startTime) / 1000;
     record("resource", seconds, file);
@@ -1997,14 +1997,6 @@ function drawCompose(row) {
       : row.open || row.again ? "Reply" : "This chat cannot start again";
 }
 
-// The kind of an entry and what it holds, as serde writes it: a unit
-// variant is its name, any other an object of one key.
-function kindOf(entry) {
-  if (typeof entry === "string") return [entry, null];
-  const kind = Object.keys(entry)[0];
-  return [kind, entry[kind]];
-}
-
 // Work the agent does on its way to a reply, which folds, as the window
 // folds it.
 const WORK = new Set(["tool_call", "thought", "plan"]);
@@ -2019,9 +2011,6 @@ function speakerOf(kind) {
   if (kind === "wake") return null;
   return "agent";
 }
-
-// Whether an entry of `kind` starts a turn, as coxd has it.
-const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake" || kind === "reports";
 
 // Where the turn of the wake at `at` ends among `entries`, when it found
 // nothing for the human: it may end quietly, its turn is over, and its
