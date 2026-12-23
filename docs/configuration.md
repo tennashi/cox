@@ -684,6 +684,55 @@ What happened since the last whole minute is counted once the next one
 begins, so a count read this way shows up to a minute late, and is not
 lost.
 
+To compare how an agent handed work to its subagents before and after
+you changed how it does, ask the same of the days before and of the
+days after. Each of these is a total read as above, over the total of
+`cox_subagent_handovers_total`, the handovers of the same time: a mean
+for one handover. How many bytes the standing thread's prompts had, of
+the last seven days:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum(sum_over_time(((cox_subagent_handover_size_bytes_total{role="standing",part="prompt"} - last_over_time(cox_subagent_handover_size_bytes_total{role="standing",part="prompt"}[7d] offset 1m)) >= 0 or cox_subagent_handover_size_bytes_total{role="standing",part="prompt"} * 1)[7d:1m])) / sum(sum_over_time(((cox_subagent_handovers_total{role="standing"} - last_over_time(cox_subagent_handovers_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handovers_total{role="standing"} * 1)[7d:1m]))'
+```
+
+For the seven days before those, give the query a `time`, as
+`--data-urlencode "time=$(date -v-7d +%s)"` does on a Mac. In place of
+the first counter:
+
+| For one handover of the standing thread | The counter |
+|---|---|
+| The tool calls its turn had ended before it asked, by what they did | `cox_subagent_handover_lead_calls_total{role="standing"}`, summed `by (did)` |
+| The seconds its turn had run before it asked | `cox_subagent_handover_lead_duration_seconds_total{role="standing"}` |
+| The places in the code it named | `cox_subagent_handover_places_total{role="standing"}` |
+| What the subagents cost, with those they opened, in US dollars | `cox_agent_cost_total{role=~"child_of_standing|below_standing"}` |
+| The lines the subagents were sent after, by who sent them | `cox_subagent_lines_total{role="child_of_standing"}`, summed `by (from)` |
+| The questions the subagents asked you | `cox_agent_asks_total{role=~"child_of_standing|below_standing",asked="question"}` |
+
+The tool calls by what they did, as one query:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (did) (sum_over_time(((cox_subagent_handover_lead_calls_total{role="standing"} - last_over_time(cox_subagent_handover_lead_calls_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handover_lead_calls_total{role="standing"} * 1)[7d:1m])) / scalar(sum(sum_over_time(((cox_subagent_handovers_total{role="standing"} - last_over_time(cox_subagent_handovers_total{role="standing"}[7d] offset 1m)) >= 0 or cox_subagent_handovers_total{role="standing"} * 1)[7d:1m])))'
+```
+
+A count under a `role` is of the chats that were that `role` as each
+thing happened. `standing` is the standing thread, `child_of_standing` a
+chat it opened, and `below_standing` a chat one of those opened, so the
+last two together are all the work the thread handed on. A mean of few
+handovers says little: read `cox_subagent_handovers_total` beside it.
+The cost and the questions of a time are of the subagents that worked
+in it, which the handovers of that time may not have opened: over a week
+the two differ little, over an hour much.
+
+Not all of what an agent hands on is in these numbers. A subagent on
+another machine is counted as it is asked for and as it is sent a line,
+but what it costs and asks is told by the `coxd` there, with the `role`
+`other`. Where Claude Code runs its subagents itself, with its own
+`Agent` and `Task` tools, as it does unless `"subagents"` is `"chats"`,
+Cox sees no handover: the subagent's cost is in its chat's, and the call
+is a tool call of that chat.
+
 #### Prometheus and Grafana on the Mac
 
 [`telemetry/compose.yaml`](../telemetry/compose.yaml) runs two
