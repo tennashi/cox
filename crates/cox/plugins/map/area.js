@@ -220,7 +220,10 @@ export function pulled(g, of) {
   const across = new Set(mine);
   const wires = g.wires.map((wire) => {
     const [from, to] = [r[wire[0]], r[wire[1]]];
-    if (!across.has(wire) || (from.x < to.x + to.w && to.x < from.x + from.w)) return wire;
+    // A card taken has left the column it stood in, and with it the side
+    // its lines left it at there.
+    const free = wire[5] && (ids.has(wire[0]) || ids.has(wire[1])) ? wire.slice(0, 5) : wire;
+    if (!across.has(wire) || (from.x < to.x + to.w && to.x < from.x + from.w)) return free;
     const sides = from.x < to.x ? ["r", "l"] : ["l", "r"];
     return [wire[0], wire[1], wire[2], sides, wire[4]];
   });

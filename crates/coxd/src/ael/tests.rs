@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cox_editor::map::generated::{DriftKind, NodeKind};
+use cox_editor::map::generated::{DriftKind, Generated, NodeKind};
 use cox_editor::map::vocabulary::{Effect, Outer, Side};
 use serde_json::{Value, json};
 
@@ -329,8 +329,9 @@ fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
     assert_eq!(shop.area, Some([0, 0, 700, 220]));
     assert_eq!(shop.parts["core"], [60, 80]);
     assert_eq!(shop.parts["printer_driver"], [380, 80]);
-    assert_eq!(shop.outer["staff"], Outer(Side::Left, 25));
-    assert_eq!(shop.outer["handy"], Outer(Side::Left, 135));
+    // The staff, a person, stand in the row of the handy they use.
+    assert_eq!(shop.outer["staff"], Outer(Side::Left, 80));
+    assert_eq!(shop.outer["handy"], Outer(Side::Left, 80));
     assert_eq!(shop.outer["printers"], Outer(Side::Right, 80));
     let ends = |level: &str| -> Vec<(String, String)> {
         let lines = map.levels[level].lines.iter();
@@ -370,11 +371,57 @@ fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
 }
 
 #[test]
+fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
+    let map = super::map::generated(&bundle(), &[], "");
+    assert_eq!(map.top.left, ["staff", "handy"]);
+    let rows = |map: &Generated| -> Vec<(String, usize)> {
+        let rows = map.top.rows.iter();
+        rows.map(|(id, row)| (id.clone(), *row)).collect()
+    };
+    assert_eq!(
+        rows(&map),
+        [("handy".to_owned(), 0), ("staff".to_owned(), 0)]
+    );
+    // A person with a line past the systems stands above them, where
+    // the line crosses none: here the one the shop itself reaches.
+    let person = |id: &'static str| {
+        move |inserted: &mut Value| {
+            let roles = inserted["c4_roles"].as_array_mut().unwrap();
+            let role = roles.iter_mut().find(|role| role["target"]["id"] == id);
+            role.unwrap()["role"] = json!("person");
+        }
+    };
+    let map = super::map::generated(&bundle_with(person("printers")), &[], "");
+    assert_eq!(map.top.left, ["printers", "staff", "handy"]);
+    assert_eq!(
+        rows(&map),
+        [
+            ("handy".to_owned(), 2),
+            ("printers".to_owned(), 0),
+            ("staff".to_owned(), 2)
+        ]
+    );
+    let shop = &map.levels["shop"];
+    assert_eq!(shop.outer["printers"], Outer(Side::Left, -30));
+    assert_eq!(shop.outer["staff"], Outer(Side::Left, 190));
+    assert_eq!(shop.outer["handy"], Outer(Side::Left, 190));
+    // With people alone, or systems alone, there is one column, as ever.
+    let map = super::map::generated(&bundle_with(person("handy")), &[], "");
+    assert_eq!(map.top.left, ["handy", "staff"]);
+    assert!(map.top.rows.is_empty());
+    let shop = &map.levels["shop"];
+    assert_eq!(shop.outer["handy"], Outer(Side::Left, 25));
+    assert_eq!(shop.outer["staff"], Outer(Side::Left, 135));
+}
+
+#[test]
 fn a_node_is_drawn_as_its_role_says_in_the_place_of_what_it_is_inside_of() {
     let map = super::map::generated(&bundle(), &[], "");
     let node = |id: &str| &map.nodes[id];
-    assert_eq!(node("staff").kind, NodeKind::Outside);
+    assert_eq!(node("staff").kind, NodeKind::Person);
     assert_eq!(node("staff").icon.as_deref(), Some("person"));
+    assert_eq!(node("handy").kind, NodeKind::Outside);
+    assert_eq!(node("shop").kind, NodeKind::Part);
     assert_eq!(node("handy").icon.as_deref(), Some("phone"));
     assert_eq!(node("shop").icon.as_deref(), Some("box"));
     assert_eq!(node("core").icon.as_deref(), Some("server"));

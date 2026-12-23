@@ -369,6 +369,15 @@ svg .mono {
 #w .obj.in:hover .body {
   stroke: var(--accent);
 }
+/* A person, told from a system around the project: a quieter card, round
+   at its ends, its icon on a round ground. */
+#w .obj.person .body {
+  fill: var(--surface);
+}
+#w .obj.person .face {
+  fill: var(--ground);
+  stroke: var(--border);
+}
 /* A line lit flows toward where it goes for a few seconds, then stands:
    a page of the stage that moves is drawn again and again. */
 #w .lit {

@@ -227,8 +227,12 @@ pub struct Node {
 pub enum NodeKind {
     /// A part of the project, as the vocabulary has it.
     Part,
-    /// A person or a system around the project.
+    /// A system around the project, or of a map that does not tell them
+    /// apart, a person.
     Outside,
+    /// A person around the project, where the map tells one from a
+    /// system.
+    Person,
     /// A type of the code, inside the box that owns it.
     Type,
 }
@@ -242,6 +246,11 @@ pub struct Top {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drivers: Vec<String>,
     pub left: Vec<String>,
+    /// The row each node of `left` stands in, from the top, where the
+    /// people stand in a column of their own, left of the systems: a row
+    /// has one of each column at most. None where `left` is one column.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rows: BTreeMap<String, usize>,
     pub right: Vec<String>,
     pub lines: Vec<Line>,
 }
