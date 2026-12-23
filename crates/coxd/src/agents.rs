@@ -32,6 +32,7 @@ pub mod download;
 mod installed;
 pub mod line;
 pub mod listing;
+mod web;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -498,7 +499,7 @@ fn registry_path() -> Option<PathBuf> {
 /// `COX_REGISTRY` names.
 fn fetch() -> anyhow::Result<String> {
     let registry = std::env::var("COX_REGISTRY").unwrap_or_else(|_| REGISTRY.to_owned());
-    Ok(ureq::get(&registry).call()?.body_mut().read_to_string()?)
+    web::text(&registry, &[], web::LIST)
 }
 
 /// The registry, as it lists its agents.

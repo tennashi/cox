@@ -17,12 +17,13 @@
 //! it by the Go checksum database (see [`go_installed`]).
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use cox_editor::lsp::servers::{Got, Server};
 use sha2::{Digest, Sha256};
 
+use super::web;
 use crate::storage::Kept;
 
 /// Where the program of an agent of the registry is downloaded from.
@@ -96,7 +97,8 @@ fn installed_in(folder: &Path, download: &Download, told: &dyn Fn(String)) -> an
 
 /// Makes `folder` with `install`, unless it is there already, one at a
 /// time: while one install of `folder` runs, in any thread or process of
-/// Cox, another waits for it and then takes what it made.
+/// Cox, another waits for it and then takes what it made. So `install`
+/// has to end, as a download does within [`web::ARCHIVE`].
 fn one_at_a_time(
     folder: &Path,
     install: impl FnOnce() -> anyhow::Result<()>,
@@ -141,13 +143,12 @@ pub fn installed_at(kept: Kept, id: &str, version: &str) -> Option<PathBuf> {
 /// SHA-256 of it, as for assets uploaded before GitHub began keeping them.
 pub fn from_github(repository: &str, tag: &str, asset: &str) -> anyhow::Result<Download> {
     let url = format!("https://api.github.com/repos/{repository}/releases/tags/{tag}");
-    let release = ureq::get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "cox")
-        .call()
-        .map_err(|error| anyhow::anyhow!("asking GitHub for {repository} {tag}: {error}"))?
-        .body_mut()
-        .read_to_string()?;
+    let headers = [
+        ("Accept", "application/vnd.github+json"),
+        ("User-Agent", "cox"),
+    ];
+    let release = web::text(&url, &headers, web::LIST)
+        .map_err(|error| anyhow::anyhow!("asking GitHub for {repository} {tag}: {error:#}"))?;
     asset_of(&release, repository, tag, asset)
 }
 
@@ -317,16 +318,12 @@ fn file_name(url: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Downloads `url` to the file at `to`.
+/// Downloads the archive at `url` to the file at `to`.
 fn fetch(url: &str, to: &Path) -> anyhow::Result<()> {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut response = ureq::get(url).call()?;
-    let mut file = File::create(to)?;
-    io::copy(&mut response.body_mut().as_reader(), &mut file)?;
-    file.flush()?;
-    Ok(())
+    web::file(url, to, web::ARCHIVE)
 }
 
 /// Checks that the file at `path` has the SHA-256 `sha256`.
@@ -446,6 +443,8 @@ fn executable(_: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
     use crate::testing::TempDir;
 
