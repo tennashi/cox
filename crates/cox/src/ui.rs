@@ -22,6 +22,8 @@
 //!   pictures.
 //! - [`drag`] scrolls a part as a drag that selects in it goes past its
 //!   edge.
+//! - A [`sheet`] is laid over a part, inside it, as the details of the
+//!   standing thread's float are.
 
 pub mod button;
 pub mod composing;
@@ -37,6 +39,7 @@ pub mod pasteboard;
 pub mod screen;
 pub mod selected;
 pub mod selection;
+pub mod sheet;
 pub mod snippet;
 pub mod text;
 pub mod translation;

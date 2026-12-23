@@ -1,45 +1,36 @@
 //! The details of a row of the conversation drawn as messages (see
 //! [`super::bubbles`]): the work behind what Cox shows, its steps each
 //! with what it showed, its thoughts whole and its plan, on a sheet over
-//! the conversation and its input. The sheet lies inside the view, so
-//! that what the view is drawn over, as the stage behind the standing
-//! thread's float, stays as it is, and the conversation under it grows
-//! by nothing. Escape, its close control and a click beside it put it
-//! away, and stop no turn.
+//! the conversation and its input (see [`sheet`]). The sheet lies inside
+//! the view, so that what the view is drawn over, as the stage behind
+//! the standing thread's float, stays as it is, and the conversation
+//! under it grows by nothing. Escape, its close control and a click
+//! beside it put it away, and stop no turn.
 
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseUpEvent,
-    ScrollHandle, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Focusable as _, MouseButton, MouseDownEvent, MouseUpEvent, ScrollHandle,
+    Window, div, prelude::*, px, rgb,
 };
 
 use cox_core::entry::StepsDone;
 use coxd::chat::bubbles::Row;
 use coxd::chat::conversation::Entry;
-use coxd::theme::{
-    BORDER_STRONG, BUTTON, BUTTON_HOVER, CARD_RADIUS, CODE_FONT, DIM, FAINT, FOREGROUND, OVERLAY,
-    RAISED, SURFACE,
-};
+use coxd::theme::{CODE_FONT, DIM, FAINT, SURFACE};
 
 use super::ChatView;
 use super::bubbles::work_mark;
 use super::entries::{Fold, INDENT, flow_button, render_content, render_steps, step_title};
-use crate::ui::depth::Stand as _;
 use crate::ui::text::Reading;
-use crate::ui::{drag, tip};
-use crate::vim::hints::{self, Hinted as _};
+use crate::ui::{drag, sheet};
+use crate::vim::hints::Hinted as _;
 
 /// The key context of the details, which Vim's keys leave alone.
 pub(crate) const DETAILS: &str = "Details";
 
-/// How much of the view the sheet leaves in sight over it at least, for
-/// the click beside it that puts it away: a strip, so that a view as
-/// short as the standing thread's float may be has room for the details.
-const BESIDE: f32 = 28.;
-
-/// The shade over what the sheet leaves in sight: black, half through.
-const SHADE: u32 = 0x0000_0080;
+/// What the sheet and its pieces are named by.
+const SHEET: &str = "details";
 
 /// The details of one row, while they are open.
 pub(super) struct Details {
@@ -167,48 +158,14 @@ impl ChatView {
         if live && -details.scroll.offset().y >= details.scroll.max_offset().height - px(1.) {
             details.scroll.scroll_to_bottom();
         }
-        let shade = div()
-            .id("details-shade")
-            .debug_selector(|| "details-shade".to_owned())
-            .absolute()
-            .inset_0()
-            .rounded_b(px(CARD_RADIUS))
-            .bg(rgba(SHADE))
-            // What is under it hears none of the mouse.
-            .occlude()
-            .child(hints::cover())
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.close_details(cx);
-            }));
+        let shade = sheet::shade(SHEET).on_click(cx.listener(|view, _, _, cx| {
+            view.close_details(cx);
+        }));
         let bar = Self::render_details_bar(words, live, cx);
-        let body = div()
-            .id("details-body")
-            .debug_selector(|| "details-body".to_owned())
-            .relative()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&details.scroll)
-            .px(px(16.))
-            .pb(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
+        let body = sheet::body(SHEET, &details.scroll)
             .children(listed.map(|index| self.render_detail(index, details, cx)))
             .children(drag::follow(&self.dragging, cx));
-        let sheet = div()
-            .id("details")
-            .debug_selector(|| "details".to_owned())
-            .track_focus(&self.details_focus)
-            .key_context(DETAILS)
-            .max_h_full()
-            .flex()
-            .flex_col()
-            .rounded_t(px(CARD_RADIUS))
-            .rounded_b(px(CARD_RADIUS))
-            .bg(rgb(RAISED))
-            .stand(OVERLAY)
-            .occlude()
-            .child(hints::cover())
+        let card = sheet::card(SHEET, &self.details_focus, DETAILS)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_details))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::offer_selection))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_details))
@@ -220,80 +177,19 @@ impl ChatView {
                     }
                 }),
             )
-            .child(
-                // The bar a sheet is taken by, as on the phone.
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .pt(px(8.))
-                    .pb(px(10.))
-                    .child(
-                        div()
-                            .w(px(38.))
-                            .h(px(5.))
-                            .rounded(px(3.))
-                            .bg(rgb(BORDER_STRONG)),
-                    ),
-            )
             .child(bar)
             .child(body);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(shade)
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(BESIDE))
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .child(sheet),
-                )
-                .into_any_element(),
-        )
+        Some(sheet::laid(shade, card).into_any_element())
     }
 
     /// The bar at the head of the sheet: what it is, the words for the
     /// work it lists, with the mark of how the work stands, and the
     /// control that puts it away.
     fn render_details_bar(words: String, live: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let close = div()
-            .id("details-close")
-            .debug_selector(|| "details-close".to_owned())
-            .flex_none()
-            .size(px(22.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(rgb(BUTTON))
-            .text_color(rgb(DIM))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(BUTTON_HOVER)).text_color(rgb(FOREGROUND)))
-            .tooltip(tip("Close (Escape)"))
-            .child("×")
-            .on_hint_click(cx.listener(|view, _, _, cx| {
-                view.close_details(cx);
-            }));
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(16.))
-            .pb(px(10.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Details"),
-            )
+        let close = sheet::close(SHEET).on_hint_click(cx.listener(|view, _, _, cx| {
+            view.close_details(cx);
+        }));
+        sheet::bar("Details")
             .child(work_mark(live))
             .child(
                 div()
