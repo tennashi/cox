@@ -544,6 +544,99 @@ button.pulse-chip:active { background: var(--hover); }
   to { background: transparent; box-shadow: 0 0 0 6px transparent; }
 }
 
+/* The standing thread's conversation, as messages: the human's lines in
+   bubbles at the right, what Cox shows at the left, a reply in a bubble
+   under one row of words that sums up the work that led to it, and what
+   is neither across the conversation, muted. */
+.conversation.bubbles { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.msg > * { max-width: 100%; }
+.msg.said { align-items: flex-end; }
+.msg.between, .msg.reports { align-items: stretch; }
+.msg > p { margin: 0; }
+.msg.between > .note, .msg.between > .cox-line { text-align: center; }
+.msg.between > .earlier { align-self: center; }
+.msg > .card-ask, .msg > .card-offer { align-self: stretch; }
+/* A line that does not open keeps no room for the mark of one that does. */
+.msg .line .fold:empty, #details .line .fold:empty { display: none; }
+.bubble {
+  min-width: 0;
+  max-width: 86%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  border-top-left-radius: 5px;
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.msg.said > .bubble {
+  max-width: 76%;
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 14px;
+  border-top-right-radius: 5px;
+  background: var(--accent-ground);
+  white-space: pre-wrap;
+}
+/* Code would melt into the bubble on the bubble's own ground. */
+.bubble pre, .bubble code, .bubble div.diagram { background: var(--surface); }
+.bubble pre code { background: none; }
+.bubble.opens { cursor: pointer; }
+.bubble.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--faint);
+}
+.summary.on, button.summary:active { color: var(--foreground); }
+/* A finger does not aim at a row of small words: it takes the taps
+   around it. */
+button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px -8px; }
+
+/* The details of Cox's work, in a sheet from the foot of the screen,
+   over a shade: the conversation under it stays as long as it was. */
+#details { position: fixed; inset: 0; z-index: 20; }
+#details .shade { position: absolute; inset: 0; background: #00000080; animation: details-shade 160ms ease-out; }
+#details .sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 66%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-radius: 16px 16px 0 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--control-edge), 0 -12px 60px #00000080;
+  outline: 0;
+  animation: details-rise 160ms ease-out;
+}
+#details .grab { flex-shrink: 0; display: grid; place-items: center; width: 100%; height: 21px; padding: 0; border: 0; background: none; }
+#details .grab::before { content: ""; width: 38px; height: 5px; border-radius: 3px; background: var(--border-strong); }
+#details .bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 8px 16px; }
+#details .words { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+#details .close { flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--button); color: var(--dim); font-size: 16px; line-height: 1; }
+#details .body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 2px 16px 16px; overflow-y: auto; overscroll-behavior: contain; }
+#details .body > * { flex-shrink: 0; }
+#details .thought { white-space: pre-wrap; }
+#details .call { align-items: flex-start; }
+#details .call > pre, #details .call > .diff, #details .call > .gathered { align-self: stretch; }
+/* A call's chip tells its title whole here, on as many lines as it takes. */
+#details .chip { height: auto; min-height: 28px; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
+#details .chip, #details pre, #details .diff { background: var(--surface); }
+#details .chip.failed { background: var(--failed-ground); }
+@keyframes details-rise { from { transform: translateY(24px); opacity: 0; } }
+@keyframes details-shade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #details .shade, #details .sheet { animation: none; }
+}
+
 .place.starts:not(:first-child) { padding-top: 8px; }
 .tdot {
   position: absolute;

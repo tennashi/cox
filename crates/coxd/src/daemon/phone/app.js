@@ -123,6 +123,12 @@ let asking = null;
 // The places of the conversation, which stay in the page from one drawing
 // to the next for that place to stay in it.
 const talk = el("div", { class: "conversation" });
+// The details the human opened of the standing thread's conversation, in
+// a sheet over it, or null: `of`, an entry of the work of Cox's they are
+// of; `node`, the sheet; and `drawn`, what it lists, the node of each
+// entry by what the entry holds, which stays in the sheet while the entry
+// is the same, so that what the human scrolled to in it stays.
+let details = null;
 // Whether the human opened the plan under the head.
 let planOpen = false;
 // How many turns toward its goal a chat takes on a line of the human's,
@@ -499,6 +505,7 @@ function connect(again = false) {
       entries: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
     };
     contents.clear();
+    closeDetails();
     drawnPlaces = PLACES;
     shownQuiet.clear();
     pulse.sel = null;
@@ -621,6 +628,7 @@ function draw() {
   drawPush();
   if (chat) drawChat();
   else drawHome();
+  drawDetails();
   drawCommands();
   telemetry.drew(chat ? "chat" : "home", from, chat !== null && chat.came);
 }
@@ -1078,8 +1086,9 @@ function drawHead(row) {
     head.waiting.hidden = !count;
     head.waiting.textContent = String(count);
     head.waiting.classList.add("asks");
-    if (chat) drawPlan();
-    else head.plan.hidden = true;
+    // The top has no plan under its head: the thread's is among the
+    // details of its work.
+    head.plan.hidden = true;
     return;
   }
   if (row) {
@@ -1503,6 +1512,7 @@ function drawChat() {
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
+  talk.className = chat.thread ? "conversation bubbles" : "conversation";
   const places = conversation(chat.entries, agent);
   const closes = closing(chat.entries, work);
   if (closes) places.push(place(closes, null, null, false));
@@ -1512,7 +1522,8 @@ function drawChat() {
     const tried = pageBar();
     if (tried) places.push(place(tried, null, null, false));
   }
-  if (working(chat.state)) {
+  // In the thread, the turn that runs is Cox's last message.
+  if (working(chat.state) && !chat.thread) {
     places.push(place(el("p", { class: "waits" }, el("span", { class: "dot busy" }),
       chat.state === "Checking" ? "Checking the turn…" : `${agent} is at work…`), null, null, false));
   }
@@ -2012,33 +2023,6 @@ function speakerOf(kind) {
   return "agent";
 }
 
-// Where the turn of the wake at `at` ends among `entries`, when it found
-// nothing for the human: it may end quietly, its turn is over, and its
-// last reply ends with the line coxd names as `quiet`, as its agent is
-// asked to end such a wake. Else null.
-function quietUntil(entries, at, quiet) {
-  // A wake that tells of a chat that ended is never quiet: the human did
-  // not see it end.
-  const [, woke] = kindOf(entries[at]);
-  if (woke && woke.by && woke.by.chats && woke.by.chats.ended > 0) return null;
-  let end = at + 1;
-  let reply = null;
-  while (end < entries.length) {
-    const entry = entries[end];
-    if (entry) {
-      const [kind, value] = kindOf(entry);
-      if (startsTurn(kind)) break;
-      if (kind === "reply") reply = value;
-    }
-    end++;
-  }
-  const over = end < entries.length || !(working(chat.state) || chat.state === "Asking");
-  if (!over || !quiet || reply === null) return null;
-  const lines = reply.split("\n").map((line) => line.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
-  const last = lines[lines.length - 1] || "";
-  return last.toLowerCase() === quiet.toLowerCase() ? end : null;
-}
-
 // The row of the wake `value`, at `at`: when it woke, and what woke it,
 // a schedule by its name, a wake it booked by what for, or what happened
 // in the chats by how many chats, as a rule across the conversation.
@@ -2093,20 +2077,39 @@ function place(node, who, name, starts) {
     node);
 }
 
-// The conversation, as the window lays it out: each entry, or the work
-// the agent did one after another, a place on the line, who speaks named
-// where they start. Only the last of its places are drawn, under a button
-// that draws more of those before them.
+// The conversation: a chat's as the window lays it out, down a line, the
+// standing thread's as messages. Only the last of its places are drawn,
+// under a button that draws more of those before them.
 function conversation(entries, current) {
+  const asked = askedAt(chat);
+  if (asked < 0) asking = null;
+  // Each place, to draw: what it holds is made only for those drawn.
+  const [found, alone] = chat.thread
+    ? [bubbles(entries, asked), between]
+    : [onLine(entries, current, asked), (node) => place(node, null, null, false)];
+  // Where the ruler goes is drawn, however far back it is.
+  if (pulse.jump && pulse.jump.entry !== undefined) {
+    const to = found.findIndex((one) => one.at >= pulse.jump.entry);
+    if (to >= 0) drawnPlaces = Math.max(drawnPlaces, found.length - to);
+  }
+  const from = Math.max(0, found.length - drawnPlaces);
+  const places = found.slice(from).map((one) => one.make()).filter(Boolean);
+  if (from > 0) places.unshift(alone(earlier(from)));
+  else if (chat.from > 0) places.unshift(alone(earlier(null)));
+  return places;
+}
+
+// The places of a chat's conversation, as the window lays it out: each
+// entry, or the work the agent did one after another, a place on the
+// line, who speaks named where they start; the one at `asked` waits for
+// the human.
+function onLine(entries, current, asked) {
   // The agent speaking, as the chat switched from one to another.
   let agent = current;
   const switched = entries.find((entry) => entry && kindOf(entry)[0] === "switched");
   if (switched) agent = kindOf(switched)[1].from;
-  // Each place, to draw: what it holds is made only for those drawn.
   const found = [];
   let speaking = null;
-  const asked = askedAt(chat);
-  if (asked < 0) asking = null;
   for (let at = 0; at < entries.length; at++) {
     const entry = entries[at];
     if (!entry) continue;
@@ -2118,35 +2121,6 @@ function conversation(entries, current) {
     // A line of pictures alone has no words: what the human handed, the
     // entry after it, is what they said.
     if (kind === "human" && !value.trim()) continue;
-    // A wake is a row of its own, after which whoever speaks is named
-    // again. Those that found nothing, one after another, are on the
-    // ruler alone: their run shows here, each wake on a line, only while
-    // the human opened it from there.
-    if (kind === "wake") {
-      const first = at;
-      const marker = thread() && thread().quiet;
-      let end = quietUntil(entries, at, marker);
-      if (end === null) {
-        speaking = null;
-        found.push({ at: first, make: () => place(wakeRow(first, value), null, null, false) });
-        continue;
-      }
-      const run = [value];
-      const ats = [at];
-      while (end < entries.length && entries[end] && kindOf(entries[end])[0] === "wake") {
-        const next = quietUntil(entries, end, marker);
-        if (next === null) break;
-        run.push(kindOf(entries[end])[1]);
-        ats.push(end);
-        end = next;
-      }
-      if (ats.some((one) => shownQuiet.has(one))) {
-        speaking = null;
-        found.push({ at: first, make: () => place(quietRun(ats, run), null, null, false) });
-      }
-      at = end - 1;
-      continue;
-    }
     // Two entries of work or more in a row fold into one place, and so
     // does a tool call alone, to show as a step.
     let end = at;
@@ -2182,16 +2156,224 @@ function conversation(entries, current) {
       return place(node, starts ? speaker : null, starts ? name : null, starts);
     } });
   }
-  // Where the ruler goes is drawn, however far back it is.
-  if (pulse.jump && pulse.jump.entry !== undefined) {
-    const to = found.findIndex((one) => one.at >= pulse.jump.entry);
-    if (to >= 0) drawnPlaces = Math.max(drawnPlaces, found.length - to);
+  return found;
+}
+
+// The rows the standing thread's conversation reads as, of what the page
+// holds of it, as the window reads them.
+function threadRows() {
+  const row = thread();
+  return rowsOf(chat.entries, {
+    from: chat.from,
+    asked: askedAt(chat),
+    running: working(chat.state) || chat.state === "Asking",
+    quiet: row && row.quiet,
+  });
+}
+
+// A row between the messages, across the conversation.
+function between(node) {
+  return node && el("div", { class: "msg between" }, node);
+}
+
+// Whether the details that are open are of the work of Cox's `row`.
+function detailed(row) {
+  return details !== null && details.of >= row.work.start && details.of < row.work.end;
+}
+
+// What draws a row of each kind as a message, of the `entries` it was
+// read from, of which the one at `asked` waits for the human.
+const MESSAGES = {
+  // The human's line in a bubble at the right, what they handed with it
+  // under it. A line of pictures alone has no words, and no bubble.
+  said(entries, row) {
+    const parts = [];
+    for (let at = row.at.start; at < row.at.end; at++) {
+      const [kind, value] = kindOf(entries[at]);
+      if (kind !== "human") parts.push(entryNode(at, kind, value, false));
+      else if (value.trim()) parts.push(el("div", { class: "bubble" }, value));
+    }
+    return parts.length ? el("div", { class: "msg said" }, parts) : null;
+  },
+  // What Cox shows at the left, a reply in a bubble and anything else as
+  // it is, under one row of words that sums up the work that led to it,
+  // which is drawn nowhere here: the words, and the reply, open its
+  // details.
+  cox(entries, row, asked) {
+    const words = summaryOf(entries, row);
+    const opens = detailsOf(row) !== null;
+    const open = () => openDetails(row.work.start);
+    const on = opens && detailed(row);
+    const summary = words === null ? null : el(opens ? "button" : "div", {
+      type: opens && "button",
+      class: on ? "summary on" : "summary",
+      "aria-haspopup": opens && "dialog",
+      onclick: opens && open,
+    }, opens ? "▸" : null, el("span", { class: row.live ? "mark" : "mark done" }), words);
+    if (row.shows === null) return summary && el("div", { class: "msg cox" }, summary);
+    const [kind, value] = kindOf(entries[row.shows]);
+    if (row.shows === asked) {
+      const told = JSON.stringify(value);
+      if (!asking || asking.key !== chat.key || asking.at !== row.shows || asking.told !== told) {
+        const card = entryNode(row.shows, kind, value, true);
+        asking = { key: chat.key, at: row.shows, told, card, node: el("div", { class: "msg cox" }, card) };
+      }
+      // The card stays where it is as the words over it change: taken
+      // out and put back, it would lose the keyboard.
+      settle(asking.node, [summary, asking.card].filter(Boolean));
+      return asking.node;
+    }
+    const shown = entryNode(row.shows, kind, value, false);
+    if (shown && kind === "reply") {
+      shown.classList.add("bubble");
+      shown.classList.toggle("on", on);
+      if (opens) {
+        shown.classList.add("opens");
+        // A tap on a link follows it, and one that ends a selection
+        // selects.
+        shown.onclick = (event) => {
+          if (!event.target.closest("a, button") && !String(getSelection())) open();
+        };
+      }
+    }
+    return summary || shown ? el("div", { class: "msg cox" }, summary, shown) : null;
+  },
+  reports(entries, row) {
+    return el("div", { class: "msg reports" }, reported(kindOf(entries[row.at])[1].of));
+  },
+  line(entries, row) {
+    const [kind, value] = kindOf(entries[row.at]);
+    return between(kind === "wake" ? wakeRow(row.at, value) : entryNode(row.at, kind, value, false));
+  },
+  // The wakes that found nothing, one after another, are on the ruler
+  // alone: their run shows here, each wake on a line, only while the
+  // human opened it from there.
+  quiet(entries, row) {
+    const ats = [];
+    for (let at = row.at.start; at < row.at.end; at++) if (kindOf(entries[at])[0] === "wake") ats.push(at);
+    if (!ats.some((at) => shownQuiet.has(at))) return null;
+    return between(quietRun(ats, ats.map((at) => kindOf(entries[at])[1])));
+  },
+};
+
+// The places of the standing thread's conversation, as messages: a place
+// for each row it reads as.
+function bubbles(entries, asked) {
+  return threadRows().map((row) => ({ at: entriesOf(row).start, make: () => MESSAGES[row.row](entries, row, asked) }));
+}
+
+// Opens the details of the work of Cox's that holds the entry at `of`,
+// in a sheet from the foot of the screen, over a shade: the conversation
+// under it neither grows nor scrolls. Its control, its grab bar, the
+// shade and Escape close it.
+function openDetails(of) {
+  closeDetails();
+  const close = () => {
+    closeDetails();
+    redraw();
+  };
+  const sheet = el("div", { class: "sheet", tabindex: "-1" },
+    el("button", { type: "button", class: "grab", "aria-label": "Close", onclick: close }),
+    el("div", { class: "bar" },
+      el("span", { class: "words" }),
+      el("button", { type: "button", class: "close", "aria-label": "Close", onclick: close }, "×")),
+    el("div", { class: "body" }));
+  const node = el("div", { id: "details", role: "dialog", "aria-modal": "true", "aria-label": "Details" },
+    el("div", { class: "shade", onclick: close }),
+    sheet);
+  details = { of, node, drawn: new Map() };
+  document.body.classList.add("trying");
+  document.body.append(node);
+  sheet.focus();
+  draw();
+}
+
+function closeDetails() {
+  if (!details) return;
+  shut(details.node);
+  details = null;
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !details) return;
+  closeDetails();
+  redraw();
+});
+
+// Draws the details that are open as the conversation is now: the words
+// that sum up the work, and each entry of it, a node that stays while
+// its entry is the same. They follow the turn while it runs, at their
+// end while the human reads there, and close when the work is no row of
+// the conversation any more.
+function drawDetails() {
+  if (!details) return;
+  const row = chat && chat.thread ? threadRows().find((one) => one.row === "cox" && detailed(one)) : null;
+  if (!row) {
+    closeDetails();
+    return;
   }
-  const from = Math.max(0, found.length - drawnPlaces);
-  const places = found.slice(from).map((one) => one.make()).filter(Boolean);
-  if (from > 0) places.unshift(place(earlier(from), null, null, false));
-  else if (chat.from > 0) places.unshift(place(earlier(null), null, null, false));
-  return places;
+  const body = details.node.querySelector(".body");
+  const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  details.node.querySelector(".words").textContent = summaryOf(chat.entries, row);
+  const drawn = new Map();
+  for (let at = row.work.start; at < row.work.end; at++) {
+    const known = contents.get(at);
+    const key = JSON.stringify([at, chat.entries[at], Boolean(known && known.content)]);
+    const node = details.drawn.get(key) || detailOf(at, ...kindOf(chat.entries[at]));
+    if (node) drawn.set(key, node);
+  }
+  details.drawn = drawn;
+  settle(body, [...drawn.values()]);
+  // Watched anew, what is in view already is told so.
+  for (const waits of body.querySelectorAll("[data-shows]")) {
+    comesIntoView.unobserve(waits);
+    comesIntoView.observe(waits);
+  }
+  if (row.live && atEnd) body.scrollTop = body.scrollHeight;
+}
+
+// Asks coxd for what a call in the details shows once it comes into
+// view: the details list what every call shows, open, and a long turn's
+// calls are many.
+const comesIntoView = new IntersectionObserver((seen) => {
+  for (const one of seen) {
+    const at = Number(one.target.dataset.shows);
+    if (one.isIntersecting && chat && !contents.has(at)) shownAt(at);
+  }
+});
+
+// What the entry at `at` shows, in the details, when it shows something:
+// as coxd told it, or a hint that stands for it until it comes into view.
+function shownInDetails(at, shows) {
+  if (!shows) return null;
+  const known = contents.get(at);
+  if (known && known.content) return known.content.map(content).filter(Boolean);
+  return el("p", { class: "hint", "data-shows": String(at) }, "Reading…");
+}
+
+// What the entry of Cox's work at `at`, of `kind`, holding `value`, shows
+// in the details: a call as a chip of its title, whole, over what it
+// showed; a thought whole; a plan as its steps; an answered permission
+// request with what was asked.
+function detailOf(at, kind, value) {
+  switch (kind) {
+    case "tool_call": {
+      const how = value.result === "failed" ? "failed" : value.result === "cancelled" ? "stopped" : "";
+      return el("div", { class: "call" },
+        el("span", { class: `chip ${how}` }, mark(value.result), el("span", {}, value.title)),
+        shownInDetails(at, value.shows));
+    }
+    case "thought":
+      return el("div", { class: "thought" }, value);
+    case "plan":
+      return el("div", { class: "call" }, el("div", { class: "label" }, `Plan ${progress(value)}`), stepsList(value));
+    case "permission":
+      return el("div", { class: "call" },
+        line(null, "?", "var(--asking)", value.title, permissionSaid(value), false),
+        gathered(value.gathered),
+        value.content ? value.content.map(content).filter(Boolean) : shownInDetails(at, value.shows));
+    default:
+      return entryNode(at, kind, value, false);
+  }
 }
 
 // The button over the places drawn, which draws as many again of the
@@ -2524,6 +2706,13 @@ function cardHead(sign, what, tag) {
     tag ? el("span", { class: "tag" }, tag) : null);
 }
 
+// What the human answered a permission request, `asked`, or the chat's
+// setup in their place, as its line says it.
+function permissionSaid(asked) {
+  const chosen = asked.chosen === null || asked.chosen === undefined ? "no answer" : asked.options[asked.chosen];
+  return asked.by_setup ? `${chosen}, as the chat is set up` : chosen;
+}
+
 // A permission request: while the agent waits on it, the amber card with
 // what triggers gathered, what it shows and its options; answered, its
 // line, which opens to what was asked.
@@ -2538,8 +2727,7 @@ function permission(at, asked, asks) {
         el("button", { type: "button", class: index === 0 ? "first" : null, onclick: (event) => choose(event, index) },
           `${index + 1} · ${option}`))));
   }
-  const chosen = asked.chosen === null || asked.chosen === undefined ? "no answer" : asked.options[asked.chosen];
-  const answer = asked.by_setup ? `${chosen}, as the chat is set up` : chosen;
+  const answer = permissionSaid(asked);
   const key = `content-${at}`;
   const found = gathered(asked.gathered);
   // What it shows comes with it while it is not answered, and is asked
