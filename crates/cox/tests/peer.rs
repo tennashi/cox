@@ -39,6 +39,7 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
                 },
                 move || Rc::new(launcher),
                 &coxd::telemetry::Telemetry::off(),
+                || {},
             )
         })
     };

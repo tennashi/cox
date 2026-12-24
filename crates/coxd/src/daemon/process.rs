@@ -86,7 +86,10 @@ const REFUSES_FOR: Duration = Duration::from_secs(10);
 /// Runs coxd on `socket` until it is stopped: the chats `chats` opens,
 /// once coxd has the socket, Cox's own working in `home`, their agents
 /// started by `spawns`, all made on this thread, and what it measures of
-/// itself recorded on `telemetry`.
+/// itself recorded on `telemetry`. Once its loop ended, it does `ended`,
+/// before its runtime goes, which waits for what it runs apart from the
+/// loop: what the process coxd is alone in does there for all of itself,
+/// as stopping the programs it runs.
 ///
 /// # Errors
 ///
@@ -99,6 +102,7 @@ pub fn run(
     chats: impl FnOnce() -> anyhow::Result<Chats>,
     spawns: impl FnOnce() -> Rc<dyn Spawns>,
     telemetry: &Telemetry,
+    ended: impl FnOnce(),
 ) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -156,6 +160,7 @@ pub fn run(
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
             .await;
+        ended();
         // The homes' first: a coxd that starts once the window's socket is
         // gone finds theirs free too, rather than this one's still there.
         let_go(&homes, homes_bound);

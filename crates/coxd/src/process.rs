@@ -82,11 +82,12 @@ enum Heard {
     Ended(io::Result<ExitStatus>),
 }
 
-/// What stops a program [`run_stoppable`] runs, with every process it
-/// started, before its deadline: as what it does is no longer wanted
-/// ([`Stop::stop`]), or as Cox quits ([`stop_all`]), as a program that
-/// takes minutes, as an indexer, would otherwise outlive coxd. A program
-/// Cox keeps running ([`Kept`]) stops as Cox quits the same way.
+/// What stops a program Cox runs, with every process it started, before
+/// its deadline: as what it does is no longer wanted ([`Stop::stop`]), for
+/// one [`run_stoppable`] runs, or as Cox quits ([`stop_all`]), as a program
+/// that takes minutes, as an indexer or a model checker, would otherwise
+/// outlive coxd, with no one left to hold it to its deadline. A program Cox
+/// keeps running ([`Kept`]) stops as Cox quits the same way.
 #[derive(Clone, Debug, Default)]
 pub struct Stop(Arc<Mutex<Stopping>>);
 
@@ -97,9 +98,21 @@ struct Stopping {
     stopped: bool,
 }
 
-/// What stops each program [`run_stoppable`] runs now, and each Cox
-/// keeps running.
-static RUNNING: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
+/// What stops each program Cox runs now, and each it keeps running, and
+/// whether Cox quits, after which none is to run.
+static RUNNING: Mutex<Programs> = Mutex::new(Programs {
+    stops: Vec::new(),
+    quits: false,
+});
+
+struct Programs {
+    stops: Vec<Stop>,
+    quits: bool,
+}
+
+fn programs() -> MutexGuard<'static, Programs> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Stop {
     fn stopping(&self) -> MutexGuard<'_, Stopping> {
@@ -127,27 +140,25 @@ impl Stop {
 
     /// Has the program of `group` stop with this from now on, until
     /// [`Stop::ended`] says it ended: at once, if it was stopped before it
-    /// started.
+    /// started, or starts as Cox quits.
     fn runs(&self, group: libc::pid_t) {
-        let mut stopping = self.stopping();
-        stopping.group = Some(group);
-        if stopping.stopped {
-            // SAFETY: as in `stop`.
-            unsafe { libc::killpg(group, libc::SIGKILL) };
+        self.stopping().group = Some(group);
+        let quits = {
+            let mut programs = programs();
+            programs.stops.push(self.clone());
+            programs.quits
+        };
+        if quits || self.stopped() {
+            self.stop();
         }
-        RUNNING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(self.clone());
     }
 
     /// Forgets the program's group, which may be another's once the
     /// program has been waited for.
     fn ended(&self) {
         self.stopping().group = None;
-        RUNNING
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        programs()
+            .stops
             .retain(|running| !Arc::ptr_eq(&running.0, &self.0));
     }
 
@@ -168,13 +179,15 @@ impl Drop for Running<'_> {
     }
 }
 
-/// Stops every program [`run_stoppable`] runs now, and every one Cox
-/// keeps running, as Cox quits.
+/// Stops every program Cox runs now, and every one it keeps running, as
+/// Cox quits: one that starts after is stopped as it does, as what a
+/// check that goes on runs next.
 pub fn stop_all() {
-    let running = RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let running = {
+        let mut programs = programs();
+        programs.quits = true;
+        programs.stops.clone()
+    };
     for stop in running {
         stop.stop();
     }
@@ -316,7 +329,7 @@ impl Drop for Kept {
 /// Runs `command` with `input` on its standard input, or none, telling
 /// `wrote` all it has written on its standard output each time it writes
 /// more; stopped, with every process it started, once it takes longer
-/// than `deadline`.
+/// than `deadline`, or as Cox quits ([`stop_all`]).
 ///
 /// # Errors
 ///
@@ -327,7 +340,7 @@ pub fn run_with_deadline(
     deadline: Duration,
     wrote: impl FnMut(&[u8]),
 ) -> io::Result<Output> {
-    run(command, input, deadline, wrote, None)
+    run(command, input, deadline, wrote, &Stop::default())
 }
 
 /// Runs `command`, with no input, as [`run_with_deadline`] does, and
@@ -337,16 +350,16 @@ pub fn run_with_deadline(
 ///
 /// When the program does not start, or cannot be waited for.
 pub fn run_stoppable(command: &mut Command, deadline: Duration, stop: &Stop) -> io::Result<Output> {
-    run(command, None, deadline, |_| {}, Some(stop))
+    run(command, None, deadline, |_| {}, stop)
 }
 
-/// [`run_with_deadline`], stopped sooner by `stop`, if given.
+/// [`run_with_deadline`], stopped sooner by `stop`.
 fn run(
     command: &mut Command,
     input: Option<Vec<u8>>,
     deadline: Duration,
     mut wrote: impl FnMut(&[u8]),
-    stop: Option<&Stop>,
+    stop: &Stop,
 ) -> io::Result<Output> {
     let since = Instant::now();
     let program = program(command);
@@ -363,7 +376,7 @@ fn run(
         .process_group(0)
         .spawn()?;
     let group = libc::pid_t::try_from(child.id()).map_err(io::Error::other)?;
-    let _running = stop.map(|stop| stop.running(group));
+    let _running = stop.running(group);
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         // Written apart from the reading, so that a program that writes as
         // it reads does not wait on Cox while Cox waits on it.
@@ -422,7 +435,7 @@ fn run(
     }
     let ended = if late {
         "deadline"
-    } else if stop.is_some_and(Stop::stopped) {
+    } else if stop.stopped() {
         "stopped"
     } else if output.success() {
         "ok"
@@ -730,6 +743,15 @@ mod tests {
         let kept_pid = folder.join("kept");
         let mut kept = Kept::start(&mut long(&kept_pid)).unwrap();
         let kept_child = started(&kept_pid);
+        // As a model checker, which nothing but its deadline stops.
+        let checker_pid = folder.join("checker");
+        let checker = {
+            let pid_file = checker_pid.clone();
+            thread::spawn(move || {
+                run_with_deadline(&mut long(&pid_file), None, Duration::from_mins(5), |_| {})
+            })
+        };
+        let checker_child = started(&checker_pid);
         stop_all();
         for (child, runs) in running {
             assert!(!runs.join().unwrap().unwrap().success());
@@ -737,6 +759,25 @@ mod tests {
         }
         gone(kept_child);
         crate::testing::waits::until("the kept program ends", || kept.ended().is_some());
+        let output = checker.join().unwrap().unwrap();
+        assert!(output.status.is_some(), "not as one late: {output:?}");
+        assert!(!output.success());
+        gone(checker_child);
+
+        // What a check that goes on runs next does not run on.
+        let begun = Instant::now();
+        let next = run_with_deadline(
+            &mut long(&folder.join("next")),
+            None,
+            Duration::from_mins(5),
+            |_| {},
+        )
+        .unwrap();
+        assert!(!next.success(), "{next:?}");
+        assert!(begun.elapsed() < Duration::from_secs(30));
+        let next_kept = folder.join("next-kept");
+        let mut kept = Kept::start(&mut long(&next_kept)).unwrap();
+        crate::testing::waits::until("the program kept next ends", || kept.ended().is_some());
     }
 
     #[test]

@@ -84,6 +84,7 @@ fn run_keeping(
             },
             || Rc::new(NoAgents),
             &coxd::telemetry::Telemetry::off(),
+            || {},
         )
     })
 }
@@ -182,6 +183,18 @@ fn a_window_reaches_coxd_one_at_a_time_and_hears_when_it_stops() {
     waits::until("the window hears coxd is gone", || {
         other.load(Ordering::SeqCst)
     });
+
+    // Only this coxd stopped, not the process: a program run from now
+    // on, as for a coxd that runs beside it in a test, runs to its end.
+    let ran = coxd::process::run_with_deadline(
+        std::process::Command::new("sh").args(["-c", "sleep 0.2; echo ran"]),
+        None,
+        std::time::Duration::from_secs(30),
+        |_| {},
+    )
+    .unwrap();
+    assert!(ran.success(), "{ran:?}");
+    assert_eq!(ran.stdout, b"ran\n");
 }
 
 #[test]
@@ -198,6 +211,7 @@ fn a_coxd_that_is_not_to_run_tells_the_window_why_and_stops() {
                 || Err(anyhow::anyhow!("the chats were kept by a newer Cox")),
                 || Rc::new(NoAgents),
                 &coxd::telemetry::Telemetry::off(),
+                || {},
             )
         })
     };
@@ -236,6 +250,7 @@ fn coxd_tells_the_window_why_nothing_of_the_chats_is_kept() {
                 },
                 || Rc::new(NoAgents),
                 &coxd::telemetry::Telemetry::off(),
+                || {},
             )
         })
     };
@@ -447,6 +462,7 @@ fn a_window_is_told_the_map_it_asks_for() {
                 || Ok(Chats::kept(Store::in_memory().unwrap())),
                 || Rc::new(NoAgents),
                 &coxd::telemetry::Telemetry::off(),
+                || {},
             )
         })
     };

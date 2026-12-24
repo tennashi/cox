@@ -64,6 +64,7 @@ impl Runner {
                     },
                     move || Rc::new(launcher),
                     &coxd::telemetry::Telemetry::off(),
+                    || {},
                 )
             })
         };
