@@ -51,7 +51,11 @@ Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
        cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
        cox --check <contract> --model
        cox --check <contract> --test-helper <file.ts>
-       cox --build-version";
+       cox --build-version
+       cox --version";
+
+/// What `cox --version` prints.
+pub const VERSION: &str = concat!("cox ", env!("CARGO_PKG_VERSION"));
 
 /// What the command line says to be coxd, after `--data <dir>`.
 pub const DAEMON: &str = "--daemon";
@@ -110,6 +114,8 @@ pub enum Mode {
     Waiting { behind: bool },
     /// The usage, as `cox --help`.
     Usage,
+    /// The version of Cox, as `cox --version` or `cox -V`.
+    Version,
     /// The version of the build, as `cox --build-version`, for a window
     /// of another build to read (see [`crate::restart`]).
     BuildVersion,
@@ -179,6 +185,7 @@ impl Mode {
         }
         match settings.command.first().map(String::as_str) {
             Some("--help" | "-h") => return Self::Usage,
+            Some("--version" | "-V") => return Self::Version,
             Some(crate::waiting::OPTION) => {
                 return Self::Waiting {
                     behind: settings.behind,
@@ -843,6 +850,18 @@ mod tests {
     fn the_usage_is_asked_for_with_help() {
         assert_eq!(parse(&["--help"]), Mode::Usage);
         assert_eq!(parse(&["--stage", "about:blank", "-h"]), Mode::Usage);
+    }
+
+    #[test]
+    fn the_version_is_asked_for_without_opening_the_window() {
+        assert_eq!(parse(&["--version"]), Mode::Version);
+        assert_eq!(parse(&["-V"]), Mode::Version);
+        assert_eq!(parse(&["--data", "/tmp/d", "--version"]), Mode::Version);
+        // An agent's own option stays the agent's.
+        match parse(&["npx", "--version"]) {
+            Mode::App(settings) => assert_eq!(settings.command, ["npx", "--version"]),
+            mode => panic!("the app is not started: {mode:?}"),
+        }
     }
 
     #[test]

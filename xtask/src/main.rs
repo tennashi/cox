@@ -1,5 +1,6 @@
 //! Development tasks for the Cox workspace, run as `cargo xtask <task>`.
 
+mod cef;
 mod flaky;
 mod identity;
 mod licenses;
@@ -618,17 +619,47 @@ fn replace(
     Ok(())
 }
 
-/// Builds `cox` and `cox-helper`, for release or not.
+/// Builds `cox` and `cox-helper`, for release or not. A release is built
+/// from the dependencies `Cargo.lock` names, and with the CEF whose
+/// SHA-256 [`cef`] keeps, unless `CEF_PATH` names another already.
 fn build(sh: &Shell, release: bool) -> anyhow::Result<Build> {
-    let profile = release.then_some("--release");
+    let profile: &[&str] = if release {
+        &["--release", "--locked"]
+    } else {
+        &[]
+    };
     // cargo's JSON output says where the executables went, and where
     // cef-dll-sys's build found the CEF distribution.
-    let messages = cmd!(
+    let mut cargo = cmd!(
         sh,
         "cargo build --bin cox --bin cox-helper {profile...} --message-format=json-render-diagnostics"
-    )
-    .read()?;
-    Build::parse(&messages)
+    );
+    if release {
+        // Empty, it would still keep cef-dll-sys's build from the CEF
+        // checked here.
+        if let Some(given) = env::var_os("CEF_PATH").filter(|given| !given.is_empty()) {
+            println!(
+                "Building with the CEF that CEF_PATH names, {}, unchecked",
+                Path::new(&given).display()
+            );
+        } else {
+            cargo = cargo.env(
+                "CEF_PATH",
+                cef::checked(&workspace_root(), &target_dir(sh)?)?,
+            );
+        }
+    }
+    Build::parse(&cargo.read()?)
+}
+
+/// Where cargo puts what it builds of the workspace.
+fn target_dir(sh: &Shell) -> anyhow::Result<PathBuf> {
+    let metadata = cmd!(sh, "cargo metadata --no-deps --format-version 1").read()?;
+    let metadata: serde_json::Value = serde_json::from_str(&metadata)?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .context("cargo metadata says where the target directory is")
 }
 
 /// What `cargo build --message-format=json` said that `bundle` needs.

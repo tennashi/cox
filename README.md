@@ -76,10 +76,12 @@ toolchain ([rustup](https://rustup.rs) installs the version
 
 - **macOS**: the Command Line Tools, plus `cmake` and `ninja`
   (`brew install cmake ninja`).
-- **Linux**: the system libraries gpui links (Debian and Ubuntu names):
+- **Linux**: the system libraries gpui links, plus `cmake`, `ninja` and a
+  C++ compiler for CEF's wrapper (Debian and Ubuntu names):
 
   ```sh
-  sudo apt-get install libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
+  sudo apt-get install libvulkan-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    cmake ninja-build g++
   ```
 
 The first build downloads Chromium Embedded Framework (about 200 MB).
