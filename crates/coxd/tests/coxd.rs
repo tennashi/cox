@@ -17,6 +17,7 @@ use coxd::agent::setup::Seat;
 use coxd::agents::Agents;
 use coxd::chat::judge::Starts;
 use coxd::daemon::client::{self, Connected};
+use coxd::daemon::process::Chats;
 use coxd::daemon::wire::{Asks, FromDaemon, Hello, ToDaemon, VERSION};
 use coxd::daemon::{Spawned, Spawns};
 use coxd::settings::Subagents;
@@ -76,10 +77,10 @@ fn run_keeping(
             &socket,
             home,
             move || {
-                Rc::new(match &kept {
+                Ok(Chats::kept(match &kept {
                     Some(path) => Store::open(path).unwrap(),
                     None => Store::in_memory().unwrap(),
-                })
+                }))
             },
             || Rc::new(NoAgents),
             &coxd::telemetry::Telemetry::off(),
@@ -181,6 +182,75 @@ fn a_window_reaches_coxd_one_at_a_time_and_hears_when_it_stops() {
     waits::until("the window hears coxd is gone", || {
         other.load(Ordering::SeqCst)
     });
+}
+
+#[test]
+fn a_coxd_that_is_not_to_run_tells_the_window_why_and_stops() {
+    let folder = folder("refused");
+    let socket = folder.join("run").join("coxd.sock");
+    let home = folder.join("home");
+    let coxd = {
+        let (socket, home) = (socket.clone(), home.clone());
+        std::thread::spawn(move || {
+            coxd::daemon::process::run(
+                &socket,
+                home,
+                || Err(anyhow::anyhow!("the chats were kept by a newer Cox")),
+                || Rc::new(NoAgents),
+                &coxd::telemetry::Telemetry::off(),
+            )
+        })
+    };
+    waits::until("coxd listens", || socket.exists());
+
+    let gone = Arc::new(AtomicBool::new(false));
+    let refused = reach(&socket, &home, &gone)
+        .err()
+        .expect("the window is not taken");
+
+    let why = refused
+        .downcast_ref::<client::Refused>()
+        .expect("coxd said why it does not run");
+    assert_eq!(why.0, "the chats were kept by a newer Cox");
+    let ended = coxd.join().unwrap().expect_err("coxd did not run");
+    assert_eq!(ended.to_string(), "the chats were kept by a newer Cox");
+    assert!(!socket.exists(), "its socket is gone, for the next coxd");
+}
+
+#[test]
+fn coxd_tells_the_window_why_nothing_of_the_chats_is_kept() {
+    let folder = folder("unkept");
+    let socket = folder.join("run").join("coxd.sock");
+    let home = folder.join("home");
+    let coxd = {
+        let (socket, home) = (socket.clone(), home.clone());
+        std::thread::spawn(move || {
+            coxd::daemon::process::run(
+                &socket,
+                home,
+                || {
+                    Ok(Chats::unkept(
+                        Store::in_memory().unwrap(),
+                        "cannot open chats.sqlite".to_owned(),
+                    ))
+                },
+                || Rc::new(NoAgents),
+                &coxd::telemetry::Telemetry::off(),
+            )
+        })
+    };
+    waits::until("coxd listens", || socket.exists());
+
+    let gone = Arc::new(AtomicBool::new(false));
+    let mut window = reach(&socket, &home, &gone).expect("the window is welcome");
+    let heard = until_settled(&mut window, 1);
+
+    let Some(FromDaemon::Listing(listing)) = heard.first() else {
+        panic!("coxd lists the chats first: {heard:?}");
+    };
+    assert_eq!(listing.unkept.as_deref(), Some("cannot open chats.sqlite"));
+    std::fs::remove_file(&socket).unwrap();
+    coxd.join().unwrap().expect("coxd stops as it should");
 }
 
 fn page(url: &str) -> KeptTab {
@@ -374,7 +444,7 @@ fn a_window_is_told_the_map_it_asks_for() {
             coxd::daemon::process::run(
                 &socket,
                 home,
-                || Rc::new(Store::in_memory().unwrap()),
+                || Ok(Chats::kept(Store::in_memory().unwrap())),
                 || Rc::new(NoAgents),
                 &coxd::telemetry::Telemetry::off(),
             )

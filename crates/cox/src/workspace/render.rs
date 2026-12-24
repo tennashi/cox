@@ -14,7 +14,9 @@ use crate::ui::{card, keys_edge};
 use crate::vim::Region;
 use crate::vim::hints::{self, Part};
 use crate::widths::{self, Boundary, Room};
-use coxd::theme::{CARD_RADIUS, FOREGROUND, GAP, GROUND, UI_FONT};
+use coxd::theme::{
+    ASKING, ASKING_EDGE, ASKING_GROUND, CARD_RADIUS, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
+};
 
 impl Workspace {
     /// The settings screen, over the window and dimming it, while it is
@@ -151,6 +153,30 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The strip along the window's foot that says nothing of the chats
+    /// is kept, and why, for as long as coxd runs so: no one closes it,
+    /// since what they do meanwhile is lost with coxd.
+    fn render_unkept(&self) -> Option<impl IntoElement + use<>> {
+        let why = self.unkept.as_ref()?;
+        Some(
+            div()
+                .debug_selector(|| "unkept".to_owned())
+                .flex_shrink_0()
+                .px(px(GAP * 1.5))
+                .py(px(GAP * 0.6))
+                .bg(rgb(ASKING_GROUND))
+                .border_t_1()
+                .border_color(rgb(ASKING_EDGE))
+                .text_size(px(TEXT_BODY))
+                .text_color(rgb(ASKING))
+                .child(format!(
+                    "Nothing is saved, and the chats of this run are lost when coxd stops: {why}"
+                )),
+        )
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = std::time::Instant::now();
@@ -258,6 +284,7 @@ impl Workspace {
                             .child(chat),
                     ),
             )
+            .children(self.render_unkept())
             .children(self.render_menu(cx))
             .children(self.render_project_menu(cx))
             .children(self.render_archived_projects(cx))

@@ -1105,6 +1105,9 @@ pub struct Daemon {
     /// Why no chat shows its pull requests, as when `gh` is not logged
     /// in, if that is so.
     github: Option<String>,
+    /// Why nothing of the chats is kept past this run, if that is so
+    /// (see [`process::Chats`]).
+    unkept: Option<String>,
     /// When Cox lists the human's open pull requests of the projects'
     /// repositories (see [`pulls`]).
     listing: pulls::Listing,
@@ -1169,8 +1172,8 @@ impl Link {
     }
 }
 
-/// Starts the daemon on a thread of its own, keeping what lasts in
-/// `store`, Cox's own chats working in `home`, given by
+/// Starts the daemon on a thread of its own, keeping what lasts as
+/// `chats` says, Cox's own chats working in `home`, given by
 /// `--home` when `home_given`, and its agents started by `spawns`, which
 /// it makes on its thread. It tells `window` what it does, and answers
 /// how to tell it what the human does, and to stop. Its thread keeps
@@ -1183,7 +1186,7 @@ impl Link {
 pub fn start(
     home: PathBuf,
     home_given: bool,
-    store: impl FnOnce() -> Rc<Store> + Send + 'static,
+    chats: impl FnOnce() -> process::Chats + Send + 'static,
     spawns: impl FnOnce() -> Rc<dyn Spawns> + Send + 'static,
     window: UnboundedSender<FromDaemon>,
 ) -> Running {
@@ -1210,7 +1213,9 @@ pub fn start(
             local.block_on(&runtime, async move {
                 let (internal, heard) = unbounded_channel();
                 let (_, no_homes) = unbounded_channel();
-                let daemon = Daemon::new(home, home_given, store(), spawns(), internal);
+                let chats = chats();
+                let mut daemon = Daemon::new(home, home_given, chats.store, spawns(), internal);
+                daemon.unkept = chats.unkept;
                 daemon
                     .serve(Some(window), from_window, heard, no_homes, stopped)
                     .await;
@@ -1320,6 +1325,7 @@ impl Daemon {
             scheduled: HashMap::new(),
             watches: pulls::Watches::new(),
             github: None,
+            unkept: None,
             listing: pulls::Listing::default(),
             tidying: tidy::Tidying::default(),
             maps: crate::map::Maps::of_this_cox()
@@ -5568,6 +5574,7 @@ impl Daemon {
                 .collect(),
             agents: std::collections::BTreeMap::new(),
             github: self.github.clone(),
+            unkept: self.unkept.clone(),
             chosen: self.chosen,
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {

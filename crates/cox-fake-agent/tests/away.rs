@@ -72,7 +72,7 @@ impl Home {
         let running = coxd::daemon::start(
             folder.join("home"),
             true,
-            move || Rc::new(Store::open(&chats).unwrap()),
+            move || coxd::daemon::process::Chats::kept(Store::open(&chats).unwrap()),
             move || Rc::new(launcher),
             window,
         );

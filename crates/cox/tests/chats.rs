@@ -303,6 +303,30 @@ async fn wait_for_turn(cx: &mut VisualTestContext, view: &Entity<ChatView>) {
 }
 
 #[gpui::test]
+async fn the_window_says_so_while_nothing_of_the_chats_is_kept(cx: &mut TestAppContext) {
+    let home = scratch::folder("home");
+    let why = "cannot open /data/state/chats.sqlite: the disk is full".to_owned();
+    let (workspace, cx) = open_with(cx, home, Kept::Unkept(why.clone()), Fakes::default());
+    assert!(drawn(cx, "unkept"), "the window says nothing is kept");
+
+    cx.simulate_keystrokes("secondary-n");
+    settle(cx).await;
+
+    assert!(drawn(cx, "unkept"), "it says so still, with a chat open");
+    assert_eq!(
+        workspace.read_with(cx, |workspace, _| workspace.unkept()),
+        Some(why)
+    );
+}
+
+#[gpui::test]
+fn the_window_says_nothing_of_keeping_while_the_chats_are_kept(cx: &mut TestAppContext) {
+    let (_, _, cx) = open_window(cx, scratch::folder("home"));
+
+    assert!(!drawn(cx, "unkept"));
+}
+
+#[gpui::test]
 async fn chats_in_a_project_work_in_its_folder(cx: &mut TestAppContext) {
     let home = scratch::folder("home");
     let folder = scratch::folder("folder");

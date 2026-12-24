@@ -501,6 +501,9 @@ pub struct Workspace {
     badged: usize,
     /// Why no chat shows its pull requests, as coxd says, if that is so.
     github: Option<String>,
+    /// Why nothing of the chats is kept past this run of coxd, as coxd
+    /// says, if that is so.
+    unkept: Option<String>,
     /// The pull requests the projects hold, as coxd last listed them.
     pulls: Vec<ProjectPull>,
     /// The menu of the right button, where it opened in the window, for
@@ -621,7 +624,7 @@ impl Workspace {
     #[expect(clippy::too_many_arguments, reason = "what the window starts with")]
     pub fn new(
         link: Link,
-        from_daemon: UnboundedReceiver<FromDaemon>,
+        mut from_daemon: UnboundedReceiver<FromDaemon>,
         home: PathBuf,
         home_given: bool,
         stages: Rc<dyn Stages>,
@@ -637,7 +640,6 @@ impl Workspace {
             workspace.take_handed(window, cx);
         })
         .detach();
-        let mut from_daemon = from_daemon;
         let heard = cx.spawn_in(window, async move |this, cx| {
             while let Some(message) = from_daemon.recv().await {
                 let heard = this.update_in(cx, |workspace, window, cx| {
@@ -687,6 +689,7 @@ impl Workspace {
             chosen: 0,
             badged: 0,
             github: None,
+            unkept: None,
             pulls: Vec::new(),
             menu: None,
             project_menu: None,
@@ -869,6 +872,7 @@ impl Workspace {
             | FromDaemon::Outdated
             | FromDaemon::Busy
             | FromDaemon::AtWork(_)
+            | FromDaemon::Refused { .. }
             | FromDaemon::Staged {} => {}
         }
     }
@@ -885,6 +889,22 @@ impl Workspace {
         self.folds.keep_only(&kept);
     }
 
+    /// Why nothing of the chats is kept past this run of coxd, as the
+    /// window says along its foot, if that is so.
+    #[must_use]
+    pub fn unkept(&self) -> Option<String> {
+        self.unkept.clone()
+    }
+
+    /// Gives each chat the daemon asked a stage of before it listed it
+    /// the view that what was asked waits for.
+    fn view_waiting(&mut self, cx: &mut Context<Self>) {
+        let waiting: Vec<u64> = self.waiting.keys().copied().collect();
+        for key in waiting {
+            self.view(key, cx);
+        }
+    }
+
     /// Shows the projects and chats as the daemon lists them now, each
     /// chat with the view it had, and the chat shown still shown, or, once
     /// it is out of the list, the one in its place.
@@ -894,6 +914,7 @@ impl Workspace {
             chats,
             archived,
             github,
+            unkept,
             chosen,
             pulls,
             standing,
@@ -901,6 +922,7 @@ impl Workspace {
         } = listing;
         self.float.follow(standing.map(|row| *row), window, cx);
         self.github = github;
+        self.unkept = unkept;
         self.pulls = pulls;
         self.list_projects(projects);
         self.project_menu = self
@@ -975,12 +997,7 @@ impl Workspace {
         for (view, row) in rows {
             view.update(cx, |view, cx| view.follow_row(row, cx));
         }
-        // What the daemon asked of the stage of a chat it had not listed
-        // yet waits for the chat's view, which it gets now.
-        let waiting: Vec<u64> = self.waiting.keys().copied().collect();
-        for key in waiting {
-            self.view(key, cx);
-        }
+        self.view_waiting(cx);
         self.restage(window, cx);
         self.stage_chosen();
         self.follow_project_card(cx);

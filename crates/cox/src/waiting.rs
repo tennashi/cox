@@ -103,7 +103,7 @@ impl Shown {
                 Err(error) => {
                     tracing::error!("the window that waits for coxd does not open: {error}");
                     self.unshown = true;
-                    notify();
+                    notify(told);
                 }
             }
         }
@@ -163,10 +163,17 @@ impl Shown {
 
     /// Shows that the window does not open, and why, until the human
     /// closes the waiting window, if it is open.
-    pub fn failed(mut self, why: &str) {
-        if self.process.is_none() {
-            return;
+    pub fn failed(self, why: &str) {
+        if self.process.is_some() {
+            self.refused(why);
         }
+    }
+
+    /// Shows that the window does not open, and why, until the human
+    /// closes the waiting window, which opens for it: what coxd refused
+    /// is the human's to mend, and one who opened Cox from the Dock sees
+    /// nothing else of it.
+    pub fn refused(mut self, why: &str) {
         self.tell(&Told::Failed(why.to_owned()));
         if let Some(process) = &self.process {
             while process
@@ -210,18 +217,23 @@ impl Drop for Shown {
     }
 }
 
-/// Tells the human why the window does not open yet, where no waiting
-/// window could open: in a notification, on macOS.
-fn notify() {
+/// Tells the human what the waiting window would show for `told`, where
+/// it could not open: in a notification, on macOS.
+fn notify(told: &Told) {
     const WAITING: &str = "coxd restarts for this window once none of its chats is at \
                            work: the window opens then.";
-    eprintln!("cox: {WAITING}");
+    let said = match told {
+        Told::Failed(why) => format!("Cox did not open: {why}"),
+        Told::Waits(_) | Told::Stopping => WAITING.to_owned(),
+    };
+    eprintln!("cox: {said}");
     #[cfg(target_os = "macos")]
     {
         let shown = Command::new("osascript")
             .arg("-e")
             .arg(format!(
-                "display notification \"{WAITING}\" with title \"Cox\""
+                "display notification \"{}\" with title \"Cox\"",
+                said.replace('\\', "\\\\").replace('"', "\\\"")
             ))
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -8,9 +8,11 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-use cox_core::store::Store;
+use anyhow::Context as _;
+use cox_core::store::{Newer, Store};
 
 use super::launcher::Launcher;
+use super::process::Chats;
 use crate::agents::Agents;
 
 /// Runs coxd until it is stopped, keeping what lasts in `data` when
@@ -70,7 +72,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     let ran = crate::daemon::process::run(
         &socket,
         home,
-        move || Rc::new(open_store(chats.as_deref(), &measured)),
+        move || open_store(chats.as_deref(), &measured),
         move || Rc::new(launcher),
         &telemetry,
     );
@@ -126,18 +128,43 @@ fn follow_agents(agents: Agents) {
     }
 }
 
-/// The store of the chats this Cox keeps, at `path`, or one for this run
-/// only when that cannot be opened, which `telemetry` is told.
-fn open_store(path: Option<&Path>, telemetry: &crate::telemetry::Telemetry) -> Store {
-    let kept = path
-        .ok_or_else(|| anyhow::anyhow!("there is no place to keep them"))
+/// The chats this Cox keeps, in the store at `path`, or, when that cannot
+/// be opened, those of this run only, which `telemetry` and, with why,
+/// the human are told.
+///
+/// # Errors
+///
+/// When a newer Cox kept the chats at `path`: this one would show none of
+/// them, and lose what is done meanwhile, so it does not run, and says
+/// what the human can do. Or when no store can be made at all.
+fn open_store(
+    path: Option<&Path>,
+    telemetry: &crate::telemetry::Telemetry,
+) -> anyhow::Result<Chats> {
+    let opened = path
+        .ok_or_else(|| anyhow::anyhow!("there is no place to keep the chats"))
         .and_then(Store::open);
-    kept.or_else(|error| {
-        tracing::error!("the chats last for this run only: {error:#}");
-        telemetry.count(crate::telemetry::Counter::StoreFailures, &["open"]);
-        Store::in_memory()
-    })
-    .expect("SQLite opens a database in memory")
+    match opened {
+        Ok(store) => Ok(Chats::kept(store)),
+        Err(error) => {
+            telemetry.count(crate::telemetry::Counter::StoreFailures, &["open"]);
+            unopened(&error, path)
+        }
+    }
+}
+
+/// What coxd runs on when the store at `path` is not opened, for `error`
+/// (see [`open_store`]).
+fn unopened(error: &anyhow::Error, path: Option<&Path>) -> anyhow::Result<Chats> {
+    if let Some(newer) = error.downcast_ref::<Newer>() {
+        let kept = path.map_or_else(String::new, |path| {
+            format!(", or move {} away to start with no chats", path.display())
+        });
+        anyhow::bail!("{newer}. Open the chats with that Cox, or a later one{kept}.");
+    }
+    tracing::error!("the chats last for this run only: {error:#}");
+    let store = Store::in_memory().context("no chats can be kept, even for this run")?;
+    Ok(Chats::unkept(store, format!("{error:#}")))
 }
 
 #[cfg(test)]
@@ -151,14 +178,31 @@ mod tests {
         let telemetry = collector.telemetry();
         let folder = crate::testing::TempDir::new();
 
-        open_store(Some(&folder.join("chats.sqlite")), &telemetry);
-        let store = open_store(Some(&folder), &telemetry);
-        store.add_chat(None, "Chat 1").unwrap();
+        let kept = open_store(Some(&folder.join("chats.sqlite")), &telemetry).unwrap();
+        assert_eq!(kept.unkept, None);
+        let chats = open_store(Some(&folder), &telemetry).unwrap();
+        chats.store.add_chat(None, "Chat 1").unwrap();
+        let why = chats.unkept.expect("the human is told why");
+        assert!(why.contains(&folder.display().to_string()), "{why}");
 
         let sent = collector.sent_by(&telemetry);
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0].name, "cox.daemon.store.failures");
         assert_eq!(sent[0].labels, labels(&[("failed", "open")]));
         assert_eq!(sent[0].held, Held::Total(1.0));
+    }
+
+    #[test]
+    fn the_chats_of_a_newer_cox_are_not_run_on() {
+        let path = Path::new("/data/state/chats.sqlite");
+        let error = anyhow::Error::from(Newer { version: 9000 }).context("cannot use the chats");
+
+        let refused = unopened(&error, Some(path))
+            .err()
+            .expect("coxd does not run");
+
+        let why = format!("{refused:#}");
+        assert!(why.contains("newer Cox (version 9000"), "{why}");
+        assert!(why.contains("move /data/state/chats.sqlite away"), "{why}");
     }
 }

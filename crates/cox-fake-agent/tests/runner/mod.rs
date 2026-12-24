@@ -57,7 +57,11 @@ impl Runner {
                 coxd::daemon::process::run(
                     &socket,
                     home,
-                    move || Rc::new(Store::open(&chats).unwrap()),
+                    move || {
+                        Ok(coxd::daemon::process::Chats::kept(
+                            Store::open(&chats).unwrap(),
+                        ))
+                    },
                     move || Rc::new(launcher),
                     &coxd::telemetry::Telemetry::off(),
                 )
