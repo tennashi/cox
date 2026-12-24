@@ -42,9 +42,10 @@ impl Bundle {
     }
 
     /// The lines `.ael/` says: one for each boundary, from its one end
-    /// to its other; and, of what no boundary tells, one for each `uses`
-    /// and one from each component that consumes an interface to each
-    /// that implements it.
+    /// to its other; and, of what no boundary between the same two
+    /// tells, one for each `uses`; and one from each component that
+    /// consumes an interface no boundary is of to each that implements
+    /// it.
     fn lines(&self) -> Vec<Said<'_>> {
         let known = |id: &str| self.components.contains_key(id);
         let mut lines: Vec<Said<'_>> = Vec::new();
@@ -60,9 +61,19 @@ impl Bundle {
             }
         }
         let told = |via: &str| self.boundaries.contains_key(via);
+        // A boundary tells a `uses` that crosses its interface only
+        // when it is between the same two: another component that
+        // crosses the interface has a line of its own.
+        let between = |via: &str, from: &str, to: &str| {
+            self.boundaries.get(via).is_some_and(|boundary| {
+                let (one, other) = (boundary.from_comp.id.as_str(), boundary.to_comp.id.as_str());
+                (self.meets(one, from) && self.meets(other, to))
+                    || (self.meets(one, to) && self.meets(other, from))
+            })
+        };
         for (id, component) in &self.components {
             for (target, via) in &component.uses {
-                if known(target) && !via.iter().any(|via| told(via)) {
+                if known(target) && !via.iter().any(|via| between(via, id, target)) {
                     lines.push(Said {
                         from: id,
                         to: target,
@@ -87,6 +98,12 @@ impl Bundle {
             }
         }
         lines
+    }
+
+    /// Whether the components `one` and `other` are the same, or one is
+    /// inside the other.
+    fn meets(&self, one: &str, other: &str) -> bool {
+        self.outwards(one).any(|at| at == other) || self.outwards(other).any(|at| at == one)
     }
 
     /// What stands for the component `id` while the levels of `open` are

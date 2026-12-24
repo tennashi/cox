@@ -371,6 +371,21 @@ fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
 }
 
 #[test]
+fn a_component_that_crosses_an_interface_whose_boundary_is_between_others_has_its_own_line() {
+    // The boundary of the handy's interface starts at the staff, so the
+    // handy's own use of the orders through it is told by no boundary.
+    let bundle = bundle_with(|inserted| {
+        inserted["boundaries"][0]["from_comp"]["id"] = json!("staff");
+    });
+    let map = super::map::generated(&bundle, &[], "");
+    let lines: Vec<(&str, &str, bool)> = (map.levels["shop"].lines.iter())
+        .map(|line| (line.from.as_str(), line.to.as_str(), line.both))
+        .collect();
+    assert!(lines.contains(&("staff", "core", true)), "{lines:?}");
+    assert!(lines.contains(&("handy", "core", false)), "{lines:?}");
+}
+
+#[test]
 fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
     let map = super::map::generated(&bundle(), &[], "");
     assert_eq!(map.top.left, ["staff", "handy"]);
