@@ -2,6 +2,7 @@
 
 mod flaky;
 mod identity;
+mod licenses;
 mod lint_tests;
 mod linux;
 
@@ -12,8 +13,13 @@ use anyhow::{Context, bail};
 use xshell::{Shell, cmd};
 
 /// Development tools that `setup` installs, pinned to exact versions so that
-/// every machine and CI run the same ones.
-const TOOLS: &[(&str, &str)] = &[("cargo-deny", "0.20.2")];
+/// every machine and CI run the same ones, each with the features it is
+/// built with beside its default ones.
+const TOOLS: &[(&str, &str, &[&str])] = &[
+    // Without `cli`, cargo-about is a library only.
+    ("cargo-about", "0.9.3", &["cli"]),
+    ("cargo-deny", "0.20.2", &[]),
+];
 
 const USAGE: &str = "\
 Usage: cargo xtask <task>
@@ -21,8 +27,10 @@ Usage: cargo xtask <task>
 Tasks:
     bundle [--release]
             Build Cox and assemble Cox.app, the macOS app bundle, next to
-            the executables under target/
-    ci      Run every check that CI runs: format, lint, test and dependencies
+            the executables under target/, with the licenses of what it
+            holds in Contents/Resources/licenses
+    ci      Run every check that CI runs: format, lint, test, dependencies
+            and that the licenses of the crates can be listed
     flaky [<runs>] [-- <cargo test args>...]
             Run the tests <runs> times, 10 unless given, with the cargo
             test args, --workspace unless given, and tell which tests
@@ -49,7 +57,8 @@ Tasks:
             which sees the workspace at /src. --behind opens the window
             behind the other apps' windows, without the keyboard's focus
             and, on macOS, without a Dock icon
-    setup   Install the pinned development tools that `ci` needs
+    setup   Install the pinned development tools that `ci`, `bundle` and
+            `install` need
     help    Show this message
 ";
 
@@ -96,6 +105,10 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     cmd!(sh, "cargo deny check")
         .run()
         .context("cargo-deny failed; if it is not installed, run `cargo xtask setup`")?;
+    // Here, so that a dependency whose license cannot be listed fails the
+    // checks, not the next release.
+    let licenses = sh.create_temp_dir()?;
+    licenses::generate_crates(sh, &workspace_root(), &licenses.path().join("crates.txt"))?;
     Ok(())
 }
 
@@ -109,9 +122,14 @@ fn workspace_root() -> PathBuf {
 /// Installs each tool in `TOOLS`. Cargo skips a tool whose pinned version is
 /// already installed.
 fn setup(sh: &Shell) -> anyhow::Result<()> {
-    for (name, version) in TOOLS {
+    for (name, version, features) in TOOLS {
         let spec = format!("{name}@{version}");
-        cmd!(sh, "cargo install --locked {spec}").run()?;
+        let features = if features.is_empty() {
+            Vec::new()
+        } else {
+            Vec::from(["--features".to_owned(), features.join(",")])
+        };
+        cmd!(sh, "cargo install --locked {spec} {features...}").run()?;
     }
     Ok(())
 }
@@ -162,7 +180,7 @@ fn bundle(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
         [flag] if flag == "--release" => true,
         _ => bail!("usage: cargo xtask bundle [--release]"),
     };
-    let app = assemble(sh, &build(sh, release)?)?;
+    let app = assemble(sh, &build(sh, release)?, Purpose::HandOn)?;
     println!(
         "Run Cox as {}",
         app.join("Contents/MacOS").join(APP).display()
@@ -170,9 +188,20 @@ fn bundle(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What an app is assembled for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// To hand on, as a release or an installed Cox: it carries the
+    /// licenses of what it holds.
+    HandOn,
+    /// To run where it was built. It carries no licenses: listing the
+    /// crates' takes most of a minute.
+    Run,
+}
+
 /// Lays out `Cox.app` next to the executables of `build`, and answers
 /// where it is.
-fn assemble(sh: &Shell, build: &Build) -> anyhow::Result<PathBuf> {
+fn assemble(sh: &Shell, build: &Build, purpose: Purpose) -> anyhow::Result<PathBuf> {
     let app = build
         .cox
         .parent()
@@ -193,6 +222,14 @@ fn assemble(sh: &Shell, build: &Build) -> anyhow::Result<PathBuf> {
         contents.join("Resources").join(format!("{APP}.icns")),
         icns(ICON)?,
     )?;
+    if purpose == Purpose::HandOn {
+        licenses::put(
+            sh,
+            &workspace_root(),
+            &build.cef_dir,
+            &contents.join("Resources/licenses"),
+        )?;
+    }
 
     let framework = build.cef_dir.join(FRAMEWORK);
     // cp keeps what the framework is made of (links, modes) as it is.
@@ -279,7 +316,7 @@ fn install(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
     let home = PathBuf::from(env::var_os("HOME").context("HOME is set")?);
     let build = build(sh, true)?;
     let installed = if cfg!(target_os = "macos") {
-        let app = assemble(sh, &build)?;
+        let app = assemble(sh, &build, Purpose::HandOn)?;
         let applications = home.join("Applications");
         sh.create_dir(&applications)?;
         let installed = applications.join(format!("{APP}.app"));
@@ -453,7 +490,9 @@ fn run(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
         agent[0] = debug.join("cox-fake-agent").display().to_string();
     }
     let cox = if cfg!(target_os = "macos") {
-        assemble(sh, &build)?.join("Contents/MacOS").join(APP)
+        assemble(sh, &build, Purpose::Run)?
+            .join("Contents/MacOS")
+            .join(APP)
     } else {
         build.cox.clone()
     };

@@ -153,3 +153,6 @@ on Cox itself.
 ## License
 
 [MIT](LICENSE)
+
+Cox.app holds CEF, with Chromium, and the Rust crates Cox is built from.
+It carries their licenses in `Contents/Resources/licenses`.
