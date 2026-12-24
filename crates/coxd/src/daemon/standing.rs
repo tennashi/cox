@@ -352,6 +352,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         // anything to its agent, and what is done to no chat.
         ToDaemon::Shown { .. }
         | ToDaemon::Watch { .. }
+        | ToDaemon::TakeBack { .. }
         | ToDaemon::Stop { .. }
         | ToDaemon::Resolve { .. }
         | ToDaemon::Archive { .. }
@@ -547,6 +548,7 @@ pub(super) fn directly<'a>(
         // What changes nothing of how a chat's work stands.
         ToDaemon::Shown { .. }
         | ToDaemon::Watch { .. }
+        | ToDaemon::TakeBack { .. }
         | ToDaemon::Rename { .. }
         | ToDaemon::Set { .. }
         | ToDaemon::SwitchAgent { .. }
@@ -1946,6 +1948,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Submit { .. }
         | ToDaemon::Choose { .. }
         | ToDaemon::AnswerQuestion { .. }
+        | ToDaemon::TakeBack { .. }
         | ToDaemon::Stop { .. }
         | ToDaemon::AnswerKeep { .. }
         | ToDaemon::Set { .. }
@@ -3132,7 +3135,7 @@ mod tests {
             }),
             ..slot(key, name, project)
         };
-        let chats = [
+        let chats = vec![
             did(1, "Cart", 1, 60, Did::Stopped),
             did(
                 2,
