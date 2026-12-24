@@ -140,6 +140,7 @@ impl ChatView {
     /// handed with it and the step they wrote it on.
     fn render_said(&self, at: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
         let entries = self.conversation.entries();
+        let first = at.start;
         let said = at.filter_map(|index| match entries.get(index)? {
             // A line of what the human handed alone: what they handed,
             // after it, is the line.
@@ -153,12 +154,20 @@ impl ChatView {
             ),
             _ => Some(self.render_between(index, cx)),
         });
+        // Every line among the entries was given the agent: one it was
+        // not waits under the conversation (see [`super::unread`]).
+        let read = div()
+            .debug_selector(move || format!("read-{first}"))
+            .text_size(px(11.))
+            .text_color(rgb(FAINT))
+            .child(super::unread::READ);
         div()
             .flex()
             .flex_col()
             .items_end()
             .gap(px(4.))
             .children(said)
+            .child(read)
             .into_any_element()
     }
 

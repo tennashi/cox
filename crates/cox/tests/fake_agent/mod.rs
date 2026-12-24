@@ -151,6 +151,9 @@ pub struct FakeAgent {
     logs_in: LogsIn,
     /// Whether it takes the pictures of a prompt whole.
     images: bool,
+    /// Whether it takes no line into a turn that runs, as an agent
+    /// without ACP's `steering`.
+    takes_no_lines: bool,
     /// The ways Cox logged in with, in order.
     logged_in: Arc<Mutex<Vec<String>>>,
     /// The sessions Cox asked to go on with, in order.
@@ -415,6 +418,14 @@ impl FakeAgent {
         }
     }
 
+    /// An agent that takes no line into a turn that runs.
+    pub fn taking_no_lines() -> Self {
+        Self {
+            takes_no_lines: true,
+            ..Self::default()
+        }
+    }
+
     /// The ways Cox logged in with, in order.
     pub fn logged_in(&self) -> Vec<String> {
         self.logged_in.lock().unwrap().clone()
@@ -432,6 +443,7 @@ impl FakeAgent {
             login,
             self.resumes,
             self.images,
+            !self.takes_no_lines,
             Arc::clone(&self.asked_to_resume),
             Arc::clone(&self.metas),
             Arc::clone(&self.sessions_opened),
@@ -582,6 +594,7 @@ async fn serve(
     login: Login,
     resumes: Resumes,
     images: bool,
+    takes_lines: bool,
     asked_to_resume: Arc<Mutex<Vec<String>>>,
     metas: Arc<Mutex<Vec<serde_json::Value>>>,
     sessions_opened: Arc<AtomicUsize>,
@@ -619,7 +632,7 @@ async fn serve(
                 let mut meta = serde_json::Map::new();
                 meta.insert(
                     "steering".to_owned(),
-                    serde_json::json!({ "supported": true }),
+                    serde_json::json!({ "supported": takes_lines }),
                 );
                 responder.respond(
                     InitializeResponse::new(request.protocol_version)
