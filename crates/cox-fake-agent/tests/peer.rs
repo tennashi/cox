@@ -23,6 +23,18 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+/// A connection to the coxd that listens on `socket`. The socket is there
+/// once coxd binds it, a moment before coxd listens on it, and is refused
+/// meanwhile.
+fn connected(socket: &Path) -> UnixStream {
+    let mut connected = None;
+    waits::until("coxd listens on its socket", || {
+        connected = UnixStream::connect(socket).ok();
+        connected.is_some()
+    });
+    connected.unwrap()
+}
+
 /// A home, on its connection to a runner.
 struct Home {
     read: BufReader<UnixStream>,
@@ -36,7 +48,7 @@ impl Home {
     /// Reaches the runner on `socket`, which greets it first, and greets
     /// it back.
     fn reach(socket: &Path) -> Self {
-        let stream = UnixStream::connect(socket).unwrap();
+        let stream = connected(socket);
         stream.set_read_timeout(Some(waits::GIVEN_UP)).unwrap();
         let mut home = Self {
             read: BufReader::new(stream.try_clone().unwrap()),
@@ -731,7 +743,7 @@ fn nothing_is_placed_outside_the_runner_s_projects() {
 #[test]
 fn a_window_s_hello_on_the_socket_of_the_homes_stops_nothing() {
     let runner = Runner::start(&scenario());
-    let mut window = UnixStream::connect(runner.homes()).unwrap();
+    let mut window = connected(&runner.homes());
     window.set_read_timeout(Some(waits::GIVEN_UP)).unwrap();
     window
         .write_all(b"{\"version\":null,\"asks\":\"stop\"}\n")
