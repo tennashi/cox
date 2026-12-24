@@ -1,6 +1,7 @@
-//! The stage: where the human and the agents of the chats that work in one
-//! folder, as a project's, work together, beside the conversation of the
-//! chat shown. It holds tabs, each showing a page of
+//! The stage: where the human and the agents of the chats of one project,
+//! whichever checkout of it each works in, or of a folder a chat works in
+//! apart from one, as a sketch's, work together, beside the conversation
+//! of the chat shown. It holds tabs, each showing a page of
 //! the browser (see [`crate::stage::page`]), a Markdown file (see
 //! [`crate::stage::document`]), a file as it is written, such as code (see
 //! [`crate::stage::code`]), with the project's files as a tree beside it
@@ -22,31 +23,37 @@
 //! same way on the tab of a file shown, in place of what it showed, or on
 //! a tab of its own with Command held, or Control off macOS.
 //!
-//! Each tab is the human's, as every tab they open is, or of one of the
-//! chats, as every tab its agent opens is, or one the human handed to it
-//! (see [`owners`]). The stage tells each chat's relay of every page on
-//! it, the human's and the other chats' too, so that its agent sees them
-//! all and judges which are of its work; a page another chat's agent is
-//! at work on, the agent reads but does not act on. An agent's command
-//! gets the tab of its own last one that ended. When an agent shows the
-//! human a file, what changed or the map, or runs a command that asks them
-//! what it needs, as a login, the stage shows that tab, if the agent's
-//! chat is the one shown, or else opens the tab behind the one shown. What
-//! an agent does for itself, as the pages it drives through its relay, the
-//! commands it runs, and the Mac windows and Android devices it uses, stays
-//! behind the tab shown, whichever chat is shown, and takes no keyboard:
-//! the human looks at it when they choose to (see [`acting`]). The tabs of
-//! the chats not shown are drawn dimmer.
+//! Each tab is in a group (see [`groups`]): the project's, as every page
+//! the human opens is, or one of the chats', as every tab its agent
+//! opens is, the files and terminals the human opens while the chat is
+//! shown, or a tab the human handed to it (see [`owners`]). So the pages
+//! that stay open for the project, and the files and terminals of several
+//! chats, each in its own checkout, are side by side on one stage, and
+//! showing another chat changes neither the tab shown nor the order of
+//! the tabs (see [`column`]). The stage tells each chat's relay of every
+//! page on it, the project's and the other chats' too, so that its agent
+//! sees them all and judges which are of its work; a page another chat's
+//! agent is at work on, the agent reads but does not act on. An agent's
+//! command gets the tab of its own last one that ended. When an agent
+//! shows the human a file, what changed or the map, or runs a command
+//! that asks them what it needs, as a login, the stage shows that tab, if
+//! the agent's chat is the one shown, or else opens the tab behind the
+//! one shown. What an agent does for itself, as the pages it drives
+//! through its relay, the commands it runs, and the Mac windows and
+//! Android devices it uses, stays behind the tab shown, whichever chat is
+//! shown, and takes no keyboard: the human looks at it when they choose
+//! to (see [`acting`]).
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look
 //! at; its terminals are not started again. Once the human sends to a
 //! chat again, its agent works on its own pages.
 //!
-//! - [`tab`] is a tab, and what it shows, whichever kind it is, [`owners`]
-//!   whose it is, and [`bar`] the bar of the tabs, which keeps the views
-//!   of the project, its files, what changed and the plugins' pages,
-//!   apart from the rest.
+//! - [`tab`] is a tab, and what it shows, whichever kind it is, [`groups`]
+//!   and [`owners`] whose it is, [`column`] the column that lists the
+//!   tabs by their groups, and [`bar`] the bar of the tabs, which keeps
+//!   the views of the project, what changed and the plugins' pages, apart
+//!   from the rest.
 //! - [`links`] is what opens on a tab, and which: a link, a file, or a
 //!   file chosen on the tree of the project's files.
 //! - [`asked`] is what the agent asks of the stage, through the relay and
@@ -549,12 +556,14 @@ impl Stage {
 
     /// The chat `chat` is shown, of those that work on the stage: the
     /// files and terminals the human opens are its from now on. The tab
-    /// shown stays, and so does every tab's place.
+    /// shown stays, and so does every tab's place; the column brings the
+    /// chat's group into sight when it is out of it.
     pub fn showing(&mut self, chat: u64, cx: &mut Context<Self>) {
         if self.showing == Some(chat) {
             return;
         }
         self.showing = Some(chat);
+        self.strip.reveal(groups::Group::Chat(chat));
         cx.notify();
     }
 

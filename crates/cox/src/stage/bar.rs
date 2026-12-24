@@ -17,11 +17,11 @@ use gpui::{
     deferred, div, prelude::*, px, rgb,
 };
 
-use super::Stage;
 use super::code::Code;
 use super::plugins::Plugin;
 use super::tab::{Tab, TabContent};
 use super::typed::{Typed, typed};
+use super::{Stage, groups};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{LineInput, Submitted};
 use crate::ui::tip;
@@ -184,16 +184,25 @@ impl Stage {
         }
     }
 
-    /// The tabs that are not views of the project, which the column
-    /// beside the stage lists, by their indexes.
-    pub(super) fn rest(&self, cx: &App) -> Vec<usize> {
+    /// The rows of the column beside the stage: the tabs that are not
+    /// views of the project, in their groups (see [`groups::rows`]).
+    pub(super) fn column_rows(&self, cx: &App) -> Vec<groups::Row> {
         let plugins = self.plugins.list();
-        self.tabs
+        let listed: Vec<(usize, Option<u64>)> = self
+            .tabs
             .iter()
             .enumerate()
             .filter(|(_, tab)| self.view_of(tab, &plugins, cx).is_none())
-            .map(|(index, _)| index)
-            .collect()
+            .map(|(index, tab)| (index, tab.owner))
+            .collect();
+        groups::rows(&listed)
+    }
+
+    /// The tabs that are not views of the project, by their indexes, in
+    /// the order the column beside the stage lists them, which Vim's keys
+    /// go along.
+    pub(super) fn rest(&self, cx: &App) -> Vec<usize> {
+        groups::listed(&self.column_rows(cx))
     }
 
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {

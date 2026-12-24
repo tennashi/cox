@@ -3,9 +3,68 @@
 //! and one of each chat, of what its agent opened and of the files and
 //! terminals the human opened while it was shown. A tab's owner (see
 //! [`super::tab::Tab::owner`]) is its group, decided here as it opens.
+//! The column beside the stage lists the groups in an order that no
+//! chat shown changes (see [`rows`]).
+
+use std::collections::BTreeMap;
 
 use super::acting::Acting;
 use super::tab::Kind;
+
+/// A group of the stage's tabs. They are listed in this order: the
+/// project's first, then the chats' by their keys, which no chat shown
+/// changes, as a chat's key is the same for as long as Cox runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Group {
+    /// What the human opened for the project.
+    Project,
+    /// The tabs of the chat of this key.
+    Chat(u64),
+}
+
+impl Group {
+    /// The group of a tab of the chat `owner`, or of none.
+    pub(super) fn of(owner: Option<u64>) -> Self {
+        owner.map_or(Self::Project, Self::Chat)
+    }
+}
+
+/// A row of the column beside the stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Row {
+    /// What heads a group's tabs.
+    Heading(Group),
+    /// The tab at this index among the stage's.
+    Tab(usize),
+}
+
+/// The rows of the column that lists `tabs`, each by its index among the
+/// stage's and the chat it is of, in the order they opened: the project's
+/// group first, headed whether it has a tab or not, then each chat's that
+/// has one, and in each its tabs in the order they opened.
+pub(super) fn rows(tabs: &[(usize, Option<u64>)]) -> Vec<Row> {
+    let mut groups: BTreeMap<Group, Vec<usize>> = BTreeMap::from([(Group::Project, Vec::new())]);
+    for &(index, owner) in tabs {
+        groups.entry(Group::of(owner)).or_default().push(index);
+    }
+    groups
+        .into_iter()
+        .flat_map(|(group, tabs)| {
+            std::iter::once(Row::Heading(group)).chain(tabs.into_iter().map(Row::Tab))
+        })
+        .collect()
+}
+
+/// The tabs `rows` list, by their indexes, in the order the column
+/// shows them.
+pub(super) fn listed(rows: &[Row]) -> Vec<usize> {
+    rows.iter()
+        .filter_map(|row| match row {
+            Row::Tab(index) => Some(*index),
+            Row::Heading(_) => None,
+        })
+        .collect()
+}
 
 /// The chat a tab that opens now is of, or none for the project's group:
 /// the chat whose agent opens it, whatever it shows; or, opened by the
@@ -69,7 +128,7 @@ pub(super) fn released(owners: &[Option<u64>], chat: u64) -> Released {
 
 #[cfg(test)]
 mod tests {
-    use super::{Released, Used, owner_of_new, released, user_of};
+    use super::{Group, Released, Row, Used, listed, owner_of_new, released, rows, user_of};
     use crate::stage::acting::Acting;
     use crate::stage::tab::Kind;
 
@@ -148,5 +207,52 @@ mod tests {
                 stays: None
             }
         );
+    }
+
+    #[test]
+    fn the_column_lists_the_project_s_tabs_first_then_each_chat_s_by_its_key() {
+        // In the order they opened: chat 9's, the project's, chat 7's.
+        let tabs = [
+            (0, Some(9)),
+            (1, None),
+            (3, Some(7)),
+            (4, Some(9)),
+            (6, None),
+        ];
+        assert_eq!(
+            rows(&tabs),
+            [
+                Row::Heading(Group::Project),
+                Row::Tab(1),
+                Row::Tab(6),
+                Row::Heading(Group::Chat(7)),
+                Row::Tab(3),
+                Row::Heading(Group::Chat(9)),
+                Row::Tab(0),
+                Row::Tab(4),
+            ]
+        );
+        assert_eq!(listed(&rows(&tabs)), [1, 6, 3, 0, 4]);
+    }
+
+    #[test]
+    fn the_project_s_group_is_headed_with_no_tab_and_a_chat_s_only_with_one() {
+        assert_eq!(rows(&[]), [Row::Heading(Group::Project)]);
+        assert_eq!(
+            rows(&[(0, Some(7))]),
+            [
+                Row::Heading(Group::Project),
+                Row::Heading(Group::Chat(7)),
+                Row::Tab(0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tab_handed_to_a_chat_moves_to_its_group_and_no_other_tab_moves() {
+        let before = rows(&[(0, None), (1, Some(7)), (2, None)]);
+        let after = rows(&[(0, None), (1, Some(7)), (2, Some(7))]);
+        assert_eq!(listed(&before), [0, 2, 1]);
+        assert_eq!(listed(&after), [0, 1, 2]);
     }
 }
