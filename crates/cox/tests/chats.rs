@@ -6873,3 +6873,92 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
         "the worktree has no stage of its own: {folders:?}"
     );
 }
+
+#[gpui::test]
+async fn a_link_to_a_chat_in_a_sketch_shows_it_on_its_project_s_stage(cx: &mut TestAppContext) {
+    let home = scratch::folder("sketch-stage-home");
+    let shop = scratch::made("sketch-stage-shop");
+    let fakes = Fakes {
+        instructions: false,
+        ..Fakes::default()
+    };
+    let asks = fakes.asks.clone();
+    let built = Made::default();
+    let stages = FakeStages {
+        made: Some(Rc::clone(&built)),
+        ..FakeStages::default()
+    };
+    let (workspace, cx) = fake_daemon::open_window(cx, home.clone(), Kept::Memory, fakes, stages);
+    settled(cx, &workspace);
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open(Some(shop.clone()), window, cx);
+    });
+    say(cx, &workspace, "hello").await;
+    let project = workspace.read_with(cx, |workspace, _| workspace.chosen());
+    let shop = workspace.read_with(cx, |workspace, _| {
+        workspace.projects()[project].folder().to_owned()
+    });
+    let (answer, made) = tokio::sync::oneshot::channel();
+    asks.borrow()[0]
+        .send(ChatRequest::OpenChat {
+            text: "try it".to_owned(),
+            title: Some("Mock".to_owned()),
+            setup: Setup::default(),
+            agent: None,
+            model: None,
+            goal: None,
+            sketch: Some(Sketch::Empty),
+            within: Box::default(),
+            brief: Box::default(),
+            answer,
+        })
+        .unwrap();
+    let sketch = made
+        .await
+        .unwrap()
+        .unwrap()
+        .folder
+        .expect("a sketch's folder");
+    cx.condition(&workspace, |workspace, _| {
+        workspace.chats(project).any(Chat::is_sketch)
+    })
+    .await;
+    let (key, kept) = workspace.read_with(cx, |workspace, _| {
+        let chat = workspace
+            .chats(project)
+            .find(|chat| chat.is_sketch())
+            .expect("the sketch is of the project");
+        (chat.key(), chat.kept().expect("the sketch's chat is kept"))
+    });
+
+    // The reply reads "echo: see the mock chat", the chat's name a link.
+    say(
+        cx,
+        &workspace,
+        &format!("see [the mock chat]({})", kept.link()),
+    )
+    .await;
+    click_the_last_link(cx);
+    cx.condition(&workspace, move |workspace, _| {
+        workspace.shown().map(Chat::key) == Some(key)
+    })
+    .await;
+
+    let view = shown(cx, &workspace);
+    wait_for_turn(cx, &view).await;
+    assert!(
+        view.read_with(cx, ChatView::stage_in_sight),
+        "the sketch's chat shows a stage"
+    );
+    let folders: Vec<PathBuf> = built
+        .borrow()
+        .iter()
+        .map(|(folder, _)| folder.clone())
+        .collect();
+    assert_eq!(
+        folders,
+        [home, shop],
+        "its project's stage, and none of its own for {}",
+        sketch.display()
+    );
+}

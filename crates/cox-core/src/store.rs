@@ -2843,11 +2843,11 @@ impl Store {
         Ok(entry.and_then(|entry| serde_json::from_str(&entry).ok()))
     }
 
-    /// The tabs of the stage of `folder`, a project's, or where a chat
-    /// works apart from one, if it has one. The stages the worktrees of
-    /// the project in `folder` had, each kept by the worktree's folder
-    /// before the project's stage held their tabs, are taken into it
-    /// first, and are gone from then on (see [`KeptTabs::absorb`]).
+    /// The tabs of the stage of `folder`, a project's, if it has one.
+    /// The stages the worktrees of the project in `folder` had, each kept
+    /// by the worktree's folder before the project's stage held their
+    /// tabs, are taken into it first, and are gone from then on (see
+    /// [`KeptTabs::absorb`]).
     ///
     /// # Errors
     ///
@@ -2887,6 +2887,44 @@ impl Store {
         )?;
         transaction.commit()?;
         Ok(Some(all))
+    }
+
+    /// Takes into the stage of the project in `project` the tabs of the
+    /// chats on the stages of `folders`, each kept by the folder a chat
+    /// of the project works in apart from it, as a sketch's, before the
+    /// project's stage held them, and forgets those stages. A tab of no
+    /// chat stays behind, as the page such a stage showed first, which
+    /// the project's stage has of its own.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read or written.
+    pub fn take_stages(&self, project: &Path, folders: &[PathBuf]) -> anyhow::Result<()> {
+        let mut apart = Vec::new();
+        for folder in folders {
+            if let Some(tabs) = self.stage_kept(folder)? {
+                apart.push((folder, tabs));
+            }
+        }
+        if apart.is_empty() {
+            return Ok(());
+        }
+        let mut all = self.stage(project)?.unwrap_or_default();
+        let transaction = self.connection.unchecked_transaction()?;
+        for (folder, tabs) in apart {
+            all.absorb(tabs.of_chats());
+            transaction.execute(
+                "DELETE FROM stages WHERE folder = ?1",
+                [folder.to_string_lossy()],
+            )?;
+        }
+        transaction.execute(
+            "INSERT INTO stages (folder, tabs) VALUES (?1, ?2)
+             ON CONFLICT (folder) DO UPDATE SET tabs = excluded.tabs",
+            params![project.to_string_lossy(), serde_json::to_string(&all)?],
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// The tabs kept as those of the stage of `folder`, if any are.

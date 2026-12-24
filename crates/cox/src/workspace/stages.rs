@@ -1,8 +1,7 @@
-//! The stages of the projects, one for each, whichever checkout of the
-//! project each of its chats works in, and of the folders of the chats
-//! that work apart from one, as a sketch's: making them, telling them how
-//! the chats stand, and carrying out what the daemon asks of them for the
-//! chats' agents.
+//! The stages of the projects, one for each, wherever each of its chats
+//! works, in a checkout of the project or apart from it, as in a sketch:
+//! making them, telling them how the chats stand, and carrying out what
+//! the daemon asks of them for the chats' agents.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -75,9 +74,9 @@ impl Workspace {
     }
 
     /// Gives each chat whose stage is not the one it is on now that one,
-    /// as a chat that goes on in a sketch, and tells each stage where its
-    /// chats work now: as Cox took away the worktree a chat works in, its
-    /// project's folder, and as Cox made it again, the worktree.
+    /// as a chat that moved to another project, and tells each stage where
+    /// its chats work now: as Cox took away the worktree a chat works in,
+    /// its project's folder, and as Cox made it again, the worktree.
     pub(super) fn restage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let works: Vec<(gpui::Entity<Stage>, u64, PathBuf)> = self
             .staged

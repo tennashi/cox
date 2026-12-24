@@ -336,18 +336,38 @@ fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window
     assert_eq!(within.folder, folder.path());
     assert_eq!(within.tabs, staged.tabs);
 
-    // A chat that works apart from the project, as in a sketch, has
-    // that folder's stage, which has no tab yet; the project's is its
-    // own folder's.
+    // A chat that works apart from the project, as in a sketch, is on
+    // the project's stage too, which takes in the chat's tabs that the
+    // stage of that folder kept before, and not the tabs of no chat.
     daemon.slot_mut(key).unwrap().setup = Some(Setup {
         folder: Some(sketch.to_path_buf()),
         ..Setup::default()
     });
+    daemon.act(ToDaemon::Tabs {
+        folder: sketch.to_path_buf(),
+        tabs: KeptTabs {
+            tabs: vec![terminal("first"), terminal("mock")],
+            shown: 1,
+            owners: vec![None, Some(key)],
+            ids: serde_json::from_str("[1, 2]").unwrap(),
+            given: None,
+        },
+    });
     let apart = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
-    assert_eq!(apart.folder, sketch.path());
-    assert_eq!(apart.tabs, KeptTabs::default());
-    let own = stage_told(&mut daemon, WhoseFolder::Project(project)).unwrap();
-    assert_eq!(own.tabs, staged.tabs);
+    assert_eq!(apart.folder, folder.path());
+    assert_eq!(
+        apart.tabs.tabs,
+        [terminal("zsh"), terminal("top"), terminal("mock")]
+    );
+    assert_eq!(
+        apart.tabs.owners,
+        [Some(chat.number()), None, Some(chat.number())]
+    );
+    assert_eq!(apart.tabs.shown, 1, "the tab shown stays");
+    for of in [WhoseFolder::Project(project), WhoseFolder::Chat(key)] {
+        let again = stage_told(&mut daemon, of).unwrap();
+        assert_eq!(again, apart, "taken in once");
+    }
 
     assert_eq!(stage_told(&mut daemon, WhoseFolder::Chat(key + 1)), None);
 }

@@ -1150,13 +1150,11 @@ impl Workspace {
         })
     }
 
-    /// The folder of the stage `chat` is on: its project's, whichever
-    /// checkout of the project it works in, or the folder it works in
-    /// apart from the project, as a sketch's (see
-    /// [`coxd::worktrees::staged_in`]).
+    /// The folder of the stage `chat` is on: its project's, wherever it
+    /// works, in a checkout of the project or apart from it, as in a
+    /// sketch.
     fn stage_folder_of(&self, chat: &Chat) -> PathBuf {
-        let project = &self.projects[chat.project].folder;
-        coxd::worktrees::staged_in(&self.cwd_of(chat), project).to_owned()
+        self.projects[chat.project].folder.clone()
     }
 
     /// Where `chat` works, as its view shows it: the folder of its sketch
