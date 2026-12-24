@@ -8,14 +8,21 @@
 //! A picture for an agent is kept by [`keep_picture`] alone, which makes
 //! it one an agent takes: what formats and sizes those are is said here
 //! and nowhere else.
+//!
+//! A copy is named by the entry that shows it, in the store of the chats.
+//! Once nothing names it, as when the human deleted the project it was
+//! shown in, coxd takes it away as it starts (see [`sweep`]).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use cox_core::entry::{MediaKind, Picture, PictureFormat};
+use cox_core::store::Store;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use sha2::{Digest as _, Sha256};
 
@@ -61,6 +68,15 @@ const SHORTEST_EDGE: u32 = 256;
 
 /// The most memory reading a picture takes, in bytes.
 const MOST_READING: u64 = 512 * 1024 * 1024;
+
+/// How many characters name a copy, before its extension: the start of
+/// the SHA-256 of what it holds, in hex.
+const NAME: usize = 32;
+
+/// How long a copy that nothing names stays, since it was last kept: a
+/// picture the human handed stays unnamed until they send the line it
+/// goes with.
+const UNNAMED_FOR: Duration = Duration::from_hours(30 * 24);
 
 /// Why bytes were not kept as a picture for an agent, in words for the
 /// human.
@@ -350,6 +366,9 @@ fn write_once(folder: &Path, file: &str, bytes: &[u8]) -> Result<PathBuf, String
     std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     let copy = folder.join(file);
     if copy.exists() {
+        // Kept anew, for [`sweep`], which may find nothing that names it
+        // yet.
+        let _ = std::fs::File::open(&copy).and_then(|kept| kept.set_modified(SystemTime::now()));
         return Ok(copy);
     }
     let partial = folder.join(format!(
@@ -371,7 +390,7 @@ fn write_once(folder: &Path, file: &str, bytes: &[u8]) -> Result<PathBuf, String
 #[must_use]
 pub fn kept(file: &str) -> Option<(PathBuf, &'static str)> {
     let (name, extension) = file.split_once('.')?;
-    let well_named = name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let well_named = name.len() == NAME && name.bytes().all(|byte| byte.is_ascii_hexdigit());
     let mime = KINDS
         .iter()
         .find(|(known, _, _)| *known == extension)
@@ -386,6 +405,109 @@ pub fn kept(file: &str) -> Option<(PathBuf, &'static str)> {
         return None;
     }
     Some((storage::path(Kept::Media)?.join(file), mime))
+}
+
+/// Takes away the copies that nothing names any more, on a thread of its
+/// own, as coxd starts: those kept longer ago than [`UNNAMED_FOR`] whose
+/// names are nowhere in the store of the chats, nor in the files of
+/// Cox's state beside it.
+pub fn sweep() {
+    let (Some(folder), Some(store)) = (storage::path(Kept::Media), storage::path(Kept::Chats))
+    else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("coxd's media".to_owned())
+        .spawn(move || sweep_in(&folder, &store, SystemTime::now()));
+    if let Err(error) = spawned {
+        tracing::warn!("the copies nothing shows any more stay: {error}");
+    }
+}
+
+/// Takes away the copies in `folder` that were kept longer than
+/// [`UNNAMED_FOR`] before `now`, and that neither `store` nor a JSON file
+/// beside it names. None goes unless all of them were read.
+fn sweep_in(folder: &Path, store: &Path, now: SystemTime) {
+    let mut unnamed = kept_before(folder, now.checked_sub(UNNAMED_FOR).unwrap_or(now));
+    if unnamed.is_empty() {
+        return;
+    }
+    let mut read = |text: &[u8]| {
+        // A name is as long a run of hex digits as [`NAME`], and a longer
+        // run may hold one.
+        for run in text
+            .split(|byte| !byte.is_ascii_hexdigit())
+            .filter(|run| run.len() >= NAME)
+        {
+            for written in run.windows(NAME) {
+                let mut name = [0; NAME];
+                name.copy_from_slice(written);
+                name.make_ascii_lowercase();
+                unnamed.remove(&name);
+            }
+        }
+    };
+    if let Err(error) = Store::every_text(store, &mut read) {
+        tracing::warn!("the copies nothing shows any more stay: {error:#}");
+        return;
+    }
+    let beside = store
+        .parent()
+        .and_then(|state| std::fs::read_dir(state).ok());
+    for file in beside.into_iter().flatten().filter_map(Result::ok) {
+        let file = file.path();
+        if file.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        match std::fs::read(&file) {
+            Ok(text) => read(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(
+                    "the copies nothing shows any more stay: {}: {error}",
+                    file.display()
+                );
+                return;
+            }
+        }
+    }
+    let (mut gone, mut held) = (0_u64, 0);
+    for copy in unnamed.into_values() {
+        let holds = std::fs::metadata(&copy).map_or(0, |metadata| metadata.len());
+        match std::fs::remove_file(&copy) {
+            Ok(()) => {
+                gone += 1;
+                held += holds;
+            }
+            Err(error) => tracing::warn!("{} stays: {error}", copy.display()),
+        }
+    }
+    if gone > 0 {
+        tracing::info!(
+            "took away {gone} copies nothing shows any more, which held {} KB",
+            held >> 10
+        );
+    }
+}
+
+/// The copies in `folder` last kept before `then`, by their names without
+/// their extensions.
+fn kept_before(folder: &Path, then: SystemTime) -> HashMap<[u8; NAME], PathBuf> {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let file = entry.file_name();
+            let (name, _) = file.to_str()?.split_once('.')?;
+            let name: [u8; NAME] = name.as_bytes().try_into().ok()?;
+            let well_named = name
+                .iter()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+            let old = entry.metadata().ok()?.modified().ok()? < then;
+            (well_named && old).then(|| (name, entry.path()))
+        })
+        .collect()
 }
 
 /// The pictures and videos a command shows by printing them as Markdown
@@ -412,6 +534,88 @@ pub fn printed(output: &str) -> Vec<(Option<String>, String)> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
+
+    /// Has the copy named `file` be one last kept `ago` before now.
+    fn kept_ago(file: &str, ago: Duration) {
+        let (copy, _) = kept(file).unwrap();
+        std::fs::File::open(copy)
+            .unwrap()
+            .set_modified(SystemTime::now() - ago)
+            .unwrap();
+    }
+
+    /// A store of the chats where Cox keeps it, one of whose entries shows
+    /// the copy named `file`.
+    fn store_that_shows(file: &str) -> PathBuf {
+        let path = storage::path(Kept::Chats).unwrap();
+        let store = Store::open(&path).unwrap();
+        let chat = store.add_chat(None, "A chat").unwrap();
+        let entry = cox_core::entry::Entry::Media {
+            file: file.to_owned(),
+            kind: MediaKind::Image,
+            from: "/tmp/shot.png".to_owned(),
+            caption: None,
+            size: None,
+        };
+        store.keep_entry(chat, 0, &entry).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_copy_nothing_names_any_more_goes_once_it_was_kept_long_ago() {
+        let dir = TempDir::new();
+        storage::keep_on_this_thread(Some(dir.join("data")));
+        let long = UNNAMED_FOR + Duration::from_hours(1);
+        let shown = keep_text("shown in a chat", true, None).unwrap();
+        let in_state = keep_text("named by a file of Cox's state", true, None).unwrap();
+        let unnamed = keep_text("of a project the human deleted", true, None).unwrap();
+        let handed = keep_text("handed just now, not sent yet", true, None).unwrap();
+        for file in [&shown, &in_state, &unnamed] {
+            kept_ago(file, long);
+        }
+        let store = store_that_shows(&shown);
+        let history = storage::path(Kept::History).unwrap();
+        std::fs::write(&history, format!(r#"["cox://api/media/{in_state}"]"#)).unwrap();
+        let folder = storage::path(Kept::Media).unwrap();
+
+        sweep_in(&folder, &store, SystemTime::now());
+
+        let stays = |file: &str| kept(file).unwrap().0.is_file();
+        assert!(stays(&shown) && stays(&in_state) && stays(&handed));
+        assert!(!stays(&unnamed));
+    }
+
+    #[test]
+    fn no_copy_goes_while_the_store_of_the_chats_cannot_be_read() {
+        let dir = TempDir::new();
+        storage::keep_on_this_thread(Some(dir.join("data")));
+        let unnamed = keep_text("of a project the human deleted", true, None).unwrap();
+        kept_ago(&unnamed, UNNAMED_FOR + Duration::from_hours(1));
+        let folder = storage::path(Kept::Media).unwrap();
+
+        sweep_in(
+            &folder,
+            &storage::path(Kept::Chats).unwrap(),
+            SystemTime::now(),
+        );
+
+        assert!(kept(&unnamed).unwrap().0.is_file());
+    }
+
+    #[test]
+    fn a_copy_kept_again_counts_as_kept_now() {
+        let dir = TempDir::new();
+        storage::keep_on_this_thread(Some(dir.join("data")));
+        let file = keep_text("handed again", true, None).unwrap();
+        kept_ago(&file, UNNAMED_FOR + Duration::from_hours(1));
+        let store = store_that_shows("0123456789abcdef0123456789abcdef.png");
+        let folder = storage::path(Kept::Media).unwrap();
+
+        assert_eq!(keep_text("handed again", true, None).unwrap(), file);
+        sweep_in(&folder, &store, SystemTime::now());
+
+        assert!(kept(&file).unwrap().0.is_file());
+    }
 
     #[test]
     fn keeps_the_text_of_a_file_shown_as_it_was() {

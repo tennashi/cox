@@ -4,9 +4,17 @@
 //! stays out of it, and the same commit always gives the same index.
 //! The text of each file goes into the index, from the copy, for the map
 //! to be drawn from the index alone.
+//!
+//! What an indexer builds to read the code, as rust-analyzer the crates
+//! a workspace needs, it keeps from one index to the next, for every
+//! repository alike, in `cache/index-builds` where Cox keeps what lasts.
+//! Nothing there is ever taken away by the indexer, so Cox takes all of
+//! it away once it holds too much (see [`trim_built`]), and the indexer
+//! builds what the next index needs again.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cox_editor::map::generate::Sources as _;
@@ -19,6 +27,13 @@ use crate::process::Stop;
 /// How long an indexer has, past which it is stopped, and the index
 /// fails.
 const DEADLINE: Duration = Duration::from_mins(30);
+
+/// The most what an indexer builds may hold from one index to the next.
+pub const MOST_BUILT: u64 = 4 << 30;
+
+/// What a folder of what an indexer built is named with once it is to
+/// go, after the indexer's name.
+const GONE: &str = ".gone-";
 
 /// How many of the last lines an indexer wrote say why it failed.
 const LAST_LINES: usize = 12;
@@ -204,8 +219,7 @@ fn indexed(
     let out = work.join("index.scip");
     let config = work.join("config.json");
     if let Some(text) = &indexer.config {
-        let built = crate::storage::path(crate::storage::Kept::IndexBuilds)
-            .map_or_else(|| work.join("built"), |builds| builds.join(&indexer.name));
+        let built = built(indexer).unwrap_or_else(|| work.join("built"));
         let built = serde_json::to_string(&built.to_string_lossy()).unwrap_or_default();
         let text = text.replace("{built}", built.trim_matches('"'));
         std::fs::write(&config, text).map_err(|error| format!("{}: {error}", config.display()))?;
@@ -267,6 +281,72 @@ fn indexed(
     Ok(index)
 }
 
+/// Where `indexer` keeps what it builds from one index to the next, if
+/// it keeps any.
+#[must_use]
+pub fn built(indexer: &Indexer) -> Option<PathBuf> {
+    indexer
+        .config
+        .as_ref()
+        .filter(|config| config.contains("{built}"))?;
+    Some(crate::storage::path(crate::storage::Kept::IndexBuilds)?.join(&indexer.name))
+}
+
+/// Takes away what an indexer built in `built`, once it takes more than
+/// `most` bytes on disk, and what a Cox that ended while it took such a
+/// folder away left of it.
+///
+/// An indexer that runs meanwhile would lose what it builds, so `alone`
+/// answers `None` when one does, and otherwise what keeps another from
+/// starting until `built` is out of its way.
+pub fn trim_built<Alone>(built: &Path, most: u64, alone: impl FnOnce() -> Option<Alone>) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (Some(folder), Some(name)) = (built.parent(), built.file_name()) else {
+        return;
+    };
+    let mut gone = name.to_owned();
+    gone.push(GONE);
+    let left: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(gone.as_encoded_bytes())
+        })
+        .map(|entry| entry.path())
+        .collect();
+    for left in left {
+        let _ = std::fs::remove_dir_all(left);
+    }
+    let holds = crate::storage::size_on_disk(built);
+    if holds <= most {
+        return;
+    }
+    gone.push(format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let gone = folder.join(gone);
+    let moved = {
+        let Some(_alone) = alone() else {
+            return;
+        };
+        std::fs::rename(built, &gone)
+    };
+    match moved.and_then(|()| std::fs::remove_dir_all(&gone)) {
+        Ok(()) => tracing::info!(
+            "took away {}, which held {} MB",
+            built.display(),
+            holds >> 20
+        ),
+        Err(error) => tracing::warn!("{} stays: {error}", built.display()),
+    }
+}
+
 /// The last lines a program wrote on its standard error, or else on its
 /// standard output.
 fn last_lines(stderr: &[u8], stdout: &[u8]) -> String {
@@ -278,4 +358,57 @@ fn last_lines(stderr: &[u8], stdout: &[u8]) -> String {
     let said = String::from_utf8_lossy(said);
     let lines: Vec<&str> = said.trim_end().lines().collect();
     lines[lines.len().saturating_sub(LAST_LINES)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    /// A folder of what an indexer built, which holds `bytes`.
+    fn built_with(dir: &TempDir, bytes: usize) -> PathBuf {
+        let built = dir.join("builds").join("fake");
+        std::fs::create_dir_all(built.join("debug")).unwrap();
+        std::fs::write(built.join("debug").join("lib.rlib"), vec![b'x'; bytes]).unwrap();
+        built
+    }
+
+    #[test]
+    fn what_an_indexer_built_goes_once_it_holds_too_much() {
+        let dir = TempDir::new();
+        let built = built_with(&dir, 200_000);
+
+        trim_built(&built, 1_000_000, || Some(()));
+        assert!(built.join("debug").join("lib.rlib").is_file(), "it fits");
+
+        trim_built(&built, 100_000, || Some(()));
+        assert!(!built.exists());
+        let left: Vec<_> = std::fs::read_dir(dir.join("builds")).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn what_an_indexer_built_stays_while_another_index_is_made_with_it() {
+        let dir = TempDir::new();
+        let built = built_with(&dir, 200_000);
+
+        trim_built(&built, 100_000, || None::<()>);
+
+        assert!(built.join("debug").join("lib.rlib").is_file());
+    }
+
+    #[test]
+    fn what_a_cox_that_ended_left_half_taken_away_goes() {
+        let dir = TempDir::new();
+        let built = built_with(&dir, 10);
+        let left = dir.join("builds").join("fake.gone-1-0");
+        let other = dir.join("builds").join("faker");
+        std::fs::create_dir_all(left.join("debug")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        trim_built(&built, 1_000_000, || None::<()>);
+
+        assert!(!left.exists());
+        assert!(built.exists() && other.exists());
+    }
 }

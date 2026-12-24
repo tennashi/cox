@@ -858,7 +858,14 @@ impl Maps {
             &command,
             &work,
             stop,
-        )?;
+        );
+        if let Some(built) = index::built(indexer) {
+            index::trim_built(&built, index::MOST_BUILT, || {
+                let jobs = self.jobs();
+                (!jobs.others_run(&indexer.name, job)).then_some(jobs)
+            });
+        }
+        let index = index?;
         if stop.stopped() {
             return Err(format!("{} was stopped", indexer.name));
         }

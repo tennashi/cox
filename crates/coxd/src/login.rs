@@ -9,23 +9,30 @@
 //! shell the human types in has it, and takes it in, as Zed and VS Code
 //! do, giving the shell a few seconds, since the human waits on the window.
 //!
-//! coxd, which launchd starts as the human logs in, while the Mac is busy
-//! and a shell may take a while, starts again from the login shell instead
-//! (see [`start_from_login_shell`]), as a launchd service wrapped in a
-//! shell does: it has the shell's environment whenever the shell is done,
-//! however long that takes.
+//! coxd asks the same when launchd started it, as the human logs in, or
+//! when a window that could not take the shell's environment in did (see
+//! [`take_in_for_coxd`]). At login the Mac is busy and no one waits, so
+//! the shell has longer. A shell that never ends, as one whose profile
+//! waits on the network, is stopped once its time is up, and Cox goes on
+//! with launchd's environment and says so in its log, rather than wait on
+//! the shell for good.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use crate::process::run_with_deadline;
 
-/// How long the shell has to start and say its environment.
+/// How long the shell has to start and say its environment, while the
+/// human waits on the window: on the window itself, or on the coxd it
+/// started, which it gives ten seconds.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long the shell has for the coxd launchd started as the human
+/// logged in, which no one waits on.
+const PATIENCE_AT_LOGIN: Duration = Duration::from_mins(1);
 
 /// What the shell writes ahead of its environment, to tell it from what
 /// its profile writes.
@@ -33,11 +40,11 @@ const MARK: &str = "__cox_environment__";
 
 /// Set for a login shell Cox reads, so that a profile can tell, as with
 /// VS Code's `VSCODE_RESOLVING_ENVIRONMENT`, and skip what only a terminal
-/// needs. coxd started from the shell finds it set, and takes it away.
-pub const RESOLVING: &str = "COX_RESOLVING_ENVIRONMENT";
+/// needs.
+const RESOLVING: &str = "COX_RESOLVING_ENVIRONMENT";
 
 /// Set by a window that could not take in the shell's environment, so
-/// that the coxd it starts starts from the login shell.
+/// that the coxd it starts asks the shell again.
 const LAUNCHDS: &str = "COX_ENVIRONMENT_IS_LAUNCHDS";
 
 /// The variables the shell sets of itself, which say nothing of Cox, and
@@ -66,8 +73,7 @@ pub fn take_in() -> Taken {
     if !opened_by_the_system() {
         return Taken::NotNeeded;
     }
-    let shell = shell();
-    let taken = take_in_from(&shell);
+    let taken = take_in_from(&shell(), PATIENCE);
     if matches!(taken, Taken::Failed(_)) {
         // SAFETY: as below, before any thread of Cox's starts.
         unsafe { std::env::set_var(LAUNCHDS, "1") };
@@ -75,83 +81,32 @@ pub fn take_in() -> Taken {
     taken
 }
 
-/// What came of starting coxd from the login shell, for the log.
-#[derive(Debug)]
-pub enum Started {
-    /// coxd has the environment it was started with: a terminal's, or a
-    /// window's that took in the shell's.
-    AsItIs,
-    /// coxd was started again from the login shell, and has its
-    /// environment.
-    FromShell,
-    /// coxd could not be started from the shell, for this reason, and has
-    /// launchd's environment.
-    Failed(String),
-}
-
-/// For coxd, first, before any thread starts: when launchd started it, or
-/// a window that has launchd's environment did, starts it again, as the
-/// same process, from the human's login shell, which hands it its
-/// environment. Returns only when it is not started again.
+/// Takes in the environment of the human's login shell for coxd, when
+/// launchd started it, or a window that has launchd's environment did.
+///
+/// It sets the process's environment, so it has to run first, before any
+/// other thread starts.
 #[must_use]
-pub fn start_from_login_shell() -> Started {
-    if std::env::var_os(RESOLVING).is_some() {
-        // SAFETY: coxd has no other thread yet.
-        unsafe {
-            std::env::remove_var(RESOLVING);
-            std::env::remove_var(LAUNCHDS);
-        }
-        return Started::FromShell;
-    }
+pub fn take_in_for_coxd() -> Taken {
     let launchds = std::env::var_os(LAUNCHDS).is_some();
+    // SAFETY: coxd has no other thread yet. What coxd starts is not told
+    // what its window could not do.
+    unsafe { std::env::remove_var(LAUNCHDS) };
     if !(cfg!(target_os = "macos") && (launchds || opened_by_the_system())) {
-        return Started::AsItIs;
+        return Taken::NotNeeded;
     }
-    let shell = shell();
-    let script = std::env::current_exe()
-        .map_err(|error| error.to_string())
-        .and_then(|exe| {
-            let mut words = vec![exe.into_os_string()];
-            words.extend(std::env::args_os().skip(1));
-            started_again(&words).ok_or_else(|| {
-                "its command has a quote or a backslash, which no shell quotes alike".to_owned()
-            })
-        });
-    let error = match script {
-        // `exec` returns only if the shell does not start.
-        Ok(script) => Command::new(&shell)
-            .args(["-l", "-i", "-c"])
-            .arg(script)
-            .env(RESOLVING, "1")
-            .exec()
-            .to_string(),
-        Err(error) => error,
+    let patience = if launchds {
+        PATIENCE
+    } else {
+        PATIENCE_AT_LOGIN
     };
-    Started::Failed(format!("{}: {error}", shell.display()))
+    take_in_from(&shell(), patience)
 }
 
-/// The script that has a shell run `words`, a program and its arguments,
-/// in its place: each word in single quotes, which sh, bash, zsh and fish
-/// read alike, unless a word holds a quote or a backslash, which they do
-/// not.
-fn started_again(words: &[OsString]) -> Option<String> {
-    let mut script = String::from("exec");
-    for word in words {
-        let word = word.to_str()?;
-        if word.contains(['\'', '\\']) {
-            return None;
-        }
-        script.push_str(" '");
-        script.push_str(word);
-        script.push('\'');
-    }
-    Some(script)
-}
-
-/// Takes in the environment of `shell`.
-fn take_in_from(shell: &std::path::Path) -> Taken {
+/// Takes in the environment of `shell`, which has `patience` to say it.
+fn take_in_from(shell: &Path, patience: Duration) -> Taken {
     let shell = shell.to_owned();
-    match environment_of(&shell) {
+    match environment_of(&shell, patience) {
         Ok(environment) => {
             let count = environment.len();
             for (name, value) in environment {
@@ -194,22 +149,25 @@ fn shell() -> PathBuf {
 
 /// The environment `shell` has as a login shell, and an interactive one,
 /// which reads the profiles the human's terminal does, without the
-/// variables it sets of itself.
-fn environment_of(shell: &std::path::Path) -> Result<Vec<(OsString, OsString)>, String> {
-    // Its threads touch no environment, and a shell that never ends does
-    // not keep Cox from opening.
+/// variables it sets of itself. A shell that does not say it within
+/// `patience` is stopped, with all it started.
+fn environment_of(shell: &Path, patience: Duration) -> Result<Vec<(OsString, OsString)>, String> {
+    // Its threads touch no environment.
     let output = run_with_deadline(
         Command::new(shell)
             .args(["-l", "-i", "-c"])
             .arg(format!("printf '\\0{MARK}\\0'; exec /usr/bin/env -0"))
             .env(RESOLVING, "1"),
         None,
-        PATIENCE,
+        patience,
         |_| {},
     )
     .map_err(|error| error.to_string())?;
     let Some(status) = output.status else {
-        return Err(format!("it said nothing in {} seconds", PATIENCE.as_secs()));
+        return Err(format!(
+            "it said nothing in {} seconds, and was stopped",
+            patience.as_secs()
+        ));
     };
     if !status.success() {
         return Err(format!("it ended with {status}"));
@@ -261,30 +219,33 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_runs_the_words_it_is_started_again_with() {
-        let words: Vec<OsString> = ["/bin/echo", "a b", "--data", "/tmp/my data"]
-            .map(OsString::from)
-            .to_vec();
-        let script = started_again(&words).unwrap();
-        for shell in ["/bin/sh", "/bin/zsh", "/bin/bash"] {
-            if !std::path::Path::new(shell).exists() {
-                continue;
-            }
-            let output = Command::new(shell).arg("-c").arg(&script).output().unwrap();
-            assert_eq!(output.stdout, b"a b --data /tmp/my data\n", "{shell}");
-        }
-    }
-
-    #[test]
-    fn words_no_shell_quotes_alike_are_not_started_again() {
-        assert_eq!(started_again(&["/bin/echo".into(), "it's".into()]), None);
-        assert_eq!(started_again(&["/bin/echo".into(), "a\\b".into()]), None);
-    }
-
-    #[test]
     fn a_login_shell_says_its_environment() {
-        let environment = environment_of(std::path::Path::new("/bin/sh")).unwrap();
+        let environment = environment_of(Path::new("/bin/sh"), PATIENCE).unwrap();
         assert!(environment.iter().any(|(name, _)| name == "PATH"));
         assert!(environment.iter().all(|(name, _)| name != "PWD"));
+    }
+
+    #[test]
+    fn a_shell_that_never_ends_is_stopped_and_cox_goes_on_without_its_environment() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::testing::TempDir::new();
+        let shell = dir.join("shell");
+        std::fs::write(&shell, "#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 600\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let taken = take_in_from(&shell, Duration::from_millis(300));
+
+        let Taken::Failed(why) = taken else {
+            panic!("{taken:?}");
+        };
+        assert!(why.contains("it said nothing"), "{why}");
+        let pid: libc::pid_t = std::fs::read_to_string(dir.join("shell.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: signal 0 only asks whether the process is there.
+        let runs = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!runs, "the shell was left running");
     }
 }

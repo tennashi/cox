@@ -67,10 +67,13 @@ Cox keeps what lasts across runs in a data folder:
 
 | Cox | Data folder |
 | --- | --- |
-| Installed by `cargo xtask install`, macOS | `~/Library/Application Support/Cox` |
-| Installed by `cargo xtask install`, Linux | `~/.local/share/cox` |
-| Any other build, such as `target/debug/Cox.app` | `cox-data` beside it, such as `target/debug/cox-data` |
+| Installed, macOS | `~/Library/Application Support/Cox` |
+| Installed, Linux | `$XDG_DATA_HOME/cox`, by default `~/.local/share/cox` |
+| Being built, such as `target/debug/Cox.app` | `cox-data` beside it, such as `target/debug/cox-data` |
 | Started with `--data <dir>` | `<dir>` |
+
+A Cox is being built when it is a debug build, or when it is in a folder
+that Cargo builds into. Any other Cox is installed, wherever it is.
 
 You write `settings.json`, `agents.json` and `servers.json` at its top,
 or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
