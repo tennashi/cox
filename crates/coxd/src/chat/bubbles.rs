@@ -24,7 +24,9 @@ pub enum Row {
     Said { at: Range<usize> },
     /// What Cox did, `work`, which may be nothing, and what it led to,
     /// `shows`, right after it: a reply, a card, a picture. Nothing yet
-    /// while it works, or when the work ended on none.
+    /// while it works, or when the work ended on none. What the chats
+    /// Cox opened reported is the first of the work of the turn it
+    /// starts.
     Cox {
         work: Range<usize>,
         shows: Option<usize>,
@@ -32,8 +34,6 @@ pub enum Row {
         /// does.
         live: bool,
     },
-    /// What the chats Cox opened reported.
-    Reports { at: usize },
     /// A note between the messages: a wake, a line sent in the human's
     /// place, Cox's notes.
     Line { at: usize },
@@ -55,7 +55,7 @@ impl Row {
         match self {
             Self::Said { at } | Self::Quiet { at } => at.clone(),
             Self::Cox { work, shows, .. } => work.start..shows.map_or(work.end, |at| at + 1),
-            Self::Reports { at } | Self::Line { at } => *at..*at + 1,
+            Self::Line { at } => *at..*at + 1,
         }
     }
 
@@ -70,8 +70,9 @@ impl Row {
     }
 
     /// The words over what Cox shows, of the `entries` the row was read
-    /// from: `2 steps · 1 thought`, `At work` for a turn that did nothing
-    /// yet, `Details` for work that is neither, as a plan alone. None
+    /// from: `1 report · 2 steps · 1 thought`, the reports counted by the
+    /// chats that reported, `At work` for a turn that did nothing yet,
+    /// `Details` for work that is none of them, as a plan alone. None
     /// with no work behind it.
     #[must_use]
     pub fn summary(&self, entries: &[Entry]) -> Option<String> {
@@ -81,23 +82,12 @@ impl Row {
         if work.is_empty() {
             return (*live && shows.is_none()).then(|| "At work".to_owned());
         }
-        let count = |counted: fn(&Entry) -> bool| {
-            entries[work.clone()]
-                .iter()
-                .filter(|entry| counted(entry))
-                .count()
-        };
-        let told: Vec<String> = [
-            (
-                count(|entry| matches!(entry, Entry::ToolCall { .. })),
-                "step",
-            ),
-            (count(|entry| matches!(entry, Entry::Thought(_))), "thought"),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, one)| format!("{count} {one}{}", if count == 1 { "" } else { "s" }))
-        .collect();
+        let told: Vec<String> = COUNTED
+            .into_iter()
+            .map(|(one, adds)| (entries[work.clone()].iter().map(adds).sum::<usize>(), one))
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, one)| format!("{count} {one}{}", if count == 1 { "" } else { "s" }))
+            .collect();
         Some(if told.is_empty() {
             "Details".to_owned()
         } else {
@@ -105,6 +95,23 @@ impl Row {
         })
     }
 }
+
+/// How much an entry adds to what the words of a row count.
+type Adds = fn(&Entry) -> usize;
+
+/// What the words of a row count, in the order they tell it.
+const COUNTED: [(&str, Adds); 3] = [
+    ("report", |entry| match entry {
+        Entry::Reports(reports) => reports.of.len(),
+        _ => 0,
+    }),
+    ("step", |entry| {
+        usize::from(matches!(entry, Entry::ToolCall { .. }))
+    }),
+    ("thought", |entry| {
+        usize::from(matches!(entry, Entry::Thought(_)))
+    }),
+];
 
 /// What an entry is to the rows. The one place that says so of each
 /// kind: a new kind of entry does not build until it is here.
@@ -157,7 +164,8 @@ impl Part {
 /// The rows of `entries`, of which the one at `asked` waits for the
 /// human, while a turn is `running`. Work gathers until something shown
 /// arrives and takes it along; anything else leaves it a row that shows
-/// nothing.
+/// nothing. Reports start a turn, so they leave the work before them so
+/// too, and are the first of the work that gathers next.
 #[must_use]
 pub fn rows(entries: &[Entry], asked: Option<usize>, running: bool) -> Vec<Row> {
     let cox = |work: Range<usize>, shows: Option<usize>| Row::Cox {
@@ -197,7 +205,12 @@ pub fn rows(entries: &[Entry], asked: Option<usize>, running: bool) -> Vec<Row> 
                 _ => Row::Said { at: at..at + 1 },
             },
             Part::Said => Row::Said { at: at..at + 1 },
-            Part::Reports => Row::Reports { at },
+            Part::Reports => {
+                rows.extend(left);
+                work = Some(at);
+                at += 1;
+                continue;
+            }
             Part::Line => Row::Line { at },
         };
         if !matches!(row, Row::Cox { .. }) {

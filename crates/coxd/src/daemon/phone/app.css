@@ -552,7 +552,7 @@ button.pulse-chip:active { background: var(--hover); }
 .msg { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .msg > * { max-width: 100%; }
 .msg.said { align-items: flex-end; }
-.msg.between, .msg.reports { align-items: stretch; }
+.msg.between { align-items: stretch; }
 .msg > p { margin: 0; }
 .msg.between > .note, .msg.between > .cox-line { text-align: center; }
 .msg.between > .earlier { align-self: center; }
@@ -643,6 +643,10 @@ button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px 
 #details .chip { height: auto; min-height: 28px; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
 #details .chip, #details pre, #details .diff { background: var(--surface); }
 #details .chip.failed { background: var(--failed-ground); }
+/* What a chat reported tells its name and how it stands whole here too. */
+#details .report-head { flex-wrap: wrap; row-gap: 2px; }
+#details .report-head .name { flex-shrink: 1; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#details .report-head .stands { white-space: normal; overflow-wrap: anywhere; }
 
 /* The standing thread's queue: its control beside how the thread stands,
    its dot in amber while a chat in it asks, and, in such a sheet, a row

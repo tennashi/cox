@@ -2,9 +2,9 @@
 //! it: the rows [`coxd::chat::bubbles`] reads its entries as, the human's
 //! lines in bubbles at the right, what Cox shows at the left under a row
 //! of words for the work behind it, and Cox's notes between them. The
-//! work itself is drawn nowhere here: a click on its row, or on the
-//! reply under it, opens it over the conversation (see
-//! [`super::details`]).
+//! work itself, what the chats Cox opened reported among it, is drawn
+//! nowhere here: a click on its row, or on the reply under it, opens it
+//! over the conversation (see [`super::details`]).
 
 use std::ops::Range;
 
@@ -101,7 +101,6 @@ impl ChatView {
         let element = match row {
             Row::Said { at } => self.render_said(at.clone(), cx),
             Row::Cox { .. } => self.render_cox(row, cx),
-            Row::Reports { at } => self.render_between(*at, cx),
             Row::Line { at } => div()
                 .flex()
                 .justify_center()

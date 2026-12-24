@@ -1,6 +1,7 @@
 //! The details of a row of the conversation drawn as messages (see
-//! [`super::bubbles`]): the work behind what Cox shows, its steps each
-//! with what it showed, its thoughts whole and its plan, on a sheet over
+//! [`super::bubbles`]): the work behind what Cox shows, what the chats
+//! it opened reported, its steps each with what it showed, its thoughts
+//! whole and its plan, on a sheet over
 //! the conversation and its input (see [`sheet`]). The sheet lies inside
 //! the view, so that what the view is drawn over, as the stage behind
 //! the standing thread's float, stays as it is, and the conversation
@@ -206,7 +207,8 @@ impl ChatView {
     /// The entry at `index` among the details: a step as its chip, over
     /// its title whole, where the chip cut it short, and what it showed,
     /// which a click on the chip puts away; a thought whole; a plan's
-    /// steps; anything else as the timeline draws it.
+    /// steps; anything else, as what chats reported, as the timeline
+    /// draws it.
     fn render_detail(&self, index: usize, details: &Details, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.conversation.entries().get(index) else {
             return div().into_any_element();
