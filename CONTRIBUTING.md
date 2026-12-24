@@ -209,6 +209,11 @@ passkey from a phone, set `COX_CHROMIUM_LOG` to Chromium's `--vmodule`,
 such as `device_event_log_impl=1`; see
 [`chromium_log.rs`](crates/cox-browser/src/chromium_log.rs).
 
+To try out the watch that samples a window's thread when it is stuck,
+set `COX_BLOCK_WINDOW_THREAD` to a number of seconds: a build for
+debugging blocks that thread for as long, ten seconds after the window
+opens.
+
 ## Making a pull request
 
 1. Make a branch from `main`.
@@ -222,6 +227,25 @@ such as `device_event_log_impl=1`; see
    ```
 
 3. Open the pull request. It is merged with a merge commit.
+
+## Releasing
+
+1. Set `version` in `Cargo.toml`, and merge that.
+2. Push the tag `v<version>` of the merge. The
+   [Release workflow](.github/workflows/release.yml) builds and signs
+   `Cox.app`, keeps it as a draft release, points the cask in
+   `tennashi/homebrew-tap` at its zip, then publishes the release.
+
+If the run fails, run it again: it builds the app again, and puts it in
+the draft the failed run left. Once the release is published, a run
+changes nothing.
+
+A release is built with `--locked`, and with the CEF whose archive has
+the SHA-256 that [`cef.rs`](xtask/src/cef.rs) keeps, as is what
+`cargo xtask bundle --release` and `cargo xtask install` build. After a
+change of the `cef-dll-sys` version, set `VERSION` and `ARCHIVES` there.
+To build with a CEF of your own instead, name its folder in `CEF_PATH`,
+which the build then does not check.
 
 ## Commit messages
 
