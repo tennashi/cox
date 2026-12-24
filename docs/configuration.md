@@ -28,6 +28,10 @@ cox [--stage <url>] [--home <dir>] [--data <dir>] [<agent command>]
 | `--home <dir>` | Cox's home for this run, until you set the home in the settings. |
 | `--data <dir>` | Keep everything in `<dir>` instead of the usual [data folder](#the-data-folder), to run apart from what Cox kept before, or on a copy of it. |
 
+`cox [--data <dir>] --phone-link` prints the link that pairs a phone
+with the page for the phone, as the pairing code of the settings card
+does. It fails while the page is off.
+
 `cox --check` opens no window and needs no Cox running. It checks a
 trace of the project in the folder it is started in, as a test script
 or CI runs it. `cox-check` is the same check as a small program of its
@@ -146,10 +150,11 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
-`wiki`, `translation`, `vim` and `search` for you, and leaves the rest of the file
-as it is. `coxd` and the window read `telemetry` only when they start.
-`coxd` reads `phone` when it starts, and again when the window tells it
-that `phone` changed. When the page goes off, or moves to another port,
+`wiki`, `translation`, `vim`, `search` and whether `phone` is on for you,
+and leaves the rest of the file as it is. `coxd` and the window read
+`telemetry` only when they start. `coxd` reads `phone` when it starts,
+and again when you turn the **Phone** switch of the settings card, or
+when the file changes while the card is open. When the page goes off, or moves to another port,
 `coxd` closes the ports, ends what the phones follow the chats on, and
 runs `tailscale serve --https=<port> off` for each port of the tailnet
 that it had handed to the page or to the relay. It leaves what

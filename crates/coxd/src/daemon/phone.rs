@@ -337,12 +337,12 @@ pub struct Config {
     pub tailscale: bool,
 }
 
-/// What `settings.json` says of the phone, whether it turns the page on
-/// or not.
-#[derive(Debug, PartialEq, Eq)]
-struct Said {
-    on: bool,
-    config: Config,
+/// What `settings.json` says of the phone: whether it turns the page on,
+/// and how the page is served while it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub on: bool,
+    pub config: Config,
 }
 
 /// How the page is served, or none when `settings.json` does not turn it
@@ -351,7 +351,7 @@ struct Said {
 #[must_use]
 pub fn config() -> Option<Config> {
     match said() {
-        Ok(said) => said.filter(|said| said.on).map(|said| said.config),
+        Ok(said) => said.on.then_some(said.config),
         Err(why) => {
             tracing::error!("the phone's page is off: {why}");
             None
@@ -359,27 +359,46 @@ pub fn config() -> Option<Config> {
     }
 }
 
-/// What this Cox's `settings.json` says of the phone, or none when there
-/// is no such file.
-fn said() -> Result<Option<Said>, String> {
+/// What this Cox's `settings.json` says of the phone, which is nothing
+/// when there is no such file.
+///
+/// # Errors
+///
+/// Why the file cannot be read, for the human to read: the page is off
+/// then.
+pub fn said() -> Result<Said, String> {
+    let installed = storage::installed();
     let Some(file) = storage::path(Kept::Settings) else {
-        return Ok(None);
+        return Ok(unsaid(installed));
     };
     let bytes = match std::fs::read(&file) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(unsaid(installed));
+        }
         Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
     };
-    said_in(&bytes, storage::installed())
-        .map(Some)
+    said_in(&bytes, installed)
         .map_err(|why| format!("\"phone\" in {} cannot be read: {why}", file.display()))
+}
+
+/// What settings that say nothing of the phone say of it, for a Cox that
+/// is `installed` or not: off, and how it is served once on.
+fn unsaid(installed: bool) -> Said {
+    Said {
+        on: false,
+        config: Config {
+            port: PORT,
+            tailscale: installed,
+        },
+    }
 }
 
 /// How the page is served, or why it is not.
 fn served() -> anyhow::Result<Config> {
     match said().map_err(anyhow::Error::msg)? {
-        Some(Said { on: true, config }) => Ok(config),
-        _ => anyhow::bail!(
+        Said { on: true, config } => Ok(config),
+        Said { on: false, .. } => anyhow::bail!(
             "the phone's page is off: turn it on in Cox's settings, under Phone, or with \
              {{\"phone\": true}} in settings.json"
         ),
@@ -396,21 +415,14 @@ fn served() -> anyhow::Result<Config> {
 fn said_in(bytes: &[u8], installed: bool) -> Result<Said, String> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    let unsaid = Config {
-        port: PORT,
-        tailscale: installed,
-    };
     let phone = match value.get("phone") {
         None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => {
-            return Ok(Said {
-                on: false,
-                config: unsaid,
-            });
+            return Ok(unsaid(installed));
         }
         Some(serde_json::Value::Bool(true)) => {
             return Ok(Said {
                 on: true,
-                config: unsaid,
+                ..unsaid(installed)
             });
         }
         Some(serde_json::Value::Object(phone)) => phone,
@@ -828,13 +840,7 @@ pub fn left() -> Option<Stopped> {
     if !storage::installed() {
         return None;
     }
-    let before = said().ok().flatten().map_or(
-        Config {
-            port: PORT,
-            tailscale: true,
-        },
-        |said| said.config,
-    );
+    let before = said().map_or(unsaid(true).config, |said| said.config);
     before.tailscale.then(|| Stopped {
         ended: Vec::new(),
         handed: local(before.port),
@@ -3197,7 +3203,7 @@ mod tests {
         let object = r#"{"home": "~/cox", "phone": {"port": 7999, "tailscale": true}}"#;
         let ((off, on), _) = with_settings(Some(object), || {
             keep_on(false).unwrap();
-            let off = said().unwrap().unwrap();
+            let off = said().unwrap();
             keep_on(true).unwrap();
             (off, config())
         });

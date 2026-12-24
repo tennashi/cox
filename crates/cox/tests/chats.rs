@@ -735,6 +735,12 @@ async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     let (_agents, workspace, cx) = open_window(cx, home.clone());
     let file = coxd::storage::path(coxd::storage::Kept::PhoneToken).unwrap();
     let before = coxd::daemon::phone::token().unwrap();
+    // The page's own buttons show only once the page is on.
+    coxd::settings::keep(
+        "phone",
+        Some(serde_json::json!({"port": free_port(), "tailscale": false})),
+    )
+    .unwrap();
 
     click(cx, "open-settings");
     let settings = workspace.read_with(cx, |workspace, _| {
@@ -754,7 +760,7 @@ async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     settle_until(cx, |cx| described(cx).contains("every phone unpaired")).await;
 
     assert!(
-        described(cx).contains("Phone: the pairing code hidden"),
+        described(cx).contains("Phone: on, the pairing code hidden"),
         "{}",
         described(cx)
     );
@@ -765,6 +771,64 @@ async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
         0o600
+    );
+}
+
+/// A port of the Mac's own address that nothing listens on.
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+#[gpui::test]
+async fn the_settings_turn_the_phone_s_page_on_and_off(cx: &mut TestAppContext) {
+    let home = scratch::folder("phone-switch-home");
+    let (_agents, workspace, cx) = open_window(cx, home.clone());
+    let port = free_port();
+    let listens = || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+    let off = serde_json::json!({"port": port, "tailscale": false, "on": false});
+    coxd::settings::keep("phone", Some(off.clone())).unwrap();
+
+    click(cx, "open-settings");
+    let settings = workspace.read_with(cx, |workspace, _| {
+        workspace.settings().expect("the settings are open").clone()
+    });
+    let described = |cx: &mut VisualTestContext| {
+        settings.read_with(cx, |settings, cx| settings.described(cx).join("\n"))
+    };
+    let card = cx.debug_bounds("settings").expect("the settings are drawn");
+    cx.simulate_event(ScrollWheelEvent {
+        position: card.center(),
+        delta: ScrollDelta::Lines(point(0., -1000.)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    assert!(described(cx).contains("Phone: off"), "{}", described(cx));
+    assert!(!drawn(cx, "show-pairing"), "a page that is off pairs none");
+    assert!(!listens());
+
+    click(cx, "phone-on");
+    settle_until(cx, |cx| described(cx).contains("coxd made the page so")).await;
+    assert!(
+        described(cx).contains("Phone: on, the pairing code hidden; coxd made the page so"),
+        "{}",
+        described(cx)
+    );
+    assert!(listens(), "coxd serves the page on its port");
+    assert!(drawn(cx, "show-pairing"));
+
+    click(cx, "phone-off");
+    settle_until(cx, |cx| {
+        described(cx).contains("Phone: off; coxd made the page so")
+    })
+    .await;
+    // Until it does: a program another test starts just then holds the
+    // socket too, until it is the program it was started as.
+    waits::until("coxd closed the page's port", || !listens());
+    assert_eq!(
+        coxd::settings::kept("phone"),
+        Some(off),
+        "the port and the tailnet are kept for the next time it is on"
     );
 }
 

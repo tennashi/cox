@@ -12,9 +12,9 @@
 //! language servers of the code tabs (see [`servers`]),
 //! the language they read in (see [`translation`]), whether the keys
 //! work as in Vim (see [`keys`]), the engine the stage searches with
-//! (see [`search`]), and the code a phone
-//! pairs with, beside the button that unpairs every phone (see
-//! [`phone`]).
+//! (see [`search`]), and whether coxd serves the phone its page, with
+//! the code a phone pairs with, beside the button that unpairs every
+//! phone (see [`phone`]).
 //! What the screen says the human selects, copies and translates (see
 //! [`words`]).
 //! Escape, the ×, or a click beside the card closes it, keeping what
@@ -47,7 +47,7 @@ use self::keys::KeysSection;
 pub use self::mcp::Asked;
 use self::mcp::McpSection;
 use self::phone::PhoneSection;
-pub use self::phone::UnpairPhones;
+pub use self::phone::{PhoneChanged, UnpairPhones};
 use self::search::SearchSection;
 use self::servers::ServersSection;
 use self::translation::TranslationSection;
@@ -128,7 +128,7 @@ pub struct SettingsView {
     /// What has the keyboard while the human selects the words.
     focus: FocusHandle,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl SettingsView {
@@ -152,6 +152,7 @@ impl SettingsView {
                 view.keep_typed(cx);
             }),
             cx.subscribe(&phone, |_, _, UnpairPhones, cx| cx.emit(UnpairPhones)),
+            cx.subscribe(&phone, |_, _, PhoneChanged, cx| cx.emit(PhoneChanged)),
             cx.subscribe(&mcp, |_, _, Asked(ask), cx| cx.emit(Asked(ask.clone()))),
         ];
         Self {
@@ -209,6 +210,21 @@ impl SettingsView {
             .update(cx, |phone, cx| phone.unpaired(failed, cx));
     }
 
+    /// coxd made the phone's page as the settings say, as the human
+    /// turned it on or off: served, `on`, or not, with the ports of the
+    /// tailnet that hand it out no more, `unserved`, unless `failed` says
+    /// why it is not as they say.
+    pub fn phone_made(
+        &mut self,
+        on: bool,
+        unserved: Vec<u16>,
+        failed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.phone
+            .update(cx, |phone, cx| phone.made(on, unserved, failed, cx));
+    }
+
     /// Takes in how every MCP server stands, as coxd tells it.
     pub fn mcp_stands(&mut self, stands: Vec<coxd::mcp::Row>, cx: &mut Context<Self>) {
         self.mcp.update(cx, |mcp, cx| mcp.stand(stands, cx));
@@ -224,6 +240,7 @@ impl SettingsView {
         self.translation.update(cx, TranslationSection::reread);
         self.keys.update(cx, KeysSection::reread);
         self.search.update(cx, SearchSection::reread);
+        self.phone.update(cx, PhoneSection::reread);
     }
 
     /// What the screen shows past the home and the agents, a line each, for
@@ -421,6 +438,7 @@ impl SettingsView {
 impl EventEmitter<HomeChanged> for SettingsView {}
 impl EventEmitter<Dismissed> for SettingsView {}
 impl EventEmitter<UnpairPhones> for SettingsView {}
+impl EventEmitter<PhoneChanged> for SettingsView {}
 impl EventEmitter<Asked> for SettingsView {}
 
 impl Focusable for SettingsView {

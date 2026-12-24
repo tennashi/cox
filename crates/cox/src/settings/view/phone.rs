@@ -1,9 +1,17 @@
-//! The phone on the settings screen: where a phone follows the chats,
-//! and the code it pairs with, so that the human pairs one without a
-//! terminal: a phone scans the code, which opens the link that pairs it
-//! (see [`coxd::daemon::phone::pairing`]). The code holds the secret, so
-//! it shows only once the human asks for it, and goes as they hide it,
-//! or as the screen closes.
+//! The phone on the settings screen: whether coxd serves the page a
+//! phone follows the chats on, which is off until the human turns it on
+//! here, having read what that opens, and the code a phone pairs with,
+//! so that the human pairs one without a terminal: a phone scans the
+//! code, which opens the link that pairs it (see
+//! [`coxd::daemon::phone::pairing`]). The code holds the secret, so it
+//! shows only once the human asks for it, and goes as they hide it, or
+//! as the screen closes.
+//!
+//! The switch keeps the choice in `settings.json` (see
+//! [`coxd::daemon::phone::keep_on`]) and has coxd make the page as it
+//! says (see [`coxd::daemon::wire::ToDaemon::PhoneChanged`]): the section
+//! says what coxd answers, as that the tailnet serves the page no more,
+//! or why it still does.
 //!
 //! A phone lost, or a code seen by someone else, the human unpairs every
 //! phone: coxd makes the secret again, and lets in no phone paired with
@@ -16,10 +24,11 @@ use gpui::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
+use super::chip;
 use super::words::{Part, Words};
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
-use coxd::daemon::phone::{Pairing, pairing};
+use coxd::daemon::phone::{Config, Pairing, Said, keep_on, pairing, said};
 use coxd::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND};
 
 /// How wide the code is drawn, its quiet edge too.
@@ -47,8 +56,29 @@ enum Shown {
 /// The human asked to unpair every phone.
 pub struct UnpairPhones;
 
-/// The phone, to pair.
+/// `phone` in `settings.json` changed: coxd is to make the page as it
+/// says now.
+pub struct PhoneChanged;
+
+/// What became of the page as the switch was last turned.
+enum Made {
+    /// The switch was not turned since the screen opened.
+    Unasked,
+    /// coxd makes the page as the settings say.
+    Making,
+    /// coxd made it: the ports of the tailnet that `tailscale serve`
+    /// hands to the page no more.
+    Done { unserved: Vec<u16> },
+    /// The choice could not be kept, or coxd could not make the page as
+    /// the settings say: why.
+    Failed(String),
+}
+
+/// The phone, to turn on and to pair.
 pub struct PhoneSection {
+    /// What `settings.json` says of the page, or why it cannot be read.
+    said: Result<Said, String>,
+    made: Made,
     shown: Shown,
     /// Whether the link was copied, since the code showed.
     copied: bool,
@@ -62,6 +92,8 @@ impl PhoneSection {
     /// `words`.
     pub fn new(words: Words) -> Self {
         Self {
+            said: said(),
+            made: Made::Unasked,
             shown: Shown::Hidden,
             copied: false,
             unpaired: false,
@@ -69,10 +101,148 @@ impl PhoneSection {
         }
     }
 
+    /// Whether the settings turn the page on.
+    fn on(&self) -> bool {
+        self.said.as_ref().is_ok_and(|said| said.on)
+    }
+
+    /// Shows what `settings.json` says now, and has coxd make the page so
+    /// when another program turned it on or off there.
+    pub fn reread(&mut self, cx: &mut Context<Self>) {
+        let before = self.on();
+        self.said = said();
+        if self.on() != before && !matches!(self.made, Made::Making) {
+            self.asked(cx);
+        }
+        cx.notify();
+    }
+
+    /// Keeps `on`, and has coxd turn the page on or off with it.
+    fn choose(&mut self, on: bool, cx: &mut Context<Self>) {
+        if matches!(self.made, Made::Making) || (on == self.on() && self.said.is_ok()) {
+            return;
+        }
+        if let Err(error) = keep_on(on) {
+            tracing::error!("the phone's page is not kept on or off: {error:#}");
+            self.made = Made::Failed(format!("Cox cannot keep it: {error:#}"));
+            cx.notify();
+            return;
+        }
+        self.said = said();
+        self.asked(cx);
+    }
+
+    /// Has coxd make the page as the settings say now.
+    fn asked(&mut self, cx: &mut Context<Self>) {
+        self.made = Made::Making;
+        self.shown = Shown::Hidden;
+        self.copied = false;
+        cx.emit(PhoneChanged);
+        cx.notify();
+    }
+
+    /// coxd made the page as the settings say: served, `on`, or not,
+    /// with the ports of the tailnet that hand it out no more,
+    /// `unserved`, unless `failed` says why it is not as they say.
+    pub fn made(
+        &mut self,
+        on: bool,
+        unserved: Vec<u16>,
+        failed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.made, Made::Making) {
+            return;
+        }
+        self.made = match failed {
+            Some(why) if self.on() && !on => {
+                Made::Failed(format!("coxd does not serve the page: {why}"))
+            }
+            Some(why) => Made::Failed(why),
+            None => Made::Done { unserved },
+        };
+        cx.notify();
+    }
+
+    /// What the section says of the page before the human turns it on:
+    /// what on opens, and what off undoes.
+    fn disclosed(&self) -> String {
+        let Config { port, tailscale } = self.said.as_ref().map_or(
+            Config {
+                port: coxd::daemon::phone::PORT,
+                tailscale: coxd::storage::installed(),
+            },
+            |said| said.config,
+        );
+        let tailnet = if tailscale {
+            "and runs `tailscale serve --bg`, when Tailscale is there, so that the devices of \
+             your tailnet reach the page over HTTPS at this Mac's name there. Off, coxd closes \
+             the port and has `tailscale serve` hand it out no more."
+        } else if coxd::storage::installed() {
+            "and leaves Tailscale be, as `phone.tailscale` in settings.json says. Off, coxd \
+             closes the port."
+        } else {
+            "and leaves Tailscale be, as this Cox is not installed. Off, coxd closes the port."
+        };
+        format!(
+            "Follow and answer the chats from your phone. Off until you turn it on. On, coxd \
+             serves a page on 127.0.0.1:{port} of this Mac, which lets in only a phone paired \
+             with the code below, {tailnet}"
+        )
+    }
+
+    /// What the line under the switch says, and in which color.
+    fn became(&self) -> Option<(String, u32)> {
+        if let Err(why) = &self.said {
+            return Some((
+                format!("The page is off: {why}. Cox leaves the file as it is."),
+                FAILED,
+            ));
+        }
+        match &self.made {
+            Made::Unasked => None,
+            Made::Making if self.on() => Some(("Turning the page on…".to_owned(), FAINT)),
+            Made::Making => Some(("Turning the page off…".to_owned(), FAINT)),
+            Made::Failed(why) => Some((why.clone(), FAILED)),
+            Made::Done { .. } if self.on() => Some(("The page is on.".to_owned(), ACCENT)),
+            Made::Done { unserved } if unserved.is_empty() => {
+                Some(("The page is off: coxd closed its port.".to_owned(), ACCENT))
+            }
+            Made::Done { unserved } => {
+                let ports: Vec<String> = unserved.iter().map(u16::to_string).collect();
+                let ports = match ports.as_slice() {
+                    [port] => format!("port {port}"),
+                    ports => format!("ports {}", ports.join(", ")),
+                };
+                Some((
+                    format!(
+                        "The page is off: coxd closed its port, and `tailscale serve` no \
+                         longer hands {ports} of this Mac's name to it."
+                    ),
+                    ACCENT,
+                ))
+            }
+        }
+    }
+
     /// What the section shows, for `cox --inspect state`: never the
     /// secret.
     #[must_use]
     pub fn described(&self) -> String {
+        let made = match &self.made {
+            Made::Unasked => String::new(),
+            Made::Making => "; coxd makes the page so".to_owned(),
+            Made::Done { unserved } if unserved.is_empty() => "; coxd made the page so".to_owned(),
+            Made::Done { unserved } => {
+                format!("; coxd made the page so, and the tailnet no longer serves {unserved:?}")
+            }
+            Made::Failed(why) => format!("; failed — {why}"),
+        };
+        match &self.said {
+            Err(why) => return format!("Phone: off — {why}"),
+            Ok(said) if !said.on => return format!("Phone: off{made}"),
+            Ok(_) => {}
+        }
         let shown = match &self.shown {
             Shown::Hidden => "Phone: the pairing code hidden".to_owned(),
             Shown::Finding => "Phone: asking Tailscale where the page is".to_owned(),
@@ -82,6 +252,7 @@ impl PhoneSection {
             Shown::Failed(why) => format!("Phone: no pairing code — {why}"),
             Shown::Unpairing { .. } => "Phone: unpairing every phone".to_owned(),
         };
+        let shown = shown.replacen("Phone:", "Phone: on,", 1) + &made;
         if self.unpaired {
             shown + "; every phone unpaired"
         } else {
@@ -227,6 +398,7 @@ fn unpair_button(cx: &mut Context<PhoneSection>) -> impl IntoElement + use<> {
 }
 
 impl EventEmitter<UnpairPhones> for PhoneSection {}
+impl EventEmitter<PhoneChanged> for PhoneSection {}
 
 /// The code `code`, dark on light, as readers read it best, with its
 /// quiet edge, `CODE_SIZE` wide.
@@ -267,10 +439,24 @@ impl Render for PhoneSection {
             .flex_col()
             .gap_2()
             .child(words.heading("PHONE"))
-            .child(words.about(
-                "Follow the chats from your phone, through Tailscale: a phone pairs once by \
-                 scanning the code.",
-            ));
+            .child(words.about(&self.disclosed()));
+        let chips =
+            [(false, "phone-off", "Off"), (true, "phone-on", "On")].map(|(on, id, label)| {
+                chip(id.to_owned(), label.to_owned(), self.on() == on)
+                    .on_hint_click(cx.listener(move |section, _, _, cx| section.choose(on, cx)))
+            });
+        let section = section.child(div().flex().flex_wrap().gap_2().children(chips));
+        let section = match self.became() {
+            Some((told, color)) => section.child(
+                words
+                    .note(&told, color)
+                    .debug_selector(|| "phone-told".to_owned()),
+            ),
+            None => section,
+        };
+        if !self.on() || matches!(self.made, Made::Making) {
+            return section;
+        }
         let section = match &self.shown {
             Shown::Hidden => section
                 .child(
