@@ -1910,7 +1910,7 @@ fn a_subagent_s_report_stays_its_reply_once_cox_took_its_worktree_away() {
 }
 
 #[test]
-fn the_worktree_of_a_chat_done_stays_while_the_chat_has_a_page_open_on_its_project_s_stage() {
+fn the_tabs_of_a_chat_done_are_gone_from_its_stage_and_keep_no_worktree() {
     on_daemon(async {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
@@ -1919,59 +1919,55 @@ fn the_worktree_of_a_chat_done_stays_while_the_chat_has_a_page_open_on_its_proje
         let shop = home.join("shop");
         let mock = made.join("mock.html");
         std::fs::write(&mock, "<h1>Mock</h1>").unwrap();
-        let page = KeptTab::Page {
-            url: format!("file://{}", mock.display()),
-            title: "Mock".to_owned(),
+        let page = |url: String| KeptTab::Page {
+            url,
+            title: "Page".to_owned(),
         };
-        opens(&mut daemon, &shop, vec![page.clone()], Some(look));
+        let of_project = page("https://example.com/".to_owned());
+        let of_parent = KeptTab::Terminal {
+            title: "zsh".to_owned(),
+        };
+        let of_look = page(format!("file://{}", mock.display()));
+        let owners = vec![None, Some(look), Some(key), Some(look)];
+        daemon.act(ToDaemon::Tabs {
+            folder: shop.clone(),
+            tabs: KeptTabs {
+                tabs: vec![
+                    of_project.clone(),
+                    of_look.clone(),
+                    of_parent.clone(),
+                    of_look,
+                ],
+                owners,
+                shown: 3,
+                ..KeptTabs::default()
+            },
+        });
+        assert_eq!(daemon.stage_in(&shop).unwrap().tabs.len(), 4);
 
+        // No window is there to close them: the chat's agent marks it
+        // done as its turn ends.
         found_it(&mut daemon, &mut heard, &agents).await;
         assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
         tidied(&mut daemon, &mut heard).await;
 
-        assert!(mock.exists(), "the human looks at the page still");
-        assert_eq!(
-            daemon.work_folder_of(WhoseFolder::Chat(look)).as_ref(),
-            Some(&made)
-        );
-        assert_eq!(
-            daemon.stage_of(WhoseFolder::Chat(look)).as_ref(),
-            Some(&shop),
-            "on its project's stage"
-        );
+        let left = daemon.stage_in(&shop).unwrap();
+        assert_eq!(left.tabs, [of_project.clone(), of_parent]);
+        assert_eq!([left.owner(0), left.owner(1)], [None, Some(key)]);
+        assert_eq!(left.shown, 1, "the tab before the one shown, which closed");
+        assert!(!made.exists(), "a page of the chat keeps no worktree");
 
-        // A page of the project's, as one the human opened, or of
-        // another chat, keeps no worktree.
-        opens(&mut daemon, &shop, vec![page.clone()], None);
-        opens(&mut daemon, &shop, vec![page], Some(key));
-        daemon.tidy_worktrees(Instant::now(), true);
-        tidied(&mut daemon, &mut heard).await;
-        assert!(!made.exists(), "the chat's page is closed");
-    });
-}
+        // Opened again, the chat has none of them back.
+        daemon.act(ToDaemon::Resolve {
+            key: look,
+            resolved: false,
+        });
+        assert_eq!(resolved(&daemon, look), None);
+        assert_eq!(daemon.stage_in(&shop).unwrap(), left);
 
-#[test]
-fn the_worktree_of_a_chat_done_goes_with_its_page_open_once_the_human_archives_it() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
-        let page = KeptTab::Page {
-            url: "http://localhost:5173/".to_owned(),
-            title: "App".to_owned(),
-        };
-        opens(&mut daemon, &home.join("shop"), vec![page], Some(look));
-        found_it(&mut daemon, &mut heard, &agents).await;
-        assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
-        tidied(&mut daemon, &mut heard).await;
-        assert!(made.exists());
-
-        daemon.archive(look, true);
-        daemon.tidy_worktrees(Instant::now(), true);
-        tidied(&mut daemon, &mut heard).await;
-
-        assert!(!made.exists());
+        // A chat the human archives is done too.
+        daemon.archive(key, true);
+        assert_eq!(daemon.stage_in(&shop).unwrap().tabs, [of_project]);
     });
 }
 

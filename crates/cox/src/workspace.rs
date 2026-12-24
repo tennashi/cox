@@ -1017,6 +1017,7 @@ impl Workspace {
         self.sight(cx);
         self.tell_names();
         self.at_work(cx);
+        self.tell_done(window, cx);
         self.follow_commands(cx);
         self.badge(cx);
         self.follow_waits(window, cx);
@@ -2118,16 +2119,12 @@ impl Workspace {
 
     /// Takes the chat at `index` out of the list, to "Archived" at its
     /// foot. Its agent, if it runs, goes on.
-    pub fn archive(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn archive(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.renaming = None;
         if let Some(chat) = self.chats.get(index) {
-            let key = chat.key;
-            if let Some(stage) = chat.view().and_then(|view| view.read(cx).stage()) {
-                stage.update(cx, |stage, cx| stage.release(key, window, cx));
-            }
             self.tell(ToDaemon::Archive {
-                key,
+                key: chat.key,
                 archived: true,
             });
         }

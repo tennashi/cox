@@ -187,6 +187,7 @@ impl Workspace {
         self.shows_chats.push(compares);
         self.tell_names();
         self.at_work(cx);
+        self.tell_done(window, cx);
         self.open_thread_link(window, cx);
     }
 
@@ -263,6 +264,26 @@ impl Workspace {
             if let Ok(stage) = stage.view.clone().downcast::<Stage>() {
                 let working = working.clone();
                 stage.update(cx, |stage, cx| stage.set_working(working, cx));
+            }
+        }
+    }
+
+    /// Tells each stage which chats are done, marked so or archived,
+    /// however each came to be, as by the human, its agent or the chat
+    /// that opened it: a chat done has no tab on a stage, so its tabs
+    /// close.
+    pub(super) fn tell_done(&self, window: &mut Window, cx: &mut App) {
+        let done: HashSet<u64> = self
+            .chats
+            .iter()
+            .filter(|chat| chat.is_resolved())
+            .chain(&self.archived)
+            .map(|chat| chat.key)
+            .collect();
+        for (stage, _) in self.folders.values() {
+            if let Ok(stage) = stage.view.clone().downcast::<Stage>() {
+                let done = done.clone();
+                stage.update(cx, |stage, cx| stage.set_done(done, window, cx));
             }
         }
     }

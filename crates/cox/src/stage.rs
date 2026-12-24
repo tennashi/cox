@@ -248,6 +248,9 @@ pub struct Stage {
     acting: Acting,
     /// The chats whose agents are at work, taking a turn.
     working: HashSet<u64>,
+    /// The chats done, marked so or archived, which have no tab (see
+    /// [`Self::set_done`]).
+    done: HashSet<u64>,
     /// The chat whose agent last worked on each page, by the page's id,
     /// for those an agent worked on since the stage opened.
     worked_on: HashMap<String, u64>,
@@ -357,6 +360,7 @@ impl Stage {
             relays: HashMap::new(),
             acting: Acting::Human,
             working: HashSet::new(),
+            done: HashSet::new(),
             worked_on: HashMap::new(),
             showing: None,
             names: None,
@@ -614,7 +618,7 @@ impl Stage {
     /// project's group (see [`groups::owner_of_new`]). A tab of where a
     /// chat works is shown again only among the tabs of this chat.
     fn owner_for(&self, kind: Kind) -> Option<u64> {
-        groups::owner_of_new(self.acting, self.showing, kind)
+        groups::owner_of_new(self.acting, self.showing, kind, &self.done)
     }
 
     /// Does `act` for `acting`, who asked for it.
