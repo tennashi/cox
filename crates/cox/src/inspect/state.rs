@@ -354,7 +354,6 @@ fn bubbles(told: &mut String, view: &ChatView) {
                 }
                 what
             }
-            Row::Reports { .. } => "what chats reported".to_owned(),
             Row::Line { .. } => "a note between".to_owned(),
             Row::Quiet { at } if quiet.iter().any(|(run, _)| run == at) => {
                 "wakes that found nothing, opened from the ruler".to_owned()

@@ -2264,9 +2264,6 @@ const MESSAGES = {
     }
     return summary || shown ? el("div", { class: "msg cox" }, summary, shown) : null;
   },
-  reports(entries, row) {
-    return el("div", { class: "msg reports" }, reported(kindOf(entries[row.at])[1].of));
-  },
   line(entries, row) {
     const [kind, value] = kindOf(entries[row.at]);
     return between(kind === "wake" ? wakeRow(row.at, value) : entryNode(row.at, kind, value, false));
