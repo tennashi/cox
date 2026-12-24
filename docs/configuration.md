@@ -30,7 +30,9 @@ cox [--stage <url>] [--home <dir>] [--data <dir>] [<agent command>]
 
 `cox [--data <dir>] --phone-link` prints the link that pairs a phone
 with the page for the phone, as the pairing code of the settings card
-does. It fails while the page is off.
+does. It fails while the page is off. A link pairs phones until ten
+minutes after it first paired one. After that, run the command again
+for the next link.
 
 `cox --start-at-login` prints whether `coxd` starts when you log in.
 `cox --start-at-login on` turns that on, and `cox --start-at-login off`

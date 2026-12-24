@@ -187,6 +187,11 @@ it does this:
 - The page lets in only a phone that you paired, with the pairing code
   the settings show or the link `cox --phone-link` prints. A paired
   phone reads and answers your chats.
+- The link is not what keeps a phone paired. A phone that opens it gets
+  a secret of its own in a cookie, which lasts 400 days. The link stops
+  pairing phones ten minutes after it first paired one, and the
+  settings and `cox --phone-link` then give the next link. **Unpair
+  every phone** in the settings ends every cookie and the link.
 
 Turn **Phone** off to undo it: `coxd` closes the ports and runs
 `tailscale serve --https=443 off`, and does the same for the other ports
