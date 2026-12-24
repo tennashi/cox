@@ -10,7 +10,9 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use cox_git::git::{CHECKOUT_WAIT, NETWORK_WAIT};
 use coxd::settings::DIRECTORIES;
 use coxd::worktrees::{self, Worktree};
 
@@ -162,7 +164,7 @@ pub fn clone(url: &str, into: &Path) -> Result<(), String> {
         OsStr::new(url),
         into.as_os_str(),
     ];
-    run(parent, &args).map(drop)
+    run_within(parent, &args, NETWORK_WAIT).map(drop)
 }
 
 /// Makes the directory `folder` a Git repository, with no remote yet.
@@ -182,7 +184,7 @@ pub fn link(folder: &Path, url: &str) -> Result<Linked, String> {
     if run(folder, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
         return Ok(Linked::Added);
     }
-    run(folder, &["fetch", "--quiet", "origin"])?;
+    run_within(folder, &["fetch", "--quiet", "origin"], NETWORK_WAIT)?;
     // A remote with no branch yet has none to take.
     if run(folder, &["remote", "set-head", "origin", "--auto"]).is_err() {
         return Ok(Linked::Added);
@@ -192,9 +194,10 @@ pub fn link(folder: &Path, url: &str) -> Result<Linked, String> {
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
     )?;
     let branch = head.strip_prefix("origin/").unwrap_or(&head).to_owned();
-    run(
+    run_within(
         folder,
         &["checkout", "--quiet", "-B", &branch, "--track", &head],
+        CHECKOUT_WAIT,
     )?;
     Ok(Linked::CheckedOut(branch))
 }
@@ -203,13 +206,21 @@ pub fn link(folder: &Path, url: &str) -> Result<Linked, String> {
 /// printed, or why it failed, as Git says it last: the line the human
 /// reads.
 fn run(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
-    cox_git::git::run(folder, args).map_err(|said| {
-        said.lines()
-            .map(str::trim)
-            .rfind(|line| !line.is_empty())
-            .unwrap_or("Git failed, saying nothing.")
-            .to_owned()
-    })
+    cox_git::git::run(folder, args).map_err(|said| last_said(&said))
+}
+
+/// Runs Git as [`run`] does, for as long as `most`.
+fn run_within(folder: &Path, args: &[impl AsRef<OsStr>], most: Duration) -> Result<String, String> {
+    cox_git::git::run_within(folder, args, most).map_err(|said| last_said(&said))
+}
+
+/// The last line of what Git `said` of why it failed.
+fn last_said(said: &str) -> String {
+    said.lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .unwrap_or("Git failed, saying nothing.")
+        .to_owned()
 }
 
 #[cfg(test)]

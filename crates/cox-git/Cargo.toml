@@ -14,4 +14,5 @@ workspace = true
 test-support = []
 
 [dependencies]
+libc.workspace = true
 tempfile = "3.27.0"

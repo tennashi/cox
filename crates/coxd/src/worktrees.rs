@@ -285,6 +285,12 @@ fn git(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
     cox_git::git::run(folder, args)
 }
 
+/// Runs Git as [`git`] does, where it writes a checkout or takes one
+/// away.
+fn git_checkout(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
+    cox_git::git::run_within(folder, args, cox_git::git::CHECKOUT_WAIT)
+}
+
 /// `path` as the file system resolves it, or as it is when it is not
 /// there.
 fn canonical(path: &Path) -> PathBuf {
@@ -497,7 +503,7 @@ fn add(project: &Path, planned: &Planned<'_>, chat: Option<i64>) -> Result<PathB
         Some(branch) => vec!["worktree", "add", "--quiet", "-b", branch, &path, commit],
         None => vec!["worktree", "add", "--quiet", "--detach", &path, commit],
     };
-    git(repository, &args)?;
+    git_checkout(repository, &args)?;
     if let Some(chat) = chat {
         mark(repository, folder, chat)?;
     }
@@ -691,7 +697,7 @@ fn remove_as(repository: &Path, worktree: &Worktree, put_aside: bool) -> Result<
     // Once the files Git does not track are aside, what is left that Git
     // does not track was ignored by a `.gitignore` among them.
     let force: &[&str] = if put_aside { &["--force"] } else { &[] };
-    git(
+    git_checkout(
         repository,
         &[&["worktree", "remove"], force, &[&path]].concat(),
     )?;
@@ -1108,7 +1114,7 @@ pub fn remake(folder: &Path) -> Result<Option<String>, String> {
     };
     std::fs::create_dir_all(folder.parent().unwrap_or(project))
         .map_err(|error| format!("the folder of the worktrees is not made: {error}"))?;
-    git(&repository, &args)?;
+    git_checkout(&repository, &args)?;
     if let Err(error) = mark(&repository, folder, taken.chat) {
         tracing::error!("the worktree made again is not marked as Cox's: {error}");
     }

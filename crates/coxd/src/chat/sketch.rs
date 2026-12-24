@@ -188,7 +188,7 @@ fn worktree(project: &Path, sketches: &Path) -> Result<PathBuf, String> {
     );
     let folder = free(sketches, &name)?;
     let path = folder.to_string_lossy();
-    if let Err(error) = git(project, &["worktree", "add", "--detach", &path, "HEAD"]) {
+    if let Err(error) = git_checkout(project, &["worktree", "add", "--detach", &path, "HEAD"]) {
         let _ = std::fs::remove_dir(&folder);
         return Err(error);
     }
@@ -441,7 +441,7 @@ pub fn discard(
             git(&top, &["symbolic-ref", "HEAD", "refs/heads/sketch"])?;
             let bundle = free_bundle(&sketches.join(DISCARDED), &folder_name(&top))?;
             let path = bundle.to_string_lossy();
-            git(
+            git_checkout(
                 &top,
                 &[
                     "bundle",
@@ -654,7 +654,7 @@ fn remove_worktree(top: &Path) -> Result<(), String> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     let path = top.to_string_lossy();
-    git(
+    git_checkout(
         Path::new(common.trim()),
         &["worktree", "remove", "--force", &path],
     )
@@ -702,16 +702,23 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
     cox_git::git::raw(folder, args)
 }
 
+/// Runs Git as [`git`] does, where it writes a checkout or takes one
+/// away, or packs a repository.
+fn git_checkout(folder: &Path, args: &[&str]) -> Result<String, String> {
+    cox_git::git::run_within(folder, args, cox_git::git::CHECKOUT_WAIT)
+}
+
 /// Runs Git in `folder` with `args`, with `env` added to its environment
 /// and `input` on its standard input, if given, and answers what it
-/// printed, or what it said went wrong.
+/// printed, or what it said went wrong: for an index of all the files of
+/// a sketch, which takes as long as its checkout.
 fn git_with(
     folder: &Path,
     args: &[&str],
     env: &[(&str, &OsStr)],
     input: Option<&[u8]>,
 ) -> Result<String, String> {
-    let output = cox_git::git::output_given(
+    let output = cox_git::git::output_within(
         cox_git::git::command()
             .arg("-C")
             .arg(folder)
@@ -719,6 +726,7 @@ fn git_with(
             .envs(env.iter().copied())
             .stdin(Stdio::null()),
         input,
+        cox_git::git::CHECKOUT_WAIT,
     )
     .map_err(|error| format!("cannot run git: {error}"))?;
     if output.status.success() {

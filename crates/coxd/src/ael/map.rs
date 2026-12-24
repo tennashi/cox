@@ -490,22 +490,20 @@ fn owners(bundle: &Bundle, files: &[String], files_from: &str) -> BTreeMap<Strin
 /// those Git tracks, and those it would, were they added. None of a
 /// folder Git does not answer for.
 pub(crate) fn files_of(folder: &Path) -> Vec<String> {
-    let mut git = cox_git::git::command();
-    git.arg("-C").arg(folder);
-    git.args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-    ]);
-    let Ok(output) = git.output() else {
+    let listed = cox_git::git::bytes(
+        folder,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    );
+    let Ok(listed) = listed else {
         return Vec::new();
     };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let files = output.stdout.split(|byte| *byte == 0);
+    let files = listed.split(|byte| *byte == 0);
     let files = files.filter(|file| !file.is_empty());
     files
         .map(|file| String::from_utf8_lossy(file).into_owned())
