@@ -1156,16 +1156,10 @@ mod tests {
             .expect("the page answers in time");
     }
 
-    /// Runs Git in `folder`, with no settings of the human's.
+    /// Runs Git in `folder`, as a test's (see [`crate::testing::run_git`]).
     fn git(folder: &Path, arguments: &[&str]) {
-        let done = std::process::Command::new("git")
-            .args(arguments)
-            .current_dir(folder)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{arguments:?}: {done:?}");
+        let done = crate::testing::run_git(folder, arguments);
+        assert!(done.is_ok(), "{arguments:?}: {done:?}");
     }
 
     /// Commits every file of the repository at `folder`.

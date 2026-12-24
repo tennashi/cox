@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
 
 use cox_editor::map::generated::{
     Allowed, By, Drift, DriftKind, Generated, Level, Line, Node, NodeKind, Site, State, Top, Writer,
@@ -491,7 +490,7 @@ fn owners(bundle: &Bundle, files: &[String], files_from: &str) -> BTreeMap<Strin
 /// those Git tracks, and those it would, were they added. None of a
 /// folder Git does not answer for.
 pub(crate) fn files_of(folder: &Path) -> Vec<String> {
-    let mut git = Command::new("git");
+    let mut git = cox_git::git::command();
     git.arg("-C").arg(folder);
     git.args([
         "ls-files",

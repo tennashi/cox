@@ -1156,7 +1156,7 @@ async fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
 
 /// Runs Git as [`git`] does, stopped past `most`.
 async fn git_within(folder: &Path, args: &[&str], most: Duration) -> Result<String, String> {
-    let running = Command::new("git")
+    let running = Command::from(cox_git::git::command())
         .current_dir(folder)
         .args(args)
         .env(
