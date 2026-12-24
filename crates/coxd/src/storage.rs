@@ -569,6 +569,28 @@ fn outside_app(exe: &Path) -> Option<&Path> {
     }
 }
 
+/// How many bytes the file at `path`, or every file under the folder
+/// there, takes on disk: none for what is not there. A link is counted
+/// as itself, not as what it names.
+#[must_use]
+pub fn size_on_disk(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let own = metadata.blocks() * 512;
+    if !metadata.is_dir() {
+        return own;
+    }
+    let inside: u64 = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| size_on_disk(&entry.path()))
+        .sum();
+    own + inside
+}
+
 /// When a file last changed, and how long it was, as a tab, or coxd
 /// following the settings, last read it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

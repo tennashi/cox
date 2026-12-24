@@ -9,8 +9,7 @@
 //! thread of its own, one kind after another, never two passes at once,
 //! and tells how long each kind took beside what it holds.
 
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -98,32 +97,15 @@ fn kinds(projects: &[PathBuf]) -> Vec<Kind> {
     ]
 }
 
-/// How many bytes the file at `path`, or every file under the folder
-/// there, takes on disk: none for what is not there. A link is counted
-/// as itself, not as what it names.
-fn size(path: &Path) -> u64 {
-    let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return 0;
-    };
-    let own = metadata.blocks() * 512;
-    if !metadata.is_dir() {
-        return own;
-    }
-    let inside: u64 = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| size(&entry.path()))
-        .sum();
-    own + inside
-}
-
 /// Tells `telemetry` how much each of `kinds` holds on disk, and how long
 /// it took to measure.
 fn measure(telemetry: &Telemetry, kinds: &[Kind]) {
     for (kind, places) in kinds {
         let since = Instant::now();
-        let bytes: u64 = places.iter().map(|place| size(place)).sum();
+        let bytes: u64 = places
+            .iter()
+            .map(|place| storage::size_on_disk(place))
+            .sum();
         #[expect(
             clippy::cast_precision_loss,
             reason = "a size too large to be whole in a float is left out anyway"

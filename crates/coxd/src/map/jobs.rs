@@ -103,6 +103,14 @@ impl Jobs {
         };
     }
 
+    /// Whether a job other than `job` makes an index with `indexer`, and
+    /// so with what that indexer keeps from one index to the next.
+    pub fn others_run(&self, indexer: &str, job: u64) -> bool {
+        self.running
+            .iter()
+            .any(|((_, _, with), running)| with == indexer && running.job != job)
+    }
+
     /// Whether the index of `key` is being made by the job `job`.
     fn is_job(&self, key: &Key, job: u64) -> bool {
         matches!(self.standing.get(key), Some(Standing::Indexing { job: running, .. }) if *running == job)
@@ -158,5 +166,19 @@ mod tests {
             })
         );
         assert_eq!(jobs.running(), 1);
+    }
+
+    #[test]
+    fn a_job_is_alone_with_its_indexer_once_no_other_runs_it() {
+        let mut jobs = Jobs::default();
+        let (first, _) = jobs.start(slot("/a"), key("1"), 0);
+        assert!(!jobs.others_run("fake", first));
+        let other = (PathBuf::from("/a"), String::new(), "other".to_owned());
+        jobs.start(other, key("2"), 0);
+        assert!(!jobs.others_run("fake", first), "another indexer's");
+        let (second, _) = jobs.start(slot("/b"), key("3"), 0);
+        assert!(jobs.others_run("fake", first));
+        jobs.end(&slot("/b"), &key("3"), second, Ok(()));
+        assert!(!jobs.others_run("fake", first));
     }
 }
