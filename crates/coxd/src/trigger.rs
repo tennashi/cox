@@ -906,10 +906,11 @@ impl Arranged {
     ///
     /// # Errors
     ///
-    /// When `kept` cannot be written.
+    /// When `kept` cannot be written, or holds what Cox cannot read, which
+    /// is left as it is.
     pub fn keep(self, kept: Option<&Path>, folder: &Path) -> Result<(), String> {
         let path = kept.ok_or("Cox cannot tell where it keeps its state")?;
-        let mut all = read_arranged(Some(path));
+        let mut all = read_to_change::<Self>(path)?;
         if self == Self::default() {
             all.remove(folder);
         } else {
@@ -969,7 +970,7 @@ impl Ran {
     /// has it.
     #[must_use]
     pub fn read(kept: Option<&Path>, folder: &Path) -> BTreeMap<PathBuf, Self> {
-        read_kept::<BTreeMap<PathBuf, Self>>(kept)
+        read_kept_or_nothing::<BTreeMap<PathBuf, Self>>(kept)
             .remove(folder)
             .unwrap_or_default()
     }
@@ -981,7 +982,7 @@ impl Ran {
     /// When `kept` cannot be written.
     pub fn keep(self, kept: Option<&Path>, folder: &Path, file: &Path) -> Result<(), String> {
         let path = kept.ok_or("Cox cannot tell where it keeps its state")?;
-        let mut all = read_kept::<BTreeMap<PathBuf, Self>>(Some(path));
+        let mut all = read_to_note::<BTreeMap<PathBuf, Self>>(path);
         all.entry(folder.to_owned())
             .or_default()
             .insert(file.to_owned(), self);
@@ -1144,7 +1145,8 @@ impl Change {
     ///
     /// # Errors
     ///
-    /// When `kept` cannot be written.
+    /// When `kept` cannot be written, or holds what Cox cannot read, which
+    /// is left as it is.
     pub fn make(self, kept: Option<&Path>) -> Result<(), String> {
         let folder = self.folder().to_owned();
         let mut arranged = Arranged::read(kept, &folder);
@@ -1168,7 +1170,7 @@ impl Change {
 
 /// How the triggers of each folder are arranged, as `kept` has it.
 fn read_arranged(kept: Option<&Path>) -> BTreeMap<PathBuf, Arranged> {
-    read_kept(kept)
+    read_kept_or_nothing(kept)
 }
 
 /// Writes `all` to `path` whole, as JSON, a folder's each.
@@ -1177,24 +1179,59 @@ fn write_kept<T: serde::Serialize>(path: &Path, all: &BTreeMap<PathBuf, T>) -> R
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
-/// What `kept` holds, a folder's each, or nothing when it holds nothing
-/// Cox reads.
-fn read_kept<T: serde::de::DeserializeOwned>(kept: Option<&Path>) -> BTreeMap<PathBuf, T> {
-    let Some(path) = kept else {
-        return BTreeMap::new();
-    };
+/// What `kept` holds, a folder's each: nothing when there is no such
+/// file yet.
+///
+/// # Errors
+///
+/// When the file is there but cannot be read, or holds what Cox does not
+/// read: one who writes it then would take away what it held.
+fn read_kept<T: serde::de::DeserializeOwned>(path: &Path) -> Result<BTreeMap<PathBuf, T>, String> {
+    let unread = |error: &dyn std::fmt::Display| format!("cannot read {}: {error}", path.display());
     match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-            tracing::error!("cannot read {}: {error}", path.display());
-            BTreeMap::new()
-        }),
-        Err(error) => {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::error!("cannot read {}: {error}", path.display());
-            }
-            BTreeMap::new()
-        }
+        Ok(text) => serde_json::from_str(&text).map_err(|error| unread(&error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(unread(&error)),
     }
+}
+
+/// What `kept` holds, a folder's each, for one who only reads it: nothing
+/// when it cannot be read, which the log says.
+fn read_kept_or_nothing<T: serde::de::DeserializeOwned>(
+    kept: Option<&Path>,
+) -> BTreeMap<PathBuf, T> {
+    kept.map(read_kept)
+        .and_then(|read| read.inspect_err(|why| tracing::error!("{why}")).ok())
+        .unwrap_or_default()
+}
+
+/// What `path` holds, a folder's each, for one who writes it whole next
+/// with what the human chose, which Cox cannot find again.
+///
+/// # Errors
+///
+/// When it cannot be read, so that it is left as it is.
+fn read_to_change<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> Result<BTreeMap<PathBuf, T>, String> {
+    read_kept(path)
+        .map_err(|why| format!("{why}, so it is left as it is: mend it, or move it away"))
+}
+
+/// What `path` holds, a folder's each, for one who writes it whole next
+/// with what Cox saw, which it sees again: nothing when it cannot be
+/// read, the file put aside as `<path>.unreadable`, rather than written
+/// over.
+fn read_to_note<T: serde::de::DeserializeOwned>(path: &Path) -> BTreeMap<PathBuf, T> {
+    read_kept(path).unwrap_or_else(|why| {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".unreadable");
+        match std::fs::rename(path, &aside) {
+            Ok(()) => tracing::error!("{why}: it is put aside as {}", aside.display()),
+            Err(error) => tracing::error!("{why}, and it cannot be put aside: {error}"),
+        }
+        BTreeMap::new()
+    })
 }
 
 /// The triggers in `folder`, by name, and why each Cox cannot read does
@@ -1816,6 +1853,54 @@ mod tests {
         assert_eq!(
             running(&arranged, vec![named("ci"), human_s("simplify")]),
             [("ci".to_owned(), false), ("simplify".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn a_kept_file_cox_cannot_read_is_left_as_it_is() {
+        let folder = TempDir::new();
+        let work = Path::new("/work");
+        let cut = "{\"/work\": {\"on\": {\"/t/ci.md\": \"8f";
+        let arranged = folder.join("triggers.json");
+        std::fs::write(&arranged, cut).unwrap();
+        let switched = Change::Switch {
+            folder: work.to_owned(),
+            file: PathBuf::from("/t/simplify.md"),
+            on: false,
+            sum: None,
+        }
+        .make(Some(&arranged));
+        assert!(
+            switched
+                .as_ref()
+                .is_err_and(|why| why.contains("left as it is")),
+            "{switched:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&arranged).unwrap(), cut);
+    }
+
+    #[test]
+    fn a_file_of_what_cox_saw_that_it_cannot_read_is_put_aside() {
+        let folder = TempDir::new();
+        let work = Path::new("/work");
+        let cut = "{\"/work\": {\"/t/ci.md\": {\"state\": \"pas";
+        let runs = folder.join("trigger-runs.json");
+        std::fs::write(&runs, cut).unwrap();
+        let ran = Ran {
+            state: CheckState::Passed,
+            at: 1,
+            said: None,
+        };
+
+        ran.clone()
+            .keep(Some(&runs), work, Path::new("/t/ci.md"))
+            .unwrap();
+
+        let aside = folder.join("trigger-runs.json.unreadable");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), cut);
+        assert_eq!(
+            Ran::read(Some(&runs), work),
+            BTreeMap::from([(PathBuf::from("/t/ci.md"), ran)])
         );
     }
 
