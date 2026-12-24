@@ -61,6 +61,7 @@ function columns(items, lines) {
     }
   // The items lines join, one after another, are a group.
   const group = all.slice();
+  // biome-ignore lint/suspicious/noAssignInExpressions: each lookup keeps the group it found
   const of = (n) => (group[n] === n ? n : (group[n] = of(group[n])));
   for (const a of all) for (const b of to[a]) group[of(a)] = of(b);
   const groups = new Map();

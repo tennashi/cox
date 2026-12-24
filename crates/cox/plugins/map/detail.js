@@ -53,6 +53,7 @@ export function setTypes(map, of, reader, root, link) {
   reachedFrom = {};
   for (const slice of map.slices ?? []) {
     const name = map.nodes[slice.driver].name;
+    // biome-ignore lint/suspicious/noAssignInExpressions: the list is made where its first one is added
     for (const level of Object.values(slice.levels)) for (const id in level.parts) if (id in types) (reachedFrom[id] ??= []).push(name);
   }
   opens = link ? (file, line) => `cox://open${root}/${file}#L${line}` : null;

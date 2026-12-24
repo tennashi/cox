@@ -21,15 +21,19 @@ You need:
   brew install cmake ninja
   ```
 
-- Node.js, which runs the tests of the stage's pages in `cargo xtask ci`,
-  and a real agent with `npx`.
+- Node.js, of the major version `.node-version` pins, which runs the
+  lint and the tests of the pages' JavaScript in `cargo xtask ci`, and a
+  real agent with `npx`.
 
 Then:
 
-1. Install the tools `cargo xtask ci` runs:
+1. Install the tools `cargo xtask ci` runs: those Cargo builds, and
+   [Biome](https://biomejs.dev), which lints the JavaScript as
+   `biome.jsonc` says:
 
    ```sh
    cargo xtask setup
+   npm ci
    ```
 
 2. On a Mac, make a signing certificate, or macOS asks for its
@@ -162,6 +166,16 @@ cox [--data <dir>] --inspect [<tool> [<arguments>...]]
 asks a running Cox about its window and drives it, whether the window has
 focus or not. It reaches the Cox whose data folder is this `cox`'s, or
 `<dir>`. With no tool, it lists the tools.
+
+Cox answers only when it was started with `--inspectable`, as
+`cargo xtask run` starts it: whoever reaches its socket reads the chats
+and acts as the human, so a Cox opened any other way, as the installed
+one from the Finder, opens no such socket. To inspect one you start
+yourself, give it the option:
+
+```sh
+/Applications/Cox.app/Contents/MacOS/Cox --inspectable
+```
 
 `paste <file>...` and `paste image <file>` paste into the chat's input as
 if the files, or the file's picture, were copied, without reading or

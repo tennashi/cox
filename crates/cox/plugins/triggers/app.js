@@ -137,6 +137,7 @@ function row(folder, t) {
 function folder(f) {
   const events = {};
   for (const t of f.triggers) {
+    // biome-ignore lint/suspicious/noAssignInExpressions: the list is made where its first one is added
     (events[event(t.on[0])] ??= []).push(t);
   }
   // The events Cox knows first, in its order.
