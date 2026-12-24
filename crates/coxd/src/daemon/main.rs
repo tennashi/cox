@@ -30,6 +30,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     // After `data` is taken from the folder coxd was started in.
     crate::process::run_in_root();
     crate::scratch::sweep();
+    crate::media::sweep();
     match environment {
         crate::login::Taken::NotNeeded => {}
         crate::login::Taken::From(shell, count) => tracing::info!(
