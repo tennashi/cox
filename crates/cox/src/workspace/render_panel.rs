@@ -11,7 +11,6 @@ use gpui::{
 
 use super::list_rows::{Fold, ListRow};
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
-use crate::chat::view::Over;
 use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
@@ -46,7 +45,7 @@ impl Workspace {
         let view = self.shown().and_then(Chat::view).cloned();
         let settings = view
             .as_ref()
-            .and_then(|view| view.update(cx, |view, cx| view.render_settings(Over::Deferred, cx)));
+            .and_then(|view| view.update(cx, |view, cx| view.render_settings(cx)));
         let key = if cfg!(target_os = "macos") {
             "⌘\\"
         } else {

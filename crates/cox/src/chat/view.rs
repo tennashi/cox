@@ -53,8 +53,8 @@ use cox_core::tabs::KeptTabs;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     FontWeight, KeyBinding, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Subscription, Window, actions, div, list,
-    prelude::*, px, relative, rgb,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Subscription, Window, actions, deferred, div,
+    list, prelude::*, px, relative, rgb,
 };
 
 use crate::chat::region::{self, Described};
@@ -91,7 +91,7 @@ pub(crate) use entries::{report_row, report_said};
 mod find;
 mod pulls;
 mod settings;
-pub use settings::{Over, PILL_HEIGHT as SETTINGS_HEIGHT};
+pub use settings::PILL_HEIGHT as SETTINGS_HEIGHT;
 mod snippets;
 mod unread;
 
@@ -267,6 +267,30 @@ pub enum Look {
     Bubbles,
 }
 
+/// How what a view lays over the conversation, as the list over its
+/// input, comes to lie over what is drawn after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Over {
+    /// Drawn after the window's parts.
+    #[default]
+    Deferred,
+    /// Drawn where it is, so that it lies over only what is drawn before
+    /// it: what is itself drawn after the window's parts, as the standing
+    /// thread's float, can defer nothing more, and the window ends on one
+    /// that tries.
+    InPlace,
+}
+
+impl Over {
+    /// `element`, deferred by `priority`, or as it is.
+    fn lay(self, element: impl IntoElement, priority: usize) -> AnyElement {
+        match self {
+            Self::Deferred => deferred(element).with_priority(priority).into_any_element(),
+            Self::InPlace => element.into_any_element(),
+        }
+    }
+}
+
 /// One place of the list the conversation is drawn in. The list, and
 /// what scrolls and searches it, know a place by the entry it starts at
 /// alone.
@@ -325,6 +349,9 @@ pub struct ChatView {
     pub(super) marked: Option<usize>,
     /// How the conversation is drawn (see [`Self::set_look`]).
     pub(super) look: Look,
+    /// How what lies over the conversation is drawn (see
+    /// [`Self::set_over`]).
+    over: Over,
     /// The details of a row that are open over the conversation, while
     /// they are.
     details: Option<details::Details>,
@@ -460,6 +487,7 @@ impl ChatView {
             to_entry: None,
             marked: None,
             look: Look::default(),
+            over: Over::default(),
             details: None,
             details_focus: cx.focus_handle(),
             input,
@@ -1850,6 +1878,12 @@ impl ChatView {
     /// Draws the conversation in `look`, from the next frame on.
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
+    }
+
+    /// Draws what lies over the conversation as `over` says, from the next
+    /// frame on.
+    pub fn set_over(&mut self, over: Over) {
+        self.over = over;
     }
 
     /// The places of the conversation, in order, as its look has them.
