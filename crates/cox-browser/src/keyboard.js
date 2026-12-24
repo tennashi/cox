@@ -16,7 +16,7 @@ globalThis.coxVim ??= (() => {
     }
     for (const frame of root.querySelectorAll('iframe')) {
       let inner = null;
-      try { inner = frame.contentDocument; } catch (error) { inner = null; }
+      try { inner = frame.contentDocument; } catch { inner = null; }
       if (inner) {
         const rect = frame.getBoundingClientRect();
         walk(inner, { x: offset.x + rect.left, y: offset.y + rect.top }, into);
@@ -60,7 +60,7 @@ globalThis.coxVim ??= (() => {
         active = active.shadowRoot.activeElement;
       } else if (active && active.tagName === 'IFRAME') {
         let inner = null;
-        try { inner = active.contentDocument; } catch (error) { inner = null; }
+        try { inner = active.contentDocument; } catch { inner = null; }
         if (!inner || !inner.activeElement || inner.activeElement === inner.body) return active;
         active = inner.activeElement;
       } else {
@@ -93,6 +93,7 @@ globalThis.coxVim ??= (() => {
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         ...kindOf(element),
+        // biome-ignore lint/performance/useDomNodeTextContent: the hint is named by what the human sees, not by text the page hides.
         text: (element.innerText || element.value || element.getAttribute('aria-label') || '')
           .trim().slice(0, 80),
       }));

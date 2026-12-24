@@ -1267,11 +1267,14 @@ pub fn tree(folder: &Path) -> Option<String> {
         std::fs::copy(&index, &scratch).ok()?;
     }
     let with = |args: &[&str]| {
-        let output = cox_git::git::output(
+        // One that is stopped leaves nothing the next goes on from.
+        let output = cox_git::git::output_within(
             cox_git::git::command()
                 .args(args)
                 .current_dir(folder)
                 .env("GIT_INDEX_FILE", &scratch),
+            None,
+            cox_git::git::CHECKOUT_WAIT,
         )
         .ok()?;
         output

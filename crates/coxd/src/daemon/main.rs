@@ -76,6 +76,8 @@ pub fn run(data: Option<&Path>) -> ExitCode {
         move || open_store(chats.as_deref(), &measured),
         move || Rc::new(launcher),
         &telemetry,
+        // As what asks the tailnet, which the runtime would wait for.
+        crate::process::stop_all,
     );
     // As the indexers of the maps, which would run on for minutes.
     crate::process::stop_all();

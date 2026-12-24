@@ -9,7 +9,8 @@ use std::rc::Rc;
 use cox_core::goal::Goal;
 use cox_core::store::Named;
 
-use super::{Daemon, Ends, NAME_LENGTH, Reopens, Sketching, Whose, make_sketch, working};
+use super::making::{AskedBy, Folder, Making, Opens};
+use super::{Daemon, Ends, NAME_LENGTH, Reopens, Sketching, Whose, working};
 use crate::agent;
 use crate::agent::mcp::{OpenedChat, Waited};
 use crate::agent::setup::{Policy, Setup, keeps_in_wiki};
@@ -20,20 +21,42 @@ use crate::workflow;
 
 impl Daemon {
     /// Opens a sketch beside the chat `key`, under it in the list, that
-    /// starts from `started`, to try out `what`, and answers how it goes
-    /// by, or why it cannot open. The sketch's agent is set up as the
+    /// starts from `started`, to try out `what`, once its folder is made
+    /// (see [`Self::make`]), and tells `by`, who asked for it, that it is
+    /// open, or why it cannot open. The sketch's agent is set up as the
     /// chat's is, and told what the chat talked through so far, and what
     /// it tries; the chat goes on in the project, apart from it, and hears
     /// how it ends (see [`Self::finish_sketch`]). A sketch of the project
-    /// is of its directory `directory`, when one is named. Answers the
-    /// sketch's key, and how it goes by to the chat's agent.
+    /// is of its directory `directory`, when one is named.
     pub(super) fn start_sketch(
         &mut self,
         key: u64,
         started: Sketch,
-        directory: Option<&str>,
-        what: &str,
-    ) -> Result<(u64, OpenedChat), String> {
+        directory: Option<String>,
+        what: String,
+        by: AskedBy,
+    ) {
+        match self.ready_sketch(key, started, directory) {
+            Ok((project, setup, folder)) => self.make(Making {
+                opener: key,
+                project,
+                setup,
+                folder,
+                opens: Opens::Beside { what, by },
+            }),
+            Err(why) => self.sketch_opened(key, by, Err(why)),
+        }
+    }
+
+    /// The project a sketch beside the chat `key` opens in, how it is set
+    /// up, and the folder to make for it, as [`Self::start_sketch`] is
+    /// asked, or why it cannot open.
+    fn ready_sketch(
+        &mut self,
+        key: u64,
+        started: Sketch,
+        directory: Option<String>,
+    ) -> Result<(usize, Setup, Folder), String> {
         let slot = self
             .chats
             .iter()
@@ -54,7 +77,7 @@ impl Daemon {
         let talked = self
             .chat(key)
             .map_or_default(|chat| agent::talked_through(chat.conversation().entries()));
-        let folder = make_sketch(started, &from, directory)?;
+        let folder = Folder::sketch(started, from, directory)?;
         let context = [setup.context.clone(), talked]
             .into_iter()
             .flatten()
@@ -62,11 +85,24 @@ impl Daemon {
             .join("\n\n");
         let setup = Setup {
             context: (!context.is_empty()).then_some(context),
-            folder: Some(folder.clone()),
             sketch: Some(started),
-            policy: sketch::allow(setup.policy, &folder, &workflow::sketch().allow),
             ..setup
         };
+        Ok((project, setup, folder))
+    }
+
+    /// Opens the sketch set up as `setup`, whose folder is made, beside
+    /// the chat `key`, in the project at `project`, to try out `what`, and
+    /// answers its key, and how it goes by to the chat's agent.
+    pub(super) fn open_sketch(
+        &mut self,
+        key: u64,
+        project: usize,
+        setup: Setup,
+        what: &str,
+    ) -> Result<(u64, OpenedChat), String> {
+        let (started, folder) =
+            super::sketch_of(Some(&setup)).ok_or("the folder made for the sketch is gone")?;
         let line = workflow::SKETCH_START.say(&[
             ("folder", &folder.display().to_string()),
             ("from", started.what()),
@@ -87,6 +123,35 @@ impl Daemon {
             ));
         }
         Ok((sketch, OpenedChat { name, ..opened }))
+    }
+
+    /// Tells `by`, who asked for a sketch beside the chat `key`, how it
+    /// opened, by its key too, or why it did not.
+    pub(super) fn sketch_opened(
+        &mut self,
+        key: u64,
+        by: AskedBy,
+        opened: Result<(u64, OpenedChat), String>,
+    ) {
+        let shows = match &by {
+            AskedBy::Human => true,
+            AskedBy::Agent { show, .. } => *show,
+        };
+        if shows && let Ok((sketch, _)) = &opened {
+            self.reveals.push(*sketch);
+        }
+        match by {
+            AskedBy::Human => {
+                if let Err(why) = opened
+                    && let Some(chat) = self.chat(key)
+                {
+                    chat.note(format!("The sketch cannot start: {why}"));
+                }
+            }
+            AskedBy::Agent { answer, .. } => {
+                answer.send(opened.map(|(_, opened)| opened)).ok();
+            }
+        }
     }
 
     /// The sketch the chat `key` is, what it started from and the folder

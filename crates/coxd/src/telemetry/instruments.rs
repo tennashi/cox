@@ -326,6 +326,7 @@ pub const EVENT: Label = Label {
         "pulled",
         "listed",
         "tidied",
+        "made",
         "mcp",
         "home",
         "machine",

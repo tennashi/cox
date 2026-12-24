@@ -22,7 +22,7 @@ pub mod tools;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use cox_acp::{
@@ -565,7 +565,7 @@ async fn run<T: Transport + Send + 'static>(
             let _ = events.send(AgentEvent::Settings(shown_settings(session.settings())));
             session
                 .settings()
-                .clone_into(&mut settings.lock().expect("no one panics holding it"));
+                .clone_into(&mut settings.lock().unwrap_or_else(PoisonError::into_inner));
             // Whether the agent went on by itself since its last turn.
             let mut went_on = false;
             while let Some(command) = between_turns(
@@ -588,7 +588,9 @@ async fn run<T: Transport + Send + 'static>(
                         // the next line.
                         let command = runs_command(
                             &prompt.text,
-                            &commands_known.lock().expect("no one panics holding it"),
+                            &commands_known
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner),
                         );
                         let ahead = if command {
                             Vec::new()
@@ -671,7 +673,7 @@ fn hears(
             let _ = told.send(AgentEvent::Titled(title));
         }
         News::Commands(commands) => {
-            *names.lock().expect("no one panics holding it") = commands
+            *names.lock().unwrap_or_else(PoisonError::into_inner) = commands
                 .iter()
                 .map(|command| command.name.clone())
                 .collect();
@@ -679,7 +681,7 @@ fn hears(
         }
         News::Settings(changed) => {
             let _ = told.send(AgentEvent::Settings(shown_settings(&changed)));
-            *known.lock().expect("no one panics holding it") = changed;
+            *known.lock().unwrap_or_else(PoisonError::into_inner) = changed;
         }
     }
 }
@@ -852,7 +854,7 @@ async fn set_setting(
     events: &UnboundedSender<AgentEvent>,
 ) {
     let name = {
-        let settings = settings.lock().expect("no one panics holding it");
+        let settings = settings.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(setting) = settings.iter().find(|setting| setting.id == id) else {
             tracing::debug!("the session has no setting {id} to set");
             return;
@@ -865,7 +867,7 @@ async fn set_setting(
     let event = match set(id, value).await {
         Ok(set) => {
             let shown = shown_settings(&set);
-            *settings.lock().expect("no one panics holding it") = set;
+            *settings.lock().unwrap_or_else(PoisonError::into_inner) = set;
             AgentEvent::Settings(shown)
         }
         Err(error) => AgentEvent::SettingFailed {
@@ -885,7 +887,10 @@ async fn set_model(
     asked: &str,
     events: &UnboundedSender<AgentEvent>,
 ) {
-    let chosen = model::chosen(asked, &settings.lock().expect("no one panics holding it"));
+    let chosen = model::chosen(
+        asked,
+        &settings.lock().unwrap_or_else(PoisonError::into_inner),
+    );
     for (id, value) in &chosen.set {
         set_setting(&mut set, settings, id, value, events).await;
     }

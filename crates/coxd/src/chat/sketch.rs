@@ -188,10 +188,9 @@ fn worktree(project: &Path, sketches: &Path) -> Result<PathBuf, String> {
     );
     let folder = free(sketches, &name)?;
     let path = folder.to_string_lossy();
-    if let Err(error) = git(project, &["worktree", "add", "--detach", &path, "HEAD"]) {
-        let _ = std::fs::remove_dir(&folder);
-        return Err(error);
-    }
+    crate::worktrees::whole_or_none(project, &folder, || {
+        git_checkout(project, &["worktree", "add", "--detach", &path, "HEAD"]).map(drop)
+    })?;
     // Where in the repository the project is, the sketch is too.
     let within = project
         .canonicalize()
@@ -441,7 +440,7 @@ pub fn discard(
             git(&top, &["symbolic-ref", "HEAD", "refs/heads/sketch"])?;
             let bundle = free_bundle(&sketches.join(DISCARDED), &folder_name(&top))?;
             let path = bundle.to_string_lossy();
-            git(
+            git_checkout(
                 &top,
                 &[
                     "bundle",
@@ -654,7 +653,7 @@ fn remove_worktree(top: &Path) -> Result<(), String> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     let path = top.to_string_lossy();
-    git(
+    git_checkout(
         Path::new(common.trim()),
         &["worktree", "remove", "--force", &path],
     )
@@ -702,16 +701,23 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
     cox_git::git::raw(folder, args)
 }
 
+/// Runs Git as [`git`] does, where it writes a checkout or takes one
+/// away, or packs a repository.
+fn git_checkout(folder: &Path, args: &[&str]) -> Result<String, String> {
+    cox_git::git::run_within(folder, args, cox_git::git::CHECKOUT_WAIT)
+}
+
 /// Runs Git in `folder` with `args`, with `env` added to its environment
 /// and `input` on its standard input, if given, and answers what it
-/// printed, or what it said went wrong.
+/// printed, or what it said went wrong: for an index of all the files of
+/// a sketch, which takes as long as its checkout.
 fn git_with(
     folder: &Path,
     args: &[&str],
     env: &[(&str, &OsStr)],
     input: Option<&[u8]>,
 ) -> Result<String, String> {
-    let output = cox_git::git::output_given(
+    let output = cox_git::git::output_within(
         cox_git::git::command()
             .arg("-C")
             .arg(folder)
@@ -719,6 +725,7 @@ fn git_with(
             .envs(env.iter().copied())
             .stdin(Stdio::null()),
         input,
+        cox_git::git::CHECKOUT_WAIT,
     )
     .map_err(|error| format!("cannot run git: {error}"))?;
     if output.status.success() {
@@ -769,6 +776,26 @@ mod tests {
         // A chat that works in a repository sketches it.
         let app = directories.join("app");
         assert_eq!(source(&app, None), Ok(app.clone()));
+    }
+
+    #[test]
+    fn a_sketch_whose_worktree_git_fails_to_make_leaves_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new();
+        let (project, sketches) = (root.join("greet"), root.join("sketches"));
+        std::fs::create_dir(&project).unwrap();
+        git(&project, &["init", "-q"]).unwrap();
+        git(&project, &["commit", "-q", "--allow-empty", "-m", "first"]).unwrap();
+        let hook = project.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        make(Sketch::Project, &project, &sketches).unwrap_err();
+
+        assert_eq!(std::fs::read_dir(&sketches).unwrap().count(), 0);
+        let listed = git(&project, &["worktree", "list"]).unwrap();
+        assert_eq!(listed.lines().count(), 1, "{listed}");
     }
 
     #[test]

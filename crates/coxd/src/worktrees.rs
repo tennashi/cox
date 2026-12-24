@@ -285,6 +285,12 @@ fn git(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
     cox_git::git::run(folder, args)
 }
 
+/// Runs Git as [`git`] does, where it writes a checkout or takes one
+/// away.
+fn git_checkout(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
+    cox_git::git::run_within(folder, args, cox_git::git::CHECKOUT_WAIT)
+}
+
 /// `path` as the file system resolves it, or as it is when it is not
 /// there.
 fn canonical(path: &Path) -> PathBuf {
@@ -310,6 +316,16 @@ pub struct Asked {
     pub from: Option<String>,
 }
 
+impl Asked {
+    /// The branch it names, if it names one.
+    fn branch_named(&self) -> Option<&str> {
+        self.branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|branch| !branch.is_empty())
+    }
+}
+
 /// Where a worktree as `asked` says, of a directory of the project in
 /// `project`, starts, as [`make`] would take it: the repository of the
 /// directory, and the full id of the commit.
@@ -333,14 +349,48 @@ pub fn start_of(project: &Path, asked: &Asked) -> Result<(PathBuf, String), Stri
 /// When the project has no such directory, or it is no repository, or
 /// Git cannot make the worktree, with why.
 pub fn make(project: &Path, asked: &Asked, chat: Option<i64>) -> Result<PathBuf, String> {
-    let planned = plan(project, asked)?;
-    if planned.folder.exists() {
-        return Err(format!(
-            "there is a worktree at {} already: work there, or name another branch",
-            planned.folder.display()
-        ));
-    }
-    add(project, &planned, chat)
+    add(project, &plan(project, asked)?, chat)
+}
+
+/// Why no worktree is made at `folder`, where one is.
+#[must_use]
+pub fn there_already(folder: &Path) -> String {
+    format!(
+        "there is a worktree at {} already: work there, or name another branch",
+        folder.display()
+    )
+}
+
+/// Takes away the worktree [`make`] made at `folder`, with all it holds,
+/// for a chat that did not open after all; its branch stays.
+///
+/// # Errors
+///
+/// When Git cannot take it away, with why.
+pub fn unmake(folder: &Path) -> Result<(), String> {
+    let (project, directory) = project_of(folder).ok_or("Cox makes no worktree there")?;
+    let path = folder.to_string_lossy();
+    git_checkout(
+        &directory_of(project, directory),
+        &["worktree", "remove", "--force", &path],
+    )
+    .map(drop)
+}
+
+/// Where the worktree `asked`, of a directory of the project in
+/// `project`, goes, on a branch: one with its head detached goes where its
+/// commit says, which only Git tells.
+#[must_use]
+pub fn place_of(project: &Path, asked: &Asked) -> Option<PathBuf> {
+    let name = directory_named(&asked.directory).ok()?;
+    let branch = asked.branch_named()?;
+    Some(folder_in(project, name, &branch.replace('/', "-")))
+}
+
+/// The folder named `name` of a worktree of the directory `directory` of
+/// the project in `project`.
+fn folder_in(project: &Path, directory: &str, name: &str) -> PathBuf {
+    project.join(WORKTREES).join(directory).join(name)
 }
 
 /// Makes a worktree as `asked` says, as [`make`] does, or takes over the
@@ -446,11 +496,7 @@ fn plan<'a>(project: &Path, asked: &'a Asked) -> Result<Planned<'a>, String> {
         ],
     )
     .map_err(|_| format!("the repository has no commit {from}"))?;
-    let branch = asked
-        .branch
-        .as_deref()
-        .map(str::trim)
-        .filter(|branch| !branch.is_empty());
+    let branch = asked.branch_named();
     let folder_name = match branch {
         Some(branch) => {
             git(&repository, &["check-ref-format", "--branch", branch])
@@ -459,7 +505,7 @@ fn plan<'a>(project: &Path, asked: &'a Asked) -> Result<Planned<'a>, String> {
         }
         None => format!("detached-{}", commit.chars().take(7).collect::<String>()),
     };
-    let folder = project.join(WORKTREES).join(name).join(&folder_name);
+    let folder = folder_in(project, name, &folder_name);
     Ok(Planned {
         repository,
         commit,
@@ -469,7 +515,7 @@ fn plan<'a>(project: &Path, asked: &'a Asked) -> Result<Planned<'a>, String> {
 }
 
 /// Makes the worktree `planned`, of the project in `project`, marked as
-/// the chat's kept as `chat`, when given.
+/// the chat's kept as `chat`, when given, unless its folder is there.
 fn add(project: &Path, planned: &Planned<'_>, chat: Option<i64>) -> Result<PathBuf, String> {
     let Planned {
         repository,
@@ -497,11 +543,53 @@ fn add(project: &Path, planned: &Planned<'_>, chat: Option<i64>) -> Result<PathB
         Some(branch) => vec!["worktree", "add", "--quiet", "-b", branch, &path, commit],
         None => vec!["worktree", "add", "--quiet", "--detach", &path, commit],
     };
-    git(repository, &args)?;
-    if let Some(chat) = chat {
-        mark(repository, folder, chat)?;
-    }
+    // Making the folder claims it: what is taken away of it when Git fails
+    // is no one else's.
+    std::fs::create_dir(folder).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => there_already(folder),
+        _ => format!("{} is not made: {error}", folder.display()),
+    })?;
+    whole_or_none(repository, folder, || {
+        git_checkout(repository, &args)?;
+        chat.map_or(Ok(()), |chat| mark(repository, folder, chat))
+    })?;
     Ok(folder.clone())
+}
+
+/// Has `make` make a worktree of the repository `repository` is in at
+/// `folder`, an empty folder made for it. When it fails, as when its Git
+/// is stopped, the folder goes with what it left there, and Git's record
+/// of the worktree too, for nothing to be in the way of the next one made
+/// there. A record Git had of a worktree there before stays: it is of one
+/// moved by hand, which works by it.
+pub(crate) fn whole_or_none(
+    repository: &Path,
+    folder: &Path,
+    make: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let recorded = git(repository, &["worktree", "list", "--porcelain"]).map_or(true, |listed| {
+        listed
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|path| canonical(Path::new(path)) == canonical(folder))
+    });
+    make().inspect_err(|_| {
+        if let Err(error) = std::fs::remove_dir_all(folder)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::error!(path = %folder.display(), "a worktree half made stays: {error}");
+        }
+        if !recorded {
+            // Twice, as Git locks a worktree while it makes it, and one
+            // that was killed leaves the lock. It fails when Git took its
+            // record away itself.
+            let path = folder.to_string_lossy();
+            let _ = git(
+                repository,
+                &["worktree", "remove", "--force", "--force", &path],
+            );
+        }
+    })
 }
 
 /// How many files changed, in a few words.
@@ -691,7 +779,7 @@ fn remove_as(repository: &Path, worktree: &Worktree, put_aside: bool) -> Result<
     // Once the files Git does not track are aside, what is left that Git
     // does not track was ignored by a `.gitignore` among them.
     let force: &[&str] = if put_aside { &["--force"] } else { &[] };
-    git(
+    git_checkout(
         repository,
         &[&["worktree", "remove"], force, &[&path]].concat(),
     )?;
@@ -744,11 +832,7 @@ pub fn tidy(project: &Path, busy: &Busy) -> Vec<Removed> {
                 continue;
             }
             let standing = standing(&repository, &worktree.path);
-            if !why_left(&worktree, Some(&standing), |chat| {
-                busy.chats.contains(&chat)
-            })
-            .is_empty()
-            {
+            if !why_left(&worktree, Some(&standing), |chat| busy.has(chat)).is_empty() {
                 continue;
             }
             match take_away(&repository, &worktree, chat) {
@@ -1108,7 +1192,7 @@ pub fn remake(folder: &Path) -> Result<Option<String>, String> {
     };
     std::fs::create_dir_all(folder.parent().unwrap_or(project))
         .map_err(|error| format!("the folder of the worktrees is not made: {error}"))?;
-    git(&repository, &args)?;
+    git_checkout(&repository, &args)?;
     if let Err(error) = mark(&repository, folder, taken.chat) {
         tracing::error!("the worktree made again is not marked as Cox's: {error}");
     }
@@ -1136,12 +1220,21 @@ fn common_of(repository: &Path) -> Result<PathBuf, String> {
 pub struct Busy {
     /// The chats not done, by the numbers they are kept by.
     pub chats: Vec<i64>,
+    /// The number the chat opened last is kept by, or none when no chat is
+    /// kept: one after it opened as Cox looked, in a worktree made for it,
+    /// and is not done.
+    pub newest: Option<i64>,
     /// The folders they work in, and those where a chat done left a page
     /// open on the stage.
     pub folders: Vec<PathBuf>,
 }
 
 impl Busy {
+    /// Whether the chat kept as `chat` is not done, as far as is known.
+    fn has(&self, chat: i64) -> bool {
+        self.chats.contains(&chat) || self.newest.is_none_or(|newest| chat > newest)
+    }
+
     /// Whether one of the folders is the worktree at `path`, or in it.
     fn works_in(&self, path: &Path) -> bool {
         let path = canonical(path);
@@ -1396,6 +1489,86 @@ mod tests {
         make(project, &asked, Some(chat)).unwrap()
     }
 
+    /// What Cox's chats hold on to once all are done: nothing.
+    fn all_done() -> Busy {
+        Busy {
+            newest: Some(i64::MAX),
+            ..Busy::default()
+        }
+    }
+
+    /// Has Git run `script` in each worktree of `main` once it wrote its
+    /// files.
+    fn on_checkout(main: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let hook = main.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_git_fails_to_make_leaves_nothing_in_the_way_of_the_next() {
+        let project = TempDir::new();
+        let main = directory_of(&project, "app");
+        repository(&main);
+        let asked = Asked {
+            directory: "app".to_owned(),
+            branch: Some("fix".to_owned()),
+            from: None,
+        };
+        // As a Git that was killed leaves it: its files are there, and its
+        // record, which Git locks while it makes it.
+        on_checkout(
+            &main,
+            "test -e a.txt && git worktree lock --reason initializing . && exit 1",
+        );
+
+        make(&project, &asked, Some(1)).unwrap_err();
+
+        assert!(!project.join(WORKTREES).join("app/fix").exists());
+        assert_eq!(of(&main, &project), []);
+        std::fs::remove_file(main.join(".git/hooks/post-checkout")).unwrap();
+        let made = make(&project, &asked, Some(1)).unwrap();
+        assert!(made.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_worktree_moved_by_hand_works_on_when_another_cannot_be_made_where_it_was() {
+        let project = TempDir::new();
+        repository(&directory_of(&project, "app"));
+        let fix = made(&project, "fix", 1);
+        let moved = project.join("moved");
+        std::fs::rename(&fix, &moved).unwrap();
+
+        let asked = Asked {
+            directory: "app".to_owned(),
+            branch: Some("fix".to_owned()),
+            from: None,
+        };
+        make(&project, &asked, Some(2)).unwrap_err();
+
+        assert!(!fix.exists());
+        assert_eq!(run_git(&moved, &["status", "--porcelain"]).unwrap(), "");
+    }
+
+    #[test]
+    fn a_worktree_of_a_chat_opened_since_cox_looked_stays() {
+        let project = TempDir::new();
+        repository(&directory_of(&project, "app"));
+        let first = made(&project, "first", 1);
+        // Cox looked before there was any chat.
+        assert_eq!(tidy(&project, &Busy::default()), []);
+
+        let second = made(&project, "second", 2);
+        let busy = Busy {
+            newest: Some(1),
+            ..Busy::default()
+        };
+        assert_eq!(tidy(&project, &busy).len(), 1);
+        assert!(!first.exists() && second.exists());
+    }
+
     #[test]
     fn cox_takes_away_a_worktree_of_a_chat_done_that_holds_nothing_not_elsewhere() {
         let project = TempDir::new();
@@ -1432,6 +1605,7 @@ mod tests {
         let busy = Busy {
             chats: vec![2],
             folders: vec![worked_in.join("src")],
+            ..all_done()
         };
         let removed = tidy(&project, &busy);
 
@@ -1568,7 +1742,7 @@ mod tests {
         std::fs::create_dir_all(fix.join("target")).unwrap();
         std::fs::write(fix.join("target/built"), "built").unwrap();
 
-        let removed = tidy(&project, &Busy::default());
+        let removed = tidy(&project, &all_done());
 
         assert_eq!(
             removed,
@@ -1604,7 +1778,7 @@ mod tests {
         commit(&fix, "b.txt");
         run_git(&fix, &["push", "--quiet", "origin", "fix/login"]).unwrap();
         let head = head_of(&fix);
-        assert_eq!(tidy(&project, &Busy::default()).len(), 1);
+        assert_eq!(tidy(&project, &all_done()).len(), 1);
         assert!(!fix.exists());
 
         let said = remake(&fix).unwrap().unwrap();
@@ -1623,7 +1797,7 @@ mod tests {
         assert_eq!(remade.made_for, Some(3));
         assert_eq!(remake(&fix), Ok(None), "made again once only");
         assert_eq!(
-            tidy(&project, &Busy::default()).len(),
+            tidy(&project, &all_done()).len(),
             1,
             "Cox takes it away again"
         );
@@ -1668,7 +1842,7 @@ mod tests {
         // branch still.
         let busy = Busy {
             chats: vec![4],
-            folders: Vec::new(),
+            ..all_done()
         };
         assert_eq!(tidy(&project, &busy).len(), 1);
         assert!(!fix.exists() && side.exists());
@@ -1702,7 +1876,7 @@ mod tests {
         let detached_at = head_of(&detached);
         // The work goes on past them.
         commit(&main, "c.txt");
-        assert_eq!(tidy(&project, &Busy::default()).len(), 2);
+        assert_eq!(tidy(&project, &all_done()).len(), 2);
         assert!(
             run_git(
                 &main,
@@ -1751,7 +1925,7 @@ mod tests {
         let head = head_of(&fix);
         run_git(&main, &["merge", "--quiet", "fix"]).unwrap();
         run_git(&main, &["push", "--quiet", "origin", "main"]).unwrap();
-        assert_eq!(tidy(&project, &Busy::default()).len(), 1);
+        assert_eq!(tidy(&project, &all_done()).len(), 1);
         assert!(
             run_git(
                 &main,
@@ -1795,7 +1969,7 @@ mod tests {
         );
         // Something is where it was: left be.
         let fix = made(&project, "fix", 3);
-        assert_eq!(tidy(&project, &Busy::default()).len(), 1);
+        assert_eq!(tidy(&project, &all_done()).len(), 1);
         std::fs::create_dir_all(&fix).unwrap();
         std::fs::write(fix.join("mine.txt"), "mine\n").unwrap();
         assert_eq!(remake(&fix), Ok(None));

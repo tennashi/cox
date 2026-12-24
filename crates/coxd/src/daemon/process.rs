@@ -29,6 +29,7 @@
 //! window's, `run/peer.sock`, to have it run chats for it (see
 //! [`super::guests`]).
 
+use std::collections::VecDeque;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -86,7 +87,10 @@ const REFUSES_FOR: Duration = Duration::from_secs(10);
 /// Runs coxd on `socket` until it is stopped: the chats `chats` opens,
 /// once coxd has the socket, Cox's own working in `home`, their agents
 /// started by `spawns`, all made on this thread, and what it measures of
-/// itself recorded on `telemetry`.
+/// itself recorded on `telemetry`. Once its loop ended, it does `ended`,
+/// before its runtime goes, which waits for what it runs apart from the
+/// loop: what the process coxd is alone in does there for all of itself,
+/// as stopping the programs it runs.
 ///
 /// # Errors
 ///
@@ -99,6 +103,7 @@ pub fn run(
     chats: impl FnOnce() -> anyhow::Result<Chats>,
     spawns: impl FnOnce() -> Rc<dyn Spawns>,
     telemetry: &Telemetry,
+    ended: impl FnOnce(),
 ) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -156,6 +161,7 @@ pub fn run(
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
             .await;
+        ended();
         // The homes' first: a coxd that starts once the window's socket is
         // gone finds theirs free too, rather than this one's still there.
         let_go(&homes, homes_bound);
@@ -323,7 +329,7 @@ async fn accept(
 /// Serves the window of the connection `id` on `stream`, telling the
 /// daemon it came, and, once the daemon took it, what it says, until it
 /// goes.
-async fn connect(
+pub(super) async fn connect(
     id: u64,
     stream: UnixStream,
     to: UnboundedSender<ToDaemon>,
@@ -370,9 +376,16 @@ async fn connect(
         _ => return,
     }
     tracing::info!("a window came");
-    let writes = tokio::task::spawn_local(tell(write, told));
+    let mut writes = tokio::task::spawn_local(tell(write, told));
     loop {
-        match lines.next_line().await {
+        let line = tokio::select! {
+            line = lines.next_line() => line,
+            // A window that is told nothing more is let go, as one that
+            // went: it lists everything anew when it comes again, which
+            // one that missed a part of what changed could not.
+            _ = &mut writes => break,
+        };
+        match line {
             Ok(Some(line)) => match serde_json::from_str::<ToDaemon>(&line) {
                 Ok(message) => {
                     if to.send(message).is_err() {
@@ -392,16 +405,98 @@ async fn connect(
     writes.abort();
 }
 
+/// The most that may wait to be written to a window, in bytes, when
+/// more comes: twenty times what waited at the most for a window that
+/// read, as a chat told it half a megabyte ten times a second. For a
+/// window that does not read, as one stopped in a debugger, it would
+/// otherwise grow for as long as the chats go on.
+pub(super) const MOST_WAITING: usize = 64 << 20;
+
+/// What waits to be written to a window, each message a line of JSON,
+/// the first of them written in part.
+#[derive(Default)]
+struct Waiting {
+    lines: VecDeque<Vec<u8>>,
+    /// How much of the first line is written.
+    written: usize,
+    /// How much of them all is yet to be written.
+    bytes: usize,
+}
+
+impl Waiting {
+    /// Has `message` wait behind the others.
+    ///
+    /// # Errors
+    ///
+    /// When too much waits already, or the message cannot be written.
+    fn add(&mut self, message: &FromDaemon) -> std::io::Result<()> {
+        if self.bytes > MOST_WAITING {
+            return Err(std::io::Error::other(format!(
+                "it takes too little of what it is told: {} messages wait, of {} bytes",
+                self.lines.len(),
+                self.bytes
+            )));
+        }
+        let mut line = serde_json::to_vec(message)?;
+        line.push(b'\n');
+        self.bytes += line.len();
+        self.lines.push_back(line);
+        Ok(())
+    }
+
+    /// What is to be written next, if anything waits.
+    fn next(&self) -> Option<&[u8]> {
+        Some(&self.lines.front()?[self.written..])
+    }
+
+    /// Takes away the `bytes` of [`Self::next`] that were written.
+    fn wrote(&mut self, bytes: usize) {
+        self.written += bytes;
+        self.bytes -= bytes;
+        if self
+            .lines
+            .front()
+            .is_some_and(|line| line.len() == self.written)
+        {
+            self.lines.pop_front();
+            self.written = 0;
+        }
+    }
+}
+
 /// Writes to the window each message the daemon tells it, `told`, until
-/// the daemon lets it go, or it cannot be written to.
+/// the daemon lets it go, or it cannot be written to, or it takes so
+/// little of them that too much waits (see [`MOST_WAITING`]).
 async fn tell(
     mut write: tokio::net::unix::OwnedWriteHalf,
     mut told: UnboundedReceiver<FromDaemon>,
 ) {
-    while let Some(message) = told.recv().await {
-        if let Err(error) = write_line(&mut write, &message).await {
-            tracing::warn!("the window could not be told: {error}");
-            break;
+    let mut waiting = Waiting::default();
+    let mut tells = true;
+    while tells || waiting.next().is_some() {
+        // What the daemon tells is taken as it comes, while the window
+        // takes what waits, so that all that waits is counted here.
+        tokio::select! {
+            message = told.recv(), if tells => {
+                let Some(message) = message else {
+                    tells = false;
+                    continue;
+                };
+                if let Err(error) = waiting.add(&message) {
+                    tracing::warn!("the window is let go: {error}");
+                    break;
+                }
+            }
+            taken = write.write(waiting.next().unwrap_or_default()), if waiting.next().is_some() => {
+                match taken {
+                    Ok(taken) if taken > 0 => waiting.wrote(taken),
+                    Ok(_) => break,
+                    Err(error) => {
+                        tracing::warn!("the window could not be told: {error}");
+                        break;
+                    }
+                }
+            }
         }
     }
 }

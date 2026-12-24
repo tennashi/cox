@@ -1179,7 +1179,10 @@ function openSettings(agent) {
       for (const choice of setting.choices) {
         const group = choice.group || "";
         let last = groups[groups.length - 1];
-        if (!last || last.name !== group) groups.push(last = { name: group, choices: [] });
+        if (!last || last.name !== group) {
+          last = { name: group, choices: [] };
+          groups.push(last);
+        }
         last.choices.push(choice);
       }
       return el("li", {}, row, groups.map((group) => el("div", { class: "group" },

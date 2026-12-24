@@ -657,11 +657,7 @@ impl Daemon {
         ) {
             Ok(kept) => kept,
             Err(error) => {
-                let repository = worktrees::directory_of(&folder, &spec.work.directory);
-                let path = made.to_string_lossy();
-                if let Err(why) =
-                    cox_git::git::run(&repository, &["worktree", "remove", "--force", &path])
-                {
+                if let Err(why) = worktrees::unmake(&made) {
                     tracing::error!("the worktree of a chat not kept stays: {why}");
                 }
                 return Err(format!("the chat is not kept: {error:#}"));

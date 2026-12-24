@@ -55,25 +55,11 @@
           "standsWords",
           "summaryOf"
         ]
-      },
-      // One `groups.push(last = ...)`, which the other pages say why of
-      // where they do the like, with `biome-ignore`.
-      "linter": { "rules": { "suspicious": { "noAssignInExpressions": "off" } } }
+      }
     },
     {
       "includes": ["crates/coxd/src/daemon/phone/habits.js"],
       "javascript": { "globals": ["act", "el", "settle", "thread"] }
-    },
-    // What runs in the stage's pages names the error it catches and
-    // drops, and reads `innerText`, which is what the human sees.
-    {
-      "includes": ["crates/cox-browser/src/*.js"],
-      "linter": {
-        "rules": {
-          "correctness": { "noUnusedVariables": "off" },
-          "performance": { "useDomNodeTextContent": "off" }
-        }
-      }
     }
   ]
 }

@@ -493,8 +493,10 @@ impl Daemon {
                 ),
             };
             let at_work = self.family(key).into_iter().any(|key| {
-                self.slot(key)
-                    .is_some_and(|slot| slot.at_work(Instant::now()))
+                self.makes_for(key)
+                    || self
+                        .slot(key)
+                        .is_some_and(|slot| slot.at_work(Instant::now()))
             });
             if at_work {
                 return Err(
@@ -629,12 +631,16 @@ impl Daemon {
         Ok(())
     }
 
-    /// Whether a chat of the project at `index` is at work.
+    /// Whether a chat of the project at `index` is at work, or one waits
+    /// for the folder it is to work in, which Git still writes from the
+    /// project's folder.
     fn at_work(&self, index: usize) -> bool {
-        self.chats
-            .iter()
-            .chain(&self.archived)
-            .any(|slot| slot.project == index && slot.at_work(Instant::now()))
+        self.makes_in(index)
+            || self
+                .chats
+                .iter()
+                .chain(&self.archived)
+                .any(|slot| slot.project == index && slot.at_work(Instant::now()))
     }
 
     /// Has the project at `index`, whose folder is now `folder`, work

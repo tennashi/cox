@@ -34,7 +34,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -182,7 +182,7 @@ struct Shared {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("no one panics holding it")
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -335,7 +335,7 @@ impl Worker {
                             .shared
                             .added
                             .wait(state)
-                            .expect("no one panics holding it");
+                            .unwrap_or_else(PoisonError::into_inner);
                         continue;
                     };
                     let left = idle_at.saturating_duration_since(Instant::now());
@@ -343,7 +343,7 @@ impl Worker {
                         .shared
                         .added
                         .wait_timeout(state, left)
-                        .expect("no one panics holding it");
+                        .unwrap_or_else(PoisonError::into_inner);
                     state = waited;
                     if timed.timed_out() && state.jobs.is_empty() {
                         server::stop(&mut self.server, "it had nothing to translate");

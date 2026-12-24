@@ -160,7 +160,7 @@ pub fn make(
 fn copied(code: &Code, copy: &Path) -> Result<(), String> {
     // Beside the copy, in the folder that goes once the index is made.
     let archive = copy.with_extension("tar");
-    let output = cox_git::git::output(
+    let output = cox_git::git::output_within(
         cox_git::git::command()
             .arg("-C")
             .arg(&code.checkout)
@@ -168,8 +168,10 @@ fn copied(code: &Code, copy: &Path) -> Result<(), String> {
             .arg(&archive)
             .arg(code.tree())
             .stdin(Stdio::null()),
+        None,
+        cox_git::git::CHECKOUT_WAIT,
     )
-    .map_err(|error| format!("Git does not start: {error}"))?;
+    .map_err(|error| format!("git archive {}: {error}", code.tree()))?;
     if !output.status.success() {
         return Err(format!(
             "git archive {}: {}",
