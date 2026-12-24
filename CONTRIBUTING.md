@@ -21,15 +21,19 @@ You need:
   brew install cmake ninja
   ```
 
-- Node.js, which runs the tests of the stage's pages in `cargo xtask ci`,
-  and a real agent with `npx`.
+- Node.js, of the major version `.node-version` pins, which runs the
+  lint and the tests of the pages' JavaScript in `cargo xtask ci`, and a
+  real agent with `npx`.
 
 Then:
 
-1. Install the tools `cargo xtask ci` runs:
+1. Install the tools `cargo xtask ci` runs: those Cargo builds, and
+   [Biome](https://biomejs.dev), which lints the JavaScript as
+   `biome.jsonc` says:
 
    ```sh
    cargo xtask setup
+   npm ci
    ```
 
 2. On a Mac, make a signing certificate, or macOS asks for its

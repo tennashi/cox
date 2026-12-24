@@ -22,6 +22,10 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     ("cargo-deny", "0.20.2", &[]),
 ];
 
+/// The Node.js that CI checks the pages with, which `ci` holds the
+/// machine's own to by its major version.
+const NODE: &str = include_str!("../../.node-version");
+
 const USAGE: &str = "\
 Usage: cargo xtask <task>
 
@@ -31,7 +35,9 @@ Tasks:
             the executables under target/, with the licenses of what it
             holds in Contents/Resources/licenses
     ci      Run every check that CI runs: format, lint, test, dependencies
-            and that the licenses of the crates can be listed
+            and that the licenses of the crates can be listed. It lints
+            and tests the pages' JavaScript with the Biome that `npm ci`
+            installs, on a Node.js of the major version .node-version pins
     flaky [<runs>] [-- <cargo test args>...]
             Run the tests <runs> times, 10 unless given, with the cargo
             test args, --workspace unless given, and tell which tests
@@ -94,6 +100,19 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     )
     .run()?;
     lint_tests::run(&workspace_root())?;
+    let node = cmd!(sh, "node --version")
+        .read()
+        .context("the pages are checked with Node.js; is it installed?")?;
+    if major(&node) != major(NODE) {
+        bail!(
+            "the pages are checked with Node.js {}, as .node-version says: this one is {node}",
+            NODE.trim()
+        );
+    }
+    let biome = workspace_root().join("node_modules/.bin/biome");
+    cmd!(sh, "{biome} lint --error-on-warnings")
+        .run()
+        .context("the lint of the pages failed; if Biome is not installed, run `npm ci`")?;
     cmd!(sh, "cargo test --workspace").run()?;
     // A pattern, which Node.js matches itself: before 26 it takes a folder
     // for a file to run.
@@ -111,6 +130,18 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     let licenses = sh.create_temp_dir()?;
     licenses::generate_crates(sh, &workspace_root(), &licenses.path().join("crates.txt"))?;
     Ok(())
+}
+
+/// The major version of the Node.js that `version` names, as `v26.1.0`
+/// or `26.1.0`.
+fn major(version: &str) -> Option<&str> {
+    let version = version.trim();
+    version
+        .strip_prefix('v')
+        .unwrap_or(version)
+        .split('.')
+        .next()
+        .filter(|major| !major.is_empty())
 }
 
 /// The workspace's folder, which holds xtask's.
@@ -856,7 +887,9 @@ mod tests {
     use serde_json::{Map, Value};
     use xshell::Shell;
 
-    use super::{APP, Build, ICNS_IMAGES, ICON, Run, icns, info_plist, replace, user_unit};
+    use super::{
+        APP, Build, ICNS_IMAGES, ICON, NODE, Run, icns, info_plist, major, replace, user_unit,
+    };
 
     /// The property list `text` says, as JSON: a dictionary as an object,
     /// an array as an array, a string as a string, and true and false.
@@ -1082,6 +1115,15 @@ mod tests {
                 agent: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn a_node_is_held_to_the_major_version_pinned() {
+        assert_eq!(major("v26.13.1\n"), Some("26"));
+        assert_eq!(major("26.15.1\n"), Some("26"));
+        assert_ne!(major("v24.24.0"), major("v26.13.1"));
+        assert_eq!(major(""), None);
+        assert!(major(NODE).is_some(), "{NODE:?}");
     }
 
     #[test]

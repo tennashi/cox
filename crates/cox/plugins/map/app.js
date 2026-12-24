@@ -359,6 +359,7 @@ function fragment() {
 }
 afterRender(() => {
   if (!told?.map) return;
+  // biome-ignore lint/suspicious/noAssignInExpressions: the fragment read is kept as the one the map shows
   const hash = over.keepsWhole() ? mapHash : (mapHash = fragment());
   if (!parsedOver(location.hash) && hash !== location.hash && !(hash === "#" && !location.hash)) history.replaceState(null, "", hash);
   bar();

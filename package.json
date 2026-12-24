@@ -1,0 +1,8 @@
+{
+  "name": "cox",
+  "private": true,
+  "description": "The tools that check the JavaScript of Cox's pages. Cox itself is built with Cargo.",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12"
+  }
+}
