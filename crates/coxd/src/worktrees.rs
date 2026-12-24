@@ -1093,21 +1093,6 @@ pub fn in_worktrees(folder: &Path) -> bool {
     place(folder).is_some()
 }
 
-/// Where the stage of a chat of the project in `project` that works in
-/// `cwd` is: the project's folder, for a chat that works there or where
-/// Cox makes a worktree of the project, there or taken away, so that the
-/// chats of a project share one stage whichever checkout each works in;
-/// or `cwd` itself, for a chat that works apart from the project, as in a
-/// sketch, which has a stage of its own.
-#[must_use]
-pub fn staged_in<'a>(cwd: &'a Path, project: &'a Path) -> &'a Path {
-    if cox_core::tabs::is_worktree_of(cwd, project) {
-        project
-    } else {
-        cwd
-    }
-}
-
 /// Whether `folder` is where Cox makes a worktree, and nothing is there,
 /// as once Cox took it away, until it makes it again (see [`remake`]):
 /// the chat that works there is shown its project's files meanwhile.
@@ -1263,28 +1248,6 @@ mod tests {
         std::fs::write(folder.join(name), "x\n").unwrap();
         run_git(folder, &["add", name]).unwrap();
         run_git(folder, &["commit", "--quiet", "-m", name]).unwrap();
-    }
-
-    #[test]
-    fn a_chat_is_on_its_project_s_stage_whichever_checkout_of_it_it_works_in() {
-        let project = Path::new("/work/shop");
-        let stage = |cwd: &str| staged_in(Path::new(cwd), project).to_owned();
-        assert_eq!(stage("/work/shop"), project);
-        assert_eq!(stage("/work/shop/worktrees/app/fix"), project);
-        // A sketch, or a folder of its own, has a stage of its own.
-        assert_eq!(
-            stage("/sketches/scratch-1"),
-            Path::new("/sketches/scratch-1")
-        );
-        assert_eq!(
-            stage("/work/shop/directories/app"),
-            Path::new("/work/shop/directories/app")
-        );
-        // A worktree of another project is not this project's.
-        assert_eq!(
-            stage("/work/other/worktrees/app/fix"),
-            Path::new("/work/other/worktrees/app/fix")
-        );
     }
 
     #[test]

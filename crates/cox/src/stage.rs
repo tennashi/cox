@@ -1,7 +1,7 @@
 //! The stage: where the human and the agents of the chats of one project,
-//! whichever checkout of it each works in, or of a folder a chat works in
-//! apart from one, as a sketch's, work together, beside the conversation
-//! of the chat shown. It holds tabs, each showing a page of
+//! wherever each works, in a checkout of it or apart from it, as in a
+//! sketch, work together, beside the conversation of the chat shown. It
+//! holds tabs, each showing a page of
 //! the browser (see [`crate::stage::page`]), a Markdown file (see
 //! [`crate::stage::document`]), a file as it is written, such as code (see
 //! [`crate::stage::code`]), with the project's files as a tree beside it
@@ -229,8 +229,8 @@ const TITLE_LENGTH: usize = 40;
 
 pub struct Stage {
     cef: Cef,
-    /// The folder it is of: its project's, or where a chat works apart
-    /// from one, which the views of the project show.
+    /// The folder it is of, its project's, which the views of the
+    /// project show.
     cwd: PathBuf,
     /// Where each of its chats works, by the chat's key: a worktree, for
     /// a chat that works in one (see [`Self::folder_for_new`]).
@@ -550,8 +550,7 @@ impl Stage {
         }
     }
 
-    /// The folder the stage is of: its project's, or the one a chat
-    /// apart from a project works in.
+    /// The folder the stage is of, its project's.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.cwd

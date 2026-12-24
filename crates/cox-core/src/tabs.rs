@@ -7,11 +7,11 @@
 //! lists of the devices and of the windows as such, and a terminal only as
 //! having been there.
 //!
-//! A stage is of a project, by its folder, whichever checkout of it each
-//! of its chats works in, or of the folder of a chat that works apart
-//! from one, as a sketch's. Each tab is of the project, as a page the
-//! human opened, or of one of the stage's chats: the chat whose agent
-//! opened it, or that was shown as the human opened a file or a terminal.
+//! A stage is of a project, by its folder, wherever each of its chats
+//! works: in a checkout of the project, or apart from it, as in a
+//! sketch. Each tab is of the project, as a page the human opened, or of
+//! one of the stage's chats: the chat whose agent opened it, or that was
+//! shown as the human opened a file or a terminal.
 //!
 //! A tab goes by a name on its stage, its [`TabId`], which the window
 //! gives it, for what is away from the window, as the human's phone, to
@@ -117,6 +117,26 @@ impl<Of> KeptTabs<Of> {
         self.tabs.extend(other.tabs);
         self.ids = ids;
         self.given = names.given();
+    }
+
+    /// The tabs that are of a chat, without those of none, for another
+    /// stage to take in (see [`Self::absorb`]): the names they went by
+    /// stay behind, as that stage gives them its own.
+    #[must_use]
+    pub fn of_chats(self) -> Self {
+        let mut owners = self.owners;
+        owners.resize_with(self.tabs.len(), || None);
+        let (tabs, owners) = self
+            .tabs
+            .into_iter()
+            .zip(owners)
+            .filter(|(_, owner)| owner.is_some())
+            .unzip();
+        Self {
+            tabs,
+            owners,
+            ..Self::default()
+        }
     }
 }
 

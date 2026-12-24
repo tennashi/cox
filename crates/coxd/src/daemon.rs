@@ -1818,11 +1818,10 @@ impl Daemon {
     }
 
     /// Where the stage of the chat of `slot` is: its project's folder,
-    /// whichever checkout of the project it works in, or the folder it
-    /// works in apart from the project (see [`worktrees::staged_in`]), as
-    /// the window shows it.
+    /// wherever it works, in a checkout of the project or apart from it,
+    /// as in a sketch, as the window shows it.
     fn staged_in(&self, slot: &Slot) -> PathBuf {
-        worktrees::staged_in(&self.cwd(slot), &self.projects[slot.project].folder).to_owned()
+        self.projects[slot.project].folder.clone()
     }
 
     /// Where the files the chat of `slot` works on are to be read: where
@@ -2185,8 +2184,7 @@ impl Daemon {
     /// them back.
     fn stage_in(&self, folder: &Path) -> Option<KeptTabs<u64>> {
         let kept = self
-            .store
-            .stage(folder)
+            .kept_stage(folder)
             .inspect_err(|error| tracing::error!("the stage's tabs cannot be read: {error:#}"))
             .ok()?
             .unwrap_or_default();
@@ -2211,6 +2209,24 @@ impl Daemon {
                 .find(|chat| chat.kept == Some(owner))
                 .map(|chat| chat.key)
         }))
+    }
+
+    /// The tabs kept for the stage of `folder`, a project's, if any are,
+    /// with those of its chats that work apart from it, as in a sketch,
+    /// taken in first: each such chat kept a stage of its own, by the
+    /// folder it works in, before its project's stage held its tabs (see
+    /// [`Store::take_stages`]).
+    fn kept_stage(&self, folder: &Path) -> anyhow::Result<Option<KeptTabs>> {
+        let apart: Vec<PathBuf> = self
+            .chats
+            .iter()
+            .chain(&self.archived)
+            .filter(|slot| self.projects[slot.project].folder == folder)
+            .map(|slot| self.cwd(slot))
+            .filter(|cwd| cwd != folder && !cox_core::tabs::is_worktree_of(cwd, folder))
+            .collect();
+        self.store.take_stages(folder, &apart)?;
+        self.store.stage(folder)
     }
 
     /// The folder of the stage `of` names: that of the chat (see
@@ -3679,8 +3695,7 @@ impl Daemon {
                 let staged = self.stage_of(of).map(|folder| Staged {
                     window: self.window.is_some(),
                     tabs: self
-                        .store
-                        .stage(&folder)
+                        .kept_stage(&folder)
                         .inspect_err(|error| {
                             tracing::error!("the stage's tabs cannot be read: {error:#}");
                         })
