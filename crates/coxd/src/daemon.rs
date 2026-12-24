@@ -2178,14 +2178,32 @@ impl Daemon {
     }
 
     /// The tabs of the stage of `folder`, each of a chat by its key, as
-    /// they were kept, or none for a folder with none kept yet.
+    /// they were kept, or none for a folder with none kept yet; but those
+    /// of the chats done, marked so or archived, which closed with them:
+    /// kept still where no window was there to close them, they are gone
+    /// from what is kept from here on, so that no chat opened again has
+    /// them back.
     fn stage_in(&self, folder: &Path) -> Option<KeptTabs<u64>> {
-        let tabs = self
+        let kept = self
             .store
             .stage(folder)
             .inspect_err(|error| tracing::error!("the stage's tabs cannot be read: {error:#}"))
             .ok()?
             .unwrap_or_default();
+        let had = kept.tabs.len();
+        let tabs = kept.without(|owner| {
+            let of = |slot: &Slot| slot.kept == Some(owner);
+            self.archived.iter().any(of)
+                || self
+                    .chats
+                    .iter()
+                    .any(|slot| of(slot) && slot.resolved.is_some())
+        });
+        if tabs.tabs.len() != had
+            && let Err(error) = self.store.keep_stage(folder, &tabs)
+        {
+            tracing::error!("the stage's tabs are not kept: {error:#}");
+        }
         Some(tabs.owned(|owner| {
             self.chats
                 .iter()

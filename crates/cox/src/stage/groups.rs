@@ -6,7 +6,7 @@
 //! The column beside the stage lists the groups in an order that no
 //! chat shown changes (see [`rows`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::acting::Acting;
@@ -69,12 +69,18 @@ pub(super) fn listed(rows: &[Row]) -> Vec<usize> {
 
 /// The chat a tab that opens now is of, or none for the project's group:
 /// the chat whose agent opens it, whatever it shows; or, opened by the
-/// human, the chat `shown` for a tab of where a chat works, and the
-/// project's otherwise, as with no chat shown.
-pub(super) fn owner_of_new(acting: Acting, shown: Option<u64>, kind: Kind) -> Option<u64> {
+/// human, the chat `shown` for a tab of where a chat works, unless it is
+/// one of `done`, which has no tab (see [`released`]), and the project's
+/// otherwise, as with no chat shown.
+pub(super) fn owner_of_new(
+    acting: Acting,
+    shown: Option<u64>,
+    kind: Kind,
+    done: &HashSet<u64>,
+) -> Option<u64> {
     match (acting.chat(), kind) {
         (Some(chat), _) => Some(chat),
-        (None, Kind::OfWork) => shown,
+        (None, Kind::OfWork) => shown.filter(|chat| !done.contains(chat)),
         (None, Kind::Shared) => None,
     }
 }
@@ -119,7 +125,7 @@ pub(super) fn user_of(used: Used, owner: Option<u64>) -> Option<u64> {
     }
 }
 
-/// What becomes of a stage's tabs as a chat is archived.
+/// What becomes of a stage's tabs as chats are done.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Released {
     /// The tabs that close, by their indexes, in order.
@@ -129,14 +135,15 @@ pub(super) struct Released {
     pub(super) stays: Option<usize>,
 }
 
-/// What becomes of the tabs of `owners`, the chat each is of, as the chat
-/// `chat` is archived: its tabs close, but the last of them when the
-/// stage has no other.
-pub(super) fn released(owners: &[Option<u64>], chat: u64) -> Released {
+/// What becomes of the tabs of `owners`, the chat each is of, as the
+/// chats of `done` are done, marked so or archived: a chat done has no
+/// tab on a stage, so theirs close, but the last of them when the stage
+/// has no other.
+pub(super) fn released(owners: &[Option<u64>], done: &HashSet<u64>) -> Released {
     let mut closes: Vec<usize> = owners
         .iter()
         .enumerate()
-        .filter(|(_, owner)| **owner == Some(chat))
+        .filter(|(_, owner)| owner.is_some_and(|chat| done.contains(&chat)))
         .map(|(index, _)| index)
         .collect();
     let stays = (closes.len() == owners.len())
@@ -147,7 +154,7 @@ pub(super) fn released(owners: &[Option<u64>], chat: u64) -> Released {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
 
     use super::{
@@ -174,10 +181,11 @@ mod tests {
 
     #[test]
     fn a_tab_an_agent_opens_is_its_chat_s_whatever_it_shows() {
+        let none = HashSet::new();
         for acting in [Acting::Shows(7), Acting::Drives(7)] {
             for kind in [Kind::OfWork, Kind::Shared] {
                 for shown in [None, Some(7), Some(9)] {
-                    assert_eq!(owner_of_new(acting, shown, kind), Some(7));
+                    assert_eq!(owner_of_new(acting, shown, kind, &none), Some(7));
                 }
             }
         }
@@ -185,14 +193,23 @@ mod tests {
 
     #[test]
     fn a_file_or_a_terminal_the_human_opens_is_the_chat_s_shown() {
-        assert_eq!(owner_of_new(Acting::Human, Some(7), Kind::OfWork), Some(7));
-        assert_eq!(owner_of_new(Acting::Human, None, Kind::OfWork), None);
+        let of_work = |shown, done: &[u64]| {
+            let done = done.iter().copied().collect();
+            owner_of_new(Acting::Human, shown, Kind::OfWork, &done)
+        };
+        assert_eq!(of_work(Some(7), &[]), Some(7));
+        assert_eq!(of_work(None, &[]), None);
+        // While a chat done is shown, as the human reads it, it is the
+        // project's: a chat done has no tab.
+        assert_eq!(of_work(Some(7), &[7]), None);
+        assert_eq!(of_work(Some(7), &[9]), Some(7));
     }
 
     #[test]
     fn a_page_the_human_opens_is_the_project_s_whichever_chat_is_shown() {
         for shown in [None, Some(7)] {
-            assert_eq!(owner_of_new(Acting::Human, shown, Kind::Shared), None);
+            let page = owner_of_new(Acting::Human, shown, Kind::Shared, &HashSet::new());
+            assert_eq!(page, None);
         }
     }
 
@@ -214,17 +231,25 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_archived_closes_its_tabs_and_leaves_the_rest() {
-        let owners = [None, Some(7), Some(9), Some(7)];
+    fn the_chats_done_close_their_tabs_and_leave_the_rest() {
+        let owners = [None, Some(7), Some(9), Some(7), Some(5)];
         assert_eq!(
-            released(&owners, 7),
+            released(&owners, &HashSet::from([7])),
             Released {
                 closes: vec![1, 3],
                 stays: None
             }
         );
         assert_eq!(
-            released(&owners, 8),
+            released(&owners, &HashSet::from([5, 7, 8])),
+            Released {
+                closes: vec![1, 3, 4],
+                stays: None
+            },
+            "the project's tabs and those of the chats open stay"
+        );
+        assert_eq!(
+            released(&owners, &HashSet::new()),
             Released {
                 closes: Vec::new(),
                 stays: None
@@ -233,16 +258,16 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_keeps_its_last_tab_as_the_chat_of_every_tab_is_archived() {
+    fn the_stage_keeps_its_last_tab_as_the_chat_of_every_tab_is_done() {
         assert_eq!(
-            released(&[Some(7), Some(7)], 7),
+            released(&[Some(7), Some(8)], &HashSet::from([7, 8])),
             Released {
                 closes: vec![0],
                 stays: Some(1)
             }
         );
         assert_eq!(
-            released(&[], 7),
+            released(&[], &HashSet::from([7])),
             Released {
                 closes: Vec::new(),
                 stays: None

@@ -7,7 +7,8 @@
 //! reads and does not act on (see [`Stage::relock`]). The human hands a
 //! tab of the project's to the chat shown, and takes a chat's tab back,
 //! from the menu of the right button on the tab, which also shows the
-//! chat another chat's tab is of. A chat archived closes its tabs.
+//! chat another chat's tab is of. A chat done, marked so or archived, has
+//! no tab: its tabs close with it.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -129,7 +130,7 @@ impl Stage {
         let Some(tab) = self.tabs.iter_mut().nth(index) else {
             return;
         };
-        if tab.owner.is_some() {
+        if tab.owner.is_some() || self.done.contains(&chat) {
             return;
         }
         tab.owner = Some(chat);
@@ -158,12 +159,16 @@ impl Stage {
         self.changed(cx);
     }
 
-    /// The chat `chat` was archived: its tabs close, but the last of them
-    /// when the stage has no other, which is the project's from now on
-    /// (see [`groups::released`]).
-    pub fn release(&mut self, chat: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// The chats done, marked so or archived, are those of `done` from
+    /// now on. A chat done has no tab on the stage: its tabs close, but
+    /// the last of them when the stage has no other, which is the
+    /// project's from now on (see [`groups::released`]), and what the
+    /// human opens while it is shown is the project's. A chat opened
+    /// again starts with no tab.
+    pub fn set_done(&mut self, done: HashSet<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        self.done = done;
         let owners: Vec<Option<u64>> = self.tabs.iter().map(|tab| tab.owner).collect();
-        let groups::Released { closes, stays } = groups::released(&owners, chat);
+        let groups::Released { closes, stays } = groups::released(&owners, &self.done);
         if let Some(index) = stays {
             self.take_back(index, cx);
         }
@@ -213,6 +218,7 @@ impl Stage {
             .is_none()
             .then_some(self.showing)
             .flatten()
+            .filter(|chat| !self.done.contains(chat))
             .map(|chat| (chat, self.name_of(chat, cx)));
         let of_other = tab
             .owner

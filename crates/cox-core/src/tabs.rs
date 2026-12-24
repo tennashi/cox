@@ -127,6 +127,49 @@ impl<Of: Copy> KeptTabs<Of> {
         self.owners.get(index).copied().flatten()
     }
 
+    /// The same tabs but those of the chats `done` says are done, which
+    /// closed with their chats (a chat done has no tab on a stage), under
+    /// the names they had, none of which the stage gives again. The tab
+    /// shown stays shown; or, closed, the one before it is, or the first.
+    #[must_use]
+    pub fn without(self, done: impl Fn(Of) -> bool) -> Self {
+        let stays: Vec<bool> = (0..self.tabs.len())
+            .map(|index| !self.owner(index).is_some_and(&done))
+            .collect();
+        if !stays.contains(&false) {
+            return self;
+        }
+        let kept = |index: &usize| stays[*index];
+        let before_shown = stays
+            .iter()
+            .take(self.shown)
+            .filter(|stays| **stays)
+            .count();
+        let shown = if stays.get(self.shown) == Some(&true) {
+            before_shown
+        } else {
+            before_shown.saturating_sub(1)
+        };
+        Self {
+            ids: (0..stays.len())
+                .filter(kept)
+                .map(|index| self.id(index))
+                .collect(),
+            owners: (0..stays.len())
+                .filter(kept)
+                .map(|index| self.owners.get(index).copied().flatten())
+                .collect(),
+            given: TabIds::past(&self).given(),
+            shown,
+            tabs: self
+                .tabs
+                .into_iter()
+                .zip(&stays)
+                .filter_map(|(tab, stays)| stays.then_some(tab))
+                .collect(),
+        }
+    }
+
     /// The same tabs, each of the chat `to` names for the chat it is of,
     /// or of none when `to` names none.
     pub fn owned<To>(self, to: impl Fn(Of) -> Option<To>) -> KeptTabs<To> {
@@ -336,17 +379,6 @@ impl Seeing<'_> {
 }
 
 impl KeptTab {
-    /// Whether the tab is a page of the web, or of a file, as a mock an
-    /// agent made, rather than of Cox's own, as the project's map, which
-    /// every stage of the project shows alike.
-    #[must_use]
-    pub fn browses(&self) -> bool {
-        matches!(self, Self::Page { url, .. }
-            if ["http://", "https://", "file://"]
-                .iter()
-                .any(|scheme| url.starts_with(scheme)))
-    }
-
     /// How the tab is seen away from the window. Every kind says so
     /// here, so that a new kind does not build until it does.
     #[must_use]
@@ -424,6 +456,51 @@ mod tests {
         let json = serde_json::to_string(&owned).unwrap();
         assert!(json.contains(r#""owners":[7]"#), "{json}");
         assert_eq!(owned.owned(|chat| Some(chat + 1)).owner(0), Some(8));
+    }
+
+    #[test]
+    fn the_tabs_of_a_chat_done_are_gone_and_the_others_stay_as_they_were() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"markdown":{"path":"/p/a.md"}},{"terminal":{"title":"sh"}},"mac_windows",{"page":{"url":"file:///p/mock.html","title":"Mock"}}],"shown":2,"owners":[7,null,8,7],"ids":[5,2,6,9]}"#,
+        )
+        .unwrap();
+
+        let open = kept.clone().without(|_| false);
+        assert_eq!(open, kept, "with no chat done, nothing changes");
+
+        let left = kept.clone().without(|chat| chat == 7);
+        let ids: Vec<String> = (0..2).map(|index| left.id(index).to_string()).collect();
+        assert_eq!(ids, ["2", "6"], "the tabs left keep their names");
+        assert_eq!([left.owner(0), left.owner(1)], [None, Some(8)]);
+        assert_eq!(left.shown, 1, "the tab shown is shown still");
+        assert_eq!(
+            TabIds::past(&left).give().to_string(),
+            "10",
+            "no name of a tab closed is given again"
+        );
+
+        let shown_closed = kept.clone().without(|chat| chat == 8);
+        assert_eq!(shown_closed.shown, 1, "the tab before the one shown");
+        assert_eq!(shown_closed.tabs.len(), 3);
+
+        let none = kept.without(|_| true);
+        assert_eq!(none.tabs.len(), 1, "the project's tab stays");
+        assert_eq!(none.shown, 0);
+    }
+
+    #[test]
+    fn tabs_kept_before_they_had_names_keep_their_places_as_names_once_a_chat_s_are_gone() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"terminal":{"title":"sh"}},"mac_windows","android_devices"],"shown":0,"owners":[7,null,null]}"#,
+        )
+        .unwrap();
+
+        let left = kept.without(|chat| chat == 7);
+
+        let ids: Vec<String> = (0..2).map(|index| left.id(index).to_string()).collect();
+        assert_eq!(ids, ["2", "3"]);
+        assert_eq!(left.shown, 0, "the first, with none before the one shown");
+        assert_eq!(TabIds::past(&left).give().to_string(), "4");
     }
 
     #[test]
