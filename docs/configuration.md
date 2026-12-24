@@ -3559,6 +3559,20 @@ file of that name. Cox's own plugins, in
 [`plugins.rs`](../crates/cox/src/stage/plugins.rs) lists what
 `cox://api/` answers.
 
+A plugin reads what Cox knows of every project, so Cox serves its page
+with a Content Security Policy:
+
+- Put scripts in files beside the page. A `<script>` with code in the
+  page, and an `onclick` attribute, do not run. Styles in the page work.
+- The page loads scripts, styles, pictures and fonts only from `cox:`
+  addresses, and `fetch` reaches only `cox:` addresses. Pictures can
+  also be `data:` and `blob:` addresses.
+- The policy does not stop a page from sending its tab to another
+  address.
+
+A project's plugin needs a name of its own. Cox does not serve a folder
+named as one of its own plugins, such as `plugins/wiki`.
+
 ## Environment variables
 
 | Variable | Meaning |

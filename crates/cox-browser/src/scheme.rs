@@ -20,6 +20,16 @@
 //! there, as Cox, the human or an agent does, whom CEF does not tell
 //! apart from it, but the tab is only shown what is there.
 //!
+//! A page at a `cox:` address reads what Cox knows of every project, so
+//! each answer says what the page may load, as a Content Security Policy
+//! (see [`Reach`]): its scripts are files served at `cox:` addresses,
+//! none written in the page, and it loads and fetches nothing from
+//! elsewhere but, on Cox's own pages, pictures. That keeps a script
+//! someone got into what a page shows from running, and the page of a
+//! project's own plugin from sending what it reads elsewhere as it
+//! loads or fetches something. It does not keep a page's script from
+//! sending its tab to another address.
+//!
 //! A `cox://open/<path>#L<line>` address is not served: a page going
 //! there asks the stage to open the file on a tab of its own, as a link
 //! to a `file:` address does (see [`crate::links`]), which a page that is
@@ -50,12 +60,52 @@ pub const SCHEME: &str = "cox";
 /// What an address starts with to be served.
 const PREFIX: &str = "cox://";
 
+/// The header that says what a page may load.
+const POLICY: &str = "Content-Security-Policy";
+
 /// What a page gets at a `cox:` address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resource {
     /// The media type, as `text/html` or `application/json`.
     pub mime: String,
     pub body: Vec<u8>,
+    /// What it may load from outside Cox, when it is a page.
+    pub reach: Reach,
+}
+
+/// What a page served at a `cox:` address may load from outside Cox,
+/// beside what is served at `cox:` addresses and what it holds itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Nothing: a page Cox did not write, as a project's plugin, which
+    /// could name what it read in the address of what it loads.
+    Cox,
+    /// Pictures on the web, which a page of Cox's own shows where what
+    /// it draws links them, as a page of the wiki does. Its scripts are
+    /// those served beside it alone, so that none of a project's runs
+    /// in it and names what it read in a picture's address.
+    Pictures,
+}
+
+impl Reach {
+    /// The Content Security Policy that holds a page to it. Scripts,
+    /// styles, pictures and what the page fetches are those at `cox:`
+    /// addresses; styles may be written in the page too, which run
+    /// nothing; nothing but a `cox:` page frames it.
+    #[must_use]
+    pub fn policy(self) -> &'static str {
+        match self {
+            Self::Cox => {
+                "default-src cox:; style-src cox: 'unsafe-inline'; img-src cox: data: blob:; \
+                 object-src 'none'; base-uri 'none'; form-action cox:; frame-ancestors cox:"
+            }
+            Self::Pictures => {
+                "default-src cox:; script-src 'self'; style-src cox: 'unsafe-inline'; \
+                 img-src cox: data: blob: https: http:; \
+                 object-src 'none'; base-uri 'none'; form-action cox:; frame-ancestors cox:"
+            }
+        }
+    }
 }
 
 /// Who asks for a `cox:` address, as far as the stage can tell.
@@ -252,6 +302,13 @@ wrap_resource_handler! {
         ) {
             let Some(response) = response else { return };
             let Some(resource) = self.answer.get().and_then(Option::as_ref) else {
+                // Whatever is shown in its place is at the `cox:` address
+                // too, and reaches no further.
+                response.set_header_by_name(
+                    Some(&CefString::from(POLICY)),
+                    Some(&CefString::from(Reach::Cox.policy())),
+                    1,
+                );
                 response.set_status(404);
                 response.set_mime_type(Some(&CefString::from("text/plain")));
                 if let Some(length) = response_length {
@@ -264,6 +321,11 @@ wrap_resource_handler! {
             if resource.mime.starts_with("text/") || resource.mime.ends_with("json") {
                 response.set_charset(Some(&CefString::from("utf-8")));
             }
+            response.set_header_by_name(
+                Some(&CefString::from(POLICY)),
+                Some(&CefString::from(resource.reach.policy())),
+                1,
+            );
             // A page at one `cox:` address reads another's.
             if let Some(reader) = &self.reader {
                 response.set_header_by_name(
@@ -337,7 +399,48 @@ fn answer(serve: &Serve, url: &str, asker: Asker, told: &OnceLock<Option<Resourc
 mod tests {
     use cef::ResourceType;
 
-    use super::{Asker, asker, chat_shown, is_served, opened};
+    use super::{Asker, Reach, asker, chat_shown, is_served, opened};
+
+    /// What a policy says of a directive it leaves to its default.
+    const NONE: [&str; 0] = [];
+
+    /// What `policy` lets a page load as `directive`.
+    fn sources<'a>(policy: &'a str, directive: &str) -> Vec<&'a str> {
+        policy
+            .split(';')
+            .map(|part| part.split_whitespace().collect::<Vec<_>>())
+            .find(|words| words.first() == Some(&directive))
+            .map_or_else(Vec::new, |words| words[1..].to_vec())
+    }
+
+    #[test]
+    fn a_page_loads_and_runs_only_what_cox_serves_but_for_pictures_of_coxs_own_pages() {
+        for reach in [Reach::Cox, Reach::Pictures] {
+            let policy = reach.policy();
+            // Scripts and what the page fetches fall to the default.
+            assert_eq!(sources(policy, "default-src"), ["cox:"], "{policy}");
+            for left_to_default in ["connect-src", "frame-src", "media-src", "font-src"] {
+                assert_eq!(sources(policy, left_to_default), NONE, "{policy}");
+            }
+            assert_eq!(
+                sources(policy, "style-src"),
+                ["cox:", "'unsafe-inline'"],
+                "{policy}"
+            );
+            assert_eq!(sources(policy, "form-action"), ["cox:"], "{policy}");
+            assert_eq!(sources(policy, "base-uri"), ["'none'"], "{policy}");
+        }
+        assert_eq!(sources(Reach::Cox.policy(), "script-src"), NONE);
+        assert_eq!(sources(Reach::Pictures.policy(), "script-src"), ["'self'"]);
+        assert_eq!(
+            sources(Reach::Cox.policy(), "img-src"),
+            ["cox:", "data:", "blob:"]
+        );
+        assert_eq!(
+            sources(Reach::Pictures.policy(), "img-src"),
+            ["cox:", "data:", "blob:", "https:", "http:"]
+        );
+    }
 
     #[test]
     fn only_a_cox_page_reads_and_only_its_scripts_have_things_done() {

@@ -95,6 +95,13 @@
 //!   (`triggers/end/<card>`): a tab sent to one of those, by a link or a
 //!   page elsewhere, gets nothing (see [`Asker`]).
 //!
+//! A plugin's scripts are files beside its page, none written in the
+//! page, and it loads and fetches only what is at `cox:` addresses: a
+//! project's plugin nothing else, and Cox's own the pictures of the web
+//! too, which a page of the wiki links (see
+//! [`cox_browser::scheme::Reach`]). A project's plugin goes by a name
+//! of its own: a folder named as a plugin of Cox's is not served.
+//!
 //! A plugin draws in the window's colors by linking the stylesheet at
 //! `cox://api/theme.css`, or `theme.css` beside its page, whose custom
 //! properties on `:root` are the colors of [`coxd::theme`], named after
@@ -111,7 +118,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use cox_browser::scheme::{Asker, Resource, Serve};
+use cox_browser::scheme::{Asker, Reach, Resource, Serve};
 use cox_core::address::percent_decoded;
 use coxd::telemetry::instruments::ADDRESS;
 use coxd::telemetry::{Histogram, Telemetry};
@@ -271,7 +278,7 @@ impl Plugins {
             .filter(|entry| entry.path().join("index.html").is_file())
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                if BUILT_IN.iter().any(|(built, _)| *built == name) || name == "api" {
+                if is_coxs_own(&name) {
                     return None;
                 }
                 let manifest = std::fs::read(entry.path().join("plugin.json")).ok();
@@ -316,6 +323,7 @@ impl Plugins {
                 return Some(Resource {
                     mime: "text/css".to_owned(),
                     body: coxd::theme::css().into_bytes(),
+                    reach: Reach::Cox,
                 });
             }
             return self.api(path, query(url));
@@ -328,12 +336,19 @@ impl Plugins {
         // A plugin's page may link the theme beside itself, as the Map
         // page does, whose files the phone serves with the theme beside
         // them too, unless the plugin has a file of that name.
-        let body = Self::built_in(host, &path)
-            .or_else(|| self.of_project(host, &path))
-            .or_else(|| (path == "theme.css").then(|| coxd::theme::css().into_bytes()))?;
+        // A page of Cox's own shows the pictures of the web that what it
+        // draws links, as a page of the wiki's; a project's reaches
+        // nothing outside Cox.
+        let (body, reach) = Self::built_in(host, &path)
+            .map(|body| (body, Reach::Pictures))
+            .or_else(|| Some((self.of_project(host, &path)?, Reach::Cox)))
+            .or_else(|| {
+                (path == "theme.css").then(|| (coxd::theme::css().into_bytes(), Reach::Cox))
+            })?;
         Some(Resource {
             mime: mime(&path).to_owned(),
             body,
+            reach,
         })
     }
 
@@ -348,6 +363,7 @@ impl Plugins {
             return Some(Resource {
                 mime: mime.to_owned(),
                 body: std::fs::read(path).ok()?,
+                reach: Reach::Cox,
             });
         }
         let json = match what {
@@ -423,6 +439,7 @@ impl Plugins {
         Some(Resource {
             mime: "application/json".to_owned(),
             body: serde_json::to_vec(&json).ok()?,
+            reach: Reach::Cox,
         })
     }
 
@@ -451,6 +468,7 @@ impl Plugins {
         Some(Resource {
             mime: "application/json".to_owned(),
             body: map::told(&self.root, name.as_deref(), again, part).into_bytes(),
+            reach: Reach::Cox,
         })
     }
 
@@ -618,11 +636,20 @@ impl Plugins {
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)))
         };
-        if !within(name) || !within(path) {
+        // Nothing of the project's is served under a name of Cox's own,
+        // where it would be a page of that plugin, with what it may do.
+        if !within(name) || !within(path) || is_coxs_own(name) {
             return None;
         }
         std::fs::read(self.root.join(PROJECT_PLUGINS).join(name).join(path)).ok()
     }
+}
+
+/// Whether `name` is one Cox serves itself at `cox://<name>/`: a plugin
+/// built into it, or what it knows, which a plugin of the project's may
+/// not go by.
+fn is_coxs_own(name: &str) -> bool {
+    name == "api" || BUILT_IN.iter().any(|(built, _)| *built == name)
 }
 
 /// The home, the folder of Cox's own chats: as the window tells it, or else
@@ -1364,5 +1391,25 @@ mod tests {
         );
         assert_eq!(plugins.resource("cox://tour/../../secret.txt"), None);
         assert_eq!(plugins.resource("cox://../secret.txt"), None);
+    }
+
+    #[test]
+    fn only_a_page_of_coxs_own_loads_pictures_of_the_web() {
+        let root = TempDir::new();
+        for (plugin, file) in [("tour", "index.html"), ("wiki", "more.html")] {
+            let folder = root.join(PROJECT_PLUGINS).join(plugin);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(file), "<h1>The project's</h1>").unwrap();
+        }
+        let plugins = Plugins::new(root.to_path_buf());
+        let reach = |url: &str| plugins.resource(url).map(|resource| resource.reach);
+
+        assert_eq!(reach("cox://wiki/"), Some(Reach::Pictures));
+        assert_eq!(reach("cox://map/app.js"), Some(Reach::Pictures));
+        assert_eq!(reach("cox://tour/"), Some(Reach::Cox));
+        assert_eq!(reach("cox://api/theme.css"), Some(Reach::Cox));
+        // A file of the project's under the name of a plugin of Cox's
+        // own would be a page of that plugin's.
+        assert_eq!(reach("cox://wiki/more.html"), None);
     }
 }
