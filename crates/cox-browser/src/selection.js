@@ -157,7 +157,7 @@ globalThis.coxSelection ??= (() => {
     if (selection && !selection.isCollapsed) return selection;
     for (const frame of doc.querySelectorAll('iframe, frame')) {
       let inner = null;
-      try { inner = frame.contentDocument; } catch (error) { inner = null; }
+      try { inner = frame.contentDocument; } catch { inner = null; }
       const found = inner && selectionIn(inner);
       if (found) return found;
     }
