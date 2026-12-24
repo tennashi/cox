@@ -22,7 +22,9 @@
 //! Cox runs `cox [--data <dir>] --inspect <tool>` to ask a running Cox how
 //! it stands, and to drive it (see `cox::inspect`). `cox [--data <dir>]
 //! --phone-link` prints the link that pairs a phone with the page coxd
-//! serves it (see `coxd::daemon::phone`). Cox reads a web page
+//! serves it (see `coxd::daemon::phone`). `cox --start-at-login [on|off]`
+//! tells, or changes, whether coxd starts as the human logs in (see
+//! `cox::login_item`). Cox reads a web page
 //! for `raw_keep` as `cox --read-page <url>`, apart from itself (see
 //! `coxd::raw::page`). `cox --build-version` prints what a build is, for
 //! a window of another build to tell which restart runs it (see
@@ -125,6 +127,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Mode::StartAtLogin(args) => start_at_login(&args),
         // A page of anyone's, read in a process of its own (see
         // `coxd::raw::page`), which keeps no file.
         Mode::ReadPage(url) => coxd::raw::page::run(&url),
@@ -140,4 +143,18 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Tells whether coxd starts as the human logs in, or changes it, as
+/// `args`, what follows `--start-at-login`, say.
+#[cfg(target_os = "macos")]
+fn start_at_login(args: &[String]) -> ExitCode {
+    cox::login_item::command(args)
+}
+
+/// Says how coxd is had to start at login where no launch agent does it.
+#[cfg(not(target_os = "macos"))]
+fn start_at_login(_args: &[String]) -> ExitCode {
+    eprintln!("cox: {}", cox::app::START_AT_LOGIN_ELSEWHERE);
+    ExitCode::from(1)
 }

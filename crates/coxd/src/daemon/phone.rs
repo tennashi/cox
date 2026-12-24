@@ -2,14 +2,19 @@
 //! the chats away from the Mac: what goes on in them, which is its top,
 //! the projects and chats, and a chat's conversation, as they change.
 //!
-//! An installed coxd serves it unless `settings.json` turns it off, as
-//! `{"phone": false}`; any other, as a test's or `cargo xtask run`'s,
-//! only when it turns it on, so that a Cox being built takes neither the
-//! installed one's port nor its place in the tailnet. It serves it on
-//! [`PORT`], and only on the Mac's own `127.0.0.1`:
-//! the phone reaches it through `tailscale serve`, which hands the page
-//! to the human's tailnet over HTTPS, and which coxd sets up as it
-//! starts (see [`tailnet`]). Since any page in any browser on the Mac,
+//! coxd serves it only when `settings.json` turns it on, as `{"phone":
+//! true}`: a coxd no one asked opens no port, and one whose
+//! `settings.json` cannot be read opens none either (see [`config`]). It
+//! serves it on [`PORT`], and only on the Mac's own `127.0.0.1`: the phone
+//! reaches it through `tailscale serve`, which hands the page to the
+//! human's tailnet over HTTPS, and which an installed coxd sets up as it
+//! serves the page (see [`tailnet`]); any other, as a test's or `cargo
+//! xtask run`'s, only when told to, so that a Cox being built does not
+//! take the installed one's place in the tailnet. coxd makes the page as
+//! the settings say as it starts, and again as the window tells it they
+//! changed (see [`remake`]): a page turned off closes its ports, ends what
+//! the phones follow the chats on, and has the tailnet hand it to the
+//! phone no more. Since any page in any browser on the Mac,
 //! and anything else there, can reach `127.0.0.1` too, every answer but
 //! the pairing is for the human alone: a phone that holds, in a cookie,
 //! the secret coxd keeps in `state/phone-token`, which it gets by
@@ -134,13 +139,14 @@
 //! page's own file, as `data-telemetry` on its `<html>`; a page not told
 //! measures and posts nothing, and coxd takes no report.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -156,6 +162,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::{JoinHandle, JoinSet};
 
 mod listed;
 pub mod mocks;
@@ -321,79 +328,149 @@ fn versioned(page: &str) -> String {
 /// has to choose.
 pub const PORT: u16 = 7421;
 
-/// The port the page is served on, or none when `settings.json` turns it
-/// off, as `{"phone": false}`, or, for a coxd that is not installed, when
-/// it does not turn it on.
+/// What `settings.json` says of the phone, when it turns the page on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// The port the page is served on.
+    pub port: u16,
+    /// Whether coxd has the tailnet hand the page to the phone.
+    pub tailscale: bool,
+}
+
+/// What `settings.json` says of the phone: whether it turns the page on,
+/// and how the page is served while it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Said {
+    pub on: bool,
+    pub config: Config,
+}
+
+/// How the page is served, or none when `settings.json` does not turn it
+/// on, or cannot be read: a file with a mistake in it never turns the
+/// page on.
 #[must_use]
-pub fn port() -> Option<u16> {
-    let unsaid = storage::installed().then_some(PORT);
-    let Some(file) = storage::path(Kept::Settings) else {
-        return unsaid;
-    };
-    let Ok(bytes) = std::fs::read(&file) else {
-        return unsaid;
-    };
-    port_in(&bytes, unsaid)
-        .inspect_err(|why| tracing::error!("\"phone\" in {} cannot be read: {why}", file.display()))
-        .unwrap_or(unsaid)
-}
-
-/// The port the page is served on, or why there is none.
-fn served_port() -> anyhow::Result<u16> {
-    port().with_context(|| {
-        let turned_off = storage::path(Kept::Settings)
-            .and_then(|file| std::fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|value| value.get("phone") == Some(&serde_json::Value::Bool(false)));
-        if turned_off || storage::installed() {
-            "settings.json turns the phone's page off, with {\"phone\": false}"
-        } else {
-            "a Cox that is not installed serves the phone's page only when settings.json \
-             turns it on, as with {\"phone\": true}"
+pub fn config() -> Option<Config> {
+    match said() {
+        Ok(said) => said.on.then_some(said.config),
+        Err(why) => {
+            tracing::error!("the phone's page is off: {why}");
+            None
         }
-    })
+    }
 }
 
-/// The port the settings `bytes` say the page is served on: `unsaid`
-/// when they say nothing of the phone, else [`PORT`], unless they turn it
-/// off, or name another, as `{"phone": {"port": 7422}}`.
-fn port_in(bytes: &[u8], unsaid: Option<u16>) -> Result<Option<u16>, String> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    match value.get("phone") {
-        None | Some(serde_json::Value::Null) => Ok(unsaid),
-        Some(serde_json::Value::Bool(true)) => Ok(Some(PORT)),
-        Some(serde_json::Value::Bool(false)) => Ok(None),
-        Some(phone) => match phone.get("port") {
-            None => Ok(Some(PORT)),
-            Some(port) => port
-                .as_u64()
-                .and_then(|port| u16::try_from(port).ok())
-                .map(Some)
-                .ok_or_else(|| format!("{port} is no port")),
+/// What this Cox's `settings.json` says of the phone, which is nothing
+/// when there is no such file.
+///
+/// # Errors
+///
+/// Why the file cannot be read, for the human to read: the page is off
+/// then.
+pub fn said() -> Result<Said, String> {
+    let installed = storage::installed();
+    let Some(file) = storage::path(Kept::Settings) else {
+        return Ok(unsaid(installed));
+    };
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(unsaid(installed));
+        }
+        Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
+    };
+    said_in(&bytes, installed)
+        .map_err(|why| format!("\"phone\" in {} cannot be read: {why}", file.display()))
+}
+
+/// What settings that say nothing of the phone say of it, for a Cox that
+/// is `installed` or not: off, and how it is served once on.
+fn unsaid(installed: bool) -> Said {
+    Said {
+        on: false,
+        config: Config {
+            port: PORT,
+            tailscale: installed,
         },
     }
 }
 
-/// Whether coxd has the tailnet hand the page to the phone: an installed
-/// one unless `settings.json` says not, as `{"phone": {"tailscale":
-/// false}}`, and any other only when it says so, as `{"phone":
-/// {"tailscale": true}}`.
-#[must_use]
-pub fn tailscale() -> bool {
-    let unsaid = storage::installed();
-    storage::path(Kept::Settings)
-        .and_then(|file| std::fs::read(file).ok())
-        .map_or(unsaid, |bytes| tailscale_in(&bytes, unsaid))
+/// How the page is served, or why it is not.
+fn served() -> anyhow::Result<Config> {
+    match said().map_err(anyhow::Error::msg)? {
+        Said { on: true, config } => Ok(config),
+        Said { on: false, .. } => anyhow::bail!(
+            "the phone's page is off: turn it on in Cox's settings, under Phone, or with \
+             {{\"phone\": true}} in settings.json"
+        ),
+    }
 }
 
-/// Whether the settings `bytes` leave the tailnet to coxd, or `unsaid`
-/// when they do not say.
-fn tailscale_in(bytes: &[u8], unsaid: bool) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|value| value.pointer("/phone/tailscale")?.as_bool())
-        .unwrap_or(unsaid)
+/// What the settings `bytes` say of the phone, for a Cox that is
+/// `installed` or not. The page is on only when they say so: with
+/// `{"phone": true}`, or with an object that does not say `"on": false`,
+/// as `{"phone": {"port": 7422}}`. An installed coxd has the tailnet hand
+/// the page to the phone unless they say not, as `{"phone": {"tailscale":
+/// false}}`, and any other only when they say so, so that a Cox being
+/// built does not take the installed one's place in the tailnet.
+fn said_in(bytes: &[u8], installed: bool) -> Result<Said, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let phone = match value.get("phone") {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => {
+            return Ok(unsaid(installed));
+        }
+        Some(serde_json::Value::Bool(true)) => {
+            return Ok(Said {
+                on: true,
+                ..unsaid(installed)
+            });
+        }
+        Some(serde_json::Value::Object(phone)) => phone,
+        Some(other) => return Err(format!("{other} is neither true, false nor an object")),
+    };
+    let switch = |key: &str, unsaid: bool| match phone.get(key) {
+        None => Ok(unsaid),
+        Some(serde_json::Value::Bool(said)) => Ok(*said),
+        Some(other) => Err(format!("\"{key}\": {other} is neither true nor false")),
+    };
+    let port = match phone.get("port") {
+        None => PORT,
+        Some(port) => port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .ok_or_else(|| format!("{port} is no port"))?,
+    };
+    Ok(Said {
+        on: switch("on", true)?,
+        config: Config {
+            port,
+            tailscale: switch("tailscale", installed)?,
+        },
+    })
+}
+
+/// Keeps in this Cox's `settings.json` whether the page is on, leaving
+/// the port and the tailnet as an object there says them, so that the
+/// page turned off and on again is served as before.
+///
+/// # Errors
+///
+/// When Cox has no place to keep it, or the file cannot be read as
+/// settings, which leaves it as it is, or written.
+pub fn keep_on(on: bool) -> anyhow::Result<()> {
+    use serde_json::Value;
+    let kept = match crate::settings::kept("phone") {
+        Some(Value::Object(mut phone)) => {
+            if on {
+                phone.remove("on");
+            } else {
+                phone.insert("on".to_owned(), Value::Bool(false));
+            }
+            Some(Value::Object(phone))
+        }
+        _ => on.then_some(Value::Bool(true)),
+    };
+    crate::settings::keep("phone", kept)
 }
 
 /// The secret a phone is paired with, made and kept the first time.
@@ -468,11 +545,12 @@ pub struct Pairing {
 ///
 /// # Errors
 ///
-/// When the settings turn the page off, or the secret cannot be had.
+/// When the settings do not turn the page on, or the secret cannot be
+/// had.
 pub fn pairing() -> anyhow::Result<Pairing> {
-    let port = served_port()?;
+    let Config { port, tailscale } = served()?;
     let token = token()?;
-    let status = tailscale().then(tailnet::status).flatten();
+    let status = tailscale.then(tailnet::status).flatten();
     Ok(match status {
         Some((
             _,
@@ -500,7 +578,7 @@ pub fn pairing() -> anyhow::Result<Pairing> {
 /// tells the name. Slow, as it runs `tailscale`.
 #[must_use]
 pub fn tailnet_name() -> Option<String> {
-    let (_, status) = tailscale().then(tailnet::status).flatten()?;
+    let (_, status) = config()?.tailscale.then(tailnet::status).flatten()?;
     Some(status.owner?.host)
 }
 
@@ -510,13 +588,14 @@ pub fn tailnet_name() -> Option<String> {
 ///
 /// # Errors
 ///
-/// When the settings turn the page off, or the secret cannot be had.
+/// When the settings do not turn the page on, or the secret cannot be
+/// had.
 pub fn link() -> anyhow::Result<String> {
     use std::fmt::Write as _;
 
-    let port = served_port()?;
+    let Config { port, tailscale } = served()?;
     let token = token()?;
-    let status = tailscale().then(tailnet::status).flatten();
+    let status = tailscale.then(tailnet::status).flatten();
     let Some((
         program,
         tailnet::Status {
@@ -686,6 +765,247 @@ pub async fn listen(port: u16) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("cannot listen for the phone on port {port}"))
 }
 
+/// The page as coxd serves it now: the phones it lets in, the mocks it
+/// serves beside it, and what serves them, until it is stopped.
+pub struct Serving {
+    /// How it is served, as the settings said when it started.
+    pub config: Config,
+    pub phones: Rc<Phones>,
+    /// Where the sketches' mocks are served, unless their port is taken.
+    pub mocks: Option<mocks::Mocks>,
+    /// What accepts on the page's port, the relay's and the mocks', and
+    /// what follows the tailnet.
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Serving {
+    /// A page that serves `mocks`, on the two ports before theirs, with
+    /// nothing that listens.
+    #[cfg(test)]
+    pub(super) fn of_mocks(mocks: mocks::Mocks) -> Self {
+        Self {
+            config: Config {
+                port: mocks.port - 2,
+                tailscale: false,
+            },
+            phones: Rc::new(Phones::new("secret".to_owned(), None)),
+            mocks: Some(mocks),
+            tasks: Vec::new(),
+        }
+    }
+
+    /// Stops serving: nothing listens on the ports once what this
+    /// answers ended, and the connections that came through them end
+    /// with it, so that no phone follows the chats on a page turned off.
+    #[must_use]
+    pub fn stop(self) -> Stopped {
+        for task in &self.tasks {
+            task.abort();
+        }
+        Stopped {
+            ended: self.tasks,
+            handed: if self.config.tailscale {
+                local(self.config.port)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
+/// What a page that was served leaves: what ends as its ports close, and
+/// the ports of the Mac's own address that the tailnet may still hand to
+/// the phone, for coxd to have it hand them no more.
+pub struct Stopped {
+    ended: Vec<JoinHandle<()>>,
+    handed: Vec<u16>,
+}
+
+/// The ports of the Mac's own address that the tailnet hands to the phone
+/// for a page served on `page`: the page's, and the relay's.
+fn local(page: u16) -> Vec<u16> {
+    [Some(page), relay::port(page)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// What an earlier coxd of this Cox may have left the tailnet handing to
+/// the phone, for a coxd that starts with the page off: a page turned off
+/// while no coxd ran is still served to the tailnet. Only for an installed
+/// Cox, which has the tailnet serve its page unless told not to: any other
+/// would take away what the installed one serves.
+#[must_use]
+pub fn left() -> Option<Stopped> {
+    if !storage::installed() {
+        return None;
+    }
+    let before = said().map_or(unsaid(true).config, |said| said.config);
+    before.tailscale.then(|| Stopped {
+        ended: Vec::new(),
+        handed: local(before.port),
+    })
+}
+
+/// What became of the page, once coxd made it as the settings say.
+pub struct Made {
+    /// The page, when the settings turn it on and it could be served.
+    pub serving: Option<Serving>,
+    /// The ports of the tailnet that hand the page it served before to
+    /// the phone no more.
+    pub unserved: Vec<u16>,
+    /// Why the page is not as the settings say, if it is not.
+    pub failed: Option<String>,
+}
+
+/// Makes the page as the settings say, `wanted`, after the one `before`:
+/// once that one's ports are closed, has the tailnet hand them to the
+/// phone no more, and serves the page anew when the settings turn it on.
+/// Answers what became of it. It runs apart from the daemon's loop, as
+/// `tailscale` may take seconds to answer, telling the daemon of the
+/// phones that come on `internal`.
+pub async fn remake(
+    before: Option<Stopped>,
+    wanted: Option<Config>,
+    internal: UnboundedSender<Internal>,
+    telemetry: Telemetry,
+) -> Made {
+    let mut made = Made {
+        serving: None,
+        unserved: Vec::new(),
+        failed: None,
+    };
+    if let Some(Stopped { ended, handed }) = before {
+        for task in ended {
+            let _ = task.await;
+        }
+        if !handed.is_empty() {
+            match tokio::task::spawn_blocking(move || tailnet::unserve_all(&handed)).await {
+                Ok((unserved, failed)) => {
+                    for port in &unserved {
+                        tracing::info!(port, "the tailnet hands the port to the phone no more");
+                    }
+                    made.unserved = unserved;
+                    made.failed = failed;
+                }
+                Err(error) => made.failed = Some(format!("cannot ask tailscale: {error}")),
+            }
+        }
+    }
+    if let Some(why) = &made.failed {
+        tracing::warn!("the tailnet still serves the phone: {why}");
+    }
+    if let Some(config) = wanted {
+        match start(config, internal, telemetry).await {
+            Ok(serving) => made.serving = Some(serving),
+            // As when another Cox, run from elsewhere, serves its phone
+            // there.
+            Err(error) => {
+                tracing::warn!("the phone is not served: {error:#}");
+                let why = format!("{error:#}");
+                made.failed = Some(match made.failed.take() {
+                    Some(before) => format!("{why}; {before}"),
+                    None => why,
+                });
+            }
+        }
+    }
+    made
+}
+
+/// Serves the page as `config` says: listens for the phone, passes on to
+/// it what is served on the Mac's own address, serves the sketches'
+/// mocks, and, when `config` leaves the tailnet to coxd, has it hand them
+/// to the phone.
+///
+/// # Errors
+///
+/// When the secret cannot be had, or the page's port cannot be listened
+/// on.
+async fn start(
+    config: Config,
+    internal: UnboundedSender<Internal>,
+    telemetry: Telemetry,
+) -> anyhow::Result<Serving> {
+    let Config { port, tailscale } = config;
+    let token = token()?;
+    let listener = listen(port).await?;
+    tracing::info!(port, "coxd serves the phone");
+    let pushes = Pushes::open()
+        .inspect_err(|error| tracing::error!("nothing is pushed to the phones: {error:#}"))
+        .ok();
+    let phones = Rc::new(Phones::new(token, pushes));
+    let mut tasks = Vec::new();
+    let relayed = relay(port, &phones, tailscale, &mut tasks).await;
+    let mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
+    if tailscale {
+        tasks.push(tokio::task::spawn_local(follow_tailnet(
+            port,
+            relayed.as_ref().map(|relayed| Rc::clone(&relayed.ports)),
+        )));
+    }
+    tasks.push(tokio::task::spawn_local(serve(
+        listener,
+        Rc::clone(&phones),
+        relayed,
+        internal,
+        telemetry,
+    )));
+    Ok(Serving {
+        config,
+        phones,
+        mocks,
+        tasks,
+    })
+}
+
+/// Starts the relay, which passes what is served on the Mac's own
+/// address on to the phone, on the port after the page's `port`, to the
+/// page's `phones`, and serves the sketches' mocks, and the folders an
+/// agent has served, on the port after it, for it to pass them on too:
+/// what it passes on, unless it cannot listen, with what serves them
+/// added to `tasks`. With `tailscale`, the phone waits for the tailnet to
+/// hand a port to the relay before it is told of it.
+async fn relay(
+    port: u16,
+    phones: &Rc<Phones>,
+    tailscale: bool,
+    tasks: &mut Vec<JoinHandle<()>>,
+) -> Option<Relayed> {
+    let at = relay::port(port)?;
+    let listener = listen(at)
+        .await
+        .inspect_err(|error| tracing::warn!("nothing is passed on to the phone: {error:#}"))
+        .ok()?;
+    let ports = Rc::new(relay::Ports::new(port, at, tailscale));
+    tasks.push(tokio::task::spawn_local(relay::serve(
+        listener,
+        relay::Relay::new(Rc::clone(phones), port, Rc::clone(&ports)),
+    )));
+    let mocks = match mocks::port(port) {
+        Some(mocks) => match listen(mocks).await {
+            Ok(listener) => {
+                let mocks = mocks::Mocks {
+                    port: mocks,
+                    served: Rc::default(),
+                };
+                tasks.push(tokio::task::spawn_local(mocks::serve(
+                    listener,
+                    mocks.clone(),
+                )));
+                ports.want(relay::Wanting::Mocks, [mocks.port].into());
+                Some(mocks)
+            }
+            Err(error) => {
+                tracing::warn!("the sketches are not served: {error:#}");
+                None
+            }
+        },
+        None => None,
+    };
+    Some(Relayed { mocks, ports })
+}
+
 /// The human's phones, as coxd holds them: the secret they are paired
 /// with, which the page and the relay let them in by, and where coxd
 /// pushes to them, unless it pushes nothing. One secret for them all, so
@@ -745,16 +1065,18 @@ pub async fn serve(
     internal: UnboundedSender<Internal>,
     telemetry: Telemetry,
 ) {
+    // What it started ends with it, the connections too: a page that
+    // stopped answers no phone that came before.
+    let mut connections = JoinSet::new();
     if let Some(pushes) = &phones.pushes {
         let (to, notices) = unbounded_channel();
         if internal.send(Internal::Push { to }).is_ok() {
-            tokio::task::spawn_local(push_all(Rc::clone(pushes), notices, telemetry.clone()));
+            connections.spawn_local(push_all(Rc::clone(pushes), notices, telemetry.clone()));
         }
     }
     let page = Rc::new(Page {
         phones,
         internal,
-        last: Cell::new(0),
         relayed,
         telemetry,
     });
@@ -766,8 +1088,9 @@ pub async fn serve(
                 continue;
             }
         };
+        while connections.try_join_next().is_some() {}
         let page = Rc::clone(&page);
-        tokio::task::spawn_local(async move {
+        connections.spawn_local(async move {
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let page = Rc::clone(&page);
                 async move {
@@ -824,6 +1147,11 @@ pub async fn serve(
     }
 }
 
+/// The number of the last phone that followed the chats: one for every
+/// page coxd serves, so that a phone of a page that stopped, as it goes,
+/// is not taken for one of the page served after.
+static LAST_PHONE: AtomicU64 = AtomicU64::new(0);
+
 /// What a request that cannot be answered is answered instead: the
 /// status, and why, as text.
 type Refused = (StatusCode, &'static str);
@@ -832,8 +1160,6 @@ type Refused = (StatusCode, &'static str);
 struct Page {
     phones: Rc<Phones>,
     internal: UnboundedSender<Internal>,
-    /// The number of the last phone that followed the chats.
-    last: Cell<u64>,
     /// What the relay passes on to the phone, if it does.
     relayed: Option<Relayed>,
     /// Where what the page's answers took goes, if anywhere.
@@ -1712,8 +2038,7 @@ impl Page {
         let holds = number_asked(request, "from").unwrap_or(usize::MAX);
         let listed = text_asked(request, "listed");
         let held = text_asked(request, "held");
-        let id = self.last.get() + 1;
-        self.last.set(id);
+        let id = LAST_PHONE.fetch_add(1, Ordering::Relaxed) + 1;
         let (phone, told) = unbounded_channel();
         let came = self.internal.send(Internal::View { id, phone }).is_ok()
             && self
@@ -2762,51 +3087,272 @@ mod tests {
         assert_eq!(ranged("bytes=0-", 0), None);
     }
 
+    /// What `settings` turn on, for a Cox that is `installed` or not.
+    fn turned_on(settings: &str, installed: bool) -> Result<Option<Config>, String> {
+        said_in(settings.as_bytes(), installed).map(|said| said.on.then_some(said.config))
+    }
+
     #[test]
-    fn reads_the_port_from_the_settings() {
-        let installed = Some(PORT);
-        assert_eq!(port_in(br#"{"home": "~/cox"}"#, installed), Ok(Some(PORT)));
-        assert_eq!(port_in(br#"{"phone": false}"#, installed), Ok(None));
-        assert_eq!(port_in(br#"{"phone": true}"#, installed), Ok(Some(PORT)));
-        assert_eq!(port_in(br#"{"phone": {}}"#, installed), Ok(Some(PORT)));
+    fn serves_the_phone_only_when_the_settings_say_so() {
+        for installed in [true, false] {
+            let unsaid = Config {
+                port: PORT,
+                tailscale: installed,
+            };
+            assert_eq!(turned_on(r#"{"home": "~/cox"}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": null}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": false}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": true}"#, installed), Ok(Some(unsaid)));
+            assert_eq!(turned_on(r#"{"phone": {}}"#, installed), Ok(Some(unsaid)));
+            assert_eq!(
+                turned_on(r#"{"phone": {"port": 7422}}"#, installed),
+                Ok(Some(Config {
+                    port: 7422,
+                    ..unsaid
+                }))
+            );
+            assert_eq!(
+                turned_on(r#"{"phone": {"port": 7422, "on": false}}"#, installed),
+                Ok(None)
+            );
+            assert_eq!(
+                turned_on(r#"{"phone": {"on": true}}"#, installed),
+                Ok(Some(unsaid))
+            );
+        }
+    }
+
+    #[test]
+    fn settings_that_do_not_read_never_turn_the_phone_on() {
+        for installed in [true, false] {
+            for broken in [
+                "",
+                r#"{"phone": true"#,
+                r#"{"phone": true,}"#,
+                r#"{"phone": "yes"}"#,
+                r#"{"phone": 1}"#,
+                r#"{"phone": [7421]}"#,
+                r#"{"phone": {"on": "false"}}"#,
+                r#"{"phone": {"on": 0}}"#,
+                r#"{"phone": {"tailscale": "no"}}"#,
+                r#"{"phone": {"port": 70000}}"#,
+                r#"{"phone": {"port": "7421"}}"#,
+                r#"{"phone": {"port": -1}}"#,
+            ] {
+                assert!(
+                    turned_on(broken, installed).is_err(),
+                    "{broken} read as {:?}",
+                    turned_on(broken, installed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_installed_cox_has_the_tailnet_serve_the_phone_unless_told() {
+        let tailscale = |settings: &str, installed| {
+            turned_on(settings, installed)
+                .unwrap()
+                .map(|config| config.tailscale)
+        };
+        assert_eq!(tailscale(r#"{"phone": true}"#, true), Some(true));
+        assert_eq!(tailscale(r#"{"phone": {"port": 7422}}"#, true), Some(true));
         assert_eq!(
-            port_in(br#"{"phone": {"port": 7422}}"#, installed),
-            Ok(Some(7422))
+            tailscale(r#"{"phone": {"tailscale": false}}"#, true),
+            Some(false)
         );
-        assert!(port_in(br#"{"phone": {"port": 70000}}"#, installed).is_err());
-    }
-
-    #[test]
-    fn a_cox_not_installed_serves_the_phone_only_when_told() {
-        assert_eq!(port_in(br#"{"home": "~/cox"}"#, None), Ok(None));
-        assert_eq!(port_in(br#"{"phone": true}"#, None), Ok(Some(PORT)));
+        assert_eq!(tailscale(r#"{"phone": true}"#, false), Some(false));
         assert_eq!(
-            port_in(br#"{"phone": {"port": 7422}}"#, None),
-            Ok(Some(7422))
+            tailscale(r#"{"phone": {"port": 7422}}"#, false),
+            Some(false)
+        );
+        assert_eq!(
+            tailscale(r#"{"phone": {"tailscale": true}}"#, false),
+            Some(true)
         );
     }
 
-    #[test]
-    fn leaves_the_tailnet_to_coxd_unless_told_not() {
-        assert!(tailscale_in(br#"{"home": "~/cox"}"#, true));
-        assert!(tailscale_in(br#"{"phone": {"port": 7422}}"#, true));
-        assert!(!tailscale_in(br#"{"phone": {"tailscale": false}}"#, true));
-    }
-
-    #[test]
-    fn a_cox_not_installed_leaves_the_tailnet_be_unless_told() {
-        assert!(!tailscale_in(br#"{"phone": {"port": 7422}}"#, false));
-        assert!(tailscale_in(br#"{"phone": {"tailscale": true}}"#, false));
-    }
-
-    #[test]
-    fn a_coxd_of_a_test_takes_no_port_and_leaves_the_tailnet_be() {
+    /// What `does` answers with `settings` as the `settings.json` of a
+    /// Cox of this thread, and what the file holds after.
+    fn with_settings<T>(settings: Option<&str>, does: impl FnOnce() -> T) -> (T, Option<String>) {
         let folder = TempDir::new();
         storage::keep_on_this_thread(Some(folder.to_path_buf()));
-        let (port, tailscale) = (port(), tailscale());
+        let file = storage::path(Kept::Settings).unwrap();
+        if let Some(settings) = settings {
+            std::fs::write(&file, settings).unwrap();
+        }
+        let done = does();
         storage::keep_on_this_thread(None);
-        assert_eq!(port, None);
-        assert!(!tailscale);
+        (done, std::fs::read_to_string(file).ok())
+    }
+
+    #[test]
+    fn a_coxd_with_no_settings_or_broken_ones_serves_no_phone() {
+        assert_eq!(with_settings(None, config).0, None);
+        assert_eq!(with_settings(Some(r#"{"phone": tru"#), config).0, None);
+        assert_eq!(
+            with_settings(Some(r#"{"phone": {"port": 7999}}"#), config).0,
+            Some(Config {
+                port: 7999,
+                tailscale: false
+            })
+        );
+    }
+
+    #[test]
+    fn the_switch_turned_off_and_on_again_keeps_the_port_and_the_tailnet() {
+        let object = r#"{"home": "~/cox", "phone": {"port": 7999, "tailscale": true}}"#;
+        let ((off, on), _) = with_settings(Some(object), || {
+            keep_on(false).unwrap();
+            let off = said().unwrap();
+            keep_on(true).unwrap();
+            (off, config())
+        });
+        let served = Config {
+            port: 7999,
+            tailscale: true,
+        };
+        assert_eq!(
+            off,
+            Said {
+                on: false,
+                config: served
+            }
+        );
+        assert_eq!(on, Some(served));
+    }
+
+    #[test]
+    fn the_switch_keeps_the_page_on_or_takes_the_key_out() {
+        let ((on, off), kept) = with_settings(Some(r#"{"home": "~/cox"}"#), || {
+            keep_on(true).unwrap();
+            let on = config();
+            keep_on(false).unwrap();
+            (on, config())
+        });
+        assert_eq!(
+            on,
+            Some(Config {
+                port: PORT,
+                tailscale: false
+            })
+        );
+        assert_eq!(off, None);
+        let kept: serde_json::Value = serde_json::from_str(&kept.unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({"home": "~/cox"}));
+    }
+
+    #[test]
+    fn the_switch_leaves_settings_that_do_not_read_as_they_are() {
+        let broken = r#"{"phone": true,"#;
+        let (kept, left) = with_settings(Some(broken), || keep_on(true));
+        assert!(kept.is_err());
+        assert_eq!(left.as_deref(), Some(broken));
+    }
+
+    /// A port for the page that nothing listens on, nor on the two after
+    /// it, below those the system hands a test that asks for any: one of
+    /// those, let go, may be handed to another test before the page is
+    /// served on it again.
+    fn unused_port() -> u16 {
+        let start = 20_000 + u16::try_from(std::process::id() % 2_000).unwrap() * 10;
+        (start..40_000)
+            .step_by(3)
+            .find(|&port| {
+                (port..port + 3)
+                    .all(|port| std::net::TcpStream::connect(("127.0.0.1", port)).is_err())
+            })
+            .expect("a free port")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_page_turned_off_closes_its_port_and_ends_what_the_phones_follow() {
+        let folder = TempDir::new();
+        storage::keep_on_this_thread(Some(folder.to_path_buf()));
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let port = unused_port();
+            let config = Config {
+                port,
+                tailscale: false,
+            };
+            let (internal, mut heard) = unbounded_channel();
+            let on = remake(None, Some(config), internal.clone(), Telemetry::off()).await;
+            assert_eq!(on.failed, None);
+            let serving = on.serving.expect("the page is served");
+            assert_eq!(serving.config, config);
+            let follows = format!(
+                "GET /events HTTP/1.1\r\nHost: x\r\nCookie: cox_phone={}\r\n\r\n",
+                token().unwrap()
+            );
+            let followed = tokio::task::spawn_local(async move { ask(port, &follows, "").await });
+            while !matches!(heard.recv().await, Some(Internal::View { .. })) {}
+
+            let off = remake(
+                Some(serving.stop()),
+                None,
+                internal.clone(),
+                Telemetry::off(),
+            )
+            .await;
+
+            assert!(off.serving.is_none());
+            assert_eq!((off.unserved, off.failed), (Vec::new(), None));
+            tokio::time::timeout(Duration::from_secs(5), followed)
+                .await
+                .expect("what the phone followed the chats on ended")
+                .ok();
+            // Until it does: a program another test starts just then holds
+            // the socket too, until it is the program it was started as.
+            let closed = async {
+                while tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .is_ok()
+                {
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), closed)
+                .await
+                .expect("nothing listens on the page's port");
+
+            let again = remake(None, Some(config), internal, Telemetry::off()).await;
+            assert_eq!(again.failed, None);
+            assert!(
+                again.serving.is_some(),
+                "the port is free to serve on again"
+            );
+            let unpaired = ask(
+                port,
+                "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+                "",
+            )
+            .await;
+            assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
+        });
+        test.await;
+        storage::keep_on_this_thread(None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_page_whose_port_is_taken_says_why_it_is_not_served() {
+        let folder = TempDir::new();
+        storage::keep_on_this_thread(Some(folder.to_path_buf()));
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let taken = listen(0).await.unwrap();
+            let config = Config {
+                port: taken.local_addr().unwrap().port(),
+                tailscale: false,
+            };
+            let (internal, _heard) = unbounded_channel();
+            let made = remake(None, Some(config), internal, Telemetry::off()).await;
+            assert!(made.serving.is_none());
+            let why = made.failed.expect("why");
+            assert!(why.contains("cannot listen for the phone on port"), "{why}");
+        });
+        test.await;
+        storage::keep_on_this_thread(None);
     }
 
     #[test]

@@ -44,6 +44,7 @@ Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
        cox [--data <dir>] --daemon
        cox [--data <dir>] --inspect [<tool> [<arguments>...]]
        cox [--data <dir>] --phone-link
+       cox --start-at-login [on|off]
        cox --read-page <url>
        cox --check <contract> [--history <file>...]
        cox --check <contract>/<run>|<trace> [--history <file>...] [--holds <invariant>]...
@@ -58,6 +59,14 @@ pub const DAEMON: &str = "--daemon";
 /// What the command line says to print the link that pairs a phone,
 /// after `--data <dir>`.
 pub const PHONE_LINK: &str = "--phone-link";
+
+/// What the command line says to tell, or to change, whether coxd starts
+/// as the human logs in.
+pub const START_AT_LOGIN: &str = "--start-at-login";
+
+/// What `cox --start-at-login` says off macOS, where systemd starts coxd.
+pub const START_AT_LOGIN_ELSEWHERE: &str = "--start-at-login is for macOS: here, run \
+     `systemctl --user enable coxd.service` or `systemctl --user disable coxd.service`";
 
 /// What the command line asks `cox` to be.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,6 +91,10 @@ pub enum Mode {
     /// The link that pairs a phone with the page coxd serves it, as `cox
     /// [--data <dir>] --phone-link` (see [`coxd::daemon::phone`]).
     PhoneLink { data: Option<PathBuf> },
+    /// Whether coxd starts as the human logs in, told, or changed as the
+    /// word that follows says, as `cox --start-at-login [on|off]` (see
+    /// `crate::login_item`).
+    StartAtLogin(Vec<String>),
     /// The reader of the web page at the URL given, for `raw_keep`, as
     /// `cox --read-page <url>` (see [`coxd::raw::page`]).
     ReadPage(String),
@@ -160,6 +173,9 @@ impl Mode {
             return Self::PhoneLink {
                 data: settings.data,
             };
+        }
+        if settings.command.first().map(String::as_str) == Some(START_AT_LOGIN) {
+            return Self::StartAtLogin(settings.command[1..].to_vec());
         }
         match settings.command.first().map(String::as_str) {
             Some("--help" | "-h") => return Self::Usage,
@@ -876,6 +892,11 @@ mod tests {
             Mode::PhoneLink {
                 data: Some(PathBuf::from("/tmp/d"))
             }
+        );
+        assert_eq!(parse(&["--start-at-login"]), Mode::StartAtLogin(Vec::new()));
+        assert_eq!(
+            parse(&["--start-at-login", "off"]),
+            Mode::StartAtLogin(vec!["off".to_owned()])
         );
     }
 

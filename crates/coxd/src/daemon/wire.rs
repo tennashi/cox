@@ -795,6 +795,17 @@ pub enum FromDaemon {
     /// Every phone is unpaired, as the window asked with
     /// [`ToDaemon::UnpairPhones`], unless `failed` says why not.
     Unpaired { failed: Option<String> },
+    /// The phone's page is as `settings.json` says, as coxd made it when
+    /// the window told it [`ToDaemon::PhoneChanged`]: served, `on`, or
+    /// not, with the ports of the tailnet that `tailscale serve` hands to
+    /// the page it served before no more, `unserved`. `failed` says why
+    /// it is not as the settings say: why the page is not served, or why
+    /// the tailnet still serves the one before.
+    PhoneMade {
+        on: bool,
+        unserved: Vec<u16>,
+        failed: Option<String>,
+    },
     /// How every MCP server of `mcp.json` stands now: all of them, each
     /// time one changes, and when a window asks with
     /// [`ToDaemon::Mcp`] and [`crate::mcp::Ask::Look`].
@@ -936,6 +947,9 @@ pub enum ToDaemon {
     /// Unpair every phone: make the secret a phone pairs with again, so
     /// that each pairs again, with the code the settings show then.
     UnpairPhones,
+    /// `phone` in `settings.json` changed: make the phone's page as it
+    /// says now, and answer [`FromDaemon::PhoneMade`].
+    PhoneChanged,
     /// What the human asked of an MCP server of `mcp.json`, on the
     /// settings screen: how it went shows in the [`FromDaemon::Mcp`]
     /// told next.

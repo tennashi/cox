@@ -318,6 +318,7 @@ pub const EVENT: Label = Label {
         "look",
         "sketching",
         "push",
+        "phone_made",
         "quit",
         "schedules",
         "chats_gathered",

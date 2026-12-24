@@ -154,18 +154,91 @@ fn the_phone_link_is_the_same_on_each_run() {
     assert_eq!(stdout(&second), stdout(&first));
 }
 
+/// What `cox --phone-link` says of a page that is off.
+const PHONE_OFF: &str = "cox: the phone's page is off: turn it on in Cox's settings, under \
+                         Phone, or with {\"phone\": true} in settings.json\n";
+
 #[test]
-fn the_phone_link_with_the_page_turned_off_fails_saying_so() {
+fn the_phone_link_with_the_page_not_turned_on_fails_saying_how_to_turn_it_on() {
     let folder = folder("phone-off");
+    for (name, settings) in [
+        ("unsaid", Some(r#"{"home": "~/cox"}"#)),
+        ("off", Some(r#"{"phone": false}"#)),
+        (
+            "switched-off",
+            Some(r#"{"phone": {"port": 7999, "on": false}}"#),
+        ),
+        ("no-settings", None),
+    ] {
+        let data = folder.join(name);
+        if let Some(settings) = settings {
+            set(&data, settings);
+        }
+        let output = ran(&folder, &["--data", data.to_str().unwrap(), "--phone-link"]);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(stderr(&output), PHONE_OFF, "{name}");
+        assert_eq!(stdout(&output), "", "{name}");
+    }
+}
+
+#[test]
+fn the_phone_link_with_settings_that_do_not_read_fails_rather_than_serve() {
+    let folder = folder("phone-broken");
     let data = folder.join("data");
-    set(&data, r#"{"phone": false}"#);
+    set(&data, r#"{"phone": {"port": 7999},"#);
     let output = ran(&folder, &["--data", data.to_str().unwrap(), "--phone-link"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stderr(&output),
-        "cox: settings.json turns the phone's page off, with {\"phone\": false}\n"
+    assert!(
+        stderr(&output).starts_with("cox: \"phone\" in ")
+            && stderr(&output).contains("settings.json cannot be read: "),
+        "{}",
+        stderr(&output)
     );
     assert_eq!(stdout(&output), "");
+    assert!(
+        !data.join("state/phone-token").exists(),
+        "no secret is made for a page that is off"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cox_that_is_not_installed_starts_nothing_at_login_and_says_so() {
+    let folder = folder("start-at-login");
+    let told = ran(&folder, &["--start-at-login"]);
+    assert_eq!(told.status.code(), Some(0), "{}", stderr(&told));
+    assert_eq!(
+        stdout(&told),
+        "coxd does not start at login: only an installed Cox has coxd start at login.\n"
+    );
+    for word in ["on", "off"] {
+        let turned = ran(&folder, &["--start-at-login", word]);
+        assert_eq!(turned.status.code(), Some(1), "{word}");
+        assert_eq!(
+            stderr(&turned),
+            "cox: only an installed Cox has coxd start at login\n",
+            "{word}"
+        );
+        assert_eq!(stdout(&turned), "", "{word}");
+    }
+    let unknown = ran(&folder, &["--start-at-login", "maybe"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(
+        stderr(&unknown),
+        "cox: usage: cox --start-at-login [on|off]\n"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn start_at_login_off_macos_says_how_systemd_does_it() {
+    let folder = folder("start-at-login");
+    let told = ran(&folder, &["--start-at-login", "on"]);
+    assert_eq!(told.status.code(), Some(1));
+    assert_eq!(
+        stderr(&told),
+        format!("cox: {}\n", cox::app::START_AT_LOGIN_ELSEWHERE)
+    );
 }
 
 /// A `cox --daemon` of the test's own, stopped as the test ends, even when

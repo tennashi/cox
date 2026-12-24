@@ -382,6 +382,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
+        | ToDaemon::PhoneChanged
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
@@ -576,6 +577,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
+        | ToDaemon::PhoneChanged
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
@@ -1971,6 +1973,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Prepared { .. }
         | ToDaemon::Home { .. }
         | ToDaemon::UnpairPhones
+        | ToDaemon::PhoneChanged
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }

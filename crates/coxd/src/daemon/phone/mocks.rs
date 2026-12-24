@@ -425,6 +425,8 @@ pub fn address(
 /// Serves the sketches' pages, and the folders of `mocks`, on `listener`,
 /// which listens on the port of `mocks`, of the Mac's own address.
 pub async fn serve(listener: TcpListener, mocks: Mocks) {
+    // The connections end with what serves them, as the page's do.
+    let mut connections = tokio::task::JoinSet::new();
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -433,8 +435,9 @@ pub async fn serve(listener: TcpListener, mocks: Mocks) {
                 continue;
             }
         };
+        while connections.try_join_next().is_some() {}
         let mocks = mocks.clone();
-        tokio::task::spawn_local(async move {
+        connections.spawn_local(async move {
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let told = told(&request, &mocks);
                 async move { Ok::<_, Infallible>(told) }

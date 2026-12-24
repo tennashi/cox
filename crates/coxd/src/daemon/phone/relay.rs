@@ -22,6 +22,7 @@
 //! and a WebSocket's too, as the one a dev server reloads the page on.
 //! What the relay passes back, Cox's page alone may frame.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -37,6 +38,7 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 
 use super::{COOKIE, Phones};
 
@@ -198,14 +200,31 @@ fn came_for(headers: &HeaderMap) -> Option<(&str, Option<u16>)> {
 /// page does, the page's port, which Cox's page is served on, and the
 /// ports it passes on to.
 pub struct Relay {
-    pub phones: Rc<Phones>,
-    pub page: u16,
-    pub ports: Rc<Ports>,
+    phones: Rc<Phones>,
+    page: u16,
+    ports: Rc<Ports>,
+    /// What passes on what a connection sends once it is no request any
+    /// more, as a WebSocket: it ends with the relay.
+    passing: RefCell<JoinSet<()>>,
+}
+
+impl Relay {
+    #[must_use]
+    pub fn new(phones: Rc<Phones>, page: u16, ports: Rc<Ports>) -> Self {
+        Self {
+            phones,
+            page,
+            ports,
+            passing: RefCell::new(JoinSet::new()),
+        }
+    }
 }
 
 /// Passes on what comes on `listener`, as `relay` says.
 pub async fn serve(listener: TcpListener, relay: Relay) {
     let relay = Rc::new(relay);
+    // The connections end with the relay, as the page's do with the page.
+    let mut connections = JoinSet::new();
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -214,8 +233,10 @@ pub async fn serve(listener: TcpListener, relay: Relay) {
                 continue;
             }
         };
+        while connections.try_join_next().is_some() {}
+        while relay.passing.borrow_mut().try_join_next().is_some() {}
         let relay = Rc::clone(&relay);
-        tokio::task::spawn_local(async move {
+        connections.spawn_local(async move {
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let relay = Rc::clone(&relay);
                 async move { Ok::<_, Infallible>(relayed(request, &relay).await) }
@@ -250,7 +271,7 @@ async fn relayed(request: Request<Incoming>, relay: &Relay) -> Response<Body> {
             "Cox does not know this phone: open Cox's page first.".to_owned(),
         );
     }
-    let mut response = match pass_on(request, port, &name).await {
+    let mut response = match pass_on(request, port, &name, &relay.passing).await {
         Ok(response) => response,
         Err(why) => told(
             StatusCode::BAD_GATEWAY,
@@ -272,11 +293,12 @@ async fn relayed(request: Request<Incoming>, relay: &Relay) -> Response<Body> {
 
 /// Passes `request` on to `port` of the Mac's own address, as made
 /// there, and what it answers back, as answered at `name`: and, as a
-/// WebSocket asks, what each then sends the other.
+/// WebSocket asks, what each then sends the other, in `passing`.
 async fn pass_on(
     mut request: Request<Incoming>,
     port: u16,
     name: &str,
+    passing: &RefCell<JoinSet<()>>,
 ) -> Result<Response<Body>, String> {
     let phone = request
         .headers()
@@ -290,7 +312,7 @@ async fn pass_on(
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|error| error.to_string())?;
-    tokio::task::spawn_local(async move {
+    passing.borrow_mut().spawn_local(async move {
         if let Err(error) = connection.with_upgrades().await {
             tracing::debug!(port, "the relay's connection ended: {error}");
         }
@@ -303,7 +325,7 @@ async fn pass_on(
         && let Some(phone) = phone
     {
         let there = hyper::upgrade::on(&mut response);
-        tokio::task::spawn_local(async move {
+        passing.borrow_mut().spawn_local(async move {
             let (Ok(phone), Ok(there)) = (phone.await, there.await) else {
                 return;
             };
@@ -592,11 +614,7 @@ mod tests {
         ports.want(Wanting::Stage(PathBuf::from("/app")), BTreeSet::from([at]));
         tokio::task::spawn_local(serve(
             listener,
-            Relay {
-                phones: Rc::new(Phones::new("secret".to_owned(), None)),
-                page: 7421,
-                ports,
-            },
+            Relay::new(Rc::new(Phones::new("secret".to_owned(), None)), 7421, ports),
         ));
         (at, relay, seen)
     }

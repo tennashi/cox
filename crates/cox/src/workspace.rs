@@ -61,7 +61,7 @@ use crate::chat::Stages;
 use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
 use crate::notices::AppNotices;
 use crate::settings::view::{
-    Asked, Dismissed, HomeChanged, OpenSettings, SettingsView, UnpairPhones,
+    Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
 };
 use coxd::agent::mcp::ToolRequest;
 use coxd::agent::setup::Setup;
@@ -535,7 +535,7 @@ pub struct Workspace {
     /// run, ahead of what the settings keep.
     home_given: bool,
     /// The settings screen, while it is open.
-    settings: Option<(Entity<SettingsView>, [Subscription; 4])>,
+    settings: Option<(Entity<SettingsView>, [Subscription; 5])>,
     /// The card where the human edits a project, while it is open.
     project_card: Option<(Entity<ProjectCard>, [Subscription; 4])>,
     /// The sheet over the window the human drags a region on, for the
@@ -848,6 +848,17 @@ impl Workspace {
             FromDaemon::Unpaired { failed } => {
                 if let Some((settings, _)) = &self.settings {
                     settings.update(cx, |settings, cx| settings.phones_unpaired(failed, cx));
+                }
+            }
+            FromDaemon::PhoneMade {
+                on,
+                unserved,
+                failed,
+            } => {
+                if let Some((settings, _)) = &self.settings {
+                    settings.update(cx, |settings, cx| {
+                        settings.phone_made(on, unserved, failed, cx);
+                    });
                 }
             }
             FromDaemon::Pulse(pulse) => {
@@ -1532,7 +1543,10 @@ impl Workspace {
             let asked = cx.subscribe(&view, |workspace, _, Asked(ask), _| {
                 workspace.tell(ToDaemon::Mcp(ask.clone()));
             });
-            self.settings = Some((view.clone(), [changed, dismissed, unpair, asked]));
+            let phone = cx.subscribe(&view, |workspace, _, PhoneChanged, _| {
+                workspace.tell(ToDaemon::PhoneChanged);
+            });
+            self.settings = Some((view.clone(), [changed, dismissed, unpair, phone, asked]));
             // The screen shows how the MCP servers stand from the first.
             self.tell(ToDaemon::Mcp(coxd::mcp::Ask::Look));
             view

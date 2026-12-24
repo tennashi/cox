@@ -28,6 +28,21 @@ cox [--stage <url>] [--home <dir>] [--data <dir>] [<agent command>]
 | `--home <dir>` | Cox's home for this run, until you set the home in the settings. |
 | `--data <dir>` | Keep everything in `<dir>` instead of the usual [data folder](#the-data-folder), to run apart from what Cox kept before, or on a copy of it. |
 
+`cox [--data <dir>] --phone-link` prints the link that pairs a phone
+with the page for the phone, as the pairing code of the settings card
+does. It fails while the page is off.
+
+`cox --start-at-login` prints whether `coxd` starts when you log in.
+`cox --start-at-login on` turns that on, and `cox --start-at-login off`
+turns it off, as the **Start at login** switch of the settings card
+does. It is for an installed Cox on macOS. On, Cox writes
+`~/Library/LaunchAgents/com.github.tennashi.cox.coxd.plist`, which
+starts Cox itself as `Cox --daemon` at your next login, and which macOS
+lists under Login Items in System Settings. Off, Cox removes the file.
+A `coxd` that runs keeps running. On Linux, `cargo xtask install`
+enables `coxd.service`, and `systemctl --user disable coxd.service`
+turns it off.
+
 `cox --check` opens no window and needs no Cox running. It checks a
 trace of the project in the folder it is started in, as a test script
 or CI runs it. `cox-check` is the same check as a small program of its
@@ -130,7 +145,8 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `translation.server.idle` | With `start`, how many seconds the server stays without text to translate before `coxd` stops it. | `300` |
 | `translation.server.model` | The model's name, sent as `model` in each request. | none: the request names no model |
 | `translation.server.style` | `"plamo"` for a PLaMo Translate model: Cox sends the text alone, with the target language's code as `chat_template_kwargs.target_lang`. Without it, Cox tells the model how to translate in a system message. | none |
-| `phone` | `false` turns off the page for the phone, and `true` turns it on for a Cox that is not installed, such as one `cargo xtask run` runs. | on for an installed Cox, off for any other |
+| `phone` | `true` turns on the page for the phone: `coxd` serves it on `127.0.0.1`, and an installed Cox runs `tailscale serve` to hand it to your tailnet. An object, such as `{"port": 7421}`, turns it on too. Cox serves no page when `settings.json` cannot be read, or when `phone` is anything else. | `false` |
+| `phone.on` | `false` turns the page off and keeps the rest of the object. The **Phone** switch of the settings card writes it. | `true` |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after, with the HTML files an agent serves to the phone when you ask it to. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
 | `telemetry.endpoint` | The OTLP endpoint `coxd` and the window send what they measure of themselves to, `coxd` with the traces of the agents' turns, and both with the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
@@ -145,9 +161,16 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
-`wiki`, `translation`, `vim` and `search` for you, and leaves the rest of the file
-as it is. `coxd` reads `phone` and `telemetry` only when it starts, and
-the window reads `telemetry` only when it starts.
+`wiki`, `translation`, `vim`, `search` and whether `phone` is on for you,
+and leaves the rest of the file as it is. `coxd` and the window read
+`telemetry` only when they start. `coxd` reads `phone` when it starts,
+and again when you turn the **Phone** switch of the settings card, or
+when the file changes while the card is open. When the page goes off, or moves to another port,
+`coxd` closes the ports, ends what the phones follow the chats on, and
+runs `tailscale serve --https=<port> off` for each port of the tailnet
+that it had handed to the page or to the relay. It leaves what
+`tailscale serve` hands to anything else. An installed Cox that starts
+with the page off does the same for what an earlier `coxd` left.
 
 ### Other machines
 
@@ -245,7 +268,7 @@ To turn it on:
    {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false, "traces": false}}
    ```
 
-`coxd` reads the setting when it starts, as it does `phone`, so it
+`coxd` reads the setting when it starts, so it
 takes effect the next time `coxd` starts. The window reads it when it
 starts too, for what it measures and logs.
 

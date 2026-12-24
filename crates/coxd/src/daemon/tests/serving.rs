@@ -14,10 +14,10 @@ fn serving(home: &Path) -> (Daemon, [u64; 2], Rc<Served>, impl FnMut() -> usize)
     let chats = ["One", "Two"].map(|name| store.add_chat(Some(project), name).unwrap());
     let (mut daemon, _told) = daemon_of(&store, home);
     let served = Rc::new(Served::default());
-    daemon.mocks = Some(Mocks {
+    daemon.phone = Phone::Still(Some(phone::Serving::of_mocks(Mocks {
         port: 7423,
         served: Rc::clone(&served),
-    });
+    })));
     let (phone, mut heard) = unbounded_channel();
     daemon.hear(Internal::View { id: 1, phone });
     let staged = move || {
@@ -167,7 +167,7 @@ fn a_chat_marked_done_serves_no_more() {
 fn nothing_is_served_where_the_phone_is_served_nothing() {
     let home = TempDir::new();
     let (mut daemon, [one, _], _, _) = serving(&home);
-    daemon.mocks = None;
+    daemon.phone = Phone::Still(None);
     let page = a_page(&home).join("index.html");
 
     let told = daemon.serve_page(one, &page, None).unwrap_err();
