@@ -312,7 +312,11 @@ pub fn run(settings: Settings) -> ExitCode {
         Err(error) => {
             tracing::error!("{error:#}");
             eprintln!("cox: {error:#}");
-            waiting.failed(&format!("{error:#}"));
+            if error.is::<coxd::daemon::client::Refused>() {
+                waiting.refused(&format!("{error:#}"));
+            } else {
+                waiting.failed(&format!("{error:#}"));
+            }
             return ExitCode::from(1);
         }
     };

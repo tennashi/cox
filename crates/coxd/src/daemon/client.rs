@@ -109,6 +109,19 @@ impl std::fmt::Display for Quit {
 
 impl std::error::Error for Quit {}
 
+/// coxd does not run, as it told the window, for the human, before it
+/// stopped: to start it again would end the same.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "coxd does not run: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// Reaches coxd on `socket`, saying `hello`, starting it with `start`
 /// when none answers there, or when the one there stopped for the
 /// window, which then joins the one it started, whatever `hello` asked.
@@ -119,8 +132,9 @@ impl std::error::Error for Quit {}
 ///
 /// # Errors
 ///
-/// When coxd does not start, or another window has it, or a coxd asked to
-/// stop does not, or the human chose not to wait ([`Quit`]).
+/// When coxd does not start, or does not run and told why ([`Refused`]),
+/// or another window has it, or a coxd asked to stop does not, or the
+/// human chose not to wait ([`Quit`]).
 pub fn connect(
     socket: &Path,
     hello: &Hello,
@@ -160,6 +174,7 @@ fn reach(
                 return Ok(carry(stream, reader, coxd, reached, gone));
             }
             (FromDaemon::Taken, _) => bail!("another Cox window has the chats already"),
+            (FromDaemon::Refused { why }, _) => return Err(Refused(why).into()),
             (FromDaemon::Outdated, mut reader) => {
                 tracing::info!("coxd stops for the window, which starts its own");
                 // It closes once it has stopped listening.

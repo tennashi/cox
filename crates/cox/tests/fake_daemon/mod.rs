@@ -372,6 +372,9 @@ impl Stages for FakeStages {
 pub enum Kept {
     Memory,
     At(PathBuf),
+    /// In memory, in place of a database coxd could not open, for what
+    /// it says.
+    Unkept(String),
 }
 
 /// The window's daemon, which stops with it.
@@ -496,10 +499,12 @@ fn over_daemon(
         home.clone(),
         false,
         move || {
-            Rc::new(match kept {
-                Kept::Memory => Store::in_memory().unwrap(),
-                Kept::At(path) => Store::open(&path).unwrap(),
-            })
+            use coxd::daemon::process::Chats;
+            match kept {
+                Kept::Memory => Chats::kept(Store::in_memory().unwrap()),
+                Kept::At(path) => Chats::kept(Store::open(&path).unwrap()),
+                Kept::Unkept(why) => Chats::unkept(Store::in_memory().unwrap(), why),
+            }
         },
         move || Rc::new(FakeSpawns(fakes)),
         to_window,
