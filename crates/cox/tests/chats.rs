@@ -6759,7 +6759,7 @@ fn click_the_last_link(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-async fn a_chat_in_a_worktree_has_its_project_s_stage_while_cox_has_taken_the_worktree_away(
+async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_there_or_taken_away(
     cx: &mut TestAppContext,
 ) {
     let home = scratch::folder("worktree-stage-home");
@@ -6774,8 +6774,10 @@ async fn a_chat_in_a_worktree_has_its_project_s_stage_while_cox_has_taken_the_wo
         ..Fakes::default()
     };
     let asks = fakes.asks.clone();
+    let built = Made::default();
     let stages = FakeStages {
         opened_on: Some(opened.clone()),
+        made: Some(Rc::clone(&built)),
         ..FakeStages::default()
     };
     let (workspace, cx) = fake_daemon::open_window(cx, home.clone(), Kept::Memory, fakes, stages);
@@ -6850,7 +6852,16 @@ async fn a_chat_in_a_worktree_has_its_project_s_stage_while_cox_has_taken_the_wo
     click_the_last_link(cx);
     assert_eq!(
         opened.borrow().last().cloned(),
-        on(&worktree, link),
-        "back on its worktree's stage"
+        on(&shop, link),
+        "on its project's stage still"
+    );
+    let folders: Vec<PathBuf> = built
+        .borrow()
+        .iter()
+        .map(|(folder, _)| folder.clone())
+        .collect();
+    assert!(
+        !folders.contains(&worktree),
+        "the worktree has no stage of its own: {folders:?}"
     );
 }

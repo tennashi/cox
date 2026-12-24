@@ -728,9 +728,9 @@ pub enum FromDaemon {
     /// How the conversation of the chat `key` changed, for a window that
     /// watches it (see [`ToDaemon::Watch`]): all of it, the first time.
     Patch { key: u64, patch: Patch },
-    /// What the stage of the folder the chat `key` works in had, as it
-    /// was kept, each tab of a chat by its key, for a window that starts
-    /// to watch the chat.
+    /// What the stage of the chat `key`, its project's, or its own when
+    /// it works apart from one, had, as it was kept, each tab of a chat by
+    /// its key, for a window that starts to watch the chat.
     Tabs {
         key: u64,
         tabs: Option<KeptTabs<u64>>,
@@ -920,8 +920,8 @@ pub enum ToDaemon {
     /// The window shows the stage of `folder` with no chat of it: tell it
     /// the tabs the stage had (see [`FromDaemon::StageOf`]).
     StageOf { folder: PathBuf },
-    /// The stage of `folder`, where its chats work, has these tabs now,
-    /// each of a chat by its key.
+    /// The stage of `folder`, a project's, or where a chat works apart
+    /// from one, has these tabs now, each of a chat by its key.
     Tabs {
         folder: PathBuf,
         tabs: KeptTabs<u64>,

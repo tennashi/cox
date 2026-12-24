@@ -549,15 +549,16 @@ pub struct Workspace {
     agents: Option<Agents>,
     /// The chats whose stages are made, by their keys.
     staged: HashMap<u64, Staged>,
-    /// The stages made, by the folder whose chats work on each, with what
-    /// opens the links of their conversations there.
+    /// The stages made, by the folder each is of, a project's or where a
+    /// chat works apart from one, with what opens the links of their
+    /// conversations there.
     folders: HashMap<PathBuf, (StageView, OpenLink)>,
     /// The folders whose stages the daemon was asked for, to show with no
     /// chat, until they are made.
     asked_stages: HashSet<PathBuf>,
     /// The chats, by their keys, to give the stage of each folder the
-    /// daemon was asked for, once it is made: of chats that work there
-    /// again, or no more (see [`Self::restage`]).
+    /// daemon was asked for, once it is made: of chats that are on it
+    /// now (see [`Self::restage`]).
     restaging: HashMap<PathBuf, Vec<u64>>,
     /// What the daemon asked of the stages of chats whose stages are not
     /// made yet, by their keys, to carry out once they are.
@@ -807,7 +808,7 @@ impl Workspace {
                     // A chat that moved on since asks for where it is now.
                     if self
                         .chat(key)
-                        .is_some_and(|chat| self.cwd_of(chat) == folder)
+                        .is_some_and(|chat| self.stage_folder_of(chat) == folder)
                     {
                         self.make_stage(key, None, window, cx);
                     } else {
@@ -1094,7 +1095,7 @@ impl Workspace {
                 .chats
                 .iter()
                 .chain(&self.archived)
-                .filter(|chat| chat.project == index && self.cwd_of(chat) == from)
+                .filter(|chat| chat.project == index && self.stage_folder_of(chat) == from)
                 .map(|chat| chat.key)
                 .collect();
             for key in keys {
@@ -1124,9 +1125,9 @@ impl Workspace {
         }
     }
 
-    /// What tells the stage of `folder` which files the agents of the
-    /// chats working there wrote: of the chats whose conversations are
-    /// read, as those the window showed.
+    /// What tells the stage of `folder` which files the agents of its
+    /// chats wrote: of the chats whose conversations are read, as those
+    /// the window showed.
     fn wrote_in(folder: PathBuf, cx: &Context<Self>) -> crate::stage::tree::Wrote {
         let workspace = cx.entity().downgrade();
         Rc::new(move |cx: &App| {
@@ -1137,7 +1138,7 @@ impl Workspace {
             workspace
                 .chats
                 .iter()
-                .filter(|chat| workspace.cwd_of(chat) == folder)
+                .filter(|chat| workspace.stage_folder_of(chat) == folder)
                 .filter_map(|chat| {
                     let view = chat.view.as_ref()?.read(cx);
                     let written = cox_core::entry::written(view.conversation().entries());
@@ -1147,10 +1148,19 @@ impl Workspace {
         })
     }
 
-    /// Where `chat` works, as its stage and its view show it: the folder
-    /// of its sketch or worktree, or the folder of its project it keeps
-    /// to, or its project's; and its project's while Cox has taken away
-    /// the worktree it works in (see [`coxd::worktrees::taken_away`]).
+    /// The folder of the stage `chat` is on: its project's, whichever
+    /// checkout of the project it works in, or the folder it works in
+    /// apart from the project, as a sketch's (see
+    /// [`coxd::worktrees::staged_in`]).
+    fn stage_folder_of(&self, chat: &Chat) -> PathBuf {
+        let project = &self.projects[chat.project].folder;
+        coxd::worktrees::staged_in(&self.cwd_of(chat), project).to_owned()
+    }
+
+    /// Where `chat` works, as its view shows it: the folder of its sketch
+    /// or worktree, or the folder of its project it keeps to, or its
+    /// project's; and its project's while Cox has taken away the worktree
+    /// it works in (see [`coxd::worktrees::taken_away`]).
     fn cwd_of(&self, chat: &Chat) -> PathBuf {
         let project = &self.projects[chat.project].folder;
         chat.setup

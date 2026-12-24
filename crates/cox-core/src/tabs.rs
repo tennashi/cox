@@ -7,9 +7,11 @@
 //! lists of the devices and of the windows as such, and a terminal only as
 //! having been there.
 //!
-//! A stage is of the folder its chats work in, as a project's, and each
-//! tab is of one of those chats: the chat whose agent opened it, or that
-//! the human opened it from.
+//! A stage is of a project, by its folder, whichever checkout of it each
+//! of its chats works in, or of the folder of a chat that works apart
+//! from one, as a sketch's. Each tab is of the project, as a page the
+//! human opened, or of one of the stage's chats: the chat whose agent
+//! opened it, or that was shown as the human opened a file or a terminal.
 //!
 //! A tab goes by a name on its stage, its [`TabId`], which the window
 //! gives it, for what is away from the window, as the human's phone, to
@@ -24,6 +26,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::ChatId;
 
+/// The folder of the worktrees Cox makes, in a project's own: each in a
+/// folder of the name of the directory it is a checkout of. The chats
+/// that work in one are on their project's stage.
+pub const WORKTREES: &str = "worktrees";
+
+/// Whether `folder` is where Cox makes a worktree of the project in
+/// `project`, by the shape of its path.
+#[must_use]
+pub fn is_worktree_of(folder: &Path, project: &Path) -> bool {
+    folder
+        .strip_prefix(project.join(WORKTREES))
+        .is_ok_and(|rest| rest.components().count() == 2)
+}
 /// A stage's tabs, each of a chat, as `Of` names the chats: as they are
 /// kept, by the numbers the chats are kept by.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +98,25 @@ impl<Of> KeptTabs<Of> {
     #[must_use]
     pub fn greatest(&self) -> Option<TabId> {
         (0..self.tabs.len()).map(|index| self.id(index)).max()
+    }
+}
+
+impl<Of> KeptTabs<Of> {
+    /// Takes in the tabs of `other`, another stage's, after its own, each
+    /// of the chat it was of, under names of this stage's own, past every
+    /// name it gave: the tabs of the stage a worktree had, before its
+    /// project's stage held them (see [`WORKTREES`]). The tab shown stays.
+    pub fn absorb(&mut self, other: Self) {
+        let mut ids: Vec<TabId> = (0..self.tabs.len()).map(|index| self.id(index)).collect();
+        let mut names = TabIds::past(self);
+        let mut owners = other.owners;
+        owners.resize_with(other.tabs.len(), || None);
+        ids.extend(other.tabs.iter().map(|_| names.give()));
+        self.owners.resize_with(self.tabs.len(), || None);
+        self.owners.extend(owners);
+        self.tabs.extend(other.tabs);
+        self.ids = ids;
+        self.given = names.given();
     }
 }
 
@@ -390,6 +424,73 @@ mod tests {
         let json = serde_json::to_string(&owned).unwrap();
         assert!(json.contains(r#""owners":[7]"#), "{json}");
         assert_eq!(owned.owned(|chat| Some(chat + 1)).owner(0), Some(8));
+    }
+
+    #[test]
+    fn a_stage_takes_in_another_s_tabs_under_names_of_its_own() {
+        let mut project: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"markdown":{"path":"/p/a.md"}},"mac_windows"],"shown":1,"ids":[5,2],"given":8}"#,
+        )
+        .unwrap();
+        let worktree: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"terminal":{"title":"sh"}},"android_devices"],"shown":1,"owners":[7,null],"ids":[5,1]}"#,
+        )
+        .unwrap();
+
+        project.absorb(worktree);
+
+        let ids: Vec<String> = (0..4).map(|index| project.id(index).to_string()).collect();
+        assert_eq!(ids, ["5", "2", "9", "10"], "past every name it gave");
+        assert_eq!(project.given, Some("10".parse().unwrap()));
+        assert_eq!(project.shown, 1, "the tab shown stays");
+        let owners: Vec<_> = (0..4).map(|index| project.owner(index)).collect();
+        assert_eq!(owners, [None, None, Some(7), None]);
+        assert_eq!(
+            project.tabs[2],
+            KeptTab::Terminal {
+                title: "sh".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn tabs_kept_before_they_had_names_keep_their_places_as_a_stage_takes_in_another_s() {
+        let mut project: KeptTabs<u64> =
+            serde_json::from_str(r#"{"tabs":["mac_windows","android_devices"],"shown":0}"#)
+                .unwrap();
+        let worktree: KeptTabs<u64> =
+            serde_json::from_str(r#"{"tabs":[{"terminal":{"title":"sh"}}],"shown":0}"#).unwrap();
+
+        project.absorb(worktree);
+
+        let ids: Vec<String> = (0..3).map(|index| project.id(index).to_string()).collect();
+        assert_eq!(ids, ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_worktree_of_a_project_is_told_by_the_shape_of_its_path() {
+        let project = Path::new("/work/shop");
+        assert!(is_worktree_of(
+            Path::new("/work/shop/worktrees/app/fix"),
+            project
+        ));
+        assert!(!is_worktree_of(
+            Path::new("/work/shop/worktrees/app"),
+            project
+        ));
+        assert!(!is_worktree_of(
+            Path::new("/work/shop/worktrees/app/fix/src"),
+            project
+        ));
+        assert!(!is_worktree_of(
+            Path::new("/work/shop/directories/app"),
+            project
+        ));
+        assert!(!is_worktree_of(
+            Path::new("/work/other/worktrees/app/fix"),
+            project
+        ));
+        assert!(!is_worktree_of(project, project));
     }
 
     #[test]

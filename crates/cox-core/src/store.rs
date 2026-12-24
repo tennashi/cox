@@ -2843,13 +2843,54 @@ impl Store {
         Ok(entry.and_then(|entry| serde_json::from_str(&entry).ok()))
     }
 
-    /// The tabs of the stage of `folder`, where its chats work, if it has
-    /// one.
+    /// The tabs of the stage of `folder`, a project's, or where a chat
+    /// works apart from one, if it has one. The stages the worktrees of
+    /// the project in `folder` had, each kept by the worktree's folder
+    /// before the project's stage held their tabs, are taken into it
+    /// first, and are gone from then on (see [`KeptTabs::absorb`]).
     ///
     /// # Errors
     ///
     /// When the database cannot be read, or holds tabs this Cox cannot.
     pub fn stage(&self, folder: &Path) -> anyhow::Result<Option<KeptTabs>> {
+        let own = self.stage_kept(folder)?;
+        let mut within = folder
+            .join(crate::tabs::WORKTREES)
+            .to_string_lossy()
+            .into_owned();
+        within.push(std::path::MAIN_SEPARATOR);
+        let mut rows = self.connection.prepare(
+            "SELECT folder, tabs FROM stages
+             WHERE substr(folder, 1, length(?1)) = ?1 ORDER BY folder",
+        )?;
+        // A row this Cox cannot read stays as it is.
+        let of_worktrees: Vec<(String, KeptTabs)> = rows
+            .query_map([&within], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<(String, String)>, _>>()?
+            .into_iter()
+            .filter(|(worktree, _)| crate::tabs::is_worktree_of(Path::new(worktree), folder))
+            .filter_map(|(worktree, tabs)| Some((worktree, serde_json::from_str(&tabs).ok()?)))
+            .collect();
+        if of_worktrees.is_empty() {
+            return Ok(own);
+        }
+        let mut all = own.unwrap_or_default();
+        let transaction = self.connection.unchecked_transaction()?;
+        for (worktree, tabs) in of_worktrees {
+            all.absorb(tabs);
+            transaction.execute("DELETE FROM stages WHERE folder = ?1", [worktree])?;
+        }
+        transaction.execute(
+            "INSERT INTO stages (folder, tabs) VALUES (?1, ?2)
+             ON CONFLICT (folder) DO UPDATE SET tabs = excluded.tabs",
+            params![folder.to_string_lossy(), serde_json::to_string(&all)?],
+        )?;
+        transaction.commit()?;
+        Ok(Some(all))
+    }
+
+    /// The tabs kept as those of the stage of `folder`, if any are.
+    fn stage_kept(&self, folder: &Path) -> anyhow::Result<Option<KeptTabs>> {
         let tabs: Option<String> = self
             .connection
             .query_row(
@@ -4563,6 +4604,79 @@ mod tests {
         store.keep_stage(folder, &shown).unwrap();
         assert_eq!(store.stage(folder).unwrap(), Some(shown));
         assert_eq!(store.stage(Path::new("/elsewhere")).unwrap(), None);
+    }
+
+    #[test]
+    fn the_stage_of_a_project_takes_in_those_its_worktrees_had_once() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let project = Path::new("/work/shop");
+        let page = |url: &str| KeptTab::Page {
+            url: url.to_owned(),
+            title: String::new(),
+        };
+        let kept = |tabs: Vec<KeptTab>, owner: Option<ChatId>| KeptTabs {
+            owners: vec![owner; tabs.len()],
+            tabs,
+            ..KeptTabs::default()
+        };
+        store
+            .keep_stage(project, &kept(vec![page("https://staging/")], None))
+            .unwrap();
+        let fix = Path::new("/work/shop/worktrees/app/fix");
+        store
+            .keep_stage(fix, &kept(vec![page("file:///mock.html")], Some(chat)))
+            .unwrap();
+        let add = Path::new("/work/shop/worktrees/app/add");
+        store
+            .keep_stage(add, &kept(vec![page("http://localhost/")], None))
+            .unwrap();
+        // Not where Cox makes a worktree of the project.
+        let apart = Path::new("/work/shop/worktrees/app/fix/src");
+        store.keep_stage(apart, &KeptTabs::default()).unwrap();
+        let other = Path::new("/work/other/worktrees/app/fix");
+        store.keep_stage(other, &KeptTabs::default()).unwrap();
+
+        let all = store.stage(project).unwrap().unwrap();
+
+        assert_eq!(
+            all.tabs,
+            [
+                page("https://staging/"),
+                page("http://localhost/"),
+                page("file:///mock.html")
+            ]
+        );
+        let owners: Vec<_> = (0..3).map(|index| all.owner(index)).collect();
+        assert_eq!(owners, [None, None, Some(chat)]);
+        let mut ids: Vec<_> = (0..3).map(|index| all.id(index)).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "no two tabs go by the same name");
+        assert_eq!(all.shown, 0);
+
+        assert_eq!(store.stage(project).unwrap(), Some(all), "once");
+        assert_eq!(store.stage_kept(fix).unwrap(), None);
+        assert_eq!(store.stage_kept(add).unwrap(), None);
+        assert!(store.stage_kept(apart).unwrap().is_some());
+        assert!(store.stage_kept(other).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_project_with_no_stage_of_its_own_takes_in_its_worktree_s() {
+        let store = Store::in_memory().unwrap();
+        let project = Path::new("/work/shop");
+        assert_eq!(store.stage(project).unwrap(), None);
+        let tabs = KeptTabs {
+            tabs: vec![KeptTab::MacWindows],
+            ..KeptTabs::default()
+        };
+        store
+            .keep_stage(Path::new("/work/shop/worktrees/app/fix"), &tabs)
+            .unwrap();
+
+        let all = store.stage(project).unwrap().unwrap();
+
+        assert_eq!(all.tabs, tabs.tabs);
     }
 
     #[test]
