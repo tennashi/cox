@@ -405,6 +405,23 @@ fn load_framework(process: Process) {
     );
 }
 
+/// Whether Chromium's processes that read what a page sends, as the
+/// renderers, the GPU process and the network service, run without
+/// Chromium's sandbox, so that a page that breaks into one has what the
+/// human's account may do.
+///
+/// On macOS they run in it: each helper app asks for it before it loads
+/// CEF (see [`run_helper`]), and macOS then says of each of them that it
+/// is sandboxed, with an app signed as `cargo xtask bundle` signs it,
+/// by a certificate of the human's own or ad hoc.
+///
+/// On Linux they do not. Chromium's sandbox there needs either user
+/// namespaces a user may make, which containers and Ubuntu's `AppArmor`
+/// refuse unless set up, or CEF's `chrome-sandbox` installed as root with
+/// the setuid bit, which `cargo xtask install` does not do, and without
+/// either Chromium does not start. Neither was tried.
+const NO_SANDBOX: bool = cfg!(not(target_os = "macos"));
+
 /// Runs a helper process of the app on macOS, the work CEF gives it on
 /// the command line, and returns its exit code. Each helper app under
 /// `Cox.app/Contents/Frameworks` does only this. The helper gets the
@@ -418,13 +435,18 @@ fn load_framework(process: Process) {
 /// # Panics
 ///
 /// When this executable is not inside the bundle `cargo xtask bundle`
-/// makes, or the framework does not load.
+/// makes, or the framework or its sandbox does not load.
 #[cfg(target_os = "macos")]
 #[must_use]
 pub fn run_helper() -> i32 {
+    let args = Args::new();
+    // Before CEF's framework is loaded, as CEF asks, and kept until the
+    // process ends: the helper enters Chromium's sandbox (see
+    // [`NO_SANDBOX`]).
+    let mut sandbox = cef::sandbox::Sandbox::new();
+    sandbox.initialize(args.as_main_args());
     load_framework(Process::Helper);
     cef::api_hash(cef::sys::CEF_API_VERSION, 0);
-    let args = Args::new();
     let mut app = handlers::StageApp::new(
         BrowsersRef::default(),
         chromium_log::Kept::from_env().modules(),
@@ -526,7 +548,7 @@ pub fn start(profile: Option<PathBuf>, log: Option<PathBuf>) -> Cef {
                 cef::sys::cef_log_severity_t::LOGSEVERITY_VERBOSE.into()
             }
         },
-        no_sandbox: 1,
+        no_sandbox: i32::from(NO_SANDBOX),
         windowless_rendering_enabled: 1,
         // CEF runs its own UI thread, so GPUI can own the main thread.
         #[cfg(target_os = "linux")]

@@ -20,7 +20,8 @@ things change often.
 - **The stage.** Chromium (through CEF) renders web pages next to the
   chat. The agent reads and drives the same pages through the
   [Chrome DevTools MCP server](https://www.npmjs.com/package/chrome-devtools-mcp),
-  and you see its pointer as it works. The stage also holds terminals,
+  and you see its pointer as it works. On macOS the pages run in
+  Chromium's sandbox; on Linux they do not. The stage also holds terminals,
   code with syntax colors and language-server support, a file tree, the
   project's changes, an Android emulator, and windows of other Mac apps.
 - **A map of the project.** You and the agents name the project's parts
