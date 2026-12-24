@@ -20,6 +20,7 @@ mod making;
 mod serving;
 mod subagent_agent;
 mod talk;
+mod window_let_go;
 
 /// No agents, for a daemon whose chats stay closed.
 struct NoAgents;
