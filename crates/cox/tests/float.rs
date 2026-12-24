@@ -21,7 +21,7 @@ use cox_core::settings::{Choice, Setting};
 use cox_core::store::{Habit, Store, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
 use coxd::chat::bubbles::Row;
-use coxd::chat::conversation::{Entry, State, Wake, WokenBy};
+use coxd::chat::conversation::{Entry, Report, Reports, Stands, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
 use coxd::storage;
 use fake_agent::Event;
@@ -1128,6 +1128,89 @@ fn hears(cx: &mut VisualTestContext, view: &Entity<ChatView>, entry: Entry) {
         patch.len += 1;
         view.apply(patch, cx);
     });
+}
+
+#[gpui::test]
+async fn what_chats_reported_is_among_the_work_and_reads_in_the_details(cx: &mut TestAppContext) {
+    let opened = OpenedOn::default();
+    let stages = FakeStages {
+        opened_on: Some(opened.clone()),
+        ..FakeStages::default()
+    };
+    let home = scratch::folder("home-reports-folded");
+    let (workspace, cx) =
+        fake_daemon::open_window(cx, home, Kept::Memory, Fakes::default(), stages);
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-n");
+    settled(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // A chat the thread opened reports, "this" a link in what it said,
+    // and the thread thinks and replies.
+    let pull = "https://github.com/acme/shop/pull/7";
+    let report = Report {
+        name: "Cart total".to_owned(),
+        stands: Stands::Ended,
+        said: Some(format!("[this]({pull}) is open.")),
+        ci: Vec::new(),
+    };
+    let reports = Reports {
+        of: vec![report],
+        line: "A chat reported.".to_owned(),
+    };
+    hears(cx, &thread, Entry::Reports(reports));
+    hears(cx, &thread, Entry::Thought("It ended.".to_owned()));
+    hears(cx, &thread, Entry::Reply("Cart total ended.".to_owned()));
+
+    let behind = Row::Cox {
+        work: 3..5,
+        shows: Some(5),
+        live: false,
+    };
+    thread.read_with(cx, |view, _| {
+        let words = behind.summary(view.conversation().entries());
+        assert_eq!(words.as_deref(), Some("1 report · 1 thought"));
+    });
+    assert_eq!(rows(cx, &thread)[2..], [behind]);
+    at(cx, &workspace, "bubble-5");
+    for report in ["reports-3", "report-3-0", "report-said-3-0"] {
+        let drawn = cx.debug_bounds(report);
+        assert_eq!(drawn, None, "{report} is drawn among the messages");
+    }
+
+    click(cx, &workspace, "summary-3");
+
+    assert_eq!(details(cx, &workspace, &thread), Some(3..5));
+    let sheet = at(cx, &workspace, "details");
+    for listed in ["detail-3", "report-3-0", "report-said-3-0", "detail-4"] {
+        let listed = at(cx, &workspace, listed);
+        assert!(sheet.contains(&listed.origin));
+    }
+
+    // A click on the chat's row puts what it said away, and shows it
+    // again.
+    let open = at(cx, &workspace, "detail-3").size.height;
+    click(cx, &workspace, "report-3-0");
+    let folded = at(cx, &workspace, "detail-3").size.height;
+    assert!(folded < open, "{folded:?} under the row alone, of {open:?}");
+    click(cx, &workspace, "report-3-0");
+    assert_eq!(at(cx, &workspace, "detail-3").size.height, open);
+    let said = at(cx, &workspace, "report-said-3-0");
+
+    // A click on the link in what it said opens the link, and leaves the
+    // details open.
+    cx.simulate_click(
+        point(said.origin.x + px(13. * 0.6 * 1.5), said.origin.y + px(5.)),
+        Modifiers::none(),
+    );
+    settled(cx, &workspace);
+    assert_eq!(opened.borrow().len(), 1);
+    assert_eq!(opened.borrow()[0].1, pull);
+    assert_eq!(details(cx, &workspace, &thread), Some(3..5));
 }
 
 #[gpui::test]

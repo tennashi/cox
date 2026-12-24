@@ -9277,9 +9277,11 @@ name = "xtask"
 version = "0.1.2"
 dependencies = [
  "anyhow",
+ "download-cef",
  "resvg",
  "roxmltree",
  "serde_json",
+ "sha2 0.10.9",
  "xshell",
 ]
 

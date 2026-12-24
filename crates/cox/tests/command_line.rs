@@ -78,7 +78,7 @@ fn inspect_with_no_cox_running_fails_saying_none_answers() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert!(
         stderr(&output).starts_with(&format!(
-            "cox: no Cox answers at {}",
+            "cox: no Cox answers at {}: one answers when it runs, started with --inspectable",
             data.join("run/inspect.sock").display()
         )),
         "{}",

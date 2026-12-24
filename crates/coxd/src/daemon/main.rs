@@ -21,7 +21,7 @@ use crate::agents::Agents;
 /// say, following them as they change.
 pub fn run(data: Option<&Path>) -> ExitCode {
     // First, while coxd has no other thread.
-    let environment = crate::login::start_from_login_shell();
+    let environment = crate::login::take_in_for_coxd();
     if let Some(data) = data {
         crate::storage::keep_in(data);
     }
@@ -30,15 +30,16 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     // After `data` is taken from the folder coxd was started in.
     crate::process::run_in_root();
     crate::scratch::sweep();
+    crate::media::sweep();
     match environment {
-        crate::login::Started::AsItIs => {}
-        crate::login::Started::FromShell => {
-            tracing::info!("coxd started from the login shell, with its environment");
-        }
-        crate::login::Started::Failed(why) => tracing::error!(
-            "the agents get launchd's environment, not the login shell's: \
-             coxd could not start from it: {why}"
+        crate::login::Taken::NotNeeded => {}
+        crate::login::Taken::From(shell, count) => tracing::info!(
+            "took in {count} variables of the environment of {}",
+            shell.display()
         ),
+        crate::login::Taken::Failed(why) => {
+            tracing::error!("the agents get launchd's environment, not the login shell's: {why}");
+        }
     }
     let Some(socket) = crate::storage::path(crate::storage::Kept::Daemon) else {
         eprintln!("cox: there is no place for coxd's socket");

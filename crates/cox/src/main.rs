@@ -134,15 +134,19 @@ fn main() -> ExitCode {
         // In the folder it is started in, with no window and no coxd.
         Mode::Check(args) => coxd::check::cli::Program::COX.run(&args),
         Mode::Waiting { behind } => cox::waiting::run(behind),
-        Mode::Usage => {
-            println!("{}", app::USAGE);
-            ExitCode::SUCCESS
-        }
+        Mode::Usage => told(app::USAGE),
+        Mode::Version => told(app::VERSION),
         Mode::BuildVersion => {
             cox::restart::print_version();
             ExitCode::SUCCESS
         }
     }
+}
+
+/// Prints `line`, which is all that was asked for.
+fn told(line: &str) -> ExitCode {
+    println!("{line}");
+    ExitCode::SUCCESS
 }
 
 /// Tells whether coxd starts as the human logs in, or changes it, as

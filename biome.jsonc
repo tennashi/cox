@@ -1,0 +1,79 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    // The pages Cox serves, their tests, and the test helper it writes
+    // for a contract. Not the TypeScript the maps' tests read as data.
+    "includes": ["crates/**/*.js", "crates/coxd/src/pattern/helper.ts"]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "rules": {
+      "correctness": {
+        // Nothing compiles these files, so only a test that runs the line
+        // finds a name misspelt there.
+        "noUndeclaredVariables": "error",
+        // The functions that draw one kind of thing take the same
+        // parameters, whether each uses them all or not.
+        "noUnusedFunctionParameters": "off"
+      },
+      "complexity": {
+        // How the pages are written: `a && a.b` throughout.
+        "useOptionalChain": "off"
+      },
+      "suspicious": {
+        // `forEach((one) => set.add(one))` is how the pages are written.
+        // A `map` or a `filter` that returns nothing is still refused.
+        "useIterableCallbackReturn": { "level": "error", "options": { "checkForEach": false } }
+      }
+    }
+  },
+  "overrides": [
+    // The phone's page is four classic scripts that share their top-level
+    // names, strict because each says so, as its tests, which load them as
+    // CommonJS, are. Each script lists here what it takes from the others,
+    // so that a name neither it nor a browser declares is a mistake.
+    {
+      "includes": ["crates/coxd/src/daemon/phone/*.js", "crates/coxd/tests/phone/*.js"],
+      "linter": { "rules": { "suspicious": { "noRedundantUseStrict": "off" } } }
+    },
+    {
+      "includes": ["crates/coxd/src/daemon/phone/app.js"],
+      "javascript": {
+        "globals": [
+          "askOf",
+          "asksNow",
+          "detailsOf",
+          "entriesOf",
+          "gathers",
+          "habits",
+          "kindOf",
+          "queueOf",
+          "queueWords",
+          "rowsOf",
+          "standsWords",
+          "summaryOf"
+        ]
+      },
+      // One `groups.push(last = ...)`, which the other pages say why of
+      // where they do the like, with `biome-ignore`.
+      "linter": { "rules": { "suspicious": { "noAssignInExpressions": "off" } } }
+    },
+    {
+      "includes": ["crates/coxd/src/daemon/phone/habits.js"],
+      "javascript": { "globals": ["act", "el", "settle", "thread"] }
+    },
+    // What runs in the stage's pages names the error it catches and
+    // drops, and reads `innerText`, which is what the human sees.
+    {
+      "includes": ["crates/cox-browser/src/*.js"],
+      "linter": {
+        "rules": {
+          "correctness": { "noUnusedVariables": "off" },
+          "performance": { "useDomNodeTextContent": "off" }
+        }
+      }
+    }
+  ]
+}

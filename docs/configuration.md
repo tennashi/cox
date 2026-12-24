@@ -69,10 +69,13 @@ Cox keeps what lasts across runs in a data folder:
 
 | Cox | Data folder |
 | --- | --- |
-| Installed by `cargo xtask install`, macOS | `~/Library/Application Support/Cox` |
-| Installed by `cargo xtask install`, Linux | `~/.local/share/cox` |
-| Any other build, such as `target/debug/Cox.app` | `cox-data` beside it, such as `target/debug/cox-data` |
+| Installed, macOS | `~/Library/Application Support/Cox` |
+| Installed, Linux | `$XDG_DATA_HOME/cox`, by default `~/.local/share/cox` |
+| Being built, such as `target/debug/Cox.app` | `cox-data` beside it, such as `target/debug/cox-data` |
 | Started with `--data <dir>` | `<dir>` |
+
+A Cox is being built when it is a debug build, or when it is in a folder
+that Cargo builds into. Any other Cox is installed, wherever it is.
 
 You write `settings.json`, `agents.json` and `servers.json` at its top,
 or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
@@ -128,7 +131,7 @@ Every key is optional. Paths may be absolute or start with `~`.
   "subagents": "chats",
   "subagent_agent": "Claude Agent",
   "standing": {"chats": false},
-  "machines": [{"name": "sub", "ssh": "pon-work-sub", "permissions": "acceptEdits"}]
+  "machines": [{"name": "sub", "ssh": "mac-mini", "permissions": "acceptEdits"}]
 }
 ```
 
@@ -187,7 +190,7 @@ agent logged in.
 ```json
 {
   "machines": [
-    {"name": "sub", "ssh": "pon-work-sub"},
+    {"name": "sub", "ssh": "mac-mini"},
     {"name": "builder", "ssh": "builder.tail1.ts.net",
      "cox": "~/.local/bin/cox", "data": "~/.local/share/cox"}
   ]
@@ -3583,6 +3586,8 @@ named as one of its own plugins, such as `plugins/wiki`.
 | `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. By default, what Cox does down to `debug`, without what you typed, what an agent said, and what a page or a program showed: the [targets the telemetry never sends](#telemetry) are kept from `info` up only. `COX_LOG=info,cox=debug` keeps those too, as every message between Cox and an agent. An installed Cox takes it from your login shell. |
 | `COX_CHROMIUM_LOG` | What the stage's Chromium keeps in `logs/<run>.chromium.log` in the data folder, besides its errors: Chromium's `--vmodule`, as `device_event_log_impl=1` for passkeys, Bluetooth and USB devices. Only the errors by default. |
 | `COX_REGISTRY` | Another ACP Registry to fetch, such as a mirror. |
+| `COX_AEL_BIN`, `COX_KCL_BIN` | The `ael` and the `kcl` that read a repository with `.ael/kcl.mod`, each by its path. Unless named, Cox runs the one on its `PATH`, or downloads the release it is built for. |
+| `COX_APALACHE_JAR` | The `apalache.jar` that TLC is taken from, in place of the one Quint fetched into `~/.quint`. See [A model searched in every state](#a-model-searched-in-every-state). |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator Cox runs. |

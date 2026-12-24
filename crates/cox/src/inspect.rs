@@ -9,10 +9,11 @@
 //! pasteboard of its own, so that the human's clipboard stays theirs.
 //!
 //! The agent asks on a Unix socket, `run/inspect.sock` where this Cox keeps
-//! what lasts (see [`coxd::storage`]), which Cox opens as its window
-//! does, and speaks MCP on, as the server of each chat's tools does (see
-//! [`coxd::agent::mcp`]). So `cox --mcp <socket>` reaches it as an MCP
-//! server too, for an agent set up with one. And `cox --inspect` is a
+//! what lasts (see [`coxd::storage`]), which a Cox started with
+//! `--inspectable` opens as its window does, and speaks MCP on, as the
+//! server of each chat's tools does (see [`coxd::agent::mcp`]). So `cox
+//! --mcp <socket>` reaches it as an MCP server too, for an agent set up
+//! with one. And `cox --inspect` is a
 //! client of it, for an agent that has a shell: [`client`] asks the tools
 //! of the Cox that keeps what lasts where this `cox` does, or where
 //! `--data` says.
@@ -49,6 +50,16 @@ pub use state::describe;
 
 /// The option that runs `cox` as the client.
 pub const OPTION: &str = "--inspect";
+
+/// The option that has the app open the socket. Without it Cox opens
+/// none: a process that reaches the socket reads the chats, and answers
+/// a request for permission as the human.
+pub const INSPECTABLE: &str = "--inspectable";
+
+/// What a Cox started without [`INSPECTABLE`] logs once its window is
+/// open, where one started with it opens the socket.
+pub const NOT_ASKED_FOR: &str =
+    "Cox answers no one how it stands: it was not started with --inspectable";
 
 const STATE: &str = "state";
 const SCREENSHOT: &str = "screenshot";
@@ -992,6 +1003,12 @@ pub fn socket() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_release_workflow_waits_for_what_a_cox_not_asked_for_logs() {
+        let workflow = include_str!("../../../.github/workflows/release.yml");
+        assert!(workflow.contains(&format!("opened='{NOT_ASKED_FOR}'")));
+    }
 
     #[test]
     fn the_tools_are_those_the_client_knows() {

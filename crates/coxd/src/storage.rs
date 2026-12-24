@@ -5,12 +5,13 @@
 //! again, in `cache`; what Cox said of each run (see [`crate::logs`]), in
 //! `logs`; and what is there only while Cox runs, in `run`.
 //!
-//! Each place Cox runs from keeps its own, the way VS Code keeps its data
-//! apart from that of a build of its own source: the Cox
-//! `cargo xtask install` put in place keeps the human's, and the one being
-//! built in `target/` keeps its own beside it, in `cox-data`. A Cox told
-//! where to keep it, with `--data`, keeps it there instead, as to run apart
-//! from what it kept before, or on what another kept.
+//! A Cox being built keeps its own, the way VS Code keeps its data apart
+//! from that of a build of its own source: the installed Cox, wherever
+//! `cargo xtask install`, Homebrew or the human put it, keeps the human's,
+//! and the one being built in `target/` keeps its own beside it, in
+//! `cox-data` (see [`being_built`]). A Cox told where to keep it, with
+//! `--data`, keeps it there instead, as to run apart from what it kept
+//! before, or on what another kept.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -30,9 +31,12 @@ const INSTALLED: &str = if cfg!(target_os = "macos") {
 /// Where Homebrew puts Cox, for everyone on the Mac.
 const INSTALLED_BY_HOMEBREW: &str = "/Applications/Cox.app/Contents/MacOS/Cox";
 
-/// The folder a Cox other than the installed one keeps what lasts in,
-/// beside it.
+/// The folder a Cox being built keeps what lasts in, beside it.
 const BESIDE: &str = "cox-data";
+
+/// The file Cargo writes at the top of each folder it builds into,
+/// `target/` or the one `CARGO_TARGET_DIR` names.
+const BUILT_BY_CARGO: &str = "CACHEDIR.TAG";
 
 /// Where this Cox was told to keep what lasts, if it was.
 static DATA: OnceLock<PathBuf> = OnceLock::new();
@@ -291,7 +295,12 @@ pub fn root() -> Option<PathBuf> {
         return Some(data.clone());
     }
     let (exe, home) = where_this_runs()?;
-    root_at(&exe, home.as_deref(), std::env::var_os("XDG_DATA_HOME"))
+    root_at(
+        &exe,
+        home.as_deref(),
+        being_built(&exe),
+        std::env::var_os("XDG_DATA_HOME"),
+    )
 }
 
 /// Whether this is an installed Cox, keeping what lasts in the human's
@@ -303,7 +312,9 @@ pub fn installed() -> bool {
     if kept_on_this_thread().is_some() || DATA.get().is_some() {
         return false;
     }
-    where_this_runs().is_some_and(|(exe, home)| home.is_some_and(|home| installed_at(&exe, &home)))
+    where_this_runs().is_some_and(|(exe, home)| {
+        home.is_some_and(|home| installed_at(&exe, &home, being_built(&exe)))
+    })
 }
 
 /// This Cox's executable, and the human's home, without links, so the
@@ -314,10 +325,26 @@ fn where_this_runs() -> Option<(PathBuf, Option<PathBuf>)> {
     Some((exe, home))
 }
 
-/// Whether the Cox at `exe` is installed, by `cargo xtask install` or by
-/// Homebrew.
-fn installed_at(exe: &Path, home: &Path) -> bool {
-    exe == home.join(INSTALLED)
+/// Whether the Cox at `exe` is one being built, which keeps its own data:
+/// one built to try, with the checks a release leaves out, wherever it
+/// is, or one in a folder Cargo builds into. A Cox wrongly taken as being
+/// built only keeps its data beside it; one wrongly taken as installed
+/// would write the human's chats as a version the installed Cox cannot
+/// read, so what cannot be told is taken as being built.
+fn being_built(exe: &Path) -> bool {
+    cfg!(debug_assertions)
+        || exe
+            .ancestors()
+            .skip(1)
+            .any(|folder| folder.join(BUILT_BY_CARGO).is_file())
+}
+
+/// Whether the Cox at `exe` is installed: where `cargo xtask install` or
+/// Homebrew puts it, or, unless it is `built`, anywhere else, as where
+/// `brew --appdir` or a package puts it.
+fn installed_at(exe: &Path, home: &Path, built: bool) -> bool {
+    !built
+        || exe == home.join(INSTALLED)
         || (cfg!(target_os = "macos") && exe == Path::new(INSTALLED_BY_HOMEBREW))
 }
 
@@ -516,14 +543,19 @@ fn write_whole_as(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()
     written
 }
 
-/// Where the Cox at `exe` keeps what lasts. The installed one, whether
-/// `cargo xtask install` or Homebrew put it there, keeps it in
-/// `~/Library/Application Support/Cox` on macOS, and in
-/// `$XDG_DATA_HOME/cox`, by default `~/.local/share/cox`, elsewhere. Any
-/// other keeps it in `cox-data` beside it, or beside its app on macOS,
-/// which `cargo xtask bundle` makes anew each time.
-fn root_at(exe: &Path, home: Option<&Path>, xdg_data_home: Option<OsString>) -> Option<PathBuf> {
-    let Some(home) = home.filter(|home| installed_at(exe, home)) else {
+/// Where the Cox at `exe` keeps what lasts. The installed one (see
+/// [`installed_at`]) keeps it in `~/Library/Application Support/Cox` on
+/// macOS, and in `$XDG_DATA_HOME/cox`, by default `~/.local/share/cox`,
+/// elsewhere. One that is `built`, or has no home, keeps it in `cox-data`
+/// beside it, or beside its app on macOS, which `cargo xtask bundle`
+/// makes anew each time.
+fn root_at(
+    exe: &Path,
+    home: Option<&Path>,
+    built: bool,
+    xdg_data_home: Option<OsString>,
+) -> Option<PathBuf> {
+    let Some(home) = home.filter(|home| installed_at(exe, home, built)) else {
         return Some(outside_app(exe)?.join(BESIDE));
     };
     Some(if cfg!(target_os = "macos") {
@@ -545,6 +577,28 @@ fn outside_app(exe: &Path) -> Option<&Path> {
         Some(app) if app.extension().is_some_and(|extension| extension == "app") => app.parent(),
         _ => Some(directory),
     }
+}
+
+/// How many bytes the file at `path`, or every file under the folder
+/// there, takes on disk: none for what is not there. A link is counted
+/// as itself, not as what it names.
+#[must_use]
+pub fn size_on_disk(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let own = metadata.blocks() * 512;
+    if !metadata.is_dir() {
+        return own;
+    }
+    let inside: u64 = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| size_on_disk(&entry.path()))
+        .sum();
+    own + inside
 }
 
 /// When a file last changed, and how long it was, as a tab, or coxd
@@ -609,7 +663,7 @@ mod tests {
         let home = Some(Path::new("/h"));
         let built = Path::new("/src/cox/target/debug/cox");
         assert_eq!(
-            now(root_at(built, home, None), Kept::Stage),
+            now(root_at(built, home, true, None), Kept::Stage),
             PathBuf::from("/src/cox/target/debug/cox-data/state/stage")
         );
         assert_eq!(
@@ -617,6 +671,7 @@ mod tests {
                 root_at(
                     Path::new("/src/cox/target/debug/Cox.app/Contents/MacOS/Cox"),
                     home,
+                    true,
                     None
                 ),
                 Kept::Chats
@@ -624,9 +679,39 @@ mod tests {
             PathBuf::from("/src/cox/target/debug/cox-data/state/chats.sqlite")
         );
         assert_eq!(
-            now(root_at(built, None, None), Kept::Settings),
+            now(root_at(built, None, true, None), Kept::Settings),
             PathBuf::from("/src/cox/target/debug/cox-data/settings.json")
         );
+    }
+
+    #[test]
+    fn a_cox_put_anywhere_but_where_cargo_builds_keeps_the_humans() {
+        let home = Path::new("/h");
+        let kept_as_installed = |exe: &str| {
+            root_at(Path::new(exe), Some(home), false, None)
+                == root_at(&home.join(INSTALLED), Some(home), false, None)
+        };
+        // Where `brew --appdir` and a package put it.
+        assert!(kept_as_installed("/h/Apps/Cox.app/Contents/MacOS/Cox"));
+        assert!(kept_as_installed("/usr/bin/cox"));
+        // No home to keep it in.
+        assert_eq!(
+            root_at(Path::new("/usr/bin/cox"), None, false, None),
+            Some(PathBuf::from("/usr/bin/cox-data"))
+        );
+    }
+
+    #[test]
+    fn a_cox_in_a_folder_cargo_builds_into_is_being_built() {
+        let dir = TempDir::new();
+        let target = dir.join("out");
+        let exe = target.join("release/Cox.app/Contents/MacOS/Cox");
+        // One built to try is being built wherever it is.
+        assert_eq!(being_built(&exe), cfg!(debug_assertions));
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(BUILT_BY_CARGO), "").unwrap();
+        assert!(being_built(&exe));
+        assert!(being_built(&target.join("release/cox")));
     }
 
     #[cfg(target_os = "macos")]
@@ -636,6 +721,7 @@ mod tests {
             root_at(
                 Path::new("/Users/h/Applications/Cox.app/Contents/MacOS/Cox"),
                 Some(Path::new("/Users/h")),
+                true,
                 Some("/x".into()),
             )
         };
@@ -654,6 +740,7 @@ mod tests {
                 root_at(
                     Path::new("/Applications/Cox.app/Contents/MacOS/Cox"),
                     home,
+                    true,
                     None
                 ),
                 Kept::Stage
@@ -662,6 +749,7 @@ mod tests {
                 root_at(
                     Path::new("/Users/h/Applications/Cox.app/Contents/MacOS/Cox"),
                     home,
+                    true,
                     None
                 ),
                 Kept::Stage
@@ -675,15 +763,21 @@ mod tests {
         let installed = Path::new("/home/h/.local/bin/cox");
         let home = Some(Path::new("/home/h"));
         assert_eq!(
-            now(root_at(installed, home, Some("/data".into())), Kept::Stage),
+            now(
+                root_at(installed, home, true, Some("/data".into())),
+                Kept::Stage
+            ),
             PathBuf::from("/data/cox/state/stage")
         );
         assert_eq!(
-            now(root_at(installed, home, Some("data".into())), Kept::Stage),
+            now(
+                root_at(installed, home, true, Some("data".into())),
+                Kept::Stage
+            ),
             PathBuf::from("/home/h/.local/share/cox/state/stage")
         );
         assert_eq!(
-            now(root_at(installed, home, None), Kept::Registry),
+            now(root_at(installed, home, true, None), Kept::Registry),
             PathBuf::from("/home/h/.local/share/cox/cache/registry.json")
         );
     }

@@ -39,7 +39,7 @@ use coxd::daemon::wire::Asks;
 actions!(cox, [Quit]);
 
 pub const USAGE: &str = "\
-Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
+Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind] [--inspectable]
            [--after <pid>] [--restart-coxd | --restart-coxd-now] [<agent command> [args...]]
        cox [--data <dir>] --daemon
        cox [--data <dir>] --inspect [<tool> [<arguments>...]]
@@ -51,7 +51,11 @@ Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind]
        cox --check <contract> --mutation <id> <killed|survived|not_run> [--failed <test>]...
        cox --check <contract> --model
        cox --check <contract> --test-helper <file.ts>
-       cox --build-version";
+       cox --build-version
+       cox --version";
+
+/// What `cox --version` prints.
+pub const VERSION: &str = concat!("cox ", env!("CARGO_PKG_VERSION"));
 
 /// What the command line says to be coxd, after `--data <dir>`.
 pub const DAEMON: &str = "--daemon";
@@ -110,6 +114,8 @@ pub enum Mode {
     Waiting { behind: bool },
     /// The usage, as `cox --help`.
     Usage,
+    /// The version of Cox, as `cox --version` or `cox -V`.
+    Version,
     /// The version of the build, as `cox --build-version`, for a window
     /// of another build to read (see [`crate::restart`]).
     BuildVersion,
@@ -135,6 +141,11 @@ pub struct Settings {
     /// taking the keyboard, and on macOS without a Dock icon: for an agent
     /// that drives it with `--inspect` while the human works.
     pub behind: bool,
+    /// Whether Cox answers `cox --inspect`, on a socket it opens as its
+    /// window does (see [`crate::inspect`]). Whoever reaches the socket
+    /// reads the chats and acts as the human, so Cox opens it only when
+    /// asked to, as a run that debugs it is.
+    pub inspectable: bool,
     /// The process of the window this one restarts, as `--after <pid>`
     /// says, which this one waits to have quit before it reaches coxd.
     pub after: Option<u32>,
@@ -179,6 +190,7 @@ impl Mode {
         }
         match settings.command.first().map(String::as_str) {
             Some("--help" | "-h") => return Self::Usage,
+            Some("--version" | "-V") => return Self::Version,
             Some(crate::waiting::OPTION) => {
                 return Self::Waiting {
                     behind: settings.behind,
@@ -220,6 +232,9 @@ impl Settings {
         if self.behind {
             args.push("--behind".to_owned());
         }
+        if self.inspectable {
+            args.push(crate::inspect::INSPECTABLE.to_owned());
+        }
         args.extend(self.command.iter().cloned());
         args
     }
@@ -230,6 +245,7 @@ impl Settings {
         let mut home = None;
         let mut data = None;
         let mut behind = false;
+        let mut inspectable = false;
         let mut after = None;
         let mut asks = Asks::Join;
         loop {
@@ -249,6 +265,10 @@ impl Settings {
                 Some("--behind") => {
                     args.next();
                     behind = true;
+                }
+                Some(crate::inspect::INSPECTABLE) => {
+                    args.next();
+                    inspectable = true;
                 }
                 Some(crate::restart::AFTER) => {
                     args.next();
@@ -271,6 +291,7 @@ impl Settings {
             data,
             command: args.collect(),
             behind,
+            inspectable,
             after,
             asks,
         }
@@ -313,6 +334,7 @@ pub fn run(settings: Settings) -> ExitCode {
     let hello = coxd::daemon::wire::Hello::new(settings.home, settings.command, settings.asks);
     let data = settings.data;
     let behind = settings.behind;
+    let inspectable = settings.inspectable;
     let mut waiting = crate::waiting::Shown::new(behind);
     let coxd::daemon::client::Connected {
         link,
@@ -376,7 +398,13 @@ pub fn run(settings: Settings) -> ExitCode {
             };
             let window = open_window(workspace, cx);
             crate::settings::window::follow(window, agents, cx);
-            crate::inspect::start(window, devtools, inspected, cx);
+            if inspectable {
+                crate::inspect::start(window, devtools, inspected, cx);
+            } else {
+                // The release workflow waits for this line, then checks
+                // that the socket is not there.
+                tracing::info!("{}", crate::inspect::NOT_ASKED_FOR);
+            }
         });
     ExitCode::SUCCESS
 }
@@ -721,6 +749,7 @@ mod tests {
                 data: Some(PathBuf::from("/tmp/cox-data")),
                 command: vec!["node".to_owned(), "agent.mjs".to_owned()],
                 behind: false,
+                inspectable: false,
                 after: None,
                 asks: Asks::Join,
             })
@@ -801,6 +830,19 @@ mod tests {
     }
 
     #[test]
+    fn no_socket_answers_how_cox_stands_unless_asked_and_a_restart_asks_again() {
+        assert!(!not_asked().inspectable);
+        match parse(&["--inspectable", "--data", "/tmp/d", "node"]) {
+            Mode::App(settings) => {
+                assert!(settings.inspectable);
+                assert!(settings.args().contains(&"--inspectable".to_owned()));
+            }
+            mode => panic!("the app is not started: {mode:?}"),
+        }
+        assert!(!not_asked().args().contains(&"--inspectable".to_owned()));
+    }
+
+    #[test]
     fn without_a_command_the_app_starts_the_agent_the_settings_name() {
         assert_eq!(
             parse(&[]),
@@ -810,6 +852,7 @@ mod tests {
                 data: None,
                 command: Vec::new(),
                 behind: false,
+                inspectable: false,
                 after: None,
                 asks: Asks::Join,
             })
@@ -843,6 +886,18 @@ mod tests {
     fn the_usage_is_asked_for_with_help() {
         assert_eq!(parse(&["--help"]), Mode::Usage);
         assert_eq!(parse(&["--stage", "about:blank", "-h"]), Mode::Usage);
+    }
+
+    #[test]
+    fn the_version_is_asked_for_without_opening_the_window() {
+        assert_eq!(parse(&["--version"]), Mode::Version);
+        assert_eq!(parse(&["-V"]), Mode::Version);
+        assert_eq!(parse(&["--data", "/tmp/d", "--version"]), Mode::Version);
+        // An agent's own option stays the agent's.
+        match parse(&["npx", "--version"]) {
+            Mode::App(settings) => assert_eq!(settings.command, ["npx", "--version"]),
+            mode => panic!("the app is not started: {mode:?}"),
+        }
     }
 
     #[test]

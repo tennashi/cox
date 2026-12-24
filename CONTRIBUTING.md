@@ -21,15 +21,19 @@ You need:
   brew install cmake ninja
   ```
 
-- Node.js, which runs the tests of the stage's pages in `cargo xtask ci`,
-  and a real agent with `npx`.
+- Node.js, of the major version `.node-version` pins, which runs the
+  lint and the tests of the pages' JavaScript in `cargo xtask ci`, and a
+  real agent with `npx`.
 
 Then:
 
-1. Install the tools `cargo xtask ci` runs:
+1. Install the tools `cargo xtask ci` runs: those Cargo builds, and
+   [Biome](https://biomejs.dev), which lints the JavaScript as
+   `biome.jsonc` says:
 
    ```sh
    cargo xtask setup
+   npm ci
    ```
 
 2. On a Mac, make a signing certificate, or macOS asks for its
@@ -163,6 +167,16 @@ asks a running Cox about its window and drives it, whether the window has
 focus or not. It reaches the Cox whose data folder is this `cox`'s, or
 `<dir>`. With no tool, it lists the tools.
 
+Cox answers only when it was started with `--inspectable`, as
+`cargo xtask run` starts it: whoever reaches its socket reads the chats
+and acts as the human, so a Cox opened any other way, as the installed
+one from the Finder, opens no such socket. To inspect one you start
+yourself, give it the option:
+
+```sh
+/Applications/Cox.app/Contents/MacOS/Cox --inspectable
+```
+
 `paste <file>...` and `paste image <file>` paste into the chat's input as
 if the files, or the file's picture, were copied, without reading or
 writing your clipboard.
@@ -209,6 +223,11 @@ passkey from a phone, set `COX_CHROMIUM_LOG` to Chromium's `--vmodule`,
 such as `device_event_log_impl=1`; see
 [`chromium_log.rs`](crates/cox-browser/src/chromium_log.rs).
 
+To try out the watch that samples a window's thread when it is stuck,
+set `COX_BLOCK_WINDOW_THREAD` to a number of seconds: a build for
+debugging blocks that thread for as long, ten seconds after the window
+opens.
+
 ## Making a pull request
 
 1. Make a branch from `main`.
@@ -222,6 +241,25 @@ such as `device_event_log_impl=1`; see
    ```
 
 3. Open the pull request. It is merged with a merge commit.
+
+## Releasing
+
+1. Set `version` in `Cargo.toml`, and merge that.
+2. Push the tag `v<version>` of the merge. The
+   [Release workflow](.github/workflows/release.yml) builds and signs
+   `Cox.app`, keeps it as a draft release, points the cask in
+   `tennashi/homebrew-tap` at its zip, then publishes the release.
+
+If the run fails, run it again: it builds the app again, and puts it in
+the draft the failed run left. Once the release is published, a run
+changes nothing.
+
+A release is built with `--locked`, and with the CEF whose archive has
+the SHA-256 that [`cef.rs`](xtask/src/cef.rs) keeps, as is what
+`cargo xtask bundle --release` and `cargo xtask install` build. After a
+change of the `cef-dll-sys` version, set `VERSION` and `ARCHIVES` there.
+To build with a CEF of your own instead, name its folder in `CEF_PATH`,
+which the build then does not check.
 
 ## Commit messages
 

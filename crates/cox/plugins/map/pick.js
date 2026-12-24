@@ -34,6 +34,7 @@ export function tally(contracts) {
   const counts = {};
   for (const { ids, broken } of contracts)
     for (const id of new Set(ids)) {
+      // biome-ignore lint/suspicious/noAssignInExpressions: the count is made where its first one is met
       const at = (counts[id] ??= { total: 0, broken: 0 });
       at.total += 1;
       if (broken) at.broken += 1;

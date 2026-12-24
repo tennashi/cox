@@ -3,13 +3,21 @@ name: Release
 # A tag such as v0.1.0 builds Cox.app for Apple silicon, signs it with the
 # certificate Cox's builds share, publishes it as a release, and points the
 # cask in tennashi/homebrew-tap at it. A pull request that changes this
-# workflow builds and signs the app the same way, and publishes nothing.
+# workflow, or what it builds a release with, builds and signs the app the
+# same way, and publishes nothing.
+#
+# A run that failed can be run again. The release is a draft until the
+# cask names its zip, and is published last: a run that finds a draft puts
+# its own zip and notes in it, and one that finds the release published
+# leaves it and the cask as they are.
 
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [.github/workflows/release.yml]
+    paths:
+      - .github/workflows/release.yml
+      - xtask/src/cef.rs
 
 permissions:
   contents: read
@@ -21,6 +29,8 @@ concurrency:
 jobs:
   macos:
     runs-on: macos-latest
+    # A run takes 10 to 35 minutes; one past 90 hangs.
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -41,6 +51,10 @@ jobs:
         run: brew install cmake ninja
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      # Before xtask is built, which would write the dependencies it chose
+      # itself into Cargo.lock.
+      - name: Check that Cargo.lock names every dependency
+        run: cargo fetch --locked
       # Without a cache: a release is built from what the tag holds alone.
       - name: Put the signing certificate in a keychain of its own
         env:
@@ -81,10 +95,50 @@ jobs:
           done
       # As Homebrew installs it: what an installed Cox does differs from a
       # build's, as where it keeps its data, and its start at login.
-      - name: Install the app in Applications and open it
+      - name: Install the app in Applications
+        run: ditto target/release/Cox.app /Applications/Cox.app
+      # Whoever reaches that socket reads the chats and acts as the human.
+      # First, while no run has left a socket there.
+      - name: Check that the installed Cox, opened without --inspectable, has no socket for --inspect
         run: |
-          ditto target/release/Cox.app /Applications/Cox.app
-          /Applications/Cox.app/Contents/MacOS/Cox --behind > "$RUNNER_TEMP/cox.log" 2>&1 &
+          cox=/Applications/Cox.app/Contents/MacOS/Cox
+          data="$HOME/Library/Application Support/Cox"
+          "$cox" --behind > "$RUNNER_TEMP/cox-as-opened.log" 2>&1 &
+          # What Cox logs where it would open the socket, its window open.
+          opened='Cox answers no one how it stands: it was not started with --inspectable'
+          for _ in $(seq 120); do
+            grep -rqsF "$opened" "$data/logs" && break
+            sleep 1
+          done
+          if ! grep -rqsF "$opened" "$data/logs"; then
+            echo "::error::the installed Cox did not open in $data in 2 minutes"
+            cat "$RUNNER_TEMP/cox-as-opened.log"
+            exit 1
+          fi
+          if [ -e "$data/run/inspect.sock" ]; then
+            echo "::error::the installed Cox opened $data/run/inspect.sock without being asked"
+            exit 1
+          fi
+          if "$cox" --inspect state; then
+            echo "::error::the installed Cox answers --inspect without being asked"
+            exit 1
+          fi
+          pkill -f "$cox" || {
+            echo "::error::the installed Cox did not stay open"
+            cat "$RUNNER_TEMP/cox-as-opened.log"
+            exit 1
+          }
+          for _ in $(seq 60); do
+            pgrep -f "$cox" > /dev/null || break
+            sleep 1
+          done
+          if pgrep -f "$cox" > /dev/null; then
+            echo "::error::the installed Cox did not close in a minute"
+            exit 1
+          fi
+      - name: Open the installed Cox for the checks to ask
+        run: |
+          /Applications/Cox.app/Contents/MacOS/Cox --behind --inspectable > "$RUNNER_TEMP/cox.log" 2>&1 &
           data="$HOME/Library/Application Support/Cox"
           for _ in $(seq 120); do
             [ -S "$data/run/inspect.sock" ] && break
@@ -138,6 +192,7 @@ jobs:
             ${{ runner.temp }}/installed.png
             ${{ runner.temp }}/state.txt
             ${{ runner.temp }}/cox.log
+            ${{ runner.temp }}/cox-as-opened.log
             ~/Library/Application Support/Cox/logs/
           if-no-files-found: ignore
       - name: Close the installed Cox
@@ -153,28 +208,71 @@ jobs:
           name: ${{ env.ZIP }}
           path: ${{ runner.temp }}/${{ env.ZIP }}
           if-no-files-found: error
-      - name: Publish the release
+      - name: Look for the release an earlier run of this tag left
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/$ZIP" --title "Cox $VERSION" --notes-file - <<EOF
+          # From the list, not `gh release view`: that one fails the same way
+          # when there is no release and when GitHub did not answer, and a
+          # draft taken for none would get a second draft beside it.
+          drafts=$(gh release list --limit 1000 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$GITHUB_REF_NAME\") | .isDraft")
+          case "$drafts" in
+            *false*) left=published ;;
+            *true*) left=draft ;;
+            *) left=none ;;
+          esac
+          if [ "$left" = published ]; then
+            echo "::notice::$GITHUB_REF_NAME is published already: this run leaves it and the cask as they are"
+          fi
+          echo "LEFT=$left" >> "$GITHUB_ENV"
+      - name: Write the release's notes
+        if: github.ref_type == 'tag' && env.LEFT != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
           Install Cox with Homebrew, on a Mac with Apple silicon:
 
           \`\`\`sh
           brew install --cask tennashi/tap/cox
           \`\`\`
 
-          Or unzip $ZIP into Applications.
+          Or unzip $ZIP into Applications. Its SHA-256, which
+          \`shasum -a 256 $ZIP\` tells of the file you downloaded:
+
+          \`\`\`
+          $SHA256
+          \`\`\`
 
           Cox is signed with a certificate of its own, not one from Apple, so
           macOS blocks it the first time it opens. Close the message, then in
           System Settings, under Privacy & Security, click "Open Anyway".
 
           Cox starts agents with npx, so it needs Node.js.
+
           EOF
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body \
+            >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Keep the release as a draft
+        if: github.ref_type == 'tag' && env.LEFT != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$LEFT" = none ]; then
+            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/$ZIP" --draft --verify-tag \
+              --title "Cox $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$ZIP" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Cox $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+      # Before the release is published: were it the other way round, a run
+      # that failed here would leave a release Homebrew does not install,
+      # and no run after it could publish the tag again.
       - name: Point the cask at the release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.LEFT != 'published'
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
@@ -184,9 +282,27 @@ jobs:
           printf '%s\n' "$TAP_DEPLOY_KEY" | ssh-add -
           tap="$RUNNER_TEMP/homebrew-tap"
           git clone git@github.com:tennashi/homebrew-tap.git "$tap"
+          # A run again of an older tag, after a newer one was published.
+          now=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$tap/Casks/cox.rb")
+          if [ "$now" != "$VERSION" ] && [ "$(printf '%s\n' "$now" "$VERSION" | sort -V | tail -n 1)" = "$now" ]; then
+            echo "::error::the cask names Cox $now, which is newer than $VERSION"
+            exit 1
+          fi
           sed -i '' -e "s/^  version \".*\"$/  version \"$VERSION\"/" -e "s/^  sha256 .*$/  sha256 \"$SHA256\"/" "$tap/Casks/cox.rb"
+          grep -qxF "  sha256 \"$SHA256\"" "$tap/Casks/cox.rb" || {
+            echo "::error::the cask has no line for the zip's SHA-256 to go in"
+            exit 1
+          }
           git -C "$tap" diff
-          git -C "$tap" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --all --message "cox $VERSION"
-          git -C "$tap" push
+          # A run again of a zip the cask names already has nothing to commit.
+          if ! git -C "$tap" diff --quiet; then
+            git -C "$tap" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --all --message "cox $VERSION"
+            git -C "$tap" push
+          fi
           ssh-agent -k
+      - name: Publish the release
+        if: github.ref_type == 'tag' && env.LEFT != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false

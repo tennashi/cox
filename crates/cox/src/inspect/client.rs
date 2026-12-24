@@ -26,7 +26,8 @@ Usage: cox [--data <dir>] --inspect [<tool> [<arguments>...]]
   paste image <file>                   pastes as if the file's picture were copied
   action <name>                        dispatches a GPUI action, as cox::NewChat
   frames [<seconds>]                   where the window and its pages stuck lately, 10 s unless given
-With no tool, the tools are listed, as the Cox asked tells them.";
+With no tool, the tools are listed, as the Cox asked tells them.
+The Cox asked is one started with --inspectable: another opens no socket to ask it on.";
 
 /// What the client is to call: a tool, with its arguments, and where an
 /// image answered goes, or the list of tools.
@@ -203,8 +204,13 @@ struct Server {
 
 impl Server {
     fn connect(socket: &Path) -> anyhow::Result<Self> {
-        let input = UnixStream::connect(socket)
-            .with_context(|| format!("no Cox answers at {}", socket.display()))?;
+        let input = UnixStream::connect(socket).with_context(|| {
+            format!(
+                "no Cox answers at {}: one answers when it runs, started with {}",
+                socket.display(),
+                super::INSPECTABLE
+            )
+        })?;
         let output = BufReader::new(input.try_clone()?);
         let mut server = Self {
             input,

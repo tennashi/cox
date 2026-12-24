@@ -1272,6 +1272,43 @@ impl Store {
         Ok(Self { connection })
     }
 
+    /// Tells `each` every text the database at `path` holds, table by
+    /// table, whatever version of Cox wrote it and whatever its tables
+    /// are, while another Cox writes it: for what keeps files beside the
+    /// store to find those the store still names.
+    ///
+    /// # Errors
+    ///
+    /// When it is not there, or cannot be read to its end: `each` has then
+    /// been told a part of it only.
+    pub fn every_text(path: &Path, mut each: impl FnMut(&[u8])) -> anyhow::Result<()> {
+        use rusqlite::types::ValueRef;
+        let connection = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("cannot open {}", path.display()))?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let tables: Vec<String> = connection
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for table in tables {
+            let mut statement =
+                connection.prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))?;
+            let columns = statement.column_count();
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                for column in 0..columns {
+                    if let ValueRef::Text(text) | ValueRef::Blob(text) = row.get_ref(column)? {
+                        each(text);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn prepare(connection: Connection) -> anyhow::Result<Self> {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         // Writing as a chat goes waits on no sync to the disk; a write
@@ -3929,6 +3966,36 @@ mod tests {
     /// A folder of its own for a test, removed once dropped.
     fn scratch() -> tempfile::TempDir {
         tempfile::TempDir::new().unwrap()
+    }
+
+    #[test]
+    fn every_text_of_a_store_another_writes_is_told() {
+        let dir = scratch();
+        let path = dir.path().join("chats.sqlite");
+        let store = Store::open(&path).unwrap();
+        let chat = store.add_chat(None, "Fix the cart").unwrap();
+        let entry = Entry::Media {
+            file: "0123456789abcdef0123456789abcdef.png".to_owned(),
+            kind: crate::entry::MediaKind::Image,
+            from: "/tmp/shot.png".to_owned(),
+            caption: None,
+            size: None,
+        };
+        store.keep_entry(chat, 0, &entry).unwrap();
+
+        let mut told = Vec::new();
+        Store::every_text(&path, |text| {
+            told.push(String::from_utf8_lossy(text).into_owned());
+        })
+        .unwrap();
+
+        assert!(told.iter().any(|text| text == "Fix the cart"), "{told:?}");
+        assert!(
+            told.iter()
+                .any(|text| text.contains("0123456789abcdef0123456789abcdef.png")),
+            "{told:?}"
+        );
+        assert!(Store::every_text(&dir.path().join("none.sqlite"), |_| {}).is_err());
     }
 
     #[test]

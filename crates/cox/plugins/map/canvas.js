@@ -206,7 +206,7 @@ const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const lerp = (a, b, t) => a + (b - a) * t;
-const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const clamp = (t) => Math.max(0, Math.min(1, t));
 const R = (x, y, w, h) => ({ x, y, w, h });
 const lerpR = (a, b, t) => R(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t));
@@ -488,6 +488,7 @@ function anchors(list, rect) {
     ]) {
       const end = k === "a" ? 0 : 1;
       const sd = e[3]?.[end] ?? e[5]?.[end] ?? side(rect(me), rect(other));
+      // biome-ignore lint/suspicious/noAssignInExpressions: the list is made where its first one is added
       (ends[me + sd] ??= []).push({ i, k, sd, me, other });
     }
   });
@@ -1140,6 +1141,7 @@ function under(g, hot, pointing) {
   const tag = (card, text, cls, data = "") => {
     const r = g.r[card];
     if (!r) return;
+    // biome-ignore lint/suspicious/noAssignInExpressions: counts the row, and numbers it from 0
     const n = (rows[card] = (rows[card] ?? 0) + 1) - 1;
     const w = Math.ceil(textWidth(text) * 0.78) + 24;
     out.push(`<g class="${cls}"${data} transform="translate(${r.x + 12},${r.y + r.h - 5 + n * 24})"><rect width="${w}" height="20" rx="${cls.startsWith("inner") ? 5 : 10}"/><text x="${w / 2}" y="14" text-anchor="middle" font-size="11.5">${esc(text)}</text></g>`);

@@ -18,8 +18,9 @@ function kindOf(entry) {
 const startsTurn = (kind) => kind === "human" || kind === "cox" || kind === "wake" || kind === "reports";
 
 // What an entry of each kind is to the rows: a line of the human's, what
-// they handed with it, Cox's work, the chats' reports, a note between the
-// messages. Any other kind is something Cox shows.
+// they handed with it, Cox's work, the chats' reports, which are the
+// first of the work of the turn they start, a note between the messages.
+// Any other kind is something Cox shows.
 const PARTS = {
   human: "said",
   attached: "handed",
@@ -84,11 +85,12 @@ function quietRuns(entries, from, running, quiet) {
 // waits for the human, or none at -1, while a turn is `running`; `quiet`
 // is the line a wake that found nothing ends with. Work gathers until
 // something shown arrives and takes it along; anything else leaves it a
-// row that shows nothing. Each row is one of
+// row that shows nothing. Reports start a turn, so they leave the work
+// before them so too, and are the first of the work that gathers next.
+// Each row is one of
 //
 //   { row: "said", at: { start, end } }
 //   { row: "cox", work: { start, end }, shows, live }
-//   { row: "reports", at }
 //   { row: "line", at }
 //   { row: "quiet", at: { start, end } }
 //
@@ -115,11 +117,14 @@ function rowsOf(entries, { from = 0, asked = -1, running = false, quiet = null }
       work ??= at;
     } else if (part === "handed" && last && last.row === "said" && last.at.end === at) {
       last.at.end = at + 1;
+    } else if (part === "reports") {
+      rows.push(...left);
+      work = at;
     } else if (part === "shows") {
       rows.push(cox(work ?? at, at, at));
       work = null;
     } else {
-      const row = part === "reports" || part === "line" ? { row: part, at } : { row: "said", at: { start: at, end: at + 1 } };
+      const row = part === "line" ? { row: "line", at } : { row: "said", at: { start: at, end: at + 1 } };
       rows.push(...left, row);
       work = null;
     }
@@ -143,16 +148,25 @@ function entriesOf(row) {
   return typeof row.at === "number" ? { start: row.at, end: row.at + 1 } : row.at;
 }
 
+// What the words over what Cox shows count, in the order they tell it,
+// each by how much an entry of `kind`, holding `value`, adds to it.
+const COUNTED = [
+  ["report", (kind, value) => (kind === "reports" ? value.of.length : 0)],
+  ["step", (kind) => Number(kind === "tool_call")],
+  ["thought", (kind) => Number(kind === "thought")],
+];
+
 // The words over what Cox shows in `row`, of the `entries` it was read
-// from: `2 steps · 1 thought`, `At work` for a turn that did nothing yet,
-// `Details` for work that is neither, as a plan alone. None with no work
-// behind it.
+// from: `1 report · 2 steps · 1 thought`, the reports counted by the
+// chats that reported, `At work` for a turn that did nothing yet,
+// `Details` for work that is none of them, as a plan alone. None with no
+// work behind it.
 function summaryOf(entries, row) {
   if (row.row !== "cox") return null;
-  const kinds = entries.slice(row.work.start, row.work.end).map((entry) => kindOf(entry)[0]);
-  if (!kinds.length) return row.live && row.shows === null ? "At work" : null;
-  const told = [["tool_call", "step"], ["thought", "thought"]]
-    .map(([kind, one]) => [kinds.filter((each) => each === kind).length, one])
+  const work = entries.slice(row.work.start, row.work.end).map(kindOf);
+  if (!work.length) return row.live && row.shows === null ? "At work" : null;
+  const told = COUNTED
+    .map(([one, adds]) => [work.reduce((count, [kind, value]) => count + adds(kind, value), 0), one])
     .filter(([count]) => count > 0)
     .map(([count, one]) => `${count} ${one}${count === 1 ? "" : "s"}`);
   return told.join(" · ") || "Details";

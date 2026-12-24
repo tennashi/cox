@@ -41,6 +41,9 @@ unused-allowed-license = "allow"
 # gpui's tree carries about seventy of them, and only Zed can reduce that.
 multiple-versions = "allow"
 wildcards = "deny"
+# The workspace's own crates, none of which is published, name each other
+# by path alone.
+allow-wildcard-paths = true
 
 [sources]
 # Dependencies come from crates.io only.

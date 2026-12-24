@@ -1,5 +1,6 @@
 //! Development tasks for the Cox workspace, run as `cargo xtask <task>`.
 
+mod cef;
 mod flaky;
 mod identity;
 mod licenses;
@@ -21,6 +22,10 @@ const TOOLS: &[(&str, &str, &[&str])] = &[
     ("cargo-deny", "0.20.2", &[]),
 ];
 
+/// The Node.js that CI checks the pages with, which `ci` holds the
+/// machine's own to by its major version.
+const NODE: &str = include_str!("../../.node-version");
+
 const USAGE: &str = "\
 Usage: cargo xtask <task>
 
@@ -30,7 +35,9 @@ Tasks:
             the executables under target/, with the licenses of what it
             holds in Contents/Resources/licenses
     ci      Run every check that CI runs: format, lint, test, dependencies
-            and that the licenses of the crates can be listed
+            and that the licenses of the crates can be listed. It lints
+            and tests the pages' JavaScript with the Biome that `npm ci`
+            installs, on a Node.js of the major version .node-version pins
     flaky [<runs>] [-- <cargo test args>...]
             Run the tests <runs> times, 10 unless given, with the cargo
             test args, --workspace unless given, and tell which tests
@@ -93,6 +100,19 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     )
     .run()?;
     lint_tests::run(&workspace_root())?;
+    let node = cmd!(sh, "node --version")
+        .read()
+        .context("the pages are checked with Node.js; is it installed?")?;
+    if major(&node) != major(NODE) {
+        bail!(
+            "the pages are checked with Node.js {}, as .node-version says: this one is {node}",
+            NODE.trim()
+        );
+    }
+    let biome = workspace_root().join("node_modules/.bin/biome");
+    cmd!(sh, "{biome} lint --error-on-warnings")
+        .run()
+        .context("the lint of the pages failed; if Biome is not installed, run `npm ci`")?;
     cmd!(sh, "cargo test --workspace").run()?;
     // A pattern, which Node.js matches itself: before 26 it takes a folder
     // for a file to run.
@@ -110,6 +130,18 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     let licenses = sh.create_temp_dir()?;
     licenses::generate_crates(sh, &workspace_root(), &licenses.path().join("crates.txt"))?;
     Ok(())
+}
+
+/// The major version of the Node.js that `version` names, as `v26.1.0`
+/// or `26.1.0`.
+fn major(version: &str) -> Option<&str> {
+    let version = version.trim();
+    version
+        .strip_prefix('v')
+        .unwrap_or(version)
+        .split('.')
+        .next()
+        .filter(|major| !major.is_empty())
 }
 
 /// The workspace's folder, which holds xtask's.
@@ -534,7 +566,12 @@ fn run(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
         println!("It runs on DISPLAY={}", display.name);
     }
     let behind = asked.behind.then_some("--behind");
-    let mut cox = cmd!(sh, "{cox} --data {data} {behind...} {agent...}");
+    // A run from here is one to debug: it answers `cox --inspect`, which
+    // a Cox opened any other way does not.
+    let mut cox = cmd!(
+        sh,
+        "{cox} --data {data} --inspectable {behind...} {agent...}"
+    );
     if env::var_os(COX_LOG).is_none() {
         cox = cox.env(COX_LOG, WITH_MESSAGES);
     }
@@ -618,17 +655,47 @@ fn replace(
     Ok(())
 }
 
-/// Builds `cox` and `cox-helper`, for release or not.
+/// Builds `cox` and `cox-helper`, for release or not. A release is built
+/// from the dependencies `Cargo.lock` names, and with the CEF whose
+/// SHA-256 [`cef`] keeps, unless `CEF_PATH` names another already.
 fn build(sh: &Shell, release: bool) -> anyhow::Result<Build> {
-    let profile = release.then_some("--release");
+    let profile: &[&str] = if release {
+        &["--release", "--locked"]
+    } else {
+        &[]
+    };
     // cargo's JSON output says where the executables went, and where
     // cef-dll-sys's build found the CEF distribution.
-    let messages = cmd!(
+    let mut cargo = cmd!(
         sh,
         "cargo build --bin cox --bin cox-helper {profile...} --message-format=json-render-diagnostics"
-    )
-    .read()?;
-    Build::parse(&messages)
+    );
+    if release {
+        // Empty, it would still keep cef-dll-sys's build from the CEF
+        // checked here.
+        if let Some(given) = env::var_os("CEF_PATH").filter(|given| !given.is_empty()) {
+            println!(
+                "Building with the CEF that CEF_PATH names, {}, unchecked",
+                Path::new(&given).display()
+            );
+        } else {
+            cargo = cargo.env(
+                "CEF_PATH",
+                cef::checked(&workspace_root(), &target_dir(sh)?)?,
+            );
+        }
+    }
+    Build::parse(&cargo.read()?)
+}
+
+/// Where cargo puts what it builds of the workspace.
+fn target_dir(sh: &Shell) -> anyhow::Result<PathBuf> {
+    let metadata = cmd!(sh, "cargo metadata --no-deps --format-version 1").read()?;
+    let metadata: serde_json::Value = serde_json::from_str(&metadata)?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .context("cargo metadata says where the target directory is")
 }
 
 /// What `cargo build --message-format=json` said that `bundle` needs.
@@ -820,7 +887,9 @@ mod tests {
     use serde_json::{Map, Value};
     use xshell::Shell;
 
-    use super::{APP, Build, ICNS_IMAGES, ICON, Run, icns, info_plist, replace, user_unit};
+    use super::{
+        APP, Build, ICNS_IMAGES, ICON, NODE, Run, icns, info_plist, major, replace, user_unit,
+    };
 
     /// The property list `text` says, as JSON: a dictionary as an object,
     /// an array as an array, a string as a string, and true and false.
@@ -1046,6 +1115,15 @@ mod tests {
                 agent: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn a_node_is_held_to_the_major_version_pinned() {
+        assert_eq!(major("v26.13.1\n"), Some("26"));
+        assert_eq!(major("26.15.1\n"), Some("26"));
+        assert_ne!(major("v24.24.0"), major("v26.13.1"));
+        assert_eq!(major(""), None);
+        assert!(major(NODE).is_some(), "{NODE:?}");
     }
 
     #[test]
