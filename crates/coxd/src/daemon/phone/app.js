@@ -37,7 +37,6 @@ const compose = {
   sketchButton: document.getElementById("sketch-button"),
   changesCount: document.getElementById("changes-count"),
   failed: document.getElementById("failed"),
-  held: document.getElementById("held"),
   pick: document.getElementById("pick"),
   pictures: document.getElementById("pictures"),
   handing: document.getElementById("handing"),
@@ -47,7 +46,6 @@ const compose = {
 // The line the human sent while the agent was at work, which goes once
 // the turn ends, as the window's does: { text, attached }, its words and
 // what it hands, as `handing.attached` was when it was sent.
-let held = null;
 // What the human hands with the line they write: `attached`, the
 // pictures Cox keeps, each as coxd answered it on /picture, which go back
 // to it with the line as they are; `taking`, the files on their way to
@@ -99,7 +97,7 @@ let sketching = null;
 // or "empty", as the input's chip has it.
 let sketchFrom = "project";
 // The conversation shown: a chat's, or, `thread`, the standing thread's.
-let chat = null; // { thread, kept, key, entries, from, state, steers, title, goal, settings, commands }
+let chat = null; // { thread, kept, key, entries, unread, from, state, steers, title, goal, settings, commands }
 let events = null;
 let drawing = false;
 // What the human opened of the conversation, folded otherwise, as the
@@ -520,7 +518,7 @@ function connect(again = false) {
       thread: standing,
       kept: row ? row.kept : kept,
       key: row ? row.key : keyOf(kept),
-      entries: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
+      entries: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
     };
     contents.clear();
     closeDetails();
@@ -618,6 +616,9 @@ function hear(told) {
     if (chat.thread && chat.state !== patch.state) askPulse();
     chat.state = patch.state;
     chat.steers = patch.steers;
+    // The lines the human sent that the agent was not given yet, which
+    // coxd holds until the turn that runs ends.
+    chat.unread = patch.unread || [];
     chat.title = patch.title;
     chat.goal = patch.goal;
     chat.settings = patch.settings || [];
@@ -626,7 +627,6 @@ function hear(told) {
     // What coxd tagged is the conversation as it first told it: a patch
     // after it has none, and the page holds that conversation no more.
     chat.tag = told.tag || null;
-    if (held !== null && takesLines(chat)) sendHeld();
   } else if (told.Held) {
     // The page holds the conversation as it is.
   } else {
@@ -1549,6 +1549,8 @@ function drawChat() {
     places.push(place(el("p", { class: "waits" }, el("span", { class: "dot busy" }),
       chat.state === "Checking" ? "Checking the turn…" : `${agent} is at work…`), null, null, false));
   }
+  // Last, the lines the agent was not given yet.
+  for (const line of chat.unread) places.push(unreadPlace(line));
   settle(talk, places);
   nodes.push(talk);
   settle(main, nodes);
@@ -2215,7 +2217,9 @@ const MESSAGES = {
       if (kind !== "human") parts.push(entryNode(at, kind, value, false));
       else if (value.trim()) parts.push(el("div", { class: "bubble" }, value));
     }
-    return parts.length ? el("div", { class: "msg said" }, parts) : null;
+    // Every line among the entries was given the agent: one it was not
+    // waits under the conversation (see `unreadPlace`).
+    return parts.length ? el("div", { class: "msg said" }, parts, el("div", { class: "receipt" }, "Read")) : null;
   },
   // What Cox shows at the left, a reply in a bubble and anything else as
   // it is, under one row of words that sums up the work that led to it,
@@ -3976,31 +3980,44 @@ function goalOf(text) {
   return { Words: line };
 }
 
-// Whether the chat takes a line now, rather than once its turn ends: an
-// agent that steers takes it into the turn it takes.
-function takesLines(chat) {
-  if (chat.state === "Idle" || chat.state === "Closed") return true;
-  return Boolean(chat.steers) && (chat.state === "Busy" || chat.state === "Asking");
+// What a line the agent was not given yet says, with how much the human
+// handed with it.
+function unreadWords(line) {
+  const handed = line.attached || [];
+  const pictures = handed.length === 1 ? "1 picture" : `${handed.length} pictures`;
+  return [line.text.trim(), handed.length && pictures].filter(Boolean).join(" · ");
 }
 
-function hold(line) {
-  held = line;
-  compose.held.hidden = held === null;
-  if (held === null) return;
-  const pictures = held.attached.length === 1 ? "1 picture" : `${held.attached.length} pictures`;
-  const said = [held.text && shorten(held.text, 80), held.attached.length && pictures].filter(Boolean);
-  compose.held.textContent = `Goes once this turn ends: ${said.join(" + ")}`;
+// A line the human sent that the agent was not given yet, last in the
+// conversation, with what takes it back: in the thread a bubble with its
+// edge alone, marked as not read, and in a chat a place of the human's
+// whose dot is a ring.
+function unreadPlace(line) {
+  const back = el("button", { type: "button", class: "take-back", onclick: () => takeBack([line.id]) }, "Take back");
+  if (chat.thread) {
+    return el("div", { class: "msg said unread" },
+      el("div", { class: "bubble" }, unreadWords(line)),
+      el("div", { class: "receipt" }, "Not read yet", back));
+  }
+  return place(el("div", { class: "human unread" }, unreadWords(line)), "you waits",
+    el("span", {}, "YOU · WAITS FOR THE TURN TO END ", back), true);
 }
 
-// Sends the line held, or, when coxd would not take it, puts it back in
-// the input, with what it hands.
-async function sendHeld() {
-  const line = held;
-  hold(null);
-  if (await act({ Submit: { key: chat.key, text: line.text, attached: line.attached } })) return;
-  compose.line.value = line.text;
-  handing.attached.unshift(...line.attached);
+// Takes back the lines of the ids `lines`, which wait for the turn to
+// end: none goes to the agent, what they said is in the input again,
+// ahead of what is typed there, and what was handed with them is handed
+// with the next line.
+function takeBack(lines) {
+  const taken = chat.unread.filter((line) => lines.includes(line.id));
+  if (!taken.length) return;
+  chat.unread = chat.unread.filter((line) => !lines.includes(line.id));
+  const said = [...taken.map((line) => line.text), compose.line.value].filter((text) => text.trim());
+  compose.line.value = said.join("\n\n");
+  grow();
+  handing.attached.unshift(...taken.flatMap((line) => line.attached || []));
   drawHanding();
+  act({ TakeBack: { key: chat.key, lines: taken.map((line) => line.id) } });
+  draw();
 }
 
 // The tiles of what the human hands, by what each is of, a picture kept
@@ -4089,11 +4106,20 @@ compose.form.addEventListener("submit", async (event) => {
   grow();
   handing = nothingHanded();
   drawHanding();
-  hold({ text, attached });
-  if (takesLines(chat)) await sendHeld();
+  // coxd holds a line its agent does not take now until the turn that
+  // runs ends. What it would not take at all is in the input again.
+  if (await act({ Submit: { key: chat.key, text, attached } })) return;
+  compose.line.value = text;
+  grow();
+  handing.attached.unshift(...attached);
+  drawHanding();
 });
+// Stopped, the agent is not set to work on the lines that wait for the
+// turn to end: they are taken back first.
 compose.stop.addEventListener("click", () => {
-  if (chat) act({ Stop: { key: chat.key } });
+  if (!chat) return;
+  takeBack(chat.unread.map((line) => line.id));
+  act({ Stop: { key: chat.key } });
 });
 compose.goalButton.addEventListener("click", () => {
   if (!chat) return;
@@ -5026,7 +5052,6 @@ function leave() {
   document.body.classList.remove("trying");
   opened.clear();
   compose.line.value = "";
-  hold(null);
   handing = nothingHanded();
   drawHanding();
   compose.goal.hidden = true;

@@ -1997,6 +1997,7 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
             .then_some(Done::In(key)),
         ToDaemon::Choose { key, .. }
         | ToDaemon::AnswerQuestion { key, .. }
+        | ToDaemon::TakeBack { key, .. }
         | ToDaemon::Stop { key }
         | ToDaemon::SetGoal { key, .. }
         | ToDaemon::AnswerProposal { key, .. }
@@ -3553,6 +3554,7 @@ mod tests {
                 before_asking: State::Idle,
                 keeps: true,
                 steers: false,
+                unread: Vec::new(),
             },
         };
         let local = tokio::task::LocalSet::new();
@@ -3747,6 +3749,7 @@ mod tests {
             before_asking: State::Idle,
             keeps: true,
             steers: false,
+            unread: Vec::new(),
         };
         let told = for_the_phone(FromDaemon::Patch { key: 7, patch }, None).unwrap();
         let told = &told["Patch"];
@@ -3871,6 +3874,7 @@ mod tests {
             before_asking: State::Idle,
             keeps: true,
             steers: false,
+            unread: Vec::new(),
         };
         let places = |told: &serde_json::Value| -> Vec<u64> {
             told["Patch"]["patch"]["entries"]
@@ -3965,6 +3969,7 @@ mod tests {
                     before_asking: State::Idle,
                     keeps: true,
                     steers: false,
+                    unread: Vec::new(),
                 },
             },
             Some(usize::MAX),
@@ -4011,6 +4016,7 @@ mod tests {
                     before_asking: State::Idle,
                     keeps: true,
                     steers: false,
+                    unread: Vec::new(),
                 },
             },
             Some(usize::MAX),

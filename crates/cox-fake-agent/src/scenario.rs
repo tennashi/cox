@@ -26,7 +26,8 @@
 //! logs in with one of the ways the agent carries out itself, or until
 //! the human runs the agent with `--log-in` after the scenario, as a way
 //! of `"type": "terminal"` with `"args": ["--log-in"]` has Cox run in a
-//! terminal.
+//! terminal. `"steering": false` has the agent take no line into a turn
+//! that runs, which it does otherwise.
 
 use std::collections::HashMap;
 
@@ -52,6 +53,16 @@ pub struct Scenario {
     /// When the agent asks to log in, if it offers ways to.
     #[serde(default, rename = "authRequired")]
     pub auth_required: AuthRequired,
+    /// Whether the agent takes a line into a turn that runs, as
+    /// `claude-agent-acp` does: with `false`, it says so to Cox, as an
+    /// agent without `steering`, and Cox holds a line sent meanwhile
+    /// until the turn ends.
+    #[serde(default = "yes")]
+    pub steering: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// When the agent asks Cox to log in.

@@ -456,6 +456,19 @@ struct Head {
     commit: Option<String>,
 }
 
+/// How a chat took a line the human sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// Its agent was given it: as its next line, or into the turn it
+    /// takes.
+    Went,
+    /// Cox holds it until the turn that runs ended: the agent has not
+    /// been given it.
+    Waits,
+    /// Not at all: it says nothing, or the chat's agent is gone.
+    Not,
+}
+
 impl Chat {
     /// A chat of `conversation`, kept in `record` if given, with no agent
     /// yet. `again` starts its agent again once the human sends to it,
@@ -1006,7 +1019,7 @@ impl Chat {
     /// Whether a line held for the chat waits to go.
     #[must_use]
     pub fn holds(&self) -> bool {
-        !self.held.is_empty()
+        !self.held.is_empty() || !self.conversation.unread().is_empty()
     }
 
     /// [`GOES_ON_QUIET`] passed since a line held began to wait for the
@@ -1053,48 +1066,98 @@ impl Chat {
     }
 
     /// The human sent `text`, on the step of the plan `step` names, if it
-    /// does. Answers whether it went: not while a turn runs, unless the
-    /// agent takes it into the turn; but a line on a step waits for the
-    /// turn to end, and goes then (see [`Chat::send_on_steps`]), unless
-    /// the agent asks the human something.
-    pub fn submit(&mut self, text: &str, attached: Vec<Attachment>, step: Option<OnStep>) -> bool {
+    /// does. Answers how it went: to the agent, as its next line or into
+    /// the turn it takes; or held, to go once the turn that runs ended
+    /// (see [`Self::send_unread`], and, for a line on a step,
+    /// [`Self::send_on_steps`], which waits unless the agent asks the
+    /// human something).
+    pub fn submit(&mut self, text: &str, attached: Vec<Attachment>, step: Option<OnStep>) -> Sent {
         self.submit_told(text, attached, step, None)
     }
 
     /// As [`Self::submit`], telling the agent `also` with the line, unseen
     /// in the conversation (see [`Conversation::submit_told`]). A line
-    /// that waits on a step goes without it.
+    /// that waits goes without it: what it is told with is its sender's
+    /// to say once it goes.
     pub fn submit_told(
         &mut self,
         text: &str,
         attached: Vec<Attachment>,
         step: Option<OnStep>,
         also: Option<&str>,
-    ) -> bool {
-        match self
-            .conversation
-            .submit_told(text, attached, step.clone(), also)
+    ) -> Sent {
+        if let Some(command) =
+            self.conversation
+                .submit_told(text, attached.clone(), step.clone(), also)
         {
-            Some(command) => {
-                self.send(command);
-                true
+            self.send(command);
+            return Sent::Went;
+        }
+        match step {
+            Some(step)
+                if !text.trim().is_empty()
+                    && matches!(
+                        self.conversation.state(),
+                        State::Busy | State::Checking | State::Stopping
+                    ) =>
+            {
+                self.on_steps.push_back(OnStepLine {
+                    text: text.to_owned(),
+                    step,
+                });
+                Sent::Waits
             }
-            None => match step {
-                Some(step)
-                    if !text.trim().is_empty()
-                        && matches!(
-                            self.conversation.state(),
-                            State::Busy | State::Checking | State::Stopping
-                        ) =>
-                {
-                    self.on_steps.push_back(OnStepLine {
-                        text: text.to_owned(),
-                        step,
-                    });
-                    true
-                }
-                _ => false,
-            },
+            None if self.conversation.hold_unread(text, attached) => Sent::Waits,
+            Some(_) | None => Sent::Not,
+        }
+    }
+
+    /// Whether the lines the human sent while the chat took none are
+    /// done with now (see [`Self::send_unread`]): it holds some, and
+    /// waits for a line, or closed.
+    #[must_use]
+    pub fn unread_due(&self) -> bool {
+        matches!(self.conversation.state(), State::Idle | State::Closed)
+            && !self.conversation.unread().is_empty()
+    }
+
+    /// Gives the agent the lines the human sent while it took none, as
+    /// one turn, telling it `also` with them, and answers whether they
+    /// went: once the chat waits for a line. A chat that closed
+    /// meanwhile drops them, and says so, as its agent is gone.
+    pub fn send_unread(&mut self, also: Option<&str>) -> bool {
+        if self.conversation.state() == State::Closed {
+            self.drop_unread("its agent closed");
+            return false;
+        }
+        let command = self.conversation.submit_unread(also);
+        let went = command.is_some();
+        if let Some(command) = command {
+            self.send(command);
+        }
+        went
+    }
+
+    /// The human took back the lines of the ids `lines`, which waited
+    /// for the turn to end: they do not go, and the window that asked
+    /// holds what they said.
+    pub fn take_back(&mut self, lines: &[u64]) {
+        self.conversation.take_back(Some(lines));
+    }
+
+    /// Drops the lines of the human's that wait, and says so, with what
+    /// each said, `why` being how the chat's work ended: no window took
+    /// them back, and one sent would set the chat to work again.
+    fn drop_unread(&mut self, why: &str) {
+        for line in self.conversation.take_back(None) {
+            let said = match (line.text.trim(), line.attached.len()) {
+                ("", 1) => "1 thing handed".to_owned(),
+                ("", handed) => format!("{handed} things handed"),
+                (text, _) => text.to_owned(),
+            };
+            self.conversation.note(format!(
+                "A line you sent while the agent was at work did not go, as {why}: {said}"
+            ));
         }
     }
 
@@ -2131,6 +2194,7 @@ impl Chat {
     /// The human stopped the turn.
     pub fn stop(&mut self) {
         self.drop_held("it was stopped");
+        self.drop_unread("it was stopped");
         let was_checking = self.conversation.runs_checks();
         if let Some(command) = self.conversation.cancel() {
             self.send(command);
@@ -2168,6 +2232,7 @@ impl Chat {
     /// the next line.
     pub fn end_background(&mut self) {
         self.drop_held("it was stopped");
+        self.drop_unread("it was stopped");
         self.stop_agent();
         let closed = AgentEvent::Closed(Some(
             "the agent that opened this chat stopped what it ran in the background, so Cox \
@@ -2569,7 +2634,7 @@ mod tests {
 
         /// The human sends `line`, and the agent ends its turn.
         fn take_a_turn(&mut self, line: &str) {
-            assert!(self.chat.submit(line, Vec::new(), None), "the line goes");
+            assert_eq!(self.chat.submit(line, Vec::new(), None), Sent::Went);
             self.hear(AgentEvent::TurnEnded(StopReason::EndTurn));
         }
 
@@ -2597,7 +2662,7 @@ mod tests {
         on_daemon(async {
             let mut talk = Talk::new(None);
 
-            assert!(talk.chat.submit("hello", Vec::new(), None));
+            assert_eq!(talk.chat.submit("hello", Vec::new(), None), Sent::Went);
 
             assert_eq!(talk.agent.prompts(), ["hello"]);
             assert_eq!(talk.state(), State::Busy);
@@ -2609,7 +2674,7 @@ mod tests {
         on_daemon(async {
             let mut talk = Talk::new(None);
             talk.take_a_turn("hello");
-            assert!(talk.chat.submit("again", Vec::new(), None));
+            assert_eq!(talk.chat.submit("again", Vec::new(), None), Sent::Went);
             talk.hear(AgentEvent::TurnEnded(StopReason::Cancelled));
             talk.chat.flush();
 
@@ -2632,13 +2697,62 @@ mod tests {
     }
 
     #[test]
-    fn a_line_sent_while_a_turn_runs_does_not_go() {
+    fn lines_sent_while_a_turn_runs_wait_and_go_as_one_turn_once_it_ends() {
         on_daemon(async {
             let mut talk = Talk::new(None);
             talk.chat.submit("hello", Vec::new(), None);
 
-            assert!(!talk.chat.submit("again", Vec::new(), None));
+            assert_eq!(talk.chat.submit("again", Vec::new(), None), Sent::Waits);
+            assert_eq!(talk.chat.submit("and more", Vec::new(), None), Sent::Waits);
+            assert!(
+                talk.chat.holds(),
+                "the chat is not done with the human's lines"
+            );
+            assert!(!talk.chat.unread_due(), "the turn runs");
+            assert_eq!(talk.agent.prompts(), ["hello"]);
 
+            talk.hear(AgentEvent::TurnEnded(StopReason::EndTurn));
+            assert!(talk.chat.unread_due());
+            assert!(talk.chat.send_unread(None));
+
+            assert_eq!(talk.agent.prompts(), ["again\n\nand more"]);
+            assert_eq!(talk.state(), State::Busy);
+            assert!(!talk.chat.holds());
+        });
+    }
+
+    #[test]
+    fn a_line_taken_back_does_not_go_and_one_left_as_the_turn_is_stopped_is_told() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            talk.chat.submit("hello", Vec::new(), None);
+            talk.chat.submit("mine again", Vec::new(), None);
+            talk.chat.submit("left behind", Vec::new(), None);
+            let first = talk.chat.conversation().unread()[0].id;
+
+            talk.chat.take_back(&[first]);
+            talk.chat.stop();
+
+            assert_eq!(talk.chat.conversation().unread(), []);
+            let notes: Vec<&str> = talk
+                .chat
+                .conversation()
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Aside(note) => Some(note.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                notes,
+                [
+                    "A line you sent while the agent was at work did not go, as it was stopped: \
+                  left behind"
+                ]
+            );
+            talk.hear(AgentEvent::TurnEnded(StopReason::Cancelled));
+            assert!(!talk.chat.send_unread(None));
             assert_eq!(talk.agent.prompts(), ["hello"]);
         });
     }
@@ -2653,9 +2767,10 @@ mod tests {
                 text: "Rename the setting".to_owned(),
             };
 
-            assert!(
+            assert_eq!(
                 talk.chat
-                    .submit("keep the old name", Vec::new(), Some(on.clone()))
+                    .submit("keep the old name", Vec::new(), Some(on.clone())),
+                Sent::Waits
             );
             assert_eq!(
                 talk.chat.waiting_on_steps(),
@@ -2701,7 +2816,10 @@ mod tests {
                 text: "Clean".to_owned(),
             };
 
-            assert!(!talk.chat.submit("go ahead", Vec::new(), Some(on)));
+            assert_eq!(
+                talk.chat.submit("go ahead", Vec::new(), Some(on)),
+                Sent::Not
+            );
             assert_eq!(talk.chat.waiting_on_steps(), []);
         });
     }
@@ -2710,7 +2828,7 @@ mod tests {
     fn a_line_sent_while_the_agent_starts_goes_once_it_has() {
         on_daemon(async {
             let mut talk = Talk::starting(None);
-            assert!(talk.chat.submit("hello", Vec::new(), None));
+            assert_eq!(talk.chat.submit("hello", Vec::new(), None), Sent::Went);
             let (agent, mut played) = played(&talk.cwd);
 
             talk.chat.attach(agent, talk.generation, Vec::new());
@@ -2743,7 +2861,7 @@ mod tests {
             talk.take_a_turn("hello");
 
             assert_eq!(talk.state(), State::Idle);
-            assert!(talk.chat.submit("and then", Vec::new(), None));
+            assert_eq!(talk.chat.submit("and then", Vec::new(), None), Sent::Went);
         });
     }
 
@@ -3427,7 +3545,7 @@ mod tests {
     fn a_compaction_after_the_turn_ended_leaves_what_the_agent_said_as_the_report() {
         on_daemon(async {
             let mut talk = Talk::new(None);
-            assert!(talk.chat.submit("look", Vec::new(), None), "the line goes");
+            assert_eq!(talk.chat.submit("look", Vec::new(), None), Sent::Went);
             talk.hear(AgentEvent::ReplyText(
                 "Found it.\n\nIt is in main.".to_owned(),
             ));
@@ -3463,7 +3581,7 @@ mod tests {
     fn what_cox_notes_beside_a_turn_is_no_part_of_what_the_chat_last_said() {
         on_daemon(async {
             let mut talk = Talk::new(None);
-            assert!(talk.chat.submit("look", Vec::new(), None), "the line goes");
+            assert_eq!(talk.chat.submit("look", Vec::new(), None), Sent::Went);
             talk.hear(AgentEvent::ReplyText("Found it.".to_owned()));
             talk.hear(AgentEvent::TurnEnded(StopReason::EndTurn));
 
@@ -3488,7 +3606,7 @@ mod tests {
     fn a_stopped_chat_last_said_that_it_stopped_whatever_cox_notes_after() {
         on_daemon(async {
             let mut talk = Talk::new(None);
-            assert!(talk.chat.submit("look", Vec::new(), None), "the line goes");
+            assert_eq!(talk.chat.submit("look", Vec::new(), None), Sent::Went);
             talk.hear(AgentEvent::ReplyText("Half of it.".to_owned()));
             talk.chat
                 .note("The agent of \"Opener\" stopped this chat.".to_owned());

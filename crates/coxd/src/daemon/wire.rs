@@ -859,6 +859,10 @@ pub enum ToDaemon {
     Choose { key: u64, index: usize },
     /// The human answered the questions the agent of the chat `key` asks.
     AnswerQuestion { key: u64, answer: QuestionAnswer },
+    /// The human took back the lines of the ids `lines`, which they sent
+    /// in the chat `key` and its agent was not given yet (see
+    /// [`crate::chat::conversation::Unread`]): they do not go.
+    TakeBack { key: u64, lines: Vec<u64> },
     /// The human stopped the chat `key`'s turn.
     Stop { key: u64 },
     /// The human set the goal of the chat `key`, or cleared it.

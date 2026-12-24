@@ -838,7 +838,9 @@ impl Daemon {
                 continue;
             };
             let went = match line.from {
-                Speaker::Human => chat.submit(&line.text, line.attached, None),
+                Speaker::Human => {
+                    chat.submit(&line.text, line.attached, None) != super::chat::Sent::Not
+                }
                 Speaker::Parent | Speaker::Unknown => {
                     chat.conversation().state() != State::Closed && {
                         chat.told_at_work(&line.text, Instant::now());
