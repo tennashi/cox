@@ -1726,7 +1726,7 @@ impl Workspace {
     }
 
     /// Shows the chat at `index` in the list, in the panel, unfolded,
-    /// with the keyboard in its input, and the stage of its folder.
+    /// with the keyboard in its input, and its stage.
     pub fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.show(index) {
             return;
