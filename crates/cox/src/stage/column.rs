@@ -4,7 +4,10 @@
 //! an order that the chat shown does not change, and in each group one
 //! under another in the order they were opened. Each tab has an icon of
 //! what it shows, or the icon of its site for a page that has one, and
-//! its title. The group of the chat shown is tinted in the chat's color,
+//! its title. A heading names its group in heavier, smaller words, and the
+//! group's tabs are set in under it, beside a line down from it, as the
+//! files of a folder are in the tree, so that a heading does not read as
+//! one more tab. The group of the chat shown is tinted in the chat's color,
 //! and is scrolled into sight as the chat is shown, when it is out of it.
 //! A click on a chat's heading shows the chat. A tab an agent is at work
 //! on is marked with a ring of a color of its chat's own, and its icon in
@@ -16,8 +19,8 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, App, Context, Div, Global, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    Stateful, StyledImage, Window, div, img, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, Div, FontWeight, Global, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, rgb, rgba,
 };
 
 use super::groups::{Group, Row};
@@ -43,6 +46,12 @@ const CHIP_WIDTH: f32 = 76.;
 
 /// How tall the heading of a group is.
 const HEADING_HEIGHT: f32 = 22.;
+
+/// How far in from its heading's edge a tab's row starts, and where in
+/// that the line down from the heading is: under the middle of a chat's
+/// dot.
+const INSET: f32 = 14.;
+const LINE_LEFT: f32 = 10.5;
 
 /// Where the tabs scroll down the column, when there are more than it
 /// has room for, which keeps the tab shown in sight as another is shown,
@@ -91,6 +100,12 @@ impl Strip {
 /// The ground of the group of the chat shown, of the chat's `color`.
 fn tint(color: u32) -> gpui::Rgba {
     rgba((color << 8) | 0x12)
+}
+
+/// The line down from the heading of the group of the chat shown, of the
+/// chat's `color`.
+fn tinted_line(color: u32) -> gpui::Rgba {
+    rgba((color << 8) | 0x59)
 }
 
 /// Whether the column is folded, the same for every stage, for as long
@@ -234,6 +249,10 @@ impl Stage {
                         .into_any_element(),
                 };
                 let heads = matches!(row, Row::Heading(_));
+                let mine = match group {
+                    Group::Chat(chat) if Some(group) == mine => Some(chat),
+                    _ => None,
+                };
                 // A column, so that the row is as wide as it is.
                 div()
                     .flex_shrink_0()
@@ -243,13 +262,18 @@ impl Stage {
                     .pb(px(1.))
                     .when(heads, |row| row.rounded_t(px(ROW_RADIUS)))
                     .when(ends, |row| row.rounded_b(px(ROW_RADIUS)))
-                    .when_some(
-                        match group {
-                            Group::Chat(chat) if Some(group) == mine => Some(chat),
-                            _ => None,
-                        },
-                        |row, chat| row.bg(tint(chat_color(chat))),
-                    )
+                    .when_some(mine, |row, chat| row.bg(tint(chat_color(chat))))
+                    .when(!heads && !folded, |row| {
+                        row.relative().pl(px(INSET)).child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom(px(if ends { 5. } else { 0. }))
+                                .left(px(LINE_LEFT))
+                                .w(px(1.))
+                                .bg(mine.map_or(rgb(BORDER), |chat| tinted_line(chat_color(chat)))),
+                        )
+                    })
                     .child(inner)
                     .into_any_element()
             })
@@ -270,8 +294,9 @@ impl Stage {
         }
     }
 
-    /// What heads `group`: "Project", or a dot of the chat's color and
-    /// its name, a click on which shows the chat; folded, a line between
+    /// What heads `group`, in heavier words than a tab's: "Project", or a
+    /// dot of the chat's color and its name, a click on which shows the
+    /// chat, brighter for the chat shown; folded, a line between
     /// the groups, and nothing above the project's.
     fn render_heading(&self, group: Group, folded: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (selector, chat) = match group {
@@ -305,7 +330,8 @@ impl Stage {
             .pr(px(4.))
             .gap(px(7.))
             .text_size(px(11.5))
-            .text_color(rgb(if mine { DIM } else { FAINT }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(if mine { FOREGROUND } else { DIM }))
             .when_some(chat, |heading, chat| {
                 heading
                     .cursor_pointer()
