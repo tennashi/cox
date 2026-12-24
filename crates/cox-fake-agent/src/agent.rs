@@ -143,14 +143,15 @@ impl<W: Write> Agent<W> {
                     // It reads the files a prompt points to, given whole,
                     // takes pictures, works in other folders beside its
                     // own, and takes lines into its turns, as
-                    // `claude-agent-acp` does.
+                    // `claude-agent-acp` does, unless the scenario says it
+                    // takes none.
                     let mut answer = json!({
                         "protocolVersion": 1,
                         "agentCapabilities": {
                             "promptCapabilities": { "embeddedContext": true, "image": true },
                             "sessionCapabilities": { "additionalDirectories": {} },
                         },
-                        "_meta": { "steering": { "supported": true } },
+                        "_meta": { "steering": { "supported": self.scenario.steering } },
                     });
                     if !self.scenario.auth_methods.is_empty() {
                         answer["authMethods"] = Value::from(self.scenario.auth_methods.clone());
