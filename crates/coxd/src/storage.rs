@@ -105,6 +105,9 @@ pub enum Kept {
     /// The secret a phone is paired with, to read the chats on the page
     /// coxd serves it (see [`crate::daemon::phone`]).
     PhoneToken,
+    /// The secret the agents' browser tools reach the stage with (see
+    /// [`crate::secret::stage`]).
+    StageSecret,
     /// The key coxd signs what it pushes to the phones with, which their
     /// browsers' push services know it by (see [`crate::daemon::push`]).
     PushKey,
@@ -146,7 +149,7 @@ pub enum Kept {
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Settings,
         Self::Agents,
         Self::Mcp,
@@ -169,6 +172,7 @@ impl Kept {
         Self::TriggerRuns,
         Self::LastTurns,
         Self::PhoneToken,
+        Self::StageSecret,
         Self::PushKey,
         Self::Pushes,
         Self::History,
@@ -209,6 +213,7 @@ impl Kept {
             Self::TriggerRuns => "state/trigger-runs.json",
             Self::LastTurns => "state/last-turns.json",
             Self::PhoneToken => "state/phone-token",
+            Self::StageSecret => "state/stage-secret",
             Self::PushKey => "state/push-key",
             Self::Pushes => "state/pushes.json",
             Self::History => "state/history.json",

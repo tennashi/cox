@@ -232,7 +232,8 @@ has the keys of `phone`.
 Two folders stay, and you remove them yourself if you want to:
 
 - The data folder holds your settings, your chats, the logs, and the
-  secret that your phones are paired with:
+  secrets that your phones and the agents' browser tools are let in
+  with:
   `~/Library/Application Support/Cox` on macOS, and `~/.local/share/cox`
   on Linux, or `$XDG_DATA_HOME/cox` when that is set.
 - Cox's home, `~/cox` unless you set another, holds your own work: the

@@ -7318,11 +7318,15 @@ mod tests {
         heard: &mut UnboundedReceiver<Internal>,
         mut window: Option<&mut PlayedWindow>,
     ) -> Option<String> {
-        use tokio::io::AsyncReadExt as _;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+        // What the door lets in: an address that ends in the stage's secret.
+        let secret = crate::secret::stage().expect("the stage's secret is kept");
+        let asks = format!("GET /devtools/browser/{} HTTP/1.1\r\n\r\n", secret.told());
         let mut reading = tokio::task::spawn_local(async move {
             let to = (std::net::Ipv4Addr::LOCALHOST, port);
             let mut stream = tokio::net::TcpStream::connect(to).await.ok()?;
+            stream.write_all(asks.as_bytes()).await.ok()?;
             let mut read = String::new();
             stream.read_to_string(&mut read).await.ok()?;
             Some(read)

@@ -622,7 +622,7 @@ impl Cef {
     ///
     /// When the browser has no `DevTools` port, or no port is free for
     /// the relay to listen on.
-    pub fn relay(&self) -> anyhow::Result<relay::Relay> {
+    pub fn relay(&self, secret: cox_core::secret::Secret) -> anyhow::Result<relay::Relay> {
         let port = self
             .devtools_port
             .ok_or_else(|| anyhow::anyhow!("the browser has no DevTools port"))?;
@@ -632,6 +632,7 @@ impl Cef {
             Arc::new(move |page: &str, stalled: Option<relay::Stalled<'_>>| {
                 sight::driven(&browsers, page, stalled);
             }),
+            secret,
         )
     }
 

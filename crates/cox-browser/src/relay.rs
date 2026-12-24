@@ -15,6 +15,11 @@
 //! holds back what the browser says until it knows the new page, so that
 //! the agent hears of its chat's new tabs, and of no one else's.
 //!
+//! The relay listens on a port of `127.0.0.1`, which anything on the
+//! machine reaches, so it lets in only what names the stage's secret in
+//! the address it asks for, as the agent's tools do, and no web page (see
+//! [`let_in`]).
+//!
 //! Seen from the page, the agent's clicks and the human's are the same
 //! clicks: only here, on the agent's own connection, can they be told
 //! apart.
@@ -48,6 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use cox_core::secret::Secret;
 use futures_util::{SinkExt as _, Stream, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -309,13 +315,14 @@ const SEARCH_AGAIN_AT_MOST: Duration = Duration::from_secs(8);
 const OPENING_TIMEOUT: Duration = PAGE_TIMEOUT.saturating_add(TAB_TIMEOUT);
 
 /// Starts the relay of one chat on a port of its own, in front of the
-/// `DevTools` port `devtools_port`. The chat's stage tells it of the pages
-/// it opens, and it tells `drives` each page the agent drives.
+/// `DevTools` port `devtools_port`, for what names `secret` as it
+/// connects. The chat's stage tells it of the pages it opens, and it
+/// tells `drives` each page the agent drives.
 ///
 /// # Errors
 ///
 /// Returns an error if no port is free to listen on.
-pub fn start(devtools_port: u16, drives: Drives) -> anyhow::Result<Relay> {
+pub fn start(devtools_port: u16, drives: Drives, secret: Secret) -> anyhow::Result<Relay> {
     let listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -340,6 +347,7 @@ pub fn start(devtools_port: u16, drives: Drives) -> anyhow::Result<Relay> {
                     to_find,
                     seen,
                     drives,
+                    Arc::new(secret),
                     stopped,
                 ))
             });
@@ -360,6 +368,10 @@ pub fn start(devtools_port: u16, drives: Drives) -> anyhow::Result<Relay> {
 
 /// Accepts the agent's connections, and relays each to the browser, and
 /// finds the tabs of the pages the stage opens.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "all that `start` made for the relay's thread, each used here once"
+)]
 async fn serve(
     listener: StdTcpListener,
     devtools_port: u16,
@@ -367,6 +379,7 @@ async fn serve(
     mut to_find: UnboundedReceiver<Find>,
     seen: UnboundedSender<FromAgent>,
     drives: Drives,
+    secret: Arc<Secret>,
     mut stopped: oneshot::Receiver<()>,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::from_std(listener)?;
@@ -380,8 +393,10 @@ async fn serve(
                 let known = known.subscribe();
                 let seen = seen.clone();
                 let drives = Arc::clone(&drives);
+                let secret = Arc::clone(&secret);
                 tokio::spawn(async move {
-                    if let Err(error) = relay(stream, devtools_port, known, seen, drives).await {
+                    let relayed = relay(stream, devtools_port, known, seen, drives, &secret);
+                    if let Err(error) = relayed.await {
                         tracing::warn!("a connection to the stage ended: {error:#}");
                     }
                 });
@@ -624,16 +639,19 @@ impl Ends {
     }
 }
 
-/// Relays one connection of the agent's to the browser, whatever path it
-/// asked for, until either end closes.
+/// Relays one connection of the agent's, which names `secret`, to the
+/// browser, until either end closes.
 async fn relay(
     client: TcpStream,
     devtools_port: u16,
     mut known: watch::Receiver<Known>,
     stage: UnboundedSender<FromAgent>,
     drives: Drives,
+    secret: &Secret,
 ) -> anyhow::Result<()> {
-    let client = accept_hdr_async_with_config(client, from_no_page, Some(config())).await?;
+    #[expect(clippy::result_large_err, reason = "the answer tungstenite takes")]
+    let admit = |request: &server::Request, response| let_in(request, response, secret);
+    let client = accept_hdr_async_with_config(client, admit, Some(config())).await?;
     let endpoint = browser_endpoint(devtools_port).await?;
     // The agent sees the pages the stage has opened so far.
     if tokio::time::timeout(OPENING_TIMEOUT, known.wait_for(|known| known.opening == 0))
@@ -888,19 +906,25 @@ async fn close_tab(
     Ok(json!({ "success": true }))
 }
 
-/// Refuses a connection that names an origin, as a browser does for a web
-/// page: one that finds the relay's port would drive the folder's pages,
-/// as the agent's tools, which name none, do.
+/// Lets in a connection that asks for an address ending in `secret`, as
+/// the agent's tools do, and names no origin; and refuses any other,
+/// which would drive the folder's pages as the tools do: a program that
+/// found the relay's port, and a web page, for which a browser names an
+/// origin, even one that learned the secret.
 #[expect(clippy::result_large_err, reason = "the answer tungstenite takes")]
-fn from_no_page(
+fn let_in(
     request: &server::Request,
     response: server::Response,
+    secret: &Secret,
 ) -> Result<server::Response, server::ErrorResponse> {
-    if !request.headers().contains_key(ORIGIN) {
+    let why = if request.headers().contains_key(ORIGIN) {
+        "A web page cannot reach the stage"
+    } else if secret.ends(request.uri().path()) {
         return Ok(response);
-    }
-    let mut refused =
-        server::ErrorResponse::new(Some("A web page cannot reach the stage".to_owned()));
+    } else {
+        "The address does not name the stage's secret"
+    };
+    let mut refused = server::ErrorResponse::new(Some(why.to_owned()));
     *refused.status_mut() = StatusCode::FORBIDDEN;
     Err(refused)
 }
@@ -918,7 +942,7 @@ mod tests {
     use futures_util::FutureExt as _;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
     use super::*;
@@ -944,16 +968,32 @@ mod tests {
         let browser = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let devtools_port = browser.local_addr().unwrap().port();
         tokio::spawn(fake_browser(browser, hang_ups));
-        let relay = start(devtools_port, drives).unwrap();
+        let relay = start(devtools_port, drives, Secret::kept(SECRET).unwrap()).unwrap();
         let (named, page) = watch::channel(Some("PAGE".to_owned()));
         relay.pages.opening().is(page);
-        let (agent, _) = tokio_tungstenite::connect_async(format!(
-            "ws://127.0.0.1:{}/devtools/browser",
-            relay.port
-        ))
-        .await
-        .unwrap();
+        let (agent, _) = tokio_tungstenite::connect_async(address(&relay, SECRET))
+            .await
+            .unwrap();
         (agent, relay, named)
+    }
+
+    /// The secret the agent's tools are let in by.
+    const SECRET: &str = "open";
+
+    /// The address something connects to `relay` at, naming `secret`.
+    fn address(relay: &Relay, secret: &str) -> String {
+        format!("ws://127.0.0.1:{}/devtools/browser/{secret}", relay.port)
+    }
+
+    /// The status `relay` refuses `request` with.
+    async fn refused(request: impl IntoClientRequest + Unpin) -> u16 {
+        match tokio_tungstenite::connect_async(request).await {
+            Err(tungstenite::Error::Http(response)) => response.status().as_u16(),
+            other => panic!(
+                "it is refused, not {:?}",
+                other.map(|(_, response)| response)
+            ),
+        }
     }
 
     type Agent = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -1328,24 +1368,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_web_page_cannot_connect() {
+    async fn a_web_page_cannot_connect_though_it_names_the_secret() {
         let (_agent, relay, _named) = connect().await;
-        let mut request = format!("ws://127.0.0.1:{}/devtools/browser", relay.port)
-            .into_client_request()
-            .unwrap();
+        let mut request = address(&relay, SECRET).into_client_request().unwrap();
         request.headers_mut().insert(
             "Origin",
             tungstenite::http::HeaderValue::from_static("https://evil.example"),
         );
 
-        match tokio_tungstenite::connect_async(request).await {
-            Err(tungstenite::Error::Http(response)) => {
-                assert_eq!(response.status(), 403);
-            }
-            other => panic!(
-                "the page is refused, not {:?}",
-                other.map(|(_, response)| response)
-            ),
+        assert_eq!(refused(request).await, 403);
+    }
+
+    #[tokio::test]
+    async fn what_does_not_name_the_secret_cannot_connect() {
+        let (_agent, relay, _named) = connect().await;
+
+        for address in [
+            format!("ws://127.0.0.1:{}/devtools/browser", relay.port),
+            address(&relay, "guess"),
+            format!("ws://127.0.0.1:{}/{SECRET}/devtools/browser", relay.port),
+        ] {
+            assert_eq!(refused(address.as_str()).await, 403, "{address}");
         }
     }
 
