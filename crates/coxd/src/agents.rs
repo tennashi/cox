@@ -37,7 +37,7 @@ mod web;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Context as _;
 use serde::Deserialize;
@@ -389,7 +389,7 @@ impl Agents {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Lists> {
-        self.0.lock().expect("no one panics holding it")
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -745,6 +745,26 @@ mod tests {
         assert_eq!(named("uvx fast-agent-acp==0.10.1 -x"), "fast-agent-acp");
         assert_eq!(named("/usr/local/bin/opencode acp"), "opencode");
         assert_eq!(named("target/debug/cox-fake-agent tour"), "cox-fake-agent");
+    }
+
+    #[test]
+    fn a_thread_that_panicked_as_it_held_the_agents_leaves_them_to_the_rest() {
+        let agents = Agents::new(
+            args("codex-acp"),
+            Vec::new(),
+            registry(REGISTRY_JSON).unwrap(),
+        );
+        let held = agents.clone();
+        let panicked = std::thread::spawn(move || {
+            let _lists = held.lock();
+            panic!("as it holds the agents");
+        })
+        .join();
+        assert!(panicked.is_err() && agents.0.is_poisoned());
+
+        assert!(agents.commanded());
+        let id = agents.named_as("Gemini CLI").map(|known| known.id);
+        assert_eq!(id, Ok("registry:gemini".to_owned()));
     }
 
     #[test]
