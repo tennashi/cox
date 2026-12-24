@@ -535,7 +535,12 @@ fn run(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
         println!("It runs on DISPLAY={}", display.name);
     }
     let behind = asked.behind.then_some("--behind");
-    let mut cox = cmd!(sh, "{cox} --data {data} {behind...} {agent...}");
+    // A run from here is one to debug: it answers `cox --inspect`, which
+    // a Cox opened any other way does not.
+    let mut cox = cmd!(
+        sh,
+        "{cox} --data {data} --inspectable {behind...} {agent...}"
+    );
     if env::var_os(COX_LOG).is_none() {
         cox = cox.env(COX_LOG, WITH_MESSAGES);
     }

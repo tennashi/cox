@@ -95,10 +95,50 @@ jobs:
           done
       # As Homebrew installs it: what an installed Cox does differs from a
       # build's, as where it keeps its data, and its start at login.
-      - name: Install the app in Applications and open it
+      - name: Install the app in Applications
+        run: ditto target/release/Cox.app /Applications/Cox.app
+      # Whoever reaches that socket reads the chats and acts as the human.
+      # First, while no run has left a socket there.
+      - name: Check that the installed Cox, opened without --inspectable, has no socket for --inspect
         run: |
-          ditto target/release/Cox.app /Applications/Cox.app
-          /Applications/Cox.app/Contents/MacOS/Cox --behind > "$RUNNER_TEMP/cox.log" 2>&1 &
+          cox=/Applications/Cox.app/Contents/MacOS/Cox
+          data="$HOME/Library/Application Support/Cox"
+          "$cox" --behind > "$RUNNER_TEMP/cox-as-opened.log" 2>&1 &
+          # What Cox logs where it would open the socket, its window open.
+          opened='Cox answers no one how it stands: it was not started with --inspectable'
+          for _ in $(seq 120); do
+            grep -rqsF "$opened" "$data/logs" && break
+            sleep 1
+          done
+          if ! grep -rqsF "$opened" "$data/logs"; then
+            echo "::error::the installed Cox did not open in $data in 2 minutes"
+            cat "$RUNNER_TEMP/cox-as-opened.log"
+            exit 1
+          fi
+          if [ -e "$data/run/inspect.sock" ]; then
+            echo "::error::the installed Cox opened $data/run/inspect.sock without being asked"
+            exit 1
+          fi
+          if "$cox" --inspect state; then
+            echo "::error::the installed Cox answers --inspect without being asked"
+            exit 1
+          fi
+          pkill -f "$cox" || {
+            echo "::error::the installed Cox did not stay open"
+            cat "$RUNNER_TEMP/cox-as-opened.log"
+            exit 1
+          }
+          for _ in $(seq 60); do
+            pgrep -f "$cox" > /dev/null || break
+            sleep 1
+          done
+          if pgrep -f "$cox" > /dev/null; then
+            echo "::error::the installed Cox did not close in a minute"
+            exit 1
+          fi
+      - name: Open the installed Cox for the checks to ask
+        run: |
+          /Applications/Cox.app/Contents/MacOS/Cox --behind --inspectable > "$RUNNER_TEMP/cox.log" 2>&1 &
           data="$HOME/Library/Application Support/Cox"
           for _ in $(seq 120); do
             [ -S "$data/run/inspect.sock" ] && break
@@ -152,6 +192,7 @@ jobs:
             ${{ runner.temp }}/installed.png
             ${{ runner.temp }}/state.txt
             ${{ runner.temp }}/cox.log
+            ${{ runner.temp }}/cox-as-opened.log
             ~/Library/Application Support/Cox/logs/
           if-no-files-found: ignore
       - name: Close the installed Cox

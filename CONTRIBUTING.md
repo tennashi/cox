@@ -163,6 +163,16 @@ asks a running Cox about its window and drives it, whether the window has
 focus or not. It reaches the Cox whose data folder is this `cox`'s, or
 `<dir>`. With no tool, it lists the tools.
 
+Cox answers only when it was started with `--inspectable`, as
+`cargo xtask run` starts it: whoever reaches its socket reads the chats
+and acts as the human, so a Cox opened any other way, as the installed
+one from the Finder, opens no such socket. To inspect one you start
+yourself, give it the option:
+
+```sh
+/Applications/Cox.app/Contents/MacOS/Cox --inspectable
+```
+
 `paste <file>...` and `paste image <file>` paste into the chat's input as
 if the files, or the file's picture, were copied, without reading or
 writing your clipboard.
