@@ -32,6 +32,8 @@ pub enum Region {
     /// The details of a row of the standing thread's float, over its
     /// conversation.
     Details,
+    /// The sheet of the standing thread's queue, over its float.
+    Queue,
     /// The sheet a region of the window is dragged on.
     Sheet,
     /// The menu of the stage's +.
@@ -143,7 +145,7 @@ impl Props {
 
 impl Region {
     /// Every region, in the order they are declared.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Workspace,
         Self::Rail,
         Self::List,
@@ -156,6 +158,7 @@ impl Region {
         Self::ProjectCard,
         Self::Translation,
         Self::Details,
+        Self::Queue,
         Self::Sheet,
         Self::StageMenu,
         Self::Page,
@@ -262,6 +265,10 @@ impl Region {
             },
             Self::Details => Props {
                 context: crate::chat::view::DETAILS,
+                ..Props::NONE
+            },
+            Self::Queue => Props {
+                context: crate::float::queue::QUEUE,
                 ..Props::NONE
             },
             Self::Sheet => Props {

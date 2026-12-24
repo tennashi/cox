@@ -598,11 +598,11 @@ button.pulse-chip:active { background: var(--hover); }
    around it. */
 button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px -8px; }
 
-/* The details of Cox's work, in a sheet from the foot of the screen,
-   over a shade: the conversation under it stays as long as it was. */
-#details { position: fixed; inset: 0; z-index: 20; }
-#details .shade { position: absolute; inset: 0; background: #00000080; animation: details-shade 160ms ease-out; }
-#details .sheet {
+/* A sheet from the foot of the screen, over a shade: the conversation
+   under it stays as long as it was. */
+.foot-sheet { position: fixed; inset: 0; z-index: 20; }
+.foot-sheet .shade { position: absolute; inset: 0; background: #00000080; animation: sheet-shade 160ms ease-out; }
+.foot-sheet .sheet {
   position: absolute;
   left: 0;
   right: 0;
@@ -615,15 +615,22 @@ button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px 
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--control-edge), 0 -12px 60px #00000080;
   outline: 0;
-  animation: details-rise 160ms ease-out;
+  animation: sheet-rise 160ms ease-out;
 }
-#details .grab { flex-shrink: 0; display: grid; place-items: center; width: 100%; height: 21px; padding: 0; border: 0; background: none; }
-#details .grab::before { content: ""; width: 38px; height: 5px; border-radius: 3px; background: var(--border-strong); }
-#details .bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 8px 16px; }
-#details .words { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
-#details .close { flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--button); color: var(--dim); font-size: 16px; line-height: 1; }
-#details .body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 2px 16px 16px; overflow-y: auto; overscroll-behavior: contain; }
-#details .body > * { flex-shrink: 0; }
+.foot-sheet .grab { flex-shrink: 0; display: grid; place-items: center; width: 100%; height: 21px; padding: 0; border: 0; background: none; }
+.foot-sheet .grab::before { content: ""; width: 38px; height: 5px; border-radius: 3px; background: var(--border-strong); }
+.foot-sheet .bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 8px 16px; }
+.foot-sheet .words { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.foot-sheet .close { flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--button); color: var(--dim); font-size: 16px; line-height: 1; }
+.foot-sheet .body { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 2px 16px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.foot-sheet .body > * { flex-shrink: 0; }
+@keyframes sheet-rise { from { transform: translateY(24px); opacity: 0; } }
+@keyframes sheet-shade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .foot-sheet .shade, .foot-sheet .sheet { animation: none; }
+}
+
+/* The details of Cox's work, in such a sheet. */
 #details .thought { white-space: pre-wrap; }
 #details .call { align-items: flex-start; }
 #details .call > pre, #details .call > .diff, #details .call > .gathered { align-self: stretch; }
@@ -631,11 +638,25 @@ button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px 
 #details .chip { height: auto; min-height: 28px; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
 #details .chip, #details pre, #details .diff { background: var(--surface); }
 #details .chip.failed { background: var(--failed-ground); }
-@keyframes details-rise { from { transform: translateY(24px); opacity: 0; } }
-@keyframes details-shade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  #details .shade, #details .sheet { animation: none; }
-}
+
+/* The standing thread's queue: its control beside how the thread stands,
+   its dot in amber while a chat in it asks, and, in such a sheet, a row
+   for each chat, its report over the card that answers what it asks. */
+.pill.queue { flex-shrink: 0; }
+.pill.queue.asks::before { background: var(--asking); }
+#queue .queued { display: grid; gap: 8px; min-width: 0; }
+#queue .queued > * { min-width: 0; }
+#queue .queued + .queued { padding-top: 10px; border-top: 1px solid var(--border); }
+/* The chat's name, its project and what goes to it on a line, how it
+   stands under them, whole. */
+#queue .report-head { flex-wrap: wrap; row-gap: 2px; align-items: center; }
+#queue .report-head .name { flex-shrink: 1; }
+#queue .report-head .project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+#queue .report-head .open { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; margin-left: auto; padding-left: 12px; color: var(--link); font-weight: 600; text-decoration: none; }
+#queue .report-head .stands { order: 1; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+#queue .queued.asks .stands { color: var(--asking); }
+#queue pre, #queue .diff { background: var(--surface); }
+#queue .failed { margin: 0; font-size: 12px; color: var(--failed); }
 
 .place.starts:not(:first-child) { padding-top: 8px; }
 .tdot {

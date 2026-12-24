@@ -4,12 +4,13 @@
 
 use std::fmt::Write as _;
 
-use cox_core::entry::MediaKind;
+use cox_core::entry::{MediaKind, Stands};
 use cox_core::store::ChatId;
 use cox_core::tabs::KeptTab;
 use gpui::{App, Focusable as _, Window};
 
 use crate::chat::view::ChatView;
+use crate::float::queue::Answered;
 use crate::ui::translation::Shown;
 use crate::workspace::{Chat, Gives, Workspace};
 use coxd::chat::bubbles::Row;
@@ -194,6 +195,54 @@ fn habits(told: &mut String, float: &crate::float::Float, cx: &App) {
     }
 }
 
+/// The standing thread's queue: how many chats the control in the
+/// float's head counts, whether its sheet is open, and each chat in it,
+/// with how it stands and, while the sheet is open, how the human
+/// answers one that asks.
+fn queue(told: &mut String, workspace: &Workspace, cx: &App) {
+    let float = workspace.float();
+    let queue = float.queue();
+    if queue.is_empty() {
+        let _ = writeln!(told, "  Queue: empty, with no control in the head");
+        return;
+    }
+    let _ = writeln!(
+        told,
+        "  {}, its sheet {}:",
+        crate::float::queue::label(queue.len()),
+        if float.queue_open() {
+            "open over the float"
+        } else {
+            "put away"
+        }
+    );
+    let shown = workspace.beside_float();
+    for queued in queue {
+        let stands = match &queued.report.stands {
+            Stands::Asks(what) => format!("asks {what}"),
+            Stands::Works => "at work".to_owned(),
+            Stands::Ended => "reported".to_owned(),
+        };
+        let answered = float
+            .answered(queued, shown, cx)
+            .map_or("", |answered| match answered {
+                Answered::OnCard => ", its card drawn to answer",
+                Answered::OnCardToCome => ", its card not here yet",
+                Answered::InChatShown => ", its card in the chat shown",
+                Answered::InItsChat => ", answered in its chat alone",
+            });
+        let of = queued
+            .project
+            .as_ref()
+            .map_or_default(|project| format!(" of {project}"));
+        let _ = writeln!(
+            told,
+            "    chat {} {:?}{of}: {stands}{answered}",
+            queued.key, queued.report.name
+        );
+    }
+}
+
 /// The standing thread's float: whether it is open, where the float or
 /// its pill is drawn, for a click, how the thread stands, and, while the
 /// float is open, its input and its conversation.
@@ -252,6 +301,7 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
         );
     }
     habits(told, float, cx);
+    queue(told, workspace, cx);
     if float.is_open() {
         ruler(told, float, bar, &now);
     }

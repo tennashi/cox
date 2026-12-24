@@ -28,11 +28,17 @@
 //! The head has the toggle of the human's habits, which fold out under
 //! the wakes booked (see [`habits`]).
 //!
+//! Beside that toggle the head has the control of the thread's queue,
+//! while it holds any chat: the chats whose word Cox holds behind the
+//! talk, and those that ask the human, on a sheet over the float (see
+//! [`queue`]).
+//!
 //! Whether it is open, and where the human put it, are kept across Cox's
 //! runs (see [`Kept`]). It opens when the human opens it, or when it was
 //! open as the window last closed.
 
 pub mod habits;
+pub mod queue;
 pub mod ruler;
 
 use std::cell::Cell;
@@ -85,6 +91,11 @@ const NAME: &str = "Cox";
 pub const SIZE: (f32, f32) = (700., 560.);
 pub const LEAST: (f32, f32) = (380., 300.);
 
+/// How wide the float is, at the least, for its head to say `Standing`
+/// and the key: narrower, the head keeps to what the human acts on, so
+/// that `Hide` stays inside the float.
+const ROOMY: f32 = 520.;
+
 /// How far in from the stage card's edges the float stays.
 pub const INSET: f32 = 12.;
 
@@ -110,11 +121,13 @@ const TICKS: Duration = Duration::from_secs(60);
 const LEAVES_IN: Duration = Duration::from_millis(160);
 
 /// Binds the key that summons the float and puts it away, from anywhere
-/// in the window, and the key that gives up what is typed of a habit.
+/// in the window, the key that gives up what is typed of a habit, and
+/// the key that puts the sheet of the queue away.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("secondary-j", ToggleStanding, Some("Workspace")),
         gpui::KeyBinding::new("escape", habits::GiveUpHabit, Some(habits::HABITS)),
+        gpui::KeyBinding::new("escape", queue::CloseQueue, Some(queue::QUEUE)),
     ]);
 }
 
@@ -331,6 +344,8 @@ pub struct Float {
     ticking: Option<Task<()>>,
     /// What the human does with their habits, under the wakes booked.
     habits: habits::Panel,
+    /// The sheet of the thread's queue, over all that is under the head.
+    queue: queue::Sheet,
 }
 
 impl Float {
@@ -358,6 +373,7 @@ impl Float {
             ruler: ruler::Ruler::default(),
             ticking: None,
             habits: habits::Panel::default(),
+            queue: queue::Sheet::default(),
         }
     }
 
@@ -505,8 +521,9 @@ impl Float {
         self.link.send(ToDaemon::Watch { key });
     }
 
-    /// Opens the float, its composer taking the keyboard, and tells coxd,
-    /// which makes the thread the first time.
+    /// Opens the float, its composer taking the keyboard, or the sheet of
+    /// its queue while that lies over it, and tells coxd, which makes the
+    /// thread the first time.
     pub fn summon(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
         if !self.kept.open {
             self.before = window.focused(cx);
@@ -518,11 +535,13 @@ impl Float {
         self.read(cx);
         self.ask_pulse();
         self.tick(cx);
-        if let Some(view) = &self.view {
-            window.focus(&view.focus_handle(cx));
-        } else {
-            self.wants_keyboard = true;
-            window.focus(&self.focus);
+        if !self.keyboard_to_queue(window) {
+            if let Some(view) = &self.view {
+                window.focus(&view.focus_handle(cx));
+            } else {
+                self.wants_keyboard = true;
+                window.focus(&self.focus);
+            }
         }
         cx.notify();
     }
@@ -565,6 +584,7 @@ impl Float {
         // leaving it in a window that is not the screen's.
         self.save_habit(window, cx);
         let had_keyboard = self.has_keyboard(window, cx);
+        self.queue = queue::Sheet::Closed;
         self.kept.open = false;
         self.held = None;
         self.wants_keyboard = false;
@@ -708,8 +728,14 @@ fn key_label() -> gpui::Div {
 
 impl Float {
     /// The float over the stage's card, which has to be `relative`: the
-    /// pill while it is put away, the card while it is open.
-    pub fn render(&self, window: &Window, cx: &mut Context<Workspace>) -> AnyElement {
+    /// pill while it is put away, the card while it is open, beside the
+    /// chat `shown`.
+    pub fn render(
+        &self,
+        shown: Option<u64>,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
         let room = self.card.get().map(|card| card.size);
         let card = Rc::clone(&self.card);
         div()
@@ -729,7 +755,7 @@ impl Float {
             )
             .children(room.into_iter().flat_map(|room| {
                 if self.kept.open {
-                    vec![self.render_card(room, window, cx)]
+                    vec![self.render_card(room, shown, window, cx)]
                 } else {
                     self.render_pill(room, cx)
                 }
@@ -750,7 +776,8 @@ impl Float {
         let says = says(pill, &jiff::Zoned::now());
         (!says.is_empty()).then(|| {
             div()
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .text_size(px(TEXT_SM))
                 .text_color(rgb(match pill {
                     Pill::Asks => ASKING,
@@ -826,10 +853,13 @@ impl Float {
         vec![pill, deferred(leaving).into_any_element()]
     }
 
-    /// The float's head: Cox's icon, the thread's name, how it stands,
-    /// the toggle of the human's habits, the key, and `Hide`. A drag of
-    /// it moves the float.
-    fn render_head(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    /// The head of a float `width` wide: Cox's icon, the thread's name,
+    /// how it stands, the control of its queue, the toggle of the human's
+    /// habits, the key, and `Hide`. One narrower than [`ROOMY`] leaves out
+    /// `Standing` and the key, and how the thread stands is cut where the
+    /// room ends. A drag of it moves the float.
+    fn render_head(&self, width: Pixels, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+        let roomy = width >= px(ROOMY);
         let hide = div()
             .id("float-hide")
             .debug_selector(|| "float-hide".to_owned())
@@ -863,8 +893,13 @@ impl Float {
             .text_size(px(TEXT_BODY))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|workspace, event: &MouseDownEvent, _, cx| {
+                cx.listener(|workspace, event: &MouseDownEvent, window, cx| {
                     workspace.float.hold(Grip::Head, event.position);
+                    // The float would take the keyboard from the sheet
+                    // of the queue, whose keys the sheet then misses.
+                    if workspace.float.keyboard_to_queue(window) {
+                        window.prevent_default();
+                    }
                     cx.notify();
                 }),
             )
@@ -875,7 +910,7 @@ impl Float {
                     .text_color(rgb(FOREGROUND))
                     .child(self.name()),
             )
-            .child(
+            .children(roomy.then(|| {
                 div()
                     .flex_none()
                     .px(px(6.))
@@ -884,13 +919,14 @@ impl Float {
                     .border_color(rgb(BORDER))
                     .text_size(px(TEXT_XS))
                     .text_color(rgb(DIM))
-                    .child("Standing"),
-            )
+                    .child("Standing")
+            }))
             .child(dot(self.pill()))
             .children(self.render_says())
             .child(div().flex_1())
+            .children(self.render_queue_toggle(cx))
             .child(self.render_habits_toggle(cx))
-            .child(key_label())
+            .children(roomy.then(key_label))
             .child(hide)
     }
 
@@ -963,14 +999,16 @@ impl Float {
     fn render_card(
         &self,
         room: Size<Pixels>,
+        shown: Option<u64>,
         window: &Window,
         cx: &mut Context<Workspace>,
     ) -> AnyElement {
         let at = self.kept.place.fitted(room);
-        let head = self.render_head(cx);
+        let head = self.render_head(at.size.width, cx);
         let ruler = self.render_ruler(cx);
         let wakes = self.render_wakes(cx);
         let habits = self.render_habits(at.size.height, window, cx);
+        let queue = self.render_queue(shown, cx);
         let settings = self
             .view
             .as_ref()
@@ -1052,7 +1090,8 @@ impl Float {
                             .flex()
                             .items_center()
                             .child(settings)
-                    })),
+                    }))
+                    .children(queue),
             )
             .child(corner);
         deferred(card).into_any_element()

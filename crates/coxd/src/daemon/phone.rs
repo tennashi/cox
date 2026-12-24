@@ -64,6 +64,12 @@
 //! which numbers the keys anew each time it starts, and a key the page
 //! held could name another chat then.
 //!
+//! The standing thread's queue, the chats the list names with the thread
+//! (see [`listed`]), the page opens in a sheet over the thread's
+//! conversation, which it follows meanwhile. What a chat in the queue
+//! asks, it reads on `/entries`, at the place the list gives, and answers
+//! on `/act` by that chat's number, not by the thread's.
+//!
 //! The page lists, too, the pages a chat has for the human to try, on
 //! `/pages`: the mocks of the sketch it works in, and the pages of its
 //! stage served on the Mac's own address, as the web app the agent makes
@@ -228,6 +234,11 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("phone/bubbles.js"),
     ),
     (
+        "/queue.js",
+        "text/javascript; charset=utf-8",
+        include_str!("phone/queue.js"),
+    ),
+    (
         "/habits.css",
         "text/css; charset=utf-8",
         include_str!("phone/habits.css"),
@@ -259,6 +270,7 @@ const VERSIONED: &[&str] = &[
     "/habits.css",
     "/habits.js",
     "/bubbles.js",
+    "/queue.js",
     "/app.js",
     "/icon.svg",
     "/manifest.webmanifest",
@@ -3046,6 +3058,93 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serves_how_the_thread_s_queue_reads_before_the_page_that_draws_it() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str| {
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
+                )
+            };
+            let served = ask(port, &get("/queue.js"), "").await;
+            assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+            assert!(
+                served.contains("content-type: text/javascript; charset=utf-8"),
+                "{served}"
+            );
+            assert!(served.ends_with(include_str!("phone/queue.js")));
+
+            let page = ask(port, &get("/"), "").await;
+            let rule = page.find(r#"<script src="/queue.js?v="#);
+            let app = page.find(r#"<script src="/app.js?v="#);
+            assert!(rule.is_some() && rule < app, "{page}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn answers_what_a_chat_in_the_queue_asks_in_that_chat_and_not_in_the_thread_shown() {
+        use cox_core::entry::{Picked, QuestionAnswer};
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let posted = |path: &str, said: &str| {
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     Origin: http://x\r\nX-Cox: phone\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{said}",
+                    said.len()
+                )
+            };
+            // The page shows the thread, which coxd knows by the key 30,
+            // and answers a card of the chat kept as 9, which coxd knows
+            // by the key 4, whichever key the card says.
+            for (said, does) in [
+                (
+                    r#"{"Choose":{"key":30,"index":1}}"#,
+                    ToDaemon::Choose { key: 4, index: 1 },
+                ),
+                (
+                    r#"{"AnswerQuestion":{"key":30,"answer":{"given":[{"chosen":[0],"other":"both"}]}}}"#,
+                    ToDaemon::AnswerQuestion {
+                        key: 4,
+                        answer: QuestionAnswer::Given(vec![Picked {
+                            chosen: vec![0],
+                            other: Some("both".to_owned()),
+                        }]),
+                    },
+                ),
+                (
+                    r#"{"AnswerQuestion":{"key":30,"answer":"declined"}}"#,
+                    ToDaemon::AnswerQuestion {
+                        key: 4,
+                        answer: QuestionAnswer::Declined,
+                    },
+                ),
+            ] {
+                let request = posted("/act?kept=9", said);
+                let done = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+                let Some(Internal::Key { number: 9, answer }) = heard.recv().await else {
+                    panic!("coxd is not asked the key of the chat kept as 9");
+                };
+                answer.send(Some(4)).unwrap();
+                let done = done.await.unwrap();
+                assert!(done.starts_with("HTTP/1.1 204"), "{done}");
+                let Some(Internal::Act { message }) = heard.recv().await else {
+                    panic!("coxd is not told what the page did");
+                };
+                assert_eq!(message, does, "in the chat kept as 9, not in the thread");
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(10), test)
+            .await
+            .expect("the page answers");
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -323,6 +323,32 @@ pub struct StandingRow {
     /// [`ToDaemon::Habit`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub habits: Vec<Habit>,
+    /// Its queue: the chats whose word it did not tell the human yet, and
+    /// those that ask them now, the chats that ask first, then in the
+    /// order it happened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Queued>,
+}
+
+/// A chat in the standing thread's queue: what it reported that the
+/// thread did not tell the human yet, or what it asks them now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queued {
+    /// What the window names the chat by.
+    pub key: u64,
+    /// What a phone names it by.
+    pub kept: ChatId,
+    /// Its project's name, when it is of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// How it stands and what it said, as a report in the conversation
+    /// is drawn, what it said cut shorter.
+    pub report: cox_core::entry::Report,
+    /// The entry it asks with, when a card can answer it here. None for
+    /// a chat that does not ask, and for one whose ask Cox does not hold
+    /// as a card: one on another machine, or a login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<usize>,
 }
 
 /// The wakes of the standing thread in a span of time, as its ruler

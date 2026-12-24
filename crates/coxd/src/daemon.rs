@@ -1747,8 +1747,16 @@ impl Daemon {
     /// (see [`Slot::stands`]).
     fn stands(&mut self, key: u64) -> Option<Waited> {
         self.chat(key)?;
-        let mut stands = self.slot(key)?.stands()?;
-        self.mirror_stands(key, &mut stands);
+        self.slot_stands(self.slot(key)?)
+    }
+
+    /// How the chat of `slot` stands, once read, as the agent that waits
+    /// for it hears it: as its slot says (see [`Slot::stands`]), one that
+    /// works on another machine as its coxd says (see
+    /// [`Self::mirror_stands`]).
+    fn slot_stands(&self, slot: &Slot) -> Option<Waited> {
+        let mut stands = slot.stands()?;
+        self.mirror_stands(slot.key, &mut stands);
         Some(stands)
     }
 
@@ -2386,6 +2394,9 @@ impl Daemon {
             if matches!(&message, ToDaemon::Submit { key, .. } if *key == standing.key()) {
                 standing.wrote(from);
             }
+            if standing::talks(&message, standing.key()) {
+                standing.talked(Instant::now());
+            }
         }
         let did = self.directly(&message);
         let Some(message) = self.act_away(message) else {
@@ -2769,7 +2780,109 @@ impl Daemon {
                 now,
             ),
             direct: self.standing_direct(key, zone),
+            held: None,
         }
+    }
+
+    /// As [`Self::standing_projects`], with a line of the human's: the
+    /// chats whose word is held behind their talk with the thread are
+    /// named with it too (see [`standing::held_told`]).
+    fn standing_projects_talking(&mut self, key: u64) -> Option<standing::Projects> {
+        self.glance_projects();
+        let zone = jiff::tz::TimeZone::system();
+        let mut brief = self.standing_brief(key, &zone);
+        brief.held = standing::held_told(&self.standing_held(&zone));
+        Some(self.standing.as_ref()?.projects(&brief, &zone))
+    }
+
+    /// The chats whose word for the standing thread is held until the
+    /// human's talk with it has settled, in the time of `zone` (see
+    /// [`standing::held`]): none while there is no thread.
+    fn standing_held(&self, zone: &jiff::tz::TimeZone) -> Vec<standing::Held<'_>> {
+        let Some(standing) = &self.standing else {
+            return Vec::new();
+        };
+        standing::held(
+            &self.projects,
+            &self.chats,
+            &self.archived,
+            &self.gathered,
+            standing.key(),
+            zone,
+        )
+    }
+
+    /// Answers the agent of the standing thread, whose chat goes by
+    /// `key`, what Cox holds of the chats kept as `chats`, or of every
+    /// chat held, as it asks with `held_reports`: of each all that a
+    /// report's line or a wake would have told of it, which is told by
+    /// that, so that neither tells it again: a chat the thread opened
+    /// heard (see [`Self::heard`]), another forgotten of what was
+    /// gathered. Then the chats held still, which its agent knows from
+    /// there. Only the thread is held anything.
+    fn held_reports(&mut self, key: u64, chats: Option<&[i64]>) -> Result<String, String> {
+        if !self.standing_is(key) {
+            return Err("only the human's standing thread is held reports".to_owned());
+        }
+        let zone = jiff::tz::TimeZone::system();
+        let held: Vec<(i64, u64, Option<String>)> = self
+            .standing_held(&zone)
+            .iter()
+            .filter_map(|held| {
+                let told = match &held.holds {
+                    standing::Holds::Report => None,
+                    standing::Holds::Happened { told, .. } => Some(told.clone()),
+                };
+                Some((held.slot.kept?.number(), held.slot.key, told))
+            })
+            .collect();
+        let mut asked: Vec<i64> = match chats {
+            Some(chats) => chats.to_vec(),
+            None => held.iter().map(|(number, ..)| *number).collect(),
+        };
+        let mut seen = HashSet::new();
+        asked.retain(|number| seen.insert(*number));
+        let mut told: Vec<String> = Vec::new();
+        for number in asked {
+            let report = match held.iter().find(|(held, ..)| *held == number) {
+                Some((_, chat, Some(happened))) => {
+                    self.gathered.forget(*chat);
+                    Some(happened.clone())
+                }
+                Some((_, child, None)) => self.report_of(*child, number).inspect(|_| {
+                    self.heard(*child);
+                }),
+                None => None,
+            };
+            told.push(report.unwrap_or_else(|| {
+                format!(
+                    "Chat {number} is not held: Cox holds nothing of it that you were not told. \
+                     Read what it talked through with read_chat."
+                )
+            }));
+        }
+        let rest = standing::held_told(&self.standing_held(&zone));
+        told.push(match &rest {
+            Some((rest, _)) => {
+                let names = rest.strip_prefix(standing::HELD).unwrap_or(rest);
+                format!("Held still:{names}")
+            }
+            None => "Nothing is held now.".to_owned(),
+        });
+        if let Some(standing) = &mut self.standing {
+            standing.knows_held(rest.map(|(_, mark)| mark));
+        }
+        Ok(told.join("\n\n"))
+    }
+
+    /// The report of the chat `child`, kept as `number`, as the agent
+    /// that opened it is told it in a line of reports (see
+    /// [`workflow::subagent_report`]), if the chat is there.
+    fn report_of(&mut self, child: u64, number: i64) -> Option<String> {
+        let slot = self.slot(child)?;
+        let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
+        let stands = self.stands(child)?;
+        Some(workflow::subagent_report(number, &name, &stands, ended))
     }
 
     /// What the standing thread's agent, whose chat goes by `key`, is told
@@ -3053,10 +3166,11 @@ impl Daemon {
         // Cox tells the chat why its agent does not start, if it does not.
         let _ = self.start_again(key);
         // The standing thread's agent is told the projects with the line,
-        // when they changed since a line last told them. A line on a step
-        // may wait for the turn to end, and goes without.
+        // when they changed since a line last told them, and the chats
+        // held behind the talk. A line on a step may wait for the turn to
+        // end, and goes without.
         let projects = (self.standing_is(key) && step.is_none())
-            .then(|| self.standing_projects(key))
+            .then(|| self.standing_projects_talking(key))
             .flatten();
         let also = projects
             .as_ref()
@@ -3118,6 +3232,7 @@ impl Daemon {
             && let Some(standing) = &mut self.standing
         {
             standing.told(projects);
+            standing.told_what_was_held();
         }
         went
     }
@@ -3700,10 +3815,11 @@ impl Daemon {
 
     /// Wakes the standing thread, made now if there was none, on what
     /// happened in the chats, once it was gathered for long enough at
-    /// `now`, when the thread neither works nor asks: one wake for all
+    /// `now`, when the thread neither works nor asks, and the human's
+    /// talk with it has settled (see [`standing::Talk`]): one wake for all
     /// of it, which names each chat and what happened in it, as it
     /// holds still (see [`standing::happened_told`]). What was gathered while the
-    /// thread was not free stays, with what is noted meanwhile, and goes
+    /// thread was not free, or the human talked with it, stays, with what is noted meanwhile, and goes
     /// on a later pass, as a booked wake does; once none of it holds, or
     /// the human turned it off meanwhile, it is forgotten, and nothing
     /// wakes the thread.
@@ -3764,6 +3880,15 @@ impl Daemon {
             self.wake_due(stock::Wakes::Chats, "", stock::Due::Waits);
             return;
         }
+        if !self
+            .standing
+            .as_ref()
+            .is_some_and(|standing| standing.talk_settled(now))
+        {
+            tracing::debug!("what the chats came to waits: the human talks with the thread");
+            self.wake_due(stock::Wakes::Chats, "", stock::Due::Waits);
+            return;
+        }
         // Its agent starts first, as for a schedule's wake.
         let _ = self.start_again(key);
         let brief = self.standing_brief(key, at.time_zone());
@@ -3786,6 +3911,7 @@ impl Daemon {
         self.gathered.clear();
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
+            standing.told_what_was_held();
         }
     }
 
@@ -4170,6 +4296,13 @@ impl Daemon {
             }
             ChatRequest::CancelWake { wake, answer } => {
                 answer.send(self.cancel_wake(key, wake)).ok();
+            }
+            // Reading takes what is held as told, so nothing is read for
+            // an agent that gave the call up.
+            ChatRequest::HeldReports { chats, answer } => {
+                if !answer.is_closed() {
+                    answer.send(self.held_reports(key, chats.as_deref())).ok();
+                }
             }
             ChatRequest::Habit { edit, said, answer } => {
                 let editor = habits::Editor::Thread { key, said: &said };
@@ -4818,12 +4951,14 @@ impl Daemon {
 
     /// Tells the agent of each chat that opened subagents, in the human's
     /// place, the reports it has not heard, in one line once its turn is
-    /// not running, and gives the human the subagents of a chat whose
-    /// agent never hears them. A report is heard once its line went: while
+    /// not running at `now`, and the standing thread's once the human's
+    /// talk with it has settled besides (see [`Self::hears_reports`]), and
+    /// gives the human the subagents of a chat whose agent never hears
+    /// them. A report is heard once its line went: while
     /// a closed agent does not start again to take it, it stays pending,
     /// for when the chat is open again or Cox next starts. Answers whether
     /// it told any agent.
-    fn tell_reports(&mut self) -> bool {
+    fn tell_reports(&mut self, now: Instant) -> bool {
         let mut pending: Vec<(u64, Vec<u64>)> = Vec::new();
         for slot in self.chats.iter().chain(&self.archived) {
             if let Whose::Agent {
@@ -4843,7 +4978,7 @@ impl Daemon {
         }
         let mut told = false;
         for (parent, children) in pending {
-            match self.hears(parent) {
+            match self.hears_reports(parent, now) {
                 Hears::Now => {
                     // A closed agent that did not start again is not tried
                     // on each look, which would tell its chat why each time.
@@ -4888,6 +5023,22 @@ impl Daemon {
             }
         }
         told
+    }
+
+    /// When Cox tells the agent of the chat `key` the reports of the
+    /// subagents it opened, by itself, at `now`: when it can hear them
+    /// (see [`Self::hears`]), and, the standing thread's, later while the
+    /// human talks with it (see [`standing::Talk`]). The reports stay
+    /// pending meanwhile, which is kept.
+    fn hears_reports(&mut self, key: u64, now: Instant) -> Hears {
+        let talks = self
+            .standing
+            .as_ref()
+            .is_some_and(|standing| standing.key() == key && !standing.talk_settled(now));
+        match self.hears(key) {
+            Hears::Now if talks => Hears::Later,
+            hears => hears,
+        }
     }
 
     /// When the agent of the chat `key` can hear the reports of the
@@ -5421,7 +5572,16 @@ impl Daemon {
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {
                 let slot = standing.slot();
-                standing.row(self.row(slot, &agents), self.cwd(slot))
+                let queue = standing::queue(
+                    &self.projects,
+                    &self.chats,
+                    &self.archived,
+                    &self.gathered,
+                    standing.key(),
+                    &jiff::tz::TimeZone::system(),
+                    |slot| self.slot_stands(slot),
+                );
+                standing.row(self.row(slot, &agents), self.cwd(slot), queue)
             }),
         };
         let ids: HashSet<&str> = listing
@@ -5449,11 +5609,15 @@ impl Daemon {
     /// Follows what a turn of the standing thread that ended came to,
     /// `came`, if one did: it is counted unless the human looks at the
     /// thread, in the window's float or on a phone, and while they look
-    /// nothing of it is unseen.
-    fn standing_reviewed(&mut self, came: Option<standing::Came>) {
+    /// nothing of it is unseen. One a line of the human's started,
+    /// `talked`, moves their talk with the thread as it ends.
+    fn standing_reviewed(&mut self, came: Option<standing::Came>, talked: bool) {
         let Some(standing) = &mut self.standing else {
             return;
         };
+        if talked {
+            standing.talked(Instant::now());
+        }
         let phone = self
             .viewers
             .values()
@@ -5487,6 +5651,7 @@ impl Daemon {
         let shown = self.shown;
         let standing = self.standing.as_ref().map(Standing::key);
         let mut came = None;
+        let mut talked = false;
         let mut happened = Vec::new();
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             let Some(chat) = &slot.chat else {
@@ -5510,6 +5675,7 @@ impl Daemon {
                     conversation.turn_opener(),
                     conversation.turn_told(),
                 ));
+                talked = standing::turn_talks(conversation.turn_opener());
             }
             let quiet = slot.resolved.is_some() || (mine && came == Some(standing::Came::Quiet));
             if let Some((_, report)) = slot.whose.reports() {
@@ -5563,7 +5729,7 @@ impl Daemon {
                 ends.push((slot.key, *sketch_ends));
             }
         }
-        self.standing_reviewed(came);
+        self.standing_reviewed(came, talked);
         for (key, what) in happened {
             self.note_for_standing(key, what);
         }
@@ -5581,7 +5747,7 @@ impl Daemon {
                 self.heard(key);
             }
         }
-        let told = self.tell_reports() | self.tell_ci();
+        let told = self.tell_reports(Instant::now()) | self.tell_ci();
         // A sketch the human ends is summed up once its turn ends, and
         // ends once that is done.
         let went_on = told || !ends.is_empty();
@@ -5790,6 +5956,7 @@ mod tests {
     mod habits;
     mod serving;
     mod subagent_agent;
+    mod talk;
 
     /// No agents, for a daemon whose chats stay closed.
     struct NoAgents;
@@ -12669,6 +12836,8 @@ mod tests {
                 ],
             );
             pump(&mut daemon, &mut heard).await;
+            assert_eq!(prompts(&agents), Vec::<String>::new(), "not into the talk");
+            talk_rested(&mut daemon);
 
             let told = prompts(&agents);
             assert_eq!(told.len(), 1, "{told:?}");
@@ -12972,7 +13141,8 @@ mod tests {
                 thread_opened_look(&home, &agents).await;
 
             // The thread's turn ends, then the chat's: its report starts
-            // a turn of the thread, with the float open still.
+            // a turn of the thread, once the human's talk with it has
+            // rested, with the float open still.
             tells(
                 &agents.0.borrow()[0],
                 [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
@@ -12986,6 +13156,7 @@ mod tests {
                 ],
             );
             pump(&mut daemon, &mut heard).await;
+            talk_rested(&mut daemon);
             assert!(matches!(
                 daemon.chat(thread).unwrap().conversation().turn_opener(),
                 Some(Entry::Reports(_))
@@ -13418,7 +13589,8 @@ mod tests {
 
     /// The standing thread and the chat `Look` it opened in `shop`, which
     /// asks the human two questions on a card, its ask `ask`, as the
-    /// thread's agent, the first started, was sent the report of it.
+    /// thread's agent, the first started, was sent the report of it, once
+    /// the human's talk with the thread had rested.
     struct LookAsks {
         _home: TempDir,
         daemon: Daemon,
@@ -13492,6 +13664,7 @@ mod tests {
                 }],
             );
             asks.pump().await;
+            talk_rested(&mut asks.daemon);
             let conversation = asks.daemon.chat(child).unwrap().conversation();
             asks.ask = conversation.asked_at().expect("it asks");
             asks
@@ -13678,6 +13851,7 @@ mod tests {
             // It goes on, and its report comes to the thread as before.
             asks.ends(0, "Passed your answer to \"Look\".").await;
             asks.ends(1, "The passkey works.").await;
+            talk_rested(&mut asks.daemon);
             let told = thread_prompts(&asks.agents);
             assert!(
                 told.iter().any(|told| told.contains("The passkey works.")),
@@ -13930,6 +14104,19 @@ mod tests {
         daemon.wake_on_chats(Instant::now() + standing::GATHERS, &at(time));
     }
 
+    /// Has the daemon look, once the human's talk with the standing
+    /// thread has rested for long enough, whether to tell the thread the
+    /// reports of the chats it opened that were held meanwhile.
+    fn talk_rested(daemon: &mut Daemon) {
+        daemon.tell_reports(Instant::now() + standing::SETTLES);
+    }
+
+    /// As [`gathered_enough`], once the human's talk with the standing
+    /// thread has rested for long enough too.
+    fn gathered_and_rested(daemon: &mut Daemon, time: &str) {
+        daemon.wake_on_chats(Instant::now() + standing::SETTLES, &at(time));
+    }
+
     /// What woke the standing thread, wake by wake.
     fn woken_by(daemon: &mut Daemon) -> Vec<cox_core::entry::WokenBy> {
         let key = daemon.standing.as_ref().expect("the thread is made").key();
@@ -14157,7 +14344,8 @@ mod tests {
             pump(&mut daemon, &mut heard).await;
 
             // The thread opens a chat and ends its turn; the chat ends its
-            // own, which the thread hears as its report, once.
+            // own, which the thread hears as its report, once, as the
+            // human's talk with it has rested.
             runs_look(&mut daemon, thread, Some("shop")).unwrap();
             pump(&mut daemon, &mut heard).await;
             tells(
@@ -14173,6 +14361,7 @@ mod tests {
                 ],
             );
             pump(&mut daemon, &mut heard).await;
+            talk_rested(&mut daemon);
             let reports = |daemon: &mut Daemon| {
                 daemon
                     .chat(thread)
@@ -14235,13 +14424,14 @@ mod tests {
             );
             pump(&mut daemon, &mut heard).await;
 
-            // Free, it is woken once on both.
+            // Free, and the human's talk with it rested, it is woken once
+            // on both.
             tells(
                 &agents.0.borrow()[0],
                 [AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)],
             );
             pump(&mut daemon, &mut heard).await;
-            gathered_enough(&mut daemon, "09:05");
+            gathered_and_rested(&mut daemon, "09:05");
             pump(&mut daemon, &mut heard).await;
             let woken = wakes(&mut daemon);
             assert_eq!(woken.len(), 1);
@@ -14601,6 +14791,7 @@ mod tests {
             };
             ends(1);
             pump(&mut daemon, &mut heard).await;
+            talk_rested(&mut daemon);
             standing_ends(&agents, "The shop is fine.");
             pump(&mut daemon, &mut heard).await;
             assert_eq!(cox_lines(&mut daemon, thread).len(), 1);
@@ -14610,6 +14801,7 @@ mod tests {
             pump(&mut daemon, &mut heard).await;
             ends(2);
             pump(&mut daemon, &mut heard).await;
+            talk_rested(&mut daemon);
 
             let lines = cox_lines(&mut daemon, thread);
             let [_, line] = &lines[..] else {

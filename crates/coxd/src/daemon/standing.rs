@@ -35,6 +35,15 @@
 //!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
+//! - when the human talks with it ([`Talk`]): while they do, what the
+//!   chats came to, and the reports of the chats it opened, start no turn
+//!   of it, and are held until the talk has rested for [`SETTLES`];
+//! - what is held meanwhile ([`held`]), read from where it is held and
+//!   never kept apart, which its agent is told by name with the human's
+//!   next line ([`HELD`]), and reads whole with `held_reports`, which
+//!   takes it as told;
+//! - what its queue lists to the window and the phones ([`queue`]): what
+//!   is held, and every chat that asks the human now;
 //! - what it is told of what the human did in a chat directly, not
 //!   through it ([`directly`], [`direct_told`]): of each chat the last,
 //!   with the next line that goes to its agent, once, beside how the
@@ -133,6 +142,14 @@ const WHY_MOST: usize = 500;
 /// by itself meanwhile.
 pub(super) const GATHERS: Duration = Duration::from_mins(2);
 
+/// How long the talk between the human and the thread rests before it has
+/// settled: what the chats came to meanwhile is held until then, so that it
+/// does not cut into what they say to each other. Counted from the last
+/// the human wrote or answered, or from the end of the turn their line
+/// started, whichever is later: a pause to read a reply and write the next
+/// line is shorter.
+pub(super) const SETTLES: Duration = Duration::from_mins(3);
+
 /// The longest span of time the ruler is told the wakes of at once: twice
 /// the longest it shows.
 const PULSE_MOST: i64 = 48 * 60 * 60 * 1000;
@@ -178,6 +195,20 @@ pub(super) const DIRECT: &str = "What the human did in the chats themselves, not
     you, since a line last told you. They know it: never tell it back to them, and it alone is \
     nothing to report, nor a reason for a wake not to end quietly. Hold what you say of these \
     chats to it, and to how each stands now:";
+
+/// What the chats whose word is held behind the human's talk with the
+/// thread are told under, with a line of the human's. It is in the
+/// thread's prompts, as [`STANCE`] is, and holds none of the words the
+/// window tests' fake agent takes for cues.
+pub(super) const HELD: &str = "Held behind this talk: what other chats came to while the human \
+    talks with you. Cox holds it in a queue the human can open beside this conversation, and \
+    starts no turn of yours on it until the talk has rested a few minutes. Go on with what the \
+    human says, and do not bring these up yourself. When they ask what came in, or what is \
+    held, name these chats. Before you say what one came to, read it with held_reports, by \
+    the chat's number: that answers all of it and takes it from the queue as told, so tell the \
+    human what you read. What a chat asks the human is in the projects, whole, by the number \
+    answer_chat takes: put its choices to them when they ask, and pass their answer on with \
+    answer_chat. A chat that asks stays in the queue until it is answered.";
 
 /// What the projects are told under, with a line: what [`brief`] tells of
 /// each, and that what it leaves out is not there.
@@ -276,6 +307,100 @@ pub(super) enum Wrote {
     Phone,
 }
 
+/// The talk between the human and the thread: when it last moved. It
+/// alone says whether the talk has settled, which every line Cox would
+/// start a turn of the thread with by itself on what the chats came to
+/// asks first. Not kept: a coxd that starts holds no talk, and tells at
+/// once what was held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Talk {
+    /// When it last moved, if it did since coxd started.
+    last: Option<Instant>,
+}
+
+impl Talk {
+    /// It moved at `now`: the human wrote to the thread or answered what
+    /// it asked them, or the turn a line of theirs started ended. It only
+    /// moves forward.
+    pub(super) fn moved(&mut self, now: Instant) {
+        self.last = Some(self.last.map_or(now, |last| last.max(now)));
+    }
+
+    /// Whether it has settled at `now`: there was none, or it rested for
+    /// [`SETTLES`] since it last moved.
+    pub(super) fn settled(self, now: Instant) -> bool {
+        self.last
+            .is_none_or(|last| now.saturating_duration_since(last) >= SETTLES)
+    }
+}
+
+/// Whether `message`, from the window or a phone, moves the human's talk
+/// with the thread, which goes by the key `thread`: a line they write to
+/// it that says something, and their answer to what it asks them. Each
+/// message is named, as in [`takes`], so that a new one is put on one side
+/// before Cox builds.
+pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
+    match message {
+        ToDaemon::Submit {
+            key,
+            text,
+            attached,
+            ..
+        } => *key == thread && entry::says_something(text, attached),
+        ToDaemon::Choose { key, .. } | ToDaemon::AnswerQuestion { key, .. } => *key == thread,
+        // What is done to the thread, or to a chat, without saying
+        // anything to its agent, and what is done to no chat.
+        ToDaemon::Shown { .. }
+        | ToDaemon::Watch { .. }
+        | ToDaemon::Stop { .. }
+        | ToDaemon::Resolve { .. }
+        | ToDaemon::Archive { .. }
+        | ToDaemon::Rename { .. }
+        | ToDaemon::Set { .. }
+        | ToDaemon::SwitchAgent { .. }
+        | ToDaemon::SetGoal { .. }
+        | ToDaemon::AnswerProposal { .. }
+        | ToDaemon::ChangeProposal { .. }
+        | ToDaemon::AnswerKeep { .. }
+        | ToDaemon::StartSketch { .. }
+        | ToDaemon::EndSketch { .. }
+        | ToDaemon::SaveToWiki { .. }
+        | ToDaemon::Float { .. }
+        | ToDaemon::Unbook { .. }
+        | ToDaemon::Habit(_)
+        | ToDaemon::Pulse { .. }
+        | ToDaemon::Open { .. }
+        | ToDaemon::NewProject
+        | ToDaemon::NewProjectAside
+        | ToDaemon::NewChat { .. }
+        | ToDaemon::StageOf { .. }
+        | ToDaemon::Tabs { .. }
+        | ToDaemon::Ran { .. }
+        | ToDaemon::Seen { .. }
+        | ToDaemon::Looked { .. }
+        | ToDaemon::Prepared { .. }
+        | ToDaemon::Home { .. }
+        | ToDaemon::UnpairPhones
+        | ToDaemon::Mcp(_)
+        | ToDaemon::RenameProject { .. }
+        | ToDaemon::SetAbout { .. }
+        | ToDaemon::CompareWith { .. }
+        | ToDaemon::ArchiveProject { .. }
+        | ToDaemon::DeleteProject { .. }
+        | ToDaemon::Sync { .. }
+        | ToDaemon::Map { .. } => false,
+    }
+}
+
+/// Whether the end of a turn of the thread that started on `opener` moves
+/// the human's talk with it: one a line of theirs started. A turn Cox
+/// started, on a wake or on the reports of the chats it opened, is not
+/// the human talking, so that what is told at a break does not hold back
+/// what comes next.
+pub(super) fn turn_talks(opener: Option<&Entry>) -> bool {
+    matches!(opener, Some(Entry::Human(_)))
+}
+
 /// The standing thread in coxd.
 pub(super) struct Standing {
     /// Its conversation and how it stands, as a chat's slot holds them.
@@ -298,6 +423,8 @@ pub(super) struct Standing {
     /// Where the human wrote their last line to it: the float may stay
     /// open in the window while they talk to it from their phone.
     wrote: Wrote,
+    /// The human's talk with it, as it last moved.
+    talk: Talk,
     /// When a schedule wakes it next, if one does.
     next: Option<Timestamp>,
     /// The wakes its agent booked that did not go yet, the one due first
@@ -321,6 +448,12 @@ pub(super) struct Standing {
     /// next line. Not forgotten as its agent starts: it marks what
     /// happened, which is told once, not how things stand.
     heard: Timestamp,
+    /// What its agent was last told of the chats whose word is held, with
+    /// a line of the human's or as `held_reports` answered, as
+    /// [`held_told`] marks them: a line of the human's tells them again
+    /// when they differ. Forgotten as its agent starts, and as a line of
+    /// Cox's tells it what they came to.
+    told_held: Option<u64>,
     /// The human's habits, told to its agent with the projects.
     habits: Habits,
     /// How many entries its conversation held as the line went that last
@@ -776,6 +909,242 @@ pub(super) fn happened_told(
     Some(told)
 }
 
+/// Why a chat's word for the thread is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// The thread opened it, and has not heard what it came to: its
+    /// report is pending (see [`super::Daemon::tell_reports`]).
+    Report,
+    /// The thread did not open it: what happened in it was gathered, and
+    /// holds still, as a wake would tell it, `told` (see
+    /// [`happened_told`]).
+    Happened { what: What, told: String },
+}
+
+/// A chat whose word for the thread is held until the human's talk with
+/// it has settled: its slot, its project's name, if it is of one, and why.
+pub(super) struct Held<'a> {
+    pub slot: &'a Slot,
+    pub project: Option<&'a str>,
+    pub holds: Holds,
+    /// When what is held happened, in milliseconds since the epoch.
+    at: i64,
+}
+
+impl Held<'_> {
+    /// Whether what is held is that the chat asks the human something. A
+    /// chat that works on another machine asks as its slot says: its
+    /// conversation here is a copy, which never does.
+    fn asks(&self) -> bool {
+        match &self.holds {
+            Holds::Report => {
+                state_of(self.slot) == State::Asking || self.slot.state == State::Asking
+            }
+            Holds::Happened { what, .. } => matches!(what, What::Asks { .. }),
+        }
+    }
+
+    /// The chat as the thread's agent is told it is held: by its title,
+    /// its number and its project, with that its turn ended or that it
+    /// asks the human, and no more of what it came to.
+    fn named(&self) -> String {
+        let mut told = format!("- \"{}\"", self.slot.name);
+        if let Some(kept) = self.slot.kept {
+            let _ = write!(told, " (chat {})", kept.number());
+        }
+        match self.project {
+            Some(project) => {
+                let _ = write!(told, ", in {project}");
+            }
+            None => told.push_str(", in no project"),
+        }
+        told.push_str(if self.asks() {
+            ": asks the human."
+        } else {
+            ": its turn ended."
+        });
+        told
+    }
+}
+
+/// The chats whose word for the thread, which goes by the key `thread`,
+/// is held, in the order it happened: read from where each is held, the
+/// chats listed, `chats`, and put away, `archived`, each of `projects`,
+/// and what was `gathered`, in the time of `zone`. Those the thread
+/// opened whose report it has not heard, and those it did not open of
+/// which what was gathered holds still (see [`happened_told`]).
+pub(super) fn held<'a>(
+    projects: &'a [Project],
+    chats: &'a [Slot],
+    archived: &'a [Slot],
+    gathered: &Gathered,
+    thread: u64,
+    zone: &TimeZone,
+) -> Vec<Held<'a>> {
+    let project = |slot: &Slot| {
+        projects
+            .get(slot.project)
+            .filter(|project| project.id.is_some())
+            .map(|project| project.name.as_str())
+    };
+    let reports = chats.iter().chain(archived).filter_map(|slot| {
+        let pending = matches!(
+            slot.whose,
+            Whose::Agent { parent, report: super::Report::Pending }
+            | Whose::Sketch { parent, report: super::Report::Pending }
+                if parent == thread
+        );
+        pending.then(|| Held {
+            slot,
+            project: project(slot),
+            holds: Holds::Report,
+            at: slot.active,
+        })
+    });
+    let happened = gathered.happened().iter().filter_map(|happened| {
+        let slot = chats
+            .iter()
+            .chain(archived)
+            .find(|slot| slot.key == happened.chat)?;
+        let told = happened_told(slot, project(slot), happened, zone)?;
+        Some(Held {
+            slot,
+            project: project(slot),
+            holds: Holds::Happened {
+                what: happened.what,
+                told,
+            },
+            at: happened.at.as_millisecond(),
+        })
+    });
+    let mut held: Vec<Held<'a>> = reports.chain(happened).collect();
+    held.sort_by_key(|held| held.at);
+    held
+}
+
+/// The thread's queue, as the window and the phones list it, for the
+/// thread that goes by the key `thread`: a row for each chat whose word
+/// is held (see [`held`]), and for every other chat that asks the human
+/// now, the thread's own asking left out, whether the thread was told of
+/// it or not, until it is answered. Read each time from the chats listed,
+/// `chats`, and put away, `archived`, each of `projects`, and from what
+/// was `gathered`, in the time of `zone`, and never kept, each standing
+/// as `stands` reads it (see [`super::Daemon::slot_stands`]). The chats
+/// that ask come first, in the order the turns they ask in started,
+/// which holds for as long as they ask, so that no row moves under the
+/// human's hand as the thread is told of it; then each in the order it
+/// happened.
+pub(super) fn queue(
+    projects: &[Project],
+    chats: &[Slot],
+    archived: &[Slot],
+    gathered: &Gathered,
+    thread: u64,
+    zone: &TimeZone,
+    stands: impl Fn(&Slot) -> Option<crate::agent::mcp::Waited>,
+) -> Vec<wire::Queued> {
+    let held = held(projects, chats, archived, gathered, thread, zone);
+    let asking = chats
+        .iter()
+        .chain(archived)
+        .filter(|slot| slot.asks && slot.key != thread)
+        .filter(|slot| !held.iter().any(|held| held.slot.key == slot.key));
+    let mut rows: Vec<(&Slot, Option<&str>, i64)> = held
+        .iter()
+        .map(|held| (held.slot, held.project, held.at))
+        .chain(asking.map(|slot| {
+            let project = projects
+                .get(slot.project)
+                .filter(|project| project.id.is_some())
+                .map(|project| project.name.as_str());
+            (slot, project, slot.active)
+        }))
+        .collect();
+    rows.sort_by_key(|(slot, _, at)| (!slot.asks, if slot.asks { slot.active } else { *at }));
+    rows.into_iter()
+        .filter_map(|(slot, project, _)| queued(slot, project, stands(slot)))
+        .collect()
+}
+
+/// The row of the thread's queue for the chat of `slot`, of the project
+/// named `project`, if it is of one, which stands as `stands`, once
+/// read: how a report of it reads (see
+/// [`crate::workflow::subagent_reported`]), what it said cut at
+/// [`SAID_TOLD`], and the entry it asks with, when that is a card the
+/// human answers. None for a chat that is not kept.
+fn queued(
+    slot: &Slot,
+    project: Option<&str>,
+    stands: Option<crate::agent::mcp::Waited>,
+) -> Option<wire::Queued> {
+    let conversation = slot.chat.as_ref().map(super::chat::Chat::conversation);
+    let mut report = match stands {
+        Some(stands) => crate::workflow::subagent_reported(&slot.name, &stands),
+        // A chat not read since coxd started: Cox holds nothing it said.
+        None => entry::Report {
+            name: slot.name.clone(),
+            stands: entry::Stands::Ended,
+            said: None,
+            ci: Vec::new(),
+        },
+    };
+    // Its slot says that it asks where Cox holds no word of what: a chat
+    // not read, and one on another machine whose coxd told none.
+    if slot.asks && !matches!(report.stands, entry::Stands::Asks(_)) {
+        report.stands = entry::Stands::Asks("something".to_owned());
+    }
+    report.said = report.said.map(|said| {
+        let said = said.trim();
+        match said.char_indices().nth(SAID_TOLD) {
+            Some((cut, _)) => format!("{}\u{2026}", said[..cut].trim_end()),
+            None => said.to_owned(),
+        }
+    });
+    let ask = conversation
+        .filter(|_| slot.asks)
+        .and_then(|conversation| conversation.asks_now())
+        .filter(|(_, entry)| matches!(entry, Entry::Permission { .. } | Entry::Question { .. }))
+        .map(|(ask, _)| ask);
+    Some(wire::Queued {
+        key: slot.key,
+        kept: slot.kept?,
+        project: project.map(str::to_owned),
+        report,
+        ask,
+    })
+}
+
+/// What the thread's agent is told of the chats `held`, with a line of
+/// the human's ([`HELD`], then each by name), and what marks them, each
+/// as it happened, and by the entry it asks with, so that a chat that
+/// comes to something again, or asks again, is told again; or nothing,
+/// when none is held.
+pub(super) fn held_told(held: &[Held<'_>]) -> Option<(String, u64)> {
+    if held.is_empty() {
+        return None;
+    }
+    let mut told = HELD.to_owned();
+    let mut marked = String::new();
+    for held in held {
+        told.push('\n');
+        told.push_str(&held.named());
+        let ask = held
+            .slot
+            .chat
+            .as_ref()
+            .and_then(|chat| chat.conversation().asks_now())
+            .map(|(ask, _)| ask);
+        let _ = write!(
+            marked,
+            "{}:{}:{}:{ask:?};",
+            held.slot.key,
+            held.at,
+            held.asks()
+        );
+    }
+    Some((told, told_as(&marked)))
+}
+
 /// What a turn of the thread came to, as its conversation tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Came {
@@ -829,6 +1198,10 @@ pub(super) struct Brief {
     /// What the human did in the chats directly since a line last told
     /// it, and when the last of it was (see [`direct_told`]).
     pub direct: Option<(String, Timestamp)>,
+    /// The chats whose word is held behind the human's talk with the
+    /// thread, and what marks them (see [`held_told`]): with a line of
+    /// the human's alone, and when some are.
+    pub held: Option<(String, u64)>,
 }
 
 /// What a line tells the thread's agent of the projects, of the wakes it
@@ -847,6 +1220,8 @@ pub(super) struct Projects {
     /// directly, when it tells any.
     heard_to: Option<Timestamp>,
     habits: u64,
+    /// What marks the chats held, when the line is one that tells them.
+    held: Option<u64>,
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -906,12 +1281,14 @@ impl Standing {
             kept_unseen: unseen,
             float_open: false,
             wrote: Wrote::Window,
+            talk: Talk::default(),
             next: None,
             booked,
             told_booked: None,
             taken_back: Vec::new(),
             schedules: Vec::new(),
             heard: Timestamp::now(),
+            told_held: None,
             habits,
             entries_when_told: None,
         }
@@ -949,6 +1326,18 @@ impl Standing {
         !self.slot.at_work(now) && self.slot.state != State::Asking
     }
 
+    /// The human's talk with it moved at `now` (see [`Talk::moved`]).
+    pub(super) fn talked(&mut self, now: Instant) {
+        self.talk.moved(now);
+    }
+
+    /// Whether the human's talk with it has settled at `now`, so that Cox
+    /// starts a turn of it on what the chats came to (see
+    /// [`Talk::settled`]).
+    pub(super) fn talk_settled(&self, now: Instant) -> bool {
+        self.talk.settled(now)
+    }
+
     /// What a line that goes to its agent now tells of the projects, which
     /// stand as `brief` tells them: all of it, when it differs from what a
     /// line last told, or nothing. Every line that tells them asks here,
@@ -957,8 +1346,10 @@ impl Standing {
     /// the same way, in the time of `zone`: as they change, as when the
     /// human took one back, and not while it never booked one. What the
     /// human did in the chats directly since a line last told it goes
-    /// with them, whether they changed or not. The human's habits are
-    /// told last, as they change too, and while none holds (see
+    /// with them, whether they changed or not. With a line of the
+    /// human's, the chats whose word is held behind their talk are named
+    /// after that, when they differ from those last named. The human's
+    /// habits are told last, as they change too, and while none holds (see
     /// [`Habits::line`]). Once its agent compacted what it holds, all of
     /// it is told again, changed or not (see
     /// [`Self::compacted_since_told`]).
@@ -969,7 +1360,11 @@ impl Standing {
     /// As [`Self::projects`], with the wake `going` left out of those it
     /// booked: the one whose line this is.
     fn projects_without(&self, brief: &Brief, zone: &TimeZone, going: Option<i64>) -> Projects {
-        let Brief { projects, direct } = brief;
+        let Brief {
+            projects,
+            direct,
+            held,
+        } = brief;
         let lost = self.compacted_since_told();
         let mark = told_as(projects);
         let wakes: Vec<&BookedWake> = self
@@ -999,6 +1394,9 @@ impl Standing {
                 .then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
             tells_booked.then_some(listed),
             direct.as_ref().map(|(told, _)| told.clone()),
+            held.as_ref()
+                .filter(|(_, mark)| lost || self.told_held != Some(*mark))
+                .map(|(told, _)| told.clone()),
             tells_habits,
         ]
         .into_iter()
@@ -1010,14 +1408,19 @@ impl Standing {
             booked,
             heard_to: direct.as_ref().map(|(_, to)| *to),
             habits,
+            held: held.as_ref().map(|(_, mark)| *mark),
         }
     }
 
     /// Keeps what a line that went to its agent told it of the projects,
-    /// of the wakes it booked and of the human's habits, and until when it
-    /// told what the human did in the chats directly.
+    /// of the wakes it booked, of the chats held and of the human's
+    /// habits, and until when it told what the human did in the chats
+    /// directly.
     pub(super) fn told(&mut self, projects: &Projects) {
         self.told = Some(projects.mark);
+        if projects.held.is_some() {
+            self.told_held = projects.held;
+        }
         self.entries_when_told = self
             .slot
             .chat
@@ -1033,6 +1436,20 @@ impl Standing {
             self.told_booked = Some(projects.booked);
         }
         self.taken_back.clear();
+    }
+
+    /// Its agent knows the chats held as `held` marks them, or that none
+    /// is: `held_reports` answered so.
+    pub(super) fn knows_held(&mut self, held: Option<u64>) {
+        self.told_held = held;
+    }
+
+    /// A line of Cox's told its agent what chats held came to: the mark
+    /// of those named to it as held is forgotten, so that one of them
+    /// held again as it was, as when CI ends on its pull request, is
+    /// named again.
+    pub(super) fn told_what_was_held(&mut self) {
+        self.told_held = None;
     }
 
     /// A line that went to its agent told it what the human did in the
@@ -1064,6 +1481,7 @@ impl Standing {
     pub(super) fn started(&mut self) {
         self.told = None;
         self.told_booked = None;
+        self.told_held = None;
         self.entries_when_told = None;
         self.habits.forget();
     }
@@ -1473,8 +1891,14 @@ impl Standing {
     }
 
     /// How the window and the phones are told of it: what `row`, its
-    /// slot's as a chat's, has of it, working in `cwd`.
-    pub(super) fn row(&self, row: ChatRow, cwd: PathBuf) -> Option<Box<StandingRow>> {
+    /// slot's as a chat's, has of it, working in `cwd`, with its `queue`
+    /// (see [`queue`]).
+    pub(super) fn row(
+        &self,
+        row: ChatRow,
+        cwd: PathBuf,
+        queue: Vec<wire::Queued>,
+    ) -> Option<Box<StandingRow>> {
         Some(Box::new(StandingRow {
             key: row.key,
             kept: row.kept?,
@@ -1488,6 +1912,7 @@ impl Standing {
             pill: self.pill(Instant::now()),
             wakes: self.booked.clone(),
             habits: self.habits.holding().to_vec(),
+            queue,
         }))
     }
 }
@@ -2087,6 +2512,75 @@ mod tests {
     }
 
     #[test]
+    fn the_talk_has_settled_once_it_rested_since_it_last_moved_and_while_there_was_none() {
+        let start = Instant::now();
+        let mut talk = Talk::default();
+        assert!(talk.settled(start), "no talk holds nothing back");
+
+        talk.moved(start);
+        assert!(!talk.settled(start));
+        assert!(!talk.settled(start + SETTLES / 2));
+        assert!(talk.settled(start + SETTLES));
+
+        // Each move counts anew, and none moves it back.
+        talk.moved(start + SETTLES / 2);
+        talk.moved(start);
+        assert!(!talk.settled(start + SETTLES));
+        assert!(talk.settled(start + SETTLES / 2 + SETTLES));
+    }
+
+    #[test]
+    fn the_human_s_line_and_answer_to_the_thread_move_the_talk_and_nothing_to_another_chat() {
+        let line = |key, text: &str| ToDaemon::Submit {
+            key,
+            text: text.to_owned(),
+            attached: Vec::new(),
+            step: None,
+        };
+        assert!(talks(&line(7, "hello"), 7));
+        assert!(!talks(&line(7, "  "), 7), "an empty line says nothing");
+        assert!(!talks(&line(8, "hello"), 7));
+        assert!(talks(&ToDaemon::Choose { key: 7, index: 0 }, 7));
+        assert!(!talks(&ToDaemon::Choose { key: 8, index: 0 }, 7));
+        let answer = |key| ToDaemon::AnswerQuestion {
+            key,
+            answer: entry::QuestionAnswer::Declined,
+        };
+        assert!(talks(&answer(7), 7));
+        assert!(!talks(&answer(8), 7));
+        assert!(!talks(&ToDaemon::Stop { key: 7 }, 7));
+        assert!(!talks(&ToDaemon::Float { open: true }, 7));
+    }
+
+    #[test]
+    fn the_chats_held_are_told_under_no_word_the_fake_agent_takes_for_a_cue() {
+        // As [`STANCE`], it is in the thread's prompts in the window's
+        // tests.
+        for cue in ["wait", "questions", "permission"] {
+            assert!(
+                !HELD
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| word.to_lowercase().starts_with(cue)),
+                "{cue}: {HELD}"
+            );
+        }
+        assert!(HELD.contains("read it with held_reports"), "{HELD}");
+        assert!(!HELD.contains("  "), "{HELD}");
+    }
+
+    #[test]
+    fn only_the_end_of_a_turn_the_human_s_line_started_moves_the_talk() {
+        assert!(turn_talks(Some(&Entry::Human("hello".to_owned()))));
+        assert!(!turn_talks(Some(&wake())));
+        let reports = Entry::Reports(entry::Reports {
+            of: Vec::new(),
+            line: "The subagent ended its turn.".to_owned(),
+        });
+        assert!(!turn_talks(Some(&reports)));
+        assert!(!turn_talks(None));
+    }
+
+    #[test]
     fn the_stance_has_chats_named_to_the_human_by_title_and_holds_no_turn() {
         assert!(
             STANCE.contains("name each chat to them by its title"),
@@ -2523,6 +3017,7 @@ mod tests {
         Brief {
             projects: projects.to_owned(),
             direct: None,
+            held: None,
         }
     }
 

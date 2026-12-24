@@ -279,6 +279,14 @@ pub enum ChatRequest {
         wake: i64,
         answer: oneshot::Sender<Result<String, String>>,
     },
+    /// Tell the standing thread's agent, which asks, all of what Cox holds
+    /// of the chats kept as `chats`, or of every chat held, behind the
+    /// human's talk with it, and take it as told; answer what is held, or
+    /// why nothing is told.
+    HeldReports {
+        chats: Option<Vec<i64>>,
+        answer: oneshot::Sender<Result<String, String>>,
+    },
     /// Do `edit` to the human's habits, as the standing thread's agent
     /// asks, from the human's words `said`; answer what was done, with
     /// the habits as they stand, or why nothing was.
@@ -1432,7 +1440,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 37 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();
