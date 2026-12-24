@@ -37,11 +37,12 @@ use cox_core::peer::{
 };
 use cox_core::store::{ChatId, Named, ResolvedBy, Rev};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
 use crate::agent::setup::{Policy, Setup, StageUse};
+use crate::socket::Listener;
 use crate::storage;
 use crate::worktrees;
 
@@ -147,11 +148,11 @@ struct Sent {
 
 /// Takes each home that comes to `listener`, telling the daemon, on
 /// `daemon`, that it came, what it asks, and that it went.
-pub(super) async fn serve(listener: UnixListener, daemon: UnboundedSender<HomeSaid>) {
+pub(super) async fn serve(listener: Listener, daemon: UnboundedSender<HomeSaid>) {
     let mut last = 0;
     loop {
         let stream = match listener.accept().await {
-            Ok((stream, _)) => stream,
+            Ok(stream) => stream,
             Err(error) => {
                 tracing::error!("a home could not come: {error}");
                 continue;

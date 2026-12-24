@@ -318,9 +318,54 @@ pub fn path(kept: Kept) -> Option<PathBuf> {
     let path = root()?.join(kept.place());
     if let Some(folder) = path.parent() {
         // A file there that cannot be made says why where it is used.
-        let _ = fs::create_dir_all(folder);
+        let _ = make_for_the_human_alone(folder);
     }
     Some(path)
+}
+
+/// What lets anyone but the human at a file or into a folder.
+const OTHERS: u32 = 0o077;
+
+/// Makes `folder`, and each folder it is in that is not there yet, for
+/// the human alone to enter, whatever the system would let others do in
+/// a folder made there.
+fn make_for_the_human_alone(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+}
+
+/// Makes the folder this Cox keeps what lasts in the human's alone to
+/// enter, when others may, as one a Cox before this made as the system
+/// makes any folder: what is kept in it, as what each chat said last, the
+/// pages the stage went to, and the sockets Cox is told on, is then out
+/// of their reach, whatever each file there lets them do. coxd and the
+/// window each do so as they start.
+pub fn close_to_others() {
+    if let Some(root) = root() {
+        close_to_others_at(&root);
+    }
+}
+
+/// Makes the folder `root` the human's alone to enter, as
+/// [`close_to_others`] says, making it if it is not there.
+fn close_to_others_at(root: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let closed = make_for_the_human_alone(root).and_then(|()| {
+        let mut permissions = fs::metadata(root)?.permissions();
+        if permissions.mode() & OTHERS == 0 {
+            return Ok(());
+        }
+        permissions.set_mode(permissions.mode() & !OTHERS);
+        fs::set_permissions(root, permissions)
+    });
+    if let Err(error) = closed {
+        tracing::warn!("{} stays open to others: {error}", root.display());
+    }
 }
 
 /// What Cox keeps by the paths of folders, or of files in them, outside
@@ -378,13 +423,17 @@ fn move_in(path: &Path, moved: cox_core::moved::Moved<'_>) -> Result<(), String>
 /// need be: to a file of this write's own beside it first, then put in
 /// its place, so that another process reading it meanwhile, as coxd reads
 /// which triggers the window turned on, reads it as it was or as it is
-/// now, and never part of each.
+/// now, and never part of each. A file in the folder Cox keeps what lasts
+/// in is the human's alone; one anywhere else, as a page of the wiki, is
+/// whose the system makes any file there.
 ///
 /// # Errors
 ///
 /// When the file beside it cannot be written, or put in its place.
 pub fn write_whole(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
-    write_whole_as(path, contents.as_ref(), 0o666)
+    let kept_here = root().is_some_and(|root| path.starts_with(root));
+    let mode = if kept_here { 0o600 } else { 0o666 };
+    write_whole_as(path, contents.as_ref(), mode)
 }
 
 /// Writes `value` to the file at `path` whole, as [`write_whole`] does,
@@ -414,8 +463,6 @@ pub fn keep_secret(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn tighten(file: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
 
-    /// What lets anyone but the human at the file.
-    const OTHERS: u32 = 0o077;
     let Ok(metadata) = fs::metadata(file) else {
         return;
     };
@@ -629,6 +676,52 @@ mod tests {
             now(root_at(installed, home, None), Kept::Registry),
             PathBuf::from("/home/h/.local/share/cox/cache/registry.json")
         );
+    }
+
+    #[test]
+    fn what_cox_keeps_is_the_humans_alone_whatever_the_system_lets_others_do() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = TempDir::new();
+        let root = dir.join("data");
+        keep_on_this_thread(Some(root.clone()));
+
+        let turns = path(Kept::LastTurns).unwrap();
+        write_json(&turns, &serde_json::json!({"said": "last"})).unwrap();
+        let elsewhere = dir.join("wiki/page.md");
+        write_whole(&elsewhere, "a page").unwrap();
+        keep_on_this_thread(None);
+
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(turns.parent().unwrap()), 0o700);
+        assert_eq!(mode(&turns), 0o600);
+        // As the system makes any file, which this test does not set.
+        assert_ne!(mode(&elsewhere) & 0o600, 0);
+        assert_eq!(mode(&elsewhere) & 0o111, 0);
+    }
+
+    #[test]
+    fn a_folder_a_cox_before_left_open_is_closed_to_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = TempDir::new();
+        let root = dir.join("data");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        close_to_others_at(&root);
+        assert_eq!(mode(&root), 0o700);
+
+        // One the human closed further stays as they left it.
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o500)).unwrap();
+        close_to_others_at(&root);
+        assert_eq!(mode(&root), 0o500);
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+        // One that is not there yet is made closed.
+        let new = dir.join("deep/data");
+        close_to_others_at(&new);
+        assert_eq!(mode(&new), 0o700);
     }
 
     #[test]

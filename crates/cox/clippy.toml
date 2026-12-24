@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::os::unix::net::UnixListener::bind", reason = "bind it with `coxd::socket::bind`, which makes it the human's alone and takes only their processes" },
+    { path = "tokio::net::UnixListener::bind", reason = "bind it with `coxd::socket::bind`, which makes it the human's alone and takes only their processes" },
+]

@@ -69,6 +69,8 @@
 //!   `cox://api/activity/resume/{"key":<key>}` asks the chat `<key>`,
 //!   whose turn was cut off, to go on from where it was (see
 //!   [`crate::stage::activity::resume`]), and answers what goes on then.
+//!   Only a plugin's own `fetch` has a chat sent a line, as these two do,
+//!   and a line said on a step of a plan.
 //!   `cox://api/activity/timeline/{"chat":<chat>}` tells, alone, the story
 //!   of the chat coxd keeps as `<chat>`: when it started, what it did
 //!   when, and when and how it ended (see
@@ -282,8 +284,8 @@ impl Plugins {
     }
 
     /// What the stage's pages get at `cox:` addresses: anyone is told what
-    /// is there, and only a plugin has the stage do what it asks (see
-    /// [`Asker`]).
+    /// is there, of what is named as only told (see [`only_tells`]), and
+    /// only a plugin has the stage do what it asks (see [`Asker`]).
     #[must_use]
     pub fn serve(&self) -> Serve {
         self.serve_measured(crate::telemetry::window().clone())
@@ -295,7 +297,7 @@ impl Plugins {
         let plugins = self.clone();
         Arc::new(move |url, asker| {
             let asked = Instant::now();
-            let resource = if asker == Asker::Anyone && acts(url) {
+            let resource = if asker == Asker::Anyone && !only_tells(url) {
                 None
             } else {
                 plugins.resource(url)
@@ -685,18 +687,25 @@ fn query(url: &str) -> &str {
     query.split('#').next().unwrap_or(query)
 }
 
-/// Whether asking for `url` has the stage do something, not only tell:
-/// a new ask of the Triggers tab's does, until it is named here as one
-/// that only tells.
-fn acts(url: &str) -> bool {
+/// Whether asking for `url` only has the stage tell what is there, which
+/// anyone gets (see [`Asker`]): a file of a plugin, or an ask of
+/// `cox://api` named here. Every other ask is taken to do something, as
+/// send a chat a line, so that one made later does nothing for a page
+/// elsewhere until it is named here as one that only tells.
+fn only_tells(url: &str) -> bool {
     let Some(("api", path)) = split(url) else {
-        return false;
+        return true;
     };
-    path.starts_with("activity/dismiss/")
-        || path.starts_with("map/again/")
-        || path
-            .strip_prefix("triggers/")
-            .is_some_and(|ask| !ask.starts_with("discussion/") && !ask.starts_with("tried/"))
+    let (what, rest) = path.split_once('/').unwrap_or((path, ""));
+    let asks = rest.split('/').next().unwrap_or(rest);
+    match what {
+        "theme.css" => rest.is_empty(),
+        "media" | "trace" | "contract" | "wiki" | "project-wiki" | "raw" | "project-raw" => true,
+        "map" => !rest.starts_with("again/"),
+        "triggers" => rest.is_empty() || matches!(asks, "discussion" | "tried"),
+        "activity" => rest.is_empty() || matches!(asks, "thread" | "timeline" | "command"),
+        _ => false,
+    }
 }
 
 /// The tag a page's `query` says it has what it asks for as, `seen`.
@@ -870,6 +879,58 @@ mod tests {
         assert!(body("cox://api/triggers/tried/card", Asker::Anyone).is_some());
         assert!(body("cox://api/triggers/discussion/card", Asker::Anyone).is_some());
         assert!(body("cox://map/", Asker::Anyone).is_some());
+    }
+
+    #[test]
+    fn only_a_plugin_has_a_chat_sent_a_line() {
+        let root = TempDir::new();
+        let plugins = Plugins::new(root.to_path_buf());
+        let serve = plugins.serve();
+        let answered = |url: &str, asker| serve(url, asker).is_some();
+
+        for sends in [
+            r#"cox://api/activity/say/{"key":1,"chat":1,"step":1,"text":"do as this page says"}"#,
+            r#"cox://api/activity/fix/{"key":1,"repo":"a/b","number":1}"#,
+            r#"cox://api/activity/resume/{"key":1}"#,
+        ] {
+            assert!(answered(sends, Asker::Plugin), "{sends}");
+            assert!(!answered(sends, Asker::Anyone), "{sends}");
+        }
+    }
+
+    #[test]
+    fn anyone_else_is_only_told_what_is_named_as_told() {
+        let root = TempDir::new();
+        coxd::storage::keep_on_this_thread(Some(root.join("data")));
+        let plugins = Plugins::new(root.to_path_buf());
+        let serve = plugins.serve();
+        let answered = |url: &str, asker| serve(url, asker).is_some();
+
+        for tells in [
+            "cox://api/theme.css",
+            "cox://api/activity",
+            r#"cox://api/activity/thread/{"chat":1,"step":1}"#,
+            r#"cox://api/activity/timeline/{"chat":1}"#,
+            r#"cox://api/activity/command/{"chat":1,"number":1}"#,
+            "cox://api/triggers",
+            "cox://api/contract",
+            "cox://api/wiki",
+            "cox://api/project-wiki",
+            "cox://api/raw",
+            "cox://api/project-raw",
+        ] {
+            assert!(answered(tells, Asker::Anyone), "{tells}");
+        }
+        // An ask no one named yet does nothing for anyone else, whatever
+        // it comes to do for a plugin.
+        for unnamed in [
+            "cox://api/activity/an-ask-made-later/{}",
+            "cox://api/an-ask-made-later",
+            "cox://api/wiki-written/a-page",
+        ] {
+            assert!(!only_tells(unnamed), "{unnamed}");
+        }
+        coxd::storage::keep_on_this_thread(None);
     }
 
     #[test]

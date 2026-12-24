@@ -30,7 +30,6 @@ use std::fs;
 use std::future::Future;
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
-use std::os::unix::net::UnixListener as StdUnixListener;
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -43,7 +42,7 @@ use cox_core::store::ChatId;
 use cox_core::tabs::Lines;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -51,6 +50,7 @@ use tokio::task::AbortHandle;
 use crate::agent::setup::{Seat, Setup};
 use crate::chat::handover::Brief;
 use crate::chat::sketch::Sketch;
+use crate::socket::Bound;
 
 mod bridge;
 mod calls;
@@ -1138,13 +1138,8 @@ pub(crate) fn private_directory() -> anyhow::Result<PathBuf> {
 /// # Errors
 ///
 /// When the socket cannot be made.
-pub fn listen(socket: &Path) -> anyhow::Result<StdUnixListener> {
-    StdUnixListener::bind(socket)
-        .and_then(|listener| {
-            listener.set_nonblocking(true)?;
-            Ok(listener)
-        })
-        .with_context(|| format!("cannot listen on {}", socket.display()))
+pub fn listen(socket: &Path) -> anyhow::Result<Bound> {
+    crate::socket::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))
 }
 
 /// Serves `served` to the connections of `listener`, on this thread,
@@ -1154,7 +1149,7 @@ pub fn listen(socket: &Path) -> anyhow::Result<StdUnixListener> {
 ///
 /// When the runtime cannot start, or the listener fails.
 pub fn serve(
-    listener: StdUnixListener,
+    listener: Bound,
     served: Arc<dyn Serves>,
     until: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
@@ -1162,12 +1157,12 @@ pub fn serve(
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let listener = UnixListener::from_std(listener)?;
+        let listener = listener.listen()?;
         let mut until = pin!(until);
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
-                    let (stream, _) = accepted?;
+                    let stream = accepted?;
                     let served = served.clone();
                     tokio::spawn(async move {
                         if let Err(error) = talk(stream, served).await {

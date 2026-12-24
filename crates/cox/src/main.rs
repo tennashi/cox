@@ -52,6 +52,9 @@ fn main() -> ExitCode {
             if let Some(data) = &settings.data {
                 coxd::storage::keep_in(data);
             }
+            if !helper {
+                coxd::storage::close_to_others();
+            }
             let logs = (!helper)
                 .then(|| coxd::storage::path(coxd::storage::Kept::Logs))
                 .flatten();
