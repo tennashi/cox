@@ -32,6 +32,17 @@ cox [--stage <url>] [--home <dir>] [--data <dir>] [<agent command>]
 with the page for the phone, as the pairing code of the settings card
 does. It fails while the page is off.
 
+`cox --start-at-login` prints whether `coxd` starts when you log in.
+`cox --start-at-login on` turns that on, and `cox --start-at-login off`
+turns it off, as the **Start at login** switch of the settings card
+does. It is for an installed Cox on macOS. On, Cox writes
+`~/Library/LaunchAgents/com.github.tennashi.cox.coxd.plist`, which
+starts Cox itself as `Cox --daemon` at your next login, and which macOS
+lists under Login Items in System Settings. Off, Cox removes the file.
+A `coxd` that runs keeps running. On Linux, `cargo xtask install`
+enables `coxd.service`, and `systemctl --user disable coxd.service`
+turns it off.
+
 `cox --check` opens no window and needs no Cox running. It checks a
 trace of the project in the folder it is started in, as a test script
 or CI runs it. `cox-check` is the same check as a small program of its

@@ -352,11 +352,17 @@ fn install(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
 /// opened first: on Linux, a user unit of systemd, which starts at the
 /// next login, and does not start coxd again when it stops, as when a
 /// window has an outdated one stop, since the window starts the new one
-/// itself. On macOS, the app writes its launch agent as it opens.
+/// itself. On macOS, coxd starts at login only once the human turns that
+/// on, in Cox's settings or with `cox --start-at-login on`.
 fn start_at_login(sh: &Shell, home: &Path, installed: &Path) -> anyhow::Result<()> {
     if cfg!(target_os = "macos") {
-        // The app writes its launch agent as it opens (see `cox::login_item`).
-        println!("coxd starts at login once Cox has opened: see Login Items in System Settings");
+        // The human turns it on, which writes the launch agent (see
+        // `cox::login_item`).
+        println!(
+            "coxd does not start at login unless you turn that on: in Cox's settings, or with \
+             `{} --start-at-login on`",
+            installed.display()
+        );
         return Ok(());
     }
     let units = home.join(".config/systemd/user");

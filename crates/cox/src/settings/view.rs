@@ -14,7 +14,8 @@
 //! work as in Vim (see [`keys`]), the engine the stage searches with
 //! (see [`search`]), and whether coxd serves the phone its page, with
 //! the code a phone pairs with, beside the button that unpairs every
-//! phone (see [`phone`]).
+//! phone (see [`phone`]), and, on macOS, whether coxd starts as the human
+//! logs in (see [`login`]).
 //! What the screen says the human selects, copies and translates (see
 //! [`words`]).
 //! Escape, the ×, or a click beside the card closes it, keeping what
@@ -23,6 +24,8 @@
 mod agents;
 mod folder;
 mod keys;
+#[cfg(target_os = "macos")]
+mod login;
 mod mcp;
 mod phone;
 mod search;
@@ -44,6 +47,8 @@ use gpui::{
 use self::agents::AgentsSection;
 use self::folder::FolderField;
 use self::keys::KeysSection;
+#[cfg(target_os = "macos")]
+use self::login::LoginSection;
 pub use self::mcp::Asked;
 use self::mcp::McpSection;
 use self::phone::PhoneSection;
@@ -123,6 +128,8 @@ pub struct SettingsView {
     keys: Entity<KeysSection>,
     search: Entity<SearchSection>,
     phone: Entity<PhoneSection>,
+    #[cfg(target_os = "macos")]
+    login: Entity<LoginSection>,
     /// What the screen says, as the human selects it.
     words: Words,
     /// What has the keyboard while the human selects the words.
@@ -190,6 +197,8 @@ impl SettingsView {
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
             phone,
+            #[cfg(target_os = "macos")]
+            login: cx.new(|cx| LoginSection::new(words.clone(), cx)),
             words,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -260,6 +269,8 @@ impl SettingsView {
         lines.push(self.keys.read(cx).described());
         lines.push(self.search.read(cx).described(cx));
         lines.push(self.phone.read(cx).described());
+        #[cfg(target_os = "macos")]
+        lines.push(self.login.read(cx).described());
         lines
     }
 
@@ -471,6 +482,10 @@ impl Render for SettingsView {
                 .gap_2(),
             &self.focus,
         );
+        #[cfg(target_os = "macos")]
+        let login = Some(div().mt_4().child(self.login.clone()));
+        #[cfg(not(target_os = "macos"))]
+        let login = None::<gpui::Div>;
         card()
             .id("settings")
             .debug_selector(|| "settings".to_owned())
@@ -532,7 +547,8 @@ impl Render for SettingsView {
                     .child(div().mt_4().child(self.translation.clone()))
                     .child(div().mt_4().child(self.keys.clone()))
                     .child(div().mt_4().child(self.search.clone()))
-                    .child(div().mt_4().child(self.phone.clone())),
+                    .child(div().mt_4().child(self.phone.clone()))
+                    .children(login),
             )
     }
 }

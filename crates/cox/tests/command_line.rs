@@ -201,6 +201,46 @@ fn the_phone_link_with_settings_that_do_not_read_fails_rather_than_serve() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cox_that_is_not_installed_starts_nothing_at_login_and_says_so() {
+    let folder = folder("start-at-login");
+    let told = ran(&folder, &["--start-at-login"]);
+    assert_eq!(told.status.code(), Some(0), "{}", stderr(&told));
+    assert_eq!(
+        stdout(&told),
+        "coxd does not start at login: only an installed Cox has coxd start at login.\n"
+    );
+    for word in ["on", "off"] {
+        let turned = ran(&folder, &["--start-at-login", word]);
+        assert_eq!(turned.status.code(), Some(1), "{word}");
+        assert_eq!(
+            stderr(&turned),
+            "cox: only an installed Cox has coxd start at login\n",
+            "{word}"
+        );
+        assert_eq!(stdout(&turned), "", "{word}");
+    }
+    let unknown = ran(&folder, &["--start-at-login", "maybe"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert_eq!(
+        stderr(&unknown),
+        "cox: usage: cox --start-at-login [on|off]\n"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn start_at_login_off_macos_says_how_systemd_does_it() {
+    let folder = folder("start-at-login");
+    let told = ran(&folder, &["--start-at-login", "on"]);
+    assert_eq!(told.status.code(), Some(1));
+    assert_eq!(
+        stderr(&told),
+        format!("cox: {}\n", cox::app::START_AT_LOGIN_ELSEWHERE)
+    );
+}
+
 /// A `cox --daemon` of the test's own, stopped as the test ends, even when
 /// it fails, and the file of what it says on its standard error.
 struct Daemon {

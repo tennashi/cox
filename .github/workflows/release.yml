@@ -105,17 +105,26 @@ jobs:
             exit 1
           }
           sleep 5
-          if ! grep -h 'coxd starts at login from now on' "$data"/logs/*.jsonl; then
-            echo "::error::the installed Cox did not have coxd start at login"
-            grep -h 'login' "$data"/logs/*.jsonl || true
+          agent="$HOME/Library/LaunchAgents/com.github.tennashi.cox.coxd.plist"
+          if [ -e "$agent" ]; then
+            echo "::error::the installed Cox wrote a launch agent without being asked"
             exit 1
           fi
-          agent="$HOME/Library/LaunchAgents/com.github.tennashi.cox.coxd.plist"
+          "$cox" --start-at-login on
           plutil -p "$agent"
-          plutil -extract ProgramArguments.3 raw "$agent" | grep -qxF "$cox" || {
-            echo "::error::the launch agent does not start the installed Cox"
+          plutil -extract ProgramArguments.0 raw "$agent" | grep -qxF "$cox" || {
+            echo "::error::the launch agent does not start the installed Cox itself"
             exit 1
           }
+          plutil -extract ProgramArguments.1 raw "$agent" | grep -qxF -- --daemon || {
+            echo "::error::the launch agent does not start Cox as coxd"
+            exit 1
+          }
+          "$cox" --start-at-login off
+          if [ -e "$agent" ]; then
+            echo "::error::turned off, the launch agent is still there"
+            exit 1
+          fi
           echo "coxd processes: $(pgrep -f 'Cox --daemon' | wc -l)"
       - name: Take a screenshot of the installed Cox
         continue-on-error: true
