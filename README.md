@@ -20,7 +20,8 @@ things change often.
 - **The stage.** Chromium (through CEF) renders web pages next to the
   chat. The agent reads and drives the same pages through the
   [Chrome DevTools MCP server](https://www.npmjs.com/package/chrome-devtools-mcp),
-  and you see its pointer as it works. The stage also holds terminals,
+  and you see its pointer as it works. On macOS the pages run in
+  Chromium's sandbox; on Linux they do not. The stage also holds terminals,
   code with syntax colors and language-server support, a file tree, the
   project's changes, an Android emulator, and windows of other Mac apps.
 - **A map of the project.** You and the agents name the project's parts
@@ -188,6 +189,11 @@ it does this:
 - The page lets in only a phone that you paired, with the pairing code
   the settings show or the link `cox --phone-link` prints. A paired
   phone reads and answers your chats.
+- The link is not what keeps a phone paired. A phone that opens it gets
+  a secret of its own in a cookie, which lasts 400 days. The link stops
+  pairing phones ten minutes after it first paired one, and the
+  settings and `cox --phone-link` then give the next link. **Unpair
+  every phone** in the settings ends every cookie and the link.
 
 Turn **Phone** off to undo it: `coxd` closes the ports and runs
 `tailscale serve --https=443 off`, and does the same for the other ports
@@ -233,7 +239,8 @@ has the keys of `phone`.
 Two folders stay, and you remove them yourself if you want to:
 
 - The data folder holds your settings, your chats, the logs, and the
-  secret that your phones are paired with:
+  secrets that your phones and the agents' browser tools are let in
+  with:
   `~/Library/Application Support/Cox` on macOS, and `~/.local/share/cox`
   on Linux, or `$XDG_DATA_HOME/cox` when that is set.
 - Cox's home, `~/cox` unless you set another, holds your own work: the

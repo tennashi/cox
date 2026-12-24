@@ -17,9 +17,11 @@
 //! phone no more. Since any page in any browser on the Mac,
 //! and anything else there, can reach `127.0.0.1` too, every answer but
 //! the pairing is for the human alone: a phone that holds, in a cookie,
-//! the secret coxd keeps in `state/phone-token`, which it gets by
-//! opening, once, `/pair/<secret>`, until the human unpairs every phone,
-//! as coxd makes the secret again (see [`Phones`]).
+//! a secret of its own, which it is handed by opening, once,
+//! `/pair/<secret>`, the link with the secret coxd keeps in
+//! `state/phone-token`, until the human unpairs every phone. The link's
+//! secret is not the cookie's, and coxd makes it again once the link
+//! paired a phone (see [`Phones`]).
 //!
 //! The page is the files in `phone/`, built into Cox. It follows the
 //! chats on `/events`, a stream of server-sent events, each a
@@ -142,8 +144,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -166,10 +167,12 @@ use tokio::task::{JoinHandle, JoinSet};
 
 mod listed;
 pub mod mocks;
+mod phones;
 pub mod relay;
 mod stage;
 pub(crate) mod tailnet;
 
+pub use self::phones::Phones;
 use super::push::{self, Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
 use super::{Internal, Sketching, Staged, WhoseFolder};
@@ -473,53 +476,28 @@ pub fn keep_on(on: bool) -> anyhow::Result<()> {
     crate::settings::keep("phone", kept)
 }
 
-/// The secret a phone is paired with, made and kept the first time.
+/// The secret of the link that pairs a phone, made and kept the first
+/// time.
 ///
 /// # Errors
 ///
 /// When there is no place to keep it, or it cannot be read or kept.
 pub fn token() -> anyhow::Result<String> {
-    let file =
-        storage::path(Kept::PhoneToken).context("there is no place for the phone's secret")?;
-    token_at(&file)
+    Ok(crate::secret::kept(Kept::PhoneToken)?.told().to_owned())
 }
 
-fn token_at(file: &Path) -> anyhow::Result<String> {
-    match std::fs::read_to_string(file) {
-        Ok(token) if !token.trim().is_empty() => return Ok(token.trim().to_owned()),
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).with_context(|| format!("cannot read {}", file.display())),
-    }
-    new_token_at(file)
-}
-
-/// A new secret for a phone to pair with, kept in place of the one
-/// before, so that no phone paired with that one is let in any more,
-/// once coxd takes it up (see [`Phones::unpaired`]).
+/// Unpairs every phone where coxd keeps them, whether it serves the
+/// page or not: forgets the phones that paired, and makes the secret of
+/// the link that pairs one again, which it answers. A page that serves
+/// the phones takes both up as it is told (see [`Phones::unpaired`]), or
+/// else as it reads them again.
 ///
 /// # Errors
 ///
-/// When there is no place to keep it, or it cannot be made or kept.
+/// When there is no place to keep them, or they cannot be made or kept.
 pub fn new_token() -> anyhow::Result<String> {
-    let file =
-        storage::path(Kept::PhoneToken).context("there is no place for the phone's secret")?;
-    new_token_at(&file)
-}
-
-/// A new secret, kept in `file` in place of the one before.
-fn new_token_at(file: &Path) -> anyhow::Result<String> {
-    let mut random = [0_u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut random))
-        .context("cannot make a secret")?;
-    let token = random.iter().fold(String::new(), |mut token, byte| {
-        let _ = std::fmt::Write::write_fmt(&mut token, format_args!("{byte:02x}"));
-        token
-    });
-    storage::keep_secret(file, token.as_bytes())
-        .with_context(|| format!("cannot keep {}", file.display()))?;
-    Ok(token)
+    phones::forget_all()?;
+    Ok(crate::secret::renewed(Kept::PhoneToken)?.told().to_owned())
 }
 
 /// Where a phone opens the page, and the link that pairs it, as the
@@ -788,7 +766,7 @@ impl Serving {
                 port: mocks.port - 2,
                 tailscale: false,
             },
-            phones: Rc::new(Phones::new("secret".to_owned(), None)),
+            phones: Rc::new(Phones::holding("secret", None)),
             mocks: Some(mocks),
             tasks: Vec::new(),
         }
@@ -928,13 +906,13 @@ async fn start(
     telemetry: Telemetry,
 ) -> anyhow::Result<Serving> {
     let Config { port, tailscale } = config;
-    let token = token()?;
+    let link = crate::secret::kept(Kept::PhoneToken)?;
     let listener = listen(port).await?;
     tracing::info!(port, "coxd serves the phone");
     let pushes = Pushes::open()
         .inspect_err(|error| tracing::error!("nothing is pushed to the phones: {error:#}"))
         .ok();
-    let phones = Rc::new(Phones::new(token, pushes));
+    let phones = Rc::new(Phones::open(link, pushes));
     let mut tasks = Vec::new();
     let relayed = relay(port, &phones, tailscale, &mut tasks).await;
     let mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
@@ -1004,51 +982,6 @@ async fn relay(
         None => None,
     };
     Some(Relayed { mocks, ports })
-}
-
-/// The human's phones, as coxd holds them: the secret they are paired
-/// with, which the page and the relay let them in by, and where coxd
-/// pushes to them, unless it pushes nothing. One secret for them all, so
-/// that the human unpairs them all at once.
-pub struct Phones {
-    /// The secret, as the cookie of a paired phone holds it.
-    secret: RefCell<String>,
-    /// coxd's key and the phones it pushes to, unless it pushes nothing.
-    pushes: Option<Rc<RefCell<Pushes>>>,
-}
-
-impl Phones {
-    /// The phones paired with `secret`, pushed to as `pushes` says.
-    #[must_use]
-    pub fn new(secret: String, pushes: Option<Pushes>) -> Self {
-        Self {
-            secret: RefCell::new(secret),
-            pushes: pushes.map(|pushes| Rc::new(RefCell::new(pushes))),
-        }
-    }
-
-    /// Lets in only the phones paired with `secret` from now on, the
-    /// human having unpaired every phone, and pushes to none of them
-    /// until it asks again.
-    pub fn unpaired(&self, secret: String) {
-        *self.secret.borrow_mut() = secret;
-        if let Some(pushes) = &self.pushes {
-            pushes.borrow_mut().forget_all();
-        }
-    }
-
-    /// Whether a request with `headers` is the human's: holding the
-    /// secret in its cookie.
-    fn paired(&self, headers: &hyper::HeaderMap) -> bool {
-        let secret = self.secret.borrow();
-        headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|cookies| cookies.to_str().ok())
-            .flat_map(|cookies| cookies.split(';'))
-            .filter_map(|cookie| cookie.trim().strip_prefix(COOKIE)?.strip_prefix('='))
-            .any(|given| same(given.as_bytes(), secret.as_bytes()))
-    }
 }
 
 /// Serves the page on `listener` to the `phones`, telling the daemon, on
@@ -1955,22 +1888,24 @@ impl Page {
         answer(StatusCode::NO_CONTENT, TEXT, "")
     }
 
-    /// Pairs the phone that opened `/pair/<token>`, when it is the secret.
+    /// Pairs the phone that opened `/pair/<token>`, when the link with
+    /// `token` pairs phones: hands it a secret of its own, in a cookie it
+    /// keeps as long as it stays paired.
     fn pair(&self, token: &str) -> Response<Body> {
-        let secret = self.phones.secret.borrow();
-        if !same(token.as_bytes(), secret.as_bytes()) {
+        let Some(secret) = self.phones.pair(token) else {
             return answer(
                 StatusCode::FORBIDDEN,
                 "text/html; charset=utf-8",
                 NOT_PAIRED,
             );
-        }
+        };
         let mut response = answer(StatusCode::SEE_OTHER, TEXT, "Paired");
         let headers = response.headers_mut();
         headers.insert(header::LOCATION, HeaderValue::from_static("/"));
-        // Browsers keep a cookie 400 days at most.
         let cookie = format!(
-            "{COOKIE}={secret}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict"
+            "{COOKIE}={}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
+            secret.told(),
+            phones::PAIRED_FOR,
         );
         if let Ok(cookie) = HeaderValue::from_str(&cookie) {
             headers.insert(header::SET_COOKIE, cookie);
@@ -2414,13 +2349,6 @@ fn pasted(query: &str) -> &str {
         .trim_end_matches(['+', '/']);
     link.get(link.len().saturating_sub(64)..)
         .unwrap_or_default()
-}
-
-/// Whether `a` and `b` are the same, taking as long whatever byte they
-/// differ at, so that the time an answer takes tells nothing of the
-/// secret.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
 }
 
 /// The map the phone's Map page asks for at `path`, under [`MAP_API`]:
@@ -3073,6 +3001,9 @@ fn shows(content: &Content) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+    use std::path::Path;
+
     use super::*;
     use crate::testing::TempDir;
 
@@ -3281,9 +3212,13 @@ mod tests {
             assert_eq!(on.failed, None);
             let serving = on.serving.expect("the page is served");
             assert_eq!(serving.config, config);
+            let opens_the_link = format!(
+                "GET /pair/{} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+                token().unwrap()
+            );
             let follows = format!(
                 "GET /events HTTP/1.1\r\nHost: x\r\nCookie: cox_phone={}\r\n\r\n",
-                token().unwrap()
+                cookie_of(&ask(port, &opens_the_link, "").await)
             );
             let followed = tokio::task::spawn_local(async move { ask(port, &follows, "").await });
             while !matches!(heard.recv().await, Some(Internal::View { .. })) {}
@@ -3355,20 +3290,6 @@ mod tests {
         storage::keep_on_this_thread(None);
     }
 
-    #[test]
-    fn keeps_the_secret_it_makes() {
-        let folder = TempDir::new();
-        let file = folder.join("phone-token");
-        let secret = token_at(&file).unwrap();
-        assert_eq!(secret.len(), 64);
-        assert_eq!(token_at(&file).unwrap(), secret);
-        let mode = std::fs::metadata(&file).unwrap().permissions();
-        assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
-            0o600
-        );
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn lets_in_no_phone_paired_before_the_human_unpairs_them() {
         let folder = TempDir::new();
@@ -3384,8 +3305,13 @@ mod tests {
                 },
             })
             .unwrap();
-        let before = token_at(&file).unwrap();
-        let phones = Rc::new(Phones::new(before.clone(), Some(pushes)));
+        let before = crate::secret::kept_at(&file).unwrap();
+        let phones = Rc::new(Phones::kept_in(
+            before.clone(),
+            Some(file.clone()),
+            Some(&folder.join("phone-sessions.json")),
+            Some(pushes),
+        ));
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
             let listener = listen(0).await.unwrap();
@@ -3405,25 +3331,21 @@ mod tests {
                 )
             };
 
-            let paired = ask(port, &get("/", &before), "").await;
+            let phone =
+                cookie_of(&ask(port, &get(&format!("/pair/{}", before.told()), ""), "").await);
+            let paired = ask(port, &get("/", &phone), "").await;
             assert!(paired.starts_with("HTTP/1.1 200"), "{paired}");
 
-            let after = new_token_at(&file).unwrap();
-            assert_ne!(after, before);
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
-            phones.unpaired(after.clone());
+            let after = crate::secret::renewed_at(&file).unwrap();
+            phones.unpaired(after.told().to_owned());
 
-            let lost = ask(port, &get("/", &before), "").await;
+            let lost = ask(port, &get("/", &phone), "").await;
             assert!(lost.starts_with("HTTP/1.1 401"), "{lost}");
-            let leaked = ask(port, &get(&format!("/pair/{before}"), ""), "").await;
+            let leaked = ask(port, &get(&format!("/pair/{}", before.told()), ""), "").await;
             assert!(leaked.starts_with("HTTP/1.1 403"), "{leaked}");
-            let paired_again = ask(port, &get(&format!("/pair/{after}"), ""), "").await;
+            let paired_again = ask(port, &get(&format!("/pair/{}", after.told()), ""), "").await;
             assert!(paired_again.starts_with("HTTP/1.1 303"), "{paired_again}");
-            assert!(
-                paired_again.contains(&format!("cox_phone={after};")),
-                "{paired_again}"
-            );
-            let new = ask(port, &get("/", &after), "").await;
+            let new = ask(port, &get("/", &cookie_of(&paired_again)), "").await;
             assert!(new.starts_with("HTTP/1.1 200"), "{new}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
@@ -3439,7 +3361,7 @@ mod tests {
         let reopened =
             Pushes::open_at(&folder.join("push-key"), folder.join("pushes.json")).unwrap();
         assert!(!reopened.any());
-        for kept in ["phone-token", "pushes.json"] {
+        for kept in ["phone-token", "phone-sessions.json", "pushes.json"] {
             let mode = std::fs::metadata(folder.join(kept)).unwrap().permissions();
             assert_eq!(
                 std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
@@ -3447,6 +3369,20 @@ mod tests {
                 "{kept} is the human's alone"
             );
         }
+    }
+
+    /// The secret in the cookie that `answer`, what the page answered a
+    /// phone that opened the link, hands the phone.
+    fn cookie_of(answer: &str) -> String {
+        let (_, cookie) = answer
+            .split_once("set-cookie: cox_phone=")
+            .unwrap_or_else(|| panic!("the phone is handed a cookie: {answer}"));
+        let (secret, kept) = cookie.split_once(';').unwrap();
+        assert!(
+            kept.starts_with(" Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict"),
+            "{answer}"
+        );
+        secret.to_owned()
     }
 
     /// Serves the page to the phones paired with "secret", with nothing
@@ -3465,7 +3401,7 @@ mod tests {
         let listener = listen(0).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (internal, heard) = unbounded_channel();
-        let phones = Rc::new(Phones::new("secret".to_owned(), None));
+        let phones = Rc::new(Phones::holding("secret", None));
         tokio::task::spawn_local(serve(listener, phones, relayed, internal, telemetry));
         (port, heard)
     }
@@ -3498,7 +3434,7 @@ mod tests {
                 let listener = listen(0).await.unwrap();
                 let port = listener.local_addr().unwrap().port();
                 let (internal, mut heard) = unbounded_channel();
-                tokio::task::spawn_local(serve(listener, Rc::new(Phones::new("secret".to_owned(), None)), None, internal, Telemetry::off()));
+                tokio::task::spawn_local(serve(listener, Rc::new(Phones::holding("secret", None)), None, internal, Telemetry::off()));
 
                 let unpaired = ask(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "").await;
                 assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
@@ -3511,17 +3447,31 @@ mod tests {
                 assert!(look.starts_with("HTTP/1.1 200"), "{look}");
                 let wrong = ask(port, "GET /pair/guess HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "").await;
                 assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+                let by_a_cookie = ask(port, "GET /pair/secret HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", "").await;
+                assert!(by_a_cookie.starts_with("HTTP/1.1 403"), "{by_a_cookie}");
                 let paired = ask(
                     port,
-                    "GET /pair/secret HTTP/1.1\r\nHost: x\r\n\r\n",
+                    "GET /pair/the-link HTTP/1.1\r\nHost: x\r\n\r\n",
                     "Paired",
                 )
                 .await;
                 assert!(paired.starts_with("HTTP/1.1 303"), "{paired}");
-                assert!(
-                    paired.contains("set-cookie: cox_phone=secret; Path=/;"),
-                    "{paired}"
-                );
+                let handed = cookie_of(&paired);
+                assert_eq!(handed.len(), 64, "a secret of the phone's own: {paired}");
+                let with_it = ask(
+                    port,
+                    format!("GET / HTTP/1.1\r\nHost: x\r\nCookie: cox_phone={handed}\r\nConnection: close\r\n\r\n"),
+                    "",
+                )
+                .await;
+                assert!(with_it.starts_with("HTTP/1.1 200"), "{with_it}");
+                let with_the_link = ask(
+                    port,
+                    "GET / HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=the-link\r\nConnection: close\r\n\r\n",
+                    "",
+                )
+                .await;
+                assert!(with_the_link.starts_with("HTTP/1.1 401"), "{with_the_link}");
                 let page = ask(
                     port,
                     "GET / HTTP/1.1\r\nHost: x\r\nCookie: a=b; cox_phone=secret\r\nConnection: close\r\n\r\n",
@@ -4195,7 +4145,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -4327,7 +4277,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -4591,7 +4541,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -4791,7 +4741,7 @@ mod tests {
             let (internal, heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -4931,7 +4881,7 @@ mod tests {
             let (internal, heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -5089,7 +5039,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -5184,7 +5134,7 @@ mod tests {
             let (internal, _heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -5687,7 +5637,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -6081,7 +6031,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -6132,7 +6082,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), None)),
+                Rc::new(Phones::holding("secret", None)),
                 None,
                 internal,
                 Telemetry::off(),
@@ -6234,7 +6184,7 @@ mod tests {
             let (internal, mut heard) = unbounded_channel();
             tokio::task::spawn_local(serve(
                 listener,
-                Rc::new(Phones::new("secret".to_owned(), Some(pushes))),
+                Rc::new(Phones::holding("secret", Some(pushes))),
                 None,
                 internal,
                 Telemetry::off(),
@@ -6637,12 +6587,5 @@ mod tests {
             .await
             .expect("the page answers in time");
         storage::keep_on_this_thread(None);
-    }
-
-    #[test]
-    fn tells_the_secret_only_whole() {
-        assert!(same(b"abc", b"abc"));
-        assert!(!same(b"abc", b"abd"));
-        assert!(!same(b"abc", b"ab"));
     }
 }

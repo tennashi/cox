@@ -316,7 +316,7 @@ fn signing_identity(sh: &Shell) -> String {
 /// What Cox needs of the CEF distribution on Linux when it runs: CEF and
 /// the libraries it loads, and its resources. Not CEF's `libvulkan.so.1`,
 /// which `cox` must not find (see `crates/cox/build.rs`), nor its sandbox,
-/// which Cox runs without.
+/// which Cox runs without there (see `NO_SANDBOX` in `cox-browser`).
 const CEF_ON_LINUX: &[&str] = &[
     "libcef.so",
     "libEGL.so",

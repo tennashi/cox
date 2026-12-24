@@ -614,7 +614,7 @@ mod tests {
         ports.want(Wanting::Stage(PathBuf::from("/app")), BTreeSet::from([at]));
         tokio::task::spawn_local(serve(
             listener,
-            Relay::new(Rc::new(Phones::new("secret".to_owned(), None)), 7421, ports),
+            Relay::new(Rc::new(Phones::holding("secret", None)), 7421, ports),
         ));
         (at, relay, seen)
     }

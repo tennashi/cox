@@ -39,23 +39,28 @@ const TMP: &str = "/tmp";
 /// The MCP server that gives the agent the stage, through the chat's
 /// door on `door`, a port of coxd's that stays while the agent runs and
 /// leads to the relay of the window that runs now, for a chat working in
-/// `cwd`. It runs with the `npx` found on `path`, a value of `PATH`, or
-/// is `None` when there is none.
+/// `cwd`. It names the stage's secret in the address it connects to,
+/// which the door and the relay let it in by (see
+/// [`crate::secret::stage`]). It runs with the `npx` found on `path`, a
+/// value of `PATH`, or is `None` when there is none, or no secret.
 #[must_use]
 pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
     let Some(npx) = find("npx", path) else {
         tracing::warn!("no npx on PATH, so the agent gets no tools for the stage");
         return None;
     };
+    let secret = crate::secret::stage()
+        .inspect_err(|error| tracing::error!("the agent gets no tools for the stage: {error:#}"))
+        .ok()?;
     Some(McpServer {
         name: STAGE.to_owned(),
         command: npx,
         args: vec![
             "-y".to_owned(),
             DEVTOOLS_MCP.to_owned(),
-            // The relay takes any path; this one is the browser's own.
+            // The browser's own path, then the secret.
             "--wsEndpoint".to_owned(),
-            format!("ws://127.0.0.1:{door}/devtools/browser"),
+            format!("ws://127.0.0.1:{door}/devtools/browser/{}", secret.told()),
             // Both send data to Google unless turned off: usage statistics,
             // and the page's URL to look up field data for performance
             // traces. That is the human's call, not Cox's.
@@ -139,9 +144,14 @@ mod tests {
             std::env::join_paths([bin.join("missing"), notes.to_path_buf(), bin.to_path_buf()])
                 .unwrap();
 
+        let data = TempDir::new();
+        crate::storage::keep_on_this_thread(Some(data.to_path_buf()));
+
         let server = stage(4321, Path::new("/work/app"), &path);
 
         let server = server.expect("npx is on the path");
+        let secret = crate::secret::stage().unwrap();
+        crate::storage::keep_on_this_thread(None);
         assert_eq!(server.name, "stage");
         assert_eq!(server.command, bin.join("npx"));
         assert_eq!(
@@ -149,7 +159,7 @@ mod tests {
             [
                 DEVTOOLS_MCP,
                 "--wsEndpoint",
-                "ws://127.0.0.1:4321/devtools/browser"
+                &format!("ws://127.0.0.1:4321/devtools/browser/{}", secret.told())
             ]
         );
         // The chat's folder and /tmp, where the agent keeps its scratch.

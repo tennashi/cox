@@ -129,7 +129,9 @@ const NOT_LOGGED: &str = "…";
 /// `line`, a message Cox sends the agent, as the log holds it: itself,
 /// but for a request that hands the agent its MCP servers, where the
 /// value of each variable of a server's environment, as an API key the
-/// human wrote in `mcp.json`, is left out. The names stay.
+/// human wrote in `mcp.json`, is left out, and the path of each address
+/// among a server's arguments, as the secret the stage's tools connect
+/// with. The names, and where each address leads, stay.
 fn logged(line: &str) -> std::borrow::Cow<'_, str> {
     use serde_json::Value;
     let whole = std::borrow::Cow::Borrowed(line);
@@ -153,8 +155,23 @@ fn logged(line: &str) -> std::borrow::Cow<'_, str> {
                 *value = Value::String(NOT_LOGGED.to_owned());
             }
         }
+        let args = server.get_mut("args").and_then(Value::as_array_mut);
+        for arg in args.into_iter().flatten() {
+            if let Some(shown) = arg.as_str().and_then(without_path) {
+                *arg = Value::String(shown);
+            }
+        }
     }
     message.to_string().into()
+}
+
+/// `arg` without the path and the query of the address in it, as
+/// `ws://127.0.0.1:4000/…`, or `None` when it holds no address with
+/// either.
+fn without_path(arg: &str) -> Option<String> {
+    let (scheme, rest) = arg.split_once("://")?;
+    let host = rest.find(['/', '?']).map(|end| &rest[..end])?;
+    (rest.len() > host.len() + 1).then(|| format!("{scheme}://{host}/{NOT_LOGGED}"))
 }
 
 /// An MCP server the agent starts for the session, to use its tools. The
@@ -1979,11 +1996,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_a_servers_environment_sets_is_not_logged() {
+    fn what_a_servers_environment_sets_and_where_in_an_address_it_connects_is_not_logged() {
         let server = AcpMcpServer::from(McpServer {
             name: "github".to_owned(),
             command: "/bin/npx".into(),
-            args: vec!["-y".to_owned()],
+            args: vec![
+                "-y".to_owned(),
+                "--wsEndpoint".to_owned(),
+                "ws://127.0.0.1:4000/devtools/browser/st4ge".to_owned(),
+                "--url=https://mcp.example/?key=qu3ry".to_owned(),
+                "http://127.0.0.1:9/".to_owned(),
+            ],
             env: vec![("GITHUB_TOKEN".to_owned(), "ghp_s3cret".to_owned())],
         });
         for method in HANDS_SERVERS {
@@ -1998,6 +2021,15 @@ mod tests {
 
             assert!(!said.contains("ghp_s3cret"), "{said}");
             assert!(said.contains("GITHUB_TOKEN"), "{said}");
+            assert!(!said.contains("st4ge") && !said.contains("qu3ry"), "{said}");
+            for kept in [
+                "--wsEndpoint",
+                "ws://127.0.0.1:4000/…",
+                "--url=https://mcp.example/…",
+                "http://127.0.0.1:9/\"",
+            ] {
+                assert!(said.contains(kept), "{kept}: {said}");
+            }
             assert!(
                 said.contains("/bin/npx") && said.contains("/work"),
                 "{said}"

@@ -19,15 +19,24 @@
 //!    [`super::wire::FromDaemon::Prepare`], and keeps until the window
 //!    leaves ([`WindowRelays`]).
 //! 3. The door passes on what the two say, byte for byte: it reads
-//!    nothing of it.
+//!    nothing of it but the first line.
 //!
 //! With no window, or none that has a relay, the connection ends at once,
 //! and the tools try again on their next call.
+//!
+//! The door is a port of `127.0.0.1`, which anything on the machine
+//! reaches, so it lets in only what names the stage's secret, as the
+//! tools do, in the address they ask for first (see
+//! [`crate::secret::stage`]). Anything else is refused before the daemon
+//! or the window hears of it.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::net::Ipv4Addr;
 
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -35,6 +44,17 @@ use tokio::task::JoinSet;
 
 use super::Internal;
 use super::chat::{Task, spawn};
+use crate::secret::Secret;
+
+/// How long the first line of what connects may be, the address it asks
+/// for with the secret in it: the tools' is about a hundred bytes.
+const FIRST_LINE_AT_MOST: usize = 1024;
+
+/// How long the door waits for that line.
+const FIRST_LINE_WITHIN: Duration = Duration::from_secs(10);
+
+/// What the door answers what does not name the secret.
+const REFUSED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 /// A chat's door, open until `serving` is dropped, which ends what
 /// passes through it too.
@@ -48,8 +68,14 @@ impl Door {
     /// asks the daemon, on `internal`, for the relay of the window that
     /// runs now, and is passed on to it. A relay that refuses is told to
     /// the daemon and asked for afresh, once. With none, the connection
-    /// ends at once.
+    /// ends at once. A connection that does not name the stage's secret
+    /// is refused.
+    ///
+    /// # Errors
+    ///
+    /// When the secret cannot be had, or no port is free.
     pub fn open(key: u64, internal: UnboundedSender<Internal>) -> std::io::Result<Self> {
+        let secret = crate::secret::stage().map_err(std::io::Error::other)?;
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let listener = TcpListener::from_std(listener)?;
@@ -60,7 +86,7 @@ impl Door {
                 tokio::select! {
                     accepted = listener.accept() => match accepted {
                         Ok((agent, _)) => {
-                            passing.spawn_local(pass(key, agent, internal.clone()));
+                            passing.spawn_local(pass(key, agent, secret.clone(), internal.clone()));
                         }
                         Err(error) => {
                             tracing::warn!("a connection to a chat's stage did not come: {error}");
@@ -74,10 +100,14 @@ impl Door {
     }
 }
 
-/// Passes what `agent`, a connection through the door of the chat `key`,
-/// and the relay of the window that runs now say on to each other, until
-/// either ends.
-async fn pass(key: u64, mut agent: TcpStream, internal: UnboundedSender<Internal>) {
+/// Passes what `agent`, a connection through the door of the chat `key`
+/// that names `secret`, and the relay of the window that runs now say on
+/// to each other, until either ends.
+async fn pass(key: u64, mut agent: TcpStream, secret: Secret, internal: UnboundedSender<Internal>) {
+    let Some(said) = let_in(&mut agent, &secret).await else {
+        let _ = agent.write_all(REFUSED).await;
+        return;
+    };
     let Some(port) = relay(key, None, &internal).await else {
         return;
     };
@@ -93,7 +123,42 @@ async fn pass(key: u64, mut agent: TcpStream, internal: UnboundedSender<Internal
         };
         relay
     };
+    if relay.write_all(&said).await.is_err() {
+        return;
+    }
     let _ = tokio::io::copy_bidirectional(&mut agent, &mut relay).await;
+}
+
+/// What `agent` said so far, to pass on, once its first line, as `GET
+/// /devtools/browser/<secret> HTTP/1.1`, names `secret`; or `None` for a
+/// line that names another or none, that is too long, or that does not
+/// come in time.
+async fn let_in(agent: &mut (impl AsyncRead + Unpin), secret: &Secret) -> Option<Vec<u8>> {
+    let mut said = Vec::new();
+    let line = tokio::time::timeout(FIRST_LINE_WITHIN, async {
+        loop {
+            if let Some(end) = said.windows(2).position(|pair| pair == b"\r\n") {
+                return Some(end);
+            }
+            if said.len() >= FIRST_LINE_AT_MOST {
+                return None;
+            }
+            let mut chunk = [0; 512];
+            let read = agent.read(&mut chunk).await.ok()?;
+            if read == 0 {
+                return None;
+            }
+            said.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .ok()
+    .flatten()?;
+    let mut words = std::str::from_utf8(&said[..line]).ok()?.split(' ');
+    let (Some("GET"), Some(address)) = (words.next(), words.next()) else {
+        return None;
+    };
+    secret.ends(address).then_some(said)
 }
 
 async fn connect(port: u16) -> std::io::Result<TcpStream> {
@@ -199,6 +264,39 @@ impl WindowRelays {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the door makes of `said`, all that something that connected
+    /// says before it hangs up, when the secret is "open".
+    async fn let_in_saying(said: &[u8]) -> Option<Vec<u8>> {
+        let (mut door, mut agent) = tokio::io::duplex(4096);
+        agent.write_all(said).await.unwrap();
+        drop(agent);
+        let_in(&mut door, &Secret::kept("open").unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn the_door_lets_in_only_what_names_the_secret_and_passes_on_all_it_said() {
+        let asked = b"GET /devtools/browser/open HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n";
+        assert_eq!(let_in_saying(asked).await.as_deref(), Some(&asked[..]));
+
+        for refused in [
+            &b"GET /devtools/browser HTTP/1.1\r\nHost: x\r\n\r\n"[..],
+            b"GET /devtools/browser/shut HTTP/1.1\r\n\r\n",
+            b"GET /json/version HTTP/1.1\r\nReferer: /open\r\n\r\n",
+            b"POST /devtools/browser/open HTTP/1.1\r\n\r\n",
+            b"GET /devtools/browser/open",
+            b"",
+        ] {
+            assert_eq!(
+                let_in_saying(refused).await,
+                None,
+                "{}",
+                String::from_utf8_lossy(refused)
+            );
+        }
+        let long = [b"GET /".to_vec(), vec![b'a'; 2 * FIRST_LINE_AT_MOST]].concat();
+        assert_eq!(let_in_saying(&long).await, None);
+    }
 
     /// Asks `relays` for the relay of the chat `key`, as `id`, and
     /// answers whether the window is to be asked, and where the answer

@@ -17,6 +17,8 @@
 //!   [`folder`] says when a folder is taken.
 //! - [`address`] decodes an address's escapes, and [`quit`] is how a
 //!   signal, or anything else that cannot quit right away, asks Cox to.
+//! - [`secret`] is a secret Cox makes, which whoever holds it is let in
+//!   by.
 
 pub mod address;
 pub mod diff;
@@ -27,6 +29,7 @@ pub mod list;
 pub mod moved;
 pub mod peer;
 pub mod quit;
+pub mod secret;
 pub mod settings;
 pub mod store;
 pub mod tabs;

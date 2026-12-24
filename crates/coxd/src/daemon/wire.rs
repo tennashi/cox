@@ -562,7 +562,7 @@ pub const VERSION: Version = Version {
 /// What a window and coxd say to each other besides the types that go
 /// between them: one more makes [`Version::protocol`] another, as when a
 /// message comes to mean something else.
-pub const REVISION: u32 = 1;
+pub const REVISION: u32 = 2;
 
 /// What it takes to run a build in place of the one that runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

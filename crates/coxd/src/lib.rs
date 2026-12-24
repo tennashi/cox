@@ -63,6 +63,8 @@
 //! - [`storage`] says where this Cox keeps what lasts across its runs,
 //!   [`scratch`] what it keeps only while it runs, and [`trash`] where
 //!   what the human takes away goes.
+//! - [`secret`] is the secrets Cox keeps there, which a phone and the
+//!   agents' browser tools are let in by.
 //! - [`login`] takes in the login shell's environment, for a Cox the
 //!   system opened, as from the Finder.
 //! - [`logs`] is what Cox says of itself as it runs.
@@ -99,6 +101,7 @@ mod refs;
 pub mod repositories;
 pub mod schedule;
 pub mod scratch;
+pub mod secret;
 pub mod settings;
 mod shelf;
 pub mod socket;
