@@ -22,7 +22,7 @@ use cox_editor::{files, fuzzy};
 use cox_git::changes;
 use gpui::{
     AnyElement, App, Context, Corner, Entity, Focusable, FontWeight, ScrollHandle, Subscription,
-    Task, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    Task, Window, anchored, div, point, prelude::*, px, rgb,
 };
 
 use super::ChatView;
@@ -587,13 +587,13 @@ impl ChatView {
                 .child(tip.max_w(px(TIP_WIDTH)))
                 .into_any_element(),
         };
-        deferred(tip).with_priority(2).into_any_element()
+        self.over.lay(tip, 2)
     }
 
     /// The list over the input of `rows`, the files that fit, the row
     /// chosen marked.
     fn render_files_list(&self, rows: Vec<AnyElement>) -> AnyElement {
-        deferred(
+        self.over.lay(
             div()
                 .id("completions")
                 .debug_selector(|| "completions".to_owned())
@@ -617,9 +617,8 @@ impl ChatView {
                         .flex_col()
                         .children(rows),
                 ),
+            2,
         )
-        .with_priority(2)
-        .into_any_element()
     }
 }
 

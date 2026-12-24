@@ -2698,3 +2698,45 @@ async fn the_state_tells_the_queue(cx: &mut TestAppContext) {
     );
     assert!(told.contains(&open), "{told}");
 }
+
+#[gpui::test]
+async fn the_command_the_human_writes_in_the_float_is_offered_over_its_input(
+    cx: &mut TestAppContext,
+) {
+    let (_agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    cx.simulate_input("/");
+
+    let float = at(cx, &workspace, "float");
+    let offered = at(cx, &workspace, "completions");
+    assert!(float.intersects(&offered), "{offered:?} is over {float:?}");
+    click(cx, &workspace, "completions");
+    let line = thread.read_with(cx, |view, cx| view.input().read(cx).text().to_owned());
+    assert_eq!(line, format!("/{} ", fake_agent::COMMAND));
+}
+
+#[gpui::test]
+async fn the_files_the_human_points_to_in_the_float_are_listed_over_its_input(
+    cx: &mut TestAppContext,
+) {
+    let (agents, workspace, cx) = open(cx);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("hello Cox");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+    let folder = agents.borrow()[1].cwd().expect("the thread has a folder");
+    std::fs::write(folder.join("notes.md"), "# Notes\n").unwrap();
+
+    cx.simulate_input("@notes");
+
+    settle_until(cx, |cx| cx.debug_bounds("completions").is_some()).await;
+    let float = at(cx, &workspace, "float");
+    let listed = at(cx, &workspace, "completions");
+    assert!(float.intersects(&listed), "{listed:?} is over {float:?}");
+}

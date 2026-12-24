@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 
 use gpui::{
     AnchoredPositionMode, AnyElement, Context, ElementId, Focusable as _, FontWeight,
-    MouseDownEvent, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
+    MouseDownEvent, anchored, div, point, prelude::*, px, rgb, rgba,
 };
 
 use cox_core::settings::{Choice, Setting};
@@ -72,23 +72,10 @@ impl Menu {
     }
 }
 
-/// How the list under the pill comes to lie over what is drawn after the
-/// pill.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Over {
-    /// Drawn after the window's parts.
-    Deferred,
-    /// Drawn where the pill is, by one that draws the pill last: what is
-    /// itself drawn after the window's parts, as the standing thread's
-    /// float, can defer nothing more.
-    InPlace,
-}
-
 impl ChatView {
     /// The pill of the agent and the settings of the session, with the
-    /// list under it while it is open, laid as `over` says, when there is
-    /// anything to show.
-    pub fn render_settings(&self, over: Over, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// list under it while it is open, when there is anything to show.
+    pub fn render_settings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.agent_setting();
         let settings = self.conversation.settings();
         if agent.is_none() && settings.is_empty() {
@@ -182,10 +169,7 @@ impl ChatView {
                     .position(point(px(0.), px(PILL_HEIGHT + 4.)))
                     .snap_to_window()
                     .child(list);
-                match over {
-                    Over::Deferred => deferred(list).with_priority(2).into_any_element(),
-                    Over::InPlace => list.into_any_element(),
-                }
+                self.over.lay(list, 2)
             }));
         Some(
             div()

@@ -514,6 +514,7 @@ impl Float {
             view.set_lay_region(lay_region);
             // The wakes that found nothing are the ruler's to show.
             view.set_look(Look::Bubbles);
+            view.set_over(Over::InPlace);
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
@@ -1012,7 +1013,7 @@ impl Float {
         let settings = self
             .view
             .as_ref()
-            .and_then(|view| view.update(cx, |view, cx| view.render_settings(Over::InPlace, cx)));
+            .and_then(|view| view.update(cx, |view, cx| view.render_settings(cx)));
         let corner = div()
             .id("float-corner")
             .debug_selector(|| "float-corner".to_owned())
