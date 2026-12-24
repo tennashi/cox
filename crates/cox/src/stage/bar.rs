@@ -262,7 +262,7 @@ impl Stage {
             .children(
                 self.menu
                     .as_ref()
-                    .map(|menu| Self::render_menu(menu, &self.cwd, cx)),
+                    .map(|menu| Self::render_menu(menu, self.folder_for_new(), cx)),
             )
             .children(self.render_tab_menu(cx))
     }
@@ -372,7 +372,7 @@ impl Stage {
             move |stage, input, Submitted, window, cx| {
                 let line = input.read(cx).text().to_owned();
                 stage.close_menu(cx);
-                let typed = typed(&line, &stage.cwd);
+                let typed = typed(&line, stage.folder_for_new());
                 stage.open_typed(typed, &searched, Follow::NewTab, window, cx);
             },
         );
@@ -399,7 +399,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = typed(line, &self.cwd);
+        let typed = typed(line, self.folder_for_new());
         self.open_typed(typed, &coxd::settings::search(), follow, window, cx);
     }
 

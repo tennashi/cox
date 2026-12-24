@@ -92,7 +92,8 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (TabContent, Subscription, Subscription) {
-        let shown = cx.new(|cx| T::open(&self.cwd, path, text, lines, cx));
+        let cwd = self.folder_for_new().to_owned();
+        let shown = cx.new(|cx| T::open(&cwd, path, text, lines, cx));
         let changes = cx.observe(&shown, |stage, _, cx| stage.changed(cx));
         let opens = cx.subscribe_in(
             &shown,
@@ -174,9 +175,9 @@ impl Stage {
 
     /// Opens `url`, a link the human clicked: on the tab that shows it
     /// already, or a new one. A link to a file is from where the chat
-    /// works.
+    /// shown works.
     pub fn open(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.cwd.clone();
+        let cwd = self.folder_for_new().to_owned();
         self.open_from(url, &cwd, window, cx);
     }
 
@@ -251,9 +252,19 @@ impl Stage {
     }
 
     /// Opens the tab of a file not chosen yet, with the tree of the
-    /// project's files beside it, unfolded, to choose one there.
+    /// project's files beside it, unfolded, to choose one there: in the
+    /// worktree the chat shown works in, if it works in one.
     pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         tree::fold(false, cx);
+        let works = self.folder_for_new().to_owned();
+        if works != self.cwd
+            && let Some((project, directory)) = coxd::worktrees::project_of(&works)
+            && project == self.cwd
+        {
+            let directory = directory.to_owned();
+            self.files
+                .update(cx, |files, cx| files.show_checkout(directory, works, cx));
+        }
         self.push_files(true, cx);
         self.focus_shown(window, cx);
     }

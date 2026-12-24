@@ -42,6 +42,7 @@ impl Workspace {
             return;
         };
         let cwd = self.stage_folder_of(chat);
+        let works = self.cwd_of(chat);
         if !self.folders.contains_key(&cwd) {
             self.new_stage(cwd.clone(), tabs, window, cx);
         }
@@ -58,6 +59,7 @@ impl Workspace {
                 let stage = stage?;
                 let (tools, from_tools) = tokio::sync::mpsc::unbounded_channel();
                 stage.update(cx, |stage, cx| {
+                    stage.set_works(key, works.clone());
                     stage.work(key, None, Some(from_tools), window, cx);
                     if shown_key == Some(key) {
                         stage.showing(key, cx);
@@ -73,8 +75,22 @@ impl Workspace {
     }
 
     /// Gives each chat whose stage is not the one it is on now that one,
-    /// as a chat that goes on in a sketch.
+    /// as a chat that goes on in a sketch, and tells each stage where its
+    /// chats work now: as Cox took away the worktree a chat works in, its
+    /// project's folder, and as Cox made it again, the worktree.
     pub(super) fn restage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let works: Vec<(gpui::Entity<Stage>, u64, PathBuf)> = self
+            .staged
+            .iter()
+            .filter_map(|(key, staged)| {
+                let (shown, _) = self.folders.get(&staged.folder)?;
+                let stage = shown.view.clone().downcast::<Stage>().ok()?;
+                Some((stage, *key, self.cwd_of(self.chat(*key)?)))
+            })
+            .collect();
+        for (stage, key, works) in works {
+            stage.update(cx, |stage, _| stage.set_works(key, works));
+        }
         let moved: Vec<u64> = self
             .staged
             .iter()

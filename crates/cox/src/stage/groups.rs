@@ -6,7 +6,8 @@
 //! The column beside the stage lists the groups in an order that no
 //! chat shown changes (see [`rows`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use super::acting::Acting;
 use super::tab::Kind;
@@ -78,6 +79,24 @@ pub(super) fn owner_of_new(acting: Acting, shown: Option<u64>, kind: Kind) -> Op
     }
 }
 
+/// The folder that what opens now is of, as the terminal the human
+/// starts runs there, and a path they type is from there: where the chat
+/// whose agent acts works, or else the chat `shown`, as `works` has the
+/// folder of each chat of the stage, a worktree for one that works in
+/// one; or else `stage`, the stage's own folder, as with no chat shown.
+pub(super) fn folder_for_new<'a>(
+    acting: Acting,
+    shown: Option<u64>,
+    works: &'a HashMap<u64, PathBuf>,
+    stage: &'a Path,
+) -> &'a Path {
+    acting
+        .chat()
+        .or(shown)
+        .and_then(|chat| works.get(&chat))
+        .map_or(stage, PathBuf::as_path)
+}
+
 /// What tells whose agent uses a tab, by what the tab shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Used {
@@ -128,7 +147,12 @@ pub(super) fn released(owners: &[Option<u64>], chat: u64) -> Released {
 
 #[cfg(test)]
 mod tests {
-    use super::{Group, Released, Row, Used, listed, owner_of_new, released, rows, user_of};
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        Group, Released, Row, Used, folder_for_new, listed, owner_of_new, released, rows, user_of,
+    };
     use crate::stage::acting::Acting;
     use crate::stage::tab::Kind;
 
@@ -170,6 +194,23 @@ mod tests {
         for shown in [None, Some(7)] {
             assert_eq!(owner_of_new(Acting::Human, shown, Kind::Shared), None);
         }
+    }
+
+    #[test]
+    fn what_the_human_opens_is_of_where_the_chat_shown_works() {
+        let stage = Path::new("/shop");
+        let worktree = PathBuf::from("/shop/worktrees/app/fix");
+        let works = HashMap::from([(7, worktree.clone()), (9, stage.to_owned())]);
+        let folder = |acting, shown| folder_for_new(acting, shown, &works, stage);
+
+        assert_eq!(folder(Acting::Human, Some(7)), worktree, "its worktree");
+        assert_eq!(folder(Acting::Human, Some(9)), stage);
+        assert_eq!(folder(Acting::Human, None), stage, "no chat shown");
+        assert_eq!(folder(Acting::Human, Some(8)), stage, "not told yet");
+        // What an agent opens is of where its own chat works, whichever
+        // chat is shown.
+        assert_eq!(folder(Acting::Shows(7), Some(9)), worktree);
+        assert_eq!(folder(Acting::Drives(9), Some(7)), stage);
     }
 
     #[test]

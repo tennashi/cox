@@ -116,7 +116,7 @@ mod typed;
 pub mod windows;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cox_core::list::List;
 use cox_core::tabs::{KeptTab, KeptTabs, TabId, TabIds};
@@ -229,8 +229,12 @@ const TITLE_LENGTH: usize = 40;
 
 pub struct Stage {
     cef: Cef,
-    /// Where its chats work, which its terminals start in.
+    /// The folder it is of: its project's, or where a chat works apart
+    /// from one, which the views of the project show.
     cwd: PathBuf,
+    /// Where each of its chats works, by the chat's key: a worktree, for
+    /// a chat that works in one (see [`Self::folder_for_new`]).
+    works: HashMap<u64, PathBuf>,
     /// The tabs, and which is shown. There is always one once the stage
     /// has started: closing the last tab is refused.
     tabs: List<Tab>,
@@ -346,6 +350,7 @@ impl Stage {
             strip: column::Strip::default(),
             column: crate::vim::picker::Picker::new(cx),
             cwd,
+            works: HashMap::new(),
             tabs: List::new(),
             ids: TabIds::default(),
             reopening: None,
@@ -394,6 +399,21 @@ impl Stage {
                 .push(Self::hear_tools(chat, from_tools, window, cx));
         }
         self.changed(cx);
+    }
+
+    /// The chat `chat` works in `folder` from now on, of the stage's
+    /// chats: its project's folder, or a worktree of it.
+    pub fn set_works(&mut self, chat: u64, folder: PathBuf) {
+        self.works.insert(chat, folder);
+    }
+
+    /// The folder that what opens now is of: where the chat whose agent
+    /// acts works, or else the chat shown, or else the stage's own (see
+    /// [`groups::folder_for_new`]). A terminal the human starts runs
+    /// there, a path they type and a link of the conversation are from
+    /// there, and a file opened is served its language from there.
+    fn folder_for_new(&self) -> &Path {
+        groups::folder_for_new(self.acting, self.showing, &self.works, &self.cwd)
     }
 
     /// Keeps the tabs with `keep` from now on, as they change.
@@ -671,7 +691,7 @@ impl Stage {
             };
             playground.clone()
         } else {
-            let playground = cx.new(|cx| Playground::new(snippet, &self.cwd, cx));
+            let playground = cx.new(|cx| Playground::new(snippet, self.folder_for_new(), cx));
             let changes = cx.observe(&playground, |stage, _, cx| stage.changed(cx));
             self.push(
                 TabContent::Playground(playground.clone()),
@@ -719,7 +739,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Terminal>> {
-        let running = match Running::start(program, &self.cwd) {
+        let running = match Running::start(program, self.folder_for_new()) {
             Ok(running) => running,
             Err(error) => {
                 tracing::error!("cannot start a terminal: {error}");
