@@ -107,6 +107,12 @@ impl Playground {
         }
     }
 
+    /// The folder its code runs from.
+    #[must_use]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
     /// Whether the playground opened with `snippet`.
     #[must_use]
     pub fn opened_with(&self, snippet: &Snippet) -> bool {

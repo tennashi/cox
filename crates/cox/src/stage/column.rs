@@ -22,18 +22,24 @@ use gpui::{
 
 use super::groups::{Group, Row};
 use super::owners::ShowChat;
-use super::tab::{Tab, TabContent};
+use super::tab::{Place, Tab, TabContent};
 use super::{Stage, TITLE_LENGTH};
+use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::widths;
-use coxd::theme::{BORDER, BUTTON_HOVER, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color};
+use coxd::theme::{
+    BORDER, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color,
+};
 
 /// How tall a tab's row is, and how round.
 const ROW_HEIGHT: f32 = 28.;
 const ROW_RADIUS: f32 = 8.;
+
+/// The most of a tab's row that its branch takes.
+const CHIP_WIDTH: f32 = 76.;
 
 /// How tall the heading of a group is.
 const HEADING_HEIGHT: f32 = 22.;
@@ -250,6 +256,20 @@ impl Stage {
             .collect()
     }
 
+    /// What tells which checkout `tab` is in, when something needs to: the
+    /// branch a file read from Git is of, or the branch of the checkout
+    /// that holds its file, or the folder its program runs in (see
+    /// [`crate::checkouts`]).
+    pub(super) fn chip_of(&self, tab: &Tab, cx: &App) -> Option<Chip> {
+        match tab.content.place(cx)? {
+            Place::On(on) => Some(Chip {
+                label: on.branch.into(),
+                root: on.repository,
+            }),
+            Place::At(path) => crate::checkouts::chip_at(&path, &self.cwd, cx),
+        }
+    }
+
     /// What heads `group`: "Project", or a dot of the chat's color and
     /// its name, a click on which shows the chat; folded, a line between
     /// the groups, and nothing above the project's.
@@ -312,7 +332,10 @@ impl Stage {
     /// site's for a page, its title, and, while a chat's agent is at work on it, its icon in the
     /// chat's color and a ring of it, which names the chat where the mouse
     /// rests, and, where the mouse rests or for the tab shown, the button
-    /// that closes it, unless it is the last; folded, its icon alone.
+    /// that closes it, unless it is the last; folded, its icon alone. A
+    /// file, a terminal or a playground in a worktree, on a branch read
+    /// from Git, or in a checkout of a directory that has another, is
+    /// marked with its branch (see [`Stage::chip_of`]).
     fn render_row(
         &self,
         index: usize,
@@ -325,6 +348,7 @@ impl Stage {
         let title: String = title.chars().take(TITLE_LENGTH).collect();
         let shown = self.tabs.shown_index() == Some(index);
         let worker = self.at_work_on(tab);
+        let chip = self.chip_of(tab, cx);
         let group: SharedString = format!("tab-row-{number}").into();
         let row = div()
             .id(("tab", number))
@@ -353,7 +377,11 @@ impl Stage {
             )
             .child(render_glyph(tab, worker, shown, cx));
         if folded {
-            return row.w(px(32.)).justify_center().tooltip(tip(title));
+            let said = match &chip {
+                Some(chip) => format!("{title} · {}", chip.label),
+                None => title,
+            };
+            return row.w(px(32.)).justify_center().tooltip(tip(said));
         }
         row.pl(px(8.))
             .pr(px(4.))
@@ -365,6 +393,21 @@ impl Stage {
                     .overflow_hidden()
                     .child(ellipsis(title)),
             )
+            .when_some(chip, |row, chip| {
+                row.child(
+                    div()
+                        .id(("tab-branch", number))
+                        .debug_selector(move || format!("tab-{number}-branch"))
+                        .flex_shrink_0()
+                        .max_w(px(CHIP_WIDTH))
+                        .overflow_hidden()
+                        .font_family(CODE_FONT)
+                        .text_size(px(10.5))
+                        .text_color(rgb(FAINT))
+                        .tooltip(tip(chip.tip()))
+                        .child(ellipsis(chip.label)),
+                )
+            })
             .when_some(worker, |row, chat| {
                 row.child(
                     div()

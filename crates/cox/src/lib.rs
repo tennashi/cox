@@ -41,6 +41,7 @@
 pub mod app;
 pub mod busy;
 pub mod chat;
+pub mod checkouts;
 pub mod float;
 pub mod hang;
 pub mod inspect;

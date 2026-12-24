@@ -26,7 +26,7 @@ mod keys;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -198,6 +198,12 @@ impl Terminal {
     #[must_use]
     pub fn program(&self) -> &Program {
         &self.program
+    }
+
+    /// The folder its program started in.
+    #[must_use]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
     }
 
     /// How the program ended, once it did.

@@ -600,9 +600,10 @@ impl Stage {
 }
 
 /// Counts the files that changed in the project of `cx`'s stage, looks
-/// which of the pages of [`OWN`] it has files of, and counts the chats
-/// of the folder that wait for the human, now and then, while the stage
-/// is open, for the bar to show "Changes" only in a Git repository, or a
+/// which of the pages of [`OWN`] it has files of, reads the checkouts of
+/// its directories, which tell the branch of a tab (see
+/// [`crate::checkouts`]), and counts the chats of the folder that wait
+/// for the human, now and then, while the stage is open, for the bar to show "Changes" only in a Git repository, or a
 /// project with one among its directories (see
 /// [`coxd::repositories::of`]), with the count of the files of all of
 /// them, each in the checkout its tab of what changed shows (see
@@ -621,9 +622,11 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                 break;
             };
             if let Some((cwd, seen)) = open {
-                let (changed, owned, waiting) = cx
+                let project = cwd.clone();
+                let (changed, owned, waiting, checkouts) = cx
                     .background_executor()
                     .spawn(async move {
+                        let checkouts = crate::checkouts::read(&cwd);
                         let owned = owned(&cwd);
                         let waiting = super::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
@@ -641,10 +644,14 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                             &compared,
                         )
                         .ok();
-                        (changed, owned, waiting)
+                        (changed, owned, waiting, checkouts)
                     })
                     .await;
                 let counted = this.update(cx, |stage, cx| {
+                    // The list of chats tells a chat's branch from them too.
+                    if crate::checkouts::keep(&project, checkouts, cx) {
+                        cx.refresh_windows();
+                    }
                     let had = (stage.changed, &stage.owned, stage.waiting);
                     if had != (changed, &owned, waiting) {
                         stage.changed = changed;
