@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use cox_core::address::percent_encoded;
 use cox_core::store::ChatId;
 use cox_core::tabs::{Lines, OnBranch};
-use gpui::{Context, EventEmitter, Focusable as _, Subscription, Window, prelude::*};
+use gpui::{App, Context, EventEmitter, Focusable as _, Subscription, Window, prelude::*};
 
 use crate::stage::Stage;
 use crate::stage::changes::{self, Changes, CompareWith, ShowTurn};
@@ -378,14 +378,34 @@ impl Stage {
     }
 
     /// Shows what changed in the files of the repositories of `folder`, an
-    /// absolute path (see [`coxd::repositories::of`]): on its tab,
-    /// or a new one, with the keyboard in it.
+    /// absolute path (see [`coxd::repositories::of`]): on its tab, or a
+    /// new one, with the keyboard in it; or, for a worktree of one of the
+    /// project's directories, on the project's view of what changed, in
+    /// that checkout, when it is asked for in the human's sight (see
+    /// [`ChangesAt`]).
     pub(super) fn show_changes(
         &mut self,
         folder: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match ChangesAt::of(folder, &self.cwd, self.in_sight()) {
+            ChangesAt::Tab(folder) => self.show_changes_tab(folder, window, cx),
+            ChangesAt::Checkout { directory, folder } => {
+                let project = self.cwd.clone();
+                self.show_changes_tab(project.clone(), window, cx);
+                if let Some(changes) = self.changes_of(&project, cx) {
+                    changes.update(cx, |changes, cx| {
+                        changes.show_checkout(Some(directory), folder, cx);
+                    });
+                }
+            }
+        }
+    }
+
+    /// Shows the tab of what changed in `folder`, or a new one, with the
+    /// keyboard in it.
+    fn show_changes_tab(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let showing = self.tabs.iter().position(|tab| match &tab.content {
             TabContent::Changes(changes) => changes.read(cx).folder() == folder,
             _ => false,
@@ -398,9 +418,19 @@ impl Stage {
         }
     }
 
+    /// What the tab of what changed in `folder` shows, if there is one.
+    fn changes_of(&self, folder: &Path, cx: &App) -> Option<gpui::Entity<Changes>> {
+        self.tabs.iter().find_map(|tab| match &tab.content {
+            TabContent::Changes(changes) if changes.read(cx).folder() == folder => {
+                Some(changes.clone())
+            }
+            _ => None,
+        })
+    }
+
     /// Shows what the commit `id` changed, of the repository `name` of
-    /// `folder` (see [`coxd::repositories::of`]), on the tab of what
-    /// changed in `folder`, or a new one.
+    /// `folder` (see [`coxd::repositories::of`]), where what changed in
+    /// `folder` shows (see [`Self::show_changes`]).
     pub fn show_commit(
         &mut self,
         folder: &Path,
@@ -409,14 +439,13 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (shown_in, name) = match ChangesAt::of(folder.to_owned(), &self.cwd, self.in_sight()) {
+            ChangesAt::Tab(folder) => (folder, name),
+            // The worktree's repository is the project's directory there.
+            ChangesAt::Checkout { directory, .. } => (self.cwd.clone(), Some(directory)),
+        };
         self.show_changes(folder.to_owned(), window, cx);
-        let shown = self.tabs.iter().find_map(|tab| match &tab.content {
-            TabContent::Changes(changes) if changes.read(cx).folder() == folder => {
-                Some(changes.clone())
-            }
-            _ => None,
-        });
-        if let Some(changes) = shown {
+        if let Some(changes) = self.changes_of(&shown_in, cx) {
             changes.update(cx, |changes, cx| changes.show_commit(name, id, cx));
         }
     }
@@ -681,6 +710,36 @@ impl Stage {
     }
 }
 
+/// Where what changed in a folder shows on a stage.
+#[derive(Debug, PartialEq, Eq)]
+enum ChangesAt {
+    /// On the tab of what changed in this folder: the project's view,
+    /// for the stage's own folder.
+    Tab(PathBuf),
+    /// On the project's view, in the checkout at `folder` of the
+    /// project's directory `directory`, which its chooser shows chosen.
+    Checkout { directory: String, folder: PathBuf },
+}
+
+impl ChangesAt {
+    /// Where what changed in `folder` shows on the stage of `stage`,
+    /// asked for in the human's sight or not. A worktree Cox made of one
+    /// of the project's directories shows on the project's view, so that
+    /// the human finds every checkout's changes in one place; but not
+    /// when an agent asks out of their sight, which changes nothing of
+    /// what they look at, and gets a tab of its own, as any other folder
+    /// does, a sketch's too.
+    fn of(folder: PathBuf, stage: &Path, in_sight: bool) -> Self {
+        match coxd::worktrees::project_of(&folder) {
+            Some((project, directory)) if in_sight && project == stage => Self::Checkout {
+                directory: directory.to_owned(),
+                folder,
+            },
+            _ => Self::Tab(folder),
+        }
+    }
+}
+
 /// The file a link to `path` is to, from `from`, where the link is: `~`
 /// stands for `home`, when there is one.
 fn linked(path: &str, from: &Path, home: Option<&Path>) -> PathBuf {
@@ -718,7 +777,36 @@ mod tests {
 
     use cox_core::tabs::Lines;
 
-    use super::{FileTab, contract_url, linked, map_fragment, map_url, page_linked, trace_url};
+    use super::{
+        ChangesAt, FileTab, contract_url, linked, map_fragment, map_url, page_linked, trace_url,
+    };
+
+    #[test]
+    fn what_changed_in_a_worktree_shows_on_the_project_s_view_in_that_checkout() {
+        let stage = Path::new("/shop");
+        let worktree = Path::new("/shop/worktrees/app/fix");
+        assert_eq!(
+            ChangesAt::of(worktree.to_owned(), stage, true),
+            ChangesAt::Checkout {
+                directory: "app".to_owned(),
+                folder: worktree.to_owned()
+            }
+        );
+        // An agent out of the human's sight changes nothing they look at.
+        assert_eq!(
+            ChangesAt::of(worktree.to_owned(), stage, false),
+            ChangesAt::Tab(worktree.to_owned())
+        );
+        // The project's own folder, a sketch's, and another project's
+        // worktree each have their own tab.
+        for folder in ["/shop", "/sketches/scratch-1", "/other/worktrees/app/fix"] {
+            assert_eq!(
+                ChangesAt::of(folder.into(), stage, true),
+                ChangesAt::Tab(folder.into()),
+                "{folder}"
+            );
+        }
+    }
 
     #[test]
     fn the_map_page_is_opened_at_a_map_by_its_name() {

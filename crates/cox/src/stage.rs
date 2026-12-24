@@ -567,11 +567,12 @@ impl Stage {
         self.changed
     }
 
-    /// Shows what changed in the stage's folder, as "Changes" on its bar
-    /// does.
+    /// Shows what changed where the chat shown works: on the view
+    /// "Changes" on the bar shows, in the checkout the chat works in, if
+    /// it works in a worktree (see [`Self::show_changes`]).
     pub fn show_folder_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.cwd.clone();
-        self.show_changes(cwd, window, cx);
+        let works = self.folder_for_new().to_owned();
+        self.show_changes(works, window, cx);
     }
 
     /// The chat `chat` is shown, of those that work on the stage: the
