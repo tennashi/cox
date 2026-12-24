@@ -127,53 +127,55 @@ does not say, so read the places it tells before you trust or dismiss one.\n\
 the map gives it.\n\
 Change the vocabulary as you move the code it claims.";
 
-/// The prompt that has the agent make a map with the human, as the
-/// agent's client offers it, as a slash command; its text is
-/// [`workflow::MAP_MAKE`], with `{name}` and `{drivers}` for its
-/// arguments.
+/// How the files of a C4 map are written, as the agent is told it when
+/// it is to make one: `.ael/`, which `ael` reads, and `.cox/`, which
+/// holds what Cox adds, by the schemas of the package `kcl/cox`.
+pub(super) const C4_FORMAT: &str = include_str!("map/c4.md");
+
+/// The prompt that has the agent make the C4 map of a repository with
+/// the human, as the agent's client offers it, as a slash command; its
+/// text is [`workflow::MAP_MAKE`], with `{around}` for its argument.
 pub(super) const MAKE_MAP: &str = "make_map";
-const MAP_NAMED: &str = "map";
-const ANY_DRIVERS: &str = "for us to settle together";
+const TO_SETTLE: &str = "for us to settle together";
 
 /// The prompt `make_map`, as `prompts/list` lists it.
 pub(super) fn prompt() -> Value {
     json!({
         "name": MAKE_MAP,
-        "title": "Make a map of the project",
-        "description": "Has the agent survey the project, settle with you who starts it \
-            working, write a map's vocabulary, and work its drift down with you.",
+        "title": "Make the C4 map of the repository",
+        "description": "Has the agent survey the repository, settle with you the system, who \
+            uses it and what is around it, write its containers in `.ael/` and `.cox/`, and \
+            fix what the map finds wrong.",
         "arguments": [
             {
-                "name": "name",
-                "description": "The map's name, its file in `maps` without `.json`; `map` \
-                    when not given.",
-            },
-            {
-                "name": "drivers",
-                "description": "Who and what starts the project working, as you know it \
-                    already, as \"people using it, people building it, the nightly job\"; \
-                    settled with you when not given.",
+                "name": "around",
+                "description": "Who uses the system and what is around it, as you know it \
+                    already, as \"store staff, customers, the card network\"; settled with \
+                    you when not given.",
             },
         ],
     })
 }
 
 /// The prompt `make_map`, as `prompts/get` answers it, with its
-/// `arguments` filled in, and the form of a vocabulary after it.
+/// `arguments` filled in, and how the files of a C4 map are written
+/// after it.
 pub(super) fn make_map(arguments: &Value) -> Result<Value, String> {
     make_map_in(Some(crate::settings::workflow().as_path()), arguments)
 }
 
 /// As [`make_map`], with the human's workflow in `workflow`.
 pub(super) fn make_map_in(workflow: Option<&Path>, arguments: &Value) -> Result<Value, String> {
-    let name = super::argument(arguments, "name", MAP_NAMED)?;
-    let drivers = super::argument(arguments, "drivers", ANY_DRIVERS)?;
-    let text = workflow::MAP_MAKE.say_in(workflow, &[("name", name), ("drivers", drivers)]);
+    let around = super::argument(arguments, "around", TO_SETTLE)?;
+    let text = workflow::MAP_MAKE.say_in(workflow, &[("around", around)]);
     Ok(json!({
-        "description": format!("Make the map `{name}` of the project"),
+        "description": "Make the C4 map of the repository",
         "messages": [{
             "role": "user",
-            "content": { "type": "text", "text": format!("{text}\n\n{MAP_FORMAT}") },
+            "content": {
+                "type": "text",
+                "text": format!("{}\n\n{}", text.trim_end(), C4_FORMAT.trim_end()),
+            },
         }],
     }))
 }
@@ -502,6 +504,7 @@ fn told_at(
         states_told(map, told)
     );
     let _ = write!(text, "{}", drift(map, told, &file.to_string(), &shown));
+    let _ = write!(text, "{}", unused(&told.problems));
     let at: Vec<String> = viewed
         .and_then(|(_, driver)| driver)
         .map(str::to_owned)
@@ -1351,6 +1354,24 @@ fn unread(which: &str, file: &str, declared: bool, problems: &[String]) -> Strin
     )
 }
 
+/// What Cox left out of a map it drew all the same, as the agent is told
+/// it: what `.cox/` says of an entity `.ael/` has none of, or says twice.
+fn unused(problems: &[String]) -> String {
+    if problems.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "\nWhat Cox left out of the map, of what the repository says for it beside `.ael/`, \
+         {}: fix each where it is said, and show the map again.",
+        problems.len()
+    );
+    for problem in problems.iter().take(DRIFT_TOLD) {
+        let _ = write!(text, "\n- {problem}");
+    }
+    and_more(&mut text, problems.len(), DRIFT_TOLD, "problem");
+    text
+}
+
 /// What an agent is told of a map an AEL repository declares, in place
 /// of the vocabulary's format.
 const DECLARED: &str = "The map is drawn from the repository's AEL specification: its \
@@ -1368,28 +1389,32 @@ fn drift(map: &Generated, told: &Told, file: &str, shown: &BTreeSet<&str>) -> St
         map.drift.iter().partition(|drift| drift.agreed.is_some());
     open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
     if open.is_empty() && agreed.is_empty() {
-        return if told.state == State::Ready {
-            "\nNo drift: the vocabulary and the code agree.".to_owned()
-        } else {
+        return if told.state != State::Ready {
             String::new()
+        } else if file.ends_with(crate::ael::AEL) {
+            format!("\n`ael check` found nothing wrong with the specification, {file}.")
+        } else {
+            "\nNo drift: the vocabulary and the code agree.".to_owned()
         };
     }
     let mut text = String::new();
-    if !open.is_empty() && file.ends_with(crate::ael::AEL) {
-        let _ = write!(
-            text,
-            "\nWhat `ael check` found of the specification, {file}, {}: talk each through with \
-             the human, then fix the specification or change the code.",
-            open.len()
-        );
-    } else if !open.is_empty() {
-        let _ = write!(
-            text,
-            "\nDrift, where the vocabulary, {file}, and the code disagree, {}: talk each through \
-             with the human, then fix the vocabulary, change the code, or agree to leave it, as \
-             {{\"id\", \"why\"}} in the vocabulary's `agreed`.",
-            open.len()
-        );
+    if !open.is_empty() {
+        if file.ends_with(crate::ael::AEL) {
+            let _ = write!(
+                text,
+                "\nWhat `ael check` found of the specification, {file}, {}: talk each through \
+                 with the human, then fix the specification or change the code.",
+                open.len()
+            );
+        } else {
+            let _ = write!(
+                text,
+                "\nDrift, where the vocabulary, {file}, and the code disagree, {}: talk each \
+                 through with the human, then fix the vocabulary, change the code, or agree to \
+                 leave it, as {{\"id\", \"why\"}} in the vocabulary's `agreed`.",
+                open.len()
+            );
+        }
         for drift in open.iter().take(DRIFT_TOLD) {
             let _ = write!(text, "\n- `{}`: {}", drift.id, drift.text);
             let sites: Vec<String> = drift

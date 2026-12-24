@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cox_editor::map::Named;
 use cox_editor::map::generate::generate;
-use cox_editor::map::generated::{Drift, DriftKind, Use, Write, Writer};
+use cox_editor::map::generated::{Drift, DriftKind, Site, Use, Write, Writer};
 use cox_editor::map::vocabulary::Vocabulary;
 use cox_editor::scip::Index;
 use prost::Message as _;
@@ -698,6 +698,73 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
     }
 }
 
+/// `told` as the map an AEL repository declares, of which `ael check`
+/// found `found`.
+fn declared(mut told: Told, found: Vec<Drift>) -> Told {
+    told.file = Some(Path::new(ROOT).join(crate::ael::AEL));
+    let mut map = (**told.map.as_ref().unwrap()).clone();
+    map.drift = found;
+    told.map = Some(std::sync::Arc::new(map));
+    told
+}
+
+#[tokio::test]
+async fn what_ael_check_found_of_a_declared_map_is_told_one_by_one() {
+    let unowned = Drift {
+        id: "spec:bind/unowned-file:".to_owned(),
+        kind: DriftKind::Spec,
+        nodes: Vec::new(),
+        text: "bind/unowned-file (error): source file `lib/b.ts` has no component ownership \
+               glob"
+            .to_owned(),
+        count: None,
+        at: vec![Site {
+            file: "lib/b.ts".to_owned(),
+            line: 1,
+            within: String::new(),
+        }],
+        agreed: None,
+    };
+    let (answered, _) = shown(json!({}), declared(told(&[]), vec![unowned])).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\nWhat `ael check` found of the specification, .ael, 1: talk each through with \
+             the human, then fix the specification or change the code.\n\
+             - `spec:bind/unowned-file:`: bind/unowned-file (error): source file `lib/b.ts` \
+             has no component ownership glob; at lib/b.ts:1"
+        ),
+        "{answered}"
+    );
+}
+
+#[tokio::test]
+async fn a_declared_map_is_told_with_what_cox_left_out_of_it() {
+    let mut told = declared(told(&[]), Vec::new());
+    told.problems = vec![
+        "the C4Role of `ghost` names `component.ghost` as its target, and `.ael/` has no such \
+         component"
+            .to_owned(),
+    ];
+    let (answered, _) = shown(json!({}), told).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("\n`ael check` found nothing wrong with the specification, .ael."),
+        "{answered}"
+    );
+    assert!(
+        answered.ends_with(
+            "\nWhat Cox left out of the map, of what the repository says for it beside \
+             `.ael/`, 1: fix each where it is said, and show the map again.\n\
+             - the C4Role of `ghost` names `component.ghost` as its target, and `.ael/` has no \
+             such component"
+        ),
+        "{answered}"
+    );
+}
+
 /// The text of the prompt `make_map` with `arguments`, with the human's
 /// workflow in `workflow`.
 fn make_map_says(workflow: Option<&Path>, arguments: &serde_json::Value) -> String {
@@ -709,71 +776,85 @@ fn make_map_says(workflow: Option<&Path>, arguments: &serde_json::Value) -> Stri
 }
 
 #[test]
-fn the_map_prompt_is_filled_with_its_arguments_or_their_defaults() {
+fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
     let given = make_map_says(
         None,
-        &json!({ "name": "shop", "drivers": "buyers, and the nightly job" }),
+        &json!({ "around": "store staff, and the card network" }),
     );
     assert!(
         given.starts_with(
-            "Make the map `shop` of this project with me. What starts the project \
-             working: buyers, and the nightly job."
+            "Make the C4 map of this repository with me. Who uses the system and what is \
+             around it, as I know it already: store staff, and the card network."
         ),
         "{given}"
     );
-    assert!(
-        given.contains("call `show_map` with the map `shop`"),
-        "{given}"
-    );
-    assert!(
-        !given.contains("{name}") && !given.contains("{drivers}"),
-        "{given}"
-    );
-    // It has the agent settle who starts the project before any box,
-    // and check what each sets working with the human.
-    let settles = given.find("Settle the drivers with me").unwrap();
-    assert!(settles < given.find("Split the project into boxes").unwrap());
-    assert!(
-        given.contains("Check each driver's slice with me"),
-        "{given}"
-    );
-    assert!(given.ends_with(MAP_FORMAT), "the format");
+    assert!(!given.contains("{around}"), "{given}");
+    // It has the agent sort the repository and settle what is around
+    // the system before it writes a component, and check the map
+    // against what each depth holds last.
+    let sorts = given.find("Sort the repository").unwrap();
+    let settles = given
+        .find("Settle the system and what is around it")
+        .unwrap();
+    let writes = given.find("Write the components in `.ael/`").unwrap();
+    let checks = given
+        .find("Check the map against what each depth holds")
+        .unwrap();
+    assert!(sorts < settles && settles < writes && writes < checks);
+    assert!(given.ends_with(C4_FORMAT.trim_end()), "the format");
+    assert!(!given.contains(MAP_FORMAT), "a vocabulary's format");
 
     let defaulted = make_map_says(None, &json!({}));
     assert!(
         defaulted.starts_with(
-            "Make the map `map` of this project with me. What starts the project \
-             working: for us to settle together."
+            "Make the C4 map of this repository with me. Who uses the system and what is \
+             around it, as I know it already: for us to settle together."
         ),
         "{defaulted}"
     );
+    assert_eq!(make_map_says(None, &json!({ "around": " " })), defaulted);
     assert_eq!(
-        make_map_says(None, &json!({ "name": "", "drivers": " " })),
-        defaulted
+        make_map_in(None, &json!({ "around": 3 })).unwrap_err(),
+        "around is to be a string"
     );
-    assert_eq!(
-        make_map_in(None, &json!({ "drivers": 3 })).unwrap_err(),
-        "drivers is to be a string"
+}
+
+#[test]
+fn the_format_of_a_c4_map_names_the_package_cox_by_the_version_it_has() {
+    let module = include_str!("../../../../../../../kcl/cox/kcl.mod");
+    let version = module
+        .lines()
+        .find_map(|line| line.strip_prefix("version = "))
+        .unwrap()
+        .trim_matches('"');
+    let depends = format!(
+        "cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v{version}\", \
+         version = \"{version}\" }}"
+    );
+    assert!(C4_FORMAT.contains(&depends), "{depends}");
+    assert!(
+        C4_FORMAT.contains(&format!("git_tag = \"kcl-cox-v{version}\"")),
+        "the lock"
     );
 }
 
 #[test]
 fn the_map_prompt_is_the_humans_once_they_keep_one_with_the_format_still_after_it() {
     let workflow = crate::testing::TempDir::new();
-    let arguments = json!({ "name": "shop", "drivers": "buyers" });
+    let arguments = json!({ "around": "buyers" });
     let own = make_map_says(Some(workflow.path()), &arguments);
     assert_eq!(own, make_map_says(None, &arguments));
 
     std::fs::create_dir_all(workflow.path().join("map")).unwrap();
     std::fs::write(
         workflow.path().join("map/make.md"),
-        "Draw `{name}` for {drivers}.\n",
+        "Draw the system for {around}.\n",
     )
     .unwrap();
 
     assert_eq!(
         make_map_says(Some(workflow.path()), &arguments),
-        format!("Draw `shop` for buyers.\n\n{MAP_FORMAT}")
+        format!("Draw the system for buyers.\n\n{}", C4_FORMAT.trim_end())
     );
 
     std::fs::remove_file(workflow.path().join("map/make.md")).unwrap();

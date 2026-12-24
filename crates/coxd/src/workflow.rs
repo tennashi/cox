@@ -135,9 +135,10 @@ pub const SUBAGENT_SKETCH: Text = Text {
 };
 
 /// What the prompt `make_map` has an agent do, as the agent's client
-/// offers it, as a slash command: make the map `{name}` with the human,
-/// with what starts the project working as `{drivers}`. The form of a
-/// map's vocabulary follows it, whoever wrote the text.
+/// offers it, as a slash command: make the C4 map of the repository with
+/// the human, with who uses the system and what is around it as
+/// `{around}`. How the files of such a map are written follows it,
+/// whoever wrote the text.
 pub const MAP_MAKE: Text = Text {
     name: "map/make.md",
     own: include_str!("workflow/map/make.md"),
