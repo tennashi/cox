@@ -37,6 +37,7 @@ pub mod guests;
 mod habits;
 mod launcher;
 pub mod main;
+mod making;
 mod mirrors;
 pub mod phone;
 pub mod process;
@@ -81,7 +82,7 @@ use crate::agents::{Agents, Known};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
 use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
-use crate::chat::sketch::{self, Sketch};
+use crate::chat::sketch::Sketch;
 use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
@@ -93,6 +94,7 @@ use crate::trigger::By;
 use crate::workflow;
 use crate::worktrees;
 use chat::{Again, Chat, Sent, Task, spawn};
+use making::{AskedBy, Child, Folder, Making, Opens};
 use resolve::Reopens;
 use standing::Standing;
 use wire::{
@@ -481,6 +483,12 @@ pub enum Internal {
         removed: Vec<crate::worktrees::Removed>,
         discarded: Vec<tidy::Discarded>,
     },
+    /// The folder `id`, which a chat waits for to open, is made, where
+    /// `made` says, or is not, with why (see [`making`]).
+    Made {
+        id: u64,
+        made: Result<PathBuf, String>,
+    },
     /// What happened in the chats was gathered for long enough, for the
     /// standing thread to be woken on it (see [`standing::Gathered`]).
     ChatsGathered,
@@ -552,6 +560,7 @@ named! {
     Pulled { .. } => "pulled",
     Listed { .. } => "listed",
     Tidied { .. } => "tidied",
+    Made { .. } => "made",
     Mcp { .. } => "mcp",
 }
 
@@ -565,6 +574,21 @@ const FROM_MACHINE: &str = "machine";
 /// How many of the project's other chats a chat's agent is told of, at
 /// most, the last the list shows.
 const CHATS_TOLD: usize = 20;
+
+/// What a chat an agent opens on this machine is to be, ready to open once
+/// its folder is there (see [`Daemon::ready_here`]).
+struct Ready {
+    /// The project it opens in, by its place in the projects.
+    project: usize,
+    /// How it is set up, but for the folder that is yet to be made.
+    setup: Setup,
+    /// What it is not given of the setup asked for it.
+    withheld: Withheld,
+    /// The agent it talks to, unless that is its opener's.
+    agent: Option<Known>,
+    /// The folder to make for it, unless it works in one that is there.
+    folder: Option<Folder>,
+}
 
 /// A project: a folder the human opened, whose chats work there.
 struct Project {
@@ -1128,6 +1152,9 @@ pub struct Daemon {
     /// Whether coxd looks which worktrees it may take away (see
     /// [`tidy`]).
     tidying: tidy::Tidying,
+    /// The chats that wait for the folder Cox makes for each, by the
+    /// folder's number (see [`making`]).
+    making: HashMap<u64, Making>,
     /// The maps of the projects, drawn from the indexes of their code,
     /// unless Cox has nowhere to keep those.
     maps: Option<crate::map::Maps>,
@@ -1341,6 +1368,7 @@ impl Daemon {
             unkept: None,
             listing: pulls::Listing::default(),
             tidying: tidy::Tidying::default(),
+            making: HashMap::new(),
             maps: crate::map::Maps::of_this_cox()
                 .inspect_err(|error| tracing::error!("no map can be drawn: {error:#}"))
                 .ok(),
@@ -2603,13 +2631,9 @@ impl Daemon {
                 }
             }
             ToDaemon::StartSketch { key, sketch, what } => {
-                match self.start_sketch(key, sketch, None, &what) {
-                    Ok((sketch, _)) => self.reveals.push(sketch),
-                    Err(why) => {
-                        if let Some(chat) = self.chat(key) {
-                            chat.note(format!("The sketch cannot start: {why}"));
-                        }
-                    }
+                // Asked for again as nothing shows yet, it is the same one.
+                if !self.makes_sketch_for_human(key) {
+                    self.start_sketch(key, sketch, None, what, AskedBy::Human);
                 }
             }
             ToDaemon::Set { key, id, value } => {
@@ -3710,6 +3734,7 @@ impl Daemon {
             Internal::Pulled { pull, read } => self.pulled(&pull, read, Instant::now()),
             Internal::Listed { project, read } => self.listed(project, read, Instant::now()),
             Internal::Tidied { removed, discarded } => self.tidied(removed, discarded),
+            Internal::Made { id, made } => self.made(id, made),
             Internal::Mcp { rows } => self.tell(FromDaemon::Mcp(rows)),
         }
     }
@@ -4412,13 +4437,13 @@ impl Daemon {
                 what,
                 show,
                 answer,
-            } => {
-                let opened = self.start_sketch(key, sketch, directory.as_deref(), &what);
-                if show && let Ok((sketch, _)) = &opened {
-                    self.reveals.push(*sketch);
-                }
-                answer.send(opened.map(|(_, opened)| opened)).ok();
-            }
+            } => self.start_sketch(
+                key,
+                sketch,
+                directory,
+                what,
+                AskedBy::Agent { show, answer },
+            ),
             ChatRequest::ShowMedia {
                 shown,
                 from,
@@ -4541,19 +4566,34 @@ impl Daemon {
                     }
                     within @ Within::Here { .. } => {
                         let asked = stock::Asked::here(setup.sketch, &within, *brief);
-                        let opened = self.open_chat(
-                            key,
-                            &text,
+                        let ready = match self.ready_here(key, setup, agent.as_deref(), within) {
+                            Ok(ready) => ready,
+                            Err(why) => {
+                                self.child_opened(key, asked, answer, Err(why));
+                                return;
+                            }
+                        };
+                        let child = Child {
+                            text,
                             title,
-                            setup,
-                            agent.as_deref(),
-                            model.as_deref(),
+                            agent: ready.agent,
+                            model: model.map(String::from),
                             goal,
-                            within,
-                        );
-                        let number = opened.as_ref().ok().map(|opened| opened.number);
-                        self.subagent_asked(key, asked, number);
-                        answer.send(opened).ok();
+                            withheld: ready.withheld,
+                            asked,
+                            answer,
+                        };
+                        let (project, setup) = (ready.project, ready.setup);
+                        match ready.folder {
+                            Some(folder) => self.make(Making {
+                                opener: key,
+                                project,
+                                setup,
+                                folder,
+                                opens: Opens::Child(Box::new(child)),
+                            }),
+                            None => self.open_child(key, project, setup, child, None),
+                        }
                     }
                 }
             }
@@ -5264,39 +5304,33 @@ impl Daemon {
         self.tell(message);
     }
 
-    /// Opens a chat under the chat `key`, in its project, or, for the
+    /// What a chat that the agent of the chat `key` opens under it, on
+    /// this machine, is to be. It opens in the chat's project, or, for the
     /// standing thread, in the one `within` names (see
-    /// [`Self::opens_in`]), set up as
-    /// `setup` says, kept to what the chat `key` may do (see
-    /// [`Setup::opened_by`]), which works until `goal` is met if given,
-    /// and gets `text` as its first line, and answers how it goes by. A
-    /// sketch, as the setup's `sketch` makes it, works in a folder of its
-    /// own; any other chat works where the chat that opened it does, or
-    /// in the folder of the project the standing thread named. It talks
-    /// to the agent `agent` names, or the settings do (see
-    /// [`Self::subagent_agent`]). Its
-    /// agent runs with `model` as far as its session offers it, and it
-    /// goes by `title`, if given, as it would by its first line, until its
-    /// agent titles it. Where it works, `within` says: a sketch of the
-    /// project of one of its directories, or a worktree Cox makes for it,
-    /// marked as its own.
-    #[expect(clippy::too_many_arguments, reason = "what a chat opens with")]
-    fn open_chat(
-        &mut self,
+    /// [`Self::opens_in`]), set up as `setup` says, kept to what the chat
+    /// `key` may do (see [`Setup::opened_by`]). A sketch, as the setup's
+    /// `sketch` makes it, works in a folder of its own; any other chat
+    /// works where the chat that opened it does, or in the folder of the
+    /// project the standing thread named. It talks to the agent `agent`
+    /// names, or the settings do (see [`Self::subagent_agent`]). Where it
+    /// works, `within` says: a sketch of the project of one of its
+    /// directories, or a worktree Cox makes for it.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot open, with why.
+    fn ready_here(
+        &self,
         key: u64,
-        text: &str,
-        title: Option<String>,
         setup: Setup,
         agent: Option<&str>,
-        model: Option<&str>,
-        goal: Option<Goal>,
         within: Within,
-    ) -> Result<OpenedChat, String> {
+    ) -> Result<Ready, String> {
         let agent = self.subagent_agent(agent)?;
         let Within::Here {
             project,
             directory,
-            worktree: asked_worktree,
+            worktree,
         } = within
         else {
             return Err("a chat on another machine opens there".to_owned());
@@ -5305,22 +5339,19 @@ impl Daemon {
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (mut setup, withheld) = setup.opened_by(slot.setup.as_ref());
         // The folder of a sketch the opener works in is of its own project.
-        let folder = slot
+        let works = slot
             .setup
             .as_ref()
             .filter(|_| slot.project == project)
             .and_then(|setup| setup.folder.clone());
         let project_folder = self.projects[project].folder.clone();
-        let mut worktree = None;
-        setup.folder = match (setup.sketch, asked_worktree) {
+        let folder = match (setup.sketch, worktree) {
             (Some(_), Some(_)) => {
                 return Err("a subagent works in a sketch or in a worktree, not both".to_owned());
             }
             (Some(sketch), None) => {
-                let from = folder.unwrap_or_else(|| project_folder.clone());
-                let made = make_sketch(sketch, &from, directory.as_deref())?;
-                setup.policy = sketch::allow(setup.policy, &made, &workflow::sketch().allow);
-                Some(made)
+                let from = works.unwrap_or(project_folder);
+                Some(Folder::sketch(sketch, from, directory)?)
             }
             (None, Some(asked)) => {
                 if project == 0 {
@@ -5330,31 +5361,91 @@ impl Daemon {
                             .to_owned(),
                     );
                 }
-                let made = worktrees::make(&project_folder, &asked, None)?;
-                worktree = Some(made.clone());
-                Some(made)
+                Some(Folder::Worktree {
+                    project: project_folder,
+                    asked,
+                })
             }
-            (None, None) => folder,
+            (None, None) => {
+                setup.folder = works;
+                None
+            }
         };
-        let (child, mut opened) =
-            self.open_under(key, project, text, setup, agent.as_ref(), model, goal)?;
-        if let Some(slot) = self.slot_mut(child) {
-            slot.whose = Whose::ran(key, slot.setup.as_ref());
-        }
-        if let Some(made) = &worktree
-            && let Err(error) = worktrees::claim(made, opened.number)
-        {
-            tracing::error!("the worktree is not marked as the chat's: {error}");
-        }
-        let store = Rc::clone(&self.store);
-        if let Some(title) = title
-            && let Some(slot) = self.slot_mut(child)
-        {
-            let title: String = title.chars().take(NAME_LENGTH).collect();
-            slot.name_as(&title, Named::FirstLine, &store);
-            opened.name = title;
-        }
-        Ok(OpenedChat { withheld, ..opened })
+        Ok(Ready {
+            project,
+            setup,
+            withheld,
+            agent,
+            folder,
+        })
+    }
+
+    /// Opens the chat `child` under the chat `key`, in the project at
+    /// `project`, set up as `setup`, once the folder it works in is there,
+    /// marked as its own when it is the `worktree` Cox made for it, and
+    /// tells the agent that asked for it how it goes by, or why it did not
+    /// open.
+    fn open_child(
+        &mut self,
+        key: u64,
+        project: usize,
+        setup: Setup,
+        child: Child,
+        worktree: Option<&Path>,
+    ) {
+        let Child {
+            text,
+            title,
+            agent,
+            model,
+            goal,
+            withheld,
+            asked,
+            answer,
+        } = child;
+        let opened = self.open_under(
+            key,
+            project,
+            &text,
+            setup,
+            agent.as_ref(),
+            model.as_deref(),
+            goal,
+        );
+        let opened = opened.map(|(child, mut opened)| {
+            if let Some(slot) = self.slot_mut(child) {
+                slot.whose = Whose::ran(key, slot.setup.as_ref());
+            }
+            if let Some(made) = worktree
+                && let Err(error) = worktrees::claim(made, opened.number)
+            {
+                tracing::error!("the worktree is not marked as the chat's: {error}");
+            }
+            let store = Rc::clone(&self.store);
+            if let Some(title) = title
+                && let Some(slot) = self.slot_mut(child)
+            {
+                let title: String = title.chars().take(NAME_LENGTH).collect();
+                slot.name_as(&title, Named::FirstLine, &store);
+                opened.name = title;
+            }
+            OpenedChat { withheld, ..opened }
+        });
+        self.child_opened(key, asked, answer, opened);
+    }
+
+    /// Tells the agent of the chat `key`, on `answer`, how the chat it
+    /// asked for as `asked` says opened, or why it did not.
+    fn child_opened(
+        &mut self,
+        key: u64,
+        asked: stock::Asked,
+        answer: oneshot::Sender<Result<OpenedChat, String>>,
+        opened: Result<OpenedChat, String>,
+    ) {
+        let number = opened.as_ref().ok().map(|opened| opened.number);
+        self.subagent_asked(key, asked, number);
+        answer.send(opened).ok();
     }
 
     /// The agent a chat that an agent opens for a subagent talks to: the
@@ -6008,18 +6099,6 @@ fn agent_of(agents: &Agents, kept: Option<ChatId>, store: &Store) -> String {
             .flatten()
     });
     agents.of(chosen.as_deref()).id
-}
-
-/// Makes the folder of a sketch that starts from `sketch`, of the folder
-/// `from`, or of its project's directory `directory`, and answers it.
-fn make_sketch(sketch: Sketch, from: &Path, directory: Option<&str>) -> Result<PathBuf, String> {
-    let sketches =
-        storage::path(storage::Kept::Sketches).ok_or("Cox cannot tell where to keep sketches")?;
-    let from = match sketch {
-        Sketch::Project => sketch::source(from, directory)?,
-        Sketch::Empty => from.to_owned(),
-    };
-    sketch::make(sketch, &from, &sketches)
 }
 
 /// Whether a chat set up as `setup` works in the project, and not in a

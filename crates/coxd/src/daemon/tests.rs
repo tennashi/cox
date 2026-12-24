@@ -11,10 +11,12 @@ use super::chat::GOES_ON_QUIET;
 use super::wire::Version;
 use super::*;
 use crate::agent::mcp::{Gives, Relayed};
+use crate::chat::sketch;
 use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
 
 mod habits;
+mod making;
 mod serving;
 mod subagent_agent;
 mod talk;
@@ -1124,6 +1126,43 @@ async fn pump(daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>) {
     daemon.settle();
 }
 
+/// Has the daemon hear its events until each folder it makes for a chat
+/// is made or is not, and settle.
+async fn made(daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>) {
+    tokio::time::timeout(crate::testing::waits::GIVEN_UP, async {
+        while !daemon.making.is_empty() {
+            match heard.recv().await {
+                Some(event) => daemon.hear(event),
+                None => panic!("the daemon's events ended"),
+            }
+        }
+    })
+    .await
+    .expect("Cox made the folders");
+    pump(daemon, heard).await;
+}
+
+/// Has the agent of the chat `key` ask for a sketch beside it that starts
+/// from `sketch`; answers where it hears how the sketch opened.
+fn asks_for_sketch(
+    daemon: &mut Daemon,
+    key: u64,
+    sketch: Sketch,
+) -> oneshot::Receiver<Result<OpenedChat, String>> {
+    let (answer, opened) = oneshot::channel();
+    daemon.asked(
+        key,
+        ChatRequest::StartSketch {
+            sketch,
+            directory: None,
+            what: "try".to_owned(),
+            show: false,
+            answer,
+        },
+    );
+    opened
+}
+
 /// A window of `version` comes as the connection `id`, `later` from
 /// now, and is answered.
 fn window_comes(daemon: &mut Daemon, id: u64, version: Version, later: Duration) -> FromDaemon {
@@ -1721,7 +1760,7 @@ fn a_subagent_given_a_worktree_works_in_one_cox_makes_marked_as_its_own() {
     on_daemon(async {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, _heard, key) = shop_with_app(&home, &agents).await;
+        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
         let (answer, mut opened) = oneshot::channel();
         daemon.asked(
             key,
@@ -1746,6 +1785,7 @@ fn a_subagent_given_a_worktree_works_in_one_cox_makes_marked_as_its_own() {
                 answer,
             },
         );
+        made(&mut daemon, &mut heard).await;
         let number = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
 
         let shop = home.join("shop");
@@ -1792,6 +1832,7 @@ fn the_worktree_made_for_a_subagent_goes_once_it_is_done_and_it_is_told() {
                 answer,
             },
         );
+        made(&mut daemon, &mut heard).await;
         let number = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
         let made = home
             .join("shop")
@@ -2026,8 +2067,8 @@ async fn looks_in_a_worktree(
             answer,
         },
     );
+    made(daemon, heard).await;
     let number = keyed(daemon, opened.try_recv().unwrap().unwrap().number);
-    pump(daemon, heard).await;
     let made = home
         .join("shop")
         .join(worktrees::WORKTREES)
@@ -2269,11 +2310,12 @@ fn a_sketch_of_a_project_whose_folder_is_no_repository_is_of_its_one_repository(
     on_daemon(async {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, _heard, key) = shop_with_app(&home, &agents).await;
+        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
 
-        let opened = daemon.start_sketch(key, Sketch::Project, None, "try");
+        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Project);
+        made(&mut daemon, &mut heard).await;
 
-        let folder = opened.unwrap().1.folder.unwrap();
+        let folder = opened.try_recv().unwrap().unwrap().folder.unwrap();
         assert!(
             crate::testing::run_git(&folder, &["rev-parse", "HEAD"]).is_ok(),
             "{}",
@@ -2327,6 +2369,7 @@ fn a_sketch_an_agent_ran_reports_to_it_once_and_stays_open_for_it_to_mark_done()
                 answer,
             },
         );
+        made(&mut daemon, &mut heard).await;
         let opened = opened.try_recv().unwrap().unwrap();
         let (sketch, folder) = (keyed(&daemon, opened.number), opened.folder.unwrap());
         pump(&mut daemon, &mut heard).await;
@@ -2508,6 +2551,7 @@ fn a_sketch_an_agent_ran_is_discarded_once_done_and_what_it_left_uncommitted_is_
                 answer,
             },
         );
+        made(&mut daemon, &mut heard).await;
         let opened = opened.try_recv().unwrap().unwrap();
         let (sketch, folder) = (keyed(&daemon, opened.number), opened.folder.unwrap());
         pump(&mut daemon, &mut heard).await;
@@ -2582,10 +2626,9 @@ fn a_sketch_started_beside_a_chat_stays_once_done_for_the_human_to_end() {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
         let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let sketch = daemon
-            .start_sketch(key, Sketch::Empty, None, "try")
-            .unwrap()
-            .0;
+        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Empty);
+        made(&mut daemon, &mut heard).await;
+        let sketch = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
         pump(&mut daemon, &mut heard).await;
         let folder = daemon.sketch_of(sketch).unwrap().1;
         turn_ends(&agents, 1, Some("Tried it."));
@@ -2605,10 +2648,9 @@ fn a_sketch_started_beside_a_chat_is_the_human_s_and_reports_to_no_agent() {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
         let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let sketch = daemon
-            .start_sketch(key, Sketch::Empty, None, "try")
-            .unwrap()
-            .0;
+        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Empty);
+        made(&mut daemon, &mut heard).await;
+        let sketch = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
         pump(&mut daemon, &mut heard).await;
         prompts_of(&agents, 0);
 
@@ -3803,7 +3845,7 @@ fn opens_cut() -> AgentEvent {
 async fn shop_that_ships(worktree: bool) -> (Opener, ProjectId) {
     let home = TempDir::new();
     let agents = Rc::new(PlayedAgents::default());
-    let (mut daemon, heard, key) = shop_with_app(&home, &agents).await;
+    let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
     let (answer, mut number) = oneshot::channel();
     daemon.asked(
         key,
@@ -3828,6 +3870,7 @@ async fn shop_that_ships(worktree: bool) -> (Opener, ProjectId) {
             answer,
         },
     );
+    made(&mut daemon, &mut heard).await;
     let ship = keyed(&daemon, number.try_recv().unwrap().unwrap().number);
     let app = worktrees::directory_of(&home.join("shop"), "app");
     let origin = "https://github.com/tennashi/cox.git";
@@ -5255,6 +5298,7 @@ fn a_sketch_s_report_left_pending_as_coxd_went_is_told_and_the_sketch_stays_the_
                 answer,
             },
         );
+        made(&mut daemon, &mut heard).await;
         opened.try_recv().unwrap().unwrap();
         pump(&mut daemon, &mut heard).await;
         // Its opener at work, the report waits for its turn to end.

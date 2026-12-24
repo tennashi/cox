@@ -188,10 +188,9 @@ fn worktree(project: &Path, sketches: &Path) -> Result<PathBuf, String> {
     );
     let folder = free(sketches, &name)?;
     let path = folder.to_string_lossy();
-    if let Err(error) = git_checkout(project, &["worktree", "add", "--detach", &path, "HEAD"]) {
-        let _ = std::fs::remove_dir(&folder);
-        return Err(error);
-    }
+    crate::worktrees::whole_or_none(project, &folder, || {
+        git_checkout(project, &["worktree", "add", "--detach", &path, "HEAD"]).map(drop)
+    })?;
     // Where in the repository the project is, the sketch is too.
     let within = project
         .canonicalize()
@@ -777,6 +776,26 @@ mod tests {
         // A chat that works in a repository sketches it.
         let app = directories.join("app");
         assert_eq!(source(&app, None), Ok(app.clone()));
+    }
+
+    #[test]
+    fn a_sketch_whose_worktree_git_fails_to_make_leaves_nothing() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = TempDir::new();
+        let (project, sketches) = (root.join("greet"), root.join("sketches"));
+        std::fs::create_dir(&project).unwrap();
+        git(&project, &["init", "-q"]).unwrap();
+        git(&project, &["commit", "-q", "--allow-empty", "-m", "first"]).unwrap();
+        let hook = project.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        make(Sketch::Project, &project, &sketches).unwrap_err();
+
+        assert_eq!(std::fs::read_dir(&sketches).unwrap().count(), 0);
+        let listed = git(&project, &["worktree", "list"]).unwrap();
+        assert_eq!(listed.lines().count(), 1, "{listed}");
     }
 
     #[test]

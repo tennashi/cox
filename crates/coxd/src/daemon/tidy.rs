@@ -153,7 +153,7 @@ impl Daemon {
     /// What Cox leaves be for the chats the human did not archive: those
     /// not done, and the folders they work in, and the folders of those
     /// done that have a page open on the stage.
-    fn busy(&self) -> Busy {
+    pub(super) fn busy(&self) -> Busy {
         let open = self.chats.iter().filter(|slot| slot.resolved.is_none());
         let done = self.chats.iter().filter(|slot| slot.resolved.is_some());
         Busy {
@@ -161,6 +161,10 @@ impl Daemon {
                 .clone()
                 .filter_map(|slot| slot.kept.map(cox_core::store::ChatId::number))
                 .collect(),
+            newest: self
+                .every()
+                .filter_map(|slot| slot.kept.map(cox_core::store::ChatId::number))
+                .max(),
             folders: open
                 .map(|slot| self.cwd(slot))
                 .chain(
