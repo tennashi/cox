@@ -2,14 +2,15 @@
 //! the chats away from the Mac: what goes on in them, which is its top,
 //! the projects and chats, and a chat's conversation, as they change.
 //!
-//! An installed coxd serves it unless `settings.json` turns it off, as
-//! `{"phone": false}`; any other, as a test's or `cargo xtask run`'s,
-//! only when it turns it on, so that a Cox being built takes neither the
-//! installed one's port nor its place in the tailnet. It serves it on
-//! [`PORT`], and only on the Mac's own `127.0.0.1`:
-//! the phone reaches it through `tailscale serve`, which hands the page
-//! to the human's tailnet over HTTPS, and which coxd sets up as it
-//! starts (see [`tailnet`]). Since any page in any browser on the Mac,
+//! coxd serves it only when `settings.json` turns it on, as `{"phone":
+//! true}`: a coxd no one asked opens no port, and one whose
+//! `settings.json` cannot be read opens none either (see [`config`]). It
+//! serves it on [`PORT`], and only on the Mac's own `127.0.0.1`: the phone
+//! reaches it through `tailscale serve`, which hands the page to the
+//! human's tailnet over HTTPS, and which an installed coxd sets up as it
+//! serves the page (see [`tailnet`]); any other, as a test's or `cargo
+//! xtask run`'s, only when told to, so that a Cox being built does not
+//! take the installed one's place in the tailnet. Since any page in any browser on the Mac,
 //! and anything else there, can reach `127.0.0.1` too, every answer but
 //! the pairing is for the human alone: a phone that holds, in a cookie,
 //! the secret coxd keeps in `state/phone-token`, which it gets by
@@ -321,79 +322,137 @@ fn versioned(page: &str) -> String {
 /// has to choose.
 pub const PORT: u16 = 7421;
 
-/// The port the page is served on, or none when `settings.json` turns it
-/// off, as `{"phone": false}`, or, for a coxd that is not installed, when
-/// it does not turn it on.
+/// What `settings.json` says of the phone, when it turns the page on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// The port the page is served on.
+    pub port: u16,
+    /// Whether coxd has the tailnet hand the page to the phone.
+    pub tailscale: bool,
+}
+
+/// What `settings.json` says of the phone, whether it turns the page on
+/// or not.
+#[derive(Debug, PartialEq, Eq)]
+struct Said {
+    on: bool,
+    config: Config,
+}
+
+/// How the page is served, or none when `settings.json` does not turn it
+/// on, or cannot be read: a file with a mistake in it never turns the
+/// page on.
 #[must_use]
-pub fn port() -> Option<u16> {
-    let unsaid = storage::installed().then_some(PORT);
-    let Some(file) = storage::path(Kept::Settings) else {
-        return unsaid;
-    };
-    let Ok(bytes) = std::fs::read(&file) else {
-        return unsaid;
-    };
-    port_in(&bytes, unsaid)
-        .inspect_err(|why| tracing::error!("\"phone\" in {} cannot be read: {why}", file.display()))
-        .unwrap_or(unsaid)
-}
-
-/// The port the page is served on, or why there is none.
-fn served_port() -> anyhow::Result<u16> {
-    port().with_context(|| {
-        let turned_off = storage::path(Kept::Settings)
-            .and_then(|file| std::fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|value| value.get("phone") == Some(&serde_json::Value::Bool(false)));
-        if turned_off || storage::installed() {
-            "settings.json turns the phone's page off, with {\"phone\": false}"
-        } else {
-            "a Cox that is not installed serves the phone's page only when settings.json \
-             turns it on, as with {\"phone\": true}"
+pub fn config() -> Option<Config> {
+    match said() {
+        Ok(said) => said.filter(|said| said.on).map(|said| said.config),
+        Err(why) => {
+            tracing::error!("the phone's page is off: {why}");
+            None
         }
-    })
-}
-
-/// The port the settings `bytes` say the page is served on: `unsaid`
-/// when they say nothing of the phone, else [`PORT`], unless they turn it
-/// off, or name another, as `{"phone": {"port": 7422}}`.
-fn port_in(bytes: &[u8], unsaid: Option<u16>) -> Result<Option<u16>, String> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    match value.get("phone") {
-        None | Some(serde_json::Value::Null) => Ok(unsaid),
-        Some(serde_json::Value::Bool(true)) => Ok(Some(PORT)),
-        Some(serde_json::Value::Bool(false)) => Ok(None),
-        Some(phone) => match phone.get("port") {
-            None => Ok(Some(PORT)),
-            Some(port) => port
-                .as_u64()
-                .and_then(|port| u16::try_from(port).ok())
-                .map(Some)
-                .ok_or_else(|| format!("{port} is no port")),
-        },
     }
 }
 
-/// Whether coxd has the tailnet hand the page to the phone: an installed
-/// one unless `settings.json` says not, as `{"phone": {"tailscale":
-/// false}}`, and any other only when it says so, as `{"phone":
-/// {"tailscale": true}}`.
-#[must_use]
-pub fn tailscale() -> bool {
-    let unsaid = storage::installed();
-    storage::path(Kept::Settings)
-        .and_then(|file| std::fs::read(file).ok())
-        .map_or(unsaid, |bytes| tailscale_in(&bytes, unsaid))
+/// What this Cox's `settings.json` says of the phone, or none when there
+/// is no such file.
+fn said() -> Result<Option<Said>, String> {
+    let Some(file) = storage::path(Kept::Settings) else {
+        return Ok(None);
+    };
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
+    };
+    said_in(&bytes, storage::installed())
+        .map(Some)
+        .map_err(|why| format!("\"phone\" in {} cannot be read: {why}", file.display()))
 }
 
-/// Whether the settings `bytes` leave the tailnet to coxd, or `unsaid`
-/// when they do not say.
-fn tailscale_in(bytes: &[u8], unsaid: bool) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|value| value.pointer("/phone/tailscale")?.as_bool())
-        .unwrap_or(unsaid)
+/// How the page is served, or why it is not.
+fn served() -> anyhow::Result<Config> {
+    match said().map_err(anyhow::Error::msg)? {
+        Some(Said { on: true, config }) => Ok(config),
+        _ => anyhow::bail!(
+            "the phone's page is off: turn it on in Cox's settings, under Phone, or with \
+             {{\"phone\": true}} in settings.json"
+        ),
+    }
+}
+
+/// What the settings `bytes` say of the phone, for a Cox that is
+/// `installed` or not. The page is on only when they say so: with
+/// `{"phone": true}`, or with an object that does not say `"on": false`,
+/// as `{"phone": {"port": 7422}}`. An installed coxd has the tailnet hand
+/// the page to the phone unless they say not, as `{"phone": {"tailscale":
+/// false}}`, and any other only when they say so, so that a Cox being
+/// built does not take the installed one's place in the tailnet.
+fn said_in(bytes: &[u8], installed: bool) -> Result<Said, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let unsaid = Config {
+        port: PORT,
+        tailscale: installed,
+    };
+    let phone = match value.get("phone") {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => {
+            return Ok(Said {
+                on: false,
+                config: unsaid,
+            });
+        }
+        Some(serde_json::Value::Bool(true)) => {
+            return Ok(Said {
+                on: true,
+                config: unsaid,
+            });
+        }
+        Some(serde_json::Value::Object(phone)) => phone,
+        Some(other) => return Err(format!("{other} is neither true, false nor an object")),
+    };
+    let switch = |key: &str, unsaid: bool| match phone.get(key) {
+        None => Ok(unsaid),
+        Some(serde_json::Value::Bool(said)) => Ok(*said),
+        Some(other) => Err(format!("\"{key}\": {other} is neither true nor false")),
+    };
+    let port = match phone.get("port") {
+        None => PORT,
+        Some(port) => port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .ok_or_else(|| format!("{port} is no port"))?,
+    };
+    Ok(Said {
+        on: switch("on", true)?,
+        config: Config {
+            port,
+            tailscale: switch("tailscale", installed)?,
+        },
+    })
+}
+
+/// Keeps in this Cox's `settings.json` whether the page is on, leaving
+/// the port and the tailnet as an object there says them, so that the
+/// page turned off and on again is served as before.
+///
+/// # Errors
+///
+/// When Cox has no place to keep it, or the file cannot be read as
+/// settings, which leaves it as it is, or written.
+pub fn keep_on(on: bool) -> anyhow::Result<()> {
+    use serde_json::Value;
+    let kept = match crate::settings::kept("phone") {
+        Some(Value::Object(mut phone)) => {
+            if on {
+                phone.remove("on");
+            } else {
+                phone.insert("on".to_owned(), Value::Bool(false));
+            }
+            Some(Value::Object(phone))
+        }
+        _ => on.then_some(Value::Bool(true)),
+    };
+    crate::settings::keep("phone", kept)
 }
 
 /// The secret a phone is paired with, made and kept the first time.
@@ -468,11 +527,12 @@ pub struct Pairing {
 ///
 /// # Errors
 ///
-/// When the settings turn the page off, or the secret cannot be had.
+/// When the settings do not turn the page on, or the secret cannot be
+/// had.
 pub fn pairing() -> anyhow::Result<Pairing> {
-    let port = served_port()?;
+    let Config { port, tailscale } = served()?;
     let token = token()?;
-    let status = tailscale().then(tailnet::status).flatten();
+    let status = tailscale.then(tailnet::status).flatten();
     Ok(match status {
         Some((
             _,
@@ -500,7 +560,7 @@ pub fn pairing() -> anyhow::Result<Pairing> {
 /// tells the name. Slow, as it runs `tailscale`.
 #[must_use]
 pub fn tailnet_name() -> Option<String> {
-    let (_, status) = tailscale().then(tailnet::status).flatten()?;
+    let (_, status) = config()?.tailscale.then(tailnet::status).flatten()?;
     Some(status.owner?.host)
 }
 
@@ -510,13 +570,14 @@ pub fn tailnet_name() -> Option<String> {
 ///
 /// # Errors
 ///
-/// When the settings turn the page off, or the secret cannot be had.
+/// When the settings do not turn the page on, or the secret cannot be
+/// had.
 pub fn link() -> anyhow::Result<String> {
     use std::fmt::Write as _;
 
-    let port = served_port()?;
+    let Config { port, tailscale } = served()?;
     let token = token()?;
-    let status = tailscale().then(tailnet::status).flatten();
+    let status = tailscale.then(tailnet::status).flatten();
     let Some((
         program,
         tailnet::Status {
@@ -2761,51 +2822,167 @@ mod tests {
         assert_eq!(ranged("bytes=0-", 0), None);
     }
 
+    /// What `settings` turn on, for a Cox that is `installed` or not.
+    fn turned_on(settings: &str, installed: bool) -> Result<Option<Config>, String> {
+        said_in(settings.as_bytes(), installed).map(|said| said.on.then_some(said.config))
+    }
+
     #[test]
-    fn reads_the_port_from_the_settings() {
-        let installed = Some(PORT);
-        assert_eq!(port_in(br#"{"home": "~/cox"}"#, installed), Ok(Some(PORT)));
-        assert_eq!(port_in(br#"{"phone": false}"#, installed), Ok(None));
-        assert_eq!(port_in(br#"{"phone": true}"#, installed), Ok(Some(PORT)));
-        assert_eq!(port_in(br#"{"phone": {}}"#, installed), Ok(Some(PORT)));
+    fn serves_the_phone_only_when_the_settings_say_so() {
+        for installed in [true, false] {
+            let unsaid = Config {
+                port: PORT,
+                tailscale: installed,
+            };
+            assert_eq!(turned_on(r#"{"home": "~/cox"}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": null}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": false}"#, installed), Ok(None));
+            assert_eq!(turned_on(r#"{"phone": true}"#, installed), Ok(Some(unsaid)));
+            assert_eq!(turned_on(r#"{"phone": {}}"#, installed), Ok(Some(unsaid)));
+            assert_eq!(
+                turned_on(r#"{"phone": {"port": 7422}}"#, installed),
+                Ok(Some(Config {
+                    port: 7422,
+                    ..unsaid
+                }))
+            );
+            assert_eq!(
+                turned_on(r#"{"phone": {"port": 7422, "on": false}}"#, installed),
+                Ok(None)
+            );
+            assert_eq!(
+                turned_on(r#"{"phone": {"on": true}}"#, installed),
+                Ok(Some(unsaid))
+            );
+        }
+    }
+
+    #[test]
+    fn settings_that_do_not_read_never_turn_the_phone_on() {
+        for installed in [true, false] {
+            for broken in [
+                "",
+                r#"{"phone": true"#,
+                r#"{"phone": true,}"#,
+                r#"{"phone": "yes"}"#,
+                r#"{"phone": 1}"#,
+                r#"{"phone": [7421]}"#,
+                r#"{"phone": {"on": "false"}}"#,
+                r#"{"phone": {"on": 0}}"#,
+                r#"{"phone": {"tailscale": "no"}}"#,
+                r#"{"phone": {"port": 70000}}"#,
+                r#"{"phone": {"port": "7421"}}"#,
+                r#"{"phone": {"port": -1}}"#,
+            ] {
+                assert!(
+                    turned_on(broken, installed).is_err(),
+                    "{broken} read as {:?}",
+                    turned_on(broken, installed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_installed_cox_has_the_tailnet_serve_the_phone_unless_told() {
+        let tailscale = |settings: &str, installed| {
+            turned_on(settings, installed)
+                .unwrap()
+                .map(|config| config.tailscale)
+        };
+        assert_eq!(tailscale(r#"{"phone": true}"#, true), Some(true));
+        assert_eq!(tailscale(r#"{"phone": {"port": 7422}}"#, true), Some(true));
         assert_eq!(
-            port_in(br#"{"phone": {"port": 7422}}"#, installed),
-            Ok(Some(7422))
+            tailscale(r#"{"phone": {"tailscale": false}}"#, true),
+            Some(false)
         );
-        assert!(port_in(br#"{"phone": {"port": 70000}}"#, installed).is_err());
-    }
-
-    #[test]
-    fn a_cox_not_installed_serves_the_phone_only_when_told() {
-        assert_eq!(port_in(br#"{"home": "~/cox"}"#, None), Ok(None));
-        assert_eq!(port_in(br#"{"phone": true}"#, None), Ok(Some(PORT)));
+        assert_eq!(tailscale(r#"{"phone": true}"#, false), Some(false));
         assert_eq!(
-            port_in(br#"{"phone": {"port": 7422}}"#, None),
-            Ok(Some(7422))
+            tailscale(r#"{"phone": {"port": 7422}}"#, false),
+            Some(false)
+        );
+        assert_eq!(
+            tailscale(r#"{"phone": {"tailscale": true}}"#, false),
+            Some(true)
         );
     }
 
-    #[test]
-    fn leaves_the_tailnet_to_coxd_unless_told_not() {
-        assert!(tailscale_in(br#"{"home": "~/cox"}"#, true));
-        assert!(tailscale_in(br#"{"phone": {"port": 7422}}"#, true));
-        assert!(!tailscale_in(br#"{"phone": {"tailscale": false}}"#, true));
-    }
-
-    #[test]
-    fn a_cox_not_installed_leaves_the_tailnet_be_unless_told() {
-        assert!(!tailscale_in(br#"{"phone": {"port": 7422}}"#, false));
-        assert!(tailscale_in(br#"{"phone": {"tailscale": true}}"#, false));
-    }
-
-    #[test]
-    fn a_coxd_of_a_test_takes_no_port_and_leaves_the_tailnet_be() {
+    /// What `does` answers with `settings` as the `settings.json` of a
+    /// Cox of this thread, and what the file holds after.
+    fn with_settings<T>(settings: Option<&str>, does: impl FnOnce() -> T) -> (T, Option<String>) {
         let folder = TempDir::new();
         storage::keep_on_this_thread(Some(folder.to_path_buf()));
-        let (port, tailscale) = (port(), tailscale());
+        let file = storage::path(Kept::Settings).unwrap();
+        if let Some(settings) = settings {
+            std::fs::write(&file, settings).unwrap();
+        }
+        let done = does();
         storage::keep_on_this_thread(None);
-        assert_eq!(port, None);
-        assert!(!tailscale);
+        (done, std::fs::read_to_string(file).ok())
+    }
+
+    #[test]
+    fn a_coxd_with_no_settings_or_broken_ones_serves_no_phone() {
+        assert_eq!(with_settings(None, config).0, None);
+        assert_eq!(with_settings(Some(r#"{"phone": tru"#), config).0, None);
+        assert_eq!(
+            with_settings(Some(r#"{"phone": {"port": 7999}}"#), config).0,
+            Some(Config {
+                port: 7999,
+                tailscale: false
+            })
+        );
+    }
+
+    #[test]
+    fn the_switch_turned_off_and_on_again_keeps_the_port_and_the_tailnet() {
+        let object = r#"{"home": "~/cox", "phone": {"port": 7999, "tailscale": true}}"#;
+        let ((off, on), _) = with_settings(Some(object), || {
+            keep_on(false).unwrap();
+            let off = said().unwrap().unwrap();
+            keep_on(true).unwrap();
+            (off, config())
+        });
+        let served = Config {
+            port: 7999,
+            tailscale: true,
+        };
+        assert_eq!(
+            off,
+            Said {
+                on: false,
+                config: served
+            }
+        );
+        assert_eq!(on, Some(served));
+    }
+
+    #[test]
+    fn the_switch_keeps_the_page_on_or_takes_the_key_out() {
+        let ((on, off), kept) = with_settings(Some(r#"{"home": "~/cox"}"#), || {
+            keep_on(true).unwrap();
+            let on = config();
+            keep_on(false).unwrap();
+            (on, config())
+        });
+        assert_eq!(
+            on,
+            Some(Config {
+                port: PORT,
+                tailscale: false
+            })
+        );
+        assert_eq!(off, None);
+        let kept: serde_json::Value = serde_json::from_str(&kept.unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({"home": "~/cox"}));
+    }
+
+    #[test]
+    fn the_switch_leaves_settings_that_do_not_read_as_they_are() {
+        let broken = r#"{"phone": true,"#;
+        let (kept, left) = with_settings(Some(broken), || keep_on(true));
+        assert!(kept.is_err());
+        assert_eq!(left.as_deref(), Some(broken));
     }
 
     #[test]

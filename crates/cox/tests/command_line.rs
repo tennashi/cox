@@ -154,18 +154,51 @@ fn the_phone_link_is_the_same_on_each_run() {
     assert_eq!(stdout(&second), stdout(&first));
 }
 
+/// What `cox --phone-link` says of a page that is off.
+const PHONE_OFF: &str = "cox: the phone's page is off: turn it on in Cox's settings, under \
+                         Phone, or with {\"phone\": true} in settings.json\n";
+
 #[test]
-fn the_phone_link_with_the_page_turned_off_fails_saying_so() {
+fn the_phone_link_with_the_page_not_turned_on_fails_saying_how_to_turn_it_on() {
     let folder = folder("phone-off");
+    for (name, settings) in [
+        ("unsaid", Some(r#"{"home": "~/cox"}"#)),
+        ("off", Some(r#"{"phone": false}"#)),
+        (
+            "switched-off",
+            Some(r#"{"phone": {"port": 7999, "on": false}}"#),
+        ),
+        ("no-settings", None),
+    ] {
+        let data = folder.join(name);
+        if let Some(settings) = settings {
+            set(&data, settings);
+        }
+        let output = ran(&folder, &["--data", data.to_str().unwrap(), "--phone-link"]);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(stderr(&output), PHONE_OFF, "{name}");
+        assert_eq!(stdout(&output), "", "{name}");
+    }
+}
+
+#[test]
+fn the_phone_link_with_settings_that_do_not_read_fails_rather_than_serve() {
+    let folder = folder("phone-broken");
     let data = folder.join("data");
-    set(&data, r#"{"phone": false}"#);
+    set(&data, r#"{"phone": {"port": 7999},"#);
     let output = ran(&folder, &["--data", data.to_str().unwrap(), "--phone-link"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        stderr(&output),
-        "cox: settings.json turns the phone's page off, with {\"phone\": false}\n"
+    assert!(
+        stderr(&output).starts_with("cox: \"phone\" in ")
+            && stderr(&output).contains("settings.json cannot be read: "),
+        "{}",
+        stderr(&output)
     );
     assert_eq!(stdout(&output), "");
+    assert!(
+        !data.join("state/phone-token").exists(),
+        "no secret is made for a page that is off"
+    );
 }
 
 /// A `cox --daemon` of the test's own, stopped as the test ends, even when

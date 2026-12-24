@@ -21,8 +21,8 @@
 //! Every minute, coxd runs the human's schedules that are due (see
 //! [`crate::schedule`]), whether a window is there or not.
 //!
-//! Unless the settings turn it off, coxd serves the human's phone a page
-//! of the chats too (see [`super::phone`]).
+//! When the settings turn it on, coxd serves the human's phone a page of
+//! the chats too (see [`super::phone`]).
 //!
 //! The coxd of another machine reaches it on another socket beside the
 //! window's, `run/peer.sock`, to have it run chats for it (see
@@ -102,7 +102,7 @@ pub fn run(
         }
         let mut phones = None;
         let mut mocks = None;
-        if let Some(port) = super::phone::port() {
+        if let Some(super::phone::Config { port, tailscale }) = super::phone::config() {
             match super::phone::token() {
                 Ok(token) => match super::phone::listen(port).await {
                     Ok(phone) => {
@@ -113,7 +113,6 @@ pub fn run(
                             })
                             .ok();
                         let served = Rc::new(super::phone::Phones::new(token, pushes));
-                        let tailscale = super::phone::tailscale();
                         let relayed = relay(port, &served, tailscale).await;
                         mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
                         if tailscale {
