@@ -121,8 +121,8 @@ use std::path::{Path, PathBuf};
 use cox_core::list::List;
 use cox_core::tabs::{KeptTab, KeptTabs, TabId, TabIds};
 use gpui::{
-    App, Context, Entity, Focusable as _, Subscription, Task, Window, actions, div, prelude::*, px,
-    rgb,
+    App, Context, Entity, Focusable as _, SharedString, Subscription, Task, Window, actions, div,
+    prelude::*, px, rgb,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -544,6 +544,22 @@ impl Stage {
             ids: self.tabs.iter().map(|tab| tab.id).collect(),
             given: self.ids.given(),
         }
+    }
+
+    /// The folder the stage is of: its project's, or the one a chat
+    /// apart from a project works in.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// What the column marks each tab with, in the tabs' order: the
+    /// branch of the checkout a file or a terminal is in, where it tells
+    /// one (see [`Stage::chip_of`]).
+    #[must_use]
+    pub fn branches(&self, cx: &App) -> Vec<Option<SharedString>> {
+        let branch = |tab| self.chip_of(tab, cx).map(|chip| chip.label);
+        self.tabs.iter().map(branch).collect()
     }
 
     /// What the menu of the text selected in each page offers, where one
