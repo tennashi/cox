@@ -59,6 +59,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
+use crate::checkouts;
 use crate::notices::AppNotices;
 use crate::settings::view::{
     Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
@@ -1169,6 +1170,27 @@ impl Workspace {
             .or_else(|| chat.folder.clone())
             .filter(|cwd| !coxd::worktrees::taken_away(cwd))
             .unwrap_or_else(|| project.clone())
+    }
+
+    /// The branch of the worktree `chat` works in, for its row to tell:
+    /// of the worktree Cox made its folder in, there or taken away, or
+    /// of the one Cox made for it to work in beside its project's
+    /// folder (see [`crate::checkouts`]).
+    fn branch_of(&self, chat: &Chat, cx: &App) -> Option<checkouts::Chip> {
+        let project = &self.projects[chat.project].folder;
+        let setup = chat.setup.as_ref();
+        let works = setup
+            .and_then(|setup| setup.folder.as_ref())
+            .or(chat.folder.as_ref())
+            .filter(|works| {
+                works
+                    .ancestors()
+                    .any(|folder| cox_core::tabs::is_worktree_of(folder, project))
+            });
+        match works {
+            Some(works) => checkouts::chip_at(works, project, cx),
+            None => checkouts::made_for(chat.kept?.number(), project, cx),
+        }
     }
 
     /// The index in the list of the chat `key`, if it is in the list.

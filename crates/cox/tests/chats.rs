@@ -6758,6 +6758,13 @@ fn click_the_last_link(cx: &mut VisualTestContext) {
     );
 }
 
+/// Whether the head of the panel tells a branch after the name of the
+/// chat shown.
+fn head_tells_a_branch(cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.debug_bounds("shown-branch").is_some()
+}
+
 #[gpui::test]
 async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_there_or_taken_away(
     cx: &mut TestAppContext,
@@ -6837,6 +6844,7 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
     let view = shown(cx, &workspace);
     wait_for_turn(cx, &view).await;
     cx.update(|window, cx| window.focus(&view.focus_handle(cx)));
+    assert!(head_tells_a_branch(cx), "of the worktree it works in");
     click_the_last_link(cx);
     let on = |folder: &Path, link: &str| Some((folder.to_owned(), link.to_owned()));
     assert_eq!(

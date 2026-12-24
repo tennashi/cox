@@ -12,6 +12,7 @@ use gpui::{
 use super::list_rows::{Fold, ListRow};
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
 use crate::chat::view::Over;
+use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{card, keys_edge, tip};
@@ -20,8 +21,8 @@ use coxd::chat::conversation::State;
 use coxd::daemon::wire::Background;
 use coxd::needs::Needs;
 use coxd::theme::{
-    ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAINT, FOREGROUND, GAP, GROUND, HOVER,
-    LINK, RAISED, SELECTED, chat_color,
+    ACCENT, ASKING, BORDER, BORDER_STRONG, CODE_FONT, DIM, DISABLED, FAINT, FOREGROUND, GAP,
+    GROUND, HOVER, LINK, RAISED, SELECTED, chat_color,
 };
 
 /// How far a row of the list of chats stands in for each chat its chat
@@ -225,9 +226,10 @@ impl Workspace {
                         // the chat that opened it, which the head cannot.
                         let opened =
                             (self.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
+                        let branch = self.branch_of(chat, cx);
                         button
                             .children(opened)
-                            .children(render_marks(chat, "shown", name))
+                            .children(render_marks(chat, "shown", name, branch))
                     }
                     None => button.child(
                         div()
@@ -458,7 +460,12 @@ impl Workspace {
                     .is_none()
                     .then(|| div().flex_shrink_0().size(px(8.))),
             )
-            .children(render_marks(chat, &format!("chat-{number}"), name))
+            .children(render_marks(
+                chat,
+                &format!("chat-{number}"),
+                name,
+                self.branch_of(chat, cx),
+            ))
             .children(below)
     }
 
@@ -854,9 +861,10 @@ fn small(text: &'static str, selector: String) -> AnyElement {
 }
 
 /// What tells of `chat`, on its row or at the head of the panel: a dot
-/// of how it stands, its `name`, and whether it is a sketch and has a
-/// goal, each named after `at`.
-fn render_marks(chat: &Chat, at: &str, name: Div) -> Vec<AnyElement> {
+/// of how it stands, its `name`, whether it is a sketch, the `branch` of
+/// the worktree it works in, and whether it has a goal, each named after
+/// `at`.
+fn render_marks(chat: &Chat, at: &str, name: Div, branch: Option<Chip>) -> Vec<AnyElement> {
     let mut marks = Vec::new();
     if let Some((color, filled, mark)) = dot(chat) {
         let selector = format!("{at}-{mark}");
@@ -881,10 +889,32 @@ fn render_marks(chat: &Chat, at: &str, name: Div) -> Vec<AnyElement> {
     if chat.is_sketch() {
         marks.push(small("sketch", format!("{at}-sketch")));
     }
+    if let Some(branch) = branch {
+        marks.push(render_branch(&branch, at));
+    }
     if chat.goal.is_some() {
         marks.push(small("◎", format!("{at}-goal")));
     }
     marks
+}
+
+/// The branch of the worktree a chat works in, quietly after its name,
+/// named after `at`, and where the worktree is where the mouse rests.
+fn render_branch(branch: &Chip, at: &str) -> AnyElement {
+    let selector = format!("{at}-branch");
+    div()
+        .id(gpui::SharedString::from(selector.clone()))
+        .debug_selector(move || selector.clone())
+        .flex_shrink_0()
+        .max_w(px(96.))
+        .overflow_hidden()
+        .font_family(CODE_FONT)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(rgb(FAINT))
+        .tooltip(tip(branch.tip()))
+        .child(ellipsis(branch.label.clone()))
+        .into_any_element()
 }
 
 /// How soon the dot called `mark` (see [`dot`]) wants the human, the
