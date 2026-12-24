@@ -54,6 +54,7 @@ pub mod wire;
 
 pub use launcher::{Launcher, hands_off, session_meta};
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -231,6 +232,20 @@ pub enum Glance {
 pub enum WhoseFolder {
     Chat(u64),
     Project(ProjectId),
+}
+
+/// The phone's page, as the daemon has it.
+enum Phone {
+    /// Served, or not, as the settings said when it was last made.
+    Still(Option<phone::Serving>),
+    /// Being made (see [`phone::remake`]), which leaves what became of it
+    /// in `made`, since [`Internal`] carries nothing that stays on the
+    /// daemon's thread; and to be made once more after, when the settings
+    /// changed meanwhile, `again`.
+    Making {
+        again: bool,
+        made: Rc<RefCell<Option<phone::Made>>>,
+    },
 }
 
 /// What the daemon's chats' tasks heard, marked with the chat's key and
@@ -437,6 +452,9 @@ pub enum Internal {
     /// their phones, on `to`, while they are away from the Mac (see
     /// [`push`]).
     Push { to: UnboundedSender<push::Notice> },
+    /// The phone's page is made as the settings said, and what became of
+    /// it is where the daemon left room for it (see [`Phone::Making`]).
+    PhoneMade,
     /// The daemon is to stop, with its chats' agents.
     Quit,
     /// It is time to look which of the triggers on a schedule are due,
@@ -526,6 +544,7 @@ named! {
     Look { .. } => "look",
     Sketching { .. } => "sketching",
     Push { .. } => "push",
+    PhoneMade => "phone_made",
     Quit => "quit",
     Schedules => "schedules",
     ChatsGathered => "chats_gathered",
@@ -1039,13 +1058,8 @@ pub struct Daemon {
     /// Where what the chats that need the human come to is pushed to
     /// their phones, if anywhere (see [`push`]).
     push: Option<UnboundedSender<push::Notice>>,
-    /// The phones coxd serves the page to, for the human to unpair them
-    /// all, unless it serves none.
-    phones: Option<Rc<phone::Phones>>,
-    /// Where coxd serves the sketches' mocks, and the folders the agents
-    /// have it serve beside them (see [`serving`]), unless it serves the
-    /// phone nothing.
-    mocks: Option<phone::mocks::Mocks>,
+    /// The page coxd serves the phones, if it does.
+    phone: Phone,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
     /// How many chats whose agent runs the telemetry was last told, by
@@ -1295,8 +1309,7 @@ impl Daemon {
             window_watches: HashSet::new(),
             viewers: HashMap::new(),
             push: None,
-            phones: None,
-            mocks: None,
+            phone: Phone::Still(None),
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             turns_told: BTreeMap::new(),
@@ -1936,8 +1949,8 @@ impl Daemon {
     fn unpair_phones(&mut self) {
         let failed = match phone::new_token() {
             Ok(secret) => {
-                if let Some(phones) = &self.phones {
-                    phones.unpaired(secret);
+                if let Phone::Still(Some(serving)) = &self.phone {
+                    serving.phones.unpaired(secret);
                 }
                 self.viewers.clear();
                 tracing::info!("every phone is unpaired");
@@ -1949,6 +1962,89 @@ impl Daemon {
             }
         };
         self.tell(FromDaemon::Unpaired { failed });
+    }
+
+    /// Makes the phone's page as `settings.json` says now, as coxd starts,
+    /// `first`, and as the window tells it the settings changed: a page
+    /// served as they say is left as it is, and any other is stopped, with
+    /// what its phones follow the chats on, and made again apart from the
+    /// daemon's loop (see [`phone::remake`]). Tells the window what became
+    /// of it, then or once it is made.
+    fn make_phone(&mut self, first: bool) {
+        let serving = match &mut self.phone {
+            // Once it is made, it is made again, as the settings say then.
+            Phone::Making { again, .. } => {
+                *again = true;
+                return;
+            }
+            Phone::Still(serving) => serving,
+        };
+        let wanted = phone::config();
+        let before = match serving.take() {
+            Some(serving) if Some(serving.config) == wanted => {
+                self.phone = Phone::Still(Some(serving));
+                None
+            }
+            Some(serving) => {
+                self.viewers.clear();
+                self.push = None;
+                Some(serving.stop())
+            }
+            None if first && wanted.is_none() => phone::left(),
+            None => None,
+        };
+        let served = matches!(self.phone, Phone::Still(Some(_)));
+        if before.is_none() && (served || wanted.is_none()) {
+            self.tell(FromDaemon::PhoneMade {
+                on: served,
+                unserved: Vec::new(),
+                failed: None,
+            });
+            return;
+        }
+        let made = Rc::new(RefCell::new(None));
+        self.phone = Phone::Making {
+            again: false,
+            made: Rc::clone(&made),
+        };
+        let (internal, telemetry) = (self.internal.clone(), self.telemetry.clone());
+        tokio::task::spawn_local(async move {
+            let became = phone::remake(before, wanted, internal.clone(), telemetry).await;
+            *made.borrow_mut() = Some(became);
+            let _ = internal.send(Internal::PhoneMade);
+        });
+    }
+
+    /// The phone's page is made, as the settings said: tells the window,
+    /// and makes it again when the settings changed meanwhile.
+    fn phone_made(&mut self) {
+        let Phone::Making { again, made } = &self.phone else {
+            return;
+        };
+        let again = *again;
+        let Some(made) = made.borrow_mut().take() else {
+            return;
+        };
+        let on = made.serving.is_some();
+        self.phone = Phone::Still(made.serving);
+        self.tell(FromDaemon::PhoneMade {
+            on,
+            unserved: made.unserved,
+            failed: made.failed,
+        });
+        if again {
+            self.make_phone(false);
+        }
+    }
+
+    /// Where coxd serves the sketches' mocks, and the folders the agents
+    /// have it serve beside them (see [`serving`]), unless it serves the
+    /// phone nothing.
+    fn mocks(&self) -> Option<&phone::mocks::Mocks> {
+        match &self.phone {
+            Phone::Still(Some(serving)) => serving.mocks.as_ref(),
+            _ => None,
+        }
     }
 
     /// Has the phone of the connection `id` hear on `phone` the projects
@@ -2566,6 +2662,7 @@ impl Daemon {
                 }
             }
             ToDaemon::UnpairPhones => self.unpair_phones(),
+            ToDaemon::PhoneChanged => self.make_phone(false),
             ToDaemon::Mcp(ask) => {
                 if let Some(mcp) = self.spawns.mcp() {
                     mcp.ask(ask);
@@ -3509,6 +3606,7 @@ impl Daemon {
                 answer.send(self.sketching(key)).ok();
             }
             Internal::Push { to } => self.push = Some(to),
+            Internal::PhoneMade => self.phone_made(),
             Internal::Unview { id } => {
                 if self.viewers.remove(&id).is_some() {
                     tracing::info!(phone = id, "a phone went");

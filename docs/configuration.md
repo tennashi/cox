@@ -147,8 +147,14 @@ Every key is optional. Paths may be absolute or start with `~`.
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
 `wiki`, `translation`, `vim` and `search` for you, and leaves the rest of the file
-as it is. `coxd` reads `phone` and `telemetry` only when it starts, and
-the window reads `telemetry` only when it starts.
+as it is. `coxd` and the window read `telemetry` only when they start.
+`coxd` reads `phone` when it starts, and again when the window tells it
+that `phone` changed. When the page goes off, or moves to another port,
+`coxd` closes the ports, ends what the phones follow the chats on, and
+runs `tailscale serve --https=<port> off` for each port of the tailnet
+that it had handed to the page or to the relay. It leaves what
+`tailscale serve` hands to anything else. An installed Cox that starts
+with the page off does the same for what an earlier `coxd` left.
 
 ### Other machines
 
@@ -246,7 +252,7 @@ To turn it on:
    {"telemetry": {"endpoint": "http://127.0.0.1:19090/api/v1/otlp", "logs": false, "traces": false}}
    ```
 
-`coxd` reads the setting when it starts, as it does `phone`, so it
+`coxd` reads the setting when it starts, so it
 takes effect the next time `coxd` starts. The window reads it when it
 starts too, for what it measures and logs.
 

@@ -869,6 +869,7 @@ impl Workspace {
             | FromDaemon::Outdated
             | FromDaemon::Busy
             | FromDaemon::AtWork(_)
+            | FromDaemon::PhoneMade { .. }
             | FromDaemon::Staged {} => {}
         }
     }

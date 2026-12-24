@@ -39,10 +39,10 @@ impl Daemon {
         page: &Path,
         folder: Option<&Path>,
     ) -> Result<ServedAt, String> {
-        let mocks = self.mocks.clone().ok_or(
+        let mocks = self.mocks().cloned().ok_or(
             "Nothing is served to the phone: Cox's page for the phone is off, or the port \
-             after its relay's is taken. `phone` in settings.json turns the page on, which \
-             Cox's daemon reads as it starts.",
+             after its relay's is taken. The human turns the page on in Cox's settings, \
+             under Phone.",
         )?;
         if !page.exists() {
             return Err(format!("there is no file at {}", page.display()));
@@ -100,7 +100,7 @@ impl Daemon {
         named: Option<&str>,
         at: Option<&Path>,
     ) -> String {
-        let Some(mocks) = self.mocks.clone() else {
+        let Some(mocks) = self.mocks().cloned() else {
             return "Nothing is served to the phone.".to_owned();
         };
         let stopped = mocks.served.stop(key, named, at);
@@ -139,7 +139,7 @@ impl Daemon {
     /// Stops serving all the chat `key` serves to the phone, as it is
     /// marked done.
     pub(super) fn end_servings(&mut self, key: u64) {
-        let Some(mocks) = &self.mocks else {
+        let Some(mocks) = self.mocks() else {
             return;
         };
         let stopped = mocks.served.stop(key, None, None);

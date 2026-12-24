@@ -11,6 +11,7 @@
 //! serve` as of the Mac's login. So every phone pairs, the human's own
 //! too (see [`super::Phones`]).
 
+use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Duration;
 
@@ -150,16 +151,29 @@ fn handlers(config: &serde_json::Value) -> impl Iterator<Item = (&str, &str, Opt
 
 /// The ports of the tailnet that `tailscale serve status --json` says,
 /// in `bytes`, are handed to the relay, on `relay`.
-fn relayed_in(bytes: &[u8], relay: u16) -> std::collections::BTreeSet<u16> {
+fn relayed_in(bytes: &[u8], relay: u16) -> BTreeSet<u16> {
+    handed_in(bytes, &[relay])
+}
+
+/// The ports of the tailnet that `tailscale serve status --json` says,
+/// in `bytes`, hand all that comes to them to one of `local`, the ports
+/// of the Mac's own address: what coxd had served there, and nothing
+/// that is handed elsewhere.
+fn handed_in(bytes: &[u8], local: &[u16]) -> BTreeSet<u16> {
     let Ok(config) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return std::collections::BTreeSet::new();
+        return BTreeSet::new();
     };
-    let to = [
-        format!("http://127.0.0.1:{relay}"),
-        format!("http://localhost:{relay}"),
-        format!("127.0.0.1:{relay}"),
-        format!("localhost:{relay}"),
-    ];
+    let to: Vec<String> = local
+        .iter()
+        .flat_map(|port| {
+            [
+                format!("http://127.0.0.1:{port}"),
+                format!("http://localhost:{port}"),
+                format!("127.0.0.1:{port}"),
+                format!("localhost:{port}"),
+            ]
+        })
+        .collect();
     handlers(&config)
         .filter(|(_, path, proxy)| {
             *path == "/" && proxy.is_some_and(|proxy| to.iter().any(|to| to == proxy))
@@ -168,9 +182,33 @@ fn relayed_in(bytes: &[u8], relay: u16) -> std::collections::BTreeSet<u16> {
         .collect()
 }
 
+/// Has `tailscale serve` hand to the phone no more what it hands to one
+/// of `local`, the ports of the Mac's own address coxd served the page
+/// and the relay on: the ports of the tailnet it serves no more, and why
+/// it still serves the others. What is served there to anything else is
+/// left, and with no `tailscale` that answers there is nothing to undo.
+pub fn unserve_all(local: &[u16]) -> (Vec<u16>, Option<String>) {
+    let asked = PROGRAMS.iter().find_map(|program| {
+        let ran = run(program, &["serve", "status", "--json"], ASKS).filter(Output::success)?;
+        Some((*program, ran.stdout))
+    });
+    let Some((program, status)) = asked else {
+        return (Vec::new(), None);
+    };
+    let mut unserved = Vec::new();
+    let mut still = Vec::new();
+    for https in handed_in(&status, local) {
+        match unserve(program, https) {
+            Ok(()) => unserved.push(https),
+            Err(why) => still.push(format!("tailscale still serves port {https}: {why}")),
+        }
+    }
+    (unserved, (!still.is_empty()).then(|| still.join("; ")))
+}
+
 /// The ports of the tailnet handed to the relay, on `relay`, as
 /// `tailscale serve`, through `program`, says, as coxd left them.
-pub fn relayed(program: &str, relay: u16) -> std::collections::BTreeSet<u16> {
+pub fn relayed(program: &str, relay: u16) -> BTreeSet<u16> {
     run(program, &["serve", "status", "--json"], ASKS)
         .filter(Output::success)
         .map_or_default(|ran| relayed_in(&ran.stdout, relay))
@@ -306,10 +344,7 @@ mod tests {
             "mac.tail1234.ts.net:7423": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7422"}}},
             "mac.tail1234.ts.net:3000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}
         }}"#;
-        assert_eq!(
-            relayed_in(served, 7422),
-            std::collections::BTreeSet::from([5173, 7423])
-        );
+        assert_eq!(relayed_in(served, 7422), BTreeSet::from([5173, 7423]));
         assert_eq!(served_in(served, 7422, 5173), Served::Already);
         assert_eq!(served_in(served, 7422, 8080), Served::Nothing);
         assert_eq!(
@@ -317,6 +352,33 @@ mod tests {
             Served::Other("https://mac.tail1234.ts.net:3000/".to_owned())
         );
         assert!(relayed_in(b"", 7422).is_empty());
+    }
+
+    #[test]
+    fn tells_which_ports_the_tailnet_hands_to_what_coxd_served() {
+        let served = br#"{"Web": {
+            "mac.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7421"}}},
+            "mac.tail1234.ts.net:5173": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7422"}}},
+            "mac.tail1234.ts.net:7423": {"Handlers": {"/": {"Proxy": "http://localhost:7422/"}}},
+            "mac.tail1234.ts.net:3000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}},
+            "mac.tail1234.ts.net:8443": {"Handlers": {"/api": {"Proxy": "http://127.0.0.1:7421"}}}
+        }}"#;
+        assert_eq!(
+            handed_in(served, &[7421, 7422]),
+            BTreeSet::from([443, 5173, 7423]),
+            "not what is handed elsewhere, nor a path someone else set up"
+        );
+        assert_eq!(handed_in(served, &[7521, 7522]), BTreeSet::new());
+        let other = br#"{"Web": {"mac.tail1234.ts.net:443":
+            {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}"#;
+        assert_eq!(
+            handed_in(other, &[7421, 7422]),
+            BTreeSet::new(),
+            "something else at 443 is left"
+        );
+        assert!(handed_in(b"{}", &[7421]).is_empty());
+        assert!(handed_in(b"", &[7421]).is_empty());
+        assert!(handed_in(served, &[]).is_empty());
     }
 
     #[test]
