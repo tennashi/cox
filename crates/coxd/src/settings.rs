@@ -23,7 +23,7 @@
 //! [`Subagents`]), and the agent the chat of a subagent talks to, as
 //! `{"subagent_agent": "Claude Agent"}` (see [`subagent_agent`]), and
 //! the other machines whose Cox may run chats for
-//! this one, as `{"machines": [{"name": "sub", "ssh": "pon-work-sub"}]}`
+//! this one, as `{"machines": [{"name": "sub", "ssh": "mac-mini"}]}`
 //! (see [`Machine`]), and whether the standing thread is told of the
 //! chats that end or ask, as `{"standing": {"chats": false}}` (see
 //! [`Standing`]).
@@ -120,7 +120,7 @@ impl Standing {
 }
 
 /// Another machine whose Cox may run chats for this one, as
-/// `settings.json` lists it: `{"name": "sub", "ssh": "pon-work-sub"}`,
+/// `settings.json` lists it: `{"name": "sub", "ssh": "mac-mini"}`,
 /// with the rest as Cox is installed on a Mac. Cox reaches it with `ssh`
 /// and runs its own Cox there only as the relay to the coxd there.
 #[derive(Debug, Clone, PartialEq, Eq)]

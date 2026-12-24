@@ -1186,7 +1186,7 @@ mod tests {
     fn machine(cox: &str, data: &str) -> Machine {
         Machine {
             name: "sub".to_owned(),
-            ssh: "pon-work-sub".to_owned(),
+            ssh: "mac-mini".to_owned(),
             cox: cox.to_owned(),
             data: data.to_owned(),
             permissions: None,
@@ -1214,7 +1214,7 @@ mod tests {
             words[words.len() - 3..],
             [
                 "--",
-                "pon-work-sub",
+                "mac-mini",
                 "~/'Applications/Cox.app/Contents/MacOS/Cox' --mcp \
                  ~/'Library/Application Support/Cox/run/peer.sock'"
             ]
