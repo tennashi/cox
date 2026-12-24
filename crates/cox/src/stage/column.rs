@@ -1,41 +1,60 @@
 //! The column along the left of the stage, under its bar: the tabs that
-//! are not views of the project, one under another in the order they
-//! were opened, each with an icon of what it shows, or the icon of its
-//! site for a page that has one, and its title, and those of the chats
-//! not shown dimmer. A tab an agent is at work on is
-//! marked with a ring of a color of its chat's own, and its icon in it.
-//! Folded, the column is the tabs' icons alone, named where the mouse
-//! rests, which every stage folds or unfolds together. Unfolded, it is as
-//! wide as the human made it (see [`crate::widths`]).
+//! are not views of the project, in their groups (see [`super::groups`]),
+//! the project's first, then each chat's, headed by the chat's name, in
+//! an order that the chat shown does not change, and in each group one
+//! under another in the order they were opened. Each tab has an icon of
+//! what it shows, or the icon of its site for a page that has one, and
+//! its title. The group of the chat shown is tinted in the chat's color,
+//! and is scrolled into sight as the chat is shown, when it is out of it.
+//! A click on a chat's heading shows the chat. A tab an agent is at work
+//! on is marked with a ring of a color of its chat's own, and its icon in
+//! it. Folded, the column is the tabs' icons alone, named where the mouse
+//! rests, a line between the groups, which every stage folds or unfolds
+//! together. Unfolded, it is as wide as the human made it (see
+//! [`crate::widths`]).
 
 use std::cell::Cell;
 
 use gpui::{
     AnyElement, App, Context, Div, Global, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    Stateful, StyledImage, Window, div, img, prelude::*, px, rgb,
+    Stateful, StyledImage, Window, div, img, prelude::*, px, rgb, rgba,
 };
 
-use super::tab::{Tab, TabContent};
+use super::groups::{Group, Row};
+use super::owners::ShowChat;
+use super::tab::{Place, Tab, TabContent};
 use super::{Stage, TITLE_LENGTH};
+use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::widths;
-use coxd::theme::{BORDER, BUTTON_HOVER, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color};
+use coxd::theme::{
+    BORDER, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color,
+};
 
 /// How tall a tab's row is, and how round.
 const ROW_HEIGHT: f32 = 28.;
 const ROW_RADIUS: f32 = 8.;
 
+/// The most of a tab's row that its branch takes.
+const CHIP_WIDTH: f32 = 76.;
+
+/// How tall the heading of a group is.
+const HEADING_HEIGHT: f32 = 22.;
+
 /// Where the tabs scroll down the column, when there are more than it
-/// has room for, which keeps the tab shown in sight as another is shown.
+/// has room for, which keeps the tab shown in sight as another is shown,
+/// and brings the group of a chat into sight as the chat is shown.
 #[derive(Default)]
 pub(super) struct Strip {
     scroll: ScrollHandle,
     /// The tab the strip last scrolled to, so that it scrolls once each
     /// time another is shown, and the human can scroll it after.
     shown: Cell<Option<usize>>,
+    /// The group to bring into sight as the column is drawn next.
+    revealing: Cell<Option<Group>>,
 }
 
 impl Strip {
@@ -49,6 +68,29 @@ impl Strip {
             self.scroll.scroll_to_item(place);
         }
     }
+
+    /// Brings `group` into sight as the column is drawn next, if it is
+    /// out of it.
+    pub(super) fn reveal(&self, group: Group) {
+        self.revealing.set(Some(group));
+    }
+
+    /// Scrolls to the heading of the group asked for (see
+    /// [`Self::reveal`]), among `rows`, once: the strip moves no further
+    /// than brings the heading into sight, and not at all when it is in
+    /// it already, as [`ScrollHandle::scroll_to_item`] does.
+    fn bring(&self, rows: &[Row]) {
+        if let Some(group) = self.revealing.take()
+            && let Some(place) = rows.iter().position(|row| *row == Row::Heading(group))
+        {
+            self.scroll.scroll_to_item(place);
+        }
+    }
+}
+
+/// The ground of the group of the chat shown, of the chat's `color`.
+fn tint(color: u32) -> gpui::Rgba {
+    rgba((color << 8) | 0x12)
 }
 
 /// Whether the column is folded, the same for every stage, for as long
@@ -82,24 +124,7 @@ impl Stage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let folded = is_folded(cx);
-        let rest = self.rest(cx);
-        let shown = self.tabs.shown_index();
-        let picked = self.column.picked(rest.len(), window);
-        // The row picked stays in sight as the keys move it, or else the
-        // tab shown.
-        let place = picked.or_else(|| rest.iter().position(|&index| Some(index) == shown));
-        self.strip
-            .follow(place.and_then(|place| rest.get(place).copied()), place);
-        let rows: Vec<_> = rest
-            .into_iter()
-            .enumerate()
-            .map(|(place, index)| {
-                self.render_row(index, &self.tabs[index], folded, cx)
-                    .when(picked == Some(place), |row| {
-                        row.relative().child(crate::ui::picked(ROW_RADIUS))
-                    })
-            })
-            .collect();
+        let rows = self.render_rows(folded, window, cx);
         let keys = crate::vim::mode(cx).is_some();
         div()
             .id("stage-column")
@@ -125,7 +150,6 @@ impl Stage {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
                     .px(px(if folded { 6. } else { 8. }))
                     .pt(px(4.))
                     .pb(px(8.))
@@ -166,13 +190,152 @@ impl Stage {
             )
     }
 
+    /// The rows of the column, the headings of the groups and the tabs,
+    /// each one element, in the order [`Stage::column_rows`] gives, the
+    /// rows of the group of the chat shown on a ground of its color. The
+    /// strip scrolls to the tab shown or picked, and to the group asked
+    /// for, as they are drawn.
+    fn render_rows(
+        &self,
+        folded: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let listed = self.column_rows(cx);
+        let rest = super::groups::listed(&listed);
+        let shown = self.tabs.shown_index();
+        let picked = self
+            .column
+            .picked(rest.len(), window)
+            .and_then(|place| rest.get(place).copied());
+        // The row picked stays in sight as the keys move it, or else the
+        // tab shown.
+        let followed = picked.or(shown.filter(|shown| rest.contains(shown)));
+        let place_of = |tab: usize| listed.iter().position(|row| *row == Row::Tab(tab));
+        self.strip.follow(followed, followed.and_then(place_of));
+        self.strip.bring(&listed);
+        let mine = self.showing.map(Group::Chat);
+        let mut group = Group::Project;
+        listed
+            .iter()
+            .enumerate()
+            .map(|(place, row)| {
+                let ends = !matches!(listed.get(place + 1), Some(Row::Tab(_)));
+                let inner = match *row {
+                    Row::Heading(heading) => {
+                        group = heading;
+                        self.render_heading(heading, folded, cx).into_any_element()
+                    }
+                    Row::Tab(index) => self
+                        .render_row(index, &self.tabs[index], folded, cx)
+                        .when(picked == Some(index), |row| {
+                            row.relative().child(crate::ui::picked(ROW_RADIUS))
+                        })
+                        .into_any_element(),
+                };
+                let heads = matches!(row, Row::Heading(_));
+                // A column, so that the row is as wide as it is.
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .when(heads && place > 0, |row| row.mt(px(6.)))
+                    .pb(px(1.))
+                    .when(heads, |row| row.rounded_t(px(ROW_RADIUS)))
+                    .when(ends, |row| row.rounded_b(px(ROW_RADIUS)))
+                    .when_some(
+                        match group {
+                            Group::Chat(chat) if Some(group) == mine => Some(chat),
+                            _ => None,
+                        },
+                        |row, chat| row.bg(tint(chat_color(chat))),
+                    )
+                    .child(inner)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What tells which checkout `tab` is in, when something needs to: the
+    /// branch a file read from Git is of, or the branch of the checkout
+    /// that holds its file, or the folder its program runs in (see
+    /// [`crate::checkouts`]).
+    pub(super) fn chip_of(&self, tab: &Tab, cx: &App) -> Option<Chip> {
+        match tab.content.place(cx)? {
+            Place::On(on) => Some(Chip {
+                label: on.branch.into(),
+                root: on.repository,
+            }),
+            Place::At(path) => crate::checkouts::chip_at(&path, &self.cwd, cx),
+        }
+    }
+
+    /// What heads `group`: "Project", or a dot of the chat's color and
+    /// its name, a click on which shows the chat; folded, a line between
+    /// the groups, and nothing above the project's.
+    fn render_heading(&self, group: Group, folded: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (selector, chat) = match group {
+            Group::Project => ("tab-group-project".to_owned(), None),
+            Group::Chat(chat) => (format!("tab-group-{chat}"), Some(chat)),
+        };
+        let name = chat.map_or_else(
+            || SharedString::from("Project"),
+            |chat| self.name_of(chat, cx),
+        );
+        let mine = chat.is_some() && chat == self.showing;
+        let heading = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .flex_shrink_0()
+            .flex()
+            .items_center();
+        if folded {
+            return heading
+                .w(px(32.))
+                .when(chat.is_some(), |heading| {
+                    heading
+                        .h(px(7.))
+                        .child(div().w_full().h(px(1.)).bg(rgb(BORDER)))
+                })
+                .tooltip(tip(name));
+        }
+        heading
+            .h(px(HEADING_HEIGHT))
+            .pl(px(8.))
+            .pr(px(4.))
+            .gap(px(7.))
+            .text_size(px(11.5))
+            .text_color(rgb(if mine { DIM } else { FAINT }))
+            .when_some(chat, |heading, chat| {
+                heading
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(FOREGROUND)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(chat_color(chat))),
+                    )
+                    .on_hint_click(cx.listener(move |_, _, _, cx| cx.emit(ShowChat(chat))))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(ellipsis(name.to_string())),
+            )
+    }
+
     /// The row of the tab at `index`: an icon of what it shows, or its
     /// site's for a page, its title, and, while a chat's agent is at work on it, its icon in the
     /// chat's color and a ring of it, which names the chat where the mouse
     /// rests, and, where the mouse rests or for the tab shown, the button
     /// that closes it, unless it is the last; folded, its icon alone. A
-    /// chat's that is not shown is dimmer, unless an agent is at work on
-    /// it.
+    /// file, a terminal or a playground in a worktree, on a branch read
+    /// from Git, or in a checkout of a directory that has another, is
+    /// marked with its branch (see [`Stage::chip_of`]).
     fn render_row(
         &self,
         index: usize,
@@ -184,9 +347,8 @@ impl Stage {
         let title = tab.content.title(cx);
         let title: String = title.chars().take(TITLE_LENGTH).collect();
         let shown = self.tabs.shown_index() == Some(index);
-        let others = tab.owner.is_some_and(|owner| Some(owner) != self.showing);
         let worker = self.at_work_on(tab);
-        let at_work = worker.is_some();
+        let chip = self.chip_of(tab, cx);
         let group: SharedString = format!("tab-row-{number}").into();
         let row = div()
             .id(("tab", number))
@@ -206,7 +368,6 @@ impl Stage {
                     row.text_color(rgb(DIM)).hover(|style| style.bg(rgb(HOVER)))
                 }
             })
-            .when(others && !at_work, |row| row.opacity(0.5))
             .on_hint_click(cx.listener(move |stage, _, window, cx| stage.show(index, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -216,7 +377,11 @@ impl Stage {
             )
             .child(render_glyph(tab, worker, shown, cx));
         if folded {
-            return row.w(px(32.)).justify_center().tooltip(tip(title));
+            let said = match &chip {
+                Some(chip) => format!("{title} · {}", chip.label),
+                None => title,
+            };
+            return row.w(px(32.)).justify_center().tooltip(tip(said));
         }
         row.pl(px(8.))
             .pr(px(4.))
@@ -228,6 +393,21 @@ impl Stage {
                     .overflow_hidden()
                     .child(ellipsis(title)),
             )
+            .when_some(chip, |row, chip| {
+                row.child(
+                    div()
+                        .id(("tab-branch", number))
+                        .debug_selector(move || format!("tab-{number}-branch"))
+                        .flex_shrink_0()
+                        .max_w(px(CHIP_WIDTH))
+                        .overflow_hidden()
+                        .font_family(CODE_FONT)
+                        .text_size(px(10.5))
+                        .text_color(rgb(FAINT))
+                        .tooltip(tip(chip.tip()))
+                        .child(ellipsis(chip.label)),
+                )
+            })
             .when_some(worker, |row, chat| {
                 row.child(
                     div()

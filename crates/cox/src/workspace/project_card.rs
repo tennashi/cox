@@ -1073,7 +1073,8 @@ impl ProjectCard {
             self.standing.busy.contains(&chat)
         });
         if why.is_empty() {
-            "Its chat is done: Cox takes it away once its stage has no page open".to_owned()
+            "Its chat is done: Cox takes it away once the chat has no page open on the stage"
+                .to_owned()
         } else {
             format!("Left be: {}", why.join(", "))
         }

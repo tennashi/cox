@@ -81,9 +81,13 @@ pub(super) struct Tab {
     /// Its name on the stage, which it keeps as what it shows changes.
     pub(super) id: TabId,
     pub(super) content: TabContent,
-    /// The chat it is of, by its key: the chat whose agent opened it, or
-    /// that the human opened it from; `None` for a tab of no chat.
+    /// The group it is in: the chat it is of, by its key, or `None` for
+    /// the project's (see [`super::groups`]).
     pub(super) owner: Option<u64>,
+    /// The chat whose agent opened it, since the stage was made: not
+    /// the human while that chat was shown, and not Cox as it opened
+    /// again what the stage had.
+    pub(super) opened_by: Option<u64>,
     /// Redraws the tab as the title of what it shows changes.
     pub(super) _changes: Subscription,
     /// Opens the tabs that what it shows asks for, if it asks for any.
@@ -110,6 +114,26 @@ pub(super) enum TabContent {
     Windows(Entity<Windows>),
     Playground(Entity<Playground>),
     Diagram(Entity<Diagram>),
+}
+
+/// Whose a tab is by what it shows, as the human opens it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// Of where a chat works, as a file or a terminal: the chat's shown
+    /// as it opens, and another chat's is another tab.
+    OfWork,
+    /// The project's, as a page: one for every chat.
+    Shared,
+}
+
+/// Where what a tab of where a chat works shows is, which tells the
+/// checkout it is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// A file on disk, or the folder a program runs in.
+    At(PathBuf),
+    /// A file of a branch no checkout has, read from Git.
+    On(OnBranch),
 }
 
 /// An entity that [`Shows`], asked as the stage asks of every kind alike.
@@ -176,6 +200,39 @@ impl TabContent {
     /// The view the tab draws.
     pub(super) fn view(&self) -> AnyView {
         self.shows().view()
+    }
+
+    /// Whose the tab is by what it shows (see [`Kind`]).
+    pub(super) fn kind(&self) -> Kind {
+        match self {
+            Self::Document(_)
+            | Self::Code(_)
+            | Self::Files(_)
+            | Self::Terminal(_)
+            | Self::Playground(_) => Kind::OfWork,
+            Self::Page { .. }
+            | Self::Changes(_)
+            | Self::Flow(_)
+            | Self::Android(_)
+            | Self::Devices(_)
+            | Self::MacWindow(_)
+            | Self::Windows(_)
+            | Self::Diagram(_) => Kind::Shared,
+        }
+    }
+
+    /// Where what the tab shows is: the file it shows, or the folder its
+    /// terminal or its playground runs in; none for a tab of another
+    /// kind, and for a file not chosen yet.
+    pub(super) fn place(&self, cx: &App) -> Option<Place> {
+        match self {
+            Self::Terminal(terminal) => Some(Place::At(terminal.read(cx).cwd().to_owned())),
+            Self::Playground(playground) => Some(Place::At(playground.read(cx).cwd().to_owned())),
+            _ => self.file(cx).map(|file| match file.branch {
+                Some(on) => Place::On(on),
+                None => Place::At(file.path),
+            }),
+        }
     }
 
     /// Whether it is the tab of a file, which the tree of the project's

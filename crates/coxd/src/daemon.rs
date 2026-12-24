@@ -1789,10 +1789,18 @@ impl Daemon {
             .unwrap_or_else(|| self.projects[slot.project].folder.clone())
     }
 
-    /// Where the stage of the chat of `slot` is: where it works, or its
-    /// project's folder while Cox has taken away the worktree it works in
-    /// (see [`worktrees::taken_away`]), as the window shows it.
+    /// Where the stage of the chat of `slot` is: its project's folder,
+    /// whichever checkout of the project it works in, or the folder it
+    /// works in apart from the project (see [`worktrees::staged_in`]), as
+    /// the window shows it.
     fn staged_in(&self, slot: &Slot) -> PathBuf {
+        worktrees::staged_in(&self.cwd(slot), &self.projects[slot.project].folder).to_owned()
+    }
+
+    /// Where the files the chat of `slot` works on are to be read: where
+    /// it works, or its project's folder while Cox has taken away the
+    /// worktree it works in (see [`worktrees::taken_away`]).
+    fn reads_in(&self, slot: &Slot) -> PathBuf {
         let cwd = self.cwd(slot);
         if worktrees::taken_away(&cwd) {
             self.projects[slot.project].folder.clone()
@@ -1934,7 +1942,7 @@ impl Daemon {
     }
 
     /// Has the window watch the chat `key`: tells it all of its
-    /// conversation, and the tabs of its folder's stage as they were kept.
+    /// conversation, and the tabs of its stage as they were kept.
     fn watch(&mut self, key: u64) {
         let Some(chat) = self.chat(key) else {
             return;
@@ -2159,18 +2167,32 @@ impl Daemon {
         }))
     }
 
-    /// The folder `of` names: where the stage of the chat is (see
+    /// The folder of the stage `of` names: that of the chat (see
     /// [`Self::staged_in`]), or the project's own, or none of a chat or a
     /// project there is none of.
-    fn folder_of(&self, of: WhoseFolder) -> Option<PathBuf> {
+    fn stage_of(&self, of: WhoseFolder) -> Option<PathBuf> {
         match of {
             WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.staged_in(slot)),
-            WhoseFolder::Project(id) => self
-                .projects
-                .iter()
-                .find(|project| project.id == Some(id) && !project.deleted)
-                .map(|project| project.folder.clone()),
+            WhoseFolder::Project(id) => self.folder_of_project(id),
         }
+    }
+
+    /// The folder whose files `of` names: where the chat works (see
+    /// [`Self::reads_in`]), or the project's own, or none of a chat or a
+    /// project there is none of.
+    fn work_folder_of(&self, of: WhoseFolder) -> Option<PathBuf> {
+        match of {
+            WhoseFolder::Chat(key) => self.slot(key).map(|slot| self.reads_in(slot)),
+            WhoseFolder::Project(id) => self.folder_of_project(id),
+        }
+    }
+
+    /// The folder of the project `id`, unless the human deleted it.
+    fn folder_of_project(&self, id: ProjectId) -> Option<PathBuf> {
+        self.projects
+            .iter()
+            .find(|project| project.id == Some(id) && !project.deleted)
+            .map(|project| project.folder.clone())
     }
 
     /// The project at `folder`, by its place in the projects: not one the
@@ -3543,7 +3565,7 @@ impl Daemon {
                 answer.send(key).ok();
             }
             Internal::Folder { of, answer } => {
-                answer.send(self.folder_of(of)).ok();
+                answer.send(self.work_folder_of(of)).ok();
             }
             Internal::Map {
                 of,
@@ -3552,7 +3574,7 @@ impl Daemon {
                 part,
                 answer,
             } => {
-                let Some(folder) = self.folder_of(of) else {
+                let Some(folder) = self.work_folder_of(of) else {
                     answer.send(None).ok();
                     return;
                 };
@@ -3612,7 +3634,7 @@ impl Daemon {
                 answer.send(self.pulse(from, to, &jiff::Zoned::now())).ok();
             }
             Internal::Tabs { of, answer } => {
-                let staged = self.folder_of(of).map(|folder| Staged {
+                let staged = self.stage_of(of).map(|folder| Staged {
                     window: self.window.is_some(),
                     tabs: self
                         .store
@@ -3635,7 +3657,7 @@ impl Daemon {
                 after,
                 width,
                 answer,
-            } => match self.folder_of(of) {
+            } => match self.stage_of(of) {
                 Some(folder) => self.look(folder, tab, after, width, answer),
                 None => {
                     answer.send(None).ok();
@@ -6363,7 +6385,7 @@ mod tests {
     #[test]
     fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window_runs_too() {
         let folder = TempDir::new();
-        let worktree = TempDir::new();
+        let sketch = TempDir::new();
         let (store, chat) = one_chat(&folder);
         let project = kept_chat(&store, chat).project.unwrap();
         let home = TempDir::new();
@@ -6410,14 +6432,25 @@ mod tests {
         assert!(!closed.window);
         assert_eq!(closed.tabs, staged.tabs);
 
-        // A chat that works in a folder of its own has that folder's
-        // stage, which has no tab yet; the project's is its own folder's.
+        // A chat that works in a worktree of the project is on the
+        // project's stage still.
         daemon.slot_mut(key).unwrap().setup = Some(Setup {
-            folder: Some(worktree.to_path_buf()),
+            folder: Some(folder.join(worktrees::WORKTREES).join("app").join("fix")),
+            ..Setup::default()
+        });
+        let within = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
+        assert_eq!(within.folder, folder.path());
+        assert_eq!(within.tabs, staged.tabs);
+
+        // A chat that works apart from the project, as in a sketch, has
+        // that folder's stage, which has no tab yet; the project's is its
+        // own folder's.
+        daemon.slot_mut(key).unwrap().setup = Some(Setup {
+            folder: Some(sketch.to_path_buf()),
             ..Setup::default()
         });
         let apart = stage_told(&mut daemon, WhoseFolder::Chat(key)).unwrap();
-        assert_eq!(apart.folder, worktree.path());
+        assert_eq!(apart.folder, sketch.path());
         assert_eq!(apart.tabs, KeptTabs::default());
         let own = stage_told(&mut daemon, WhoseFolder::Project(project)).unwrap();
         assert_eq!(own.tabs, staged.tabs);
@@ -7944,19 +7977,20 @@ mod tests {
     }
 
     #[test]
-    fn the_worktree_of_a_chat_done_stays_while_its_stage_has_a_page_open() {
+    fn the_worktree_of_a_chat_done_stays_while_the_chat_has_a_page_open_on_its_project_s_stage() {
         on_daemon(async {
             let home = TempDir::new();
             let agents = Rc::new(PlayedAgents::default());
             let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
             let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+            let shop = home.join("shop");
             let mock = made.join("mock.html");
             std::fs::write(&mock, "<h1>Mock</h1>").unwrap();
             let page = KeptTab::Page {
                 url: format!("file://{}", mock.display()),
                 title: "Mock".to_owned(),
             };
-            opens(&mut daemon, &made, vec![page], look);
+            opens(&mut daemon, &shop, vec![page.clone()], Some(look));
 
             found_it(&mut daemon, &mut heard, &agents).await;
             assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
@@ -7964,14 +7998,22 @@ mod tests {
 
             assert!(mock.exists(), "the human looks at the page still");
             assert_eq!(
-                daemon.folder_of(WhoseFolder::Chat(look)).as_ref(),
+                daemon.work_folder_of(WhoseFolder::Chat(look)).as_ref(),
                 Some(&made)
             );
+            assert_eq!(
+                daemon.stage_of(WhoseFolder::Chat(look)).as_ref(),
+                Some(&shop),
+                "on its project's stage"
+            );
 
-            opens(&mut daemon, &made, Vec::new(), look);
+            // A page of the project's, as one the human opened, or of
+            // another chat, keeps no worktree.
+            opens(&mut daemon, &shop, vec![page.clone()], None);
+            opens(&mut daemon, &shop, vec![page], Some(key));
             daemon.tidy_worktrees(Instant::now(), true);
             tidied(&mut daemon, &mut heard).await;
-            assert!(!made.exists(), "the page is closed");
+            assert!(!made.exists(), "the chat's page is closed");
         });
     }
 
@@ -7986,7 +8028,7 @@ mod tests {
                 url: "http://localhost:5173/".to_owned(),
                 title: "App".to_owned(),
             };
-            opens(&mut daemon, &made, vec![page], look);
+            opens(&mut daemon, &home.join("shop"), vec![page], Some(look));
             found_it(&mut daemon, &mut heard, &agents).await;
             assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
             tidied(&mut daemon, &mut heard).await;
@@ -8000,13 +8042,34 @@ mod tests {
         });
     }
 
+    #[test]
+    fn the_window_is_told_the_project_s_stage_for_a_chat_that_works_in_a_worktree() {
+        on_daemon(async {
+            let home = TempDir::new();
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+            let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+            let shop = home.join("shop");
+            let terminal = KeptTab::Terminal {
+                title: "zsh".to_owned(),
+            };
+            // What the worktree's stage had, before the project's held it.
+            opens(&mut daemon, &made, vec![terminal.clone()], Some(look));
+
+            assert_eq!(daemon.staged_in(daemon.slot(look).unwrap()), shop);
+            let tabs = daemon.stage_in(&shop).unwrap();
+            assert_eq!(tabs.tabs, [terminal]);
+            assert_eq!(tabs.owner(0), Some(look));
+        });
+    }
+
     /// Has the window say that the stage of `folder` has `tabs` open, each
-    /// of the chat `key`.
-    fn opens(daemon: &mut Daemon, folder: &Path, tabs: Vec<KeptTab>, key: u64) {
+    /// of the chat `key`, or of none.
+    fn opens(daemon: &mut Daemon, folder: &Path, tabs: Vec<KeptTab>, key: Option<u64>) {
         daemon.act(ToDaemon::Tabs {
             folder: folder.to_owned(),
             tabs: KeptTabs {
-                owners: vec![Some(key); tabs.len()],
+                owners: vec![key; tabs.len()],
                 tabs,
                 ..KeptTabs::default()
             },
@@ -8238,7 +8301,8 @@ mod tests {
     }
 
     #[test]
-    fn the_phone_is_told_the_stage_and_changes_of_the_project_of_a_chat_whose_worktree_went() {
+    fn the_phone_is_told_the_project_s_stage_of_a_chat_in_a_worktree_and_the_changes_where_it_works()
+     {
         on_daemon(async {
             let home = TempDir::new();
             let agents = Rc::new(PlayedAgents::default());
@@ -8264,11 +8328,11 @@ mod tests {
             };
 
             assert_eq!(folder(&mut daemon), Some(shop.clone()), "taken away");
-            assert_eq!(staged(&mut daemon), Some(shop));
+            assert_eq!(staged(&mut daemon), Some(shop.clone()));
 
             std::fs::create_dir_all(&made).unwrap();
-            assert_eq!(folder(&mut daemon), Some(made.clone()), "made again");
-            assert_eq!(staged(&mut daemon), Some(made));
+            assert_eq!(folder(&mut daemon), Some(made), "made again");
+            assert_eq!(staged(&mut daemon), Some(shop), "the stage stays");
         });
     }
 

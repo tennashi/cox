@@ -1,6 +1,7 @@
-//! The stage: where the human and the agents of the chats that work in one
-//! folder, as a project's, work together, beside the conversation of the
-//! chat shown. It holds tabs, each showing a page of
+//! The stage: where the human and the agents of the chats of one project,
+//! whichever checkout of it each works in, or of a folder a chat works in
+//! apart from one, as a sketch's, work together, beside the conversation
+//! of the chat shown. It holds tabs, each showing a page of
 //! the browser (see [`crate::stage::page`]), a Markdown file (see
 //! [`crate::stage::document`]), a file as it is written, such as code (see
 //! [`crate::stage::code`]), with the project's files as a tree beside it
@@ -22,31 +23,37 @@
 //! same way on the tab of a file shown, in place of what it showed, or on
 //! a tab of its own with Command held, or Control off macOS.
 //!
-//! Each tab is the human's, as every tab they open is, or of one of the
-//! chats, as every tab its agent opens is, or one the human handed to it
-//! (see [`owners`]). The stage tells each chat's relay of every page on
-//! it, the human's and the other chats' too, so that its agent sees them
-//! all and judges which are of its work; a page another chat's agent is
-//! at work on, the agent reads but does not act on. An agent's command
-//! gets the tab of its own last one that ended. When an agent shows the
-//! human a file, what changed or the map, or runs a command that asks them
-//! what it needs, as a login, the stage shows that tab, if the agent's
-//! chat is the one shown, or else opens the tab behind the one shown. What
-//! an agent does for itself, as the pages it drives through its relay, the
-//! commands it runs, and the Mac windows and Android devices it uses, stays
-//! behind the tab shown, whichever chat is shown, and takes no keyboard:
-//! the human looks at it when they choose to (see [`acting`]). The tabs of
-//! the chats not shown are drawn dimmer.
+//! Each tab is in a group (see [`groups`]): the project's, as every page
+//! the human opens is, or one of the chats', as every tab its agent
+//! opens is, the files and terminals the human opens while the chat is
+//! shown, or a tab the human handed to it (see [`owners`]). So the pages
+//! that stay open for the project, and the files and terminals of several
+//! chats, each in its own checkout, are side by side on one stage, and
+//! showing another chat changes neither the tab shown nor the order of
+//! the tabs (see [`column`]). The stage tells each chat's relay of every
+//! page on it, the project's and the other chats' too, so that its agent
+//! sees them all and judges which are of its work; a page another chat's
+//! agent is at work on, the agent reads but does not act on. An agent's
+//! command gets the tab of its own last one that ended. When an agent
+//! shows the human a file, what changed or the map, or runs a command
+//! that asks them what it needs, as a login, the stage shows that tab, if
+//! the agent's chat is the one shown, or else opens the tab behind the
+//! one shown. What an agent does for itself, as the pages it drives
+//! through its relay, the commands it runs, and the Mac windows and
+//! Android devices it uses, stays behind the tab shown, whichever chat is
+//! shown, and takes no keyboard: the human looks at it when they choose
+//! to (see [`acting`]).
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look
 //! at; its terminals are not started again. Once the human sends to a
 //! chat again, its agent works on its own pages.
 //!
-//! - [`tab`] is a tab, and what it shows, whichever kind it is, [`owners`]
-//!   whose it is, and [`bar`] the bar of the tabs, which keeps the views
-//!   of the project, its files, what changed and the plugins' pages,
-//!   apart from the rest.
+//! - [`tab`] is a tab, and what it shows, whichever kind it is, [`groups`]
+//!   and [`owners`] whose it is, [`column`] the column that lists the
+//!   tabs by their groups, and [`bar`] the bar of the tabs, which keeps
+//!   the views of the project, what changed and the plugins' pages, apart
+//!   from the rest.
 //! - [`links`] is what opens on a tab, and which: a link, a file, or a
 //!   file chosen on the tree of the project's files.
 //! - [`asked`] is what the agent asks of the stage, through the relay and
@@ -89,6 +96,7 @@ pub mod diagram;
 pub mod document;
 pub mod flow;
 pub mod follow;
+mod groups;
 pub mod heading;
 pub mod links;
 pub mod look;
@@ -108,13 +116,13 @@ mod typed;
 pub mod windows;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cox_core::list::List;
 use cox_core::tabs::{KeptTab, KeptTabs, TabId, TabIds};
 use gpui::{
-    App, Context, Entity, Focusable as _, Subscription, Task, Window, actions, div, prelude::*, px,
-    rgb,
+    App, Context, Entity, Focusable as _, SharedString, Subscription, Task, Window, actions, div,
+    prelude::*, px, rgb,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -134,7 +142,7 @@ use crate::stage::mac_window::MacWindow;
 use crate::stage::page::{Opens, Page};
 use crate::stage::playground::Playground;
 use crate::stage::plugins::Plugins;
-use crate::stage::tab::{Shows, Tab, TabContent};
+use crate::stage::tab::{Kind, Shows, Tab, TabContent};
 use crate::stage::terminal::{Exited, Terminal};
 use crate::stage::tree::{Chosen, Rerooted, Tree};
 use crate::stage::windows::{ShowWindow, Windows};
@@ -221,8 +229,12 @@ const TITLE_LENGTH: usize = 40;
 
 pub struct Stage {
     cef: Cef,
-    /// Where its chats work, which its terminals start in.
+    /// The folder it is of: its project's, or where a chat works apart
+    /// from one, which the views of the project show.
     cwd: PathBuf,
+    /// Where each of its chats works, by the chat's key: a worktree, for
+    /// a chat that works in one (see [`Self::folder_for_new`]).
+    works: HashMap<u64, PathBuf>,
     /// The tabs, and which is shown. There is always one once the stage
     /// has started: closing the last tab is refused.
     tabs: List<Tab>,
@@ -338,6 +350,7 @@ impl Stage {
             strip: column::Strip::default(),
             column: crate::vim::picker::Picker::new(cx),
             cwd,
+            works: HashMap::new(),
             tabs: List::new(),
             ids: TabIds::default(),
             reopening: None,
@@ -386,6 +399,21 @@ impl Stage {
                 .push(Self::hear_tools(chat, from_tools, window, cx));
         }
         self.changed(cx);
+    }
+
+    /// The chat `chat` works in `folder` from now on, of the stage's
+    /// chats: its project's folder, or a worktree of it.
+    pub fn set_works(&mut self, chat: u64, folder: PathBuf) {
+        self.works.insert(chat, folder);
+    }
+
+    /// The folder that what opens now is of: where the chat whose agent
+    /// acts works, or else the chat shown, or else the stage's own (see
+    /// [`groups::folder_for_new`]). A terminal the human starts runs
+    /// there, a path they type and a link of the conversation are from
+    /// there, and a file opened is served its language from there.
+    fn folder_for_new(&self) -> &Path {
+        groups::folder_for_new(self.acting, self.showing, &self.works, &self.cwd)
     }
 
     /// Keeps the tabs with `keep` from now on, as they change.
@@ -518,6 +546,22 @@ impl Stage {
         }
     }
 
+    /// The folder the stage is of: its project's, or the one a chat
+    /// apart from a project works in.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// What the column marks each tab with, in the tabs' order: the
+    /// branch of the checkout a file or a terminal is in, where it tells
+    /// one (see [`Stage::chip_of`]).
+    #[must_use]
+    pub fn branches(&self, cx: &App) -> Vec<Option<SharedString>> {
+        let branch = |tab| self.chip_of(tab, cx).map(|chip| chip.label);
+        self.tabs.iter().map(branch).collect()
+    }
+
     /// What the menu of the text selected in each page offers, where one
     /// is open, by the page's place among the tabs.
     #[must_use]
@@ -539,38 +583,38 @@ impl Stage {
         self.changed
     }
 
-    /// Shows what changed in the stage's folder, as "Changes" on its bar
-    /// does.
+    /// Shows what changed where the chat shown works: on the view
+    /// "Changes" on the bar shows, in the checkout the chat works in, if
+    /// it works in a worktree (see [`Self::show_changes`]).
     pub fn show_folder_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.cwd.clone();
-        self.show_changes(cwd, window, cx);
+        let works = self.folder_for_new().to_owned();
+        self.show_changes(works, window, cx);
     }
 
-    /// The chat `chat` is shown, of those that work on the stage: the human
-    /// hands their tabs to it from now on, and the stage shows its last
-    /// tab, unless the tab shown is of it or the human's.
+    /// The chat `chat` is shown, of those that work on the stage: the
+    /// files and terminals the human opens are its from now on. The tab
+    /// shown stays, and so does every tab's place; the column brings the
+    /// chat's group into sight when it is out of it.
     pub fn showing(&mut self, chat: u64, cx: &mut Context<Self>) {
         if self.showing == Some(chat) {
             return;
         }
         self.showing = Some(chat);
-        let shown_is_others = self
-            .tabs
-            .shown()
-            .is_some_and(|tab| tab.owner.is_some_and(|owner| owner != chat));
-        if shown_is_others
-            && let Some(index) = self.tabs.iter().rposition(|tab| tab.owner == Some(chat))
-        {
-            self.tabs.show(index);
-            self.changed(cx);
-        }
+        self.strip.reveal(groups::Group::Chat(chat));
         cx.notify();
     }
 
-    /// The chat the tabs opened now are of: the chat whose agent the
-    /// stage carries out what it asks for, or else none, for the human.
+    /// The chat whose agent the stage carries out what it asks for now,
+    /// or else none, for the human.
     fn owner(&self) -> Option<u64> {
         self.acting.chat()
+    }
+
+    /// The chat a tab of `kind` that opens now is of, or none for the
+    /// project's group (see [`groups::owner_of_new`]). A tab of where a
+    /// chat works is shown again only among the tabs of this chat.
+    fn owner_for(&self, kind: Kind) -> Option<u64> {
+        groups::owner_of_new(self.acting, self.showing, kind)
     }
 
     /// Does `act` for `acting`, who asked for it.
@@ -651,9 +695,11 @@ impl Stage {
         if !snippet.lang.plays() {
             return self.start_terminal(Program::Command(snippet.source.clone()), window, cx);
         }
+        let owner = self.owner_for(Kind::OfWork);
         let open = self.tabs.iter().position(|tab| {
-            matches!(&tab.content, TabContent::Playground(playground)
-                if playground.read(cx).opened_with(snippet))
+            tab.owner == owner
+                && matches!(&tab.content, TabContent::Playground(playground)
+                    if playground.read(cx).opened_with(snippet))
         });
         let playground = if let Some(index) = open {
             self.show(index, window, cx);
@@ -662,7 +708,7 @@ impl Stage {
             };
             playground.clone()
         } else {
-            let playground = cx.new(|cx| Playground::new(snippet, &self.cwd, cx));
+            let playground = cx.new(|cx| Playground::new(snippet, self.folder_for_new(), cx));
             let changes = cx.observe(&playground, |stage, _, cx| stage.changed(cx));
             self.push(
                 TabContent::Playground(playground.clone()),
@@ -710,7 +756,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Terminal>> {
-        let running = match Running::start(program, &self.cwd) {
+        let running = match Running::start(program, self.folder_for_new()) {
             Ok(running) => running,
             Err(error) => {
                 tracing::error!("cannot start a terminal: {error}");
@@ -995,9 +1041,9 @@ impl Stage {
         target
     }
 
-    /// Puts a tab after the others, of the chat the tabs opened now are
-    /// of, or the human's, shown if `show` is and it is in the human's
-    /// sight, or if no tab is shown.
+    /// Puts a tab after the others, in the group of who opens it and what
+    /// it shows (see [`Self::owner_for`]), shown if `show` is and it is in
+    /// the human's sight, or if no tab is shown.
     fn push(
         &mut self,
         content: TabContent,
@@ -1007,12 +1053,17 @@ impl Stage {
         cx: &mut Context<Self>,
     ) {
         let show = (show && self.in_sight()) || self.tabs.shown_index().is_none();
-        let id = self.reopening.take().unwrap_or_else(|| self.ids.give());
+        let reopened = self.reopening.take();
+        // Cox opens again what the stage had, in the name of its chat.
+        let opened_by = self.acting.chat().filter(|_| reopened.is_none());
+        let id = reopened.unwrap_or_else(|| self.ids.give());
+        let owner = self.owner_for(content.kind());
         self.tabs.push(
             Tab {
                 id,
                 content,
-                owner: self.owner(),
+                owner,
+                opened_by,
                 _changes: changes,
                 _opens: opens,
             },

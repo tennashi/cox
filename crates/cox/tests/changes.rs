@@ -523,19 +523,29 @@ fn shows_a_repository_in_another_of_its_checkouts_as_the_human_chooses_it(cx: &m
 }
 
 #[gpui::test]
-fn a_chat_working_in_a_worktree_sees_it_at_first(cx: &mut TestAppContext) {
-    let (project, app, search) = project_with_worktrees("chats-checkout");
+fn the_project_s_changes_show_a_chat_s_worktree_once_it_is_asked_for(cx: &mut TestAppContext) {
+    let (project, _, search) = project_with_worktrees("chats-checkout");
 
-    let (changes, _, cx) = open(cx, &project, &search);
+    // The view of the project shows each directory's own checkout at
+    // first, whichever chat is shown.
+    let (changes, _, cx) = open(cx, &project, &project);
+    assert_eq!(shown(&changes, cx), [("app/a.txt".to_owned(), 1, 0)]);
+
+    // Asked for what changed where a chat works, it shows that checkout.
+    changes.update(cx, |changes, cx| {
+        changes.show_checkout(Some("app".to_owned()), search.clone(), cx);
+    });
+    cx.run_until_parked();
     assert_eq!(shown(&changes, cx), [("app/s.txt".to_owned(), 1, 0)]);
 
-    // As kept, the checkout the human chose comes first.
-    let kept = vec![(Some("app".to_owned()), app)];
-    let (folder, cwd) = (project.clone(), search.clone());
+    // The view opens again in the checkout it was kept showing.
+    let kept = changes.read_with(cx, |changes, _| changes.checkouts().to_vec());
+    assert_eq!(kept, [(Some("app".to_owned()), search)]);
+    let folder = project.clone();
     let (changes, cx) =
-        cx.add_window_view(|_, cx| Changes::new(folder, &cwd, cx).choosing(kept, Vec::new()));
+        cx.add_window_view(|_, cx| Changes::new(folder, &project, cx).choosing(kept, Vec::new()));
     cx.run_until_parked();
-    assert_eq!(shown(&changes, cx), [("app/a.txt".to_owned(), 1, 0)]);
+    assert_eq!(shown(&changes, cx), [("app/s.txt".to_owned(), 1, 0)]);
 }
 
 #[gpui::test]

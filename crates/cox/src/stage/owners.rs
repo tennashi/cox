@@ -1,22 +1,25 @@
-//! Whose each tab of the stage is: the human's, as every tab they open
-//! is, or a chat's, as every tab its agent opens is. Every chat's agent
-//! sees every page, and judges which are of its work; but a page another
-//! chat's agent is at work on, as one it opened or last worked on while
-//! that chat takes a turn, it reads and does not act on (see
-//! [`Stage::relock`]). The human hands a tab of theirs to the chat shown,
-//! and takes a chat's tab back, from the menu of the right button on the
-//! tab, which also shows the chat another chat's tab is of. A chat
-//! archived gives its tabs back.
+//! Whose each tab of the stage is: the project's, as every page the human
+//! opens is, or a chat's, as every tab its agent opens is, and the files
+//! and terminals the human opens while it is shown (see
+//! [`super::groups`]). Every chat's agent sees every page, and judges
+//! which are of its work; but a page another chat's agent is at work on,
+//! as one it opened or last worked on while that chat takes a turn, it
+//! reads and does not act on (see [`Stage::relock`]). The human hands a
+//! tab of the project's to the chat shown, and takes a chat's tab back,
+//! from the menu of the right button on the tab, which also shows the
+//! chat another chat's tab is of. A chat archived closes its tabs.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, EventEmitter, Pixels, Point, SharedString, anchored, deferred, prelude::*, px,
+    App, Context, EventEmitter, Pixels, Point, SharedString, Window, anchored, deferred,
+    prelude::*, px,
 };
 
-use super::Stage;
+use super::groups::Used;
 use super::tab::{Tab, TabContent};
+use super::{Stage, groups};
 use crate::vim::hints::Hinted as _;
 
 /// What names the chats the stage's tabs are of, by their keys, as the
@@ -77,18 +80,18 @@ impl Stage {
         }
     }
 
-    /// The chat whose agent is at work on `tab`, if one is: the chat it
-    /// is of, or for a page, the chat whose agent last worked on it, while
-    /// that chat takes a turn.
+    /// The chat whose agent is at work on `tab`, if one is, while that
+    /// chat takes a turn (see [`groups::user_of`]).
     pub(super) fn at_work_on(&self, tab: &Tab) -> Option<u64> {
-        let page = match &tab.content {
-            TabContent::Page { target, .. } => target.borrow().clone(),
-            _ => None,
+        let used = match &tab.content {
+            TabContent::Page { target, .. } => {
+                let page = target.borrow().clone();
+                Used::Page(page.and_then(|page| self.worked_on.get(&page).copied()))
+            }
+            _ => Used::Other(tab.opened_by),
         };
-        let user = page
-            .and_then(|page| self.worked_on.get(&page).copied())
-            .or(tab.owner)?;
-        self.working.contains(&user).then_some(user)
+        let chat = groups::user_of(used, tab.owner)?;
+        self.working.contains(&chat).then_some(chat)
     }
 
     /// Tells each chat's relay of the pages another chat's agent is at
@@ -120,8 +123,8 @@ impl Stage {
             .unwrap_or_else(|| "this chat".into())
     }
 
-    /// Hands the tab at `index`, the human's, to the chat `chat`: from now
-    /// on, it is that chat's, as those its agent opened are.
+    /// Hands the tab at `index`, the project's, to the chat `chat`: from
+    /// now on, it is that chat's, as those its agent opened are.
     pub(super) fn hand(&mut self, index: usize, chat: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().nth(index) else {
             return;
@@ -139,7 +142,7 @@ impl Stage {
     }
 
     /// Takes the tab at `index` back from the chat it is of: from now on,
-    /// it is the human's, and no agent is at work on it.
+    /// it is the project's, and no agent is at work on it.
     pub(super) fn take_back(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().nth(index) else {
             return;
@@ -155,19 +158,27 @@ impl Stage {
         self.changed(cx);
     }
 
-    /// The chat `chat` was archived: its tabs are the human's from now
-    /// on.
-    pub fn release(&mut self, chat: u64, cx: &mut Context<Self>) {
-        let of_chat: Vec<usize> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| tab.owner == Some(chat))
-            .map(|(index, _)| index)
-            .collect();
-        for index in of_chat {
+    /// The chat `chat` was archived: its tabs close, but the last of them
+    /// when the stage has no other, which is the project's from now on
+    /// (see [`groups::released`]).
+    pub fn release(&mut self, chat: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let owners: Vec<Option<u64>> = self.tabs.iter().map(|tab| tab.owner).collect();
+        let groups::Released { closes, stays } = groups::released(&owners, chat);
+        if let Some(index) = stays {
             self.take_back(index, cx);
         }
+        if closes.is_empty() {
+            return;
+        }
+        let had_focus = self.has_focus(window, cx);
+        self.tab_menu = None;
+        for index in closes.into_iter().rev() {
+            self.tabs.remove(index);
+        }
+        if had_focus {
+            self.focus_shown(window, cx);
+        }
+        self.changed(cx);
     }
 
     /// Opens the menu of the right button on the tab at `index`, `at`

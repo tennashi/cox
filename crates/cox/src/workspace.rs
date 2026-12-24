@@ -59,6 +59,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
+use crate::checkouts;
 use crate::notices::AppNotices;
 use crate::settings::view::{
     Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
@@ -549,15 +550,16 @@ pub struct Workspace {
     agents: Option<Agents>,
     /// The chats whose stages are made, by their keys.
     staged: HashMap<u64, Staged>,
-    /// The stages made, by the folder whose chats work on each, with what
-    /// opens the links of their conversations there.
+    /// The stages made, by the folder each is of, a project's or where a
+    /// chat works apart from one, with what opens the links of their
+    /// conversations there.
     folders: HashMap<PathBuf, (StageView, OpenLink)>,
     /// The folders whose stages the daemon was asked for, to show with no
     /// chat, until they are made.
     asked_stages: HashSet<PathBuf>,
     /// The chats, by their keys, to give the stage of each folder the
-    /// daemon was asked for, once it is made: of chats that work there
-    /// again, or no more (see [`Self::restage`]).
+    /// daemon was asked for, once it is made: of chats that are on it
+    /// now (see [`Self::restage`]).
     restaging: HashMap<PathBuf, Vec<u64>>,
     /// What the daemon asked of the stages of chats whose stages are not
     /// made yet, by their keys, to carry out once they are.
@@ -807,7 +809,7 @@ impl Workspace {
                     // A chat that moved on since asks for where it is now.
                     if self
                         .chat(key)
-                        .is_some_and(|chat| self.cwd_of(chat) == folder)
+                        .is_some_and(|chat| self.stage_folder_of(chat) == folder)
                     {
                         self.make_stage(key, None, window, cx);
                     } else {
@@ -1094,7 +1096,7 @@ impl Workspace {
                 .chats
                 .iter()
                 .chain(&self.archived)
-                .filter(|chat| chat.project == index && self.cwd_of(chat) == from)
+                .filter(|chat| chat.project == index && self.stage_folder_of(chat) == from)
                 .map(|chat| chat.key)
                 .collect();
             for key in keys {
@@ -1124,9 +1126,9 @@ impl Workspace {
         }
     }
 
-    /// What tells the stage of `folder` which files the agents of the
-    /// chats working there wrote: of the chats whose conversations are
-    /// read, as those the window showed.
+    /// What tells the stage of `folder` which files the agents of its
+    /// chats wrote: of the chats whose conversations are read, as those
+    /// the window showed.
     fn wrote_in(folder: PathBuf, cx: &Context<Self>) -> crate::stage::tree::Wrote {
         let workspace = cx.entity().downgrade();
         Rc::new(move |cx: &App| {
@@ -1137,7 +1139,7 @@ impl Workspace {
             workspace
                 .chats
                 .iter()
-                .filter(|chat| workspace.cwd_of(chat) == folder)
+                .filter(|chat| workspace.stage_folder_of(chat) == folder)
                 .filter_map(|chat| {
                     let view = chat.view.as_ref()?.read(cx);
                     let written = cox_core::entry::written(view.conversation().entries());
@@ -1147,10 +1149,19 @@ impl Workspace {
         })
     }
 
-    /// Where `chat` works, as its stage and its view show it: the folder
-    /// of its sketch or worktree, or the folder of its project it keeps
-    /// to, or its project's; and its project's while Cox has taken away
-    /// the worktree it works in (see [`coxd::worktrees::taken_away`]).
+    /// The folder of the stage `chat` is on: its project's, whichever
+    /// checkout of the project it works in, or the folder it works in
+    /// apart from the project, as a sketch's (see
+    /// [`coxd::worktrees::staged_in`]).
+    fn stage_folder_of(&self, chat: &Chat) -> PathBuf {
+        let project = &self.projects[chat.project].folder;
+        coxd::worktrees::staged_in(&self.cwd_of(chat), project).to_owned()
+    }
+
+    /// Where `chat` works, as its view shows it: the folder of its sketch
+    /// or worktree, or the folder of its project it keeps to, or its
+    /// project's; and its project's while Cox has taken away the worktree
+    /// it works in (see [`coxd::worktrees::taken_away`]).
     fn cwd_of(&self, chat: &Chat) -> PathBuf {
         let project = &self.projects[chat.project].folder;
         chat.setup
@@ -1159,6 +1170,27 @@ impl Workspace {
             .or_else(|| chat.folder.clone())
             .filter(|cwd| !coxd::worktrees::taken_away(cwd))
             .unwrap_or_else(|| project.clone())
+    }
+
+    /// The branch of the worktree `chat` works in, for its row to tell:
+    /// of the worktree Cox made its folder in, there or taken away, or
+    /// of the one Cox made for it to work in beside its project's
+    /// folder (see [`crate::checkouts`]).
+    fn branch_of(&self, chat: &Chat, cx: &App) -> Option<checkouts::Chip> {
+        let project = &self.projects[chat.project].folder;
+        let setup = chat.setup.as_ref();
+        let works = setup
+            .and_then(|setup| setup.folder.as_ref())
+            .or(chat.folder.as_ref())
+            .filter(|works| {
+                works
+                    .ancestors()
+                    .any(|folder| cox_core::tabs::is_worktree_of(folder, project))
+            });
+        match works {
+            Some(works) => checkouts::chip_at(works, project, cx),
+            None => checkouts::made_for(chat.kept?.number(), project, cx),
+        }
     }
 
     /// The index in the list of the chat `key`, if it is in the list.
@@ -1694,7 +1726,7 @@ impl Workspace {
     }
 
     /// Shows the chat at `index` in the list, in the panel, unfolded,
-    /// with the keyboard in its input, and the stage of its folder.
+    /// with the keyboard in its input, and its stage.
     pub fn show(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.chats.show(index) {
             return;
@@ -2086,14 +2118,13 @@ impl Workspace {
 
     /// Takes the chat at `index` out of the list, to "Archived" at its
     /// foot. Its agent, if it runs, goes on.
-    pub fn archive(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn archive(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.renaming = None;
         if let Some(chat) = self.chats.get(index) {
             let key = chat.key;
-            // Its tabs are the human's from now on.
             if let Some(stage) = chat.view().and_then(|view| view.read(cx).stage()) {
-                stage.update(cx, |stage, cx| stage.release(key, cx));
+                stage.update(cx, |stage, cx| stage.release(key, window, cx));
             }
             self.tell(ToDaemon::Archive {
                 key,

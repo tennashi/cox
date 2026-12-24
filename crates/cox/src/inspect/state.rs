@@ -673,20 +673,24 @@ fn unread(told: &mut String, conversation: &coxd::chat::conversation::Conversati
     }
 }
 
-/// The stage's tabs, each with the chat it is of.
+/// The stage's folder and its tabs, each with the group the column
+/// lists it in, the project's or a chat's, and the branch the column
+/// marks it with.
 fn tabs(told: &mut String, view: &ChatView, cx: &App) {
-    let Some(tabs) = view.tabs(cx) else {
+    let Some((stage, tabs)) = view.stage().zip(view.tabs(cx)) else {
         told.push_str("  Stage: none\n");
         return;
     };
+    let branches = stage.read(cx).branches(cx);
     let _ = write!(
         told,
-        "  Stage: {}; tabs:",
+        "  Stage: {}, of {}; tabs:",
         if view.stage_in_sight(cx) {
             "in sight"
         } else {
             "out of sight"
-        }
+        },
+        stage.read(cx).folder().display()
     );
     if tabs.tabs.is_empty() {
         told.push_str(" none");
@@ -750,9 +754,12 @@ fn tabs(told: &mut String, view: &ChatView, cx: &App) {
         let _ = write!(told, " {}. {what}", index + 1);
         match tabs.owner(index) {
             Some(owner) => {
-                let _ = write!(told, " of chat {owner}");
+                let _ = write!(told, " in the group of chat {owner}");
             }
-            None => told.push_str(" of the human"),
+            None => told.push_str(" in the project's group"),
+        }
+        if let Some(Some(branch)) = branches.get(index) {
+            let _ = write!(told, ", marked {branch}");
         }
         if index == tabs.shown {
             told.push_str(" (shown)");

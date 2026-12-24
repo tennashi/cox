@@ -1,6 +1,8 @@
-//! The stages of the folders the chats work in: making them, telling
-//! them how the chats stand, and carrying out what the daemon asks of
-//! them for the chats' agents.
+//! The stages of the projects, one for each, whichever checkout of the
+//! project each of its chats works in, and of the folders of the chats
+//! that work apart from one, as a sketch's: making them, telling them how
+//! the chats stand, and carrying out what the daemon asks of them for the
+//! chats' agents.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -19,10 +21,10 @@ use coxd::chat::conversation::State;
 use coxd::daemon::wire::{FromDaemon, StageAsk, ToDaemon, Unlooked};
 
 impl Workspace {
-    /// Gives the chat `key` the stage of the folder it works in, unless it
-    /// has one: the stage made already for another chat there, or one made
-    /// on `tabs`, as the stage had them; and carries out what was asked of
-    /// it until then.
+    /// Gives the chat `key` its stage (see [`Self::stage_folder_of`]),
+    /// unless it has one: the stage made already for another chat of it,
+    /// or one made on `tabs`, as the stage had them; and carries out what
+    /// was asked of it until then.
     pub(super) fn make_stage(
         &mut self,
         key: u64,
@@ -39,7 +41,8 @@ impl Workspace {
         let Some(view) = chat.view.clone() else {
             return;
         };
-        let cwd = self.cwd_of(chat);
+        let cwd = self.stage_folder_of(chat);
+        let works = self.cwd_of(chat);
         if !self.folders.contains_key(&cwd) {
             self.new_stage(cwd.clone(), tabs, window, cx);
         }
@@ -56,6 +59,7 @@ impl Workspace {
                 let stage = stage?;
                 let (tools, from_tools) = tokio::sync::mpsc::unbounded_channel();
                 stage.update(cx, |stage, cx| {
+                    stage.set_works(key, works.clone());
                     stage.work(key, None, Some(from_tools), window, cx);
                     if shown_key == Some(key) {
                         stage.showing(key, cx);
@@ -70,16 +74,29 @@ impl Workspace {
         }
     }
 
-    /// Gives each chat whose stage is not of where it works now the stage
-    /// of where it does: as Cox took away the worktree it works in, its
-    /// project's, and as Cox made it again, the worktree's.
+    /// Gives each chat whose stage is not the one it is on now that one,
+    /// as a chat that goes on in a sketch, and tells each stage where its
+    /// chats work now: as Cox took away the worktree a chat works in, its
+    /// project's folder, and as Cox made it again, the worktree.
     pub(super) fn restage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let works: Vec<(gpui::Entity<Stage>, u64, PathBuf)> = self
+            .staged
+            .iter()
+            .filter_map(|(key, staged)| {
+                let (shown, _) = self.folders.get(&staged.folder)?;
+                let stage = shown.view.clone().downcast::<Stage>().ok()?;
+                Some((stage, *key, self.cwd_of(self.chat(*key)?)))
+            })
+            .collect();
+        for (stage, key, works) in works {
+            stage.update(cx, |stage, _| stage.set_works(key, works));
+        }
         let moved: Vec<u64> = self
             .staged
             .iter()
             .filter(|(key, staged)| {
                 self.chat(**key)
-                    .is_some_and(|chat| self.cwd_of(chat) != staged.folder)
+                    .is_some_and(|chat| self.stage_folder_of(chat) != staged.folder)
             })
             .map(|(key, _)| *key)
             .collect();
@@ -89,16 +106,16 @@ impl Workspace {
         }
     }
 
-    /// Gives the chat `key` the stage of where it works now, once it is
-    /// made: asked of the daemon, with the tabs it kept of it, unless it
-    /// is made already.
+    /// Gives the chat `key` the stage it is on now, once it is made:
+    /// asked of the daemon, with the tabs it kept of it, unless it is made
+    /// already.
     pub(super) fn stage_where_it_works(
         &mut self,
         key: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.chat(key).map(|chat| self.cwd_of(chat)) else {
+        let Some(folder) = self.chat(key).map(|chat| self.stage_folder_of(chat)) else {
             return;
         };
         if self.folders.contains_key(&folder) {
@@ -212,9 +229,8 @@ impl Workspace {
         self.tell(ToDaemon::StageOf { folder });
     }
 
-    /// The stage in the middle of the window: that of the folder the chat
-    /// shown works in, or, with none shown, of the project chosen, once
-    /// it is made.
+    /// The stage in the middle of the window: that of the chat shown, or,
+    /// with none shown, of the project chosen, once it is made.
     pub(super) fn centered(&self) -> Option<&StageView> {
         let folder = self.centered_folder()?;
         self.folders.get(&folder).map(|(stage, _)| stage)
@@ -223,7 +239,7 @@ impl Workspace {
     /// The folder of the stage in the middle of the window, made or not.
     pub(super) fn centered_folder(&self) -> Option<PathBuf> {
         match self.shown() {
-            Some(chat) => Some(self.cwd_of(chat)),
+            Some(chat) => Some(self.stage_folder_of(chat)),
             None => Some(self.projects.get(self.chosen)?.folder.clone()),
         }
     }

@@ -17,11 +17,11 @@ use gpui::{
     deferred, div, prelude::*, px, rgb,
 };
 
-use super::Stage;
 use super::code::Code;
 use super::plugins::Plugin;
 use super::tab::{Tab, TabContent};
 use super::typed::{Typed, typed};
+use super::{Stage, groups};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{LineInput, Submitted};
 use crate::ui::tip;
@@ -184,16 +184,25 @@ impl Stage {
         }
     }
 
-    /// The tabs that are not views of the project, which the column
-    /// beside the stage lists, by their indexes.
-    pub(super) fn rest(&self, cx: &App) -> Vec<usize> {
+    /// The rows of the column beside the stage: the tabs that are not
+    /// views of the project, in their groups (see [`groups::rows`]).
+    pub(super) fn column_rows(&self, cx: &App) -> Vec<groups::Row> {
         let plugins = self.plugins.list();
-        self.tabs
+        let listed: Vec<(usize, Option<u64>)> = self
+            .tabs
             .iter()
             .enumerate()
             .filter(|(_, tab)| self.view_of(tab, &plugins, cx).is_none())
-            .map(|(index, _)| index)
-            .collect()
+            .map(|(index, tab)| (index, tab.owner))
+            .collect();
+        groups::rows(&listed)
+    }
+
+    /// The tabs that are not views of the project, by their indexes, in
+    /// the order the column beside the stage lists them, which Vim's keys
+    /// go along.
+    pub(super) fn rest(&self, cx: &App) -> Vec<usize> {
+        groups::listed(&self.column_rows(cx))
     }
 
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -253,7 +262,7 @@ impl Stage {
             .children(
                 self.menu
                     .as_ref()
-                    .map(|menu| Self::render_menu(menu, &self.cwd, cx)),
+                    .map(|menu| Self::render_menu(menu, self.folder_for_new(), cx)),
             )
             .children(self.render_tab_menu(cx))
     }
@@ -363,7 +372,7 @@ impl Stage {
             move |stage, input, Submitted, window, cx| {
                 let line = input.read(cx).text().to_owned();
                 stage.close_menu(cx);
-                let typed = typed(&line, &stage.cwd);
+                let typed = typed(&line, stage.folder_for_new());
                 stage.open_typed(typed, &searched, Follow::NewTab, window, cx);
             },
         );
@@ -390,7 +399,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = typed(line, &self.cwd);
+        let typed = typed(line, self.folder_for_new());
         self.open_typed(typed, &coxd::settings::search(), follow, window, cx);
     }
 
@@ -591,9 +600,10 @@ impl Stage {
 }
 
 /// Counts the files that changed in the project of `cx`'s stage, looks
-/// which of the pages of [`OWN`] it has files of, and counts the chats
-/// of the folder that wait for the human, now and then, while the stage
-/// is open, for the bar to show "Changes" only in a Git repository, or a
+/// which of the pages of [`OWN`] it has files of, reads the checkouts of
+/// its directories, which tell the branch of a tab (see
+/// [`crate::checkouts`]), and counts the chats of the folder that wait
+/// for the human, now and then, while the stage is open, for the bar to show "Changes" only in a Git repository, or a
 /// project with one among its directories (see
 /// [`coxd::repositories::of`]), with the count of the files of all of
 /// them, each in the checkout its tab of what changed shows (see
@@ -612,9 +622,11 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                 break;
             };
             if let Some((cwd, seen)) = open {
-                let (changed, owned, waiting) = cx
+                let project = cwd.clone();
+                let (changed, owned, waiting, checkouts) = cx
                     .background_executor()
                     .spawn(async move {
+                        let checkouts = crate::checkouts::read(&cwd);
                         let owned = owned(&cwd);
                         let waiting = super::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
@@ -632,10 +644,14 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                             &compared,
                         )
                         .ok();
-                        (changed, owned, waiting)
+                        (changed, owned, waiting, checkouts)
                     })
                     .await;
                 let counted = this.update(cx, |stage, cx| {
+                    // The list of chats tells a chat's branch from them too.
+                    if crate::checkouts::keep(&project, checkouts, cx) {
+                        cx.refresh_windows();
+                    }
                     let had = (stage.changed, &stage.owned, stage.waiting);
                     if had != (changed, &owned, waiting) {
                         stage.changed = changed;
