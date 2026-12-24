@@ -318,6 +318,7 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
     for (index, entry) in entries.iter().enumerate() {
         let _ = writeln!(told, "    {} {}", index + 1, describe_entry(entry));
     }
+    unread(told, view.conversation());
     bubbles(told, view);
 }
 
@@ -656,6 +657,20 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
     let _ = writeln!(told, "  Conversation, {} entries:", entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let _ = writeln!(told, "    {} {}", index + 1, describe_entry(entry));
+    }
+    unread(told, conversation);
+}
+
+/// The lines the human sent that the agent of `conversation` was not
+/// given yet, if any waits.
+fn unread(told: &mut String, conversation: &coxd::chat::conversation::Conversation) {
+    let unread = conversation.unread();
+    if unread.is_empty() {
+        return;
+    }
+    let _ = writeln!(told, "  Not read yet, {} lines:", unread.len());
+    for line in unread {
+        let _ = writeln!(told, "    human: {}", text_of(&line.text));
     }
 }
 

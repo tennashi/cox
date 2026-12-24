@@ -234,6 +234,23 @@ pub struct Patch {
     /// daemon of before it was said, it does not.
     #[serde(default)]
     pub steers: bool,
+    /// The lines the human sent that the agent has not been given yet:
+    /// from a daemon of before it held any, none.
+    #[serde(default)]
+    pub unread: Vec<Unread>,
+}
+
+/// A line the human sent while the agent took none, which waits for the
+/// chat to wait for a line: the agent has not been given it, so it is
+/// in no entry yet, and the human may still take it back.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unread {
+    /// What the line goes by while it waits, in its chat.
+    pub id: u64,
+    pub text: String,
+    /// What the human handed the chat with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<Attachment>,
 }
 
 /// The last receipt of how the plan changed, which a change after it
@@ -325,6 +342,12 @@ pub struct Conversation {
     /// side has not taken yet: a turn that ends meanwhile is not the end
     /// of the human's line, as the agent goes on with them.
     steering: usize,
+    /// The lines the human sent that wait for the chat to wait for a
+    /// line, the first first: every line of theirs among the entries was
+    /// given the agent, and none of these was.
+    unread: Vec<Unread>,
+    /// The last id a line that waited got, or 0 before any did.
+    unread_made: u64,
     /// How the agent's plan stands against the one the human left it to.
     drift: Drift,
     /// The triggers due as the turn that runs ends, as the host said.
@@ -391,6 +414,8 @@ impl Conversation {
             keeps: true,
             steers: false,
             steering: 0,
+            unread: Vec::new(),
+            unread_made: 0,
             drift: Drift::default(),
             due: Vec::new(),
             checks: None,
@@ -450,6 +475,8 @@ impl Conversation {
             keeps: true,
             steers: false,
             steering: 0,
+            unread: Vec::new(),
+            unread_made: 0,
             drift: Drift::default(),
             due: Vec::new(),
             checks: None,
@@ -672,6 +699,7 @@ impl Conversation {
             before_asking: self.before_asking,
             keeps: self.keeps,
             steers: self.steers,
+            unread: self.unread.clone(),
         }
     }
 
@@ -697,6 +725,7 @@ impl Conversation {
             before_asking,
             keeps,
             steers,
+            unread,
         } = patch;
         self.entries.truncate(len);
         for (index, entry) in entries {
@@ -714,6 +743,7 @@ impl Conversation {
         self.before_asking = before_asking;
         self.keeps = keeps;
         self.steers = steers;
+        self.unread = unread;
     }
 
     fn push(&mut self, entry: Entry) {
@@ -867,6 +897,75 @@ impl Conversation {
             self.push(Entry::OnStep(on));
         }
         Some(command)
+    }
+
+    /// Holds what the human entered, with what they handed the chat with
+    /// it, until the chat waits for a line (see [`Self::submit_unread`]),
+    /// and answers whether it does: a line the agent takes now is
+    /// [`Self::submit_told`]'s, and a closed chat holds none, as its
+    /// agent is gone.
+    pub fn hold_unread(&mut self, input: &str, attached: Vec<Attachment>) -> bool {
+        if matches!(self.state, State::Idle | State::Closed)
+            || !entry::says_something(input, &attached)
+        {
+            return false;
+        }
+        self.unread_made += 1;
+        self.unread.push(Unread {
+            id: self.unread_made,
+            text: input.to_owned(),
+            attached,
+        });
+        true
+    }
+
+    /// The lines the human sent that the agent has not been given yet,
+    /// the first first.
+    #[must_use]
+    pub fn unread(&self) -> &[Unread] {
+        &self.unread
+    }
+
+    /// Takes back the lines that wait, of the ids `lines`, or all of
+    /// them given `None`, and answers them: they do not go.
+    pub fn take_back(&mut self, lines: Option<&[u64]>) -> Vec<Unread> {
+        let (taken, left) = std::mem::take(&mut self.unread)
+            .into_iter()
+            .partition(|line| lines.is_none_or(|lines| lines.contains(&line.id)));
+        self.unread = left;
+        taken
+    }
+
+    /// Gives the agent the lines that wait, once the chat waits for a
+    /// line, and returns the prompt to send it: one turn takes them all,
+    /// as the human sent them before any of it, each kept as the line
+    /// it is. `also` is told with them, as [`Self::submit_told`] tells it.
+    pub fn submit_unread(&mut self, also: Option<&str>) -> Option<Command> {
+        if self.state != State::Idle || self.unread.is_empty() {
+            return None;
+        }
+        let lines = std::mem::take(&mut self.unread);
+        let mut attached = Vec::new();
+        for line in &lines {
+            self.push(Entry::Human(line.text.clone()));
+            if !line.attached.is_empty() {
+                self.push(Entry::Attached(line.attached.clone()));
+                attached.extend(line.attached.iter().cloned());
+            }
+        }
+        self.state = State::Busy;
+        self.new_line();
+        self.drift.rebase = true;
+        let said: Vec<&str> = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .collect();
+        let mut text = said.join("\n\n");
+        if let Some(also) = also {
+            let _ = write!(text, "\n\n{TOLD_WITH_LINE}{also}]");
+        }
+        Some(Command::Prompt(Prompt { text, attached }))
     }
 
     /// Whether a line the human sends now goes into the turn the agent
@@ -2668,6 +2767,86 @@ mod tests {
             [Entry::Human(String::new()), Entry::Attached(a_picture())]
         );
         assert_eq!(conversation.turn_start(), Some((0, "")));
+    }
+
+    #[test]
+    fn lines_sent_while_a_turn_runs_wait_unread_and_go_as_one_turn_once_it_ends() {
+        let mut conversation = Conversation::new();
+        conversation.submit("hello");
+        conversation.take_changed();
+
+        assert_eq!(conversation.submit("and the tests"), None);
+        assert!(conversation.hold_unread("and the tests", Vec::new()));
+        assert!(conversation.hold_unread("", a_picture()));
+        assert!(
+            !conversation.hold_unread(" ", Vec::new()),
+            "it says nothing"
+        );
+
+        // The agent was given neither: no entry holds them.
+        assert_eq!(conversation.entries(), [Entry::Human("hello".to_owned())]);
+        let unread: Vec<_> = conversation.unread().iter().map(|line| line.id).collect();
+        assert_eq!(unread, [1, 2]);
+        assert_eq!(conversation.whole().unread, conversation.unread());
+        assert_eq!(conversation.submit_unread(None), None, "the turn runs");
+
+        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+        assert_eq!(
+            conversation.submit_unread(Some("the projects")),
+            Some(Command::Prompt(Prompt {
+                text: format!("and the tests\n\n{TOLD_WITH_LINE}the projects]"),
+                attached: a_picture(),
+            }))
+        );
+
+        assert_eq!(conversation.state(), State::Busy);
+        assert_eq!(conversation.unread(), []);
+        assert_eq!(
+            conversation.entries()[1..],
+            [
+                Entry::Human("and the tests".to_owned()),
+                Entry::Human(String::new()),
+                Entry::Attached(a_picture()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_that_waits_unread_is_taken_back_and_does_not_go() {
+        let mut conversation = Conversation::new();
+        assert!(
+            !conversation.hold_unread("early", Vec::new()),
+            "it goes now"
+        );
+        conversation.submit("hello");
+        conversation.hold_unread("first", Vec::new());
+        conversation.hold_unread("second", Vec::new());
+        conversation.hold_unread("third", Vec::new());
+
+        let taken = conversation.take_back(Some(&[2, 9]));
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].text, "second");
+        let all: Vec<_> = conversation.take_back(None);
+        assert_eq!(all.len(), 2);
+
+        conversation.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+        assert_eq!(conversation.submit_unread(None), None);
+        assert_eq!(conversation.state(), State::Idle);
+    }
+
+    #[test]
+    fn a_window_holds_the_unread_lines_the_daemon_tells_it() {
+        let mut daemon = Conversation::new();
+        daemon.submit("hello");
+        daemon.hold_unread("and the tests", Vec::new());
+        let mut window = Conversation::new();
+
+        window.apply_patch(daemon.whole());
+        assert_eq!(window.unread(), daemon.unread());
+
+        daemon.take_back(None);
+        window.apply_patch(daemon.patch(&[]));
+        assert_eq!(window.unread(), []);
     }
 
     #[test]

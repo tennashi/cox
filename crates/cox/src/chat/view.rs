@@ -93,6 +93,7 @@ mod pulls;
 mod settings;
 pub use settings::{Over, PILL_HEIGHT as SETTINGS_HEIGHT};
 mod snippets;
+mod unread;
 
 use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
@@ -1259,15 +1260,12 @@ impl ChatView {
         changed
     }
 
-    /// Whether the chat takes a line the human sends now: it waits for
-    /// one, or it is closed and a line starts its agent again.
+    /// Whether the chat takes a line the human sends now: its agent, as
+    /// its next line or into the turn it takes, or Cox, which holds it
+    /// until the turn that runs ended (see [`Conversation::unread`]).
+    /// Not once it closed, unless a line starts its agent again.
     fn takes_a_line(&self) -> bool {
-        match self.conversation.state() {
-            State::Idle => true,
-            State::Closed => self.row.again,
-            State::Busy | State::Asking => self.conversation.steers(),
-            State::Stopping | State::Checking => false,
-        }
+        self.conversation.state() != State::Closed || self.row.again
     }
 
     /// The human pressed Enter: send the text, and what they handed with
@@ -1278,8 +1276,8 @@ impl ChatView {
             || !entry::says_something(&text, &self.attached)
             || !self.takes_a_line()
         {
-            // The text stays: a turn is running, or a picture is on its
-            // way.
+            // The text stays: a picture is on its way, or the chat is
+            // closed.
             return;
         }
         let attached = std::mem::take(&mut self.attached);
@@ -1519,7 +1517,11 @@ impl ChatView {
 
     /// Stops the turn the agent is taking, if it takes one by the time the
     /// daemon hears of it, which a line just sent may.
-    fn stop(&mut self, _: &mut Context<Self>) {
+    ///
+    /// The lines that wait for the turn to end are taken back first, into
+    /// the input: stopped, the agent is not set to work on them.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        self.take_back(None, cx);
         self.tell(ToDaemon::Stop { key: self.key });
     }
 }
@@ -1576,7 +1578,7 @@ impl ChatView {
                 None if self.conversation.steers() => {
                     "A line goes into this turn. Escape stops it.".to_owned()
                 }
-                None => "The agent is working. Escape stops it.".to_owned(),
+                None => "A line waits for this turn to end. Escape stops it.".to_owned(),
             }),
             State::Checking => Some(
                 match (
@@ -1710,6 +1712,7 @@ impl ChatView {
         let goal_input = self.render_goal_input(cx);
         let sketch_input = self.render_sketch_input(cx);
         let other_input = self.render_other_input(cx);
+        let unread = self.render_unread(cx);
         // As messages, the plan is among the details of the work.
         let plan = match self.look {
             Look::Timeline => self.render_plan(cx),
@@ -1791,6 +1794,7 @@ impl ChatView {
             .children(goal_input)
             .children(sketch_input)
             .children(other_input)
+            .children(unread)
             .child(
                 // A column, which stretches the input across it, whatever
                 // its placeholder's width.

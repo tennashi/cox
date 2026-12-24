@@ -32,7 +32,11 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
             coxd::daemon::process::run(
                 &socket,
                 home,
-                || Rc::new(Store::in_memory().unwrap()),
+                || {
+                    Ok(coxd::daemon::process::Chats::kept(
+                        Store::in_memory().unwrap(),
+                    ))
+                },
                 move || Rc::new(launcher),
                 &coxd::telemetry::Telemetry::off(),
             )

@@ -277,7 +277,7 @@ pub fn keep_last_turn(
     said: Option<&str>,
 ) -> Result<(), String> {
     let path = kept.ok_or("Cox cannot tell where it keeps its state")?;
-    let mut all = super::read_kept::<Option<String>>(Some(path));
+    let mut all = super::read_to_note::<Option<String>>(path);
     all.insert(folder.to_owned(), said.map(str::to_owned));
     super::write_kept(path, &all)
 }
@@ -286,7 +286,7 @@ pub fn keep_last_turn(
 /// `None` when no turn ended there, and `Some(None)` when it said nothing.
 #[must_use]
 pub fn last_turn(kept: Option<&Path>, folder: &Path) -> Option<Option<String>> {
-    super::read_kept::<Option<String>>(kept).remove(folder)
+    super::read_kept_or_nothing::<Option<String>>(kept).remove(folder)
 }
 
 #[cfg(test)]

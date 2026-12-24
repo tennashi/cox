@@ -271,6 +271,11 @@ pub struct Listing {
     /// in, if that is so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<String>,
+    /// Why nothing of the chats is kept past this run of coxd, as when
+    /// their database cannot be opened, if that is so: what is shown says
+    /// so for as long as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<String>,
     /// The project the human chose last, by its place in the projects,
     /// as kept past a restart, for a window that starts to choose.
     #[serde(default)]
@@ -715,6 +720,9 @@ pub enum FromDaemon {
     /// [`FromDaemon::Busy`], to a window that reads it, with the chats
     /// at work that keep coxd from stopping for it.
     AtWork(Vec<AtWork>),
+    /// The daemon does not run, as `why` says for the human, and stops:
+    /// to run would harm what is kept, as the chats a newer Cox kept.
+    Refused { why: String },
     /// The projects and chats, as they are now.
     Listing(Listing),
     /// How the conversation of the chat `key` changed, for a window that
@@ -862,6 +870,10 @@ pub enum ToDaemon {
     Choose { key: u64, index: usize },
     /// The human answered the questions the agent of the chat `key` asks.
     AnswerQuestion { key: u64, answer: QuestionAnswer },
+    /// The human took back the lines of the ids `lines`, which they sent
+    /// in the chat `key` and its agent was not given yet (see
+    /// [`crate::chat::conversation::Unread`]): they do not go.
+    TakeBack { key: u64, lines: Vec<u64> },
     /// The human stopped the chat `key`'s turn.
     Stop { key: u64 },
     /// The human set the goal of the chat `key`, or cleared it.

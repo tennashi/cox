@@ -92,7 +92,7 @@ use crate::terminal::run_unseen;
 use crate::trigger::By;
 use crate::workflow;
 use crate::worktrees;
-use chat::{Again, Chat, Task, spawn};
+use chat::{Again, Chat, Sent, Task, spawn};
 use resolve::Reopens;
 use standing::Standing;
 use wire::{
@@ -1119,6 +1119,9 @@ pub struct Daemon {
     /// Why no chat shows its pull requests, as when `gh` is not logged
     /// in, if that is so.
     github: Option<String>,
+    /// Why nothing of the chats is kept past this run, if that is so
+    /// (see [`process::Chats`]).
+    unkept: Option<String>,
     /// When Cox lists the human's open pull requests of the projects'
     /// repositories (see [`pulls`]).
     listing: pulls::Listing,
@@ -1183,8 +1186,8 @@ impl Link {
     }
 }
 
-/// Starts the daemon on a thread of its own, keeping what lasts in
-/// `store`, Cox's own chats working in `home`, given by
+/// Starts the daemon on a thread of its own, keeping what lasts as
+/// `chats` says, Cox's own chats working in `home`, given by
 /// `--home` when `home_given`, and its agents started by `spawns`, which
 /// it makes on its thread. It tells `window` what it does, and answers
 /// how to tell it what the human does, and to stop. Its thread keeps
@@ -1197,7 +1200,7 @@ impl Link {
 pub fn start(
     home: PathBuf,
     home_given: bool,
-    store: impl FnOnce() -> Rc<Store> + Send + 'static,
+    chats: impl FnOnce() -> process::Chats + Send + 'static,
     spawns: impl FnOnce() -> Rc<dyn Spawns> + Send + 'static,
     window: UnboundedSender<FromDaemon>,
 ) -> Running {
@@ -1224,7 +1227,9 @@ pub fn start(
             local.block_on(&runtime, async move {
                 let (internal, heard) = unbounded_channel();
                 let (_, no_homes) = unbounded_channel();
-                let daemon = Daemon::new(home, home_given, store(), spawns(), internal);
+                let chats = chats();
+                let mut daemon = Daemon::new(home, home_given, chats.store, spawns(), internal);
+                daemon.unkept = chats.unkept;
                 daemon
                     .serve(Some(window), from_window, heard, no_homes, stopped)
                     .await;
@@ -1333,6 +1338,7 @@ impl Daemon {
             scheduled: HashMap::new(),
             watches: pulls::Watches::new(),
             github: None,
+            unkept: None,
             listing: pulls::Listing::default(),
             tidying: tidy::Tidying::default(),
             maps: crate::map::Maps::of_this_cox()
@@ -2543,6 +2549,11 @@ impl Daemon {
             ToDaemon::AnswerQuestion { key, answer } => {
                 self.answer(key, asked::Answer::Question(answer));
             }
+            ToDaemon::TakeBack { key, lines } => {
+                if let Some(chat) = self.chat(key) {
+                    chat.take_back(&lines);
+                }
+            }
             ToDaemon::Stop { key } => {
                 if let Some(chat) = self.chat(key) {
                     chat.stop();
@@ -3272,17 +3283,45 @@ impl Daemon {
         let also = projects
             .as_ref()
             .and_then(|projects| projects.says.as_deref());
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.submit_told(text, attached, step, also));
-        if went {
+        let sent = self.chat(key).map_or(Sent::Not, |chat| {
+            chat.submit_told(text, attached, step, also)
+        });
+        if sent != Sent::Not {
             Line::Human.record(&self.telemetry, self.role(key));
         }
-        if went
+        if sent == Sent::Went
             && let Some(projects) = &projects
             && let Some(standing) = &mut self.standing
         {
             standing.told(projects);
+        }
+    }
+
+    /// Gives each chat's agent the lines the human sent while it took
+    /// none, once it waits for a line, as [`Self::submit`] gives it one:
+    /// the standing thread's is told with them what a line of theirs
+    /// tells it.
+    fn send_unread(&mut self) {
+        let due: Vec<u64> = self
+            .every()
+            .filter(|slot| slot.chat.as_ref().is_some_and(Chat::unread_due))
+            .map(|slot| slot.key)
+            .collect();
+        for key in due {
+            let projects = self
+                .standing_is(key)
+                .then(|| self.standing_projects_talking(key))
+                .flatten();
+            let also = projects
+                .as_ref()
+                .and_then(|projects| projects.says.as_deref());
+            let went = self.chat(key).is_some_and(|chat| chat.send_unread(also));
+            if went
+                && let Some(projects) = &projects
+                && let Some(standing) = &mut self.standing
+            {
+                standing.told(projects);
+            }
         }
     }
 
@@ -5480,6 +5519,12 @@ impl Daemon {
         for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
             if let Some(chat) = &mut slot.chat {
                 chat.send_on_steps();
+            }
+        }
+        // The human's own lines go ahead of another agent's.
+        self.send_unread();
+        for slot in every_mut(&mut self.chats, &mut self.archived, &mut self.standing) {
+            if let Some(chat) = &mut slot.chat {
                 chat.send_held(now);
             }
         }
@@ -5666,6 +5711,7 @@ impl Daemon {
                 .collect(),
             agents: std::collections::BTreeMap::new(),
             github: self.github.clone(),
+            unkept: self.unkept.clone(),
             chosen: self.chosen,
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {
@@ -13401,6 +13447,83 @@ mod tests {
             }
         }
         (next, into)
+    }
+
+    /// What the lines the chat `key` holds unread say, the first first.
+    fn unread(daemon: &Daemon, key: u64) -> Vec<String> {
+        let chat = daemon.slot(key).unwrap().chat.as_ref().unwrap();
+        let unread = chat.conversation().unread();
+        unread.iter().map(|line| line.text.clone()).collect()
+    }
+
+    #[test]
+    fn the_human_s_lines_for_a_chat_at_work_wait_unread_and_start_its_next_turn() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.act(ToDaemon::NewChat { folder: None });
+            pump(&mut daemon, &mut heard).await;
+            let key = daemon.chats.last().unwrap().key;
+            says(&mut daemon, key, "Fix the cart.");
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(lines_sent(&agents, 0).0, ["Fix the cart."]);
+
+            says(&mut daemon, key, "And the tests.");
+            says(&mut daemon, key, "Then the docs.");
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(unread(&daemon, key), ["And the tests.", "Then the docs."]);
+            assert_eq!(lines_sent(&agents, 0), (Vec::new(), Vec::new()));
+            assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
+
+            let ended = AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+            tells(&agents.0.borrow()[0], [ended]);
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(unread(&daemon, key), Vec::<String>::new());
+            assert_eq!(
+                lines_sent(&agents, 0).0,
+                ["And the tests.\n\nThen the docs."]
+            );
+            assert_eq!(daemon.slot(key).unwrap().state, State::Busy);
+        });
+    }
+
+    #[test]
+    fn a_line_the_human_takes_back_or_stops_the_turn_under_starts_no_turn() {
+        on_daemon(async {
+            let home = TempDir::new();
+            storage::keep_on_this_thread(Some(home.join("data")));
+            let agents = Rc::new(PlayedAgents::default());
+            let (mut daemon, mut heard) = played_daemon(&home, &agents);
+            daemon.act(ToDaemon::NewChat { folder: None });
+            pump(&mut daemon, &mut heard).await;
+            let key = daemon.chats.last().unwrap().key;
+            says(&mut daemon, key, "Fix the cart.");
+            says(&mut daemon, key, "And the tests.");
+            says(&mut daemon, key, "Then the docs.");
+            pump(&mut daemon, &mut heard).await;
+            let chat = daemon.slot(key).unwrap().chat.as_ref().unwrap();
+            let first = chat.conversation().unread()[0].id;
+
+            daemon.act(ToDaemon::TakeBack {
+                key,
+                lines: vec![first],
+            });
+            pump(&mut daemon, &mut heard).await;
+            assert_eq!(unread(&daemon, key), ["Then the docs."]);
+
+            daemon.act(ToDaemon::Stop { key });
+            let stopped = AgentEvent::TurnEnded(cox_acp::StopReason::Cancelled);
+            tells(&agents.0.borrow()[0], [stopped]);
+            pump(&mut daemon, &mut heard).await;
+
+            assert_eq!(unread(&daemon, key), Vec::<String>::new());
+            assert_eq!(lines_sent(&agents, 0).0, ["Fix the cart."]);
+            assert_eq!(daemon.slot(key).unwrap().state, State::Idle);
+        });
     }
 
     #[test]

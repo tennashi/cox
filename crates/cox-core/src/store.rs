@@ -1205,6 +1205,27 @@ pub struct Store {
     connection: Connection,
 }
 
+/// Why a database is not opened: a newer Cox kept the chats in it, as
+/// tables of `version`, which this Cox does not read, and would harm by
+/// writing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Newer {
+    /// The version of its tables, later than [`VERSION`].
+    pub version: i64,
+}
+
+impl std::fmt::Display for Newer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the chats were kept by a newer Cox (version {}, where this Cox reads up to {VERSION})",
+            self.version
+        )
+    }
+}
+
+impl std::error::Error for Newer {}
+
 impl Store {
     /// Opens the database at `path`, making it, and the directories it is
     /// in, if they are not there. Only the human reads it: it holds what
@@ -1212,7 +1233,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// When it cannot be made or opened, or was made by a newer Cox.
+    /// When it cannot be made or opened, or was made by a newer Cox, which
+    /// is a [`Newer`] and leaves it as it is.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         make_private(path).with_context(|| format!("cannot make {}", path.display()))?;
         let connection =
@@ -1273,7 +1295,7 @@ impl Store {
                     "BEGIN; {upgrades} PRAGMA user_version = {VERSION}; COMMIT;"
                 ))?;
             }
-            _ => bail!("the chats were kept by a newer Cox (version {version})"),
+            _ => return Err(Newer { version }.into()),
         }
         Ok(Self { connection })
     }
@@ -6940,5 +6962,16 @@ mod tests {
 
         let error = Store::open(&path).err().expect("the database is refused");
         assert!(format!("{error:#}").contains("newer Cox"), "{error:#}");
+        assert_eq!(
+            error.downcast_ref::<Newer>(),
+            Some(&Newer {
+                version: VERSION + 1
+            })
+        );
+        let version: i64 = Connection::open(&path)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION + 1, "it is left as it was");
     }
 }

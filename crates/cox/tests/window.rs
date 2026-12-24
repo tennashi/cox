@@ -561,6 +561,126 @@ async fn enter_waits_for_a_picture_on_its_way(cx: &mut TestAppContext) {
     );
 }
 
+/// What the lines the chat `view` shows as not read yet say.
+fn unread(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        let unread = view.conversation().unread();
+        unread.iter().map(|line| line.text.clone()).collect()
+    })
+}
+
+/// Waits until the conversation of `view` is as `until` says.
+async fn wait_until(
+    cx: &mut VisualTestContext,
+    view: &Entity<ChatView>,
+    until: impl Fn(&coxd::chat::conversation::Conversation) -> bool,
+) {
+    let (_waiting, timeout) = given_up();
+    tokio::select! {
+        () = cx.condition(view, |view, _| until(view.conversation())) => {}
+        _ = timeout => panic!("the conversation never got there"),
+    }
+}
+
+/// Sends `line` to an agent at work, and waits for Cox to hold it.
+async fn say_at_work(cx: &mut VisualTestContext, view: &Entity<ChatView>, line: &str) {
+    let held = unread(cx, view).len();
+    cx.simulate_input(line);
+    cx.simulate_keystrokes("enter");
+    settle(cx).await;
+    wait_until(cx, view, |conversation| conversation.unread().len() > held).await;
+}
+
+#[gpui::test]
+async fn lines_sent_while_the_agent_works_wait_unread_and_start_its_next_turn(
+    cx: &mut TestAppContext,
+) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_no_lines());
+    cx.simulate_input("slowly");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Busy).await;
+
+    say_at_work(cx, &view, "and the tests").await;
+    say_at_work(cx, &view, "then the docs").await;
+
+    assert_eq!(input_text(cx, &view), "", "the lines left the input");
+    assert_eq!(unread(cx, &view), ["and the tests", "then the docs"]);
+    assert!(cx.debug_bounds("unread-1").is_some(), "drawn as it waits");
+    assert_eq!(agent.prompts(), ["slowly"]);
+
+    agent.go_on();
+    wait_until(cx, &view, |conversation| {
+        conversation.state() == State::Idle && conversation.unread().is_empty()
+    })
+    .await;
+
+    assert_eq!(
+        agent.prompts(),
+        ["slowly", "and the tests\n\nthen the docs"]
+    );
+    let humans = view.read_with(cx, |view, _| {
+        let entries = view.conversation().entries().iter();
+        entries
+            .filter_map(|entry| match entry {
+                Entry::Human(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(humans, ["slowly", "and the tests", "then the docs"]);
+}
+
+#[gpui::test]
+async fn escape_takes_the_unread_lines_back_into_the_input_and_none_goes(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_no_lines());
+    cx.simulate_input("wait");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Busy).await;
+    say_at_work(cx, &view, "and the tests").await;
+    say_at_work(cx, &view, "then the docs").await;
+    cx.simulate_input("typing");
+
+    cx.simulate_keystrokes("escape");
+    wait_for(cx, &view, State::Idle).await;
+    settle(cx).await;
+
+    assert_eq!(
+        input_text(cx, &view),
+        "and the tests\n\nthen the docs\n\ntyping"
+    );
+    assert_eq!(unread(cx, &view), Vec::<String>::new());
+    assert_eq!(agent.prompts(), ["wait"]);
+    let notes = view.read_with(cx, |view, _| {
+        let entries = view.conversation().entries().iter();
+        entries
+            .filter(|entry| matches!(entry, Entry::Aside(_)))
+            .count()
+    });
+    assert_eq!(notes, 0, "the window holds the lines: Cox notes none lost");
+}
+
+#[gpui::test]
+async fn an_unread_line_taken_back_is_in_the_input_and_the_rest_go(cx: &mut TestAppContext) {
+    let (agent, view, cx) = open_talking_to(cx, FakeAgent::taking_no_lines());
+    cx.simulate_input("slowly");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Busy).await;
+    say_at_work(cx, &view, "and the tests").await;
+    say_at_work(cx, &view, "then the docs").await;
+
+    click(cx, "take-back-1");
+    settle(cx).await;
+
+    assert_eq!(input_text(cx, &view), "and the tests");
+    assert_eq!(unread(cx, &view), ["then the docs"]);
+    agent.go_on();
+    wait_until(cx, &view, |conversation| {
+        conversation.state() == State::Idle && conversation.unread().is_empty()
+    })
+    .await;
+    assert_eq!(agent.prompts(), ["slowly", "then the docs"]);
+}
+
 #[gpui::test]
 async fn what_is_no_picture_pastes_as_before(cx: &mut TestAppContext) {
     let (_agent, view, cx) = open(cx);

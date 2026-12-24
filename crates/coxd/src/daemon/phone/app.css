@@ -577,6 +577,11 @@ button.pulse-chip:active { background: var(--hover); }
   background: var(--accent-ground);
   white-space: pre-wrap;
 }
+/* Whether the agent was given the human's line, under it: and a line it
+   was not given yet, its bubble an edge alone, with what takes it back. */
+.receipt { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--faint); }
+.msg.said.unread > .bubble { border-style: dashed; background: none; color: var(--dim); }
+.take-back { min-height: 28px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--link); }
 /* Code would melt into the bubble on the bubble's own ground. */
 .bubble pre, .bubble code, .bubble div.diagram { background: var(--surface); }
 .bubble pre code { background: none; }
@@ -673,6 +678,10 @@ button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px 
 .tdot.agent { background: var(--accent); }
 .tdot.cox { background: var(--faint); }
 .tdot.asking { background: var(--asking); }
+/* A line of the human's that waits for the turn to end: a ring, where a
+   line the agent has is a dot. */
+.tdot.you.waits { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--faint); }
+.human.unread { color: var(--dim); }
 
 /* What draws the places before those drawn, at the top. */
 .earlier {
@@ -1006,7 +1015,7 @@ body.trying { overflow: hidden; }
 #send { background: var(--accent); color: var(--ground); }
 #stop, #pick { background: var(--button); color: var(--foreground); }
 #send:disabled, #stop:disabled { opacity: 0.5; }
-#failed, #held, #refused { margin: 0 14px 8px; font-size: 12px; }
+#failed, #refused { margin: 0 14px 8px; font-size: 12px; }
 /* The pictures handed with the line, over the input: a tile each, with
    what takes it away at its corner, or pulsing while it is on its way to
    Cox. */
@@ -1081,7 +1090,6 @@ body.trying { overflow: hidden; }
 #commands .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--faint); }
 #commands .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dim); }
 #failed, #refused { color: var(--failed); }
-#held { color: var(--dim); }
 
 /* The page that pairs a phone. */
 

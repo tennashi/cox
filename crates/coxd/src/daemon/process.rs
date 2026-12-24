@@ -50,19 +50,53 @@ use crate::telemetry::{Counter, Gauge, Telemetry};
 /// socket is still where a window finds it.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
-/// Runs coxd on `socket` until it is stopped: the chats kept in `store`,
-/// Cox's own working in `home`, their agents started by
-/// `spawns`, all made on this thread, and what it measures of itself
-/// recorded on `telemetry`.
+/// The chats coxd runs on: their store, and why nothing of it is kept
+/// past this run, when it is one in memory in place of the database that
+/// could not be opened.
+pub struct Chats {
+    pub(super) store: Rc<Store>,
+    pub(super) unkept: Option<String>,
+}
+
+impl Chats {
+    /// The chats `store` keeps.
+    #[must_use]
+    pub fn kept(store: Store) -> Self {
+        Self {
+            store: Rc::new(store),
+            unkept: None,
+        }
+    }
+
+    /// The chats of this run only, in `store`, which the human is told,
+    /// with `why`, for as long as coxd runs.
+    #[must_use]
+    pub fn unkept(store: Store, why: String) -> Self {
+        Self {
+            store: Rc::new(store),
+            unkept: Some(why),
+        }
+    }
+}
+
+/// How long a coxd that does not run waits for a window to tell why: as
+/// long as a window waits for the coxd it started to answer.
+const REFUSES_FOR: Duration = Duration::from_secs(10);
+
+/// Runs coxd on `socket` until it is stopped: the chats `chats` opens,
+/// once coxd has the socket, Cox's own working in `home`, their agents
+/// started by `spawns`, all made on this thread, and what it measures of
+/// itself recorded on `telemetry`.
 ///
 /// # Errors
 ///
 /// When the socket cannot be listened on, or when another coxd answers on
-/// it already.
+/// it already, or when `chats` says why coxd is not to run, which the
+/// window that comes first is told.
 pub fn run(
     socket: &Path,
     home: PathBuf,
-    store: impl FnOnce() -> Rc<Store>,
+    chats: impl FnOnce() -> anyhow::Result<Chats>,
     spawns: impl FnOnce() -> Rc<dyn Spawns>,
     telemetry: &Telemetry,
 ) -> anyhow::Result<()> {
@@ -74,6 +108,18 @@ pub fn run(
     local.block_on(&runtime, async move {
         let listener = listen(socket)?;
         let bound = std::fs::metadata(socket)?.ino();
+        let chats = match chats() {
+            Ok(chats) => chats,
+            Err(why) => {
+                tracing::error!("coxd does not run: {why:#}");
+                let told = tokio::time::timeout(REFUSES_FOR, refuse(&listener, &why)).await;
+                if told.is_err() {
+                    tracing::info!("no window came to be told why");
+                }
+                let_go(socket, Some(bound));
+                return Err(why);
+            }
+        };
         let (to, from_window) = unbounded_channel();
         let (internal, heard) = unbounded_channel();
         let (stop, stopped) = oneshot::channel();
@@ -102,7 +148,8 @@ pub fn run(
             tokio::task::spawn_local(telemetry.clone().watch_lag());
         }
         tracing::info!(socket = %socket.display(), "coxd runs");
-        let mut daemon = Daemon::new(home, false, store(), spawns(), internal);
+        let mut daemon = Daemon::new(home, false, chats.store, spawns(), internal);
+        daemon.unkept = chats.unkept;
         daemon.telemetry = telemetry.clone();
         daemon.make_phone(true);
         daemon.awake = crate::awake::Awake::caffeinate();
@@ -117,6 +164,28 @@ pub fn run(
         tracing::info!("coxd stops");
         Ok(())
     })
+}
+
+/// Tells the window that comes first on `listener` that coxd does not
+/// run, and `why`, in answer to its hello.
+async fn refuse(listener: &Listener, why: &anyhow::Error) {
+    let refused = FromDaemon::Refused {
+        why: format!("{why:#}"),
+    };
+    let Ok(mut line) = serde_json::to_vec(&refused) else {
+        return;
+    };
+    line.push(b'\n');
+    loop {
+        let Ok(stream) = listener.accept().await else {
+            continue;
+        };
+        let (read, mut write) = stream.into_split();
+        let said = BufReader::new(read).lines().next_line().await;
+        if matches!(said, Ok(Some(_))) && write.write_all(&line).await.is_ok() {
+            return;
+        }
+    }
 }
 
 /// Takes away `socket`, which was the file `bound`, unless another coxd

@@ -1,0 +1,75 @@
+{
+  "steering": false,
+  "turns": [
+    {
+      "when": "slow",
+      "steps": [
+        {
+          "say": "Working on it, which takes a while."
+        },
+        {
+          "sleep": 20000
+        },
+        {
+          "say": " Done with the slow work."
+        }
+      ]
+    },
+    {
+      "when": "slow",
+      "steps": [
+        {
+          "say": "Working on it, which takes a while."
+        },
+        {
+          "sleep": 20000
+        },
+        {
+          "say": " Done with the slow work."
+        }
+      ]
+    },
+    {
+      "when": "slow",
+      "steps": [
+        {
+          "say": "Working on it, which takes a while."
+        },
+        {
+          "sleep": 20000
+        },
+        {
+          "say": " Done with the slow work."
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "Read your line."
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "Read that one too."
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "And that."
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "say": "And that."
+        }
+      ]
+    }
+  ]
+}
