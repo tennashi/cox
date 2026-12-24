@@ -168,6 +168,7 @@ impl Stage {
                 id: self.ids.give(),
                 content: TabContent::Terminal(terminal),
                 owner: self.owner(),
+                opened_by: self.owner(),
                 _changes: changes,
                 _opens: None,
             };

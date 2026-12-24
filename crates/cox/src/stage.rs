@@ -89,6 +89,7 @@ pub mod diagram;
 pub mod document;
 pub mod flow;
 pub mod follow;
+mod groups;
 pub mod heading;
 pub mod links;
 pub mod look;
@@ -134,7 +135,7 @@ use crate::stage::mac_window::MacWindow;
 use crate::stage::page::{Opens, Page};
 use crate::stage::playground::Playground;
 use crate::stage::plugins::Plugins;
-use crate::stage::tab::{Shows, Tab, TabContent};
+use crate::stage::tab::{Kind, Shows, Tab, TabContent};
 use crate::stage::terminal::{Exited, Terminal};
 use crate::stage::tree::{Chosen, Rerooted, Tree};
 use crate::stage::windows::{ShowWindow, Windows};
@@ -546,31 +547,28 @@ impl Stage {
         self.show_changes(cwd, window, cx);
     }
 
-    /// The chat `chat` is shown, of those that work on the stage: the human
-    /// hands their tabs to it from now on, and the stage shows its last
-    /// tab, unless the tab shown is of it or the human's.
+    /// The chat `chat` is shown, of those that work on the stage: the
+    /// files and terminals the human opens are its from now on. The tab
+    /// shown stays, and so does every tab's place.
     pub fn showing(&mut self, chat: u64, cx: &mut Context<Self>) {
         if self.showing == Some(chat) {
             return;
         }
         self.showing = Some(chat);
-        let shown_is_others = self
-            .tabs
-            .shown()
-            .is_some_and(|tab| tab.owner.is_some_and(|owner| owner != chat));
-        if shown_is_others
-            && let Some(index) = self.tabs.iter().rposition(|tab| tab.owner == Some(chat))
-        {
-            self.tabs.show(index);
-            self.changed(cx);
-        }
         cx.notify();
     }
 
-    /// The chat the tabs opened now are of: the chat whose agent the
-    /// stage carries out what it asks for, or else none, for the human.
+    /// The chat whose agent the stage carries out what it asks for now,
+    /// or else none, for the human.
     fn owner(&self) -> Option<u64> {
         self.acting.chat()
+    }
+
+    /// The chat a tab of `kind` that opens now is of, or none for the
+    /// project's group (see [`groups::owner_of_new`]). A tab of where a
+    /// chat works is shown again only among the tabs of this chat.
+    fn owner_for(&self, kind: Kind) -> Option<u64> {
+        groups::owner_of_new(self.acting, self.showing, kind)
     }
 
     /// Does `act` for `acting`, who asked for it.
@@ -651,9 +649,11 @@ impl Stage {
         if !snippet.lang.plays() {
             return self.start_terminal(Program::Command(snippet.source.clone()), window, cx);
         }
+        let owner = self.owner_for(Kind::OfWork);
         let open = self.tabs.iter().position(|tab| {
-            matches!(&tab.content, TabContent::Playground(playground)
-                if playground.read(cx).opened_with(snippet))
+            tab.owner == owner
+                && matches!(&tab.content, TabContent::Playground(playground)
+                    if playground.read(cx).opened_with(snippet))
         });
         let playground = if let Some(index) = open {
             self.show(index, window, cx);
@@ -995,9 +995,9 @@ impl Stage {
         target
     }
 
-    /// Puts a tab after the others, of the chat the tabs opened now are
-    /// of, or the human's, shown if `show` is and it is in the human's
-    /// sight, or if no tab is shown.
+    /// Puts a tab after the others, in the group of who opens it and what
+    /// it shows (see [`Self::owner_for`]), shown if `show` is and it is in
+    /// the human's sight, or if no tab is shown.
     fn push(
         &mut self,
         content: TabContent,
@@ -1007,12 +1007,17 @@ impl Stage {
         cx: &mut Context<Self>,
     ) {
         let show = (show && self.in_sight()) || self.tabs.shown_index().is_none();
-        let id = self.reopening.take().unwrap_or_else(|| self.ids.give());
+        let reopened = self.reopening.take();
+        // Cox opens again what the stage had, in the name of its chat.
+        let opened_by = self.acting.chat().filter(|_| reopened.is_none());
+        let id = reopened.unwrap_or_else(|| self.ids.give());
+        let owner = self.owner_for(content.kind());
         self.tabs.push(
             Tab {
                 id,
                 content,
-                owner: self.owner(),
+                owner,
+                opened_by,
                 _changes: changes,
                 _opens: opens,
             },

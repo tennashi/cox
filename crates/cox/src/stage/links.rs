@@ -21,7 +21,7 @@ use crate::stage::changes::{self, Changes, CompareWith, ShowTurn};
 use crate::stage::code::Code;
 use crate::stage::document::Document;
 use crate::stage::flow::{self, Flow};
-use crate::stage::tab::{ShowsFile, Tab, TabContent};
+use crate::stage::tab::{Kind, ShowsFile, Tab, TabContent};
 use crate::stage::tree::{self, Chosen, Unchosen};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
@@ -33,7 +33,9 @@ impl EventEmitter<CompareWith> for Stage {}
 
 impl Stage {
     /// Shows the file at `path`, which says `text`, as a `T` shows it, at
-    /// `lines` if any: on the tab that shows it already, or a new one.
+    /// `lines` if any: on the tab that shows it already in the group a
+    /// new one would be in (see [`Stage::owner_for`]), or a new one, so
+    /// that each chat has its own tab of a file.
     pub(super) fn show_file<T: ShowsFile>(
         &mut self,
         path: PathBuf,
@@ -42,12 +44,14 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let owner = self.owner_for(Kind::OfWork);
         let showing = self.tabs.iter().position(|tab| {
             // Not a tab of the file of that path on a branch.
-            T::of(&tab.content).is_some_and(|shown| {
-                let shown = shown.read(cx);
-                shown.path() == path && shown.branch().is_none()
-            })
+            tab.owner == owner
+                && T::of(&tab.content).is_some_and(|shown| {
+                    let shown = shown.read(cx);
+                    shown.path() == path && shown.branch().is_none()
+                })
         });
         if let Some(index) = showing {
             if let Some(shown) = T::of(&self.tabs[index].content) {
@@ -104,7 +108,8 @@ impl Stage {
     }
 
     /// Shows the file at `path` of the branch `on`, read from Git, at
-    /// `lines` if any: on the tab that shows it already, or a new one.
+    /// `lines` if any: on the tab that shows it already in the group a
+    /// new one would be in, or a new one.
     pub(super) fn show_branch_file(
         &mut self,
         path: PathBuf,
@@ -113,8 +118,9 @@ impl Stage {
         cx: &mut Context<Self>,
     ) {
         let read = read_on_branch(&path, &on);
+        let owner = self.owner_for(Kind::OfWork);
         let showing = self.tabs.iter().position(|tab| match &tab.content {
-            TabContent::Code(code) => {
+            TabContent::Code(code) if tab.owner == owner => {
                 let code = code.read(cx);
                 code.path() == path && code.branch() == Some(&on)
             }
@@ -261,7 +267,8 @@ impl Stage {
     }
 
     /// Shows the file the human chose on the tree: on the tab of a file
-    /// shown, unless they asked for a tab of its own, or there is none.
+    /// shown, if it is in the group a new one would be in, unless they
+    /// asked for a tab of its own; or else on a tab of its own.
     pub(super) fn open_chosen(
         &mut self,
         chosen: &Chosen,
@@ -269,10 +276,11 @@ impl Stage {
         cx: &mut Context<Self>,
     ) {
         let from_files = self.files.focus_handle(cx).contains_focused(window, cx);
-        let shown = self
-            .tabs
-            .shown_index()
-            .filter(|&index| self.tabs[index].content.is_file());
+        let owner = self.owner_for(Kind::OfWork);
+        let shown = self.tabs.shown_index().filter(|&index| {
+            let tab = &self.tabs[index];
+            tab.content.is_file() && tab.owner == owner
+        });
         match (shown, &chosen.branch) {
             (Some(index), Some(on)) if !chosen.apart => {
                 let read = read_on_branch(&chosen.path, on);
@@ -282,6 +290,7 @@ impl Stage {
                     id: self.tabs[index].id,
                     content,
                     owner: self.tabs[index].owner,
+                    opened_by: self.tabs[index].opened_by,
                     _changes: changes,
                     _opens: None,
                 };
@@ -351,6 +360,7 @@ impl Stage {
             id: self.tabs[index].id,
             content,
             owner: self.tabs[index].owner,
+            opened_by: self.tabs[index].opened_by,
             _changes: changes,
             _opens: Some(opens),
         };

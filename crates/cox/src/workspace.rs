@@ -2096,14 +2096,13 @@ impl Workspace {
 
     /// Takes the chat at `index` out of the list, to "Archived" at its
     /// foot. Its agent, if it runs, goes on.
-    pub fn archive(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn archive(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.renaming = None;
         if let Some(chat) = self.chats.get(index) {
             let key = chat.key;
-            // Its tabs are the human's from now on.
             if let Some(stage) = chat.view().and_then(|view| view.read(cx).stage()) {
-                stage.update(cx, |stage, cx| stage.release(key, cx));
+                stage.update(cx, |stage, cx| stage.release(key, window, cx));
             }
             self.tell(ToDaemon::Archive {
                 key,
