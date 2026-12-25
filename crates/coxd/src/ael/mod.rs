@@ -11,6 +11,7 @@
 //! files of `maps/`, and its contracts the folders of `contracts/`.
 
 pub(crate) mod contract;
+pub(crate) mod draft;
 mod face;
 mod layout;
 pub(crate) mod map;
@@ -23,7 +24,7 @@ mod tests;
 
 use std::path::Path;
 
-pub(crate) use self::read::{AEL, is_backed, read, stamp};
+pub(crate) use self::read::{AEL, COX, GENERATED, is_backed, read, stamp};
 
 /// The name of the map of an AEL repository, in the repository.
 pub(crate) const MAP: &str = "ael";

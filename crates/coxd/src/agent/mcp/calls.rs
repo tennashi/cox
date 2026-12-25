@@ -33,6 +33,8 @@ mod map;
 mod subagent;
 mod trace;
 
+pub use self::map::draft::draft_map_in_shell;
+
 const SHOW_MARKDOWN: &str = "show_markdown";
 const SHOW_FILE: &str = "show_file";
 const SHOW_CHANGES: &str = "show_changes";
@@ -148,7 +150,7 @@ fn of_the_standing_thread(tool: &mut Value) {
 
 /// The prompts, as the agent's client lists them, as slash commands.
 pub(super) fn prompts() -> Value {
-    json!([map::prompt(), contract::prompt()])
+    json!([map::prompt(), map::draft::prompt(), contract::prompt()])
 }
 
 /// The prompt `params`, those of `prompts/get`, name, with its arguments
@@ -161,6 +163,7 @@ pub(super) fn prompt(params: &Value) -> Answered {
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
     match name {
         map::MAKE_MAP => map::make_map(arguments),
+        map::draft::DRAFT_MAP => map::draft::asked(arguments),
         contract::MAKE_CONTRACT => contract::make_contract(arguments),
         _ => Err(format!("no prompt {name}")),
     }
@@ -325,6 +328,7 @@ fn all_tools() -> Value {
     },
     show_changes_tool(),
     map::tool(),
+    map::draft::tool(),
     trace::tool(),
     contract::tool(),
     check::tool(),
@@ -1480,6 +1484,7 @@ pub(super) async fn call(
         SHOW_FILE => show_file(arguments, cwd, requests),
         SHOW_CHANGES => show_changes(arguments, cwd, requests),
         map::SHOW_MAP => map::show_map(arguments, cwd, requests, chats).await,
+        map::draft::DRAFT_MAP => map::draft::draft_map(arguments, cwd).await,
         trace::SHOW_TRACE => trace::show_trace(arguments, cwd, requests).await,
         contract::SHOW_CONTRACT => contract::show_contract(arguments, cwd, requests, chats).await,
         check::CHECK_CONTRACT => check::check_contract(arguments, cwd, requests).await,
@@ -2845,6 +2850,7 @@ mod tests {
             "show_file",
             "show_changes",
             "show_map",
+            "draft_map",
             "show_trace",
             "show_contract",
             "check_contract",
@@ -3694,6 +3700,7 @@ mod tests {
             PROPOSE_GOAL,
             SHOW_MEDIA,
             map::SHOW_MAP,
+            map::draft::DRAFT_MAP,
             trace::SHOW_TRACE,
             contract::SHOW_CONTRACT,
             check::CHECK_CONTRACT,

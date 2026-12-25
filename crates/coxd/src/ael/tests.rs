@@ -92,7 +92,7 @@ case "$*" in
     echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
     ;;
 *)
-    if test -f order.k; then
+    if test -f order.k || test -f c4.k; then
         grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
         echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.2.0'"
     else
@@ -103,55 +103,61 @@ case "$*" in
 esac
 "#;
 
+/// Programs in `root` that answer as `ael` and `kcl` did of the shop,
+/// writing each run in a log there, which this thread reads with from
+/// now on.
+pub(super) fn programs(root: &Path) {
+    let tools = Tools {
+        ael: root.join("bin/ael"),
+        kcl: Some(root.join("bin/kcl")),
+        kcl_home: Some(root.join("kcl-home")),
+    };
+    let (bin, log) = (root.join("bin"), root.join("log"));
+    std::fs::create_dir_all(&bin).unwrap();
+    for (file, text) in [
+        ("inspect.json", INSPECTED),
+        ("check.json", CHECKED),
+        ("collected.json", COLLECTED),
+    ] {
+        std::fs::write(bin.join(file), text).unwrap();
+    }
+    // As the real one: it reads the repository it is given whole,
+    // from the folder it runs in, generates what the module depends
+    // on, and ends badly when its check found something.
+    let ael = format!(
+        "#!/bin/sh\necho \"ael $*\" >> {log}\ncase \"$3\" in\n/*) ;;\n*) echo \"resolving root \
+         $3\" >&2; exit 2 ;;\nesac\nmkdir -p \"$3/.ael/.gen\"\ncase \"$*\" in\n\
+         *inspect*) cat {bin}/inspect.json ;;\n*check*) cat {bin}/check.json; exit 1 ;;\nesac\n",
+        log = log.display(),
+        bin = bin.display(),
+    );
+    // As the real one: it writes a lock where it runs, finds what
+    // the files import from where it runs alone, and says what it
+    // fetches before it answers.
+    let kcl = KCL
+        .replace("{log}", &log.display().to_string())
+        .replace("{bin}", &bin.display().to_string());
+    program(&tools.ael, &ael);
+    program(&bin.join("kcl"), &kcl);
+    tools::on_this_thread(Some(tools));
+}
+
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
 pub(super) struct Shop {
     folder: TempDir,
-    tools: Tools,
 }
 
 impl Shop {
     pub(super) fn new() -> Self {
         let folder = TempDir::new();
-        let shop = Self {
-            tools: Tools {
-                ael: folder.path().join("bin/ael"),
-                kcl: Some(folder.path().join("bin/kcl")),
-                kcl_home: Some(folder.path().join("kcl-home")),
-            },
-            folder,
-        };
+        programs(folder.path());
+        let shop = Self { folder };
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
         copy(&testdata.join("shop"), &shop.repository());
-        std::fs::create_dir_all(shop.root().join("bin")).unwrap();
-        for (file, text) in [
-            ("inspect.json", INSPECTED),
-            ("check.json", CHECKED),
-            ("collected.json", COLLECTED),
-        ] {
-            shop.answers(file, text);
-        }
-        let (bin, log) = (shop.root().join("bin"), shop.root().join("log"));
-        // As the real one: it generates what the module depends on, and
-        // ends badly when its check found something.
-        let ael = format!(
-            "#!/bin/sh\necho \"ael $*\" >> {log}\nmkdir -p \"$3/.ael/.gen\"\ncase \"$*\" in\n\
-             *inspect*) cat {bin}/inspect.json ;;\n*check*) cat {bin}/check.json; exit 1 ;;\nesac\n",
-            log = log.display(),
-            bin = bin.display(),
-        );
-        // As the real one: it writes a lock where it runs, finds what
-        // the files import from where it runs alone, and says what it
-        // fetches before it answers.
-        let kcl = KCL
-            .replace("{log}", &log.display().to_string())
-            .replace("{bin}", &bin.display().to_string());
-        program(&shop.tools.ael, &ael);
-        program(&shop.root().join("bin/kcl"), &kcl);
         run_git(&shop.repository(), &["init", "-q"]).unwrap();
         run_git(&shop.repository(), &["add", "-A"]).unwrap();
         run_git(&shop.repository(), &["commit", "-qm", "the shop"]).unwrap();
-        tools::on_this_thread(Some(shop.tools.clone()));
         shop
     }
 

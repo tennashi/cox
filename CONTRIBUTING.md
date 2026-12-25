@@ -198,6 +198,12 @@ and keyboard stay the human's, and its screenshot is of the window alone,
 drawn afresh even while other windows cover it. `click` takes the points
 the screenshot shows, its title bar included.
 
+### Drafting a map from a shell
+
+`cargo run -p coxd --example draft_map -- facts <repo>` answers what the
+tool `draft_map` answers of a repository, without a running Cox, and
+`write <repo> <meaning.json>` what it answers with a meaning.
+
 ### Logs
 
 Each run's log is a file of JSON lines in `logs` in the data folder, such

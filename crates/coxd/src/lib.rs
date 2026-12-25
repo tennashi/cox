@@ -119,3 +119,5 @@ pub mod trigger;
 pub mod wiki;
 pub mod workflow;
 pub mod worktrees;
+
+pub use self::agent::mcp::draft_map_in_shell as draft_map;
