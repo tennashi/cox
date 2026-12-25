@@ -438,16 +438,16 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
 
     let own_nodes = own.iter().map(|(id, own)| {
         let component = &bundle.components[*id];
+        let held = files.iter().filter(|(_, owner)| owner.as_str() == *id);
+        let held: Vec<&str> = held.map(|(file, _)| &file[files_from.len()..]).collect();
+        let by = holding(&component.owns, &held);
         let node = Node {
             name: format!("{}'s own code", component.title),
             icon: Some("braces".to_owned()),
             kind: NodeKind::Part,
             place: bundle.place_of(id),
-            code: (component.owns.first())
-                .map(|glob| face::within(glob, bundle.around(id)).to_owned()),
-            owns: (component.owns.iter())
-                .map(|glob| face::path(glob).to_owned())
-                .collect(),
+            code: globs_said(&by, bundle.around(id)),
+            owns: by.iter().map(|glob| face::path(glob).to_owned()).collect(),
             many: false,
         };
         (own.clone(), node)
@@ -560,6 +560,27 @@ fn drift(bundle: &Bundle, files_from: &str) -> Vec<Drift> {
 pub(super) fn literal(glob: &str) -> &str {
     let wild = glob.find(['*', '?', '[', '{']).unwrap_or(glob.len());
     &glob[..wild]
+}
+
+/// Those of `globs`, which a component owns files by, that take one of
+/// `held`, the files the box of its own code holds.
+fn holding<'g>(globs: &'g [String], held: &[&str]) -> Vec<&'g str> {
+    let holds = |glob: &&String| {
+        matcher(glob).is_some_and(|glob| held.iter().any(|file| glob.is_match(file)))
+    };
+    (globs.iter().filter(holds).map(String::as_str)).collect()
+}
+
+/// What a box of a component's own code says under its name of `by`,
+/// the globs it holds files by: where the first is, from the folders
+/// `around` as a part's is, and how many more there are.
+fn globs_said<'a>(by: &[&str], around: impl Iterator<Item = &'a str>) -> Option<String> {
+    let (first, more) = by.split_first()?;
+    let first = face::within(first, around);
+    Some(match more.len() {
+        0 => first.to_owned(),
+        more => format!("{first} and {more} more"),
+    })
 }
 
 /// What takes the paths `glob` says, with a `*` staying inside one folder,

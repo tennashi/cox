@@ -570,6 +570,46 @@ fn the_module_says_what_is_left_out_or_nothing_is() {
 }
 
 #[test]
+fn the_box_of_own_code_says_the_first_glob_that_holds_a_file_and_how_many_more_do() {
+    let owns = |globs: Value| {
+        let inspected = inspected_with(|id, found| {
+            if id == "core" {
+                found["impl_binding"] = json!({ "owns": globs });
+            }
+        });
+        Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap()
+    };
+    let files = [
+        "apps/core/package.json",
+        "apps/core/src/entry.ts",
+        "apps/core/src/orders/rules.ts",
+        "packages/wire/index.ts",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let own = |bundle: &Bundle| {
+        let map = super::map::generated(bundle, &files, "directories/shop/");
+        map.nodes["core:own"].clone()
+    };
+    let said = |bundle: &Bundle| own(bundle).code;
+    // The rules are the orders', and nothing is in `packages/queue`.
+    let many = owns(json!([
+        "packages/queue/**",
+        "apps/core/src/**",
+        "apps/core/*.json",
+        "packages/wire/**",
+    ]));
+    assert_eq!(said(&many).as_deref(), Some("apps/core/src and 2 more"));
+    // Those it holds files by are told where it is chosen or pointed at.
+    assert_eq!(
+        own(&many).owns,
+        ["apps/core/src", "apps/core/*.json", "packages/wire"]
+    );
+    let two = owns(json!(["apps/core/docs/**", "apps/core/src/*.ts"]));
+    assert_eq!(said(&two).as_deref(), Some("apps/core/src/*.ts"));
+    assert_eq!(said(&bundle()).as_deref(), Some("apps/core/src"));
+}
+
+#[test]
 fn a_component_that_owns_code_and_opens_on_no_types_has_a_box_of_its_own_code() {
     let files = [
         "apps/core/src/orders/rules.ts",
