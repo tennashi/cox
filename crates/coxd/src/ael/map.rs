@@ -3,7 +3,8 @@
 //! the lines its boundaries and its `uses` say, each drawn on every
 //! level between what stands there for its two ends. It is made of what
 //! `.ael/` says alone, with no index of the code. Its top names the
-//! drivers, who start the system working; what each of them sets working,
+//! drivers, who start the system working: the people, and the systems
+//! around that nobody is behind; what each of them sets working,
 //! its slice, and the types of the code the components own are put on it
 //! with the indexes (see [`super::types`]).
 //!
@@ -500,12 +501,24 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         (systems.iter().copied()).partition(|id| before.contains(id));
     let top_ends = ends(&top_lines);
     let top_rows = rows(bundle, &people, &inbound, &top_ends);
-    // Who starts a line from outside starts the system working, as a
-    // driver: a person who uses it, or a system around that calls it.
-    // The rest of the left stands after them: a person no line starts
-    // from, as one the system tells something, and a system of ours.
+    // Who starts the system working is a driver: a person who starts a
+    // line, and a system around that starts one with nobody behind it,
+    // as a clock or a build. A system someone around has a line to is
+    // what they use the system through, and starts nothing by itself.
+    // The rest of the left stands after the drivers: such a system, a
+    // person no line starts from, as one the system tells something,
+    // and a system of ours.
+    let behind = |id: &str| {
+        let mut to = top_lines.iter().filter(|line| line.to == id);
+        to.any(|line| line.from != center)
+    };
     let starts = |id: &&str| {
-        bundle.node_kind(id) != NodeKind::Part && top_lines.iter().any(|line| line.from == *id)
+        let starts = top_lines.iter().any(|line| line.from == *id);
+        match bundle.node_kind(id) {
+            NodeKind::Person => starts,
+            NodeKind::Outside => starts && !behind(id),
+            _ => false,
+        }
     };
     let (drivers, rest): (Vec<&str>, Vec<&str>) =
         people.into_iter().chain(inbound).partition(starts);
