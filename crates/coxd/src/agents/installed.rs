@@ -649,6 +649,51 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_turned_off_is_not_offered_but_a_chat_that_talks_to_it_keeps_it() {
+        crate::testing::scratch::data();
+        let folder = TempDir::new();
+        let listed = registry_for(REGISTRY_JSON, "here").unwrap();
+        let own = vec![own("First", "first-agent"), own("Mine", "my-agent")];
+        let agents = Agents::named("First", own, listed).on_path(folder.as_os_str().to_owned());
+        let ids = |offered: Vec<Known>| -> Vec<String> {
+            offered.into_iter().map(|known| known.id).collect()
+        };
+        let all = ids(agents.all());
+        assert_eq!(all[..2], ["First", "Mine"]);
+        assert_eq!(ids(agents.offered()), all, "every agent is on at first");
+
+        for id in ["First", "Mine", GEMINI] {
+            crate::agents::set_agent_off(id, true).unwrap();
+        }
+        agents.locate();
+        // The first, which a new chat talks to, is offered all the same.
+        assert_eq!(
+            ids(agents.offered()),
+            ["First", "registry:fast-agent", "registry:opencode"]
+        );
+        assert_eq!(ids(agents.all()), all);
+        assert_eq!(agents.of(Some("Mine")).id, "Mine");
+        assert_eq!(agents.of(Some(GEMINI)).name, "Gemini CLI");
+        assert_eq!(
+            agents.named_as("gemini cli").map(|known| known.id),
+            Ok(GEMINI.to_owned())
+        );
+        assert_eq!(
+            agents.named_as("none"),
+            Err("Cox knows no agent `none`: it knows `First`, `fast-agent`, `OpenCode`".to_owned())
+        );
+        // A chat that talks to one turned off still has it to choose.
+        assert_eq!(
+            ids(agents.offered_to(GEMINI)),
+            ["First", GEMINI, "registry:fast-agent", "registry:opencode"]
+        );
+
+        crate::agents::set_agent_off("Mine", false).unwrap();
+        agents.locate();
+        assert_eq!(ids(agents.offered())[..2], ["First", "Mine"]);
+    }
+
+    #[test]
     fn only_an_agent_cox_downloads_is_installed_ahead_of_its_first_start() {
         let folder = TempDir::new();
         let agents = agents(Vec::new(), &[&folder]);

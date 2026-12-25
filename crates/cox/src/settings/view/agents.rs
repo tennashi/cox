@@ -639,7 +639,7 @@ impl AgentsSection {
     fn render_choosing(written: &[Listed], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let known: Vec<Known> = cx
             .try_global::<AppAgents>()
-            .map_or_default(|agents| agents.0.all())
+            .map_or_default(|agents| agents.0.offered())
             .into_iter()
             .filter(|known| !known.command.is_empty())
             .collect();

@@ -376,7 +376,7 @@ impl TranslationSection {
     fn agents(&self, cx: &App) -> Vec<String> {
         let mut names: Vec<String> = cx
             .try_global::<AppAgents>()
-            .map_or_default(|agents| agents.0.all())
+            .map_or_default(|agents| agents.0.offered())
             .into_iter()
             .filter(|known| !known.listed && !known.command.is_empty())
             .map(|known| known.name)

@@ -214,7 +214,7 @@ impl ChatView {
     fn agent_setting(&self) -> Option<Setting> {
         let agents = self.agents.as_ref()?;
         let choices = agents
-            .all()
+            .offered_to(&self.row.agent)
             .into_iter()
             .map(|known| Choice {
                 id: known.id,

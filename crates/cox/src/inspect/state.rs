@@ -636,7 +636,7 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
             "  Agent {:?} ({}), of {} agents",
             known.name,
             known.id,
-            agents.all().len()
+            agents.offered_to(view.agent_id()).len()
         );
     }
     for setting in conversation.settings() {

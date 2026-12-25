@@ -26,7 +26,9 @@
 //!
 //! Of several programs of an agent on this machine, the human chooses
 //! which runs, or has what Cox fetches run over them all (see
-//! [`crate::binaries`]).
+//! [`crate::binaries`]). An agent the human turned off is offered to no
+//! one to choose, while a chat that talks to it goes on doing so (see
+//! [`Agents::offered`]).
 //!
 //! An agent of the registry that runs the package one of the human's
 //! agents runs, or the program one of them runs, is left out, the human's
@@ -38,9 +40,10 @@ pub mod download;
 mod installed;
 pub mod line;
 pub mod listing;
+mod off;
 mod web;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -52,6 +55,7 @@ use crate::binaries::{self, Choice, Managed, Prefers, Runs};
 use crate::storage::Kept;
 
 pub use download::Download;
+pub use off::{agents_off, set_agent_off};
 
 /// Where the registry is.
 pub const REGISTRY: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -159,6 +163,8 @@ struct Looked {
     downloaded: HashMap<String, PathBuf>,
     /// Which program the human chose to run of an agent, by its id.
     choices: HashMap<String, Choice>,
+    /// The ids of the agents the human turned off.
+    off: BTreeSet<String>,
 }
 
 impl Looked {
@@ -191,6 +197,7 @@ impl Looked {
             named,
             downloaded,
             choices: binaries::choices(binaries::Kind::Agent),
+            off: agents_off(),
         }
     }
 }
@@ -294,6 +301,21 @@ impl Lists {
                 .map(|listed| self.located(listed)),
         );
         all
+    }
+
+    /// The agents to choose from: every one but those the human turned
+    /// off, of which the first stays, being the one a new chat talks to,
+    /// and so does the one kept as `kept`, the one a chat talks to
+    /// already.
+    fn offered(&self, kept: Option<&str>) -> Vec<Known> {
+        let mut all = self.all().into_iter();
+        let first = all.next();
+        first
+            .into_iter()
+            .chain(all.filter(|known| {
+                !self.looked.off.contains(&known.id) || kept == Some(known.id.as_str())
+            }))
+            .collect()
     }
 }
 
@@ -439,9 +461,10 @@ impl Agents {
 
     /// Looks again for the programs of the agents that the human
     /// installed, as one may have been installed, or taken away, since Cox
-    /// last looked, and reads again which of them the human chose to run.
-    /// It reads the folders of the `PATH` and `settings.json`, so it is not
-    /// for where the window draws.
+    /// last looked, and reads again which of them the human chose to run,
+    /// and which agents they turned off. It reads the folders of the
+    /// `PATH` and `settings.json`, so it is not for where the window
+    /// draws.
     pub fn locate(&self) {
         let (own, listed, path) = {
             let lists = self.lock();
@@ -460,10 +483,27 @@ impl Agents {
     /// take the names the registry gives what they run, then the
     /// registry's that run something else, each running the program the
     /// human chose of it, or else its program where it was last found
-    /// installed.
+    /// installed. Those the human turned off are among them, for a chat
+    /// that talks to one (see [`Self::offered`]).
     #[must_use]
     pub fn all(&self) -> Vec<Known> {
         self.lock().all()
+    }
+
+    /// The agents to choose from: every one (see [`Self::all`]) but those
+    /// the human turned off, of which the first stays, being the one a
+    /// new chat talks to.
+    #[must_use]
+    pub fn offered(&self) -> Vec<Known> {
+        self.lock().offered(None)
+    }
+
+    /// The agents a chat that talks to the one kept as `id` chooses from:
+    /// those offered (see [`Self::offered`]), with its own among them,
+    /// though it is off.
+    #[must_use]
+    pub fn offered_to(&self, id: &str) -> Vec<Known> {
+        self.lock().offered(Some(id))
     }
 
     /// The programs of the agent kept as `id` on this machine, what Cox
@@ -538,10 +578,11 @@ impl Agents {
     ///
     /// # Errors
     ///
-    /// When Cox knows no such agent, with the names of those it knows, for
-    /// who named it to choose from.
+    /// When Cox knows no such agent, with the names of those it offers,
+    /// for who named it to choose from.
     pub fn named_as(&self, named: &str) -> Result<Known, String> {
-        let all = self.all();
+        let lists = self.lock();
+        let all = lists.all();
         let named = named.trim();
         let same = |text: &str| text.to_lowercase() == named.to_lowercase();
         all.iter()
@@ -552,7 +593,8 @@ impl Agents {
             })
             .cloned()
             .ok_or_else(|| {
-                let known: Vec<String> = all
+                let known: Vec<String> = lists
+                    .offered(None)
                     .iter()
                     .filter(|known| !known.command.is_empty())
                     .map(|known| format!("`{}`", known.name))
