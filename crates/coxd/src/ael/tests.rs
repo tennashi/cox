@@ -20,7 +20,7 @@ const INSPECTED: &str = include_str!("testdata/inspect.json");
 const CHECKED: &str = include_str!("testdata/check.json");
 const COLLECTED: &str = include_str!("testdata/collected.json");
 
-fn bundle() -> Bundle {
+pub(super) fn bundle() -> Bundle {
     Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap()
 }
 
@@ -67,7 +67,7 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn program(file: &Path, script: &str) {
+pub(super) fn program(file: &Path, script: &str) {
     crate::testing::program(file);
     std::fs::write(file, script).unwrap();
 }
@@ -100,13 +100,13 @@ esac
 
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
-struct Shop {
+pub(super) struct Shop {
     folder: TempDir,
     tools: Tools,
 }
 
 impl Shop {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let folder = TempDir::new();
         let shop = Self {
             tools: Tools {
@@ -161,11 +161,11 @@ impl Shop {
         shop
     }
 
-    fn root(&self) -> &Path {
+    pub(super) fn root(&self) -> &Path {
         self.folder.path()
     }
 
-    fn repository(&self) -> PathBuf {
+    pub(super) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
     }
 
@@ -174,7 +174,7 @@ impl Shop {
         std::fs::write(self.root().join("bin").join(file), text).unwrap();
     }
 
-    fn write(&self, file: &str, text: &str) {
+    pub(super) fn write(&self, file: &str, text: &str) {
         let file = self.repository().join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
@@ -186,7 +186,7 @@ impl Shop {
         log.lines().map(str::to_owned).collect()
     }
 
-    fn maps(&self) -> crate::map::Maps {
+    pub(super) fn maps(&self) -> crate::map::Maps {
         let kept = self.root().join("kept");
         crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
     }
@@ -967,7 +967,7 @@ fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
 }
 
 #[test]
-fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() {
+fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_before_any_index() {
     let shop = Shop::new();
     std::fs::create_dir_all(shop.root().join("maps")).unwrap();
     let own = r#"{ "nodes": { "app": { "name": "App" } }, "top": { "center": "app" } }"#;
@@ -982,9 +982,14 @@ fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() 
     );
     let maps = shop.maps();
     let told = maps.told(shop.root(), Some("shop/ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    // These maps know no indexer for the shop's code, which they say:
+    // the map is told as `.ael/` tells it all the same.
+    assert_eq!(told.state, crate::map::State::Incomplete);
     assert_eq!(told.problems, [] as [&str; 0]);
-    assert_eq!(told.indexes.len(), 0);
+    assert_eq!(told.indexes.len(), 1);
+    assert_eq!(told.indexes[0].directory, "directories/shop");
+    let unknown = crate::map::IndexState::Unknown { known: Vec::new() };
+    assert_eq!(told.indexes[0].state, unknown);
     assert_eq!(told.file, Some(shop.root().join("directories/shop/.ael")));
     let map = told.map.as_ref().unwrap();
     assert_eq!(map.top.center, "shop");
@@ -1004,7 +1009,7 @@ fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() 
     // A chat that works in the repository names its map without it.
     let near = maps.told(&shop.repository(), Some("ael"), false);
     assert_eq!(near.file, Some(shop.repository().join(".ael")));
-    assert_eq!(near.state, crate::map::State::Ready);
+    assert_eq!(near.map.as_ref().unwrap().top.center, "shop");
 }
 
 #[test]
@@ -1147,7 +1152,7 @@ fn a_chat_in_a_worktree_is_told_what_its_worktree_says() {
         .collect();
     assert_eq!(names, ["shop/ael"]);
     let told = shop.maps().told(&worktree, Some("ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.map.as_ref().unwrap().top.center, "shop");
     assert_eq!(told.file, Some(worktree.join(".ael")));
     let project = crate::named::Project::of(&worktree);
     assert_eq!(crate::contract::names(&project), ["shop/order"]);
@@ -1283,7 +1288,7 @@ fn a_repository_that_inserts_nothing_is_read_without_kcl() {
     assert_eq!(read.bundle.as_ref().unwrap().components.len(), 8);
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.map.as_ref().unwrap().top.center, "shop");
     assert_eq!(
         crate::contract::names(&crate::named::Project::of(shop.root())),
         [] as [&str; 0]

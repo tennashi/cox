@@ -483,8 +483,8 @@ function shown(json) {
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
   setTypes(map, tag, detail, told.root, onStage);
-  setDrift(map, relative(told.file), told.state === "ready");
-  setStates(map, relative(told.file), told.state === "ready", told.root, onStage);
+  setDrift(map, relative(told.file), told.whole);
+  setStates(map, relative(told.file), told.whole, told.root, onStage);
   bars();
   over.onMap({ json: map, there: true, none: false });
   if (was !== told.name) {

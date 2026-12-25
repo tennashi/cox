@@ -81,6 +81,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         name: Some("shop".to_owned()),
         file: Some(Path::new(ROOT).join("maps/shop.json")),
         state: State::Ready,
+        whole: true,
         problems: Vec::new(),
         indexes: vec![Indexed {
             directory: String::new(),
@@ -347,6 +348,7 @@ async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
 async fn how_the_indexes_stand_is_told_until_they_are_ready() {
     let mut told = told(&[]);
     told.state = State::Indexing;
+    told.whole = false;
     told.indexes[0].state = IndexState::Indexing { since: 0 };
     told.indexes[0].drawn = Some("fedcba9876543210".to_owned());
     told.indexes.push(Indexed {
@@ -377,6 +379,58 @@ async fn how_the_indexes_stand_is_told_until_they_are_ready() {
         "{answered}"
     );
     assert!(!answered.contains("Drift,"), "{answered}");
+}
+
+#[tokio::test]
+async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
+    let mut told = told(&[]);
+    told.file = Some(Path::new(ROOT).join(".ael"));
+    told.state = State::Indexing;
+    told.indexes[0].state = IndexState::Indexing { since: 0 };
+    told.indexes[0].drawn = None;
+    if let Some(map) = told.map.as_mut().map(std::sync::Arc::make_mut) {
+        map.drift[0].kind = DriftKind::Spec;
+    }
+    let (answered, _) = shown(json!({}), told).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\nThe Rust code at 0123456 is being indexed by rust-analyzer: its boxes show no \
+             types until it is done.\n"
+        ),
+        "{answered}"
+    );
+    assert!(!answered.contains("The drift is told once"), "{answered}");
+    assert!(
+        answered.contains("\nWhat `ael check` found of the specification, .ael, 1:"),
+        "{answered}"
+    );
+}
+
+#[tokio::test]
+async fn a_declared_map_the_check_found_nothing_of_says_so_whatever_its_indexes() {
+    let mut of_ael = declared(told(&[]), Vec::new());
+    of_ael.state = State::Indexing;
+    of_ael.indexes[0].state = IndexState::Indexing { since: 0 };
+    let (answered, _) = shown(json!({}), of_ael).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("\n`ael check` found nothing wrong with the specification, .ael."),
+        "{answered}"
+    );
+    // A vocabulary's map says nothing of its drift until its code is
+    // indexed: what is not indexed yet may disagree.
+    let mut of_words = declared(told(&[]), Vec::new());
+    of_words.file = Some(Path::new(ROOT).join("maps/shop.json"));
+    let (answered, _) = shown(json!({}), of_words.clone()).await;
+    assert!(answered.unwrap().contains("\nNo drift: "));
+    of_words.state = State::Indexing;
+    of_words.whole = false;
+    of_words.indexes[0].state = IndexState::Indexing { since: 0 };
+    let (answered, _) = shown(json!({}), of_words).await;
+    assert!(!answered.unwrap().contains("No drift"));
 }
 
 #[tokio::test]
@@ -675,6 +729,7 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
     map.states.push(state);
     told.map = Some(map.into());
     told.state = State::Incomplete;
+    told.whole = false;
     let (answered, _) = shown(json!({}), told).await;
     let answered = answered.unwrap();
     assert!(
@@ -756,8 +811,8 @@ async fn a_declared_map_is_told_with_what_cox_left_out_of_it() {
     );
     assert!(
         answered.ends_with(
-            "\nWhat Cox left out of the map, of what the repository says for it beside \
-             `.ael/`, 1: fix each where it is said, and show the map again.\n\
+            "\nWhat Cox left out of the map, 1: fix each where it is said, and show the map \
+             again.\n\
              - the C4Role of `ghost` names `component.ghost` as its target, and `.ael/` has no \
              such component"
         ),

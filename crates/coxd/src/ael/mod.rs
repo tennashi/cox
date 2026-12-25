@@ -3,8 +3,9 @@
 //! what Cox needs that AEL has no word for, as objects of the schemas
 //! of Cox's KCL package (`kcl/cox` of Cox's repository), which `kcl`
 //! collects (see [`read`]). Cox draws a C4 map of such a
-//! repository from them (see [`map`]), with no index of its code, and
-//! reads each `QuintContract` there as a contract (see [`contract`]).
+//! repository from them (see [`map`]), puts the types of the code its
+//! components own on it from the indexes of that code (see [`types`]),
+//! and reads each `QuintContract` there as a contract (see [`contract`]).
 //!
 //! A repository without `.ael/kcl.mod` is none of this: its maps are the
 //! files of `maps/`, and its contracts the folders of `contracts/`.
@@ -15,6 +16,7 @@ mod layout;
 pub(crate) mod map;
 pub(crate) mod read;
 pub(crate) mod tools;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod tests;

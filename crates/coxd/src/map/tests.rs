@@ -223,6 +223,7 @@ fn a_map_is_drawn_from_the_index_of_the_commit_checked_out() {
 
     let told = fake.maps.told(&root, Some("shop"), false);
     assert_eq!(told.state, State::Indexing);
+    assert!(!told.whole);
     assert!(matches!(told.indexes[0].state, IndexState::Indexing { .. }));
     assert_eq!(told.indexes[0].commit.as_deref(), Some(first.as_str()));
     assert_eq!(told.indexes[0].drawn, None);
@@ -234,6 +235,7 @@ fn a_map_is_drawn_from_the_index_of_the_commit_checked_out() {
 
     let told = fake.settled(&root);
     assert_eq!(told.state, State::Ready);
+    assert!(told.whole);
     assert_eq!(told.name.as_deref(), Some("shop"));
     assert_eq!(told.maps[0].says, "The shop");
     let indexed = &told.indexes[0];

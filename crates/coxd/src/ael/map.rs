@@ -2,8 +2,9 @@
 //! components inside them as levels, placed by [`super::layout`], and
 //! the lines its boundaries and its `uses` say, each drawn on every
 //! level between what stands there for its two ends. It is made of what
-//! `.ael/` says alone, with no index of the code: it has no types, and
-//! tells no driver's slice.
+//! `.ael/` says alone, with no index of the code, and tells no driver's
+//! slice; the types of the code its components own are put on it from the
+//! indexes (see [`super::types`]).
 //!
 //! A component opens on one level: on its components, or on the types
 //! of its code. One that owns files itself and cannot open on their
