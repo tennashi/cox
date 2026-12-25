@@ -14,7 +14,7 @@
 
 import * as drawer from "./drawer.js";
 import { ICON } from "./icons.js";
-import { afterRender, draw, esc, fitAbove, fitAll, focus, goTo, moving, node, placed, render, view, whenStill } from "./canvas.js";
+import { afterRender, draw, esc, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
 
@@ -370,7 +370,8 @@ function jumpNow(fn) {
   setTimeout(() => row.classList.remove("flash"), 900);
 }
 
-/// Shows the type `id`, in the level of the box that owns it.
+/// Shows the type `id`, in the level it is in: that of the box that owns
+/// it, unless it is on no card (see `shownIn` of owned.js).
 export function showType(id) {
   whenStill(() => showTypeNow(id));
 }
@@ -378,7 +379,8 @@ export function showType(id) {
 function showTypeNow(id) {
   const t = types[id];
   if (!t) return;
-  if (view.stack.at(-1) !== t.box || !placed(id)) goTo(t.box, id);
+  const level = placed(id) ? parentOf(id) : t.box;
+  if (view.stack.at(-1) !== level || !placed(id)) goTo(level, id);
   else {
     view.sel = id;
     render();

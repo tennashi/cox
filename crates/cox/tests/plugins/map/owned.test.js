@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hint, ownedBy } from "../../../plugins/map/owned.js";
+import { hint, ownedBy, shownIn } from "../../../plugins/map/owned.js";
 
 const hub = { name: "Hub", kind: "part", code: "Bun service", owns: ["apps/hub", "packages/hub-kit"] };
 const auth = { name: "Auth", kind: "part", code: "features/auth", owns: ["apps/admin/src/features/auth"] };
@@ -28,4 +28,18 @@ test("a card that owns nothing tells what it shows only where some of it was cut
 test("a node of a map that says no owned code owns none", () => {
   assert.deepEqual(ownedBy({ name: "Order", kind: "type" }), []);
   assert.deepEqual(ownedBy(hub), ["apps/hub", "packages/hub-kit"]);
+});
+
+test("a type no level places is shown in the level of the box that owns it, or the one that box is in", () => {
+  const type = (id, box) => [id, { id, box }];
+  const map = {
+    levels: {
+      shop: { parts: { core: [0, 0], printer: [1, 0] } },
+      core: { parts: { orders: [0, 0] } },
+      orders: { parts: { "shop/Cart": [0, 0] } },
+    },
+    types: Object.fromEntries([type("shop/Cart", "orders"), type("shop/Entry", "core"), type("shop/Driver", "printer"), type("shop/Till", "handy")]),
+  };
+  assert.deepEqual(shownIn(map), { "shop/Entry": "core", "shop/Driver": "shop", "shop/Till": "root" });
+  assert.deepEqual(shownIn({ levels: {} }), {});
 });

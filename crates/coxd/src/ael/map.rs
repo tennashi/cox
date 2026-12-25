@@ -6,10 +6,10 @@
 //! slice; the types of the code its components own are put on it from the
 //! indexes (see [`super::types`]).
 //!
-//! A component opens on one level: on its components, or on the types
-//! of its code. One that owns files itself and cannot open on their
-//! types, as it has components inside it, or is in no level, has a box of
-//! its own code in its level, which owns them and opens on their types.
+//! A level holds the components `.ael/` says are inside the one it
+//! opens, and nothing else: a component that owns files itself, beside
+//! those of the components inside it, owns them on the map too, and
+//! their types are in no level.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,10 +23,6 @@ use globset::{GlobBuilder, GlobMatcher};
 use super::read::{Bundle, C4Kind};
 use super::{face, layout};
 use crate::contract::model::Direction;
-
-/// What follows a component's id in the id of the box of its own code:
-/// no component's id has a `:`.
-const OWN: &str = ":own";
 
 /// A line as `.ael/` says it, between two components.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,23 +75,6 @@ impl Bundle {
             _ if self.components.get(id).is_some_and(|of| of.external) => NodeKind::Outside,
             _ => NodeKind::Part,
         }
-    }
-
-    /// The box of its own code of each component that has one, by the
-    /// component: of those that own some of `owned`, the files by their
-    /// owners, are parts of the project, and have components inside
-    /// them, or are in no level.
-    fn own_code(&self, owned: &BTreeMap<String, String>) -> BTreeMap<&str, String> {
-        let owners: BTreeSet<&String> = owned.values().collect();
-        let own = owners.into_iter().filter_map(|owner| {
-            let (id, component) = self.components.get_key_value(owner)?;
-            let parent = component.parent.as_deref();
-            let in_a_level = parent.is_some_and(|parent| self.components.contains_key(parent));
-            let opens_on_types = in_a_level && self.inside(id).next().is_none();
-            (self.node_kind(id) == NodeKind::Part && !opens_on_types)
-                .then(|| (id.as_str(), format!("{id}{OWN}")))
-        });
-        own.collect()
     }
 
     /// The lines `.ael/` says: one for each boundary, from its one end
@@ -331,12 +310,9 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
     let top_rows = rows(bundle, &people, &inbound, &top_ends);
     let left: Vec<&str> = people.into_iter().chain(inbound).collect();
 
-    let mut files = owners(bundle, files, files_from);
-    let own = bundle.own_code(&files);
     let mut levels = BTreeMap::new();
     for id in bundle.components.keys() {
-        let own = own.get(id.as_str()).map(String::as_str);
-        let parts: BTreeSet<&str> = bundle.inside(id).chain(own).collect();
+        let parts: BTreeSet<&str> = bundle.inside(id).collect();
         if parts.is_empty() {
             continue;
         }
@@ -435,29 +411,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         };
         (id.clone(), node)
     });
-
-    let own_nodes = own.iter().map(|(id, own)| {
-        let component = &bundle.components[*id];
-        let held = files.iter().filter(|(_, owner)| owner.as_str() == *id);
-        let held: Vec<&str> = held.map(|(file, _)| &file[files_from.len()..]).collect();
-        let by = holding(&component.owns, &held);
-        let node = Node {
-            name: format!("{}'s own code", component.title),
-            icon: Some("braces".to_owned()),
-            kind: NodeKind::Part,
-            place: bundle.place_of(id),
-            code: globs_said(&by, bundle.around(id)),
-            owns: by.iter().map(|glob| face::path(glob).to_owned()).collect(),
-            many: false,
-        };
-        (own.clone(), node)
-    });
-    let nodes: BTreeMap<String, Node> = nodes.chain(own_nodes).collect();
-    for owner in files.values_mut() {
-        if let Some(own) = own.get(owner.as_str()) {
-            owner.clone_from(own);
-        }
-    }
+    let nodes = nodes.collect();
 
     let states = bundle.states.iter().map(|(id, state)| {
         let writers = bundle.operations.values();
@@ -512,7 +466,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         types: BTreeMap::new(),
         edges: Vec::new(),
         drift: drift(bundle, files_from),
-        files,
+        files: owners(bundle, files, files_from),
         slices: Vec::new(),
         states: states.collect(),
     }
@@ -560,27 +514,6 @@ fn drift(bundle: &Bundle, files_from: &str) -> Vec<Drift> {
 pub(super) fn literal(glob: &str) -> &str {
     let wild = glob.find(['*', '?', '[', '{']).unwrap_or(glob.len());
     &glob[..wild]
-}
-
-/// Those of `globs`, which a component owns files by, that take one of
-/// `held`, the files the box of its own code holds.
-fn holding<'g>(globs: &'g [String], held: &[&str]) -> Vec<&'g str> {
-    let holds = |glob: &&String| {
-        matcher(glob).is_some_and(|glob| held.iter().any(|file| glob.is_match(file)))
-    };
-    (globs.iter().filter(holds).map(String::as_str)).collect()
-}
-
-/// What a box of a component's own code says under its name of `by`,
-/// the globs it holds files by: where the first is, from the folders
-/// `around` as a part's is, and how many more there are.
-fn globs_said<'a>(by: &[&str], around: impl Iterator<Item = &'a str>) -> Option<String> {
-    let (first, more) = by.split_first()?;
-    let first = face::within(first, around);
-    Some(match more.len() {
-        0 => first.to_owned(),
-        more => format!("{first} and {more} more"),
-    })
 }
 
 /// What takes the paths `glob` says, with a `*` staying inside one folder,

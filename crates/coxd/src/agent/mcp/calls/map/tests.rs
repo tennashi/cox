@@ -229,6 +229,64 @@ async fn a_type_opens_the_boxes_above_it_and_tells_its_members() {
     );
 }
 
+/// The shop's map with its type in no level, as a type of what a box
+/// with boxes inside it owns itself is: `owner` owns it.
+fn with_the_type_in_no_level(owner: &str) -> Told {
+    let mut told = told(&[]);
+    let map = std::sync::Arc::get_mut(told.map.as_mut().unwrap()).unwrap();
+    map.levels.remove("cart");
+    map.types.get_mut("shop/Cart").unwrap().owner = owner.to_owned();
+    told
+}
+
+#[tokio::test]
+async fn a_type_in_no_level_opens_the_level_of_the_box_that_owns_it() {
+    let at = json!({ "at": ["shop/Cart"] });
+    let (answered, asked) = shown(at.clone(), with_the_type_in_no_level("shop")).await;
+    let way = |way: &[&str]| Some((None, way.iter().map(|id| (*id).to_owned()).collect()));
+    assert_eq!(opened_at(&asked), way(&["shop", "shop/Cart"]));
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\nInside `shop` Shop:\n\
+             `cart` Cart (shop)\n\
+             `gone` Gone (shop/gone); drift: 1\n\
+             Lines, with how often the code of their ends meets: `buyer` → `cart`\n\
+             Chosen: `shop/Cart` struct Cart, at src/lib.rs:2: Holds the items.\n"
+        ),
+        "{answered}"
+    );
+
+    // A function of it goes the same way.
+    let function = json!({ "at": ["shop/Cart::add"] });
+    let (answered, asked) = shown(function, with_the_type_in_no_level("shop")).await;
+    assert_eq!(
+        opened_at(&asked),
+        way(&["shop", "shop/Cart", "shop/Cart::add"])
+    );
+    let answered = answered.unwrap();
+    assert!(answered.contains("\nInside `shop` Shop:\n"), "{answered}");
+
+    // A box that does not open shows its type in the level it is in, and
+    // one at the top there.
+    let (answered, asked) = shown(at.clone(), with_the_type_in_no_level("cart")).await;
+    assert_eq!(opened_at(&asked), way(&["shop", "shop/Cart"]));
+    let answered = answered.unwrap();
+    assert!(answered.contains("\nInside `shop` Shop:\n"), "{answered}");
+    assert!(!answered.contains("Inside `cart`"), "{answered}");
+    let (answered, asked) = shown(at, with_the_type_in_no_level("buyer")).await;
+    assert_eq!(opened_at(&asked), way(&["shop/Cart"]));
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\nAt the top:\n`buyer` Buyer\n`shop` Shop; opens\n\
+             Lines, with how often the code of their ends meets: `buyer` ↔ `shop`\n\
+             Chosen: `shop/Cart` struct Cart,"
+        ),
+        "{answered}"
+    );
+}
+
 #[tokio::test]
 async fn a_function_opens_its_type_and_tells_what_it_calls() {
     let (answered, asked) = shown(json!({ "at": ["cart", "shop/Cart::add"] }), told(&[])).await;

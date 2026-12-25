@@ -540,6 +540,17 @@ fn parents(view: View<'_>) -> BTreeMap<&str, &str> {
     parents
 }
 
+/// The level the type `ty` is shown in, by the node that opens it, as
+/// the page shows it: the one inside the box that owns it, or of a box
+/// that does not open, the one that box is in; none at the top.
+fn level_of<'a>(view: View<'a>, ty: &'a Type) -> Option<&'a str> {
+    let owner = ty.owner.as_str();
+    if view.levels.contains_key(owner) {
+        return Some(owner);
+    }
+    parents(view).get(owner).copied()
+}
+
 /// The type of `map` whose function `key` is, if it is one.
 fn type_of_function<'a>(map: &'a Generated, key: &str) -> Option<&'a Type> {
     let (ty, _) = key.rsplit_once("::")?;
@@ -601,6 +612,12 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
         ));
     }
     let mut way = vec![node.to_owned()];
+    // A type in no level is on the way through the level it is shown in.
+    if !parents.contains_key(node)
+        && let Some(level) = map.types.get(node).and_then(|ty| level_of(view, ty))
+    {
+        way.insert(0, level.to_owned());
+    }
     while let Some(&parent) = parents.get(way[0].as_str()) {
         if way.iter().any(|on| on == parent) {
             break;
@@ -639,7 +656,7 @@ fn shown<'a>(map: &'a Generated, view: View<'a>, at: &'a [String]) -> BTreeSet<&
     };
     let ty = map.types.get(last).or_else(|| type_of_function(map, last));
     let level = match ty {
-        Some(ty) => Some(ty.owner.as_str()),
+        Some(ty) => level_of(view, ty),
         None if view.levels.contains_key(last) => Some(last.as_str()),
         None => at.len().checked_sub(2).map(|parent| at[parent].as_str()),
     };
@@ -754,6 +771,18 @@ fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
+/// The top of `map`, as `view` shows it and the agent is told it: its
+/// nodes, then its lines.
+fn top_told(map: &Generated, view: View<'_>, changed: &BTreeMap<String, Changed>) -> String {
+    let top = view.top;
+    let mut text = String::from("At the top:");
+    for id in top.left.iter().chain([&top.center]).chain(&top.right) {
+        text.push_str(&node_line(map, view, changed, id));
+    }
+    text.push_str(&lines_told(map, &top.lines));
+    text
+}
+
 /// What the map shows at `at`, in `view`, node by node, with what
 /// `changed` in each.
 fn there(
@@ -763,21 +792,19 @@ fn there(
     at: &[String],
 ) -> String {
     let Some(last) = at.last() else {
-        let top = view.top;
-        let mut text = String::from("At the top:");
-        for id in top.left.iter().chain([&top.center]).chain(&top.right) {
-            text.push_str(&node_line(map, view, changed, id));
-        }
-        text.push_str(&lines_told(map, &top.lines));
-        return text;
+        return top_told(map, view, changed);
+    };
+    let around = |ty: &Type| match level_of(view, ty) {
+        Some(level) => level_told(map, view, changed, level),
+        None => top_told(map, view, changed),
     };
     if let Some(ty) = map.types.get(last) {
-        let mut text = level_told(map, view, changed, &ty.owner);
+        let mut text = around(ty);
         let _ = write!(text, "\nChosen: {}", type_told(ty));
         return text;
     }
     if let Some(ty) = type_of_function(map, last) {
-        let mut text = level_told(map, view, changed, &ty.owner);
+        let mut text = around(ty);
         let _ = write!(text, "\nChosen: {}", type_told(ty));
         if let Some(function) = ty.functions.iter().find(|function| function.key == *last) {
             let _ = write!(text, "\n{}", function_told(map, function));
