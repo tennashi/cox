@@ -748,6 +748,10 @@ pub enum FromDaemon {
     /// showed the human as they talk to it in the float: the keyboard,
     /// if the float has it, stays there.
     ThreadShows { key: u64 },
+    /// The project kept as `project` was made with a first directory
+    /// given (see [`Draft::directory`]): its card opens and makes, or
+    /// clones, what `typed` names, where the human sees how it goes.
+    MakeDirectory { project: ProjectId, typed: String },
     /// The project kept as `project` has another icon, as the human set
     /// one an agent proposed: the window draws it as it is now.
     Icon { project: ProjectId },
@@ -831,18 +835,34 @@ pub enum HabitEdit {
     Remove { habit: i64 },
 }
 
+/// What the human gave of a project to make, on the card that makes one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// Its name, and its folder's; with none, it has nothing set yet, as
+    /// `untitled-1`.
+    pub name: Option<String>,
+    /// What it is, as each chat's agent in it is told.
+    pub about: Option<String>,
+    /// The name of its first directory, or the URL of the Git repository
+    /// to clone into one, which its card makes once the project is there
+    /// (see [`FromDaemon::MakeDirectory`]).
+    pub directory: Option<String>,
+}
+
 /// What a window tells the daemon: what the human did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToDaemon {
     /// Open a chat in the project of `folder`, or of Cox's own, and show
     /// it.
     Open { folder: Option<PathBuf> },
-    /// Make a project, with nothing set yet, in a folder of its own in
+    /// Make a project as the [`Draft`] says, in a folder of its own in
     /// the projects of Cox's home, and open a chat in it, and show it.
-    NewProject,
-    /// Make a project as [`ToDaemon::NewProject`] does, and open a chat
-    /// in it, as from the phone: the window lists them, but goes on
-    /// showing what it shows.
+    /// None is made when the name is no folder's, or a folder there has
+    /// it already.
+    NewProject(Draft),
+    /// Make a project with nothing set yet, and open a chat in it, as
+    /// from the phone: the window lists them, but goes on showing what
+    /// it shows.
     NewProjectAside,
     /// Open a chat in the project of `folder`, one the human has, or of
     /// Cox's own, as from the phone: the window lists it, but goes on

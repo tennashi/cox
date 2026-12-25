@@ -6398,7 +6398,10 @@ mod tests {
         // The human's habits are kept, changed and removed from the page.
         let remove = super::super::wire::HabitEdit::Remove { habit: 1 };
         assert_eq!(done(ToDaemon::Habit(remove)), May::Apart);
-        assert_eq!(done(ToDaemon::NewProject), May::Not);
+        assert_eq!(
+            done(ToDaemon::NewProject(super::super::wire::Draft::default())),
+            May::Not
+        );
         assert_eq!(done(ToDaemon::Open { folder: None }), May::Not);
         // A chat is marked done and reopened, put away and brought back,
         // as from the window's menu of it.

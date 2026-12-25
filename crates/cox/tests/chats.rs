@@ -863,20 +863,57 @@ async fn the_settings_turn_the_phone_s_page_on_and_off(cx: &mut TestAppContext) 
     );
 }
 
+/// The input of the name on the card that makes a project, which is
+/// open.
+fn new_project_name(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+) -> Entity<LineInput> {
+    workspace.read_with(cx, |workspace, cx| {
+        let card = workspace.new_project_card().expect("the card is open");
+        card.read(cx).name_input().clone()
+    })
+}
+
+/// Whether the card that makes a project is open.
+fn makes_a_project(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) -> bool {
+    settled(cx, workspace);
+    workspace.read_with(cx, |workspace, _| workspace.new_project_card().is_some())
+}
+
+/// The folders in `projects`, by name, in order.
+fn folders_in(projects: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(projects)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 #[gpui::test]
-async fn a_new_project_is_made_in_the_projects_of_the_home(cx: &mut TestAppContext) {
+async fn a_new_project_with_no_name_is_made_untitled_in_the_projects_of_the_home(
+    cx: &mut TestAppContext,
+) {
     let home = scratch::folder("new-project-home");
     let projects = home.join("projects");
     // A folder there that is no project's is not taken.
     std::fs::create_dir_all(projects.join("untitled-2")).unwrap();
     let (agents, workspace, cx) = open_window(cx, home.clone());
 
-    // The + at the foot of the rail makes one, and so do its keys.
+    // The + at the foot of the rail opens the card that makes one, and so
+    // do its keys: with no name typed, Enter makes it, as Create does.
     click(cx, "new-project");
+    assert!(makes_a_project(cx, &workspace));
+    cx.simulate_keystrokes("enter");
     say(cx, &workspace, "one").await;
     cx.simulate_keystrokes("secondary-shift-n");
+    click(cx, "new-project-create");
     say(cx, &workspace, "two").await;
 
+    assert!(!makes_a_project(cx, &workspace));
     let cwds: Vec<_> = agents.borrow().iter().map(|agent| agent.cwd()).collect();
     assert_eq!(
         cwds,
@@ -893,6 +930,152 @@ async fn a_new_project_is_made_in_the_projects_of_the_home(cx: &mut TestAppConte
             ("untitled-3", &["two"]),
         ])
     );
+}
+
+#[gpui::test]
+fn no_project_is_made_until_the_human_asks_for_it_on_its_card(cx: &mut TestAppContext) {
+    let home = scratch::folder("new-project-cancelled-home");
+    let projects = home.join("projects");
+    let (agents, workspace, cx) = open_window(cx, home.clone());
+
+    // The card open, with a name typed, has made nothing: Escape, the ×
+    // and a click beside the card each close it so.
+    let closes: [&dyn Fn(&mut VisualTestContext); 3] = [
+        &|cx| cx.simulate_keystrokes("escape"),
+        &|cx| click(cx, "close-project-card"),
+        &|cx| {
+            let card = cx.debug_bounds("new-project-card").expect("it is drawn");
+            cx.simulate_click(
+                card.origin - point(gpui::px(10.), gpui::px(10.)),
+                Modifiers::none(),
+            );
+        },
+    ];
+    for close in closes {
+        click(cx, "new-project");
+        assert!(makes_a_project(cx, &workspace));
+        let name = new_project_name(cx, &workspace);
+        name.update(cx, |input, cx| input.set_text("shop", cx));
+        settled(cx, &workspace);
+        assert_eq!(folders_in(&projects), [] as [&str; 0]);
+
+        close(cx);
+
+        assert!(!makes_a_project(cx, &workspace));
+        assert_eq!(folders_in(&projects), [] as [&str; 0]);
+        assert_eq!(names(cx, &workspace), listed(&[("Cox", &[])]));
+    }
+    assert!(agents.borrow().is_empty());
+
+    // Under the settings, which would cover it, the card does not open.
+    click(cx, "open-settings");
+    cx.simulate_keystrokes("secondary-shift-n enter");
+    assert!(!makes_a_project(cx, &workspace));
+    assert_eq!(folders_in(&projects), [] as [&str; 0]);
+}
+
+#[gpui::test]
+async fn a_new_project_is_made_with_the_name_and_what_it_is_typed_on_its_card(
+    cx: &mut TestAppContext,
+) {
+    let home = scratch::folder("new-project-named-home");
+    let projects = home.join("projects");
+    let (agents, workspace, cx) = open_window(cx, home.clone());
+
+    // The name's input has the keyboard, and Tab goes to the next.
+    click(cx, "new-project");
+    cx.simulate_input("shop");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("Sells teas.");
+    cx.simulate_keystrokes("tab tab shift-tab enter");
+    say(cx, &workspace, "one").await;
+
+    assert_eq!(folders_in(&projects), ["shop"]);
+    assert_eq!(
+        names(cx, &workspace),
+        listed(&[("Cox", &[]), ("shop", &["one"])])
+    );
+    assert_eq!(agents.borrow()[0].cwd(), Some(projects.join("shop")));
+    // Its card holds what it is, as it was typed as it was made.
+    right_click(cx, "project-2");
+    click(cx, "edit-project");
+    let described = workspace.read_with(cx, |workspace, cx| {
+        let card = workspace.project_card().expect("the card is open");
+        card.read(cx).described(cx).join("\n")
+    });
+    assert!(
+        described.contains("About input holding \"Sells teas.\""),
+        "{described}"
+    );
+}
+
+#[gpui::test]
+fn a_new_project_is_not_made_with_a_name_no_folder_can_take(cx: &mut TestAppContext) {
+    let home = scratch::folder("new-project-refused-home");
+    let projects = home.join("projects");
+    std::fs::create_dir_all(projects.join("taken")).unwrap();
+    let (_, workspace, cx) = open_window(cx, home.clone());
+
+    click(cx, "new-project");
+    let name = new_project_name(cx, &workspace);
+    for (typed, why) in [
+        ("taken", "There is a folder of that name there already."),
+        (
+            "a/b",
+            "The name is its folder's: no / in it, nor a . first.",
+        ),
+    ] {
+        enter(typed, &name, cx);
+
+        // The card stays, and says why.
+        assert!(makes_a_project(cx, &workspace), "{typed}");
+        let described = workspace.read_with(cx, |workspace, cx| {
+            let card = workspace.new_project_card().expect("the card is open");
+            card.read(cx).described(cx).join("\n")
+        });
+        assert!(described.contains(why), "{described}");
+        assert_eq!(folders_in(&projects), ["taken"]);
+        assert_eq!(names(cx, &workspace), listed(&[("Cox", &[])]));
+    }
+
+    // Nor with the name of a project whose folder is not there.
+    enter("shop", &name, cx);
+    assert!(!makes_a_project(cx, &workspace));
+    std::fs::remove_dir_all(projects.join("shop")).unwrap();
+    click(cx, "new-project");
+    let name = new_project_name(cx, &workspace);
+    enter("shop", &name, cx);
+    assert!(makes_a_project(cx, &workspace));
+    assert_eq!(folders_in(&projects), ["taken"]);
+}
+
+#[gpui::test]
+fn a_new_project_s_first_directory_is_made_on_its_card_once_it_is_there(cx: &mut TestAppContext) {
+    let home = scratch::folder("new-project-directory-home");
+    let projects = home.join("projects");
+    let (_, workspace, cx) = open_window(cx, home.clone());
+
+    click(cx, "new-project");
+    let (name, directory) = workspace.read_with(cx, |workspace, cx| {
+        let card = workspace.new_project_card().expect("the card is open");
+        let card = card.read(cx);
+        (card.name_input().clone(), card.directory_input().clone())
+    });
+    name.update(cx, |input, cx| input.set_text("shop", cx));
+    enter("app", &directory, cx);
+    settled(cx, &workspace);
+    cx.run_until_parked();
+
+    // The project's own card is open, and says how making it went.
+    let described = workspace.read_with(cx, |workspace, cx| {
+        let card = workspace
+            .project_card()
+            .expect("the project's card is open");
+        card.read(cx).described(cx).join("\n")
+    });
+    assert!(described.contains("Project card of shop"), "{described}");
+    assert!(described.contains("Under it: Made app."), "{described}");
+    assert!(projects.join("shop/directories/app").is_dir());
 }
 
 #[gpui::test]

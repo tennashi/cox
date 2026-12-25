@@ -98,14 +98,17 @@ use crate::ui::input::{LineInput, Submitted};
 pub use at_work::arc_file;
 use coxd::workflow;
 pub use project_card::Gives;
-use project_card::{Drawing, ProjectCard, Rename, SetAbout, Standing, ToIcon};
+use project_card::{
+    Drawing, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
+};
 
 actions!(
     cox,
     [
         /// Opens a chat of Cox's own, in no project.
         NewChat,
-        /// Makes a project with nothing set yet, and opens a chat in it.
+        /// Opens the card where the human makes a project, with a chat in
+        /// it.
         NewProject,
         NextChat,
         PreviousChat,
@@ -470,6 +473,21 @@ struct Staged {
     tools: Option<UnboundedSender<ToolRequest>>,
 }
 
+/// The card of a project open over the window: one at a time.
+enum OpenCard {
+    /// The card where the human edits a project, and what hears it.
+    Edit {
+        card: Entity<ProjectCard>,
+        _heard: [Subscription; 4],
+    },
+    /// The card where the human makes a project, and what hears it: the
+    /// project is not there until they ask for it there.
+    Make {
+        card: Entity<NewProjectCard>,
+        _heard: [Subscription; 2],
+    },
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "what the window shows, each apart"
@@ -537,8 +555,9 @@ pub struct Workspace {
     home_given: bool,
     /// The settings screen, while it is open.
     settings: Option<(Entity<SettingsView>, [Subscription; 5])>,
-    /// The card where the human edits a project, while it is open.
-    project_card: Option<(Entity<ProjectCard>, [Subscription; 4])>,
+    /// The card where the human edits a project, or makes one, while it
+    /// is open.
+    project_card: Option<OpenCard>,
     /// The sheet over the window the human drags a region on, for the
     /// chat shown, while it is laid.
     region: Option<Sheet>,
@@ -821,6 +840,9 @@ impl Workspace {
             }
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
             FromDaemon::ThreadShows { key } => self.reveal_beside_float(key, window, cx),
+            FromDaemon::MakeDirectory { project, typed } => {
+                self.make_first_directory(project, &typed, window, cx);
+            }
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
                 let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);
@@ -1520,11 +1542,85 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Makes a project with nothing set yet, in a folder of its own in
-    /// the projects of Cox's home, and opens a chat in it, for the human
-    /// and the agent to work out what the project is to be.
-    pub fn new_project(&self) {
-        self.tell(ToDaemon::NewProject);
+    /// The card where the human makes a project, while it is open.
+    #[must_use]
+    pub fn new_project_card(&self) -> Option<&Entity<NewProjectCard>> {
+        match &self.project_card {
+            Some(OpenCard::Make { card, .. }) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// Opens the card where the human makes a project over the window,
+    /// with the keyboard in its input: the project, in a folder of its
+    /// own in the projects of Cox's home, with a chat in it, is made
+    /// once they ask for it there, and not before. The settings, while
+    /// they are open, cover it, so it stays closed under them.
+    pub fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        self.close_project_card(window, cx);
+        self.project_menu = None;
+        self.menu = None;
+        self.switching = false;
+        if let Some(card) = self.new_project_card() {
+            return window.focus(&card.focus_handle(cx));
+        }
+        let projects = self.home().join(coxd::settings::PROJECTS);
+        let listed = self
+            .projects
+            .iter()
+            .filter(|project| !project.deleted)
+            .map(|project| project.folder.clone())
+            .collect();
+        let card = cx.new(|cx| NewProjectCard::new(projects, listed, window, cx));
+        let made = cx.subscribe_in(&card, window, |workspace, _, Make(draft), window, cx| {
+            workspace.tell(ToDaemon::NewProject(draft.clone()));
+            workspace.close_new_project_card(window, cx);
+        });
+        let dismissed = cx.subscribe_in(
+            &card,
+            window,
+            |workspace, _, project_card::Dismissed, window, cx| {
+                workspace.close_new_project_card(window, cx);
+            },
+        );
+        window.focus(&card.focus_handle(cx));
+        self.project_card = Some(OpenCard::Make {
+            card,
+            _heard: [made, dismissed],
+        });
+        cx.notify();
+    }
+
+    /// Closes the card where the human makes a project, forgetting what
+    /// they typed there, and gives the keyboard back to the chat shown.
+    pub fn close_new_project_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_project_card().is_some() {
+            self.project_card = None;
+            window.focus(&self.focus_handle(cx));
+            cx.notify();
+        }
+    }
+
+    /// Opens the card of the project kept as `project`, made with a first
+    /// directory given, and has it make, or clone, what `typed` names.
+    fn make_first_directory(
+        &mut self,
+        project: ProjectId,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.projects.iter().position(|p| p.id == Some(project)) else {
+            return;
+        };
+        self.open_project_card(index, window, cx);
+        if let Some(card) = self.project_card() {
+            card.clone()
+                .update(cx, |card, cx| card.make_directory_of(typed, cx));
+        }
     }
 
     /// Where Cox's own chats work: Cox's home.
@@ -1589,7 +1685,10 @@ impl Workspace {
     /// The card where the human edits a project, while it is open.
     #[must_use]
     pub fn project_card(&self) -> Option<&Entity<ProjectCard>> {
-        self.project_card.as_ref().map(|(card, _)| card)
+        match &self.project_card {
+            Some(OpenCard::Edit { card, .. }) => Some(card),
+            _ => None,
+        }
     }
 
     /// How the project at `index` stands, for its card.
@@ -1670,14 +1769,18 @@ impl Workspace {
             },
         );
         window.focus(&card.focus_handle(cx));
-        self.project_card = Some((card, [renamed, told, dismissed, iconed]));
+        self.project_card = Some(OpenCard::Edit {
+            card,
+            _heard: [renamed, told, dismissed, iconed],
+        });
         cx.notify();
     }
 
     /// Closes the card of the project, renaming it as the human typed in
     /// it, and giving the keyboard back to the chat shown.
     pub fn close_project_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((card, _)) = self.project_card.take() {
+        if let Some(card) = self.project_card().cloned() {
+            self.project_card = None;
             let card = card.read(cx);
             let project = card.project();
             if let Some(SetAbout(about)) = card.told(cx) {
@@ -1694,10 +1797,9 @@ impl Workspace {
     /// Has the card of the project follow it as the daemon lists it now,
     /// or closes it once the project is gone.
     fn follow_project_card(&mut self, cx: &mut Context<Self>) {
-        let Some((card, _)) = &self.project_card else {
+        let Some(card) = self.project_card().cloned() else {
             return;
         };
-        let card = card.clone();
         let id = card.read(cx).project();
         let Some(index) = self
             .projects
@@ -2199,15 +2301,18 @@ impl Workspace {
 }
 
 impl Focusable for Workspace {
-    /// The settings' input while they are open, or else the shown chat's
+    /// The settings' input while they are open, or a project's card's,
+    /// or that of the card that makes one, or else the shown chat's
     /// input, or the window itself while none is open, or the chat is
     /// folded away.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         if let Some((settings, _)) = &self.settings {
             return settings.focus_handle(cx);
         }
-        if let Some((card, _)) = &self.project_card {
-            return card.focus_handle(cx);
+        match &self.project_card {
+            Some(OpenCard::Edit { card, .. }) => return card.focus_handle(cx),
+            Some(OpenCard::Make { card, .. }) => return card.focus_handle(cx),
+            None => {}
         }
         if self.folded {
             return self.focus_handle.clone();
