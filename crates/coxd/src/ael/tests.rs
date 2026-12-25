@@ -1572,6 +1572,10 @@ fn a_runtime_written_as_an_identifier_is_read_as_its_technology_without_where_it
         ("files_on_disk", "Files"),
         ("file_system", "Files"),
         ("grpc_server", "gRPC server"),
+        ("rust_gpui_cef_desktop_app", "Rust GPUI CEF desktop app"),
+        ("javascript_progressive_web_app", "JavaScript PWA"),
+        ("macos_helper_app", "macOS helper app"),
+        ("cloud_storage_bucket", "Cloud Storage bucket"),
         // What starts with the word says no place by it.
         ("in_process_rust_crate", "In process Rust crate"),
     ] {
