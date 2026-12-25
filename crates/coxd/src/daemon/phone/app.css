@@ -33,19 +33,20 @@ svg { flex-shrink: 0; }
 
 /* The panel, as the window's, but filling the phone's screen edge to
    edge, with no card around it, as an app of the phone's own is: the
-   screen's own corners are its card. Its head and its foot float over
-   the conversation, which scrolls under them, blurred under the head
-   and fading under the input, as iOS's bars do, rather than cut off by
-   a line. */
+   screen's own corners are its card.
+
+   The head is solid, with nothing seen through it, and the page asks
+   for no `black-translucent` status bar: iOS 26 blurs the top of a page
+   on the Home Screen that runs under the status bar, and of one with no
+   box that stays at its top, as wide as it, in a solid color with no
+   backdrop-filter. */
 
 #head {
   position: sticky;
   top: 0;
   z-index: 2;
   padding-top: env(safe-area-inset-top);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  background: var(--surface);
 }
 #head > .card { display: flow-root; }
 main {
