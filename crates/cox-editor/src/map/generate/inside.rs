@@ -36,12 +36,15 @@ impl<'c> Map<'c, '_> {
     /// The level inside each box that opens on its types and sits in a
     /// level of the vocabulary: its types, placed, and the lines between
     /// them and to the boxes around; those that `reaches` pick placed
-    /// toward the other end of their lines too.
+    /// toward the other end of their lines too. A box that shows as many
+    /// types as its level of `placed` has, all of them, has them where
+    /// that level does.
     pub(super) fn type_levels(
         &self,
         slots: &HashMap<&'c str, (&'c str, [i32; 2])>,
         levels: &BTreeMap<String, Level>,
         reaches: &[Reach<'_>],
+        placed: Option<&BTreeMap<String, Level>>,
     ) -> Vec<(&'c str, Level)> {
         let owners: BTreeSet<&str> = (0..self.types.len())
             .filter(|&index| self.shows(index))
@@ -95,7 +98,12 @@ impl<'c> Map<'c, '_> {
                 .collect();
             let mut placing = lines.clone();
             placing.extend(self.reached_types(reaches, owner, &shown));
-            let (size, parts) = layout::types(&cards, &placing, &named, &around, me);
+            let as_placed = placed
+                .and_then(|placed| placed.get(owner))
+                .filter(|level| level.parts.len() == types.len())
+                .and_then(|level| Some((level.size?, level.parts.clone())));
+            let (size, parts) =
+                as_placed.unwrap_or_else(|| layout::types(&cards, &placing, &named, &around, me));
             out.push((
                 owner,
                 Level {

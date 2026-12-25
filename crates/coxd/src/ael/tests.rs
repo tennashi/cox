@@ -324,7 +324,9 @@ fn the_top_is_the_c4_context_with_who_starts_left_and_what_is_reached_right() {
     assert_eq!(map.top.center, "shop");
     assert_eq!(map.top.left, ["staff", "handy"]);
     assert_eq!(map.top.right, ["printers"]);
-    assert!(map.top.drivers.is_empty() && map.slices.is_empty() && map.types.is_empty());
+    // Who starts a line is a driver, the person and the system alike.
+    assert_eq!(map.top.drivers, ["staff", "handy"]);
+    assert!(map.slices.is_empty() && map.types.is_empty());
     let lines: Vec<(&str, &str, bool, Option<Effect>)> = (map.top.lines.iter())
         .map(|line| (line.from.as_str(), line.to.as_str(), line.both, line.effect))
         .collect();
@@ -425,7 +427,9 @@ fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
         }
     };
     let map = super::map::generated(&bundle_with(person("printers")), &[], "");
-    assert_eq!(map.top.left, ["printers", "staff", "handy"]);
+    // Who starts no line is no driver, and the drivers come first.
+    assert_eq!(map.top.drivers, ["staff", "handy"]);
+    assert_eq!(map.top.left, ["staff", "handy", "printers"]);
     assert_eq!(
         rows(&map),
         [

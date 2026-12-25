@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cox_editor::map::generated::{DriftKind, Generated, Level, NodeKind, Type};
+use cox_editor::map::vocabulary::Side;
 use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
 use prost::Message as _;
 use serde_json::Value;
@@ -179,7 +180,7 @@ fn shop(index: &Index) -> Generated {
     let mut files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     files.push("README.md".to_owned());
     let map = super::super::map::generated(&bundle(), &files, "");
-    typed(&map, &files, "", index).unwrap()
+    typed(&bundle(), &map, &files, "", index).unwrap()
 }
 
 #[test]
@@ -368,7 +369,7 @@ fn a_type_of_a_box_in_no_level_with_none_inside_it_is_in_no_level() {
     let mut bundle = bundle();
     bundle.components.get_mut("printer_driver").unwrap().parent = None;
     let told = super::super::map::generated(&bundle, &files, "");
-    let map = typed(&told, &files, "", &index()).unwrap();
+    let map = typed(&bundle, &told, &files, "", &index()).unwrap();
     assert_eq!(map.types["shop/driver/Driver"].owner, "printer_driver");
     assert!(map.nodes.contains_key("shop/driver/Driver"));
     assert!(!map.levels.contains_key("printer_driver"));
@@ -383,7 +384,7 @@ fn code_the_module_leaves_out_has_no_types_on_the_map() {
     bundle.ignore = vec!["apps/core/src/orders/**".to_owned()];
     let told = super::super::map::generated(&bundle, &files, "");
     assert_eq!(told.files.get("apps/core/src/orders/cart.rs"), None);
-    let map = typed(&told, &files, "", &index()).unwrap();
+    let map = typed(&bundle, &told, &files, "", &index()).unwrap();
     let types: Vec<&str> = map.types.values().map(|ty| ty.id.as_str()).collect();
     assert_eq!(types, ["shop/driver/Driver", "shop/entry/Entry"]);
     assert!(!map.levels.contains_key("orders"));
@@ -396,7 +397,12 @@ fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
     let map = shop(&index());
     assert_eq!(map.top, told.top);
     assert_eq!(map.files, told.files);
-    assert_eq!(map.states, told.states);
+    // Who writes a state is as told, with the drivers that reach it.
+    let mut states = map.states.clone();
+    for writer in states.iter_mut().flat_map(|state| &mut state.writers) {
+        writer.drivers.clear();
+    }
+    assert_eq!(states, told.states);
     for (id, level) in &told.levels {
         assert_eq!(&map.levels[id], level, "{id}");
     }
@@ -407,7 +413,7 @@ fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
     assert_ne!(map.drift, []);
     assert_eq!(map.drift, told.drift);
     assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
-    assert!(map.edges.is_empty() && map.slices.is_empty());
+    assert_eq!(map.edges, []);
     // A system and a person around the shop, and a component that owns
     // no code the index has, open on nothing.
     for leaf in ["handy", "staff", "printers", "slips"] {
@@ -422,10 +428,185 @@ fn a_map_with_no_index_of_its_code_has_no_types() {
     let none = Index {
         documents: Vec::new(),
     };
-    assert_eq!(typed(&told, &files, "", &none).unwrap(), told);
-    // One whose boxes own no file is not read as a vocabulary at all.
+    let slices_alone = |mut map: Generated| {
+        map.slices.clear();
+        for writer in map.states.iter_mut().flat_map(|state| &mut state.writers) {
+            writer.drivers.clear();
+        }
+        map
+    };
+    assert_eq!(
+        slices_alone(typed(&bundle(), &told, &files, "", &none).unwrap()),
+        told
+    );
+    // Nor has one whose boxes own no file.
     let bare = super::super::map::generated(&bundle(), &[], "");
-    assert_eq!(typed(&bare, &[], "", &index()).unwrap(), bare);
+    assert_eq!(
+        slices_alone(typed(&bundle(), &bare, &[], "", &index()).unwrap()),
+        bare
+    );
+}
+
+/// The shop with a technician, a system around it that uses the
+/// printer's driver alone.
+fn shop_with_a_technician() -> crate::ael::read::Bundle {
+    let mut bundle = bundle();
+    let mut technician = bundle.components["handy"].clone();
+    technician.title = "Technician".to_owned();
+    technician.uses = vec![("printer_driver".to_owned(), Vec::new())];
+    technician.implements.clear();
+    technician.consumes.clear();
+    technician.owns.clear();
+    let components = &mut bundle.components;
+    components.insert("technician".to_owned(), technician);
+    bundle
+}
+
+/// What the slice of `driver` shows: the nodes around its top, and the
+/// parts of each of its levels.
+fn shown(map: &Generated, driver: &str) -> (Vec<String>, Vec<(String, Vec<String>)>) {
+    let slice = map.slices.iter().find(|slice| slice.driver == driver);
+    let slice = slice.unwrap_or_else(|| panic!("no slice of {driver}"));
+    let around = slice.top.left.iter().chain(&slice.top.right);
+    let levels = slice.levels.iter().map(|(id, level)| {
+        let parts = level.parts.keys().cloned().collect();
+        (id.clone(), parts)
+    });
+    (around.cloned().collect(), levels.collect())
+}
+
+fn level(id: &str, parts: &[&str]) -> (String, Vec<String>) {
+    let parts = parts.iter().map(|part| (*part).to_owned());
+    (id.to_owned(), parts.collect())
+}
+
+#[test]
+fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let told = super::super::map::generated(&shop_with_a_technician(), &files, "");
+    assert_eq!(told.top.drivers, ["staff", "handy", "technician"]);
+    let map = typed(&shop_with_a_technician(), &told, &files, "", &index()).unwrap();
+    assert_eq!(map.top, told.top);
+    let drivers: Vec<&str> = (map.slices.iter())
+        .map(|slice| slice.driver.as_str())
+        .collect();
+    assert_eq!(drivers, ["staff", "handy", "technician"]);
+
+    // The technician sets the printer's driver working, and what that
+    // reaches: none of the core.
+    let (around, levels) = shown(&map, "technician");
+    assert_eq!(around, ["technician", "printers"]);
+    assert_eq!(
+        levels,
+        [
+            level("printer_driver", &["shop/driver/Driver"]),
+            level("shop", &["printer_driver"]),
+        ]
+    );
+    let technician = &map.slices[2];
+    assert_eq!(technician.types, 1);
+    assert_eq!(technician.own, [] as [&str; 0]);
+
+    // The staff set all of the shop working, through the handy.
+    let (around, levels) = shown(&map, "staff");
+    assert_eq!(around, ["staff", "handy", "printers"]);
+    assert_eq!(
+        levels,
+        [
+            level("core", &["orders", "slips"]),
+            level(
+                "orders",
+                &["shop/orders/cart/Cart", "shop/orders/cart/Item"]
+            ),
+            level("printer_driver", &["shop/driver/Driver"]),
+            level("shop", &["core", "printer_driver"]),
+        ]
+    );
+    // A slice's levels of components are placed as the map's are, of
+    // what it shows: one that shows all of a level has it as the map does,
+    // and the people stand in the rows of the systems they use.
+    let staff = &map.slices[0];
+    assert_eq!(staff.levels["core"], map.levels["core"]);
+    assert_eq!(
+        staff.top.rows,
+        BTreeMap::from([("handy".to_owned(), 0), ("staff".to_owned(), 0)])
+    );
+    let shop = &staff.levels["shop"];
+    assert_eq!(shop.outer["staff"], shop.outer["handy"]);
+    assert!(!shop.outer.contains_key("technician"));
+    // The technician's one box of the shop sits where a level's first
+    // does, in a box no larger than it needs, with the lines it has left.
+    let shop = &technician.levels["shop"];
+    assert_eq!(shop.parts["printer_driver"], [60, 80]);
+    assert!(shop.area.unwrap()[2] < map.levels["shop"].area.unwrap()[2]);
+    let outer: Vec<(&str, Side)> = (shop.outer.iter())
+        .map(|(id, at)| (id.as_str(), at.0))
+        .collect();
+    assert_eq!(
+        outer,
+        [("printers", Side::Right), ("technician", Side::Left)]
+    );
+    let lines: Vec<(&str, &str)> = (shop.lines.iter())
+        .map(|line| (line.from.as_str(), line.to.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("printer_driver", "printers"),
+            ("technician", "printer_driver")
+        ]
+    );
+
+    // No slice places what stands for a box's own code.
+    let placed = (map.slices.iter())
+        .flat_map(|slice| slice.levels.values())
+        .flat_map(|level| level.parts.keys().chain(level.outer.keys()));
+    assert!(placed.into_iter().all(|id| !id.contains(':')));
+
+    // Who writes a state is told with the drivers whose slices show it.
+    assert_eq!(map.states[0].writers[0].node, "orders");
+    assert_eq!(map.states[0].writers[0].drivers, ["staff", "handy"]);
+}
+
+#[test]
+fn a_system_of_ours_that_calls_the_shop_is_no_driver() {
+    let mut bundle = shop_with_a_technician();
+    bundle.components.get_mut("technician").unwrap().external = false;
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let told = super::super::map::generated(&bundle, &files, "");
+    assert_eq!(told.top.drivers, ["staff", "handy"]);
+    assert_eq!(told.top.left, ["staff", "handy", "technician"]);
+    let map = typed(&bundle, &told, &files, "", &index()).unwrap();
+    assert_eq!(map.slices.len(), 2);
+    assert_eq!(map.types.len(), 4);
+}
+
+#[test]
+fn a_map_with_no_index_of_its_code_has_the_slices_its_lines_give() {
+    let none = Index {
+        documents: Vec::new(),
+    };
+    for files in [
+        FILES.iter().map(|(path, _)| (*path).to_owned()).collect(),
+        Vec::new(),
+    ] {
+        let told = super::super::map::generated(&shop_with_a_technician(), &files, "");
+        let map = typed(&shop_with_a_technician(), &told, &files, "", &none).unwrap();
+        assert!(map.types.is_empty());
+        let (around, levels) = shown(&map, "technician");
+        assert_eq!(around, ["technician", "printers"]);
+        assert_eq!(levels, [level("shop", &["printer_driver"])]);
+        let (around, levels) = shown(&map, "handy");
+        assert_eq!(around, ["handy", "printers"]);
+        assert_eq!(
+            levels,
+            [
+                level("core", &["orders", "slips"]),
+                level("shop", &["core", "printer_driver"]),
+            ]
+        );
+        assert_eq!(map.slices[1].types, 0);
+    }
 }
 
 #[test]
@@ -433,7 +614,7 @@ fn a_map_that_reads_as_no_vocabulary_says_why() {
     let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     let mut told = super::super::map::generated(&bundle(), &files, "");
     told.top.right.push("nobody".to_owned());
-    let why = typed(&told, &files, "", &index()).unwrap_err();
+    let why = typed(&bundle(), &told, &files, "", &index()).unwrap_err();
     assert_eq!(why, "top: no node `nobody`");
 }
 
@@ -535,6 +716,12 @@ fn assert_told_as_the_ael_folder_tells(told: &Told) {
     assert_ne!(map.drift, []);
     assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
     assert_eq!(told.problems, [] as [&str; 0]);
+    // Nor are its drivers and their slices, which the lines alone give.
+    assert_eq!(map.top.drivers, ["staff", "handy"]);
+    let drivers: Vec<&str> = (map.slices.iter())
+        .map(|slice| slice.driver.as_str())
+        .collect();
+    assert_eq!(drivers, ["staff", "handy"]);
 }
 
 #[test]

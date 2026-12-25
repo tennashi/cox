@@ -1,13 +1,16 @@
-//! The types of an AEL map: what the indexes of the repository's code
-//! say below the boxes that own code, put on the map `.ael/` tells (see
-//! [`super::map`]) as they are on a map of a vocabulary.
+//! The types of an AEL map, and what each of its drivers sets working:
+//! what the indexes of the repository's code say below the boxes that own
+//! code, put on the map `.ael/` tells (see [`super::map`]) as they are on
+//! a map of a vocabulary.
 //!
 //! The map and the files its boxes own are written as a vocabulary (see
-//! [`Vocabulary`]), whose every line is a person's, and the map is
-//! generated of it and the indexes (see [`cox_editor::map::generate`]).
-//! Of what is generated, the types are kept, and the level each box that
-//! owns code opens on: the rest of the map stays as `.ael/` tells it,
-//! its drift too.
+//! [`Vocabulary`]), whose every line is a person's and whose drivers are
+//! the map's, and the map is generated of it and the indexes (see
+//! [`cox_editor::map::generate`]). Of what is generated, the types are
+//! kept, the level each box that owns code opens on, and each driver's
+//! slice, which the lines alone give while there is no index, with its
+//! levels of components placed as the map's are, of those it shows: the
+//! rest of the map stays as `.ael/` tells it, its drift too.
 //!
 //! A box that opens on the boxes inside it and owns code itself, as
 //! what those share, keeps its level: the types of that code are its
@@ -15,18 +18,22 @@
 
 use std::collections::BTreeMap;
 
-use cox_editor::map::generated::{Generated, Line, NodeKind, Type, Use};
+use cox_editor::map::generated::{Generated, Line, NodeKind, Slice, Type, Use};
 use cox_editor::map::vocabulary::Vocabulary;
 use cox_editor::scip::Index;
 use serde_json::{Value, json};
+
+use super::read::Bundle;
 
 /// What follows a box's id in the id of the node that owns its code in
 /// the vocabulary, where a box with a level owns none: no component's id
 /// has a `:`.
 const CODE: &str = ":code";
 
-/// `map`, the map of an AEL repository, with the types `index` has of
-/// the code its boxes own: `files` are the repository's, each by its path
+/// `map`, the map `bundle` tells of an AEL repository, with the types
+/// `index` has of the code its boxes own, and what each of its drivers
+/// sets working, by its lines and that code, placed as the map is:
+/// `files` are the repository's, each by its path
 /// from its folder, and `files_from` is that folder from the project's,
 /// with a `/` after it, or empty, as the paths of `index` start.
 ///
@@ -34,6 +41,7 @@ const CODE: &str = ":code";
 ///
 /// When the map does not read as a vocabulary: why.
 pub(crate) fn typed(
+    bundle: &Bundle,
     map: &Generated,
     files: &[String],
     files_from: &str,
@@ -51,7 +59,7 @@ pub(crate) fn typed(
     listed.dedup();
     let mut claimed = BTreeMap::new();
     claims(&listed, 0, &mut claimed);
-    if claimed.is_empty() {
+    if claimed.is_empty() && map.top.drivers.is_empty() {
         return Ok(map.clone());
     }
     let stands: BTreeMap<String, &str> = (claimed.keys())
@@ -75,7 +83,30 @@ pub(crate) fn typed(
             typed.types.insert(id, ty);
         }
     }
+    for writer in typed.states.iter_mut().flat_map(|state| &mut state.writers) {
+        let reach = generated
+            .slices
+            .iter()
+            .filter(|slice| shows(slice, &writer.node));
+        writer.drivers = reach.map(|slice| slice.driver.clone()).collect();
+    }
+    typed.slices = generated.slices;
+    for slice in &mut typed.slices {
+        bundle.place(slice);
+    }
     Ok(typed)
+}
+
+/// Whether `slice` shows the node `id`: at its top, or in a level.
+fn shows(slice: &Slice, id: &str) -> bool {
+    let top = &slice.top;
+    let mut around = top.left.iter().chain(&top.right);
+    top.center == id
+        || around.any(|at| at == id)
+        || slice
+            .levels
+            .values()
+            .any(|level| level.parts.contains_key(id))
 }
 
 /// Names in `ty`, for each node of `stands` it names, the box that node
@@ -136,8 +167,8 @@ pub(super) fn claims<'f>(
 }
 
 /// `map` as a vocabulary, in JSON: its nodes, each with the files it
-/// owns, of `claimed`, its top and its levels, every line a person's, so
-/// that none is made of the code between two boxes.
+/// owns, of `claimed`, its top, with its drivers, and its levels, every
+/// line a person's, so that none is made of the code between two boxes.
 ///
 /// A vocabulary's box opens on a level or owns code, not both: each node
 /// of `stands`, by id, is in no level, and owns there what the box it
@@ -182,11 +213,14 @@ fn vocabulary(
         });
         Some((id.clone(), level))
     });
+    let driver = |id: &&String| map.top.drivers.contains(id);
+    let others: Vec<&String> = map.top.left.iter().filter(|id| !driver(id)).collect();
     json!({
         "nodes": nodes.chain(standing).collect::<serde_json::Map<String, Value>>(),
         "top": {
             "center": map.top.center,
-            "left": map.top.left,
+            "drivers": map.top.drivers,
+            "left": others,
             "right": map.top.right,
             "lines": lines(&map.top.lines),
         },
