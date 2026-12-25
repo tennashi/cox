@@ -238,6 +238,7 @@ fn started(telemetry: &Telemetry, running: &Path) {
     telemetry.count(Counter::Starts, &[]);
     telemetry.now(Gauge::StartedAt, &[]);
     crate::chat::handover::starts(telemetry);
+    crate::chat::waits::starts(telemetry);
     if running.exists() {
         telemetry.now(Gauge::StoppedAt, &["crashed"]);
     }

@@ -20,6 +20,7 @@ use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Took, Waited
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
 use crate::chat::handover::Brief;
 use crate::chat::sketch::Sketch;
+use crate::chat::waits::Wait;
 
 pub(super) const AGENT: &str = crate::agent::mcp::AGENT_TOOL;
 pub(super) const AGENT_REPORT: &str = "agent_report";
@@ -1049,8 +1050,9 @@ fn withheld(withheld: &Withheld) -> Option<String> {
 /// wait for the human, and answers how it stands then.
 async fn wait(chat: i64, chats: &UnboundedSender<ChatRequest>) -> Result<Waited, String> {
     let (answer, waited) = oneshot::channel();
+    let (wait, waited) = Wait::for_subagent(waited);
     chats
-        .send(ChatRequest::WaitChat { chat, answer })
+        .send(ChatRequest::WaitChat { chat, wait, answer })
         .map_err(|_| "the chat has closed".to_owned())?;
     waited
         .await
@@ -1202,10 +1204,10 @@ mod tests {
                             answer,
                         }
                     }
-                    ChatRequest::WaitChat { chat, answer } => {
+                    ChatRequest::WaitChat { chat, wait, answer } => {
                         let _ = answer.send(stands.next().ok_or(format!("no chat {chat}")));
                         let (answer, _) = oneshot::channel();
-                        ChatRequest::WaitChat { chat, answer }
+                        ChatRequest::WaitChat { chat, wait, answer }
                     }
                     ChatRequest::FindSubagent { subagent, answer } => {
                         let found = match &subagent {
@@ -1714,12 +1716,47 @@ mod tests {
         );
         drop(chats);
         let held = held.await.unwrap();
-        let [ChatRequest::WaitChat { chat: 7, answer }] = &held[..] else {
+        let [
+            ChatRequest::WaitChat {
+                chat: 7,
+                wait,
+                answer,
+            },
+        ] = &held[..]
+        else {
             panic!("the window was asked {} times", held.len());
         };
         assert!(
             answer.is_closed(),
             "the wait is dropped, so the report is told unasked"
+        );
+        assert!(wait.is_over(), "and is no more of the turn's time");
+    }
+
+    #[tokio::test]
+    async fn a_call_the_agent_cancels_ends_its_wait() {
+        let (chats, mut asked) = unbounded_channel();
+        let call = tokio::spawn(async move {
+            agent_report(&json!({ "title": "Review the parser" }), None, &chats).await
+        });
+        // The subagent is at work: the answer is held.
+        let (wait, _answer) = loop {
+            match asked.recv().await {
+                Some(ChatRequest::FindSubagent { answer, .. }) => {
+                    let _ = answer.send(Ok((7, "Review the parser".to_owned())));
+                }
+                Some(ChatRequest::WaitChat { wait, answer, .. }) => break (wait, answer),
+                _ => panic!("the call asked for something else than to wait"),
+            }
+        };
+        assert!(!wait.is_over(), "the call waits");
+
+        call.abort();
+
+        assert!(call.await.unwrap_err().is_cancelled());
+        assert!(
+            wait.is_over(),
+            "what the agent does after it gave up on the call is its own work"
         );
     }
 

@@ -479,6 +479,13 @@ pub const ROLE: Label = Label {
     ]),
 };
 
+/// What a part of a turn's length went to: the agent's own work, a wait
+/// for the human, or a wait for a subagent and for no human.
+pub const SPENT: Label = Label {
+    key: "spent",
+    values: Values::Listed(&["work", "human", "subagent"]),
+};
+
 /// Which of what an agent wrote as it asked for a subagent: the prompt,
 /// or the context it gave beside it.
 pub const PART: Label = Label {
@@ -1154,6 +1161,9 @@ instruments! {
         /// How long a turn of an agent took, from the line it was sent
         /// until it ended.
         TurnDuration = "cox.agent.turn.duration", LongSeconds, [PROJECT, ENDED, ROLE], None;
+        /// How long a turn of an agent took without what it waited for the
+        /// human and for subagents.
+        TurnWork = "cox.agent.turn.work", LongSeconds, [ROLE], None;
         /// How long after a turn's line the agent first said or did
         /// something.
         TurnFirstOutput = "cox.agent.turn.first_output", LongSeconds, [PROJECT], None;
@@ -1248,6 +1258,8 @@ instruments! {
         StoreFailures = "cox.daemon.store.failures", Things("{failure}"), [NOT_KEPT];
         /// How often coxd sent its telemetry.
         TelemetrySends = "cox.daemon.telemetry.sends", Things("{send}"), [SIGNAL, SENT];
+        /// How long the turns of agents took, by what the time went to.
+        TurnTime = "cox.agent.turn.time", LongSeconds, [ROLE, SPENT];
         /// How many tool calls of agents ended.
         ToolCalls = "cox.agent.tool.calls", Things("{call}"), [PROJECT, TOOL, RESULT, ROLE];
         /// How often an agent asked permission, or questions.
@@ -1584,6 +1596,13 @@ mod tests {
         let words: Vec<_> = Role::EACH.iter().map(|role| role.word()).collect();
         assert_eq!(words, ROLE.listed());
         assert_eq!(ROLE.value(Role::Guest.word(), &none), OTHER);
+    }
+
+    #[test]
+    fn the_labels_list_what_a_turn_s_time_went_to() {
+        use crate::chat::waits::TimeOn;
+        let words: Vec<_> = TimeOn::EACH.iter().map(|on| on.word()).collect();
+        assert_eq!(words, SPENT.listed());
     }
 
     #[test]
